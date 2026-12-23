@@ -33,6 +33,7 @@ PARSED = {
     "org.usir.community.mute": ev.parse_mute,
     "org.usir.community.mute_all": ev.parse_mute_all,
     "org.usir.community.dissolved": ev.parse_dissolved,
+    "org.usir.community.frozen": ev.parse_frozen,
     "org.usir.community.status": ev.parse_status,
     "org.usir.channel": ev.parse_channel_marker,
 }
@@ -143,6 +144,13 @@ def test_patterns_match_the_whole_value(event_type: str, content: Any) -> None:
     assert not accepts(event_type, content)
 
 
+def test_a_time_does_not_freeze_a_community() -> None:
+    """``frozen`` alone says so. The schema allows a ``dissolves_ts`` beside false."""
+    given_back = {"v": 1, "frozen": False, "dissolves_ts": 1_800_000_000_000}
+    assert validator("org.usir.community.frozen").is_valid(given_back)
+    assert ev.parse_frozen(given_back) == ev.NOT_FROZEN
+
+
 def test_what_the_module_writes_matches_the_schemas() -> None:
     settings = ev.Settings("@o:hs1.usir.test", "approval", 90, False, "admins")
     written = {
@@ -155,6 +163,7 @@ def test_what_the_module_writes_matches_the_schemas() -> None:
         "org.usir.community.mute": ev.Mute(1_800_000_000_000).content(),
         "org.usir.community.mute_all": ev.MuteAll(True).content(),
         "org.usir.community.dissolved": ev.Dissolved(1_800_000_000_000).content(),
+        "org.usir.community.frozen": ev.Frozen(1_800_000_000_000).content(),
         "org.usir.channel": ev.ChannelMarker("!s", "general", "chat").content(),
         "org.usir.community.status": ev.Status(
             processed_event_id="$e",
@@ -168,6 +177,7 @@ def test_what_the_module_writes_matches_the_schemas() -> None:
         assert validator(event_type).is_valid(content), event_type
         assert accepts(event_type, content)
     assert validator("org.usir.community.mute").is_valid(ev.NO_MUTE.content())
+    assert validator("org.usir.community.frozen").is_valid(ev.NOT_FROZEN.content())
     for days in (7, 90, 365):
         assert validator("m.room.retention").is_valid(ev.retention_content(days))
     assert validator("org.usir.community.status").is_valid(ev.Status("$e", {}).content())

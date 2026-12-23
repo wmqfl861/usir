@@ -8,6 +8,7 @@ import type { Tunable } from "../src/config.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
 import {
   COMMON_TEXT as C,
+  CLOSING_TEXT,
   formatTime,
   OVERVIEW_TEXT as O,
   TUNABLE_LABELS,
@@ -21,6 +22,7 @@ const SUSPENDED = `${API}/accounts?state=suspended`;
 const SERVERS = `${API}/blocked_servers`;
 const COMMUNITIES = `${API}/blocked_communities`;
 const UNLISTED = `${API}/listed_communities?problems=true`;
+const CLOSING = `${API}/closing_communities`;
 const CONFIG = `${API}/config`;
 
 let root: HTMLElement;
@@ -62,6 +64,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", SERVERS, 200, { v: 1, items: items(1) });
   server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
   server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
+  server.answer("GET", CLOSING, 200, { v: 1, items: [] });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: {
@@ -197,14 +200,48 @@ describe("the overview", () => {
     expect(navigate).toHaveBeenLastCalledWith("retention");
   });
 
+  it("names the communities that are being closed, while they can still be given back", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+    expect(root.querySelector(".closing-notice")).toBeNull();
+
+    render(null, root);
+    const dissolves_ts = Date.UTC(2026, 11, 30, 12);
+    const unnamed = `!${"u".repeat(43)}`;
+    server.answer("GET", CLOSING, 200, {
+      v: 1,
+      items: [
+        { space_id: `!${"s".repeat(43)}`, name: "读书会", closed_ts: 1, dissolves_ts },
+        { space_id: unnamed, closed_ts: 1, dissolves_ts },
+      ],
+      next_cursor: "c",
+    });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await page.shows(CLOSING_TEXT.title);
+    const line = CLOSING_TEXT.line(formatTime(dissolves_ts));
+    expect([...root.querySelectorAll(".closing-notice li")].map((li) => li.textContent)).toEqual([
+      `读书会${line}`,
+      `${unnamed}${line}`,
+    ]);
+    expect(root.textContent).toContain(CLOSING_TEXT.more);
+    expect(root.textContent).toContain(CLOSING_TEXT.notYours);
+    page.click(root.querySelector<HTMLElement>(".closing-notice a"));
+    expect(navigate).toHaveBeenLastCalledWith("communities");
+  });
+
   it("says which list it cannot read and shows the others", async () => {
     const server = new FakeServer();
     answerAll(server, { email: true });
     server.answer("GET", SUSPENDED, 500, { errcode: "M_UNKNOWN" });
     server.failNetwork("GET", CONFIG);
+    server.failNetwork("GET", CLOSING);
     show(server);
 
     await vi.waitFor(() => expect(count("accounts")).toBe(O.unavailable));
+    await page.shows(CLOSING_TEXT.unavailable);
     expect(count("reports")).toBe("100 以上");
     await vi.waitFor(() =>
       expect(root.querySelector(".registration")?.textContent).toContain(O.unavailable),
@@ -223,7 +260,7 @@ describe("the overview", () => {
     page.click(page.button(C.reload));
 
     await vi.waitFor(() => expect(count("servers")).toBe("3"));
-    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CONFIG]) {
+    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CLOSING, CONFIG]) {
       expect(server.callsTo("GET", url)).toHaveLength(2);
     }
     expect(readUpdates).toHaveBeenCalledOnce();

@@ -30,7 +30,8 @@ encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail)
 community picture must be the space's ``m.room.avatar``. A profile picture has no event:
 the account's profile must show it. From then on the file goes when that event is deleted
 (``deletions``). ``release`` gives a claim up and deletes its file without that: the
-account that made it, or an admin or the owner of its community, unless suspended.
+account that made it, or an admin or the owner of its community, unless suspended or
+while the community is frozen, when everything in it stays as it is.
 ``usage`` and ``list`` show what the claims hold; ``operator_list`` is the operator's list
 of a community's files on this server (``GET
 /_usir/admin/v1/communities/{space_id}/media``, contracts/http/admin-governance.yaml).
@@ -55,6 +56,7 @@ from synapse.module_api import make_deferred_yieldable
 from synapse.module_api.errors import Codes, SynapseError
 from twisted.internet.defer import DeferredLock
 
+from usir_synapse.common.constants import NAMESPACE
 from usir_synapse.common.error_codes import (
     USIR_COMMUNITY_NOT_FOUND,
     USIR_MEDIA_ADDRESS_INVALID,
@@ -77,6 +79,9 @@ SPACE_CHILD = "m.space.child"
 #: What the app sends a file with in a channel, and the community picture's event.
 ENCRYPTED = "m.room.encrypted"
 AVATAR_TYPE = "m.room.avatar"
+#: In the space while the operator is closing the community
+#: (contracts/events/community/org.usir.community.frozen.schema.json).
+FROZEN = f"{NAMESPACE}.community.frozen"
 #: Power level of a community's admins in its space; the owner's is higher.
 ADMIN_LEVEL = 50
 LIST_PAGE = 100
@@ -442,16 +447,21 @@ class Claims:
     async def release(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id, claim = await self._own_claim(call)
         if claim.user_id != user_id:
-            if not await self._is_admin(user_id, claim.space_id):
+            if claim.space_id is None or not await self._is_admin(user_id, claim.space_id):
                 raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no such claim")
             await self._usage.check(user_id, "media.release")
+            if await self._is_frozen(claim.space_id):
+                raise SynapseError(403, "the community is being closed", Codes.FORBIDDEN)
         await self._delete_file(claim)
         return 200, {"v": 1}
 
-    async def _is_admin(self, user_id: str, space_id: str | None) -> bool:
+    async def _is_frozen(self, space_id: str) -> bool:
+        state = await self._api.get_room_state(space_id, [(FROZEN, "")])
+        event = state.get((FROZEN, ""))
+        return event is not None and event.content.get("frozen") is True
+
+    async def _is_admin(self, user_id: str, space_id: str) -> bool:
         """An admin or the owner of the community: their power level in its space."""
-        if space_id is None:
-            return False
         state = await self._api.get_room_state(space_id, [(POWER_LEVELS, ""), (MEMBER, user_id)])
         member = state.get((MEMBER, user_id))
         levels = state.get((POWER_LEVELS, ""))

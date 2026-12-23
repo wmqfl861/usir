@@ -38,6 +38,7 @@ const OVERVIEW_READS = [
   "listed_communities",
   "blocked_servers",
   "blocked_communities",
+  "closing_communities",
   "config",
 ];
 const WAIT_MS = 15_000;

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - communities and media
-  version: 0.2.1
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -240,7 +240,8 @@ paths:
         For the account that made the claim, and for the owner and admins of its community
         with an account on this server. Everyone else gets 404, as for a claim that does not
         exist. An owner or admin whose account is suspended gets 403 M_USER_SUSPENDED for the
-        claims of others.
+        claims of others, and 403 M_FORBIDDEN while the community is being closed
+        (org.usir.community.frozen).
 
 
         A file that was sent needs no release: deleting its message is enough, on any
@@ -420,6 +421,13 @@ components:
           type: string
           maxLength: 500
           description: Only while the community takes applications (join_mode approval) and has a question; absent for open and invite-only communities.
+        dissolves_ts:
+          description: >
+            Only while the operator of the community's server is closing it
+            (org.usir.community.frozen): when it will be dissolved. Until then nobody can join
+            or apply, whatever join_mode says; only someone who has an invitation already
+            still can join. The operator may give the community back before.
+          $ref: 'common.yaml#/components/schemas/TsMs'
     Usage:
       type: object
       required: [used_bytes, limit_bytes]

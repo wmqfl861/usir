@@ -525,6 +525,32 @@ def test_a_suspended_owner_deletes_only_files_of_their_own(community: Community)
     assert usage(c, BOB) == (100, 100)
 
 
+def test_nobody_deletes_the_files_of_others_from_a_frozen_community(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    admin = c.member("eve", admin=True)
+    posted, own = c.post_file(BOB, tmp_path), c.post_file(BOB, tmp_path)
+    hooks = c.server.module.ctx.hooks
+    ends = c.server.api.clock.now_ms + 7 * 86_400_000
+    resolve(hooks.freeze_community(c.space, ends))
+    c.server.settle()
+    for someone in (ANN, admin):
+        with pytest.raises(SynapseError) as raised:
+            c.post("/media/release", someone, claim_id=posted.claim_id)
+        assert (raised.value.code, raised.value.errcode) == (403, "M_FORBIDDEN")
+        assert len(c.call("GET", "/media/list", someone, space_id=c.space)["files"]) == 2
+    assert c.refused(BOB, c.reserve(BOB), 100, channel_key="files").errcode == (
+        "USIR_MEDIA_NOT_ALLOWED"
+    )
+    c.post("/media/release", BOB, claim_id=own.claim_id)  # it was theirs
+    assert (HS1, posted.media_id) in c.server.api.media
+    resolve(hooks.unfreeze_community(c.space))
+    c.server.settle()
+    c.post("/media/release", admin, claim_id=posted.claim_id)
+    assert (HS1, posted.media_id) not in c.server.api.media
+
+
 def test_a_full_community_takes_files_again_once_the_owner_deletes_one(
     community: Community, tmp_path: Path
 ) -> None:

@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The communities page: close a community created on this server, block one created on
-// another, what the directory said about the listed ones (listed-communities.tsx), and the
-// list of blocked communities, whose note can change and whose block can be lifted
-// (admin-governance.yaml). Closing cannot be undone, so the operator types
-// the space ID again. On the official server the list also offers to delist a blocked
-// community in the directory, a separate call to the directory (directory.yaml).
+// another, those that are being closed (closing-communities.tsx), what the directory said
+// about the listed ones (listed-communities.tsx), and the list of blocked communities,
+// whose note can change and whose block can be lifted (admin-governance.yaml). Closing
+// stops everybody in the community at once and can only be undone for some days, so the
+// operator types the space ID again. On the official server the list also offers to delist
+// a blocked community in the directory, a separate call to the directory (directory.yaml).
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
+import { ClosingCommunities } from "./closing-communities.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { Foreign } from "./foreign.tsx";
-import { type BlockedCommunity, type Listed, validRoomId } from "./governance.ts";
+import {
+  type BlockedCommunity,
+  type ClosingCommunity,
+  type Listed,
+  validRoomId,
+} from "./governance.ts";
 import { ListedCommunities } from "./listed-communities.tsx";
 import {
   COMMON_TEXT as C,
@@ -34,6 +41,11 @@ interface Answer {
   community: BlockedCommunity;
 }
 
+interface Closure {
+  v: 1;
+  community: ClosingCommunity;
+}
+
 const withNote = (note: string): { v: 1; note?: string } =>
   note === "" ? { v: 1 } : { v: 1, note };
 
@@ -50,6 +62,7 @@ export function CommunitiesPage({
   const [items, setItems] = useState<BlockedCommunity[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [closures, setClosures] = useState(0);
   const listing = useFailure(onSessionEnded, communityNotice);
 
   const read = (from: string | null) => {
@@ -141,10 +154,19 @@ export function CommunitiesPage({
             spaceId={spaceId}
             api={api}
             onSessionEnded={onSessionEnded}
+            onClosed={() => setClosures(closures + 1)}
             onBlocked={blocked}
           />
         )}
       </section>
+      {/* Read again after each closure of this page. */}
+      <ClosingCommunities
+        key={closures}
+        api={api}
+        onSessionEnded={onSessionEnded}
+        // What the form above says of it is no longer true, and it can be closed again.
+        onReopened={(space) => setSpaceId((current) => (current === space ? null : current))}
+      />
       <ListedCommunities api={api} onSessionEnded={onSessionEnded} />
       <section>
         <h3>{T.blocked}</h3>
@@ -189,11 +211,13 @@ function Community({
   spaceId,
   api,
   onSessionEnded,
+  onClosed,
   onBlocked,
 }: {
   spaceId: string;
   api: AdminApi;
   onSessionEnded: () => void;
+  onClosed: () => void;
   onBlocked: (community: BlockedCommunity) => void;
 }) {
   const [action, setAction] = useState<"close" | "block" | null>(null);
@@ -204,9 +228,14 @@ function Community({
   const close = async (note: string) => {
     clear();
     try {
-      await api.call<unknown>("POST", `/communities/${path}/closure`, withNote(note));
+      const answer = await api.call<Closure>(
+        "POST",
+        `/communities/${path}/closure`,
+        withNote(note),
+      );
       setAction(null);
-      setDone(T.closed);
+      setDone(T.closed(formatTime(answer.community.dissolves_ts)));
+      onClosed();
     } catch (error) {
       fail(error);
     }

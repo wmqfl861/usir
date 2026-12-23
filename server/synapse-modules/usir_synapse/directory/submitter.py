@@ -4,9 +4,10 @@
 The directory only uses what it pulls (``listing``), so a submission names just this
 server and the space (``POST /v1/submit``). Submitted are:
 
-- a change of the card's state in a local community (``on_new_event``), and the
-  dissolution or closure of one (the ``community_dissolved`` notification), after
-  ``DEBOUNCE_MS``, so that a burst of changes makes one submission;
+- a change of the card's state in a local community, or of whether the operator is
+  closing it (``on_new_event``), and the dissolution of one (the
+  ``community_dissolved`` notification), after ``DEBOUNCE_MS``, so that a burst of
+  changes makes one submission;
 - every listed community once a day, as the contract asks, so that one the directory
   delisted while this server was unreachable comes back.
 
@@ -43,6 +44,7 @@ from usir_synapse.directory.client import DirectoryClient, DirectoryUnavailable,
 from usir_synapse.directory.listing import (
     AVATAR,
     DISSOLVED,
+    FROZEN,
     LISTING,
     NAME,
     SETTINGS,
@@ -57,7 +59,7 @@ HOUR_MS = 60 * MINUTE_MS
 DAY_MS = 24 * HOUR_MS
 
 #: State events whose change can change the card or whether it is listed.
-WATCHED_TYPES = frozenset({NAME, TOPIC, AVATAR, LISTING, SETTINGS, DISSOLVED})
+WATCHED_TYPES = frozenset({NAME, TOPIC, AVATAR, LISTING, SETTINGS, DISSOLVED, FROZEN})
 DEBOUNCE_MS = 5_000
 SUBMIT_TICK_MS = MINUTE_MS
 FLUSH_TASK = "directory_submit"

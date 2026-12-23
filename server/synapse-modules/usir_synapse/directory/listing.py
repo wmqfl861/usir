@@ -40,10 +40,12 @@ AVATAR = "m.room.avatar"
 SETTINGS = f"{NAMESPACE}.community"
 LISTING = f"{NAMESPACE}.community.listing"
 DISSOLVED = f"{NAMESPACE}.community.dissolved"
+#: The operator is closing the community: for some days nobody can do anything in it.
+FROZEN = f"{NAMESPACE}.community.frozen"
 
 #: The state the card is made of; the newest of these gives updated_ts.
 CARD_TYPES = (NAME, TOPIC, AVATAR, LISTING, SETTINGS)
-STATE_KEYS = tuple((t, "") for t in (*CARD_TYPES, DISSOLVED))
+STATE_KEYS = tuple((t, "") for t in (*CARD_TYPES, DISSOLVED, FROZEN))
 
 #: Limits of CommunityCard (contracts/http/common.yaml).
 MAX_NAME = 64
@@ -132,9 +134,10 @@ def is_listed(state: Mapping[tuple[str, str], SpaceEvent]) -> bool:
     """Whether the state says the community is listed and may be: what the directory sees.
 
     A listing whose fields do not match org.usir.community.listing counts as not
-    listed, as WP2 treats it.
+    listed, as WP2 treats it. A community that is being closed is out of the directory
+    from the start, and back in it if the operator takes the closing back.
     """
-    if (DISSOLVED, "") in state:
+    if (DISSOLVED, "") in state or _content(state, FROZEN).get("frozen") is True:
         return False
     listing = _content(state, LISTING)
     if listing.get("listed") is not True or _listing_fields(listing) is None:
