@@ -30,7 +30,7 @@ impl State {
     /// See [`super::Account::may_enter`].
     pub(super) fn may_enter(
         &self,
-        server: &ServerAddress,
+        server_name: &str,
         user_id: Option<&UserId>,
         identity: &LoginIdentity,
     ) -> Result<()> {
@@ -41,7 +41,7 @@ impl State {
             _ => return Err(UsirError::invalid_input("there is an account on this phone")),
         }
         let is_other = |known: &Known| {
-            known.server.name != server.name || user_id.is_some_and(|user_id| *user_id != known.user_id)
+            known.server.name != server_name || user_id.is_some_and(|user_id| *user_id != known.user_id)
         };
         match self.account.as_ref().is_some_and(is_other) {
             true => Err(UsirError::new(
@@ -66,7 +66,7 @@ impl Inner {
     ) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        now.may_enter(&server, Some(&granted.user_id), &identity)?;
+        now.may_enter(&server.name, Some(&granted.user_id), &identity)?;
         let brings_key = match &key {
             Some(key) => {
                 // What an earlier logout has left to delete must not be the

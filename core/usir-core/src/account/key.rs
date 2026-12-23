@@ -71,6 +71,17 @@ impl Account {
         Ok(key.filter(|key| account.is_none_or(|known| known.user_id == *key.user_id())))
     }
 
+    /// Whether the key identity `user_id` can log in here at all: there is no
+    /// account on this phone, or nothing is left of it but its messages or an
+    /// archive that nobody can open. [`Self::may_enter_with_key`] says more,
+    /// once the key and the address of its server are there.
+    pub fn is_open_to_key_of(&self, user_id: &UserId) -> bool {
+        let server_name = user_id.server_name().unwrap_or_default();
+        self.state()
+            .may_enter(server_name, Some(user_id), &LoginIdentity::Key)
+            .is_ok()
+    }
+
     /// Whether [`Self::enter_with_key`] is open to `key`, which the user has
     /// brought along, as far as that can be told before the login. Fails as
     /// [`Self::may_enter`]; and with `KEY_IDENTITY_EXISTS` as long as a key

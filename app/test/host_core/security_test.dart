@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // SecurityApi, the key identities of AuthApi and links, against the core
-// library built for this machine (`cargo build -p usir-ffi` in core/ first).
-// What needs neither an account nor the network is implemented; the rest
-// says that it is not. A function with a stream never fails: an error it
-// returned would reach no listener and surface as an error nobody can catch.
+// library built for this machine (`cargo build -p usir-ffi` in core/ first),
+// without a server: signing up and in with a key has its tests in
+// core/usir-ffi/ and core/usir-core/. What needs an account is not
+// implemented yet and says so. A function with a stream never fails: an
+// error it returned would reach no listener and surface as an error nobody
+// can catch.
 @Tags(['host-core'])
 library;
 
@@ -14,12 +16,17 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 
 import '../support/core_harness.dart';
 
 const _wait = Duration(seconds: 10);
+const _password = 'correct horse battery';
+
+/// No name below `.invalid` is ever found (RFC 6761).
+const _nobody = 'nobody.invalid';
 
 /// Runs [body] and gives the errors that nobody caught while it ran or
 /// shortly after, its own included.
@@ -43,12 +50,28 @@ final _throwsUnsupported = throwsA(
   isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
 );
 
+Matcher _fails(String code, ErrorKind kind) => throwsA(
+  isA<UsirError>()
+      .having((e) => e.code, 'code', code)
+      .having((e) => e.kind, 'kind', kind),
+);
+
+final _invalidInput = _fails(
+  'USIR_CLIENT_INVALID_INPUT',
+  ErrorKind.invalidInput,
+);
+
 void main() {
   setUpAll(loadHostCore);
 
   late UsirApp core;
+  late Directory dir;
+  Future<NewKey> create(String server) => core.auth().createKeyIdentity(
+    server: server,
+    language: MnemonicLanguage.english,
+  );
   setUp(() async {
-    final dir = await Directory.systemTemp.createTemp('usir-host-core-');
+    dir = await Directory.systemTemp.createTemp('usir-host-core-');
     addTearDown(() => dir.delete(recursive: true));
     core = await UsirApp.open(
       config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
@@ -163,11 +186,6 @@ void main() {
     final space = '!${'A' * 43}';
     Future<LinkTarget> open(String link, LinkEntry entry) =>
         core.openLink(link: link, entry: entry);
-    Matcher fails(String code, ErrorKind kind) => throwsA(
-      isA<UsirError>()
-          .having((e) => e.code, 'code', code)
-          .having((e) => e.kind, 'kind', kind),
-    );
 
     // Nobody is logged in, so every server is another one.
     expect(
@@ -208,11 +226,11 @@ void main() {
     );
     await expectLater(
       open('usir://u#', const LinkEntry.scan()),
-      fails('USIR_LINK_MALFORMED', ErrorKind.invalidInput),
+      _fails('USIR_LINK_MALFORMED', ErrorKind.invalidInput),
     );
     await expectLater(
       open('usir://m#2/x', const LinkEntry.migrationScan()),
-      fails('USIR_LINK_NEWER_VERSION', ErrorKind.unsupported),
+      _fails('USIR_LINK_NEWER_VERSION', ErrorKind.unsupported),
     );
     // Verifying somebody needs the account.
     await expectLater(
@@ -226,15 +244,95 @@ void main() {
     );
   });
 
-  test('key identities fail as the caller can catch', () async {
+  test('a key identity is made and backed up on the phone', () async {
     final auth = core.auth();
-    await expectLater(
-      auth.createKeyIdentity(
-        server: 'usir.test',
-        language: MnemonicLanguage.english,
-      ),
-      _throwsUnsupported,
+    final notFound = _fails('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound);
+    expect(await auth.unregisteredKeyIdentity(), isNull);
+    final none = _fails('USIR_SECURITY_NO_KEY_IDENTITY', ErrorKind.notFound);
+    await expectLater(auth.registerKeyIdentity(), none);
+    await expectLater(auth.logInAgainWithKey(), none);
+    await expectLater(create('Usir.Test'), _invalidInput);
+
+    final key = await create(_nobody);
+    expect(key.userId(), matches(RegExp(r'^@k[a-z2-7]+:nobody\.invalid$')));
+    expect(key.serverName(), _nobody);
+    expect(key.registered(), isFalse);
+    expect(await key.backedUp(), isFalse);
+    final exists = _fails(
+      'USIR_SECURITY_KEY_IDENTITY_EXISTS',
+      ErrorKind.conflict,
     );
-    await expectLater(auth.registerKeyIdentity(), _throwsUnsupported);
+    await expectLater(create(_nobody), exists);
+    await expectLater(
+      auth.registerKeyIdentity(),
+      _fails('USIR_SECURITY_BACKUP_UNCHECKED', ErrorKind.conflict),
+    );
+
+    final words = await key.words();
+    expect(words, hasLength(12));
+    final places = await key.quiz();
+    expect(places, hasLength(3));
+    expect(await key.answerQuiz(words: ['zoo', 'zoo', 'zoo']), isFalse);
+    await expectLater(key.answerQuiz(words: ['zoo']), _invalidInput);
+    final answer = [for (final place in await key.quiz()) words[place - 1]];
+    expect(await key.answerQuiz(words: answer), isTrue);
+    expect(await key.backedUp(), isTrue);
+    await expectLater(key.words(), notFound);
+
+    // The server is what is missing now, and the key waits for it.
+    await expectLater(
+      auth.registerKeyIdentity().timeout(_wait),
+      _fails('USIR_CLIENT_NETWORK', ErrorKind.network),
+    );
+    final same = (await auth.unregisteredKeyIdentity())!;
+    expect(same.userId(), key.userId());
+    expect(await same.backedUp(), isTrue);
+    await auth.discardKeyIdentity();
+    await expectLater(key.backedUp(), notFound);
+    expect(await auth.unregisteredKeyIdentity(), isNull);
+
+    // Its words are those of no account, and reading them asks no server.
+    await expectLater(
+      auth.logInWithMnemonic(server: _nobody, mnemonic: 'zoo zoo'),
+      _fails('USIR_SECURITY_MNEMONIC_WORD_COUNT', ErrorKind.invalidInput),
+    );
+    await expectLater(
+      auth
+          .logInWithMnemonic(server: _nobody, mnemonic: words.join(' '))
+          .timeout(_wait),
+      _fails('USIR_CLIENT_NETWORK', ErrorKind.network),
+    );
+  });
+
+  test('a key file holds the key', () async {
+    final key = await create(_nobody);
+    final path = '${dir.path}/key.usir';
+    await expectLater(
+      key.saveKeyFile(path: path, password: '123456789012'),
+      _fails('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
+    );
+    await key.saveKeyFile(path: path, password: _password);
+    expect(await key.backedUp(), isFalse);
+    final wrong = _fails('USIR_BACKUP_WRONG_PASSWORD', ErrorKind.invalidInput);
+    await expectLater(
+      key.checkKeyFile(path: path, password: 'correct horse butter'),
+      wrong,
+    );
+    expect(await key.checkKeyFile(path: path, password: _password), isTrue);
+    expect(await key.backedUp(), isTrue);
+
+    final file = await core.backup().openBackup(
+      path: path,
+      password: _password,
+    );
+    final info = file.info();
+    expect(info.userId, key.userId());
+    expect(info.keyFile, isTrue);
+    expect(info.origin, BackupOrigin.unknown);
+    expect(info.canLogIn, isTrue);
+    await expectLater(
+      file.logIn().timeout(_wait),
+      _fails('USIR_CLIENT_NETWORK', ErrorKind.network),
+    );
   });
 }

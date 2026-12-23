@@ -104,7 +104,8 @@
 //! Signing up goes: [`AuthApi::create_key_identity`], the backup of the
 //! [`NewKey`] it gives, and [`AuthApi::register_key_identity`], which fails
 //! until that backup has been checked. When the app was closed in between,
-//! [`AuthApi::unregistered_key_identity`] gives the same key again. On
+//! [`AuthApi::unregistered_key_identity`] gives the same key again: it
+//! waits on this phone until the user goes on with it or drops it. On
 //! another phone the user logs in with the backup:
 //! [`AuthApi::log_in_with_mnemonic`], or `BackupApi::open_backup` and
 //! `BackupFile::log_in` for a key file.
@@ -135,6 +136,7 @@ use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
 use usir_security::mnemonic::{self, MnemonicError, Typed};
+use usir_security::stored_key::StoredKey;
 use usir_types::UsirError;
 use zeroize::Zeroizing;
 
@@ -704,11 +706,6 @@ impl AuthApi {
 
 // Key identities (WP4).
 impl AuthApi {
-    fn no_key_identities_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("key identities are not implemented yet")
-    }
-
     /// Reads `text` as 12 words, on every change of the field they are typed
     /// or pasted into. Asks no server: whether an account has them only
     /// logging in shows.
@@ -751,13 +748,17 @@ impl AuthApi {
     /// `USIR_CLIENT_INVALID_INPUT` when `server` is not a server name in
     /// lower case or an account is logged in.
     pub async fn create_key_identity(&self, server: String, language: MnemonicLanguage) -> Result<NewKey, UsirError> {
-        let _ = (server, language);
-        Err(self.no_key_identities_yet())
+        let key = self.core.account.create_key(&server, language.into()).await?;
+        Ok(NewKey::waiting(&self.core, &key))
     }
 
-    /// The key identity that this phone made and has not registered, after
-    /// the app was closed; `None` when there is none. The app asks on its
-    /// first page whether the user wants to go on with it.
+    /// The key identity that waits on this phone, after the app was closed;
+    /// `None` when there is none, or an account is here. As a rule this
+    /// phone made it and has not registered it. It can also be one whose
+    /// account the server has ([`NewKey::registered`]): the login was cut
+    /// off, or the account stayed on the user's other phone
+    /// (`SessionReason::TakeoverEnded`). The app asks on its first page
+    /// whether the user wants to go on with it.
     ///
     /// Fails with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when the phone's
     /// secure storage holds a key that cannot be read. Nobody can use that
@@ -765,22 +766,26 @@ impl AuthApi {
     /// ([`Self::discard_key_identity`]): whoever has a backup of it logs in
     /// with that.
     pub async fn unregistered_key_identity(&self) -> Result<Option<NewKey>, UsirError> {
-        Err(self.no_key_identities_yet())
+        let waiting = self.core.account.waiting_key().await?;
+        Ok(waiting.map(|key| NewKey::waiting(&self.core, &key)))
     }
 
     /// Drops the key identity that waits on this phone, or one that cannot
     /// be read. The app asks first: the words the user wrote down are
-    /// worthless when the account was never registered. Does nothing when
-    /// there is none. Fails with `USIR_SECURITY_KEY_IDENTITY_NEWER` for the
+    /// worthless when the account was never registered, and they are all
+    /// that is left of it when it was ([`NewKey::registered`]). Does nothing
+    /// when there is none. Fails with `USIR_SECURITY_KEY_IDENTITY_NEWER` for the
     /// key of a newer version of the app, and with
     /// `USIR_SECURITY_KEY_IDENTITY_IN_USE` (`Conflict`) for the one of the
     /// account that is logged in.
     pub async fn discard_key_identity(&self) -> Result<(), UsirError> {
-        Err(self.no_key_identities_yet())
+        self.core.account.discard_key().await
     }
 
     /// Registers the key identity that waits on this phone and logs in to
-    /// it. `invite_code` for a server that asks for one (`server_info`).
+    /// it; only logs in when the server has the account already
+    /// ([`NewKey::registered`]), which takes neither a puzzle nor an invite
+    /// code. `invite_code` for a server that asks for one (`server_info`).
     /// Takes seconds, as the core library first solves the server's puzzle
     /// against mass registration; `prepare_human_check` can do that ahead of
     /// time.
@@ -791,8 +796,7 @@ impl AuthApi {
     /// been checked ([`NewKey::backed_up`]), and with
     /// `USIR_SECURITY_NO_KEY_IDENTITY` when none waits.
     pub async fn register_key_identity(&self, invite_code: Option<String>) -> Result<(), UsirError> {
-        let _ = invite_code;
-        Err(self.no_key_identities_yet())
+        self.core.logins.register_key(invite_code.as_deref()).await
     }
 
     /// Logs in again to the key identity of this phone with the key that is
@@ -818,7 +822,7 @@ impl AuthApi {
     /// [`Self::discard_key_identity`], and they log in with the backup. An
     /// error changes nothing on this phone.
     pub async fn log_in_again_with_key(&self) -> Result<(), UsirError> {
-        Err(self.no_key_identities_yet())
+        self.core.logins.log_in_again_with_key().await
     }
 
     /// Logs in to a key identity on `server`, as with
@@ -838,9 +842,10 @@ impl AuthApi {
     /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
     /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
     /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
-    /// while a key identity that is not registered waits on this phone.
+    /// while one that is not registered, or another one, waits on this phone
+    /// ([`Self::unregistered_key_identity`]).
     pub async fn log_in_with_mnemonic(&self, server: String, mnemonic: String) -> Result<(), UsirError> {
-        let _ = (server, mnemonic);
-        Err(self.no_key_identities_yet())
+        let key = StoredKey::from_mnemonic(&Zeroizing::new(mnemonic), &server)?;
+        self.core.logins.log_in_with_key(key).await
     }
 }

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
-use usir_core::{HttpServers, MatrixDevices, OsRng, SystemClock};
+use usir_core::{HttpServers, KeyBackup, MatrixDevices, OsRng, SystemClock};
 use usir_types::{Clock, SecretStore, UsirError};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice, SessionState};
@@ -26,6 +26,7 @@ pub(crate) struct Core {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) account: Account,
     pub(crate) logins: Logins,
+    pub(crate) key_backup: KeyBackup,
     pub(crate) clock: Arc<dyn Clock>,
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
@@ -60,6 +61,7 @@ impl Core {
 
     pub(crate) async fn assemble(config: AppConfig, host: HostServices, parts: Parts) -> Result<Self, UsirError> {
         let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
+        let rng = parts.rng.clone();
         let account = Account::open(parts).await?;
         let (foreground, network) = (host.foreground, host.network);
         Ok(Self {
@@ -68,6 +70,7 @@ impl Core {
             measurements: Measurements::default(),
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
+            key_backup: KeyBackup::new(&account, clock.clone(), rng),
             account,
             clock,
             runtime: Handle::current(),

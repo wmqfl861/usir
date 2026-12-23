@@ -106,6 +106,7 @@ use std::sync::Arc;
 use flutter_rust_bridge::frb;
 use usir_core::OsRng;
 use usir_security::password::{Password, Weakness};
+use usir_security::stored_key::StoredKey;
 use usir_types::{UserId, UsirError};
 use zeroize::Zeroizing;
 
@@ -269,9 +270,9 @@ pub enum SecurityAlert {
     /// (`SessionPhase::SignedIn`) and this phone holds the encryption identity
     /// ([`EncryptionState::Ready`]), as setting up recovery needs its keys. The
     /// three days are counted on this phone and are in no backup; they start
-    /// again on a new phone, and after an account had one and lost it, as with
-    /// [`SecurityApi::reset_identity`]. Goes away once the account has one, and
-    /// for 30 days with [`SecurityApi::dismiss_alert`].
+    /// again on a new phone, and after an account had one and lost it. Goes
+    /// away once the account has one, and for 30 days with
+    /// [`SecurityApi::dismiss_alert`].
     RecoveryMissing,
 }
 
@@ -568,15 +569,19 @@ pub enum IdentityChange {
 /// be closed in between and get this object again.
 #[frb(opaque)]
 pub struct NewKey {
-    #[allow(dead_code, reason = "used once WP4 implements it")]
     core: Arc<Core>,
     user_id: UserId,
+    registered: bool,
 }
 
 impl NewKey {
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("new keys are not implemented yet")
+    /// `key`, which waits in `core` for a login.
+    pub(crate) fn waiting(core: &Arc<Core>, key: &StoredKey) -> Self {
+        Self {
+            core: Arc::clone(core),
+            user_id: key.user_id().clone(),
+            registered: !key.is_new(),
+        }
     }
 
     /// The account the key is for. A new account gets this ID when it is
@@ -594,10 +599,23 @@ impl NewKey {
         self.user_id.server_name().unwrap_or_default().to_owned()
     }
 
+    /// Whether the server has the account already, as far as this phone
+    /// knows (`AuthApi::unregistered_key_identity` says how that comes).
+    /// Then there is a backup, nothing shows the words, and
+    /// `AuthApi::register_key_identity` just logs in to it. As this phone
+    /// may be the only one with the key, the app says before it drops it
+    /// that without the backup the account is lost.
+    #[frb(sync)]
+    pub fn registered(&self) -> bool {
+        self.registered
+    }
+
     /// Whether a backup has been checked, by [`Self::answer_quiz`] or
-    /// [`Self::check_key_file`]; kept like the key itself.
+    /// [`Self::check_key_file`]; kept like the key itself. This and
+    /// everything below fails with `USIR_CLIENT_NOT_FOUND` once the key does
+    /// not wait any more.
     pub async fn backed_up(&self) -> Result<bool, UsirError> {
-        Err(self.not_yet())
+        self.core.key_backup.is_checked(&self.user_id).await
     }
 
     /// The 12 words in order, for the user to write down, on a page of their
@@ -605,14 +623,16 @@ impl NewKey {
     /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: from then on
     /// nothing shows them again.
     pub async fn words(&self) -> Result<Vec<String>, UsirError> {
-        Err(self.not_yet())
+        let mut words = self.core.key_backup.words(&self.user_id).await?;
+        Ok(std::mem::take(&mut *words))
     }
 
     /// Which words the app asks for, to see that the user has them: three
     /// positions from 1 to 12, in ascending order. They stay the same until
     /// they are answered.
     pub async fn quiz(&self) -> Result<Vec<u32>, UsirError> {
-        Err(self.not_yet())
+        let places = self.core.key_backup.quiz(&self.user_id).await?;
+        Ok(places.into_iter().map(|place| place as u32).collect())
     }
 
     /// The user's answer to [`Self::quiz`], the words in the order of the
@@ -622,8 +642,8 @@ impl NewKey {
     /// positions. Fails with `USIR_CLIENT_INVALID_INPUT` when there are not
     /// as many words as positions.
     pub async fn answer_quiz(&self, words: Vec<String>) -> Result<bool, UsirError> {
-        let _ = words;
-        Err(self.not_yet())
+        let words = Zeroizing::new(words);
+        self.core.key_backup.answer_quiz(&self.user_id, &words).await
     }
 
     /// Writes a key file: the key and nothing else, encrypted with
@@ -632,8 +652,9 @@ impl NewKey {
     /// ID into the file's name. Takes about a second. Fails with
     /// `USIR_SECURITY_PASSWORD_WEAK`.
     pub async fn save_key_file(&self, path: String, password: String) -> Result<(), UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        let backup = &self.core.key_backup;
+        backup.save_file(&self.user_id, path.into(), &password).await
     }
 
     /// Reads a key file back, to see that the user has it and knows the
@@ -642,8 +663,9 @@ impl NewKey {
     /// key, and the backup is checked. `false`: it holds another one. Fails
     /// like `BackupApi::open_backup` when it cannot be opened.
     pub async fn check_key_file(&self, path: String, password: String) -> Result<bool, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        let backup = &self.core.key_backup;
+        backup.check_file(&self.user_id, path.into(), &password).await
     }
 }
 

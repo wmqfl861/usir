@@ -344,7 +344,7 @@ impl Account {
     /// does. `user_id` is the account, where that is known already. To be
     /// asked before something that counts only once is used, such as a code.
     pub fn may_enter(&self, server: &ServerAddress, user_id: Option<&UserId>, identity: &LoginIdentity) -> Result<()> {
-        self.inner.state.borrow().may_enter(server, user_id, identity)
+        self.inner.state.borrow().may_enter(&server.name, user_id, identity)
     }
 
     /// Logs this phone in with what `server` gave for it, and makes the

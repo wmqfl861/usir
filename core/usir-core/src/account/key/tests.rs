@@ -374,6 +374,8 @@ async fn a_lost_archive_does_not_lose_the_account() {
         phone.edge.secrets.delete(KEY_NAME).await.unwrap();
         assert!(account.key_to_log_in_again().await.unwrap().is_none());
         account.may_enter_with_key(&world.address(), &again).await.unwrap();
+        assert!(account.is_open_to_key_of(again.user_id()));
+        assert_eq!(account.is_open_to_key_of(&key_identity([8; 16])), !account_is_known);
         phone.fail_at("open the stores");
         enter(&world, &account, from_words(KEY)).await.unwrap_err();
         phone.drop_hook();
@@ -397,6 +399,7 @@ async fn a_key_that_the_user_brings_does_not_push_another_out() {
     let account = phone.open().await;
     let address = world.address();
     let may_enter = async |account: &Account, key: &StoredKey| account.may_enter_with_key(&address, key).await;
+    let is_open_to = |keys: [&StoredKey; 2]| keys.map(|key| account.is_open_to_key_of(key.user_id()));
     let (own, other) = (from_words(KEY), from_words([8; 16]));
     may_enter(&account, &own).await.unwrap();
 
@@ -417,11 +420,14 @@ async fn a_key_that_the_user_brings_does_not_push_another_out() {
     assert_eq!(waits(&account).await, Some((key_identity(KEY), false)));
     may_enter(&account, &own).await.unwrap();
     assert_eq!(code(may_enter(&account, &other).await), exists());
+    assert_eq!(is_open_to([&own, &other]), [true, true]);
 
     // The messages here are of another account.
-    enter(&world, &account, own).await.unwrap();
+    enter(&world, &account, from_words(KEY)).await.unwrap();
     assert_eq!(code(may_enter(&account, &other).await), invalid_input());
+    assert_eq!(is_open_to([&own, &other]), [false, false]);
     account.log_out(true).await.unwrap();
+    assert_eq!(is_open_to([&own, &other]), [true, false]);
     let other_account = error(ErrorKind::Conflict, codes::OTHER_ACCOUNT);
     assert_eq!(code(may_enter(&account, &other).await), other_account);
     assert_eq!(code(enter(&world, &account, other).await), other_account);

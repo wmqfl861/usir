@@ -298,9 +298,11 @@ class BackupInfo {
   final BackupOrigin origin;
 
   /// Whether [`BackupFile::log_in`] can log in with it: it holds the key
-  /// of a key identity, and this phone has no account, or only the
-  /// messages of that one, where its login has ended
-  /// (`SessionPhase::ReadOnly`).
+  /// of a key identity, and this phone has no account, or only what is
+  /// left of that one: its messages, where its login has ended
+  /// (`SessionPhase::ReadOnly`), or an archive that nobody can read any
+  /// more (`SessionPhase::ArchiveUnavailable`, unless a newer version of
+  /// the app wrote it).
   final bool canLogIn;
 
   const BackupInfo({

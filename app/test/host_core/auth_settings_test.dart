@@ -160,7 +160,6 @@ void main() {
       auth.loginGuard,
       () => auth.setLoginGuard(passphrase: 'correct horse'),
       auth.removeLoginGuard,
-      () async => auth.logInAgainWithKey(),
       () async => settings.setNeverServer(value: true),
       () async => settings.setHideIp(value: true),
       () async => settings.setAcceptNudges(value: false),
