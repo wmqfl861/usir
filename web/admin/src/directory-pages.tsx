@@ -21,7 +21,7 @@ import {
   type StringList,
 } from "./directory.ts";
 import { EvidenceList } from "./evidence.tsx";
-import { asServerName } from "./governance.ts";
+import { blockedServerEntry } from "./governance.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
   DIRECTORY_TEXT as D,
@@ -586,7 +586,7 @@ function StringListPage({
     if (items === null) {
       return;
     }
-    const item = kind === "server" ? asServerName(draft) : asKeyword(draft);
+    const item = kind === "server" ? blockedServerEntry(draft) : asKeyword(draft);
     if (item === null) {
       setProblem(kind === "server" ? D.badServer : D.badKeyword);
       return;
@@ -603,6 +603,7 @@ function StringListPage({
 
   return (
     <Fragment>
+      {kind === "server" && <p class="hint">{D.serverHint}</p>}
       <p class="hint">{D.listHint}</p>
       <Failure text={failure} />
       {items === null ? (

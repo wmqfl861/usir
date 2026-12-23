@@ -108,6 +108,53 @@ pub fn is_hashed_room_id(s: &str) -> bool {
     }
 }
 
+fn host_text(host: &Host) -> String {
+    match host {
+        Host::Dns(name) => name.clone(),
+        Host::Ip(IpAddr::V4(ip)) => ip.to_string(),
+        Host::Ip(IpAddr::V6(ip)) => format!("[{ip}]"),
+    }
+}
+
+/// An entry of the list of refused servers as the directory keeps it
+/// (`BlockedServerEntry` in contracts/http/admin-governance.yaml): a host without a
+/// port, which refuses that server on every port, or `*.` and a domain, which refuses
+/// every server name below the domain but not the domain itself. None for anything
+/// else, also for what no server name could match. An IPv6 address gets its usual
+/// spelling, whichever was typed.
+pub fn server_entry(text: &str) -> Option<String> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    let (prefix, host) = match text.strip_prefix("*.") {
+        Some(domain) => ("*.", domain),
+        None => ("", text),
+    };
+    match ServerName::parse(host)? {
+        ServerName { port: Some(_), .. } => None,
+        ServerName {
+            host: Host::Ip(_), ..
+        } if !prefix.is_empty() => None,
+        ServerName { host, .. } => Some(format!("{prefix}{}", host_text(&host))),
+    }
+}
+
+/// Every entry that refuses this server: its host, and `*.` with each domain above it.
+pub fn matching_entries(server_name: &str) -> Vec<String> {
+    let Some(name) = ServerName::parse(server_name) else {
+        return Vec::new();
+    };
+    let mut entries = vec![host_text(&name.host)];
+    if let Host::Dns(host) = &name.host {
+        let mut rest = host.as_str();
+        while let Some((_, domain)) = rest.split_once('.') {
+            entries.push(format!("*.{domain}"));
+            rest = domain;
+        }
+    }
+    entries
+}
+
 /// The server name part of a Matrix user ID (`@localpart:server_name`), if
 /// the user ID is well formed.
 pub fn user_server_name(user_id: &str) -> Option<&str> {
@@ -177,6 +224,64 @@ mod tests {
         ] {
             assert!(!is_server_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn entries_of_refused_servers() {
+        for (typed, kept) in [
+            ("spam.example", "spam.example"),
+            ("*.spam.example", "*.spam.example"),
+            ("*.example", "*.example"),
+            ("203.0.113.7", "203.0.113.7"),
+            ("[2001:db8:0:0::1]", "[2001:db8::1]"),
+        ] {
+            assert_eq!(server_entry(typed).as_deref(), Some(kept), "{typed}");
+        }
+        for bad in [
+            "",
+            "*",
+            "*.",
+            "*.*.example",
+            "a.*.example",
+            ".example",
+            "*..example",
+            "Spam.example",
+            "spam.example:8448",
+            "*.spam.example:8448",
+            "[2001:db8::1]:8448",
+            "*.203.0.113.7",
+            "*.[2001:db8::1]",
+            "2001:db8::1",
+            "spam example",
+        ] {
+            assert_eq!(server_entry(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_entry_refuses_every_port_and_a_domain_all_names_below_it() {
+        let refused = |entry: &str, name: &str| matching_entries(name).iter().any(|e| e == entry);
+        for name in ["spam.example", "spam.example:8448", "spam.example:1"] {
+            assert!(refused("spam.example", name), "{name}");
+            assert!(!refused("*.spam.example", name), "{name}");
+            assert!(refused("*.example", name), "{name}");
+        }
+        for name in ["a.spam.example", "b.a.spam.example:443"] {
+            assert!(refused("*.spam.example", name), "{name}");
+            assert!(!refused("spam.example", name), "{name}");
+        }
+        for name in ["notspam.example", "spam.example.org", "example"] {
+            assert!(!refused("spam.example", name), "{name}");
+            assert!(!refused("*.spam.example", name), "{name}");
+        }
+        assert!(refused("203.0.113.7", "203.0.113.7:8448"));
+        assert!(!refused("*.113.7", "203.0.113.7"));
+        assert!(refused("[2001:db8::1]", "[2001:db8:0::1]:8448"));
+        assert_eq!(matching_entries("not a name"), Vec::<String>::new());
+        assert_eq!(
+            matching_entries("a.b.example:8448"),
+            ["a.b.example", "*.b.example", "*.example"]
+        );
     }
 
     #[test]

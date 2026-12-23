@@ -12,19 +12,23 @@
 //!   once. While the server is unreachable it is tried every hour; after
 //!   seven days of that the community is delisted, but still tried daily for
 //!   a while and listed again when its server answers.
+//! - Anyone can submit, and a server that is slow on purpose costs a pull its
+//!   whole time limit. So new submissions and the daily pulls have places of their
+//!   own, and among each kind those go first that have not failed yet: a flood of
+//!   the one does not hold up the other.
 //! - Time comes from a [`Clock`], so the seven days can be compressed in
 //!   tests.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::clock::Clock;
 use crate::config::RecheckConfig;
 use crate::fetch::{ListingOutcome, ListingSource, ServerCheck};
-use crate::store::{self, Claimed, FetchUpdate, Status, Store};
+use crate::store::{self, Claimed, Due, FetchUpdate, Status, Store};
 use crate::text::KeywordFilter;
 
 /// What a pull meant for the community, as the submitting server sees it.
@@ -175,6 +179,25 @@ fn status_after(update: &FetchUpdate, before: Status) -> Option<Status> {
     }
 }
 
+/// What the worker does side by side, each with its own number of places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// Communities that were listed before.
+    Known,
+    /// New submissions.
+    Submitted,
+}
+
+impl Lane {
+    /// The groups of due fetches, in the order in which they go.
+    fn groups(self) -> &'static [Due] {
+        match self {
+            Lane::Known => &[Due::Answering, Due::Failing],
+            Lane::Submitted => &[Due::Submitted],
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Worker {
     store: Store,
@@ -202,9 +225,19 @@ impl Worker {
         Ok(KeywordFilter::new(self.store.keywords().await?))
     }
 
+    /// [`Worker::pull_listing`], which has many steps with time limits of their own,
+    /// with one limit over all of them.
+    async fn pull(&self, claimed: &Claimed) -> ListingOutcome {
+        let limit = Duration::from_millis(self.config.pull_timeout_ms.unsigned_abs());
+        match tokio::time::timeout(limit, self.pull_listing(claimed)).await {
+            Ok(outcome) => outcome,
+            Err(_) => ListingOutcome::Unreachable("timeout".into()),
+        }
+    }
+
     /// Pulls a listing. Before the first successful pull of a community the
     /// server must show that it runs the U社 module and serves listings.
-    async fn pull(&self, claimed: &Claimed) -> ListingOutcome {
+    async fn pull_listing(&self, claimed: &Claimed) -> ListingOutcome {
         if !claimed.ever_listed {
             match self.source.check_server(&claimed.server_name).await {
                 ServerCheck::ServesListings => {}
@@ -219,20 +252,18 @@ impl Worker {
             .await
     }
 
-    /// Pulls one claimed community and writes the result.
-    async fn process(
-        &self,
-        claimed: Claimed,
-        filter: &KeywordFilter,
-    ) -> Result<Processed, sqlx::Error> {
+    /// Pulls one claimed community and writes the result. The keywords are read
+    /// afterwards: a pull can take long, and an operator's change counts at once.
+    async fn process(&self, claimed: Claimed) -> Result<Processed, sqlx::Error> {
         let outcome = self.pull(&claimed).await;
+        let filter = self.filter().await?;
         let now = self.clock.now_ms();
         let detail = match &outcome {
             ListingOutcome::Invalid(r) => Some((*r).to_owned()),
             ListingOutcome::Unreachable(r) => Some(r.clone()),
             _ => None,
         };
-        let (update, processed) = decide(&claimed, outcome, filter, now, &self.config);
+        let (update, processed) = decide(&claimed, outcome, &filter, now, &self.config);
         let after = status_after(&update, claimed.status);
         self.store
             .apply(&claimed.server_name, &claimed.space_id, now, update)
@@ -279,59 +310,97 @@ impl Worker {
         else {
             return Ok(None);
         };
-        let filter = self.filter().await?;
-        self.process(claimed, &filter).await.map(Some)
+        self.process(claimed).await.map(Some)
     }
 
     /// Pulls everything that is due now. Returns how many pulls ran.
     pub async fn run_once(&self) -> Result<usize, sqlx::Error> {
-        let batch_size =
-            i64::try_from(self.config.concurrency.saturating_mul(4)).unwrap_or(i64::MAX);
+        let (known, submitted) = tokio::join!(
+            self.drain(Lane::Known, || false),
+            self.drain(Lane::Submitted, || false)
+        );
+        Ok(known? + submitted?)
+    }
+
+    fn places(&self, lane: Lane) -> usize {
+        match lane {
+            Lane::Known => self.config.concurrency,
+            Lane::Submitted => self.config.pending_concurrency,
+        }
+    }
+
+    /// Up to `limit` due fetches of a lane.
+    async fn claim(&self, lane: Lane, limit: usize) -> Result<Vec<Claimed>, sqlx::Error> {
+        let mut claimed = Vec::new();
+        for which in lane.groups() {
+            let missing = i64::try_from(limit - claimed.len()).unwrap_or(i64::MAX);
+            if missing > 0 {
+                let now = self.clock.now_ms();
+                let lease_ms = self.config.lease_ms;
+                claimed.extend(self.store.claim_due(*which, now, lease_ms, missing).await?);
+            }
+        }
+        Ok(claimed)
+    }
+
+    /// Pulls what is due in one lane, so many at a time, until nothing is or `stop`
+    /// says so. A slow server holds up only its own place: the next pull starts as soon
+    /// as one is done, and while there is room, what becomes due meanwhile is looked for
+    /// as often as when nothing runs. An error is returned once the running ones are
+    /// done.
+    async fn drain(&self, lane: Lane, stop: impl Fn() -> bool) -> Result<usize, sqlx::Error> {
+        let places = self.places(lane);
+        let mut tasks = JoinSet::new();
         let mut total = 0;
+        let mut failed = None;
         loop {
-            let now = self.clock.now_ms();
-            let batch = self
-                .store
-                .claim_due(now, self.config.lease_ms, batch_size)
-                .await?;
-            if batch.is_empty() {
-                return Ok(total);
-            }
-            total += batch.len();
-            let filter = Arc::new(self.filter().await?);
-            let permits = Arc::new(Semaphore::new(self.config.concurrency));
-            let mut tasks = JoinSet::new();
-            for claimed in batch {
-                let worker = self.clone();
-                let filter = Arc::clone(&filter);
-                let permits = Arc::clone(&permits);
-                tasks.spawn(async move {
-                    let _permit = permits.acquire_owned().await;
-                    worker.process(claimed, &filter).await
-                });
-            }
-            while let Some(joined) = tasks.join_next().await {
-                match joined {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(e)) => tracing::warn!(error = %e, "writing a pull result failed"),
-                    Err(e) => tracing::warn!(error = %e, "a pull task failed"),
+            if tasks.len() < places && failed.is_none() && !stop() {
+                match self.claim(lane, places - tasks.len()).await {
+                    Ok(claimed) => {
+                        total += claimed.len();
+                        for claimed in claimed {
+                            let worker = self.clone();
+                            tasks.spawn(async move { worker.process(claimed).await });
+                        }
+                    }
+                    Err(e) => failed = Some(e),
                 }
+            }
+            let room = !tasks.is_empty() && tasks.len() < places;
+            tokio::select! {
+                done = tasks.join_next() => match done {
+                    None => return failed.map_or(Ok(total), Err),
+                    Some(Ok(Ok(_))) => {}
+                    Some(Ok(Err(e))) => tracing::warn!(error = %e, "writing a pull result failed"),
+                    Some(Err(e)) => tracing::warn!(error = %e, "a pull task failed"),
+                },
+                _ = tokio::time::sleep(self.tick()), if room => {}
             }
         }
     }
 
+    fn tick(&self) -> Duration {
+        Duration::from_millis(self.config.tick_ms)
+    }
+
     /// Runs until `shutdown` turns true.
-    pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
-        let tick = Duration::from_millis(self.config.tick_ms);
+    pub async fn run(self, shutdown: watch::Receiver<bool>) {
+        tokio::join!(
+            self.run_lane(Lane::Known, shutdown.clone()),
+            self.run_lane(Lane::Submitted, shutdown)
+        );
+    }
+
+    async fn run_lane(&self, lane: Lane, mut shutdown: watch::Receiver<bool>) {
         loop {
             if *shutdown.borrow() {
                 return;
             }
-            if let Err(e) = self.run_once().await {
+            if let Err(e) = self.drain(lane, || *shutdown.borrow()).await {
                 tracing::warn!(error = %e, "pull round failed");
             }
             tokio::select! {
-                _ = tokio::time::sleep(tick) => {}
+                _ = tokio::time::sleep(self.tick()) => {}
                 _ = shutdown.changed() => {}
             }
         }

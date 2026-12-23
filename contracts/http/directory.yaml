@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.4.1
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -25,16 +25,33 @@ info:
     response size limits. The directory stores no account and no address, except the
     accounts that the evidence of a queued report names as senders of the reported
     events, never the reporter's; caller addresses are used for rate limiting in memory
-    only. /admin/v1 is used only by the
-    governance backend, authenticated with a short-lived assertion signed by the
-    official server. The backend calls it from the browser, so /admin/v1 answers CORS
-    requests from the backend origins in the directory's configuration only, with the
-    Authorization header and without cookies. Its pages of listings and reports hold
-    50 items, and the directory records every change made through it with the
-    session_id of the assertion, what was done and to what, never the note. Request
-    bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413). The directory cannot
-    keep U+0000, so no text of a request or a card holds one: 400 for a request, and a
-    card is refused (card_invalid). The implementation is server/directory/.
+    only.
+
+    Anyone can write any server name into a request, so what one caller may use up is
+    counted per caller address: requests, submissions, and reports by number, by size and
+    by how many wait. What is counted per server name is for all callers together and
+    several times as much, so that nobody can use it up for that server. Over a limit
+    the answer is 429 M_LIMIT_EXCEEDED with retry_after_ms and Retry-After. An IPv6
+    address counts as its /64, and a /48 has as much as four callers. The directory's
+    configuration can exempt addresses from the limits per caller, such as the official
+    server's, which forwards the searches of its users.
+
+    Operators can refuse a server. The directory then takes nothing from it, neither
+    submissions nor reports: 403 USIR_DIRECTORY_REJECTED with the reason
+    server_rejected.
+
+    /admin/v1 is used only by the governance backend, authenticated with a short-lived
+    assertion signed by the official server. The backend calls it from the browser, so
+    /admin/v1 answers CORS requests from the backend origins in the directory's
+    configuration only, with the Authorization header and without cookies. Its pages
+    hold at most 50 items, and the directory records every change made through it with
+    the session_id of the assertion, what was done and to what, never the note: a change
+    and its record are stored together or not at all.
+
+    Request bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413), and have to
+    arrive within ten seconds (400). The directory cannot keep U+0000, so no text of a
+    request or a card holds one: 400 for a request, and a card is refused
+    (card_invalid). The implementation is server/directory/.
 servers:
   - url: https://directory.usir.example
 paths:
@@ -95,8 +112,9 @@ paths:
         what it pulls from that server. The directory pulls at once and waits up to 15
         seconds for the result: 202 means the listing was taken (indexed, or held for
         manual review: the answer does not say which, so the keyword list stays private),
-        the community was delisted, or the pull will be retried; 403 means the directory
-        refuses the community, with the reason. Unknown fields are ignored.
+        the community was delisted, or the pull is still to come, because it did not work
+        this time or too many others are running; 403 means the directory refuses the
+        community, with the reason. Unknown fields are ignored.
       security: []
       requestBody:
         required: true
@@ -126,8 +144,9 @@ paths:
         '429':
           description: >
             M_LIMIT_EXCEEDED with retry_after_ms and Retry-After: too many requests from
-            the caller's address, too many submissions for this server name in the last
-            hour, or too many communities of this server waiting for their first pull.
+            the caller's address in the last minute or submissions in the last hour, too
+            many submissions for this server name in the last hour, whoever sent them, or
+            too many communities of this server waiting for their first pull.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Error'}
@@ -150,11 +169,18 @@ paths:
         It checks the copy field by field: the report ID and from_server must be those of
         the announcement and the target a community; it keeps the fields of
         HandedOverReport only, never a message_key, and drops the report otherwise, as it
-        does when from_server answers the fetch with a 4xx or not at all. An
+        does when from_server answers the fetch with a 4xx or not in time. An
         announcement of a report the queue has is answered 202 and not fetched again; a
         new one of a report still waiting replaces its token. The token stays in memory
-        until the fetch. 429 when too many announcements wait for their fetch, or too
-        many came from from_server in the last hour.
+        until the fetch.
+
+        429 when too many announcements wait for their fetch, in all or from the caller's
+        address; when the caller's address has announced too many reports in the last
+        day, or reports with too much in them; or when too many came in the name of
+        from_server in the last hour, whoever sent them. Only an announcement that is
+        queued for fetching counts, so a server that has to announce a report again loses
+        nothing by it. 403 when operators refuse from_server: the reporting server does
+        not announce the report again.
       security: []
       requestBody:
         required: true
@@ -175,8 +201,14 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403':
+          description: USIR_DIRECTORY_REJECTED with the reason server_rejected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Rejected'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_DIRECTORY_REJECTED]
   /admin/v1/session:
     get:
       operationId: adminCheckAssertion
@@ -219,8 +251,9 @@ paths:
       summary: Remove, restore or approve a community
       description: >
         listed false removes the community from the index and refuses its submissions
-        until it is restored. listed true restores a removed community (it is pulled
-        again) or approves one held for review; the approval covers exactly the current
+        until it is restored, also when its server is refused in between. listed true
+        restores a removed community (it is pulled again, as soon as its server is not
+        refused) or approves one held for review; the approval covers exactly the current
         content, and a later change is reviewed again. listed true on a community in
         another status changes only the note. A note replaces the previous one, which
         stays when the request has none; status_ts changes only with the status. A
@@ -255,20 +288,31 @@ paths:
   /admin/v1/rejected_servers:
     get:
       operationId: adminGetRejectedServers
-      summary: Server names whose submissions are refused
+      summary: The servers that the directory takes nothing from
       security: [{directoryAssertion: []}]
       responses:
-        '200': {$ref: '#/components/responses/StringList'}
+        '200': {$ref: '#/components/responses/RefusedServers'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
     put:
       operationId: adminSetRejectedServers
-      summary: Replace the list of refused server names
-      description: Communities of added servers leave the index at once; those of removed servers are pulled again.
+      summary: Replace the list of refused servers
+      description: >
+        The entries work like those of a server's own block list: a server name without
+        port refuses that server on every port, "*." and a domain refuse every server
+        name below the domain but not the domain itself. Anything else is 400, also an
+        entry that no server name can match; an IPv6 address comes back in its usual
+        spelling. Communities of the servers refused now leave the index at once; those
+        of servers that no entry refuses any more are pulled again, except the ones that
+        an operator removed.
       security: [{directoryAssertion: []}]
-      requestBody: {$ref: '#/components/requestBodies/StringList'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefusedServers'}
       responses:
-        '200': {$ref: '#/components/responses/StringList'}
+        '200': {$ref: '#/components/responses/RefusedServers'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
@@ -279,7 +323,10 @@ paths:
       summary: Report queue, newest first
       description: >
         A resolved report leaves the queue reports.resolved_keep_days (in the
-        directory's configuration, 90 by default) after it was resolved.
+        directory's configuration, 90 by default) after it was resolved. Reports can be
+        large, so a page ends before their details come to more than 2 MiB, though not
+        before the first one: it can have fewer than 50 items and still have a
+        next_cursor.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
@@ -442,6 +489,14 @@ components:
         items:
           type: array
           items: {type: string, maxLength: 255, pattern: '^[^\x00]*$'}
+    RefusedServers:
+      type: object
+      required: [v, items]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        items:
+          type: array
+          items: {$ref: 'admin-governance.yaml#/components/schemas/BlockedServerEntry'}
     SearchQuery:
       type: object
       required: [v]
@@ -470,9 +525,10 @@ components:
           properties:
             reason:
               description: >
-                server_rejected: the server is on the refused list. removed: an operator
-                removed this community. not_usir_server: GET /_usir/public/v1/version did
-                not show the feature listing. creator_not_on_server: the creator or an
+                server_rejected: operators refuse the server; the only reason for a
+                report. removed: an operator removed this community. not_usir_server: GET
+                /_usir/public/v1/version did not show the feature listing.
+                creator_not_on_server: the creator or an
                 additional creator is not on the submitting server.
                 create_event_hash_mismatch: the create event's hash is not the space ID.
                 not_create_event, create_event_has_room_id, unsupported_room_version,
@@ -553,6 +609,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/StringList'}
+    RefusedServers:
+      description: The refused servers.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RefusedServers'}
     ListingPage:
       description: One page of listing entries.
       content:

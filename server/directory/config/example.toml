@@ -9,6 +9,8 @@
 listen = "127.0.0.1:8090"
 # Reverse proxies in front; with 1 the caller is the last X-Forwarded-For entry.
 trusted_proxy_hops = 1
+# How long the body of a request may take to arrive.
+body_timeout_ms = 10000
 # How long a submission waits for its first pull before answering 202.
 submit_wait_ms = 15000
 
@@ -31,24 +33,40 @@ unreachable_retry_for_ms = 2592000000     # and listed again if back within 30 d
 pending_attempts = 3
 pending_retry_ms = 600000
 tick_ms = 2000
-concurrency = 8
+concurrency = 8                     # communities listed before, at the same time
+pending_concurrency = 8             # and new submissions
+pull_timeout_ms = 30000             # one pull, with finding the server
 lease_ms = 300000
 
+# Per caller means per address: IPv4 addresses each, IPv6 addresses per /64, and a
+# /48 gets as much as four callers. A server name in a request is a claim that anyone
+# can make, so what counts per server name is for all callers together and has to be
+# much more than one caller may send.
 [limits]
-submit_per_server_per_hour = 120
 requests_per_caller_per_minute = 600
+submit_per_caller_per_hour = 240
+submit_per_server_per_hour = 2400
+# Submissions pulled right away, so that the caller hears a refusal; the others are
+# answered 202 and wait for the worker.
+immediate_pulls = 32
+immediate_pulls_per_caller = 4
 pending_per_server = 200
 page_size = 20
 max_offset = 1000
-# The official server forwards the searches of all its users.
+# Addresses without the limits per caller: the official server forwards the searches
+# of all its users.
 unlimited_callers = []
 
 [reports]
 # Reports of listed communities that servers announce; the directory fetches
 # each one back from the reporting server.
-per_server_per_hour = 100
-waiting_max = 100        # announcements waiting for their pickup, then 429
-concurrency = 4
+per_caller_per_day = 300
+per_server_per_hour = 2000
+bytes_per_caller_per_day = 67108864   # of the reports that are kept
+waiting_max = 1000                    # announcements waiting for their pickup, then 429
+waiting_per_caller = 10
+concurrency = 8
+pickup_timeout_ms = 30000             # one pickup, with finding the server
 max_copy_bytes = 6291456
 # Resolved reports leave the queue after this many days.
 resolved_keep_days = 90

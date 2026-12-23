@@ -52,7 +52,7 @@ impl ApiError {
     pub fn rejected(reason: &str) -> Self {
         ApiError::usir(
             error_codes::USIR_DIRECTORY_REJECTED,
-            "the directory refuses this community",
+            "the directory refuses this community or server",
         )
         .with_param("reason", reason)
     }
