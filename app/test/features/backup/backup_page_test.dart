@@ -8,6 +8,7 @@ library;
 
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -16,6 +17,8 @@ import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/backup/export_contacts_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
+import 'package:usir_app/features/moving/send_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -38,17 +41,24 @@ void main() {
     for (final (row, page) in [
       ('backup.export', ExportBackupPage),
       ('backup.open', OpenBackupPage),
+      ('backup.bringOver', BringOverPage),
       ('backup.contacts', ExportContactsPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);
       await goBack(tester);
     }
+    await tapOn(tester, key('backup.send'));
+    expect(find.byType(SendPage), findsOneWidget);
+    await tapOn(tester, find.byType(CloseButton));
     expect(find.text('导入到这个账号，或者只打开来看'), findsOneWidget);
+    expect(find.textContaining('这台手机先别退出登录'), findsOneWidget);
     // Nothing goes into an account that is only here to be read.
     core.phone.endSession(SessionReason.loggedOut);
     await settle(tester);
     expect(find.text('不用登录也能看'), findsOneWidget);
+    expect(key('backup.bringOver'), findsNothing);
+    expect(key('backup.send'), findsNothing);
   });
 
   testWidgets('writes down the contacts and communities', (tester) async {

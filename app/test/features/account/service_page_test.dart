@@ -13,7 +13,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
-import 'package:usir_app/shell/home_tabs.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../../support/fake_system.dart';
@@ -161,7 +161,7 @@ void main() {
       await _open(tester, LoginService.apple);
       await tapOn(tester, key('service.go'));
       expect(core.session.value.userId, _userId);
-      expect(find.byType(HomeTabs), findsOneWidget);
+      expect(find.byType(BringOverPage), findsOneWidget);
     });
 
     testWidgets('can be opened again after it was closed', (tester) async {

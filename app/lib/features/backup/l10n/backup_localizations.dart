@@ -869,6 +869,12 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'这个账号已经注销了，聊天记录没有地方可以导入。'**
   String get backupUnknownDeleted;
+
+  /// Subtitle of the row that leads to the page about bringing messages over: the ways that are there.
+  ///
+  /// In zh, this message translates to:
+  /// **'用备份文件，或者从服务器恢复'**
+  String get backupBringOver;
 }
 
 class _BackupLocalizationsDelegate

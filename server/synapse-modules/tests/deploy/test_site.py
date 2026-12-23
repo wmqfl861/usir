@@ -18,7 +18,6 @@ import shutil
 import stat
 import subprocess
 import sys
-from fnmatch import fnmatch
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -27,8 +26,6 @@ import pytest
 import yaml
 
 from tests.deploy.scripts import BASH, DEPLOY, ROOT, bash, configure
-from usir_synapse.common.router import Group
-from usir_synapse.governance.console import PATH as CONSOLE
 
 DOMAIN = "hs1.example.org"
 SITE = "www.example.org"
@@ -163,23 +160,12 @@ def test_a_website_of_its_own_name_reaches_nothing_of_the_server() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        *(f"{group.value}/v1/x" for group in Group),
-        CONSOLE,
-        f"{CONSOLE}/assets/index.js",
-        "/_matrix/client/versions",
-        "/_matrix/federation/v1/version",
-        "/_matrix/key/v2/server",
-        "/_synapse/client/x",
-        "/.well-known/matrix/client",
-    ],
-)
-def test_under_the_servers_name_the_server_keeps_its_addresses(path: str) -> None:
-    line = re.search(r"^\t@synapse path (.+)$", RULES, re.M)
-    assert line is not None
-    assert any(fnmatch(path, pattern) for pattern in line.group(1).split()), path
+def test_under_the_servers_name_it_gets_what_is_none_of_the_servers() -> None:
+    rest = RULES[RULES.index("(rest_yes) {") :]
+    assert rest.split() == ["(rest_yes)", "{", "handle", "{", "import", "website", "}", "}"]
+    # What is the server's (test_deploy_files.py) comes first.
+    caddyfile = (DEPLOY / "ingress/Caddyfile").read_text(encoding="utf-8")
+    assert caddyfile.index("\thandle @served {\n") < caddyfile.index("\timport rest_{$")
 
 
 # -- publish-site ------------------------------------------------------------------------
@@ -361,12 +347,26 @@ def test_the_build_gets_nothing_but_what_it_needs(website: Website) -> None:
     }
 
 
+def test_the_build_gets_the_signed_release_that_is_installed(website: Website) -> None:
+    """For what the guide for other servers says about install.sh."""
+    signed = website.home / "signed-release.json"
+    signed.write_text("{}\n")
+    website.published()
+    assert f"-v {signed}:/release.json:ro" in website.build()
+    assert website.environment()["USIR_SITE_SERVER_RELEASE"] == "/release.json"
+    # What is installed next may have come without a signature.
+    signed.unlink()
+    website.published()
+    assert website.mounts() == {}
+    assert "USIR_SITE_SERVER_RELEASE" not in website.environment()
+
+
 def test_the_build_knows_what_it_is_told() -> None:
     script = (DEPLOY / "publish-site.sh").read_text(encoding="utf-8")
     told = set(re.findall(r'-e "?(USIR_SITE_[A-Z_]+)=', script))
     config = (ROOT / "web/site/tools/config.ts").read_text(encoding="utf-8")
     known = set(re.findall(r"\bUSIR_SITE_[A-Z_]+", config))
-    assert len(told) == 7 and told <= known
+    assert len(told) == 8 and told <= known
 
 
 def test_what_is_given_stays_until_it_is_taken_away(website: Website, tmp_path: Path) -> None:

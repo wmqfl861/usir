@@ -27,12 +27,6 @@ class ScanLocalizationsZh extends ScanLocalizations {
   String get scanNotAllowedText => '扫二维码要用相机，请在手机的设置里允许。画面只用来找二维码，不保存，也不发给任何人。';
 
   @override
-  String get scanOpenSettings => '打开手机的设置';
-
-  @override
-  String get scanNoSettings => '打不开手机的设置，请自己到设置里找到 U社。';
-
-  @override
   String get scanBusyTitle => '相机打不开';
 
   @override
@@ -78,7 +72,9 @@ class ScanLocalizationsZh extends ScanLocalizations {
   String get scanMigrationTitle => '这是换手机用的二维码';
 
   @override
-  String get scanMigrationText => '请在旧手机的迁移页面里扫码。';
+  String scanMigrationText(String page, String button) {
+    return '换手机的话，要用旧手机来扫：打开“我的”里的“$page”，点“$button”。';
+  }
 
   @override
   String get scanWebTitle => '要打开这个网页吗？';

@@ -11,11 +11,11 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'backup_texts.dart';
 import 'l10n/backup_localizations.dart';
+import 'opened_backup.dart';
 import 'picked_file.dart';
 
 /// Has the user choose a backup file or a key file and opens it with its
-/// password. Whose it is comes on the next page, and until that closes the
-/// file stays where the core library reads it.
+/// password. Whose it is comes on the next page.
 class OpenFilePage extends StatefulWidget {
   const OpenFilePage({
     super.key,
@@ -30,10 +30,10 @@ class OpenFilePage extends StatefulWidget {
   /// Which file, and what for.
   final String intro;
 
-  /// The page about the file that is open, which is good until this page
-  /// closes. When that one closes with true, the user is through with the
-  /// file, and this page closes, too.
-  final Widget Function(BackupFile file) next;
+  /// The page about the file that is open, which stays so until this page
+  /// closes, or longer if somebody holds it. When that one closes with true,
+  /// the user is through with the file, and this page closes, too.
+  final Widget Function(OpenedBackup backup) next;
 
   @override
   State<OpenFilePage> createState() => _OpenFilePageState();
@@ -43,7 +43,7 @@ class _OpenFilePageState extends State<OpenFilePage> {
   final _open = UserAction();
   final _password = TextEditingController();
   PickedFile? _file;
-  BackupFile? _opened;
+  OpenedBackup? _opened;
 
   /// Whether the page about the file is on top of this one. It has no secret
   /// on it, so that nothing keeps the user from a screenshot there.
@@ -60,28 +60,28 @@ class _OpenFilePageState extends State<OpenFilePage> {
     _open.dispose();
     _password.dispose();
     _file?.dispose();
-    _opened?.dispose();
+    _opened?.release();
     super.dispose();
   }
 
-  Future<void> _go(String path) async {
+  Future<void> _go(FileCopy copy) async {
     final backup = CoreScope.of(context).backup();
-    BackupFile? opened;
+    BackupFile? file;
     await _open.run(
-      () async => opened = await backup.openBackup(
-        path: path,
+      () async => file = await backup.openBackup(
+        path: copy.path,
         password: _password.text,
       ),
     );
-    final file = opened;
-    if (file == null) return;
-    if (!mounted) return file.dispose();
-    _opened?.dispose();
-    _opened = file;
+    final opened = file;
+    if (opened == null) return;
+    if (!mounted) return opened.dispose();
+    _opened?.release();
+    final next = _opened = OpenedBackup(opened, copy);
     // It has done what it was for.
     _password.clear();
     setState(() => _isCovered = true);
-    final isDone = await openPage<bool>(context, widget.next(file));
+    final isDone = await openPage<bool>(context, widget.next(next));
     if (!mounted) return;
     if (isDone == true) return closePageOf(context, true);
     setState(() => _isCovered = false);
@@ -94,7 +94,7 @@ class _OpenFilePageState extends State<OpenFilePage> {
     final page = ListenableBuilder(
       listenable: Listenable.merge([_open, _password, file]),
       builder: (context, _) {
-        final path = file.path;
+        final copy = file.copy;
         return StepPage(
           heading: widget.heading,
           intro: widget.intro,
@@ -103,9 +103,9 @@ class _OpenFilePageState extends State<OpenFilePage> {
               key: const Key('file.open'),
               label: texts.backupOpenGo,
               busy: _open.running,
-              onPressed: path == null || _password.text.isEmpty
+              onPressed: copy == null || _password.text.isEmpty
                   ? null
-                  : () => _go(path),
+                  : () => _go(copy),
             ),
           ],
           children: [

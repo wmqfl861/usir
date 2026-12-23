@@ -18,6 +18,8 @@
 //   | a | b |        a table: a header row, a row of ---, then the rows; \| is a "|"
 //   `code`, **strong**, [text](/path), [text](/path#id), [text](#id)
 //   \x               x as it is, for any ASCII punctuation x
+//   ::: name         the lines up to the next ::: are only there in a build that knows
+//   :::              `name` (tools/pages.ts), with what it knows in place of {value}
 //
 // Indentation means something only in list items, and tabs are refused, so that what
 // belongs to an item is never in doubt.
@@ -47,6 +49,12 @@ export interface Document {
   links: readonly string[];
 }
 
+/**
+ * What the ::: blocks of a text can ask for: every name there is, with its values in this
+ * build, or with null when this build knows none.
+ */
+export type Known = Readonly<Record<string, Readonly<Record<string, string>> | null>>;
+
 interface Line {
   text: string;
   /** From 1, in the source file. */
@@ -70,6 +78,8 @@ const NUMBERED = /^(\d{1,3})\. (.*)$/;
 const QUOTE = /^>(?: (.*))?$/;
 const TABLE_ROW = /^\|.*\|$/;
 const TABLE_RULE = /^\|(?: *-{3,} *\|)+$/;
+const CHOICE = /^::: ([a-z]+(?:-[a-z]+)*)$/;
+const VALUE = /\{([a-z0-9_]+)\}/g;
 const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
 /** Where a link may go: a page of this website, or a section of one. */
 const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID})$`);
@@ -86,6 +96,44 @@ class Parser {
 
   error(line: number, message: string): MarkdownError {
     return new MarkdownError(`${this.where}:${line}: ${message}`);
+  }
+
+  /** The lines that this build shows, with what it knows in them. */
+  chosen(lines: readonly Line[], known: Known): Line[] {
+    const shown: Line[] = [];
+    let block: { start: number; values: Known[string] } | null = null;
+    for (const line of lines) {
+      if (block === null && line.text.startsWith(":::")) {
+        const name = CHOICE.exec(line.text)?.[1];
+        if (name === undefined || !Object.hasOwn(known, name)) {
+          throw this.error(line.number, `::: and one of ${Object.keys(known).join(", ")}`);
+        }
+        block = { start: line.number, values: known[name] ?? null };
+      } else if (line.text.startsWith(":::")) {
+        if (line.text !== ":::") {
+          throw this.error(line.number, "a ::: block ends with ::: before the next one");
+        }
+        block = null;
+      } else if (block === null) {
+        shown.push(line);
+      } else if (block.values !== null) {
+        shown.push({ ...line, text: this.filled(line, block.values) });
+      }
+    }
+    if (block !== null) {
+      throw this.error(block.start, "::: without its closing :::");
+    }
+    return shown;
+  }
+
+  private filled(line: Line, values: Readonly<Record<string, string>>): string {
+    return line.text.replace(VALUE, (all, name: string) => {
+      const value = Object.hasOwn(values, name) ? values[name] : undefined;
+      if (value === undefined) {
+        throw this.error(line.number, `${all} is not one of ${Object.keys(values).join(", ")}`);
+      }
+      return value;
+    });
   }
 
   blocks(lines: readonly Line[], top: boolean): Block[] {
@@ -457,9 +505,10 @@ export function joinLines(lines: readonly string[]): string {
 }
 
 /** Parses the text of a page; `where` names it in errors. */
-export function markdown(source: string, where: string): Document {
+export function markdown(source: string, where: string, known: Known = {}): Document {
   const parser: Parser = new Parser(where);
-  const all = source.split(/\r?\n/).map((text, i) => ({ text: text.trimEnd(), number: i + 1 }));
+  const lines = source.split(/\r?\n/).map((text, i) => ({ text: text.trimEnd(), number: i + 1 }));
+  const all = parser.chosen(lines, known);
   const tab = all.find((l) => l.text.includes("\t"));
   if (tab !== undefined) {
     throw parser.error(tab.number, "tabs are not allowed: indent with spaces");

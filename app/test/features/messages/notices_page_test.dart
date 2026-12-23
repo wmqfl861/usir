@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/features/community_admin/applications_page.dart';
+import 'package:usir_app/features/me/own_announcements_page.dart';
 import 'package:usir_app/features/messages/notices_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
@@ -38,6 +40,20 @@ void main() {
     await tapOn(tester, key('notice.demo-notice-3'));
     expect(find.byType(PrivateChatPage), findsOneWidget);
     expect(key('alert.identityChanged'), findsOneWidget);
+  });
+
+  testWidgets('opens the applications and the announcements', (tester) async {
+    final core = demoCore();
+    await pumpPage(tester, core, const NoticesPage());
+    for (final (kind, page) in [
+      (NoticeKind.joinRequest, ApplicationsPage),
+      (NoticeKind.operatorAnnouncement, OwnAnnouncementsPage),
+    ]) {
+      final notice = core.noticeList.value.firstWhere((n) => n.kind == kind);
+      await tapOn(tester, key('notice.${notice.id}'));
+      expect(find.byType(page), findsOneWidget);
+      await goBack(tester);
+    }
   });
 
   testWidgets('an answered request goes, whatever the notices say', (
@@ -82,5 +98,10 @@ void main() {
     await pumpPage(tester, core, const NoticesPage());
     expect(find.text('入群申请'), findsOneWidget);
     expect(find.text('新的举报'), findsOneWidget);
+
+    // Nothing to review there either.
+    await tapOn(tester, key('notice.application'));
+    expect(find.byType(ApplicationsPage), findsOneWidget);
+    expect(keyStarting('approve.'), findsNothing);
   });
 }

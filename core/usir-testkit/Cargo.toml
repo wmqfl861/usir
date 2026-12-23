@@ -29,6 +29,7 @@ getrandom = { workspace = true, optional = true }
 devlogin = ["dep:reqwest", "dep:rustls", "dep:getrandom"]
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

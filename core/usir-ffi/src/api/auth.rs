@@ -141,6 +141,7 @@ use zeroize::Zeroizing;
 use crate::api::security::NewKey;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
+use crate::session::report_human_check;
 
 /// A way of signing up and logging in. An account has the one it signed up
 /// with.
@@ -472,7 +473,6 @@ pub enum MnemonicProblem {
 /// See the module documentation. Obtained from [`crate::api::app::UsirApp`].
 #[frb(opaque)]
 pub struct AuthApi {
-    #[allow(dead_code, reason = "used once the defining work package adds functions")]
     core: Arc<Core>,
 }
 
@@ -482,8 +482,7 @@ impl AuthApi {
     }
 
     fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("logging in is not implemented yet")
+        UsirError::unsupported("this is not implemented yet")
     }
 
     /// What `server` says about itself, for the page on which the user
@@ -495,8 +494,7 @@ impl AuthApi {
     /// name, with `USIR_CLIENT_NETWORK` when nothing answers there, and with
     /// `USIR_LOGIN_SERVER_UNSUPPORTED` and `USIR_LOGIN_SERVER_MISMATCH`.
     pub async fn server_info(&self, server: String) -> Result<ServerInfo, UsirError> {
-        let _ = server;
-        Err(self.not_yet())
+        Ok(self.core.logins.server_info(&server).await?.into())
     }
 
     /// Solves a puzzle of `server` ahead of time, with which it keeps
@@ -515,8 +513,11 @@ impl AuthApi {
     /// waits, this gives a handle on that one. Dropping the handle does not
     /// stop it. Fails with `USIR_AUTH_METHOD_DISABLED`.
     pub async fn prepare_human_check(&self, server: String, method: LoginMethod) -> Result<TaskHandle, UsirError> {
-        let _ = (server, method);
-        Err(self.not_yet())
+        let check = self.core.logins.prepare_human_check(&server, method.into()).await?;
+        let (task, reporter) = TaskHandle::start();
+        let clock = self.core.clock.clone();
+        self.core.runtime.spawn(report_human_check(check, reporter, clock));
+        Ok(task)
     }
 
     /// Sends a code of six digits to an email address or a phone number, to
@@ -540,8 +541,8 @@ impl AuthApi {
         to: CodeAddress,
         invite_code: Option<String>,
     ) -> Result<CodeSent, UsirError> {
-        let _ = (server, to, invite_code);
-        Err(self.not_yet())
+        let (to, invite_code) = (to.into(), invite_code.as_deref());
+        Ok(self.core.logins.send_code(&server, &to, invite_code).await?.into())
     }
 
     /// Logs in with the code that [`Self::send_login_code`] sent, or signs
@@ -556,8 +557,9 @@ impl AuthApi {
     /// `M_LIMIT_EXCEEDED` and `USIR_LOGIN_OTHER_ACCOUNT`; and with
     /// `USIR_CLIENT_INVALID_INPUT` when no code was sent.
     pub async fn log_in_with_code(&self, code: String, login_guard: Option<String>) -> Result<LoginOutcome, UsirError> {
-        let _ = (code, login_guard);
-        Err(self.not_yet())
+        let login_guard = login_guard.map(Zeroizing::new);
+        let guard = login_guard.as_ref().map(|guard| guard.as_str());
+        Ok(self.core.logins.log_in_with_code(&code, guard).await?.into())
     }
 
     /// Starts logging in to `server` with a Google or an Apple account: gives
@@ -597,7 +599,7 @@ impl AuthApi {
     /// [`LoginIdentity::Key`] as long as the phone still has the key of a
     /// key identity, which is not in the archive, and `None` otherwise.
     pub async fn login_identity(&self) -> Result<Option<LoginIdentity>, UsirError> {
-        Err(self.not_yet())
+        Ok(self.core.account.login_identity().await?.map(Into::into))
     }
 
     /// Ends the takeover on the new phone (`SessionPhase::TakeoverPending`):
@@ -613,7 +615,7 @@ impl AuthApi {
     /// (`SessionReason::TakeoverEnded`), which this fails with, too:
     /// `USIR_AUTH_TAKEOVER_NOT_FOUND`.
     pub async fn complete_takeover(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        self.core.account.complete_takeover().await
     }
 
     /// Logs out. With `keep_messages` they stay on this phone, to read and
@@ -621,7 +623,9 @@ impl AuthApi {
     /// calls this without it; else everything of the account is deleted
     /// from this phone, messages, keys and settings
     /// (`SessionPhase::SignedOut`). The key of a key identity leaves the
-    /// phone either way.
+    /// phone either way. Only while the messages cannot be opened
+    /// (`SessionPhase::ArchiveUnavailable`) does keeping them change
+    /// nothing: the key stays as well.
     ///
     /// The app says first what the user could lose: without the 12 words or
     /// the key file a key identity is gone, so it offers to check them now
@@ -644,8 +648,7 @@ impl AuthApi {
     /// cannot be reached, it still lists this phone until the user logs in
     /// somewhere.
     pub async fn log_out(&self, keep_messages: bool) -> Result<(), UsirError> {
-        let _ = keep_messages;
-        Err(self.not_yet())
+        self.core.account.log_out(keep_messages).await
     }
 
     /// Deletes the account on its server for good. `keep_messages` is about

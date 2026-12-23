@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# What UsirCore.framework hands out (Xcode's EXPORTED_SYMBOLS_FILE). The
+# linker leaves out of it whatever nothing here needs. Without the list, all
+# 30000 functions of the static library would be handed out and kept.
+
+# The Dart side of flutter_rust_bridge looks its functions up by name.
+_frb*
+_store_dart_post_cobject
+
+# C and Swift of this pod (Core/), for the app and its notification extension.
+_usir_*
+_$s8UsirCore*

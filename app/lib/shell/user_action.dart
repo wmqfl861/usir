@@ -121,17 +121,18 @@ class UserAction extends ChangeNotifier {
 class UserTask extends UserAction {
   TaskProgress? _progress;
   Future<void> Function()? _stop;
+  bool _isUnderWay = false;
+
+  /// Whether the task is there. Until then the core library looks at what the
+  /// user has given it, which it may refuse.
+  bool get isUnderWay => _isUnderWay;
 
   /// How far it is; null while nothing runs, and until the core library has
   /// said so.
   TaskProgress? get progress => _progress;
 
   /// How much of it is done, from 0 to 1; null while nobody knows.
-  double? get part => switch (_progress) {
-    TaskProgress(:final done, :final total?) when total > BigInt.zero =>
-      done / total,
-    _ => null,
-  };
+  double? get part => _progress?.part;
 
   /// Whether [stop] can end it now.
   bool get canStop => _stop != null;
@@ -144,6 +145,7 @@ class UserTask extends UserAction {
     required Future<void> Function() stop,
   }) async {
     _stop = stop;
+    _isUnderWay = true;
     _notify();
     final updates = progress.listen((progress) {
       _progress = progress;
@@ -154,6 +156,7 @@ class UserTask extends UserAction {
     } finally {
       _progress = null;
       _stop = null;
+      _isUnderWay = false;
       unawaited(updates.cancel());
     }
   }
@@ -190,4 +193,13 @@ class ActionError extends StatelessWidget {
       ),
     },
   );
+}
+
+/// How far something is, as a line on the page shows it.
+extension TaskProgressPart on TaskProgress {
+  /// How much of it is done, from 0 to 1; null while nobody knows.
+  double? get part => switch (total) {
+    final total? when total > BigInt.zero => done / total,
+    _ => null,
+  };
 }

@@ -15,8 +15,8 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/address_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/l10n/account_localizations.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/generated/usir_error_codes.g.dart';
-import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
@@ -92,8 +92,8 @@ void main() {
     expect(canTap(tester, key('code.go')), isFalse);
     await _typeCode(tester);
     expect(core.session.value.userId, _userId);
-    // Into the account that was there, and so straight to the tabs.
-    expect(find.byType(HomeTabs), findsOneWidget);
+    // Into the account that was there, and so to what it had before.
+    expect(find.byType(BringOverPage), findsOneWidget);
     expect(find.byType(CodePage), findsNothing);
   });
 

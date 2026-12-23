@@ -200,6 +200,49 @@ describe("code, quotes and tables", () => {
   });
 });
 
+describe("a ::: block", () => {
+  const known = { "a-release": { number: "7", hash: "0a1b" }, later: null };
+  const shown = (text: string) => markdown(`# T\n\n${text}\n`, "p.md", known).body.text;
+  const refused = (text: string) => {
+    try {
+      shown(text);
+    } catch (e) {
+      expect(e).toBeInstanceOf(MarkdownError);
+      return (e as Error).message;
+    }
+    throw new Error("not refused");
+  };
+
+  it("is there when the build knows its name, with what it knows", () => {
+    const text = "::: a-release\n## No. {number} {#no}\n\n```\necho {hash} | {number}\n```\n:::";
+    expect(shown(`Before\n\n${text}\n\nafter {number}`)).toBe(
+      '<p>Before</p>\n<h2 id="no">No. 7</h2>\n<pre><code>echo 0a1b | 7</code></pre>\n<p>after {number}</p>',
+    );
+  });
+
+  it("is not there when the build knows nothing for it, nor are its headings and links", () => {
+    const text = "x\n\n::: later\n## Later {#later}\n\n[{when}](/later)\n:::";
+    expect(markdown(`# T\n\n${text}\n`, "p.md", known)).toMatchObject({ headings: [], links: [] });
+    expect(shown(text)).toBe("<p>x</p>");
+    // A page of nothing else has no text.
+    expect(refused("::: later\nx\n:::")).toBe("p.md:1: a page has more than its title");
+  });
+
+  it("is refused with a name or a value that nobody knows, or without its end", () => {
+    expect(refused("::: other\nx\n:::")).toBe("p.md:3: ::: and one of a-release, later");
+    expect(refused("::: constructor\nx\n:::")).toBe("p.md:3: ::: and one of a-release, later");
+    expect(refused(":::")).toBe("p.md:3: ::: and one of a-release, later");
+    expect(refused("::: a-release\nof {date}\n:::")).toBe(
+      "p.md:4: {date} is not one of number, hash",
+    );
+    expect(refused("::: a-release\n{constructor}\n:::")).toMatch(/^p\.md:4: \{constructor\}/);
+    expect(refused("x\n\n::: later\nx")).toBe("p.md:5: ::: without its closing :::");
+    expect(refused("::: later\n::: a-release\nx\n:::")).toMatch(/^p\.md:4: a ::: block ends/);
+    // The line that an error names is that of the file.
+    expect(refused("::: later\nx\n:::\n\n## No id")).toMatch(/^p\.md:7: /);
+  });
+});
+
 describe("inline", () => {
   it("has code, strong text and links to this website's pages", () => {
     expect(body("用 `usir-admin --help`，**最重要**的是[隐私说明](/privacy#reports)。")).toBe(

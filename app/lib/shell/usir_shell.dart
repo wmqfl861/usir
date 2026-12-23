@@ -8,12 +8,15 @@ import '../features/account/l10n/account_localizations.dart';
 import '../features/backup/l10n/backup_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
+import '../features/community_admin/l10n/community_admin_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
 import '../features/directory/l10n/directory_localizations.dart';
 import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/measure/l10n/measure_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
+import '../features/moving/l10n/moving_localizations.dart';
+import '../features/pictures/l10n/pictures_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import '../features/security/l10n/security_localizations.dart';
@@ -146,12 +149,15 @@ class UsirFrame extends StatelessWidget {
     RecoveryLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
+    CommunityAdminLocalizations.delegate,
     DirectoryLocalizations.delegate,
     ConversationLocalizations.delegate,
     MeLocalizations.delegate,
     ScanLocalizations.delegate,
     MeasureLocalizations.delegate,
     SecurityLocalizations.delegate,
+    MovingLocalizations.delegate,
+    PicturesLocalizations.delegate,
   ];
 
   static final _light = usirTheme(Brightness.light);

@@ -107,15 +107,18 @@ PODS:
   - Strange/Core (2.0)
   - usir_rust_builder (0.0.1):
     - Flutter
+    - UsirCore
+  - UsirCore (0.0.1)
 DEPENDENCIES:
   - Flutter (from `Flutter`)
 """)
     listed = tmp_path / "cocoapods.yaml"
     write(listed, "pods:\n  Flutter: BSD-3-Clause\n  integration_test: BSD-3-Clause\n  usir_rust_builder: AGPL-3.0-only\n")
     found, errors = pods(lock, listed)
-    # Our own pod is under the project's license; only third-party copyleft fails.
+    # Our own pods are under the project's license; only third-party copyleft fails.
     assert found == [
         ("Flutter", "BSD-3-Clause"),
+        ("UsirCore", "AGPL-3.0-only"),
         ("integration_test", "BSD-3-Clause"),
         ("usir_rust_builder", "AGPL-3.0-only"),
     ]

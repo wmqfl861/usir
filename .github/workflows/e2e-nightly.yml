@@ -401,9 +401,10 @@ jobs:
   # WP1: the acceptance of the one-step script. Two fresh machines (containers with
   # systemd and nothing else installed) each run the documented command, federate, and
   # are closed to the outside but for the documented ports. The first has the community
-  # directory as well. Then the second moves to a third machine from its backup, and the
-  # first comes back from one, goes on without the directory and gets it again: about 9
-  # minutes. The second and the third machine have one core and 2 GB, the least
+  # directory and the website as well. Then the second moves to a third machine from its
+  # backup, and the first comes back from one, goes on without the directory and gets it
+  # again, while the website moves to the server's own name and goes: about 10 minutes.
+  # The second and the third machine have one core and 2 GB, the least
   # server/deploy/README.md gives. All four systems that the script supports. On a
   # failure the script prints the machines' logs itself.
   two-servers:

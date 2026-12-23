@@ -9,6 +9,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/login_draft.dart';
 import '../common/common.dart';
 import '../keys/key_file_log_in_page.dart';
 import '../keys/l10n/keys_localizations.dart';
@@ -16,12 +17,16 @@ import 'archive_page.dart';
 import 'backup_texts.dart';
 import 'l10n/backup_localizations.dart';
 import 'open_file_page.dart';
+import 'opened_backup.dart';
 import 'transfer_page.dart';
 
 /// Opens a backup file or a key file, with or without an account on this
 /// phone. Closes with true once the user has imported it.
 class OpenBackupPage extends StatelessWidget {
-  const OpenBackupPage({super.key});
+  const OpenBackupPage({super.key, this.onLoggedIn});
+
+  /// The same as [BackupFilePage.onLoggedIn].
+  final ValueChanged<LoggedIn>? onLoggedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +34,7 @@ class OpenBackupPage extends StatelessWidget {
     return OpenFilePage(
       heading: texts.backupOpen,
       intro: texts.backupOpenIntro,
-      next: (file) => BackupFilePage(file: file),
+      next: (backup) => BackupFilePage(backup: backup, onLoggedIn: onLoggedIn),
     );
   }
 }
@@ -37,12 +42,17 @@ class OpenBackupPage extends StatelessWidget {
 /// A file that is open: whose it is, from when, and what the user can do
 /// with it here and now. Whoever writes a file chooses its password and the
 /// account it names, so that neither says where it comes from: only the core
-/// library can tell ([BackupInfo.origin]).
+/// library can tell ([BackupInfo.origin]). Closes with true once the user has
+/// imported it.
 class BackupFilePage extends StatefulWidget {
-  const BackupFilePage({super.key, required this.file});
+  const BackupFilePage({super.key, required this.backup, this.onLoggedIn});
 
-  /// The file, which stays open as long as this page.
-  final BackupFile file;
+  /// The file, which stays open as long as this page is there.
+  final OpenedBackup backup;
+
+  /// Takes what a login with the file ended with, on a phone without an
+  /// account ([LoginDraft.onLoggedIn]).
+  final ValueChanged<LoggedIn>? onLoggedIn;
 
   @override
   State<BackupFilePage> createState() => _BackupFilePageState();
@@ -67,6 +77,12 @@ class _BackupFilePageState extends State<BackupFilePage> {
   bool _hadGap = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.backup.hold();
+  }
+
+  @override
   void dispose() {
     _import
       ..stop()
@@ -75,6 +91,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
       ..stop()
       ..dispose();
     _archive?.dispose();
+    widget.backup.release();
     super.dispose();
   }
 
@@ -100,7 +117,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
   Future<void> _take({required bool acceptDamaged}) async {
     TransferReport? report;
     final isDone = await _import.run(() async {
-      final task = await widget.file.importIntoAccount(
+      final task = await widget.backup.file.importIntoAccount(
         acceptDamaged: acceptDamaged,
       );
       report = await _import.follow(
@@ -120,7 +137,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
   Future<void> _onRead() async {
     ReadOnlyArchive? archive;
     await _read.run(() async {
-      final task = await widget.file.openReadOnly();
+      final task = await widget.backup.file.openReadOnly();
       archive = await _read.follow(
         task.wait(),
         progress: task.progress(),
@@ -145,12 +162,12 @@ class _BackupFilePageState extends State<BackupFilePage> {
         builder: (context, _) {
           final texts = BackupLocalizations.of(context);
           if (_import.running) {
-            return TransferPage(heading: texts.backupImporting, task: _import);
+            return TransferPage.ofTask(_import, heading: texts.backupImporting);
           }
           if (_read.running) {
-            return TransferPage(heading: texts.backupReading, task: _read);
+            return TransferPage.ofTask(_read, heading: texts.backupReading);
           }
-          final info = widget.file.info();
+          final info = widget.backup.file.info();
           final hasGap =
               security?.alerts.contains(SecurityAlert.keyHistoryMissing) ??
               false;
@@ -188,8 +205,13 @@ class _BackupFilePageState extends State<BackupFilePage> {
           UsirButton(
             key: const Key('backup.logIn'),
             label: texts.backupLogIn,
-            onPressed: () =>
-                openPage<void>(context, KeyFileAccountPage(file: widget.file)),
+            onPressed: () => openPage<void>(
+              context,
+              KeyFileAccountPage(
+                backup: widget.backup,
+                onLoggedIn: widget.onLoggedIn,
+              ),
+            ),
           ),
         if (canImport)
           UsirButton(

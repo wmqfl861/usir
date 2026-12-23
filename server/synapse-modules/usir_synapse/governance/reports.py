@@ -39,10 +39,10 @@ Each account may report ``governance.reports_per_day`` times a day (429
 
 The admin API (admin-governance.yaml) lists reports, shows one without the content of
 its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts`` and in
-the governance log), records an outcome and takes it back. The content of a report
-resolved for ``governance.report_retention_days`` is deleted, and the files with it; the
-results stay. Logs carry report IDs and counts, never accounts, rooms, comments or
-content.
+the governance log), records an outcome and takes it back. Of a report resolved for
+``governance.report_retention_days`` the content is deleted, the files with it, and who
+reported and in what words; what was reported, the check results and the outcome stay.
+Logs carry report IDs and counts, never accounts, rooms, comments or content.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ logger = logging.getLogger(__name__)
 DAY_MS = 24 * 60 * 60 * 1000
 REPORTS_PER_DAY = "governance.reports_per_day"
 REPORT_RETENTION_DAYS = "governance.report_retention_days"
-#: The content of resolved reports is deleted by this task, hourly.
+#: What is kept of a resolved report for a while only is deleted by this task, hourly.
 PURGE_TASK = "governance_report_content"
 PURGE_INTERVAL_MS = 60 * 60 * 1000
 
@@ -151,7 +151,7 @@ def define_tunables(tunables: Tunables) -> None:
     tunables.define(
         REPORT_RETENTION_DAYS,
         90,
-        doc="处理完的举报，证据的内容保留多少天，之后删掉内容，只留核对结果",
+        doc="处理完的举报，证据的内容、举报人和说明保留多少天，之后删掉，只留核对和处理的结果",
         minimum=0,
         maximum=3650,
     )
@@ -398,6 +398,7 @@ class Report:
     #: ``recipients`` of the submit answer, this server's own entry left out.
     recipients: list[dict[str, Any]]
     source_report_id: str | None = None
+    #: None for a report another server handed over, and once it was deleted.
     reporter: str | None = None
     comment: str | None = None
     listed: bool | None = None
@@ -555,13 +556,15 @@ class ReportStore:
             (outcome, note, ts, report_id),
         )
 
-    async def delete_content(self, resolved_before_ts: int) -> int:
-        """Deletes the content of the evidence of reports resolved before the time."""
+    async def forget(self, resolved_before_ts: int) -> int:
+        """Deletes the content of the evidence, who reported and the comment of the
+        reports resolved before the time; of how many."""
         return await self._db.run_db_interaction(
-            "usir_governance_report_content_delete",
+            "usir_governance_report_forget",
             _execute_txn,
-            "UPDATE usir_governance_reports SET content = NULL"
-            " WHERE content IS NOT NULL AND resolved_ts IS NOT NULL AND resolved_ts < ?",
+            "UPDATE usir_governance_reports SET content = NULL, reporter = NULL, comment = NULL"
+            " WHERE resolved_ts IS NOT NULL AND resolved_ts < ?"
+            " AND (content IS NOT NULL OR reporter IS NOT NULL OR comment IS NOT NULL)",
             (resolved_before_ts,),
         )
 
@@ -932,15 +935,15 @@ class Reports:
         return items
 
     async def purge(self) -> int:
-        """Deletes the content of reports resolved for the retention period, and the files
-        kept with it."""
+        """Deletes the content of reports resolved for the retention period, the files kept
+        with it, who reported and the comment."""
         days = int(self._tunables.get(REPORT_RETENTION_DAYS))
-        deleted = await self.store.delete_content(self._clock_ms() - days * DAY_MS)
-        if deleted:
-            logger.info("deleted the evidence content of %d resolved reports", deleted)
+        reports = await self.store.forget(self._clock_ms() - days * DAY_MS)
+        if reports:
+            logger.info("deleted the content and the reporter of %d resolved reports", reports)
         if self._files is not None:
             await self._files.tidy()
-        return deleted
+        return reports
 
 
 # ---- The admin API ---------------------------------------------------------------------

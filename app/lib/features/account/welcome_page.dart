@@ -38,7 +38,7 @@ class WelcomePage extends StatefulWidget {
   final SessionReason? reason;
 
   /// Takes what a login ended with.
-  final ValueChanged<LoginOutcome> onLoggedIn;
+  final ValueChanged<LoggedIn> onLoggedIn;
 
   @override
   State<WelcomePage> createState() => _WelcomePageState();
@@ -217,7 +217,7 @@ class _WelcomePageState extends State<WelcomePage> {
                               expand: false,
                               onPressed: () => openPage<void>(
                                 context,
-                                const OpenBackupPage(),
+                                OpenBackupPage(onLoggedIn: widget.onLoggedIn),
                               ),
                             ),
                           ],

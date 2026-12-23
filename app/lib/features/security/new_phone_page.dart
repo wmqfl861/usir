@@ -12,6 +12,8 @@ import '../account/read_only_page.dart';
 import '../common/common.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
+import '../moving/l10n/moving_localizations.dart';
+import '../moving/send_page.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_value.dart';
 import 'remove_device.dart';
@@ -136,6 +138,18 @@ class _NewPhonePageState extends State<NewPhonePage> {
         NoticeCard(
           title: texts.securityNewPhoneYou,
           text: texts.securityNewPhoneYouText,
+          actions: [
+            UsirButton(
+              key: const Key('newPhone.send'),
+              label: MovingLocalizations.of(context).movingSend,
+              rank: ButtonRank.plain,
+              expand: false,
+              onPressed: isBusy
+                  ? null
+                  : () =>
+                        openPage<void>(context, const SendPage(), modal: true),
+            ),
+          ],
         ),
         NoticeCard(
           tone: Tone.danger,

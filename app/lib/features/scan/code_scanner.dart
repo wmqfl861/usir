@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
 import '../../shell/code_camera.dart';
+import '../../shell/phone_settings.dart';
 import '../../shell/system_services.dart';
 import '../common/common.dart';
 import 'l10n/scan_localizations.dart';
@@ -100,6 +101,7 @@ class _CodeScannerState extends State<CodeScanner> {
     final camera = _camera = _system!.openCamera();
     _codes = camera.codes.listen(_onSeen);
     _looking = true;
+    _afterBreak();
   }
 
   void _close() {
@@ -127,12 +129,17 @@ class _CodeScannerState extends State<CodeScanner> {
     _looking = look;
     if (look) {
       camera.resume();
-      _givenBefore = true;
-      _forgetLater();
+      _afterBreak();
     } else {
       camera.pause();
       _forget?.cancel();
     }
+  }
+
+  /// Another page may also have covered this one while it worked on the code.
+  void _afterBreak() {
+    _givenBefore = true;
+    _forgetLater();
   }
 
   void _onSeen(String text) {
@@ -152,12 +159,6 @@ class _CodeScannerState extends State<CodeScanner> {
   void _forgetLater() {
     _forget?.cancel();
     _forget = Timer(CodeScanner.rest, () => _given = null);
-  }
-
-  Future<void> _openSettings() async {
-    final opened = await _system!.openAppSettings();
-    if (opened || !mounted) return;
-    toast(context, ScanLocalizations.of(context).scanNoSettings);
   }
 
   @override
@@ -201,13 +202,7 @@ class _CodeScannerState extends State<CodeScanner> {
         icon: Icons.no_photography_outlined,
         title: texts.scanNotAllowedTitle,
         text: texts.scanNotAllowedText,
-        action: UsirButton(
-          key: const Key('scan.settings'),
-          label: texts.scanOpenSettings,
-          rank: ButtonRank.secondary,
-          expand: false,
-          onPressed: _openSettings,
-        ),
+        action: const PhoneSettingsButton(key: Key('scan.settings')),
       ),
       CameraState.busy => PagePlaceholder(
         icon: Icons.videocam_off_outlined,

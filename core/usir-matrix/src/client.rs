@@ -59,9 +59,9 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport,
-    check_encryptable, codes as matrix_codes, rooms_left, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
+    Membership, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
+    ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
 use usir_types::room_creation;
 use usir_types::{
@@ -1106,6 +1106,28 @@ impl MatrixGateway for MatrixClient {
             access_token: session.tokens.access_token,
             refresh_token: session.tokens.refresh_token,
         })
+    }
+
+    async fn log_out(&self) -> Result<()> {
+        self.own_user()?;
+        let answer = self.client.matrix_auth().logout().await;
+        match answer.map_err(|e| http_error("log out", &e)) {
+            Err(e) if !e.is_login_over() => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        self.own_user()?;
+        let answer = self.client.devices().await;
+        let listed = answer.map_err(|e| http_error("list the devices", &e))?.devices;
+        // The addresses that they came from stay out.
+        let devices = listed.into_iter().map(|device| LoggedInDevice {
+            device_id: DeviceId::new(device.device_id.as_str()),
+            display_name: device.display_name,
+            last_seen: device.last_seen_ts.map(|ts| Timestamp::from_millis(ts.0.into())),
+        });
+        Ok(devices.collect())
     }
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {

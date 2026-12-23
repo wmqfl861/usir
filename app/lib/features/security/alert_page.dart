@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
-import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../backup/backup_file_page.dart';
@@ -17,6 +16,7 @@ import '../keys/key_file_check_page.dart';
 import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
+import '../moving/bring_over_page.dart';
 import 'intruder_page.dart';
 import 'l10n/security_localizations.dart';
 import 'log_out_page.dart';
@@ -91,31 +91,22 @@ class _IdentityReplacedPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = SecurityLocalizations.of(context);
-    return CoreValue(
-      stream: (core) => core.security().securityState(),
-      builder: (context, state) => StepPage(
-        heading: alertTitle(context, SecurityAlert.identityReplaced),
-        intro: alertText(context, SecurityAlert.identityReplaced),
-        actions: [
-          UsirButton(
-            key: const Key('alert.notMe'),
-            label: texts.securityAlertReplacedNotMe,
-            onPressed: () => replacePage<void>(context, const IntruderPage()),
-          ),
-          UsirButton(
-            key: const Key('alert.me'),
-            label: texts.securityAlertReplacedMe,
-            rank: ButtonRank.secondary,
-            onPressed: () => tell(
-              context,
-              title: texts.securityAlertReplacedMeTitle,
-              text: texts.securityAlertReplacedMeText(
-                (state?.keyIdentity ?? false) ? 'key' : 'other',
-              ),
-            ),
-          ),
-        ],
-      ),
+    return StepPage(
+      heading: alertTitle(context, SecurityAlert.identityReplaced),
+      intro: alertText(context, SecurityAlert.identityReplaced),
+      actions: [
+        UsirButton(
+          key: const Key('alert.notMe'),
+          label: texts.securityAlertReplacedNotMe,
+          onPressed: () => replacePage<void>(context, const IntruderPage()),
+        ),
+        UsirButton(
+          key: const Key('alert.me'),
+          label: texts.securityAlertReplacedMe,
+          rank: ButtonRank.secondary,
+          onPressed: () => replacePage<void>(context, const BringOverPage()),
+        ),
+      ],
     );
   }
 }

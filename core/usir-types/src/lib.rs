@@ -15,7 +15,7 @@
 //!
 //! | Interface | File | Defined by |
 //! | --- | --- | --- |
-//! | [`MatrixGateway`] | `matrix.rs` | WP3 (minimal version by 0B) |
+//! | [`MatrixGateway`], [`Devices`] | `matrix.rs` | WP3 (minimal version by 0B) |
 //! | [`CryptoGateway`] | `crypto.rs` | WP3 |
 //! | [`ServerApi`] | `server_api.rs` | WP3 |
 //! | [`Archive`] | `archive.rs` | WP3 |
@@ -33,11 +33,13 @@
 //! reads: [`canonical_json`] (`contracts/formats/signing.md`, by WP4), and
 //! [`key_rotation`], the transition secret of a key rotation, which the
 //! implementations of [`CryptoGateway`] share. The implementations of
-//! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves.
+//! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves,
+//! and [`community`] has what names a community.
 
 pub mod archive;
 pub mod canonical_json;
 pub mod clock;
+pub mod community;
 pub mod connectivity;
 pub mod constants;
 pub mod conversation;
@@ -62,6 +64,7 @@ pub use futures::stream::BoxStream;
 
 pub use archive::Archive;
 pub use clock::Clock;
+pub use community::{CommunityRef, JoinMode};
 pub use connectivity::{Connectivity, NetworkState};
 pub use conversation::ConversationBackend;
 pub use crypto::{CryptoGateway, DeviceKey, MasterKey};
@@ -69,7 +72,7 @@ pub use error::{ErrorKind, ErrorParams, Result, UsirError};
 pub use identity::IdentityProvider;
 pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
-pub use matrix::MatrixGateway;
+pub use matrix::{Devices, MatrixGateway};
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
 pub use secret_store::{SecretBytes, SecretStore};

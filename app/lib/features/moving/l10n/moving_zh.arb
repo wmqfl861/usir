@@ -1,0 +1,720 @@
+{
+  "@@locale": "zh",
+  "movingTitle": "把聊天记录带过来",
+  "@movingTitle": {
+    "description": "Title of the page where the user brings the messages of the account over to this phone"
+  },
+  "movingTakeover": "账号还在另一台手机上。先把聊天记录带过来，再在这里开始用：那时那台手机会退出登录，就不能再从它那里带了。",
+  "@movingTakeover": {
+    "description": "Below movingTitle, while the account is still in use on another phone"
+  },
+  "movingBack": "账号登录好了，以前的聊天记录还不在这台手机上。",
+  "@movingBack": {
+    "description": "Below movingTitle, right after logging in to an account that is on no other phone"
+  },
+  "movingNotHeld": "这台手机上没有账号的加密密钥，读不了也发不了加密的消息。用下面的一种办法把它带过来。",
+  "@movingNotHeld": {
+    "description": "Below movingTitle, when this phone has not got the encryption keys of the account"
+  },
+  "movingMore": "把以前的聊天记录带到这台手机上。",
+  "@movingMore": {
+    "description": "Below movingTitle, when nothing is wrong and the user wants earlier messages"
+  },
+  "movingWays": "选一种办法",
+  "@movingWays": {
+    "description": "Title of the list of ways"
+  },
+  "movingTakeoverStay": "带过来以前不要关掉 App：关得太久，这次登录会取消。",
+  "@movingTakeoverStay": {
+    "description": "Below the ways, while the account is still in use on another phone"
+  },
+  "movingFile": "用备份文件",
+  "@movingFile": {
+    "description": "Way: open a backup file"
+  },
+  "movingFileText": "导出以前的聊天记录都在里面。",
+  "@movingFileText": {
+    "description": "Below movingFile"
+  },
+  "movingFileTakeoverText": "在旧手机的“我的”里导出，再到这里打开。导出以前的聊天记录都在里面。",
+  "@movingFileTakeoverText": {
+    "description": "Below movingFile, while the old phone is still logged in"
+  },
+  "movingFileHere": "导入刚才的备份文件",
+  "@movingFileHere": {
+    "description": "Way: import the backup file that the user has just logged in with"
+  },
+  "movingFileHereText": "{date} 以前的聊天记录都在里面，不用再输密码。",
+  "@movingFileHereText": {
+    "description": "Below movingFileHere. date is a date and time.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "movingServer": "从服务器恢复",
+  "@movingServer": {
+    "description": "Way: get back what the server still has. Also the title of its page"
+  },
+  "movingServerText": "只有服务器还留着的。两台手机直接传的私聊不在服务器上。",
+  "@movingServerText": {
+    "description": "Below movingServer"
+  },
+  "movingNone": "这些办法都没有了",
+  "@movingNone": {
+    "description": "Row below the ways: the user can use none of them"
+  },
+  "movingNoneText": "重新设置加密，从现在开始用。",
+  "@movingNoneText": {
+    "description": "Below movingNone"
+  },
+  "movingCame": "带过来了。还缺什么的话，再用另一种办法补上。",
+  "@movingCame": {
+    "description": "Notice once something came over"
+  },
+  "movingIsHere": "已经带过来",
+  "@movingIsHere": {
+    "description": "For screen readers, after a way that the user has used: what it brings is here"
+  },
+  "movingStart": "开始使用",
+  "@movingStart": {
+    "description": "Button: goes on to the app once the messages are here"
+  },
+  "movingWithout": "不带聊天记录，直接开始用",
+  "@movingWithout": {
+    "description": "Button: ends the takeover without the messages of the other phone"
+  },
+  "movingWithoutTitle": "不带聊天记录？",
+  "@movingWithoutTitle": {
+    "description": "Title of the question before the takeover ends without the messages"
+  },
+  "movingWithoutText": "那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。",
+  "@movingWithoutText": {
+    "description": "What happens when the takeover ends without the messages"
+  },
+  "movingWithoutKeys": "加密密钥也还没有带过来：没有它，这台手机读不了也发不了加密的消息，私聊也不行。",
+  "@movingWithoutKeys": {
+    "description": "Added to movingWithoutText, or on its own, when this phone has not got the encryption keys either"
+  },
+  "movingCancel": "取消登录",
+  "@movingCancel": {
+    "description": "Button: gives the takeover up"
+  },
+  "movingCancelTitle": "取消登录？",
+  "@movingCancelTitle": {
+    "description": "Title of the question before the takeover is given up after something came over"
+  },
+  "movingCancelText": "账号留在那台手机上，和原来一样。这台手机以前要是没有它的聊天记录，刚才带过来的会删掉。",
+  "@movingCancelText": {
+    "description": "What giving the takeover up does"
+  },
+  "movingLater": "以后再说",
+  "@movingLater": {
+    "description": "Button: goes on to the app, and brings the messages over another time"
+  },
+  "movingLaterTitle": "先不带过来？",
+  "@movingLaterTitle": {
+    "description": "Title of the question before the user leaves it for later"
+  },
+  "movingLaterText": "以后也能做：在“我的”的“{page}”里。",
+  "@movingLaterText": {
+    "description": "Where the user finds it later. page is the title of a page.",
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "movingRestoreIntro": "把服务器还留着的消息取回来：社群里的，和经过服务器的私聊。",
+  "@movingRestoreIntro": {
+    "description": "Below the title movingServer: what comes back"
+  },
+  "movingRestoreNot": "这些取不回来",
+  "@movingRestoreNot": {
+    "description": "Title of the list of what does not come back"
+  },
+  "movingRestoreDirect": "两台手机直接传的消息",
+  "@movingRestoreDirect": {
+    "description": "In that list"
+  },
+  "movingRestoreDirectText": "它们从来不在服务器上，只有旧手机和备份文件里有。",
+  "@movingRestoreDirectText": {
+    "description": "Below movingRestoreDirect"
+  },
+  "movingRestoreOld": "放得太久的消息",
+  "@movingRestoreOld": {
+    "description": "In that list: messages that the server has deleted since"
+  },
+  "movingRestoreOldText": "服务器到期就删，私聊往往只留几天。",
+  "@movingRestoreOldText": {
+    "description": "Below movingRestoreOld"
+  },
+  "movingRestoreContacts": "你确认过哪些联系人",
+  "@movingRestoreContacts": {
+    "description": "In that list: which contacts the user has confirmed or checked"
+  },
+  "movingRestoreContactsText": "这台手机不知道。以前的私聊会一个一个再问你，当面核对过的要再核对一次。",
+  "@movingRestoreContactsText": {
+    "description": "Below movingRestoreContacts"
+  },
+  "movingRestoreLocked": "把服务器还留着的消息取回来：社群里的，和经过服务器的私聊。它们是加密的，选一种办法打开。",
+  "@movingRestoreLocked": {
+    "description": "Below movingServer instead of movingRestoreIntro, when the user has a choice of what opens the messages: their old phone, or the recovery key or password"
+  },
+  "movingRecoveryNone": "这个账号没有设过恢复密钥",
+  "@movingRecoveryNone": {
+    "description": "Notice: the account has neither a recovery key nor a recovery password"
+  },
+  "movingRecoveryNoneText": "{hasPhone, select, true{只能在旧手机上确认，或者用备份文件。} other{只能用备份文件，或者重新设置加密。}}",
+  "@movingRecoveryNoneText": {
+    "description": "Below movingRecoveryNone. hasPhone says whether the old phone is still logged in.",
+    "placeholders": {
+      "hasPhone": {
+        "type": "String"
+      }
+    }
+  },
+  "movingSecret": "{kind, select, key{输入恢复密钥} password{输入恢复密码} other{输入恢复密钥或者恢复密码}}",
+  "@movingSecret": {
+    "description": "Button, and the title of the page that it opens: the user enters what they have kept for a new phone. kind is key, password or other, where the app does not know which of the two it is.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "movingSecretText": "{kind, select, key{是设置它的那次，让你抄下来或者存进密码管理器的一长串字符。} password{是你为换手机设的那个密码，不是登录保护口令。} other{是你为换手机留的那一个，不是登录保护口令。}}",
+  "@movingSecretText": {
+    "description": "Below that title: which one it is",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "movingSecretField": "{kind, select, key{恢复密钥} password{恢复密码} other{恢复密钥或者恢复密码}}",
+  "@movingSecretField": {
+    "description": "Label of the field on that page",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "movingSecretKeyHint": "分大小写，空格可以不输",
+  "@movingSecretKeyHint": {
+    "description": "Below the field for the recovery key"
+  },
+  "movingRestoreGo": "开始恢复",
+  "@movingRestoreGo": {
+    "description": "Button: starts restoring"
+  },
+  "movingOldPhoneGo": "用旧手机确认",
+  "@movingOldPhoneGo": {
+    "description": "Button: asks the old phone"
+  },
+  "movingRestoring": "正在从服务器恢复",
+  "@movingRestoring": {
+    "description": "Title while it runs"
+  },
+  "movingRestored": "恢复好了",
+  "@movingRestored": {
+    "description": "Title once it is done"
+  },
+  "movingRestoredText": "打开聊天和频道时，以前的消息会自己出来。",
+  "@movingRestoredText": {
+    "description": "Below movingRestored"
+  },
+  "movingRestoredLocked": "以前加密的消息打不开",
+  "@movingRestoredLocked": {
+    "description": "Title of a notice: the server has no keys for earlier messages"
+  },
+  "movingRestoredLockedText": "服务器上没有能打开它们的密钥，旧手机或者备份文件里才有。",
+  "@movingRestoredLockedText": {
+    "description": "Below movingRestoredLocked"
+  },
+  "movingErrorKeyMalformed": "这不是完整的恢复密钥：少了几个字符，或者有的写错了。",
+  "@movingErrorKeyMalformed": {
+    "description": "The user has typed something that is no recovery key"
+  },
+  "movingErrorSecretWrong": "不对。后来换过恢复密钥或者恢复密码的，要用新的那个。",
+  "@movingErrorSecretWrong": {
+    "description": "It is not the recovery key or password that the account has now"
+  },
+  "movingErrorIncomplete": "服务器上没有账号的加密密钥，再试一次也没有用。用旧手机或者备份文件。",
+  "@movingErrorIncomplete": {
+    "description": "Error: the server has a recovery key or password for the account, but not the encryption keys that it should open"
+  },
+  "movingErrorMismatch": "服务器上的加密密钥对不上",
+  "@movingErrorMismatch": {
+    "description": "Title of a warning: the server shows other encryption keys for the account than the ones that the recovery key opens"
+  },
+  "movingErrorMismatchText": "服务器上存着的，和账号现在用的不是同一套。可能有人进了你的账号，重新设置了加密。",
+  "@movingErrorMismatchText": {
+    "description": "Below movingErrorMismatch: the encryption keys that the server gives back are not the ones that the account shows to others now"
+  },
+  "movingErrorMismatchGo": "看看怎么办",
+  "@movingErrorMismatchGo": {
+    "description": "Button in that warning: leads to what the user should do"
+  },
+  "movingWait": "到旧手机上确认",
+  "@movingWait": {
+    "description": "Title on the new phone while the old one has not answered"
+  },
+  "movingWaitText": "在旧手机上打开 U社，最上面有一行“{strip}”。点它，再点“{button}”。",
+  "@movingWaitText": {
+    "description": "Below movingWait. strip is the text at the top of the old phone, button the button to tap there.",
+    "placeholders": {
+      "strip": {
+        "type": "String"
+      },
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingWaiting": "在等旧手机",
+  "@movingWaiting": {
+    "description": "Next to a progress bar on the new phone"
+  },
+  "movingNoPhone": "没有找到旧手机",
+  "@movingNoPhone": {
+    "description": "Title: there is no other phone that could answer"
+  },
+  "movingNoPhoneText": "账号没有登录在别的手机上，或者那台手机上也没有加密密钥。",
+  "@movingNoPhoneText": {
+    "description": "Below movingNoPhone"
+  },
+  "movingCompare": "图案和顺序都一样吗？",
+  "@movingCompare": {
+    "description": "Title above seven emoji on both phones"
+  },
+  "movingCompareText": "把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。",
+  "@movingCompareText": {
+    "description": "Below movingCompare"
+  },
+  "movingSame": "一样",
+  "@movingSame": {
+    "description": "Button: the emoji are the same"
+  },
+  "movingDiffers": "不一样",
+  "@movingDiffers": {
+    "description": "Button: the emoji are not the same"
+  },
+  "movingOther": "再看另一台手机",
+  "@movingOther": {
+    "description": "Title once the user has said on this phone that they are the same"
+  },
+  "movingOtherText": "在那台手机上也点“{button}”。",
+  "@movingOtherText": {
+    "description": "Below movingOther. button is movingSame.",
+    "placeholders": {
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingGiven": "新手机确认好了",
+  "@movingGiven": {
+    "description": "Title on the old phone once the new one has the encryption keys"
+  },
+  "movingGivenText": "它有加密密钥了，接下来在它上面做。做完之前，这台手机先别退出登录。",
+  "@movingGivenText": {
+    "description": "Below movingGiven"
+  },
+  "movingEnded": "没有确认成",
+  "@movingEnded": {
+    "description": "Title: the two phones are through, without a result"
+  },
+  "movingEndedText": "有一台手机取消了，或者等得太久。什么都没有变。",
+  "@movingEndedText": {
+    "description": "Below movingEnded"
+  },
+  "movingAgain": "再试一次",
+  "@movingAgain": {
+    "description": "Button: starts it once more"
+  },
+  "movingDiffered": "图案不一样，已经停下",
+  "@movingDiffered": {
+    "description": "Title: the user has said that the emoji differ"
+  },
+  "movingDifferedText": "可能有人夹在两台手机中间。加密密钥没有交出去。",
+  "@movingDifferedText": {
+    "description": "Below movingDiffered"
+  },
+  "movingDifferedNew": "先别在这个网络里再试。用恢复密钥或者备份文件，或者换一个网络再来。",
+  "@movingDifferedNew": {
+    "description": "What to do then, on the new phone"
+  },
+  "movingDifferedOld": "要是你没有在登录新手机，就是有人进了你的账号。",
+  "@movingDifferedOld": {
+    "description": "What to do then, on the old phone"
+  },
+  "movingDifferedGo": "看看是谁在登录",
+  "@movingDifferedGo": {
+    "description": "Button on the old phone: leads to the devices that are logged in"
+  },
+  "movingPhones": "换手机",
+  "@movingPhones": {
+    "description": "Title of a section"
+  },
+  "movingPhonesText": "要换到另一台手机：在那台手机上登录这个账号，再照它上面说的做。做完之前，这台手机先别退出登录。",
+  "@movingPhonesText": {
+    "description": "Below that section: what the user does with a new phone"
+  },
+  "movingAskedStrip": "有一台手机在等你确认",
+  "@movingAskedStrip": {
+    "description": "At the top of every page of the old phone: a new one asks for the encryption keys"
+  },
+  "movingAsked": "是你在登录新手机吗？",
+  "@movingAsked": {
+    "description": "Title of the page that this opens"
+  },
+  "movingAskedText": "有一台手机登录了你的账号，请这台手机把加密密钥交给它。交出去以后，它就能看你的全部消息。",
+  "@movingAskedText": {
+    "description": "Below movingAsked"
+  },
+  "movingAskedCalled": "有人叫你这样做？",
+  "@movingAskedCalled": {
+    "description": "Title of a warning on that page"
+  },
+  "movingAskedCalledText": "不管他说自己是谁、为了什么事，都点“{button}”：他想看你的全部消息。",
+  "@movingAskedCalledText": {
+    "description": "Below movingAskedCalled. button is movingNotMe.",
+    "placeholders": {
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingGive": "把加密密钥交给新手机",
+  "@movingGive": {
+    "description": "What the user agrees to: the phone asks them to unlock it for this"
+  },
+  "movingMe": "是我，去核对图案",
+  "@movingMe": {
+    "description": "Button: the user is logging in there"
+  },
+  "movingNotMe": "不是我",
+  "@movingNotMe": {
+    "description": "Button: they are not"
+  },
+  "movingAskedGone": "那台手机不再等了",
+  "@movingAskedGone": {
+    "description": "Title: the new phone does not ask any more"
+  },
+  "movingAskedGoneText": "它取消了，或者等得太久。是你自己在登录的话，在那台手机上再来一次。",
+  "@movingAskedGoneText": {
+    "description": "Below movingAskedGone"
+  },
+  "movingEmoji": "{number, select, 0{狗} 1{猫} 2{狮子} 3{马} 4{独角兽} 5{猪} 6{大象} 7{兔子} 8{熊猫} 9{公鸡} 10{企鹅} 11{乌龟} 12{鱼} 13{章鱼} 14{蝴蝶} 15{花} 16{树} 17{仙人掌} 18{蘑菇} 19{地球} 20{月亮} 21{云} 22{火} 23{香蕉} 24{苹果} 25{草莓} 26{玉米} 27{披萨} 28{蛋糕} 29{爱心} 30{笑脸} 31{机器人} 32{帽子} 33{眼镜} 34{扳手} 35{圣诞老人} 36{点赞} 37{雨伞} 38{沙漏} 39{闹钟} 40{礼物} 41{灯泡} 42{书} 43{铅笔} 44{回形针} 45{剪刀} 46{锁} 47{钥匙} 48{锤子} 49{电话} 50{旗子} 51{火车} 52{自行车} 53{飞机} 54{火箭} 55{奖杯} 56{足球} 57{吉他} 58{小号} 59{铃铛} 60{船锚} 61{耳机} 62{文件夹} 63{图钉} other{}}",
+  "@movingEmoji": {
+    "description": "Name of an emoji by its number in the Matrix specification (\"SAS method: emoji\"), below its picture. Two phones show seven of them, and the user compares: a name for each, all different.",
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "movingWaitingNew": "在等新手机",
+  "@movingWaitingNew": {
+    "description": "Next to a progress bar on the old phone"
+  },
+  "movingVerify": "核对图案",
+  "@movingVerify": {
+    "description": "Title of the page where two phones show emoji to compare, while it starts"
+  },
+  "movingPhone": "从旧手机直接传",
+  "@movingPhone": {
+    "description": "Way: the old phone sends everything straight to this one"
+  },
+  "movingPhoneText": "两台手机放在一起，聊天记录和密钥全都过来。",
+  "@movingPhoneText": {
+    "description": "What movingPhone brings, and what it needs"
+  },
+  "movingSend": "传到新手机",
+  "@movingSend": {
+    "description": "On the old phone: button and title of the page that scans the QR code of the new phone and sends everything to it"
+  },
+  "movingSendText": "两台手机放在一起，把聊天记录和密钥全都传过去",
+  "@movingSendText": {
+    "description": "Below movingSend, in a list"
+  },
+  "movingShow": "用旧手机扫这个码",
+  "@movingShow": {
+    "description": "Heading of the page on the new phone that shows a QR code"
+  },
+  "movingShowText": "两台手机连同一个 Wi-Fi。在旧手机上打开 U社，点最上面的“{strip}”，再点“{button}”。",
+  "@movingShowText": {
+    "description": "Below movingShow. strip is securityNewPhoneStrip and button is movingSend, as they stand on the old phone",
+    "placeholders": {
+      "strip": {
+        "type": "String"
+      },
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingShowCode": "给旧手机扫的二维码",
+  "@movingShowCode": {
+    "description": "For screen readers: the QR code on the new phone"
+  },
+  "movingShowAgain": "刚才没有连上。这是新的码，再扫一次。",
+  "@movingShowAgain": {
+    "description": "Notice on the page with the QR code, after an attempt that failed"
+  },
+  "movingThisPhone": "这台手机的编号",
+  "@movingThisPhone": {
+    "description": "On the new phone: the identifier of the device"
+  },
+  "movingThisPhoneText": "旧手机扫完会显示同样的编号。这个码只给自己的旧手机扫。",
+  "@movingThisPhoneText": {
+    "description": "Below movingThisPhone"
+  },
+  "movingConnecting": "正在连接",
+  "@movingConnecting": {
+    "description": "Heading while the two phones connect"
+  },
+  "movingConnectingOld": "正在连接旧手机",
+  "@movingConnectingOld": {
+    "description": "On the new phone, below movingConnecting"
+  },
+  "movingConnectingNew": "正在连接新手机",
+  "@movingConnectingNew": {
+    "description": "On the old phone, below movingConnecting"
+  },
+  "movingDigits": "在新手机上输入这六位数字",
+  "@movingDigits": {
+    "description": "Heading on the old phone, above six digits"
+  },
+  "movingDigitsText": "新手机靠它认出这台手机。只输到你手里的那一台上，不要告诉别人。",
+  "@movingDigitsText": {
+    "description": "Below movingDigits"
+  },
+  "movingEnter": "输入旧手机上的六位数字",
+  "@movingEnter": {
+    "description": "Heading on the new phone, above a field for six digits"
+  },
+  "movingEnterText": "它们现在就在旧手机的屏幕上。",
+  "@movingEnterText": {
+    "description": "Below movingEnter"
+  },
+  "movingEnterField": "六位数字",
+  "@movingEnterField": {
+    "description": "Label of the field for the six digits"
+  },
+  "movingEnterWrong": "不对。再看一眼旧手机的屏幕。",
+  "@movingEnterWrong": {
+    "description": "Error below the field: these are not the digits"
+  },
+  "movingNoDigits": "旧手机上没有数字？",
+  "@movingNoDigits": {
+    "description": "Title of a warning on the new phone, below the field for the digits"
+  },
+  "movingNoDigitsText": "那连上来的就不是它，可能有人在冒充。马上停下。",
+  "@movingNoDigitsText": {
+    "description": "Below movingNoDigits: somebody else has connected in place of the old phone"
+  },
+  "movingNoDigitsGo": "没有数字，停下",
+  "@movingNoDigitsGo": {
+    "description": "Button below movingNoDigitsText"
+  },
+  "movingComing": "正在传过来",
+  "@movingComing": {
+    "description": "Heading on the new phone while everything comes over"
+  },
+  "movingGoing": "正在传过去",
+  "@movingGoing": {
+    "description": "Heading on the old phone while everything goes to the new one"
+  },
+  "movingStayBoth": "传完以前，两台手机都停在这一页，不要锁屏，也不要分开太远。",
+  "@movingStayBoth": {
+    "description": "Below movingComing and movingGoing"
+  },
+  "movingAllHere": "都过来了",
+  "@movingAllHere": {
+    "description": "Heading on the new phone when it is done"
+  },
+  "movingAllHereText": "{messages} 条消息，来自 {conversations} 个聊天和频道。",
+  "@movingAllHereText": {
+    "description": "Below movingAllHere",
+    "placeholders": {
+      "messages": {
+        "type": "int"
+      },
+      "conversations": {
+        "type": "int"
+      }
+    }
+  },
+  "movingAllSent": "都传过去了",
+  "@movingAllSent": {
+    "description": "Heading on the old phone when it is done"
+  },
+  "movingAllSentText": "接着在新手机上点“{button}”，这台手机就会退出登录。这里的聊天记录还留着，只能看。",
+  "@movingAllSentText": {
+    "description": "Below movingAllSent. button is movingStart, as it stands on the new phone",
+    "placeholders": {
+      "button": {
+        "type": "String"
+      }
+    }
+  },
+  "movingLeftOut": "有 {count} 条读不出来，没有传。别的都在。",
+  "@movingLeftOut": {
+    "description": "Notice when it is done: this many entries could not be read",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "movingUpdate": "还有这一版 App 读不了的内容",
+  "@movingUpdate": {
+    "description": "Title of a notice on the new phone when it is done"
+  },
+  "movingUpdateText": "先不要开始使用：更新这台手机上的 App，再从旧手机传一次。",
+  "@movingUpdateText": {
+    "description": "Below movingUpdate"
+  },
+  "movingStopped": "已经停下",
+  "@movingStopped": {
+    "description": "Heading: the user stopped it on one of the phones"
+  },
+  "movingStoppedText": "什么都没有传。",
+  "@movingStoppedText": {
+    "description": "Below movingStopped, when nothing had come over yet"
+  },
+  "movingStoppedPart": "已经到新手机上的会留着，再来一次只传还缺的。",
+  "@movingStoppedPart": {
+    "description": "Below movingStopped, when a part had come over"
+  },
+  "movingBroken": "传到一半断了",
+  "@movingBroken": {
+    "description": "Heading: the connection broke while everything was on its way"
+  },
+  "movingBrokenText": "两台手机上什么都没有丢。再来一次，只传还缺的。",
+  "@movingBrokenText": {
+    "description": "Below movingBroken"
+  },
+  "movingFar": "两台手机连不上",
+  "@movingFar": {
+    "description": "Heading: the two phones do not reach each other"
+  },
+  "movingFarText": "把它们连到同一个 Wi-Fi，再扫一次。有的 Wi-Fi 不让手机互相连接，比如酒店里的：换一个网络，或者改用备份文件。",
+  "@movingFarText": {
+    "description": "Below movingFar"
+  },
+  "movingRefusedNew": "没有连上旧手机",
+  "@movingRefusedNew": {
+    "description": "Heading on the new phone: whatever has connected is not the old phone, or the digits were wrong three times"
+  },
+  "movingRefusedNewText": "连上来的不是它，或者六位数字输错了三次。可能有人在冒充它。什么都没有带过来。",
+  "@movingRefusedNewText": {
+    "description": "Warning below movingRefusedNew"
+  },
+  "movingRefusedOld": "新手机没有接受",
+  "@movingRefusedOld": {
+    "description": "Heading on the old phone: the new one has turned it away"
+  },
+  "movingRefusedOldText": "六位数字输错了三次，或者连上的不是正在登录的那台手机。什么都没有传过去。",
+  "@movingRefusedOldText": {
+    "description": "Warning below movingRefusedOld"
+  },
+  "movingRefusedGo": "换一个网络再来，或者改用备份文件。",
+  "@movingRefusedGo": {
+    "description": "What to do after movingRefusedNewText and movingRefusedOldText"
+  },
+  "movingFailed": "没有传成",
+  "@movingFailed": {
+    "description": "Heading: it did not work for another reason, which stands below"
+  },
+  "movingScanText": "在新手机上登录这个账号，选“{way}”，再扫它屏幕上的码。两台手机连同一个 Wi-Fi。",
+  "@movingScanText": {
+    "description": "Below the picture of the camera on the old phone. way is movingPhone, as it stands on the new phone",
+    "placeholders": {
+      "way": {
+        "type": "String"
+      }
+    }
+  },
+  "movingScanMissing": "换手机可以改用备份文件。",
+  "@movingScanMissing": {
+    "description": "Instead of the picture on a phone without a camera"
+  },
+  "movingScanAgain": "再扫一次",
+  "@movingScanAgain": {
+    "description": "Button on the old phone: back to the camera"
+  },
+  "movingOtherPhone": "这不是正在登录的那台手机",
+  "@movingOtherPhone": {
+    "description": "Title: the QR code is not of the phone that is logging in to the account"
+  },
+  "movingOtherPhoneText": "先在新手机上登录这个账号，再扫它屏幕上的码。什么都没有传出去。",
+  "@movingOtherPhoneText": {
+    "description": "Below movingOtherPhone"
+  },
+  "movingVersions": "两台手机上的 App 版本不一样",
+  "@movingVersions": {
+    "description": "Title: the two phones cannot understand each other"
+  },
+  "movingVersionsText": "把两台都更新到最新版，再扫一次。",
+  "@movingVersionsText": {
+    "description": "Below movingVersions"
+  },
+  "movingNotCode": "这不是新手机上的码",
+  "@movingNotCode": {
+    "description": "Title: the user has scanned some other QR code on the old phone"
+  },
+  "movingNotCodeText": "这里只扫自己的新手机屏幕上的那一个。",
+  "@movingNotCodeText": {
+    "description": "Below movingNotCode"
+  },
+  "movingSendAsk": "全都传给这台手机？",
+  "@movingSendAsk": {
+    "description": "Heading on the old phone after scanning"
+  },
+  "movingSendAskText": "{kind, select, key{全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。} other{全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能冒充你发消息。}}",
+  "@movingSendAskText": {
+    "description": "Below movingSendAsk: what goes there, and what that means. The kind is key for a key identity, whose own key goes as well.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "movingNewPhone": "新手机的编号",
+  "@movingNewPhone": {
+    "description": "On the old phone: the identifier of the new one"
+  },
+  "movingNewPhoneText": "和新手机屏幕上的编号一样，才是那一台。",
+  "@movingNewPhoneText": {
+    "description": "Below movingNewPhone"
+  },
+  "movingSendCalled": "有人叫你来扫码？",
+  "@movingSendCalled": {
+    "description": "Title of a warning on the old phone after scanning"
+  },
+  "movingSendCalledText": "没有人有理由让你在这里扫码，说是为了“取消登录”也一样：让你扫的人想拿走你的全部聊天记录。新手机必须在你自己手里。",
+  "@movingSendCalledText": {
+    "description": "Below movingSendCalled"
+  },
+  "movingSendGo": "它在我手里，开始传",
+  "@movingSendGo": {
+    "description": "Button on the old phone: the user has compared the identifier and has the new phone in their hands"
+  },
+  "movingSendReason": "把聊天记录和密钥传到新手机",
+  "@movingSendReason": {
+    "description": "In the dialog of the system that asks for the screen lock"
+  },
+  "movingLocalNetwork": "“本地网络”打开了吗？",
+  "@movingLocalNetwork": {
+    "description": "Below movingFarText, on an iPhone: title of a notice about the permission with this name in the settings of iOS"
+  },
+  "movingLocalNetworkText": "没有这个权限，iPhone 连不到旁边的手机。在手机的设置里打开。",
+  "@movingLocalNetworkText": {
+    "description": "Below movingLocalNetwork, above a button that opens the settings"
+  }
+}

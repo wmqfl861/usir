@@ -8,10 +8,12 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'backup_texts.dart';
 import 'l10n/backup_localizations.dart';
+import 'opened_backup.dart';
 
 /// A file that the user has chosen in the system's dialog, as a copy that
 /// the core library can open. A page creates one in its state, shows it with
-/// a [FileField] and disposes of it there, which deletes the copy.
+/// a [FileField] and disposes of it there, which deletes the copy unless
+/// somebody still holds that.
 class PickedFile extends ChangeNotifier {
   PickedFile(this._system, {this.limit});
 
@@ -21,12 +23,15 @@ class PickedFile extends ChangeNotifier {
   /// known: a larger one is not copied.
   final int? limit;
 
-  String? _path;
+  FileCopy? _copy;
   String _name = '';
   bool _disposed = false;
 
-  /// Where the copy is; `null` before the user has chosen a file.
-  String? get path => _path;
+  /// The copy; `null` before the user has chosen a file.
+  FileCopy? get copy => _copy;
+
+  /// Where the copy is.
+  String? get path => _copy?.path;
 
   /// What the file was called where the user has it.
   String get name => _name;
@@ -34,25 +39,25 @@ class PickedFile extends ChangeNotifier {
   /// Lets the user choose. The file from before stays when they close the
   /// dialog, or the new one cannot be read.
   Future<void> pick() async {
-    final copy = await _system.newFile();
+    final path = await _system.newFile();
     String? name;
     try {
-      name = await _system.pickFile(to: copy, limit: limit);
+      name = await _system.pickFile(to: path, limit: limit);
     } finally {
-      if (name == null || _disposed) await _system.deleteFile(copy);
+      if (name == null || _disposed) await _system.deleteFile(path);
     }
     if (name == null || _disposed) return;
-    final before = _path;
-    _path = copy;
+    final before = _copy;
+    _copy = FileCopy(_system, path: path);
     _name = name;
     notifyListeners();
-    if (before != null) await _system.deleteFile(before);
+    await before?.release();
   }
 
   @override
   void dispose() {
     _disposed = true;
-    if (_path case final path?) _system.deleteFile(path);
+    _copy?.release();
     super.dispose();
   }
 }

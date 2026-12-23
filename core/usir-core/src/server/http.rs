@@ -31,8 +31,10 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// wait for an answer that cannot come.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The most bytes of an answer that are read. The longest one of C3 is what
-/// a server says about itself, with up to 64 KiB of announcements.
+/// The most bytes of an answer that are read, but for a request that says
+/// more. The longest of the others are what a server says about itself, with
+/// up to 64 KiB of announcements, and a page of the directory, with 20
+/// descriptions of up to 1000 characters.
 pub(super) const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
 /// Makes requests; one for the whole app.
@@ -75,7 +77,7 @@ impl Http {
         let (date, location) = (header(DATE).and_then(http_date), header(LOCATION).map(str::to_owned));
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| no_answer(step, &e))? {
-            if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            if body.len() + chunk.len() > request.max_answer_bytes {
                 // No answer of C3: nothing of it can be read.
                 body.clear();
                 break;
@@ -99,6 +101,8 @@ pub(super) struct Request<'a> {
     pub(super) url: Url,
     pub(super) access_token: Option<&'a str>,
     pub(super) body: Option<Value>,
+    /// The most bytes of the answer that are read.
+    pub(super) max_answer_bytes: usize,
 }
 
 impl Request<'_> {
@@ -109,6 +113,7 @@ impl Request<'_> {
             url,
             access_token: None,
             body: None,
+            max_answer_bytes: MAX_ANSWER_BYTES,
         }
     }
 }
@@ -131,6 +136,13 @@ impl Answer {
     pub(super) fn time_until(&self, end: i64) -> Duration {
         let now = self.date.unwrap_or(self.received);
         Timestamp::from_millis(end).saturating_duration_since(now)
+    }
+
+    /// How long ago something was that happened at `then`, by the server's
+    /// clock.
+    pub(super) fn time_since(&self, then: i64) -> Duration {
+        let now = self.date.unwrap_or(self.received);
+        now.saturating_duration_since(Timestamp::from_millis(then))
     }
 
     /// The JSON of the answer, whatever its status is.

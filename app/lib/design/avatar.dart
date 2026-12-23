@@ -8,7 +8,13 @@ enum AvatarKind {
   person,
 
   /// A community: a square with round corners.
-  community,
+  community;
+
+  /// The corners of a picture that is [size] wide and high.
+  BorderRadius corners(double size) => BorderRadius.circular(switch (this) {
+    person => size / 2,
+    community => size / 5,
+  });
 }
 
 /// The picture of a person or a community. Without one, or until it is
@@ -98,10 +104,7 @@ class Avatar extends StatelessWidget {
       child: SizedBox.square(
         dimension: size,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(switch (kind) {
-            AvatarKind.person => size / 2,
-            AvatarKind.community => size / 5,
-          }),
+          borderRadius: kind.corners(size),
           child: switch (image) {
             null => without,
             final image => Image(

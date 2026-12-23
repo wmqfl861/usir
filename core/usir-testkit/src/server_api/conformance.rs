@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The conformance suite of [`ServerApi`]: what a login goes through, on
-//! the fake and on the real client with the server modules behind it.
+//! The conformance suite of [`ServerApi`]: what a login goes through, and
+//! what a server says about communities, on the fake and on the real client
+//! with the server modules behind it.
 //!
 //! Run it with [`server_conformance_tests!`](crate::server_conformance_tests)
 //! and a [`ServerHarness`]. The accounts are new ones in every test. A real
 //! server sends one address one code a minute and lets one phone ask only so
 //! often, so the suite is sparing with both, and
 //! [`ServerHarness::pass`] waits there.
+
+mod communities;
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -19,12 +22,14 @@ use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_UNKNOWN_TOKEN, NO_SESSION};
 use usir_types::error_codes::*;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
-use usir_types::matrix::Session;
+use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, KeyLogin, LoginMethod, LoginResult, LoginService, ReauthProof,
     ReauthScope, ReauthSigner, ServiceLogin, Takeover,
 };
-use usir_types::{CryptoGateway, DeviceId, ErrorKind, MatrixGateway, Result, ServerApi, UserId};
+use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
+
+pub use self::communities::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
@@ -42,7 +47,7 @@ pub trait ServerHarness: Send + Sync {
     fn with_login(&self, session: &Session) -> Arc<dyn ServerApi>;
 
     /// A new device on that server, not logged in yet.
-    async fn device(&self) -> NewDevice;
+    async fn device(&self) -> Device;
 
     /// What solves `challenge`.
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer;
@@ -63,6 +68,15 @@ pub trait ServerHarness: Send + Sync {
     /// A new key identity for the server under test.
     fn new_key(&self) -> Box<dyn TestKey>;
 
+    /// A community called `name` with one member, on another server that the
+    /// one under test can reach.
+    async fn community_elsewhere(&self, name: &str) -> CommunityRef;
+
+    /// The account of `session` says that it is about to upload a file of
+    /// `size` bytes for the channel `channel_key` of `community`, which
+    /// takes the space from then on: the address of the file.
+    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String;
+
     /// `duration` passes.
     async fn pass(&self, duration: Duration);
 }
@@ -74,24 +88,6 @@ pub enum TokenNonce<'a> {
     Login(&'a [u8; 32]),
     /// The `reauth_id` of a second verification.
     Reauth(&'a [u8; 32]),
-}
-
-/// Both interfaces of a device.
-pub struct NewDevice {
-    /// Its Matrix side.
-    pub matrix: Arc<dyn MatrixGateway>,
-    /// Its encryption.
-    pub crypto: Arc<dyn CryptoGateway>,
-}
-
-impl NewDevice {
-    /// The device that `client` is.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
-        Self {
-            matrix: client.clone(),
-            crypto: client,
-        }
-    }
 }
 
 /// A key of a key identity, which signs as the app does.
@@ -129,6 +125,7 @@ macro_rules! server_conformance_tests {
             a_key_signs_up_and_logs_in,
             a_second_phone_takes_over,
             the_next_login_replaces_a_new_phone,
+            a_new_phone_can_give_up,
             a_replaced_key_is_over,
             a_key_confirms_the_end_of_an_account,
             a_key_confirms_new_encryption_keys,
@@ -137,6 +134,14 @@ macro_rules! server_conformance_tests {
             a_login_passphrase_can_be_removed,
             the_relay_has_credentials,
             some_calls_need_a_login,
+            a_community_is_created_once,
+            a_server_says_why_there_is_no_community,
+            a_community_shows_itself_to_strangers,
+            communities_can_be_on_other_servers,
+            servers_know_whom_they_reach,
+            the_directory_finds_listed_communities,
+            files_take_space,
+            communities_need_a_login,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -178,7 +183,7 @@ async fn send_code(h: &dyn ServerHarness, address: &CodeAddress) -> (CodeSent, S
 }
 
 /// Logs a new device in.
-async fn log_in(h: &dyn ServerHarness, result: &LoginResult) -> (NewDevice, Arc<dyn ServerApi>) {
+async fn log_in(h: &dyn ServerHarness, result: &LoginResult) -> (Device, Arc<dyn ServerApi>) {
     let device = h.device().await;
     let session = device.matrix.login_with_token(&result.login_token, &result.device_id);
     let session = session.await.expect("the login token counts");
@@ -214,7 +219,7 @@ async fn key_login(h: &dyn ServerHarness, key: &dyn TestKey) -> KeyLogin {
 }
 
 /// Makes the account of `key`.
-async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = KeyLogin {
         answer: Some(solved(h, LoginMethod::Key).await),
         ..key_login(h, key).await
@@ -225,7 +230,7 @@ async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResu
 }
 
 /// Another login to the account of `key`.
-async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = key_login(h, key).await;
     let result = h.server().verify_key(&login).await.expect("an account");
     assert!(!result.new_account);
@@ -234,7 +239,7 @@ async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResul
 
 /// The device behind `server` is logged out, for the server modules and for
 /// Matrix.
-async fn assert_logged_out(device: &NewDevice, server: &dyn ServerApi) {
+async fn assert_logged_out(device: &Device, server: &dyn ServerApi) {
     let over = server.takeover().await.expect_err("logged out");
     assert_eq!(
         (over.kind, over.code.as_str()),
@@ -409,10 +414,14 @@ pub async fn a_key_signs_up_and_logs_in<H: ServerHarness>(h: &H) {
         (ErrorKind::NotFound, USIR_AUTH_KEY_NOT_REGISTERED)
     );
 
-    // The signature stays good for another try with what was missing.
+    // The signature stays good for another try with what was missing or
+    // wrong.
     let mut login = key_login(h, &*key).await;
     let refused = server.verify_key(&login).await;
     assert_eq!(code(refused), USIR_AUTH_CHALLENGE_REQUIRED);
+    login.answer = Some(solved(h, LoginMethod::Email).await);
+    let refused = server.verify_key(&login).await;
+    assert_eq!(code(refused), USIR_AUTH_CHALLENGE_INVALID);
     login.answer = Some(solved(h, LoginMethod::Key).await);
     let first = server.verify_key(&login).await.unwrap();
     assert!(first.new_account && !first.takeover_required);
@@ -486,6 +495,16 @@ pub async fn the_next_login_replaces_a_new_phone<H: ServerHarness>(h: &H) {
     assert_logged_out(&second_device, &*second).await;
     let takeover = old.takeover().await.unwrap().expect("a takeover");
     assert_eq!(takeover.new_device, third.device_id);
+}
+
+pub async fn a_new_phone_can_give_up<H: ServerHarness>(h: &H) {
+    let key = h.new_key();
+    let (_, old) = log_in(h, &sign_up_with_key(h, &*key).await).await;
+    let (new_device, new) = log_in(h, &log_in_with_key(h, &*key).await).await;
+    assert!(old.takeover().await.unwrap().is_some());
+    new_device.matrix.log_out().await.unwrap();
+    assert_eq!(old.takeover().await.unwrap(), None);
+    assert_logged_out(&new_device, &*new).await;
 }
 
 pub async fn a_replaced_key_is_over<H: ServerHarness>(h: &H) {

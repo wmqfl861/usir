@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/auth.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
@@ -47,6 +48,9 @@ class _KeyLogInPageState extends State<KeyLogInPage> {
         mnemonic: _words.text,
       ),
     );
+    if (loggedIn) {
+      widget.draft.onLoggedIn(const LoggedIn(LoginOutcome.existingAccount));
+    }
     if (mounted) setState(() => _loggedIn = loggedIn);
   }
 
@@ -77,7 +81,10 @@ class _KeyLogInPageState extends State<KeyLogInPage> {
                 rank: ButtonRank.plain,
                 onPressed: busy
                     ? null
-                    : () => openPage<void>(context, const KeyFileLogInPage()),
+                    : () => openPage<void>(
+                        context,
+                        KeyFileLogInPage(onLoggedIn: widget.draft.onLoggedIn),
+                      ),
               ),
             ],
             children: [

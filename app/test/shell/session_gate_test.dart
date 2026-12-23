@@ -16,8 +16,8 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/archive_unavailable_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
-import 'package:usir_app/features/account/takeover_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
@@ -58,8 +58,6 @@ void main() {
     opened: false,
     page: () => NewAccountPage(onNext: () {}),
   );
-
-  pageGolden('takeover', opened: false, page: () => const TakeoverPage());
 
   for (final (name, reason) in const [
     ('archive_key_missing', SessionReason.archiveKeyMissing),
@@ -120,52 +118,74 @@ void main() {
     expect(find.byType(HomeTabs), findsOneWidget);
   });
 
-  group('an account on another phone', () {
-    Future<MockUsirApp> logIn(WidgetTester tester) async {
-      final core = newPhone(
-        servers: [
-          MockServer(
-            accounts: {
-              const LoginIdentity.email(address: address): MockAccount(_userId),
-            },
-          ),
-        ],
-      );
-      core.phone.inUseElsewhere.add(_userId);
-      await startApp(tester, core);
-      await askForCode(tester);
-      await typeInto(tester, key('code.field'), MockCodeCheck.code);
-      expect(find.byType(TakeoverPage), findsOneWidget);
-      return core;
-    }
+  /// Logs in to an account from before.
+  Future<MockUsirApp> logIn(
+    WidgetTester tester, {
+    bool inUseElsewhere = false,
+  }) async {
+    final core = newPhone(
+      servers: [
+        MockServer(
+          accounts: {
+            const LoginIdentity.email(address: address): MockAccount(_userId),
+          },
+        ),
+      ],
+    );
+    if (inUseElsewhere) core.phone.inUseElsewhere.add(_userId);
+    await startApp(tester, core);
+    await askForCode(tester);
+    await typeInto(tester, key('code.field'), MockCodeCheck.code);
+    expect(find.byType(BringOverPage), findsOneWidget);
+    return core;
+  }
 
+  testWidgets('the messages come first after logging in', (tester) async {
+    await logIn(tester);
+    expect(find.textContaining('以前的聊天记录还不在这台手机上'), findsOneWidget);
+    await tapOn(tester, key('moving.start'));
+    await tapOn(tester, key('dialog.confirm'));
+    expect(find.byType(HomeTabs), findsOneWidget);
+  });
+
+  testWidgets('the messages do not wait once the account can only be read', (
+    tester,
+  ) async {
+    final core = await logIn(tester);
+    core.phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(find.byType(HomeTabs), findsOneWidget);
+  });
+
+  group('an account on another phone', () {
     testWidgets('comes over without its messages', (tester) async {
-      final core = await logIn(tester);
-      await tapOn(tester, key('takeover.go'));
+      final core = await logIn(tester, inUseElsewhere: true);
+      await tapOn(tester, key('moving.start'));
       await tapOn(tester, find.text('取消'));
       expect(core.session.value.phase, SessionPhase.takeoverPending);
 
       core.phone.serverError = MockErrors.offline;
-      await tapOn(tester, key('takeover.go'));
+      await tapOn(tester, key('moving.start'));
       await tapOn(tester, key('dialog.confirm'));
       expect(find.textContaining('连不上服务器'), findsOneWidget);
 
       core.phone.serverError = null;
-      await tapOn(tester, key('takeover.go'));
+      await tapOn(tester, key('moving.start'));
       await tapOn(tester, key('dialog.confirm'));
       expect(core.session.value.phase, SessionPhase.signedIn);
+      // The user has had the choice, and is not asked again.
       expect(find.byType(HomeTabs), findsOneWidget);
     });
 
     testWidgets('stays there when the user gives up', (tester) async {
-      final core = await logIn(tester);
-      await tapOn(tester, key('takeover.stop'));
+      final core = await logIn(tester, inUseElsewhere: true);
+      await tapOn(tester, key('moving.giveUp'));
       expect(core.session.value.phase, SessionPhase.signedOut);
       expect(find.textContaining('账号还在原来的手机上'), findsOneWidget);
     });
 
     testWidgets('stays there when the login ends otherwise', (tester) async {
-      final core = await logIn(tester);
+      final core = await logIn(tester, inUseElsewhere: true);
       core.phone.endSession(SessionReason.takeoverEnded);
       await settle(tester);
       expect(find.textContaining('账号还在原来的手机上'), findsOneWidget);

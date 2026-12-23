@@ -9,6 +9,7 @@ import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../keys/replace_key_page.dart';
+import '../moving/bring_over_page.dart';
 import '../security/alert_page.dart';
 import '../security/security_alerts.dart';
 import 'l10n/account_localizations.dart';
@@ -17,8 +18,9 @@ import 'read_only_page.dart';
 /// The `banner` of the three tabs, and of other pages where the account
 /// matters, for the one thing that counts most now: that this phone can only
 /// read, that its key is only half replaced, what has happened to the
-/// security of the account, or that messages do not go through. A tap leads
-/// to what helps. Nothing while all is well.
+/// security of the account, that this phone lacks the encryption keys, or
+/// that messages do not go through. A tap leads to what helps. Nothing while
+/// all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({super.key, this.withAlerts = true});
 
@@ -69,6 +71,13 @@ class AccountBanner extends StatelessWidget {
     // until messages go through.
     final urgent = alerts.where((alert) => alertTone(alert) != Tone.info);
     if (urgent.firstOrNull case final alert?) return _alert(context, alert);
+    if (security?.encryption == EncryptionState.notHeld) {
+      return StatusBanner(
+        key: const Key('banner.notHeld'),
+        text: texts.accountNoticeNotHeld,
+        onTap: () => openPage<void>(context, const BringOverPage()),
+      );
+    }
     return switch (ConnectionWatch.gapOf(context)) {
       Connection.noNetwork => StatusBanner(
         key: const Key('banner.connection'),

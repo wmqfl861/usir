@@ -77,14 +77,13 @@ class _ServicePageState extends State<ServicePage> {
   Future<void> _go(String? idToken) async {
     final auth = CoreScope.of(context).auth();
     final draft = widget.draft;
-    final went = await _logIn.run(
-      () async => draft.onLoggedIn(
-        await auth.logInWithService(
-          idToken: idToken,
-          inviteCode: draft.givenInviteCode,
-        ),
-      ),
-    );
+    final went = await _logIn.run(() async {
+      final outcome = await auth.logInWithService(
+        idToken: idToken,
+        inviteCode: draft.givenInviteCode,
+      );
+      draft.onLoggedIn(LoggedIn(outcome));
+    });
     if (!mounted) return;
     final error = _logIn.error;
     if (error != null && _needsNewAnswer.contains(error.code)) {

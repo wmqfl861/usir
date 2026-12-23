@@ -100,10 +100,18 @@
 //! gap), key bundles that arrive after joining, push. The first sync of a new
 //! device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
+//!
+//! [`FakeDevices`] makes the devices for whoever opens them by the address of
+//! their server and a directory.
 
+mod communities;
 pub mod conformance;
+mod devices;
 mod logins;
 mod secrets;
+
+pub(crate) use communities::KnownCommunity;
+pub use devices::FakeDevices;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,10 +131,10 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
-    ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type, rooms_left,
-    target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
+    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
+    rooms_left, target_account,
 };
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
@@ -235,8 +243,9 @@ struct Server {
     next: u64,
     accounts: BTreeMap<UserId, Account>,
     login_tokens: HashMap<String, logins::Grant>,
-    access_tokens: HashMap<String, (UserId, DeviceId)>,
+    access_tokens: HashMap<String, logins::Login>,
     takeovers: BTreeMap<UserId, logins::PendingTakeover>,
+    network: logins::Network,
     rooms: BTreeMap<RoomId, Room>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
@@ -1085,8 +1094,12 @@ impl Server {
         let n = self.next();
         let public_key = fake_public_key(n);
         let access_token = format!("fake_access_{n}");
-        self.access_tokens
-            .insert(access_token.clone(), (user.clone(), device_id.clone()));
+        let login = logins::Login {
+            user: user.clone(),
+            device: device_id.clone(),
+            expired: false,
+        };
+        self.access_tokens.insert(access_token.clone(), login);
         let waiting = self.rooms.iter().filter_map(|(room_id, room)| {
             let room_id = room_id.clone();
             match room.members.get(user)? {
@@ -1492,6 +1505,48 @@ impl Server {
         }
     }
 
+    /// Creates a room for `user`, who asks from `device` unless it is the
+    /// server itself.
+    fn create_room(&mut self, user: &UserId, device: Option<&DeviceId>, request: CreateRoom) -> Result<RoomId> {
+        for invitee in &request.invite {
+            self.account(invitee)?;
+        }
+        let mut creation = request.creation_content;
+        creation.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
+        let creation = Value::Object(creation);
+        let (room_id, created) = self.new_room_id(user, &creation)?;
+        let members = BTreeMap::from([(user.clone(), Membership::Join)]);
+        let room = Room::new(created, request.is_direct, members);
+        self.rooms.insert(room_id.clone(), room);
+        let creator = self.member_content(user, Membership::Join, &RoomProfile::default());
+        let mut initial = vec![
+            StateEvent::new("m.room.create", creation),
+            StateEvent::with_key("m.room.member", user.as_str(), creator),
+        ];
+        if request.encrypted {
+            initial.push(StateEvent::new("m.room.encryption", json!({ "algorithm": MEGOLM })));
+        }
+        if let Some(name) = &request.name {
+            initial.push(StateEvent::new("m.room.name", json!({ "name": name })));
+        }
+        initial.extend(request.initial_state);
+        for event in initial {
+            if event.event_type == "m.room.encryption" {
+                self.room_mut(&room_id)?.encrypted = true;
+            }
+            let outgoing = Outgoing {
+                event_type: &event.event_type,
+                state_key: Some(&event.state_key),
+                content: event.content,
+            };
+            self.send_event(&room_id, user, device, outgoing, None)?;
+        }
+        for invitee in &request.invite {
+            self.set_membership(&room_id, invitee, user, Membership::Invite)?;
+        }
+        Ok(room_id)
+    }
+
     /// `device` knows `room` from now on, as the real client does after
     /// creating, joining or knocking on it.
     fn know_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
@@ -1775,6 +1830,7 @@ impl FakeMatrix {
                 login_tokens: HashMap::new(),
                 access_tokens: HashMap::new(),
                 takeovers: BTreeMap::new(),
+                network: logins::Network::default(),
                 rooms: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
@@ -2225,12 +2281,7 @@ impl FakeMatrixClient {
     /// The logged-in account and device, checked against the server.
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
-        match server.access_tokens.get(&session.access_token) {
-            Some((user, device)) if *user == session.user_id && *device == session.device_id => {
-                Ok((user.clone(), device.clone()))
-            }
-            _ => Err(unknown_token()),
-        }
+        server.device_of(&session.access_token)
     }
 }
 
@@ -2244,7 +2295,7 @@ impl MatrixGateway for FakeMatrixClient {
                 "already logged in",
             ));
         }
-        let session = {
+        let session = self.server.over_network(|| {
             let mut server = self.server.lock();
             let grant = server
                 .login_tokens
@@ -2258,23 +2309,16 @@ impl MatrixGateway for FakeMatrixClient {
                 ));
             }
             server.begin_takeover(&grant);
-            server.new_device(&grant.user, grant.device)
-        };
+            Ok(server.new_device(&grant.user, grant.device))
+        })?;
         self.lock().session = Some(session.clone());
         Ok(session)
     }
 
     async fn restore_session(&self, session: Session) -> Result<()> {
-        let valid = {
-            let server = self.server.lock();
-            server.access_tokens.get(&session.access_token)
-                == Some(&(session.user_id.clone(), session.device_id.clone()))
-        };
-        if !valid {
-            return Err(unknown_token());
-        }
         // As the real client when it starts: the upload goes to the version
-        // whose key the device holds.
+        // whose key the device holds. Whether the login still counts, only
+        // the next request shows.
         self.server
             .lock()
             .resume_key_uploads(&session.user_id, &session.device_id);
@@ -2284,6 +2328,30 @@ impl MatrixGateway for FakeMatrixClient {
 
     fn session(&self) -> Option<Session> {
         self.lock().session.clone()
+    }
+
+    async fn log_out(&self) -> Result<()> {
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        // A token that has ended is still good for this.
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            server.log_out(&session.user_id, |device| *device == session.device_id);
+            Ok(())
+        })
+    }
+
+    async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        self.server.over_network(|| {
+            let server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            let devices = server.account(&user)?.devices.keys();
+            let listed = devices.map(|device_id| LoggedInDevice {
+                device_id: device_id.clone(),
+                display_name: None,
+                last_seen: None,
+            });
+            Ok(listed.collect())
+        })
     }
 
     async fn sync_once(&self, _timeout: Duration) -> Result<Vec<SyncItem>> {
@@ -2354,42 +2422,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
         let mut server = self.server.lock();
         let (user, device) = self.me(&server)?;
-        for invitee in &request.invite {
-            server.account(invitee)?;
-        }
-        let mut creation = request.creation_content;
-        creation.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
-        let creation = Value::Object(creation);
-        let (room_id, created) = server.new_room_id(&user, &creation)?;
-        let members = BTreeMap::from([(user.clone(), Membership::Join)]);
-        let room = Room::new(created, request.is_direct, members);
-        server.rooms.insert(room_id.clone(), room);
-        let creator = server.member_content(&user, Membership::Join, &RoomProfile::default());
-        let mut initial = vec![
-            StateEvent::new("m.room.create", creation),
-            StateEvent::with_key("m.room.member", user.as_str(), creator),
-        ];
-        if request.encrypted {
-            initial.push(StateEvent::new("m.room.encryption", json!({ "algorithm": MEGOLM })));
-        }
-        if let Some(name) = &request.name {
-            initial.push(StateEvent::new("m.room.name", json!({ "name": name })));
-        }
-        initial.extend(request.initial_state);
-        for event in initial {
-            if event.event_type == "m.room.encryption" {
-                server.room_mut(&room_id)?.encrypted = true;
-            }
-            let outgoing = Outgoing {
-                event_type: &event.event_type,
-                state_key: Some(&event.state_key),
-                content: event.content,
-            };
-            server.send_event(&room_id, &user, Some(&device), outgoing, None)?;
-        }
-        for invitee in &request.invite {
-            server.set_membership(&room_id, invitee, &user, Membership::Invite)?;
-        }
+        let room_id = server.create_room(&user, Some(&device), request)?;
         server.know_room(&room_id, &(user, device));
         Ok(room_id)
     }

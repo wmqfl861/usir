@@ -801,10 +801,10 @@ abstract class SecurityLocalizations {
   /// **'是你自己？'**
   String get securityNewPhoneYou;
 
-  /// What to do then
+  /// Below securityNewPhoneYou: the user goes on with the new phone
   ///
   /// In zh, this message translates to:
-  /// **'去那台手机上接着做就行，这里什么都不用点。'**
+  /// **'去那台手机上接着做就行。要在这里做什么，它会告诉你。'**
   String get securityNewPhoneYouText;
 
   /// Title: what to do for a user who is not
@@ -956,18 +956,6 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'是我自己设置的'**
   String get securityAlertReplacedMe;
-
-  /// After securityAlertReplacedMe
-  ///
-  /// In zh, this message translates to:
-  /// **'把新的加密密钥带过来'**
-  String get securityAlertReplacedMeTitle;
-
-  /// Below securityAlertReplacedMeTitle. A key identity has no recovery key
-  ///
-  /// In zh, this message translates to:
-  /// **'{kind, select, key{从设置它的那台手机上传过来，这台手机就能接着收发加密的消息。} other{从设置它的那台手机上传过来，或者输入那一次设的恢复密钥，这台手机就能接着收发加密的消息。}}'**
-  String securityAlertReplacedMeText(String kind);
 
   /// Notice: this phone has set up the encryption of the account anew on its own
   ///

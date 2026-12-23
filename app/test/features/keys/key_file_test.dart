@@ -6,6 +6,7 @@
 library;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
@@ -21,7 +22,7 @@ import 'package:usir_app/features/keys/key_file_log_in_page.dart';
 import 'package:usir_app/features/keys/key_file_page.dart';
 import 'package:usir_app/features/keys/key_log_in_page.dart';
 import 'package:usir_app/features/keys/key_register_page.dart';
-import 'package:usir_app/shell/home_tabs.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -127,12 +128,14 @@ void main() {
     },
   );
 
-  pageGolden('key_file_log_in', page: () => const KeyFileLogInPage());
+  Widget logInPage() => KeyFileLogInPage(onLoggedIn: (_) {});
+
+  pageGolden('key_file_log_in', page: logInPage);
 
   pageGolden(
     'key_file_account',
     core: _phoneWithAccount,
-    page: () => const KeyFileLogInPage(),
+    page: logInPage,
     act: (tester) async {
       systemOf(tester).kept['key.usir'] = _file();
       await _open(tester, _password);
@@ -142,7 +145,7 @@ void main() {
   pageGolden(
     'key_file_no_key',
     core: _phoneWithAccount,
-    page: () => const KeyFileLogInPage(),
+    page: logInPage,
     act: (tester) async {
       systemOf(tester).kept['backup.usir'] = _file(
         key: null,
@@ -358,7 +361,9 @@ void main() {
       core.phone.serverError = null;
       await tapOn(tester, key('keyFile.logIn'));
       expect(core.session.value.userId, _account);
-      expect(find.byType(HomeTabs), findsOneWidget);
+      expect(find.byType(BringOverPage), findsOneWidget);
+      // There are no messages in it.
+      expect(key('moving.fileHere'), findsNothing);
       expect(system.files, isEmpty);
       expect(system.screenHidden, isFalse);
     });
