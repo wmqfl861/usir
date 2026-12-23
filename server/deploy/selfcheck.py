@@ -12,6 +12,9 @@
     USIR_CHECK_PUSH_DOMAIN, USIR_CHECK_PUSH_APPS
                           where there is a push gateway: its name, and the apps in its
                           configuration, separated by spaces
+    USIR_CHECK_DIRECTORY_DOMAIN, USIR_CHECK_DIRECTORY_PROBLEM
+                          where the community directory is on this server: its name, and
+                          what it says when it finds no listings of this server
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -29,11 +32,13 @@ for one; an older one here is a note as well, for an operator may be installing 
 purpose.
 
 The push gateway of the official server (ADR 0012) is asked with notifications that make
-it send nothing. Whether Apple and Google take its keys shows only on a real phone.
+it send nothing. Whether Apple and Google take its keys shows only on a real phone. The
+community directory there (ADR 0024) must take what this server's backend signs, and only
+that, and must find this server's listings.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
-relay's statistics and command line, the push gateway) must answer on 127.0.0.1 only,
-and PostgreSQL must want the password there: every program on the host reaches
+relay's statistics and command line, the push gateway, the directory) must answer on
+127.0.0.1 only, and PostgreSQL must want the password there: every program on the host reaches
 127.0.0.1. The relay's traffic cap (ADR 0011) is checked with a session of its own: the
 statistics take the module's user, the command line cancels the session, and the relay
 reports what it relayed.
@@ -96,6 +101,9 @@ PUSH_DOMAIN = os.environ.get("USIR_CHECK_PUSH_DOMAIN", "")
 PUSH_APPS = os.environ.get("USIR_CHECK_PUSH_APPS", "").split()
 PUSH_PORT = 5000
 PUSH_PATH = "/_matrix/push/v1/notify"
+DIRECTORY_DOMAIN = os.environ.get("USIR_CHECK_DIRECTORY_DOMAIN", "")
+DIRECTORY_PROBLEM = os.environ.get("USIR_CHECK_DIRECTORY_PROBLEM", "")
+DIRECTORY_PORT = 8090
 
 failures: list[str] = []
 
@@ -200,7 +208,7 @@ def wait_for_certificates() -> bool:
     """Whether the ingress proxy has its certificates, after CERTIFICATE_WAIT_S at most.
     Whoever watches the install sees what is waited for, and at once what the CA refused."""
     deadline = time.monotonic() + CERTIFICATE_WAIT_S
-    for domain in filter(None, (DOMAIN, PUSH_DOMAIN)):
+    for domain in filter(None, (DOMAIN, PUSH_DOMAIN, DIRECTORY_DOMAIN)):
         told = False
         while True:
             try:
@@ -445,6 +453,49 @@ def push_unreachable() -> str | None:
     return None if problem == "404" else problem
 
 
+# ---- the community directory on this server --------------------------------------------
+
+
+def directory_checks(settings: dict[str, Any]) -> None:
+    first = first_answer("/", DIRECTORY_DOMAIN)
+    if first is None:
+        return
+    paths = ("/health", "/_matrix/client/versions", "/_synapse/admin/v1/server_version")
+    answers = {"/": first[0], **{p: request("GET", p, domain=DIRECTORY_DOMAIN)[0] for p in paths}}
+    closed = all(status == 404 for status in answers.values())
+    seen = "、".join(f"{path} {status}" for path, status in answers.items())
+    report(closed, f"社群目录的证书有效，它的域名上没有别的接口（{seen}）")
+    status, answer = request("GET", "/v1/categories", domain=DIRECTORY_DOMAIN)
+    found = answer.get("categories") if isinstance(answer, dict) else None
+    report(status == 200 and bool(found), f"社群目录可以访问（{status}）")
+    signed = {"Authorization": f"Bearer {directory_assertion(settings)}"}
+    path = "/admin/v1/session"
+    ours, _, _ = fetch("GET", path, extra=signed, domain=DIRECTORY_DOMAIN)
+    others, _, _ = fetch("GET", path, domain=DIRECTORY_DOMAIN)
+    report(
+        (ours, others) == (200, 401),
+        f"目录的管理接口只认这台服务器的后台（后台的 {ours}，别人的 {others}）",
+    )
+    if not DIRECTORY_PROBLEM:
+        report(True, "目录找得到这台服务器上架的社群")
+    elif TLS == "internal":
+        mention("目录不认测试证书，这台服务器的社群上不了架")
+    else:
+        report(False, f"目录找不到这台服务器上架的社群：{DIRECTORY_PROBLEM}")
+
+
+def directory_assertion(settings: dict[str, Any]) -> str:
+    """What the backend shows the directory, for a session that nobody has."""
+    from usir_synapse.governance.assertions import AssertionKey, session_id_of
+
+    key = AssertionKey.from_config(settings["governance"])
+    if key is None:
+        return ""
+    now = int(time.time() * 1000)
+    session = session_id_of("selfcheck")
+    return key.assertion(DOMAIN, DIRECTORY_DOMAIN, session, now, now + 60_000)
+
+
 def image_checks() -> None:
     absent = importlib.util.find_spec("usir_synapse_dev") is None
     report(absent, "镜像里没有开发登录的包 usir_synapse_dev")
@@ -588,9 +639,11 @@ def plant() -> int:
                 sent += 1
             except (OSError, http.client.HTTPException):
                 pass
-        if PUSH_DOMAIN:
+        for domain, path in ((PUSH_DOMAIN, PUSH_PATH), (DIRECTORY_DOMAIN, "/v1/search")):
+            if not domain:
+                continue
             try:
-                fetch("POST", PUSH_PATH, "{}", headers, PUSH_DOMAIN)
+                fetch("POST", path, "{}", headers, domain)
                 sent += 1
             except (OSError, http.client.HTTPException):
                 pass
@@ -985,7 +1038,8 @@ def local_only_check(addresses: list[Address]) -> None:
         print("      本机没有别的地址，不用核对只在本机的服务")
         return
     push = ((PUSH_PORT, "推送网关"),) if PUSH_DOMAIN else ()
-    for port, name in (*LOCAL_ONLY, *push):
+    directory = ((DIRECTORY_PORT, "社群目录"),) if DIRECTORY_DOMAIN else ()
+    for port, name in (*LOCAL_ONLY, *push, *directory):
         reached = [str(a) for a in addresses if reaches(a, port)]
         where = f"，从 {'、'.join(reached)} 也连得上" if reached else ""
         report(not reached, f"{name}（TCP {port}）只在 127.0.0.1 上{where}")
@@ -1130,6 +1184,11 @@ def main(argv: list[str]) -> int:
         except (OSError, http.client.HTTPException) as e:
             report(False, f"对推送网关的请求出错：{type(e).__name__}: {e}")
     settings = module_settings()
+    if DIRECTORY_DOMAIN:
+        try:
+            directory_checks(settings)
+        except (OSError, http.client.HTTPException) as e:
+            report(False, f"对社群目录的请求出错：{type(e).__name__}: {e}")
     outside_checks(settings)
     release_check(settings)
     relay_checks()

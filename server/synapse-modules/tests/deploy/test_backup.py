@@ -35,6 +35,7 @@ from tests.deploy.scripts import DEPLOY, NO_OFFICIAL_SETTINGS, bash, constants, 
 
 TAR = shutil.which("tar") or "tar"
 DOMAIN = "hs1.example.org"
+DIRECTORY = "directory.example.org"
 
 
 @pytest.fixture(autouse=True)
@@ -209,7 +210,10 @@ def test_the_manifest_names_the_format_and_the_server() -> None:
     done = bash("backup.sh", names, "check_manifest", stdin=good)
     assert done.returncode == 0
     assert done.stdout == good
-    done = bash("backup.sh", names, "check_manifest", stdin="format=usir-server-backup-2\n")
+    # With the community directory, which versions before it do not know.
+    good = good.replace("backup-1", "backup-2")
+    assert bash("backup.sh", names, "check_manifest", stdin=good).stdout == good
+    done = bash("backup.sh", names, "check_manifest", stdin="format=usir-server-backup-3\n")
     assert done.returncode == 1
     assert "不认识这个备份的格式" in done.stderr
     done = bash("backup.sh", names, "check_manifest", stdin="format=usir-server-backup-1\n")
@@ -365,7 +369,7 @@ def test_the_archive_holds_the_dump_settings_secrets_and_files_but_not_the_backu
         "backup.sh",
         ("set_parts", "archive"),
         f'set_parts\narchive >"{tarball}"',
-        env={"HOME_DIR": str(home), "STAGE": str(stage)},
+        env={"HOME_DIR": str(home), "STAGE": str(stage), "DIRECTORY": ""},
     )
     assert done.returncode == 0, done.stderr
     assert_a_backups_members(members(tarball))
@@ -381,6 +385,7 @@ BACKUP_FUNCTIONS = (
     "entries_of_listing",
     "check_entries",
     "has_signing_key",
+    "has_directory_dump",
     "one_per_line",
     "safe_dir",
     "on_home_path",
@@ -388,12 +393,14 @@ BACKUP_FUNCTIONS = (
     "cleanup",
     "clear_leftovers",
     "psql_value",
+    "directory_psql_value",
     "start_database",
     "free_kb",
     "need_space",
     "check_room_for_dump",
     "write_manifest",
     "dump_database",
+    "dump_directory",
     "set_parts",
     "check_parts",
     "archive",
@@ -404,17 +411,18 @@ BACKUP_FUNCTIONS = (
 
 
 def compose_stand_in(calls: Path, *, running: bool = True, dump: bool = True) -> str:
-    """docker compose as backup.sh calls it: the database answers, pg_dump writes."""
+    """docker compose as backup.sh calls it: the databases answer, pg_dump writes."""
     ps = "echo db-container" if running else ":"
     pg_dump = "printf 'PGDMP fake dump'" if dump else "return 1"
     return f"""
 compose() {{
   echo "$*" >>"{calls}"
   case "$*" in
-    *"ps -q --status running db"*) {ps} ;;
-    *"up -d --wait"*|*"stop db"*) ;;
+    *"ps -q --status running "*db) {ps} ;;
+    *"up -d --wait"*|"stop "*) ;;
     *pg_table_size*) echo 64 ;;
     *"SHOW server_version"*) echo 18.1 ;;
+    *"directory-db pg_dump"*) printf 'PGDMP fake directory' ;;
     *pg_dump*) {pg_dump} ;;
     *) echo "unexpected: compose $*" >&2; return 1 ;;
   esac
@@ -449,7 +457,7 @@ def run_backup(
         BACKUP_FUNCTIONS,
         compose_stand_in(calls, running=running, dump=dump)
         + f"free_kb() {{ {free}; }}\n{then}\n"
-        + "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING='' UNSAFE=''\nbackup",
+        + "STAGE='' PARTIAL='' SCRATCH='' STARTED=() UNPACKING='' UNSAFE=''\nbackup",
         env={"HOME_DIR": str(home), "DEST": dest, "KEEP": keep},
         cwd=cwd,
         bin_dir=bin_dir,
@@ -505,6 +513,42 @@ def test_a_stopped_database_is_started_and_stopped_again(tmp_path: Path, fake_ag
         "up -d --wait --wait-timeout 300 db",
         "stop db",
     ]
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_the_directorys_database_goes_in_as_well(
+    tmp_path: Path, fake_age: Path, running: bool
+) -> None:
+    home = tmp_path / "usir"
+    make_install(home)
+    with (home / ".env").open("a", encoding="utf-8") as env:
+        env.write(f"USIR_DIRECTORY_DOMAIN='{DIRECTORY}'\n")
+    done, calls = run_backup(tmp_path, fake_age, running=running)
+    assert done.returncode == 0, done.stderr
+    new = made(home / "backups")[-1]
+    assert members(new)[:3] == ["MANIFEST", "db.dump", "directory.dump"]
+    with tarfile.open(new) as archive:
+        contents = [archive.extractfile(name) for name in ("MANIFEST", "directory.dump")]
+        manifest, dump = (file.read().decode() for file in contents if file is not None)
+    # Versions before the directory refuse it, instead of leaving the directory out.
+    assert manifest.startswith(f"format=usir-server-backup-2\ndomain={DOMAIN}\n")
+    assert dump == "PGDMP fake directory"
+    assert "exec -T directory-db pg_dump -U postgres -d directory --format=custom" in calls
+    # Both sizes count before the dumps.
+    assert len([call for call in calls if "pg_table_size" in call]) == 2
+    started = [call for call in calls if call.startswith(("up ", "stop "))]
+    assert started == (
+        []
+        if running
+        else [
+            "up -d --wait --wait-timeout 300 db",
+            "up -d --wait --wait-timeout 300 directory-db",
+            "stop db directory-db",
+        ]
+    )
+    done, into = unpack(tmp_path, fake_age, new)
+    assert done.returncode == 0, done.stderr
+    assert (into / "directory.dump").read_text() == "PGDMP fake directory"
 
 
 def test_a_failed_dump_leaves_nothing_behind(tmp_path: Path, fake_age: Path) -> None:
@@ -857,6 +901,7 @@ UNPACK_FUNCTIONS = (
     "check_manifest",
     "server_of",
     "has_signing_key",
+    "has_directory_dump",
     "list",
     "check_key",
     "tame",
@@ -865,7 +910,7 @@ UNPACK_FUNCTIONS = (
     "cleanup",
     "unpack",
 )
-NOTHING_YET = "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING='' UNSAFE=''"
+NOTHING_YET = "STAGE='' PARTIAL='' SCRATCH='' STARTED=() UNPACKING='' UNSAFE=''"
 # Where backup.sh, run from this repository, takes its home to be by default: what a
 # --unpack by hand has.
 SCRIPTS_HOME = DEPLOY.parent
@@ -1003,6 +1048,7 @@ def test_verify_names_a_home_that_is_not_there(tmp_path: Path, fake_age: Path) -
         ("settings of another server", "备份里的设置（.env）是 hs2.example.org，MANIFEST 写的是"),
         ("no signing key", f"备份里没有服务器的签名密钥 data/synapse/{DOMAIN}.signing.key"),
         ("no domain name", "不是一个域名"),
+        ("no database of the directory", "备份里没有社群目录的数据库 directory.dump"),
     ],
 )
 def test_verify_and_unpack_refuse_what_the_restore_would(
@@ -1014,8 +1060,11 @@ def test_verify_and_unpack_refuse_what_the_restore_would(
         (tree / ".env").write_text("USIR_DOMAIN='hs2.example.org'\n")
     elif case == "no signing key":
         (tree / "data" / "synapse" / f"{DOMAIN}.signing.key").unlink()
-    else:
+    elif case == "no domain name":
         (tree / "MANIFEST").write_text("format=usir-server-backup-1\ndomain=../../etc\n")
+    else:
+        settings = f"USIR_DOMAIN='{DOMAIN}'\nUSIR_DIRECTORY_DOMAIN='{DIRECTORY}'\n"
+        (tree / ".env").write_text(settings)
     backup = tar_of(tree, tmp_path / "backup.tar.age")
     verified = verify(tmp_path, fake_age, backup)
     assert verified.returncode == 1
@@ -1160,9 +1209,17 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
     backup = tmp_path / "backup.tar.age"
     made = bash(
         "backup.sh",
-        (*LISTING_FUNCTIONS, "has_signing_key", "set_parts", "archive", "write_archive"),
+        (
+            *LISTING_FUNCTIONS,
+            "has_signing_key",
+            "has_directory_dump",
+            "set_parts",
+            "archive",
+            "write_archive",
+        ),
         f'set_parts\nwrite_archive "{backup}"',
         env={
+            "DIRECTORY": "",
             "HOME_DIR": str(home),
             "STAGE": str(stage),
             "RECIPIENTS": str(recipient),
@@ -1299,6 +1356,7 @@ def test_backup_wants_an_installed_server(tmp_path: Path) -> None:
 FAKE_BACKUP = """#!/usr/bin/env bash
 # Stands in for backup.sh: records its arguments and writes one backup.
 FORMAT=usir-server-backup-1
+FORMAT_DIRECTORY=usir-server-backup-2
 printf '%s\\n' "$*" >>"$CALLS"
 while [ $# -gt 0 ]; do
   case $1 in --to) to=$2 ;; esac
@@ -1390,6 +1448,7 @@ def upgrade(
 OLD = "a" * 40
 NEW = "b" * 40
 FORMAT = "usir-server-backup-1"
+FORMAT_DIRECTORY = "usir-server-backup-2"
 
 
 @pytest.mark.parametrize(
@@ -1416,12 +1475,35 @@ def test_an_upgrade_to_another_version_backs_up_first(
     assert "aaaaaaaaaaaa → bbbbbbbbbbbb" in done.stdout
 
 
+@pytest.mark.parametrize(
+    ("directory_format", "can_restore"),
+    [(FORMAT_DIRECTORY, True), ("usir-server-backup-3", False), (None, False)],
+)
+def test_the_way_back_with_the_directory_compares_its_own_format(
+    tmp_path: Path, directory_format: str | None, can_restore: bool
+) -> None:
+    home, here = install_for_upgrade(tmp_path, installed=OLD)
+    with (home / ".env").open("a") as env:
+        env.write(f"USIR_DIRECTORY_DOMAIN='{DIRECTORY}'\n")
+    if directory_format is not None:
+        with (home / "bin" / "backup").open("a") as script:
+            script.write(f"FORMAT_DIRECTORY={directory_format}\n")
+    done, _ = run_upgrade(tmp_path, home, here, revision=NEW)
+    assert done.returncode == 0, done.stderr
+    assert f"can_restore={int(can_restore)}" in done.stdout
+
+
 def test_the_format_the_way_back_compares_is_the_one_backups_carry() -> None:
     backup = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
     line = re.search(r"^FORMAT=(\S+)$", backup, re.M)
     assert line is not None and line.group(1) == FORMAT
-    assert 'echo "format=$FORMAT"' in functions("backup.sh", "write_manifest")
-    assert 'grep -qx "format=$FORMAT"' in functions("backup.sh", "check_manifest")
+    line = re.search(r"^FORMAT_DIRECTORY=(\S+)$", backup, re.M)
+    assert line is not None and line.group(1) == FORMAT_DIRECTORY
+    manifest = functions("backup.sh", "write_manifest")
+    assert "format=$FORMAT\n" in manifest and 'echo "format=$format"' in manifest
+    assert 'if [ -n "$DIRECTORY" ]; then format=$FORMAT_DIRECTORY; fi' in manifest
+    check = functions("backup.sh", "check_manifest")
+    assert '-e "format=$FORMAT" -e "format=$FORMAT_DIRECTORY"' in check
 
 
 @pytest.mark.parametrize(
@@ -1819,15 +1901,16 @@ def test_a_restore_takes_only_the_settings_install_writes(tmp_path: Path, fake_a
         assert oct(directory.stat().st_mode & 0o7777) == "0o700"
 
 
-def test_a_restore_keeps_every_setting_but_the_addresses_image_and_version() -> None:
-    """This machine's addresses are found again, the image and the version built anew."""
+def test_a_restore_keeps_every_setting_but_the_addresses_images_and_version() -> None:
+    """This machine's addresses are found again, the images and the version built anew."""
     install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
     written = set(re.findall(r"USIR_([A-Z_]+)='", functions("install.sh", "write_env")))
     line = re.search(r'^RESTORED_SETTINGS="([^"]*)"$', install, re.M)
     assert line is not None
     kept = set(line.group(1).split())
     assert kept <= written
-    assert written - kept == {"PUBLIC_IP", "RELAY_IP", "SYNAPSE_IMAGE", "REVISION"}
+    anew = {"PUBLIC_IP", "RELAY_IP", "SYNAPSE_IMAGE", "DIRECTORY_IMAGE", "REVISION"}
+    assert written - kept == anew
 
 
 def test_a_restore_keeps_the_owners_and_groups_install_gives() -> None:
@@ -1859,11 +1942,17 @@ def restore_database(
     logout: bool = True,
     analyze: bool = True,
     logout_all: str = "0",
+    directory: str = "",
+    directory_dump: bool = False,
+    directory_up: bool = True,
+    directory_restore: bool = True,
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     """restore_database with a stand-in for docker compose that records its calls."""
     home = tmp_path / "usir"
     (home / ".restore").mkdir(parents=True)
     (home / ".restore" / "db.dump").write_text("PGDMP restored")
+    if directory_dump:
+        (home / ".restore" / "directory.dump").write_text("PGDMP directory")
     (home / ".restore-unfinished").write_text("")
     calls = tmp_path / "compose-calls"
     calls.touch()
@@ -1875,7 +1964,9 @@ def restore_database(
 compose() {{
   echo "$*" >>"{calls}"
   case "$*" in
+    "up -d --wait"*directory-db) {answer(directory_up)} ;;
     *"up -d --wait"*) {answer(up)} ;;
+    *"directory-db pg_restore"*) cat >"{calls}.directory"; {answer(directory_restore)} ;;
     *pg_restore*) cat >"{calls}.dump"; {answer(restore)} ;;
     *psql*--single-transaction*) cat >"{calls}.logout"; {answer(logout)} ;;
     *psql*) cat >"{calls}.sql"; {answer(prepare)} ;;
@@ -1886,9 +1977,10 @@ compose() {{
 """
     done = bash(
         "install.sh",
-        ("restore_database",),
+        ("restore_database", "restore_directory"),
         stand_in + 'restore_database\necho "left=$RESTORE_DIR"',
         env={
+            "DIRECTORY_DOMAIN": directory,
             "HOME_DIR": str(home),
             "RESTORE_DIR": str(home / ".restore"),
             "here": str(DEPLOY),
@@ -1956,6 +2048,52 @@ def test_an_analyze_that_fails_is_only_a_note(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert "恢复后的 ANALYZE 没有做完" in done.stderr
     assert not (home / ".restore").exists() and not (home / ".restore-unfinished").exists()
+
+
+def test_the_directorys_database_comes_back_too(tmp_path: Path) -> None:
+    done, calls, home = restore_database(tmp_path, directory=DIRECTORY, directory_dump=True)
+    assert done.returncode == 0, done.stderr
+    assert calls[4:] == [
+        "up -d --wait --wait-timeout 300 directory-db",
+        "exec -T directory-db pg_restore -U postgres -d directory --exit-on-error"
+        " --single-transaction",
+        "exec -T directory-db vacuumdb -U postgres -d directory --analyze-only --quiet",
+    ]
+    assert (tmp_path / "compose-calls.directory").read_text() == "PGDMP directory"
+    assert not (home / ".restore-unfinished").exists()
+
+
+@pytest.mark.parametrize(
+    ("directory", "dump"), [("", True), (DIRECTORY, False)], ids=["no longer", "for the first time"]
+)
+def test_a_directory_on_one_side_only_is_not_restored(
+    tmp_path: Path, directory: str, dump: bool
+) -> None:
+    """--restore with --directory-domain "", or with one that the old server did not have."""
+    done, calls, home = restore_database(tmp_path, directory=directory, directory_dump=dump)
+    assert done.returncode == 0, done.stderr
+    assert not [call for call in calls if "directory-db" in call]
+    assert not (home / ".restore").exists()
+    assert ("备份里社群目录的数据没有恢复" in done.stderr) == dump
+
+
+@pytest.mark.parametrize(
+    ("failing", "message"),
+    [
+        ("directory_up", "目录的数据库没有启动"),
+        ("directory_restore", "目录的数据库没有恢复（见上面 pg_restore 的输出）"),
+    ],
+)
+def test_a_directory_not_restored_leaves_the_restore_to_do_again(
+    tmp_path: Path, failing: str, message: str
+) -> None:
+    done, _, home = restore_database(
+        tmp_path, directory=DIRECTORY, directory_dump=True, **{failing: False}
+    )
+    assert done.returncode == 1
+    assert message in done.stderr
+    assert (home / ".restore" / "directory.dump").exists()
+    assert (home / ".restore-unfinished").exists()
 
 
 @pytest.mark.parametrize(
