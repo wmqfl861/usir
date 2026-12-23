@@ -114,6 +114,7 @@ describe("the self-hosting guide", () => {
     const parser = /parse_args\(\) \{([\s\S]*?)\n\}/.exec(read(`server/deploy/${script}`));
     return new Set([...(parser?.[1] ?? "").matchAll(/(--[a-z-]+)/g)].map((m) => m[1]));
   };
+  const installer = read("server/deploy/install.sh");
   const options = optionsOf("install.sh");
   const backupOptions = optionsOf("backup.sh");
   const modules = "server/synapse-modules/usir_synapse/";
@@ -142,19 +143,22 @@ describe("the self-hosting guide", () => {
     expect(backupOptions).not.toContain("--domain");
     expect(commands).toContain("invite");
     expect(flags).toContain("--max-uses");
+    // This one takes the options of install.sh: it runs the copy that the server keeps.
+    expect(commands).toContain("upgrade");
+    expect(installer).toContain(`exec '$HOME_DIR/bin/upgrade' --home '$HOME_DIR' "\\$@"`);
   });
 
   it("names only options that the script has", () => {
     const either = new Set([...options, ...backupOptions]);
     for (const page of pages) {
       const named = code(page)
-        .filter((line) => !line.includes("usir-admin"))
+        .filter((line) => !line.includes("usir-admin") || line.includes("usir-admin upgrade"))
         .flatMap((line) =>
           [...line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => ({ line, option: m[0] })),
         );
       expect(new Set(named.map(({ option }) => option)).size).toBeGreaterThan(10);
       for (const { line, option } of named) {
-        const script = line.includes("install.sh")
+        const script = /install\.sh|usir-admin upgrade/.test(line)
           ? options
           : line.includes("/bin/backup")
             ? backupOptions
@@ -166,9 +170,7 @@ describe("the self-hosting guide", () => {
 
   it("names only programs that the installer puts into bin/", () => {
     const installed = new Set(
-      [...read("server/deploy/install.sh").matchAll(/"\$HOME_DIR\/bin\/([a-z-]+)"/g)].map(
-        (m) => m[1],
-      ),
+      [...installer.matchAll(/"\$HOME_DIR\/bin\/([a-z-]+)"/g)].map((m) => m[1]),
     );
     expect(installed).toContain("selfcheck");
     for (const page of pages) {
@@ -195,9 +197,11 @@ describe("the self-hosting guide", () => {
 
   it("runs only commands, options and settings that usir-admin has", () => {
     for (const page of pages) {
-      const runs = code(page).flatMap((line) =>
-        [...line.matchAll(/(?:^|\s)usir-admin((?: \S+)*)/g)].map((m) => m[1] ?? ""),
-      );
+      const runs = code(page)
+        .flatMap((line) =>
+          [...line.matchAll(/(?:^|\s)usir-admin((?: \S+)*)/g)].map((m) => m[1] ?? ""),
+        )
+        .filter((run) => !run.startsWith(" upgrade")); // its options: see above
       expect(runs.length).toBeGreaterThan(4);
       for (const run of runs) {
         // What stands in quotes is one word, such as the text after --note.
@@ -283,8 +287,8 @@ describe("the self-hosting guide", () => {
     );
     expect(readme).toHaveLength(1);
     for (const page of pages) {
-      // Once to install, once to upgrade.
-      expect(fetches(code(page))).toEqual([...readme, ...readme]);
+      // Only to install: an upgrade takes the one that is on the server.
+      expect(fetches(code(page))).toEqual(readme);
       expect(code(page)).toContainEqual(
         expect.stringMatching(/^sudo bash install\.sh --domain [a-z.]+$/),
       );
@@ -317,7 +321,7 @@ describe("the self-hosting guide", () => {
     for (const language of LANGUAGES) {
       const letter = read(`${modules}auth/texts/update_email.${language}.txt`).split("\n");
       const steps = letter.filter((line) => /^(?:curl|sudo) /.test(line));
-      expect(steps).toHaveLength(2);
+      expect(steps).toEqual(["sudo usir-admin upgrade"]);
       const page = TEXTS[language]["self-host"];
       const upgrade = /<h2 id="upgrade">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0] ?? "";
       const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(upgrade) ?? [];

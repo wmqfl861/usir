@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The version of the server (updates.ts): a notice that stays on every page while a
 // security update is missing, and a section of the overview that says it either way.
-// Neither can upgrade: that is running the installer again, on the server itself.
+// Neither can upgrade: that is a command on the server itself.
 
 import { COMMON_TEXT as C, formatTime, OVERVIEW_TEXT as O, UPDATE_TEXT as U } from "./strings.ts";
 import type { Read } from "./ui.tsx";
@@ -63,7 +63,7 @@ function Upgrade() {
     <details class="upgrade">
       <summary>{U.how}</summary>
       <p>{U.run}</p>
-      <pre>{U.commands}</pre>
+      <pre>{U.command}</pre>
       <p>{U.runHint}</p>
     </details>
   );

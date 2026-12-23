@@ -71,14 +71,14 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--domain NAME` | 服务器名，第一次安装时必须给 |
 | `--tls acme\|internal` | `acme` 是默认，向 Let's Encrypt 申请证书；`internal` 用自签的证书，App 和其他服务器都不认它，只用于测试 |
 | `--public-ip ADDR` | 中继对外的 IPv4 地址，默认取域名的 A 记录 |
-| `--home DIR` | 安装目录，默认 `/opt/usir`；以后运行时也要给同样的值 |
+| `--home DIR` | 安装目录，默认 `/opt/usir`；升级时不用再给 |
 | `--invites N` | 第一次安装时发放几个邀请码，默认 5 |
 | `--smtp-host HOST` | 发邮箱验证码的邮件服务器，另有 `--smtp-port`、`--smtp-security`（`starttls` 或 `tls`）、`--smtp-user`、`--smtp-password-file` 和 `--mail-from`。不设就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件，见[怎样知道有新版本](#updates)。要先设邮件服务器 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
-| `--ref REF` | 安装哪个版本：分支、标签或提交，默认 `main` |
+| `--ref REF` | 安装没有签名的某一版：分支、标签或提交，只给开发和测试用 |
 | `--no-backup` | 升级时不先备份，见[升级](#upgrade) |
 | `--restore FILE` | 从一个备份恢复服务器，见[从备份恢复](#restore) |
 | `--backup-key KEYFILE` | 恢复时用的备份的密钥 |
@@ -86,7 +86,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--new-secrets` | 换掉服务器的密钥，见[数据库或备份落到别人手里](#leak) |
 | `--check` | 不安装，只自检 |
 
-以后再运行时不用重复这些选项，脚本沿用上次的设置，只改这次给出的。
+装好以后要改这些选项，把新的给 `sudo usir-admin upgrade`，见[升级](#upgrade)。没有给的沿用上次的设置。
 
 脚本还有几个选项，用来开放 Google 账号、Apple 账号和手机号注册，以及在后台管理目录。它们是给官方服务器和自己构建 App 的人用的，`bash install.sh --help` 列出全部选项。
 
@@ -103,7 +103,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | 别的程序正在安装软件 | 刚开机的服务器在更新自己，不用管，脚本会等，最多 15 分钟 |
 | 镜像没有下载下来，或者镜像构建失败 | 看上面的原因。Too Many Requests：Docker Hub 限制没有登录的下载，过几个小时再运行，或者先运行 `docker login`。timeout：连不上，在中国大陆多半是这样，见下面。升级时这一步失败，原来的服务器照旧在运行 |
 | 有容器没有正常启动 | 在 `/opt/usir` 里运行 `docker compose ps` 看是哪个，再用 `docker compose logs <名字>` 看原因 |
-| 自检有一项没通过 | 最后把没通过的再列了一遍。改好以后运行 `/opt/usir/bin/selfcheck`，和证书有关的再运行一次安装脚本 |
+| 自检有一项没通过 | 最后把没通过的再列了一遍。改好以后运行 `/opt/usir/bin/selfcheck`，和证书有关的用同样的命令再运行一次 |
 
 在中国大陆，Docker Hub 和 Docker 的软件源常常连不上：
 
@@ -238,16 +238,19 @@ usir-admin config set relay.max_file_mib=500
 
 ## 升级 {#upgrade}
 
-下载新版本的安装脚本，再运行一次，不用带选项：
-
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
-sudo bash install.sh
+sudo usir-admin upgrade
 ```
 
-安装时用 `--home` 换过目录的，这次也要带上。脚本重新构建镜像、重写配置、重启服务，数据和密钥不变，服务中断不到一分钟。要装指定的版本，加 `--ref <标签或提交>`。
+它下载最新的版本，重新构建镜像、重写配置、重启服务，数据和密钥不变，服务中断不到一分钟。
 
-版本变了的时候，脚本先自动备份一次，放在 `/opt/usir/backups/before-upgrade/`，这里留最新的两个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行；刚自己备份过、不要这一次时，加 `--no-backup`。升级以后服务起不来，或者自检没有通过，脚本最后会打印回到升级前版本的命令。
+::: server-release
+不要为了升级再去下载安装脚本。装服务器的那一份留在服务器上，它自己带着 U社 的公钥，新的版本签名不对就不装；重新下载的脚本，连同它带着的公钥，都可能被人换过。
+:::
+
+改选项也用这条命令，把选项写在后面，有新版本时会一起升级。
+
+版本变了的时候，它先自动备份一次，放在 `/opt/usir/backups/before-upgrade/`，这里留最新的两个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行；刚自己备份过、不要这一次时，加 `--no-backup`。升级以后服务起不来，或者自检没有通过，脚本最后会打印回到升级前版本的命令。
 
 ### 怎样知道有新版本 {#updates}
 
@@ -260,12 +263,12 @@ sudo bash install.sh
 后台不一定天天打开，所以请设好邮件服务器，留一个常看的邮箱：
 
 ```sh
-sudo bash install.sh --operator-email you@example.org
+sudo usir-admin upgrade --operator-email you@example.org
 ```
 
 **安全更新请当天就装。** 修复一公开，漏洞怎么回事也就公开了，别人会拿没有升级的服务器来试。每个版本改了什么，写在 `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`。
 
-不想让服务器查的，加 `--update-check no`，以后自己留意。服务器连不上 `raw.githubusercontent.com` 时也查不到，后台和自检会说出来，这时同样要自己留意。
+不想让服务器查的，运行 `sudo usir-admin upgrade --update-check no`，以后自己留意。服务器连不上 `raw.githubusercontent.com` 时也查不到，后台和自检会说出来，这时同样要自己留意。
 
 ## 备份 {#backup}
 
@@ -302,7 +305,7 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 
 1. 让所有设备重新登录：运行 `sudo /opt/usir/bin/logout-all`，它先说明有多少台设备，输入服务器名以后才做。数据库里有每台设备的访问令牌，拿着它就能冒充那台设备，改资料，发不加密的消息，管理社群。每个人要用原来的方式再登录一次，和换手机一样，用恢复密钥、恢复密码或者身份备份验证以后，才读得了服务器上加密的旧消息。收不到验证码的人登录不了，账号就回不来了。请告诉大家不要卸载 App，聊天记录还在手机上。后台也要用新的登录链接。
 2. 撤销还能用的邀请码，数据库里的邀请码是明文：`usir-admin invite list` 列出全部，`usir-admin invite revoke <邀请码>` 撤销，再给要请的人发新的。
-3. 换掉服务器的密钥：下载安装脚本，运行 `sudo bash install.sh --new-secrets`。以后的备份只有新的密钥解得开，马上把它另外存一份。邮件服务器的密码是别家发的，在那家作废，再用 `--smtp-password-file` 给安装脚本新的。
+3. 换掉服务器的密钥：运行 `sudo usir-admin upgrade --new-secrets`，有新版本时会一起升级。以后的备份只有新的密钥解得开，马上把它另外存一份。邮件服务器的密码是别家发的，在那家作废，再用同一条命令的 `--smtp-password-file` 换上新的。
 4. 做一个新的备份，不需要的旧备份删掉。以后不得不用旧的恢复时，在恢复的命令后面加上 `--logout-all`，换过密钥的再加上 `--new-secrets`。
 5. 告诉用户哪些可能被人看到了：有哪些账号，资料，谁在哪些社群里，谁和谁有私聊、什么时候发过消息，自由加入的社群里的消息，加入申请的答案。私聊和要审核、要邀请的社群里的消息内容看不到，只有恢复密码太简单的人例外：用它锁着的密钥备份也在数据库里，可以一个一个地试。服务器的密钥也丢了的，还能试出大家的手机号和猜得到的邮箱，也能慢慢试登录保护口令，请设了口令的人换一个，别处用了同一个口令的也要换。很多地方的法律还要求尽快报告主管部门，按你所在的地方的规定做。
 

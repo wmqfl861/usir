@@ -295,7 +295,7 @@ try {
     .getByText(`最新的是第 ${updates.release + 1} 版（2027-01-10）`)
     .waitFor({ timeout: WAIT_MS });
   await notice.getByText("怎样升级").click();
-  const steps = notice.getByText("sudo bash install.sh");
+  const steps = notice.getByText("sudo usir-admin upgrade");
   await steps.waitFor({ timeout: WAIT_MS });
   await open(page, "公告");
   check(

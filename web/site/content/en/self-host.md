@@ -71,14 +71,14 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--domain NAME` | The server name; required the first time |
 | `--tls acme\|internal` | `acme`, the default, gets a certificate from Let's Encrypt; `internal` uses a self-signed one that neither the app nor other servers accept, for testing only |
 | `--public-ip ADDR` | The relay's public IPv4 address; by default the domain's A record |
-| `--home DIR` | Where to install, `/opt/usir` by default; give the same value every time |
+| `--home DIR` | Where to install, `/opt/usir` by default; an upgrade does not need it again |
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
-| `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
+| `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
 | `--backup-key KEYFILE` | The key of that backup |
@@ -86,7 +86,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--new-secrets` | Replace the server's keys, see [The database or a backup got into other hands](#leak) |
 | `--check` | Only runs the checks, installs nothing |
 
-Later runs do not need these options again: the script keeps the settings of the last run and changes only the ones given.
+To change one of these later, give it to `sudo usir-admin upgrade`, see [Upgrading](#upgrade). What you do not give stays as it is.
 
 The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option.
 
@@ -103,7 +103,7 @@ When the script stops, its last line says why. Once that is fixed, run the same 
 | Another program is installing software | A server that has just started is updating itself. The script waits, for up to 15 minutes |
 | An image could not be downloaded or built | See the reason above it. Too Many Requests: Docker Hub limits downloads without an account; run the script again in a few hours, or run `docker login` first. timeout: it cannot be reached, which is common in mainland China, see below. If this happens during an upgrade, the server keeps running as before |
 | A container did not start | In `/opt/usir`, run `docker compose ps` to see which one, then `docker compose logs <name>` to see why |
-| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the installer again |
+| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the same command again |
 
 In mainland China, Docker Hub and Docker's own repository often cannot be reached:
 
@@ -238,16 +238,19 @@ It also runs at the end of every installation. It checks the certificate, the cl
 
 ## Upgrading {#upgrade}
 
-Download the newer installer and run it again, without options:
-
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
-sudo bash install.sh
+sudo usir-admin upgrade
 ```
 
-If you installed the server with `--home`, give that again. The installer rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute. To install a given version, add `--ref <tag or commit>`.
+It downloads the newest version, rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute.
 
-When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+::: server-release
+Do not download the installer again to upgrade. The one that set up the server stays there and carries the public keys of the U社 project: it does not install a version whose signature is wrong. A script that you download anew may have been replaced, together with the keys in it.
+:::
+
+The same command changes options: write them after it. If there is a newer version, it is installed as well.
+
+When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
 
 ### Hearing of new versions {#updates}
 
@@ -260,12 +263,12 @@ Nobody knows that you run a server, so nobody can write to you about it. The ser
 You may not open the console every day, so set up a mail server and leave an address that you read:
 
 ```sh
-sudo bash install.sh --operator-email you@example.org
+sudo usir-admin upgrade --operator-email you@example.org
 ```
 
 **Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.
 
-If you do not want the server to look, add `--update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
+If you do not want the server to look, run `sudo usir-admin upgrade --update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
 
 ## Backups {#backup}
 
@@ -302,7 +305,7 @@ If it is only a backup and not its key, there is nothing to do: nobody can open 
 
 1. Make every device sign in again: run `sudo /opt/usir/bin/logout-all`. It says how many devices there are and goes on only after you type the server name. The database holds the access token of every device, and whoever has one can act as that device: change the profile, send messages that are not encrypted, manage communities. Everyone signs in once more the usual way. As on a new phone, the old encrypted messages on the server can be read only after verifying with the recovery key, the recovery password or the identity backup. Whoever no longer receives the codes cannot sign in, and that account is lost. Ask everyone not to uninstall the app, because their messages are still on the phone. The console needs a new sign-in link, too.
 2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
-3. Replace the server's keys: download the installer and run `sudo bash install.sh --new-secrets`. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the installer the new one with `--smtp-password-file`.
+3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the same command the new one with `--smtp-password-file`.
 4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
 5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join. What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
 

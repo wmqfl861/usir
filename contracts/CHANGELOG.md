@@ -8,6 +8,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C3 后台 | `http/admin-auth.yaml` 0.5.0 → 0.5.1，只改 `getUpdates` 的说明：缺安全更新时后台告诉运营者的升级办法是在服务器上运行 `sudo usir-admin upgrade`，不再是下载 `install.sh` 再运行一次（ADR 0022 第 4 条）。请求和应答不变 | WP10（后台的提示在同一个 PR 里改好了） | #TBD |
 | 2026-12-22 | C4 共用定义 `events/defs.schema.json`，C7 账号 ID 和第三方登录随机数的测试向量 | 把 #422 定下的“服务器名只用小写”写进 Schema 和测试向量（审核线程复核的建议 4）。`events/defs.schema.json` 的 `server_name`、`user_id`、`user_id_without_sigil`：服务器名部分只收小写字母、数字、`.`、`-` 和方括号里小写的 IPv6；引用它们的事件、`http/common.yaml` 的 `ServerName` 和 `UserId`、密钥文件和签名对象跟着变，文件本身不改。`testvectors/account-id/regular.json`、`key.json` 的 `parse` 加上服务器名带大写、IPv6 带大写、末尾带换行的反例（`invalid_server_name`）和一个带端口的 IPv6 正例；`testvectors/oidc-nonce/nonce.json` 加 `refused`，和 `reauth.json` 一样列出不计算随机数的服务器名。已有的样例和结果不变，服务器名本来就是小写的不受影响；自己写正则核对服务器名的使用方改成只收小写，匹配整个字符串（Python 的 `$` 会放过末尾的换行） | wp1、wp2、wp3、wp4、wp5、wp6、wp7、wp8、wp9、wp10 | #454 |
 
 ## WP1

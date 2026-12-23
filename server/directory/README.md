@@ -175,7 +175,7 @@ docker run --read-only -v ./config.toml:/etc/usir-directory/config.toml:ro usir-
 
 ## 正式部署
 
-官方的目录和官方服务器装在同一台机器上，由一键安装脚本装：`sudo bash install.sh --directory-domain directory.example.org`。它编译这里的镜像，写好配置，带上单独的数据库、证书、备份和自检，见 [server/deploy/README.md](../deploy/README.md) 的“社群目录”一节；为什么这样装见 [ADR 0024](../../docs/adr/0024-official-directory.md)。配置的底稿是 [server/deploy/directory/directory.toml](../deploy/directory/directory.toml)，随服务器变的两节（`[fetch.own_server]` 和 `[admin]`）由脚本加在后面。
+官方的目录和官方服务器装在同一台机器上，由一键安装脚本装：`sudo usir-admin upgrade --directory-domain directory.example.org`。它编译这里的镜像，写好配置，带上单独的数据库、证书、备份和自检，见 [server/deploy/README.md](../deploy/README.md) 的“社群目录”一节；为什么这样装见 [ADR 0024](../../docs/adr/0024-official-directory.md)。配置的底稿是 [server/deploy/directory/directory.toml](../deploy/directory/directory.toml)，随服务器变的两节（`[fetch.own_server]` 和 `[admin]`）由脚本加在后面。
 
 ## 开发环境里的目录
 

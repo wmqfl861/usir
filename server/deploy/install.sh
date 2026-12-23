@@ -2,19 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # One-click install of a U社 server on a fresh Debian 12/13 or Ubuntu
-# 22.04/24.04 machine, and its upgrade: run it again from a newer version (with
-# no options it keeps those of the last run). When the version changes it first
-# makes a backup (backup.sh) into <home>/backups/before-upgrade. With --restore
-# it puts a server back from such a backup, on a new machine or into an empty
-# --home. README.md next to this file says what the server needs (DNS records,
-# open ports) and what gets installed.
+# 22.04/24.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
+# that the installation keeps, <home>/bin/upgrade (with no options it keeps
+# those of the last run). When the version changes it first makes a backup
+# (backup.sh) into <home>/backups/before-upgrade. With --restore it puts a
+# server back from such a backup, on a new machine or into an empty --home.
+# README.md next to this file says what the server needs (DNS records, open
+# ports) and what gets installed.
 #
 #   curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
 #   sudo bash install.sh --domain hs1.example.org
 #   sudo bash install.sh --restore usir-backup-….tar.age --backup-key backup_key
+#   sudo usir-admin upgrade
 #
-# Outside a checkout of the repository it downloads the source of --ref
-# (default main) from GitHub and runs the install.sh in there. It writes
+# Outside a checkout of the repository it downloads the newest signed release,
+# checks it and runs the install.sh in there (ADR 0022; while the project has no
+# release keys: main, and with --ref any commit, unsigned). It writes
 # everything under --home (default /opt/usir), installs Docker from Docker's own
 # apt repository when Docker is missing, age (which encrypts the backups) from
 # the system's, and links /usr/local/bin/usir-admin. Secrets are generated
@@ -65,13 +68,15 @@ usage() {
   cat <<'EOF'
 用法：sudo bash install.sh --domain <服务器名> [选项]
       sudo bash install.sh --restore <备份> --backup-key <密钥> [--home DIR] [选项]
+      sudo usir-admin upgrade [选项]
 
-第一次安装要给 --domain。以后再运行（升级，或者改某个选项）不用再给，沿用上次的设置。
+第一次安装要给 --domain。装好以后，升级和改选项都用 usir-admin upgrade，不用再下载 install.sh；
+没有给的选项沿用上次的设置。
 
   --domain NAME           服务器名，也是网址和中继的地址，比如 hs1.example.org。装好后不能再改
   --tls acme|internal     acme（默认）：向 Let's Encrypt 申请证书。internal：Caddy 自签，只用于测试
   --public-ip ADDR        中继对外的 IPv4 地址。默认取域名的 A 记录
-  --home DIR              安装目录，默认 /opt/usir。以后运行时也要给同样的值
+  --home DIR              安装目录，默认 /opt/usir。usir-admin upgrade 记得它，不用再给
   --invites N             第一次安装时发放的邀请码个数，默认 5，每个能用 1 次，30 天内有效
   --smtp-host HOST        发邮箱验证码用的 SMTP 服务器。不给就不开放邮箱注册
   --smtp-port PORT        默认按 --smtp-security：starttls 587，tls 465
@@ -84,9 +89,10 @@ usage() {
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
-  --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main（没有签名，会警告）
   --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
                           GitHub 的机器，在别处下载好拷过去就能装
+  --ref REF               装没有签名的某一版：分支、标签或提交，会警告，只给开发和测试用。这两个选项
+                          在仓库里运行时不能用，那时装的就是仓库里的源码
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
@@ -277,6 +283,11 @@ release_hex() {
   if [[ $1 =~ \"$2\":\"([0-9a-f]+)\" ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
 }
 
+# The archive_size in verified manifest text $1, which sorts before next_keys too.
+release_size() {
+  if [[ $1 =~ \"archive_size\":([0-9]{1,15})[,}] ]]; then printf '%s' "$((10#${BASH_REMATCH[1]}))"; fi
+}
+
 # The integer value of the LAST "$2": in $1, for release and security: they sort after
 # next_keys, so the manifest's own value is the last one in the text, and a same-named field a
 # change of keys inside next_keys carries (earlier in the text) is never taken.
@@ -334,21 +345,34 @@ bootstrap_ref() {
   USIR_SOURCE_REVISION=$sha USIR_SOURCE_TMP=$tmp exec bash "$tmp/server/deploy/install.sh" "$@"
 }
 
+# fetch URL FILE BYTES: downloads URL into FILE and gives up past BYTES. What it brings is
+# checked afterwards; without a limit it could have filled the disk by then. (curl's own
+# --max-filesize does not stop a server that hides the size, before curl 8.4.)
+fetch() {
+  local status=0
+  curl -fsSL "$1" | head -c "$(($3 + 1))" >"$2" || status=$?
+  if [ "$(wc -c <"$2")" -gt "$3" ]; then
+    warn "$1 给的比应有的大，过了 $3 字节就不再下载"
+    status=1
+  fi
+  return $status
+}
+
 # Fetches the signed release manifest and package (from GitHub, or the directory or URL of
-# --from), checks the signature and the package SHA-256, and runs the package's install.sh,
-# which keeps the manifest at $HOME_DIR/signed-release.json (ADR 0022, item 3).
+# --from), checks the signature and the package's size and SHA-256, and runs the package's
+# install.sh, which keeps the manifest at $HOME_DIR/signed-release.json (ADR 0022, item 3).
 bootstrap_signed() {
-  local from=$1 home=$2 tmp m release want got src url installed
+  local from=$1 home=$2 tmp m release want size src url installed
   shift 2
   [ "${#RELEASE_KEYS[@]}" -gt 0 ] ||
     die "这个版本还没有发布公钥，核对不了签名。要装没有签名的提交：--ref <提交>，风险自负" 2
   tmp=$(mktemp -d)
   if [ -z "$from" ]; then
     url="https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/server/deploy/signed-release.json"
-    curl -fsSL "$url" -o "$tmp/signed-release.json" 2>/dev/null ||
+    fetch "$url" "$tmp/signed-release.json" 65536 2>/dev/null ||
       die "还没有签好的版本（取不到清单）。公钥刚生成、第一份清单还没合并时会这样，或者连不上。要装没有签名的提交：--ref <提交>，风险自负"
   elif [[ $from == https://* ]]; then
-    curl -fsSL "${from%/}/signed-release.json" -o "$tmp/signed-release.json" ||
+    fetch "${from%/}/signed-release.json" "$tmp/signed-release.json" 65536 ||
       die "从 $from 取不到 signed-release.json"
   else
     [ -f "$from/signed-release.json" ] || die "$from 里没有 signed-release.json" 2
@@ -357,8 +381,8 @@ bootstrap_signed() {
   m=$(cat "$tmp/signed-release.json")
   verify_manifest "$m" || die "发布清单的签名核对不通过，没有安装"
   # Read from verify_manifest's checked fields, not the whole object. release by its last match:
-  # it sorts after next_keys, so a change of keys there cannot shadow it. commit and
-  # archive_sha256 sort before next_keys, so release_hex's first match is the manifest's own.
+  # it sorts after next_keys, so a change of keys there cannot shadow it. The other three sort
+  # before next_keys, so their first match is the manifest's own.
   release=$(release_tail_int "$RELEASE_FIELDS" release)
   # Never go back to a release older than the one already installed (ADR 0022, item 4). The
   # installed manifest was verified when it was written; here it is only read for its number.
@@ -368,18 +392,20 @@ bootstrap_signed() {
       die "装着的已经是第 $installed 版，不会退回更旧的第 $release 版"
   fi
   want=$(release_hex "$RELEASE_FIELDS" archive_sha256)
+  size=$(release_size "$RELEASE_FIELDS")
   if [ -z "$from" ]; then
     url="https://github.com/$REPOSITORY/releases/download/server-v$release/usir-server-$release.tar.gz"
-    curl -fsSL "$url" -o "$tmp/pkg.tar.gz" || die "取不到第 $release 版的代码包，原因见上面"
+    fetch "$url" "$tmp/pkg.tar.gz" "$size" || die "取不到第 $release 版的代码包，原因见上面"
   elif [[ $from == https://* ]]; then
-    curl -fsSL "${from%/}/usir-server-$release.tar.gz" -o "$tmp/pkg.tar.gz" ||
+    fetch "${from%/}/usir-server-$release.tar.gz" "$tmp/pkg.tar.gz" "$size" ||
       die "从 $from 取不到 usir-server-$release.tar.gz"
   else
     [ -f "$from/usir-server-$release.tar.gz" ] || die "$from 里没有 usir-server-$release.tar.gz" 2
     cp "$from/usir-server-$release.tar.gz" "$tmp/pkg.tar.gz"
   fi
-  got=$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)
-  [ "$got" = "$want" ] || die "代码包的 SHA-256 和清单不符，没有安装"
+  [ "$(wc -c <"$tmp/pkg.tar.gz")" -eq "$size" ] || die "代码包的大小和清单不符，没有安装"
+  [ "$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)" = "$want" ] ||
+    die "代码包的 SHA-256 和清单不符，没有安装"
   src=$tmp/src
   mkdir "$src"
   tar -xzf "$tmp/pkg.tar.gz" -C "$src" --strip-components=1 || die "代码包解不开"
@@ -441,6 +467,8 @@ parse_args() {
         ;;
       --ref | --from)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        # bootstrap has followed them, and gives the install.sh that it downloaded the same options.
+        [ -n "${USIR_SOURCE_TMP:-}" ] || die "$1 在仓库里运行时不能用：装的就是这里的源码" 2
         shift 2
         ;;
       --restore | --backup-key)
@@ -813,7 +841,7 @@ one_of() { [ -z "$1" ] || [[ $1 != *,* && ",$2," == *",$1,"* ]]; }
 # ---- The machine ----------------------------------------------------------------
 
 check_machine() {
-  [ "$(id -u)" = 0 ] || die "要用 root 运行：sudo bash install.sh ..." 2
+  [ "$(id -u)" = 0 ] || die "要用 root 运行：在命令前面加上 sudo" 2
   OS_ID="" OS_VERSION="" OS_CODENAME=""
   if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091 # the system's own file
@@ -1245,7 +1273,8 @@ backup_before_upgrade() {
 }
 
 # How to go back after a failed upgrade: the backup made before it, restored
-# with the version before when that version can restore.
+# with the version before when that version can restore. The script to run is the
+# one this upgrade has put into bin/ (copy_files), at its place after the move.
 rollback_hint() {
   [ -n "$UPGRADE_BACKUP" ] || return 0
   local moved key="<另外存的备份密钥>"
@@ -1253,14 +1282,15 @@ rollback_hint() {
   if [ -s "$HOME_DIR/secrets/backup_key" ]; then key=$moved/secrets/backup_key; fi
   {
     echo
-    echo "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复（第二条命令在下载 install.sh 的目录里运行）"
+    echo "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复"
     echo "  (cd $HOME_DIR && docker compose down) && mv $HOME_DIR $moved"
-    echo "  sudo bash install.sh --restore ${UPGRADE_BACKUP/#$HOME_DIR/$moved} \\"
+    echo "  sudo $moved/bin/upgrade --restore ${UPGRADE_BACKUP/#$HOME_DIR/$moved} \\"
     if [ "$UPGRADE_CAN_RESTORE" = 1 ] && [[ $UPGRADE_FROM =~ ^[0-9a-f]{40}$ ]]; then
       echo "    --backup-key $key --home $HOME_DIR --ref $UPGRADE_FROM"
+      echo "  运行时会提示这一版没有签名，不要紧：装回来的就是升级前的那个提交，编号是这台服务器自己记下的"
     else
       echo "    --backup-key $key --home $HOME_DIR"
-      echo "  升级前的版本还不会从备份恢复、读不了这个版本做的备份，或者不是一个提交，不能用 --ref 装回来：这样恢复的是升级前的数据，用的是这个版本"
+      echo "  升级前的版本还不会从备份恢复、读不了这个版本做的备份，或者不是一个提交，不能用 --ref 装回来：这样恢复的是升级前的数据，用的是最新的版本"
     fi
   } >&2
 }
@@ -2219,7 +2249,7 @@ summary() {
   echo
   echo "后台：https://$DOMAIN/admin/。登录链接用 usir-admin link --name <你的名字> 签发，一次有效"
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
-  echo "自检：$HOME_DIR/bin/selfcheck。升级：用新版本的 install.sh 再运行一次，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
+  echo "自检：$HOME_DIR/bin/selfcheck。升级：sudo usir-admin upgrade，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
   # shellcheck disable=SC1111 # Chinese quotation marks in the text
   echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups。请复制到另一台机器上保存（README.md 的“备份”）"
   if [ "$NEW_BACKUP_KEY" = 1 ]; then
@@ -2252,7 +2282,7 @@ new_secrets_summary() {
   if [ -s "$s/push/fcm_service_account.json" ]; then provider+="、谷歌推送的密钥（--push-fcm-key-file）"; fi
   if [ -s "$s/push/apns_key.p8" ]; then provider+="、苹果推送的密钥（--push-apns-key-file）"; fi
   if [ -n "$provider" ]; then
-    echo "  这些是别家给的，要在那里作废，再把新的交给 install.sh：${provider#、}"
+    echo "  这些是别家给的，要在那里作废，再把新的交给 sudo usir-admin upgrade：${provider#、}"
   fi
   if [ -n "$DIRECTORY_DOMAIN" ]; then
     echo "  给目录签断言的密钥也换了，这台服务器上的目录已经只认新的"
@@ -2285,7 +2315,7 @@ main() {
     return
   fi
   if [ -n "$RESTORE_FILE" ]; then
-    [ "$(id -u)" = 0 ] || die "要用 root 运行：sudo bash install.sh ..." 2
+    [ "$(id -u)" = 0 ] || die "要用 root 运行：在命令前面加上 sudo" 2
     check_restore_target
   else
     refuse_half_done_restore
@@ -2333,7 +2363,7 @@ main() {
   if [ "$status" != 0 ]; then
     rollback_hint
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
-    die "自检没有全部通过，见上面的“没通过”。改好后再运行一次 install.sh，或者只运行 $HOME_DIR/bin/selfcheck"
+    die "自检没有全部通过，见上面的“没通过”。改好后用同样的命令再运行一次，或者只运行 $HOME_DIR/bin/selfcheck"
   fi
   issue_first_access
   summary
