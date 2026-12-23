@@ -28,7 +28,7 @@ use super::incoming::surplus;
 use super::recalls::no_such_message;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use super::{COMMUNITY_REQUESTS, HIDE_IP, NEVER_SERVER};
+use super::{ACCEPT_NUDGES, COMMUNITY_REQUESTS, HIDE_IP, NEVER_SERVER};
 use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
 use crate::codes;
 use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
@@ -59,6 +59,8 @@ pub(super) struct Settings {
     pub hide_ip: bool,
     /// Members of the same communities may send requests.
     pub community_requests: bool,
+    /// The peers may ask the user to come online.
+    pub nudges: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             never_server: false,
             hide_ip: false,
             community_requests: true,
+            nudges: true,
         }
     }
 }
@@ -578,7 +581,7 @@ impl Core {
     }
 
     /// Whether the user can send something in a chat.
-    fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
+    pub fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
         let chat = self.chat(id)?;
         chat.require(ChatState::Active)?;
         if self.blocks.contains_key(&chat.peer) {
@@ -1119,6 +1122,7 @@ impl Core {
             (&mut settings.never_server, NEVER_SERVER),
             (&mut settings.hide_ip, HIDE_IP),
             (&mut settings.community_requests, COMMUNITY_REQUESTS),
+            (&mut settings.nudges, ACCEPT_NUDGES),
         ] {
             let value = self.deps.archive.setting(key).await?;
             *setting = value.and_then(|value| value.as_bool()).unwrap_or(*setting);
@@ -1127,6 +1131,9 @@ impl Core {
         self.settings_due = false;
         if settings.community_requests && !before.community_requests {
             self.wanted_again();
+        }
+        if settings.nudges != before.nudges {
+            self.tasks.schedule(Task::KeepNudgeRule, self.now());
         }
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.apply_settings(&id);

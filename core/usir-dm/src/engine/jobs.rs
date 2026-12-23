@@ -15,14 +15,15 @@ use usir_types::matrix::{
 };
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
-    CommunityRef, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp,
-    UserId, UsirError,
+    CommunityRef, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules, Result, RoomId,
+    Timestamp, UserId, UsirError,
 };
 
 use super::StartChat;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
 use super::messages::Phones;
+use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
 use crate::chat::{Registration, Standing, Watcher};
@@ -36,6 +37,8 @@ pub(super) enum Done {
     Opened(StartChat, Outcome<RoomId>),
     /// A task ran.
     Task(Run, Outcome<Finding>),
+    /// The server took a nudge, or not.
+    Nudged(Nudge, Result<()>),
 }
 
 /// How a step ended.
@@ -93,6 +96,8 @@ pub(super) enum Finding {
     Message(Box<RoomEvent>),
     /// `Task::FillGap`: a part of what was missing.
     Page(GapPage),
+    /// `Task::KeepNudgeRule`.
+    NudgeRule,
 }
 
 /// The gateways of the network steps.
@@ -101,6 +106,7 @@ pub(super) struct Remote {
     pub matrix: Arc<dyn MatrixGateway>,
     pub identity: Arc<dyn IdentityProvider>,
     pub signaling: Arc<dyn Signaling>,
+    pub push_rules: Arc<dyn PushRules>,
 }
 
 impl Remote {
@@ -389,6 +395,25 @@ impl Remote {
         unchecked(async { Ok(Finding::Message(Box::new(self.matrix.event(&room, &event).await?))) }).await
     }
 
+    /// Asks the peer in `room` to come online.
+    pub async fn nudge(self, room: RoomId) -> Result<()> {
+        self.matrix.nudge(&room).await
+    }
+
+    /// Has the server's push rule for nudges be there, or be gone.
+    pub async fn keep_nudge_rule(self, wanted: bool) -> Outcome<Finding> {
+        unchecked(async {
+            let rule = nudge_rule();
+            if !wanted {
+                self.push_rules.remove_push_rule(rule.kind, &rule.id).await?;
+            } else if self.push_rules.push_rule(rule.kind, &rule.id).await?.as_ref() != Some(&rule) {
+                self.push_rules.set_push_rule(&rule).await?;
+            }
+            Ok(Finding::NudgeRule)
+        })
+        .await
+    }
+
     /// Sends `phone`, a device of the registered peer, an encrypted
     /// message.
     async fn tell(&self, phone: &DeviceTarget, registered: &MasterKey, event_type: &str, content: Value) -> Result<()> {
@@ -453,6 +478,11 @@ fn may_go_on(standing: Standing, check: &IdentityCheck) -> Result<()> {
     if check.master_key.is_none() {
         return Err(unavailable());
     }
+    in_good_standing(standing)
+}
+
+/// Fails unless a peer whose identity has this standing can get something.
+pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
     match standing {
         Standing::Proceed => Ok(()),
         Standing::Ask => Err(UsirError::new(

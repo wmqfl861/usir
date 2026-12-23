@@ -53,8 +53,10 @@ abstract class SettingsApi implements RustOpaqueInterface {
   /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
   Stream<ServerInfo?> server();
 
-  /// Sets [`Settings::accept_nudges`]. Needs the server, as it is a push
-  /// rule, too.
+  /// Sets [`Settings::accept_nudges`]. It holds on this phone at once, also
+  /// without a network. The server, which wakes the phone for the reminders
+  /// by a push rule, hears of it as soon as there is one; until then some
+  /// can still come.
   Future<void> setAcceptNudges({required bool value});
 
   /// Sets [`Settings::app_lock`], with or without an account. The app has
@@ -215,8 +217,8 @@ class Settings {
   final bool hideIp;
 
   /// Whether the peers of private chats may ask this account to come
-  /// online, which reaches it as a notification without any content. On at
-  /// first.
+  /// online (`ChatsApi::nudge`), which reaches it as a notification without
+  /// any content. On at first.
   final bool acceptNudges;
 
   /// Whether members of the same communities may send this account
