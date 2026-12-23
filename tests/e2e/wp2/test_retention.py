@@ -56,6 +56,8 @@ SETTLE_S = 90
 ASK_S = 240
 DISSOLVED = "org.usir.community.dissolved"
 MEGOLM = "m.megolm.v1.aes-sha2"
+#: As deep as an event of a room can lie.
+MAX_DEPTH = 2**53 - 1
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -87,10 +89,11 @@ def join_everything(user: User, space_id: str, channels: dict[str, str]) -> None
 
 
 def join_invited(user: User, room_ids: Iterable[str]) -> None:
-    """Join the rooms once the invitations are here. The user's server then first hears of
-    them through the invitations, and Synapse never notes who created them."""
-    rooms = set(room_ids)
-    wait_for("the invitations", lambda: rooms <= invitations(user), SETTLE_S)
+    """Join the rooms once the invitations are here, in this order: whoever is in a channel
+    but not in the space is taken out of it. The user's server then first hears of the rooms
+    through the invitations, and Synapse never notes who created them."""
+    rooms = list(room_ids)
+    wait_for("the invitations", lambda: invitations(user).issuperset(rooms), SETTLE_S)
     for room_id in rooms:
         status, body = user.join(room_id)
         assert status == 200, body
@@ -202,6 +205,25 @@ def stored(server: Homeserver, room_id: str, marker: str) -> int:
     )
 
 
+def readable(server: Homeserver, room_ids: Iterable[str]) -> set[str]:
+    """The messages of the rooms whose content this server has."""
+    in_list = ", ".join(f"'{room_id}'" for room_id in room_ids)
+    rows = sql(
+        server,
+        "SELECT e.event_id FROM events e JOIN event_json j ON j.event_id = e.event_id"
+        f" WHERE e.room_id IN ({in_list}) AND e.type = 'm.room.message'"
+        " AND j.json::json->'content'->>'body' IS NOT NULL",
+    )
+    return set(rows.split())
+
+
+def write_on_from(server: Homeserver, room_id: str, depth: str) -> None:
+    """The next event that the server writes into the room says that it lies one deeper than
+    this, wherever it really does. ``depth`` in the expression is where the last one lies."""
+    ends = f"SELECT event_id FROM event_forward_extremities WHERE room_id = '{room_id}'"
+    sql(server, f"UPDATE events SET depth = {depth} WHERE event_id IN ({ends})")
+
+
 # -- verification 06: purging by category, paging back after a purge --------------------
 
 
@@ -252,6 +274,46 @@ def test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back(
     )
     took("hs1 purged them, after the newest was sent", sent)
     assert not [text for text in bodies(owner, general) if text.startswith(marker)]
+
+
+def test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early(stamp: str) -> None:
+    """Synapse purges a room up to a depth, and how deep an event lies says the server that
+    wrote it. hs2 does not tell the truth in three private chats, each time in another way;
+    all later messages of either server build on that."""
+    # As deep as can be; at the beginning; as deep as messages that come due before it.
+    claims = (f"{MAX_DEPTH - 1}", "1", "depth - 7")
+    alice = HS1.login(f"honest{stamp}")
+    chats: dict[str, User] = {}
+    for n in range(len(claims)):
+        other = HS2.login(f"diver{n}{stamp}")
+        chats[private_chat(alice, other)] = other
+    sent: dict[str, float] = {}
+    last: dict[str, str] = {}
+    seen: set[str] = set()
+    started = time.monotonic()
+    for turn in range(24):
+        for claim, (room_id, other) in zip(claims, chats.items(), strict=True):
+            if turn % 6 == 5:
+                write_on_from(HS2, room_id, claim)
+            now = time.monotonic()
+            event_id = send(other if turn % 6 == 5 else alice, room_id, f"{turn}")
+            sent[event_id] = now
+            last[room_id] = event_id
+        here = readable(HS1, chats)
+        ages = [time.monotonic() - sent[event_id] for event_id in seen - here]
+        assert min(ages, default=3) >= 3  # private chats keep their messages for 3 days
+        seen |= here
+        time.sleep(max(0, started + (turn + 1) / 2 - time.monotonic()))
+    written = time.monotonic()
+    for server in (HS1, HS2):
+        wait_for(
+            f"{server.service} to delete all but the last messages",
+            lambda s=server: readable(s, chats) == set(last.values()),
+            SETTLE_S,
+        )
+        took(f"{server.service} had only the last messages, after they were sent", written)
+    for room_id, other in chats.items():
+        assert bodies(alice, room_id) == bodies(other, room_id) == ["23"]
 
 
 # -- verification 06: files ---------------------------------------------------------------
@@ -429,3 +491,36 @@ def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stam
     assert seen_in_the_space(member, space_id, since) == (False, member.user_id)
     wait_for("hs2 to delete the spaces", lambda: held(HS2, everything) == 0 or None, SETTLE_S)
     took("hs2 deleted its copies of the 2 spaces, after it was back", back)
+
+
+# -- verification 06: a server that was offline for longer than it keeps messages --------
+
+
+def test_a_message_that_arrives_too_late_does_not_keep_the_ones_before_it(stamp: str) -> None:
+    """hs2 is down for longer than it keeps the channel's messages. The one it missed has
+    expired when it arrives, and nobody says anything after it: hs2 purges what came before
+    it all the same. The last test here, because it leaves hs2 with a longer interval."""
+    owner, space_id, channels = community(stamp, retention_days=20)
+    member = HS2.login(f"quiet{stamp}")
+    join_everything(member, space_id, channels)
+    general = channels["general"]
+    marker = f"before{stamp}"
+    for n in range(3):
+        send(owner, general, f"{marker}-{n}")
+    wait_for("hs2 to have the messages", lambda: stored(HS2, general, marker) == 3 or None)
+
+    compose("stop", HS2.service)
+    try:
+        late = send(owner, general, f"late{stamp}")
+        time.sleep(4)
+        # The first round after the start: once the message is there, for which hs1 may take
+        # 25 seconds (``harness.wait_for_deliveries``).
+        interval = "UPDATE usir_common_tunables SET value = '30'"
+        sql(HS2, f"{interval} WHERE name = 'retention.interval_s'")
+    finally:
+        start(HS2)
+    arrived = f"SELECT count(*) FROM events WHERE event_id = '{late}'"
+    wait_for("hs2 to get the message it missed", lambda: sql(HS2, arrived) == "1")
+    assert stored(HS2, general, f"late{stamp}") == 0  # not what it says
+    assert stored(HS2, general, marker) == 3
+    wait_for("hs2 to purge the ones before", lambda: stored(HS2, general, marker) == 1, SETTLE_S)

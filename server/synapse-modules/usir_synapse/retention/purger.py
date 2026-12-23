@@ -17,14 +17,8 @@ For each room listed by ``GET /_synapse/admin/v1/rooms``:
 - A space, of a dissolved community or of another server's that its last user here has
   left or was removed from: nothing. It has no messages, and a purge would take the
   removal from under a phone that has not seen it yet.
-- Otherwise, when the room's messages are purged by time (``policy``): history before
-  ``now - keep`` is purged (``POST /_synapse/admin/v1/purge_history``) together with the
-  messages of this server's own users (``delete_local_events``).
-
-Synapse picks the cut by the time this server received the events, like its own
-retention jobs, and keeps the last event before the cut and all room state (a
-limitation the requirements state). Events backfilled from other servers lie before
-the cut by their place in the room, so they go as well.
+- Otherwise, when the room's messages are purged by time (``policy``): what is older than
+  ``now - keep`` goes, the messages of this server's own users included (``history``).
 
 A round asks Synapse only about the rooms where something came due (``hours``), unless it
 is a ``full`` one: the first after a start and one a day (``Retention.round``).
@@ -54,6 +48,7 @@ from twisted.internet import defer
 
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.service import AdminApiError, RoomSummary
+from usir_synapse.retention.history import History
 from usir_synapse.retention.hours import Hours
 from usir_synapse.retention.policy import COMMUNITY_KINDS
 from usir_synapse.retention.rooms import RoomPolicies
@@ -78,10 +73,6 @@ DONE = frozenset({"complete", "failed"})
 class _Admin(Protocol):
     async def list_rooms(self, start: int = 0, limit: int = 100) -> Any: ...
 
-    async def purge_history(
-        self, room_id: str, before_ts: int, *, delete_local_events: bool = True
-    ) -> str: ...
-
     async def purge_status(self, purge_id: str) -> str: ...
 
     async def delete_room(
@@ -102,10 +93,12 @@ class RoundStats:
     rooms: int = 0
     #: Purged up to the cut.
     purged: int = 0
-    #: Nothing older than the cut, by Synapse's answer.
+    #: Nothing to purge there.
     empty: int = 0
     #: Synapse not asked: nothing came due there.
     quiet: int = 0
+    #: Messages that lost their content because no purge gets to them (``History.strip``).
+    stripped: int = 0
     #: Not purged by time (announcements, group files, spaces).
     kept: int = 0
     #: Copies of other servers' communities deleted.
@@ -152,6 +145,8 @@ class _Round:
     dissolved: dict[str, int]
     #: Ask Synapse about every room, not only where something came due.
     full: bool
+    #: When it began, from which every room is counted.
+    began_ms: int
     #: Spaces whose state the round already looked at for the marker.
     looked: set[str] = field(default_factory=set)
     #: Copies the round deleted.
@@ -208,6 +203,7 @@ class Purger:
         policies: RoomPolicies,
         store: Store,
         hours: Hours,
+        history: History,
         *,
         creator_of: Callable[[str], Awaitable[str]],
         delete_room: Callable[[str], Awaitable[None]],
@@ -223,6 +219,7 @@ class Purger:
         self._store = store
         self._hours = hours
         self._creator_of = creator_of
+        self._history = history
         self._delete_room = delete_room
         self._dissolved = dissolved
         self._on_dissolved = on_dissolved
@@ -241,7 +238,7 @@ class Purger:
         copies = await self._store.copies()
         dissolved = await self._store.dissolved()
         await self._hours.load()
-        state = _Round(dict(copies), dict(dissolved), full)
+        state = _Round(dict(copies), dict(dissolved), full, started)
         rooms = iter(listed)
 
         async def lane() -> None:
@@ -334,23 +331,19 @@ class Purger:
             stats.kept += 1
             state.kept.add(room_id)
             return
-        before = self._clock_ms() - keep
+        before = state.began_ms - keep
         if not state.full and not self._hours.due(room_id, before):
             stats.quiet += 1
             return
-        try:
-            purge_id = await self._admin.purge_history(
-                summary.room_id, before, delete_local_events=True
-            )
-        except AdminApiError as e:
-            if e.code != 404:  # "there is no event to be purged"
-                raise
+        purge_id = await self._history.purge(room_id, before)
+        if purge_id is None:
             stats.empty += 1
         else:
             status = await self._wait(self._admin.purge_status, purge_id)
             if status != "complete":
                 raise TaskFailed(f"a purge ended as {status}")
             stats.purged += 1
+        stats.stripped += await self._history.strip(room_id, before)
         await self._hours.purged(room_id, before)
 
     async def _is_space(self, room: RoomClass, room_id: str) -> bool:

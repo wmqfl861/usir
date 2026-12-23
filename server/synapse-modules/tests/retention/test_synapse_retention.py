@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The purge round inside a real Synapse 1.167.0, with days of one second.
 
-Pins what the unit tests assume about Synapse's purge: ``purge_up_to_ts`` with
-``delete_local_events`` takes this server's own messages, the last event before the
-cut stays, announcements are left alone, DMs go by ``retention.dm_days`` once WP1's
-``dm`` package knows them as DMs, and the round's log line holds numbers only. And of its
-deletion: the rooms of a dissolved community go with the members still in them.
+Pins what the unit tests assume about Synapse's purge: it takes this server's own messages,
+the last one stays, announcements are left alone, DMs go by ``retention.dm_days`` once WP1's
+``dm`` package knows them as DMs, messages go in time and none early whatever depth another
+server claims, and the round's log line holds numbers only. And of its deletion: the rooms
+of a dissolved community go with the members still in them.
 """
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from typing import Any
 
 import pytest
+from synapse.api.constants import MAX_DEPTH
 from wp2_synapse import Synapse, User, create, login, module_errors, q, running, wait_for
 
 pytestmark = pytest.mark.integration
@@ -88,8 +92,7 @@ def test_chat_channels_are_purged_by_the_communitys_days(synapse: Synapse) -> No
     assert texts(owner, announcements) == ["one", "two"]
 
 
-def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
-    alice, bob = login(synapse, "alice"), login(synapse, "bob")
+def create_dm(alice: User, bob: User) -> str:
     template = {
         "preset": "trusted_private_chat",
         "is_direct": True,
@@ -102,13 +105,79 @@ def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
     }
     status, body = alice.call("POST", "/_matrix/client/v3/createRoom", template)
     assert status == 200, body
-    dm = str(body["room_id"])
+    return str(body["room_id"])
+
+
+def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
+    alice, bob = login(synapse, "alice"), login(synapse, "bob")
+    dm = create_dm(alice, bob)
     for text in ("one", "two"):
         status, body = alice.send_text(dm, text)
         assert status == 200, body
     time.sleep(3.5)  # past the 3 DM days
     assert alice.send_text(dm, "three")[0] == 200
     assert after_the_purge(alice, dm) in (["two", "three"], ["three"])
+
+
+def claim_depth(synapse: Synapse, event_id: str, claim: Callable[[int], int]) -> None:
+    """From now on Synapse takes the event for one of another server that claims a depth of
+    its own in the room, instead of its true one: Synapse keeps to it and builds on it."""
+    with closing(sqlite3.connect(synapse.database, timeout=30)) as db:
+        event = (event_id,)
+        [depth] = db.execute("SELECT depth FROM events WHERE event_id = ?", event).fetchone()
+        db.execute(
+            "UPDATE events SET depth = ?, topological_ordering = ? WHERE event_id = ?",
+            (claim(depth), claim(depth), event_id),
+        )
+        db.commit()
+
+
+def readable(synapse: Synapse, event_ids: Iterable[str]) -> set[str]:
+    """The messages whose content the database still has."""
+    with closing(sqlite3.connect(synapse.database, timeout=30)) as db:
+        rows = [
+            db.execute("SELECT json FROM event_json WHERE event_id = ?", (event_id,)).fetchone()
+            for event_id in event_ids
+        ]
+    return {
+        e for e, row in zip(event_ids, rows, strict=True) if row and json.loads(row[0])["content"]
+    }
+
+
+def test_messages_go_in_time_and_none_early_whatever_depth_a_server_claims(
+    synapse: Synapse,
+) -> None:
+    claims: dict[str, Callable[[int], int]] = {
+        "its true depth": lambda depth: depth,
+        "as deep as can be": lambda depth: MAX_DEPTH,
+        "less deep than all others": lambda depth: 2,
+        # The newer messages of a room, which lie as deep as the ones that come due.
+        "a little less deep": lambda depth: depth - 6,
+    }
+    alice = login(synapse, "alice")
+    rooms = {claim: create_dm(alice, login(synapse, f"diver{n}")) for n, claim in enumerate(claims)}
+    #: When each message was sent.
+    sent: dict[str, dict[str, float]] = {claim: {} for claim in claims}
+    started = time.monotonic()
+    for turn in range(24):
+        for claim, room_id in rooms.items():
+            now = time.monotonic()
+            status, body = alice.send_text(room_id, f"{turn}")
+            assert status == 200, body
+            sent[claim][body["event_id"]] = now
+            if turn % 6 == 5:
+                claim_depth(synapse, body["event_id"], claims[claim])
+        for claim, messages in sent.items():
+            gone = set(messages) - readable(synapse, messages)
+            ages = [time.monotonic() - messages[event_id] for event_id in gone]
+            assert min(ages, default=3) >= 3, claim  # the 3 DM days
+        time.sleep(max(0, started + (turn + 1) / 2 - time.monotonic()))
+    left = {claim: {list(messages)[-1]} for claim, messages in sent.items()}
+    wait_for(
+        "the purge of all but the last messages",
+        lambda: all(readable(synapse, sent[claim]) <= left[claim] for claim in claims) or None,
+    )
+    assert {claim: readable(synapse, sent[claim]) for claim in claims} == left
 
 
 def test_the_rooms_of_a_dissolved_community_go_with_the_members_in_them(

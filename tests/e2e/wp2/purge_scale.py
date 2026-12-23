@@ -30,7 +30,8 @@ ROUND_RE = re.compile(
     r" (?P<slowest_ms>\d+) ms, (?P<heavy>\d+) rooms of a second or more (?P<heavy_ms>\d+) ms"
     r" together: (?P<purged>\d+) purged, (?P<empty>\d+) with nothing to purge,"
     r" (?P<quiet>\d+) with nothing due, (?P<kept>\d+) kept, (?P<deleted>\d+) copies deleted,"
-    r" (?P<failed>\d+) failed; (?P<refused>\d+) expired events"
+    r" (?P<failed>\d+) failed; (?P<stripped>\d+) messages that no purge gets to lost their"
+    r" content; (?P<refused>\d+) expired events"
 )
 OUT: Path | None = None
 

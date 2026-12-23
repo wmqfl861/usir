@@ -7,11 +7,18 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第十九批（第四阶段）：别的服务器乱写消息的深度，也不能让我们提前删掉没到期的消息，或者让到期的一直留着。
+
+- 问题（自己复查时发现，验证报告 06 的发现 9）：Synapse 按深度清除房间的历史，深度由写消息的服务器自己填，收下时不核对。房间里任何一台服务器，私聊的对方也算，填得很深就让以后的消息永远清不掉，填得浅一点就让别人的新消息和旧的一起被删掉；不能发言的人发来的、没有收进历史的消息也做得到。
+- 做法：清到哪里由模块自己定（`usir_synapse/retention/history.py`），只到历史里第一条还没到期的消息为止；到期了又清不到的逐条抹掉内容，只留下谁在什么时候发过。不拒收任何消息：那样会让一台服务器有办法使别人的正常消息也被拒掉。
+- 顺带：没有东西可删的房间不再排一次清除任务。
+- 测试：`tests/retention/test_retention.py` 新增 6 个；真实 Synapse 上 `test_messages_go_in_time_and_none_early_whatever_depth_a_server_claims`，三种乱写的办法；`tests/e2e/wp2/test_retention.py::test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early` 和 `test_a_message_that_arrives_too_late_does_not_keep_the_ones_before_it`。
+
 第十八批（第四阶段）：到期清除只问有消息到期的房间；大社群所在的服务器上一轮清除的耗时写进验证报告 06（验收标准 14 的后一半）。
 
 - 问题：每小时一轮清除，对每个按时间清除的房间都要问一次 Synapse，没有东西可删也要 30 到 100 毫秒。私聊多的服务器上大多数房间几天没有消息，5 万个房间的一轮要十几分钟。
 - 做法：Synapse 存下事件之前，模块记下“这个房间这个小时来过事件”（`usir_synapse/retention/hours.py`，升级脚本 `002_hours.sql`，每个房间每小时只写一次库），一轮只问最早的那个小时已经到期的房间。有几种事件不经过模块，所以启动后的第一轮和每天一轮仍然问遍全部；清除失败的、从别的服务器收回过期消息的房间，下一轮一定再问。
-- 5000 人、30 个频道的社群所在的服务器上，1041 个按时间清除的房间，平时一轮从 15.2 秒降到 0.2 秒；问遍全部的一轮 15 到 27 秒。
+- 5000 人、30 个频道的社群所在的服务器上，1041 个按时间清除的房间，平时一轮从 15.2 秒降到 0.2 到 0.5 秒；每天问遍全部的一轮 5 到 9 秒，启动后的第一轮约 26 秒。
 - 顺带：一台服务器加入大社群时，会一下收到以前全部被移出的人的事件，记下副本的那一行原来每条都写一次库，现在只写一次。
 - 测试：`tests/retention/test_retention.py` 新增 7 个；测量 `purge_scale.py`。
 
@@ -171,7 +178,7 @@
 - 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的近 5000 人 11 到 13 分钟内全部进入，另一台服务器的成员几秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”和“5000 人、30 个频道的社群”。
 - 第 7 条：改为申请后审核或仅限邀请后全部频道加密，之后新建的频道也加密；加密后改回自由加入被拒绝；对账器不代发已有频道的邀请，没发完的记在对账结果里；仅限邀请的社群，预览照常返回资料、没有入群问题，社群在另一台服务器上时一样。证据：`test_reconciler.py::test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting`、`test_reconciler.py::test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too`、`test_layer1.py::test_an_encrypted_community_cannot_become_open_again`、`tests/community/test_preview.py::test_the_join_question_comes_only_while_the_community_takes_applications`、`tests/e2e/wp2/test_preview.py`。
 - 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。刚加入就被移出时，移出也送得到（报告 04 的发现 13）。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`、验证报告 04 的表。
-- 第 14 条：成员数和频道数都到上限（5000 人、30 个频道）的社群里，移出、禁言、任命等操作 3 到 9 秒，新成员 5 秒进完全部频道，重启后的全量对账不到 2 秒；一轮清除平时不到 1 秒，每天一次问遍全部房间的那一轮 15 到 27 秒。证据：验证报告 04 的“5000 人、30 个频道的社群”、验证报告 06 的“一轮清除的耗时”。
+- 第 14 条：成员数和频道数都到上限（5000 人、30 个频道）的社群里，移出、禁言、任命等操作 3 到 9 秒，新成员 5 秒进完全部频道，重启后的全量对账不到 2 秒；一轮清除平时不到 1 秒，每天一次问遍全部房间的那一轮 5 到 9 秒，启动后的第一轮约 26 秒。证据：验证报告 04 的“5000 人、30 个频道的社群”、验证报告 06 的“一轮清除的耗时”。
 - 第 11 条：删除群文件后额度恢复，文件在另一台服务器上时一样；没有管理权限的成员释放不了、也删不掉别人的文件；群主和管理员都能按声明列出社群的文件和每名成员的占用，并删除任何群文件。列出的是本服务器的账号声明的文件，每台服务器只统计自己的（“技术方案”页“文件的额度和到期”）。证据：`tests/media/test_media.py::test_an_admin_lists_and_releases_files_like_the_owner`、`test_a_deleted_message_takes_its_files_with_it`、`test_files_are_released_by_their_uploader_or_the_communitys_admins`，真实 Synapse 上的 `tests/media/test_synapse_media.py::test_a_deleted_message_takes_its_file_with_it`，`tests/e2e/wp2/test_files.py`。
 
 ## 没有解决的问题

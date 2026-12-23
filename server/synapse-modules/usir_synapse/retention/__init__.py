@@ -13,6 +13,7 @@ retention support only filters what clients get. Never decrypts anything.
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
   for the dissolutions that did not reach this server.
+- ``history``: what came due in one room, and having Synapse delete it.
 - ``hours``: when each room got events, so that a round asks Synapse only about the
   rooms where some came due.
 - ``guard``: expired events that other servers send again are stored pruned and shown
@@ -34,6 +35,7 @@ from usir_synapse.common.tunables import TunableError
 from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
+from usir_synapse.retention.history import History
 from usir_synapse.retention.hours import Hours
 from usir_synapse.retention.policy import DAY_MS, Days
 from usir_synapse.retention.purger import Dissolved, Purger, RoundStats, creator_of
@@ -125,6 +127,7 @@ class Retention:
             self.policies,
             self.store,
             self.hours,
+            History(ctx.api),
             creator_of=partial(creator_of, ctx.api),
             delete_room=partial(delete_room, ctx.api),
             dissolved=self.dissolved,
@@ -209,8 +212,9 @@ class Retention:
         logger.info(
             "purge round over %d rooms took %d ms, the slowest %d ms, %d rooms of a second"
             " or more %d ms together: %d purged, %d with nothing to purge, %d with nothing"
-            " due, %d kept, %d copies deleted, %d failed; %d expired events from other"
-            " servers refused since the last round",
+            " due, %d kept, %d copies deleted, %d failed; %d messages that no purge gets to"
+            " lost their content; %d expired events from other servers refused since the"
+            " last round",
             stats.rooms,
             stats.took_ms,
             stats.slowest_ms,
@@ -222,6 +226,7 @@ class Retention:
             stats.kept,
             stats.deleted,
             stats.failed,
+            stats.stripped,
             self.guard.take_refused(),
         )
         return stats

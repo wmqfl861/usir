@@ -2,9 +2,9 @@
 """In which hours each room got events, so that a purge round leaves alone the rooms where
 nothing came due since the last one.
 
-Asking Synapse to purge a room costs it about 40 ms, whether or not there is anything to
-delete, and most rooms, private chats above all, get no message for days. With tens of
-thousands of them a round every hour would keep Synapse busy for much of that hour.
+Looking whether anything came due in a room costs Synapse about 10 ms, and most rooms,
+private chats above all, get no message for days. With tens of thousands of them a round
+every hour would keep Synapse busy for minutes each time.
 
 ``note`` is called for every event Synapse is about to store that passes the spam check
 (``guard``): one row for each room and hour, and only the first event of an hour goes to

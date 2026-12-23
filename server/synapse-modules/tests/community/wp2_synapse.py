@@ -36,6 +36,10 @@ class Synapse:
     base: str
     log: Path
 
+    @property
+    def database(self) -> Path:
+        return self.log.parent / "homeserver.db"
+
     def request(
         self, method: str, path: str, body: Any = None, *, token: str | None = None
     ) -> tuple[int, Any]:

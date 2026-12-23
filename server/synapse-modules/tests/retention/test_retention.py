@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from synapse.api.constants import MAX_DEPTH
 from synapse.api.errors import Codes, HttpResponseException, RequestSendFailed, SynapseError
 from synapse.module_api import NOT_SPAM
 from wp2_fakes import FakeEvent, Server, start_server
@@ -20,9 +21,10 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
 from usir_synapse.common.service import AdminApiError
 from usir_synapse.common.testing import FakeRequest, resolve
-from usir_synapse.retention import FIRST_ROUND_MS, FULL_ROUND_MS, Retention, existence
+from usir_synapse.retention import FIRST_ROUND_MS, FULL_ROUND_MS, Retention, existence, history
 from usir_synapse.retention.hours import HOUR_MS
 from usir_synapse.retention.policy import DAY_MS
+from usir_synapse.retention.purger import RoundStats
 
 DAY = 1000  # retention.day_ms: one day of the tests is a second
 MINUTE = 60_000
@@ -67,6 +69,18 @@ def messages(server: Server, room_id: str) -> list[int]:
     return [e.origin_server_ts for e in server.api.rooms[room_id].timeline if e.state_key is None]
 
 
+def with_content(server: Server, room_id: str) -> list[int]:
+    """Of those messages, the ones that can still be read."""
+    timeline = server.api.rooms[room_id].timeline
+    return [e.origin_server_ts for e in timeline if e.state_key is None and e.content]
+
+
+def cut(server: Server, room_id: str) -> tuple[str, str]:
+    """The purge that leaves a room as it is now: up to the first event it still has."""
+    left = [e.depth for _, e in server.api.rooms[room_id].arrivals()]
+    return room_id, f"t{min(left)}-0"
+
+
 def fill(server: Server, room_ids: list[str], sender: str, ages_days: list[int]) -> None:
     now = server.api.clock.now_ms
     for room_id in room_ids:
@@ -85,9 +99,8 @@ def test_a_round_purges_chat_channels_and_keeps_announcements_files_and_the_spac
     now = server.api.clock.now_ms
     stats = resolve(retention(server).round())
     assert (stats.rooms, stats.purged, stats.kept, stats.failed) == (4, 1, 3, 0)
-    assert server.admin.purges == [(rooms[RoomKind.CHAT], now - 90 * DAY)]
-    # The last message before the cut stays, as in Synapse; this server's own go too.
-    assert messages(server, rooms[RoomKind.CHAT]) == [now - 100 * DAY, now - 10 * DAY]
+    assert server.admin.purges == [cut(server, rooms[RoomKind.CHAT])]
+    assert messages(server, rooms[RoomKind.CHAT]) == [now - 10 * DAY]  # this server's own go too
     for kind in (RoomKind.SPACE, RoomKind.ANNOUNCEMENT, RoomKind.FILES):
         assert messages(server, rooms[kind]) == [now - 200 * DAY, now - 100 * DAY, now - 10 * DAY]
 
@@ -96,26 +109,28 @@ def test_the_channel_keeps_what_the_community_states_within_this_servers_range()
     server = start()
     space = server.create_community("ann", retention_days=7)
     chat = rooms_by_kind(server, community_rooms(server, space))[RoomKind.CHAT]
-    fill(server, [chat], ANN, [8])
+    fill(server, [chat], ANN, [8, 6, 4])
     now = server.api.clock.now_ms
     resolve(retention(server).round())
-    assert server.admin.purges == [(chat, now - 7 * DAY)]
+    assert server.admin.purges == [cut(server, chat)]
+    assert messages(server, chat) == [now - 6 * DAY, now - 4 * DAY]
     # The operator narrows the range below what the community states.
     resolve(server.module.ctx.tunables.update({"community.retention_max_days": 5}))
     retention(server).policies.forget(chat)
-    now = server.api.clock.now_ms
     resolve(retention(server).round())
-    assert server.admin.purges[-1] == (chat, now - 5 * DAY)
+    assert server.admin.purges[1:] == [cut(server, chat)]
+    assert messages(server, chat) == [now - 4 * DAY]
 
 
 def test_rooms_that_are_not_community_rooms_keep_the_operators_default() -> None:
     server = start(**{"retention.other_days": 4})
     server.api.login("bob")
     room_id, _ = resolve(server.api.create_room(f"@bob:{HS1}", {"room_version": "12"}))
-    fill(server, [room_id], f"@bob:{HS1}", [5])
+    fill(server, [room_id], f"@bob:{HS1}", [5, 3])
     now = server.api.clock.now_ms
     stats = resolve(retention(server).round())
-    assert server.admin.purges == [(room_id, now - 4 * DAY)]
+    assert server.admin.purges == [cut(server, room_id)]
+    assert messages(server, room_id) == [now - 3 * DAY]
     assert (stats.rooms, stats.purged) == (1, 1)
 
 
@@ -130,10 +145,12 @@ def test_dm_rooms_keep_their_own_days_once_they_are_classified_as_such() -> None
         return RoomClass(RoomKind.DM) if room_id == dm else None
 
     server.module.ctx.rooms.register("wp1", dm_rooms)
-    fill(server, [dm, other], bob, [6])
+    fill(server, [dm, other], bob, [6, 3, 1])
     now = server.api.clock.now_ms
     resolve(retention(server).round())
-    assert sorted(server.admin.purges) == sorted([(dm, now - 2 * DAY), (other, now - 5 * DAY)])
+    assert sorted(server.admin.purges) == sorted([cut(server, dm), cut(server, other)])
+    assert messages(server, dm) == [now - DAY]
+    assert messages(server, other) == [now - 3 * DAY, now - DAY]
 
 
 def test_nothing_to_purge_and_failed_purges_are_counted() -> None:
@@ -178,7 +195,7 @@ def test_failures_are_logged_once_a_round_for_each_kind_and_without_the_room(
     assert "a purge ended as failed" in record.getMessage()
 
     fill(server, chats, ANN, [99])
-    server.admin.respond("POST", r"/v1/purge_history/.*", 500, {"errcode": "M_UNKNOWN"})
+    server.admin.respond("GET", r"/v1/purge_history_status/.*", 500, {"errcode": "M_UNKNOWN"})
     assert resolve(retention(server).round()).failed == 2
     [record] = purger_logs(caplog)
     assert record.levelno == logging.WARNING and not record.exc_info
@@ -189,7 +206,7 @@ def test_failures_are_logged_once_a_round_for_each_kind_and_without_the_room(
     raised: list[Exception] = []
 
     async def failing(method: str, url: str, headers: dict[str, str], body: Any) -> Any:
-        if "/purge_history/" in url and raised:
+        if "/purge_history_status/" in url and raised:
             raise raised[0]
         return await send(method, url, headers, body)
 
@@ -280,8 +297,8 @@ def test_copies_are_purged_by_their_kind_with_this_servers_range() -> None:
     stats = resolve(retention(hs2).round())
     assert (stats.purged, stats.kept, stats.deleted) == (1, 3, 0)
     # The community keeps 90 days; this server only 30.
-    assert hs2.admin.purges == [(rooms[RoomKind.CHAT], now - 30 * DAY)]
-    assert messages(hs2, rooms[RoomKind.CHAT]) == [now - 40 * DAY, now - 10 * DAY]
+    assert hs2.admin.purges == [cut(hs2, rooms[RoomKind.CHAT])]
+    assert messages(hs2, rooms[RoomKind.CHAT]) == [now - 10 * DAY]
     assert len(messages(hs2, rooms[RoomKind.ANNOUNCEMENT])) == 3
 
 
@@ -307,12 +324,12 @@ def test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_tim
     fill(hs2, [*left, space], ANN, [100, 10])
     removed_by_the_community(hs1, hs2, [*left, space])
     hs2 = hs2.restart()  # nothing of it is left in memory
-    now = hs2.api.clock.now_ms
     stats = resolve(retention(hs2).round())
     assert (stats.deleted, hs2.api.deleted_rooms) == (0, [])
     # They can no longer be classified: their messages go like those of other rooms. The
     # space has none, and a phone that is off has yet to find the removal in it.
-    assert sorted(hs2.admin.purges) == sorted((room_id, now - 3 * DAY) for room_id in left)
+    assert sorted(hs2.admin.purges) == sorted(cut(hs2, room_id) for room_id in left)
+    assert [messages(hs2, room_id) for room_id in left] == [[], []]
     copies = resolve(retention(hs2).store.copies())
     assert {room_id: copies[room_id] for room_id in left} == dict.fromkeys(left, space)
     # A copy that is gone (deleted some other way) is no longer written down.
@@ -391,9 +408,9 @@ def test_the_space_of_a_community_dissolved_here_is_not_purged() -> None:
     dissolve(server, space)
     server = server.restart()  # the reconciler no longer knows the rooms
     fill(server, rooms, ANN, [100, 10])
-    now = server.api.clock.now_ms
     assert later(server, 0) == []
-    assert sorted(server.admin.purges) == sorted((r, now - 3 * DAY) for r in rooms if r != space)
+    expected = [cut(server, room_id) for room_id in rooms if room_id != space]
+    assert sorted(server.admin.purges) == sorted(expected)
 
 
 def test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing() -> None:
@@ -717,6 +734,15 @@ def say(server: Server, room_id: str) -> int:
     return now
 
 
+def hourly(server: Server, room_id: str, count: int) -> list[int]:
+    """Messages, each an hour after what happened before."""
+    sent = []
+    for _ in range(count):
+        server.api.clock.advance(HOUR_MS)
+        sent.append(say(server, room_id))
+    return sent
+
+
 def test_a_round_asks_only_about_the_rooms_where_something_came_due() -> None:
     server, [busy, quiet] = with_rooms(2)
     part = retention(server)
@@ -735,8 +761,8 @@ def test_a_round_asks_only_about_the_rooms_where_something_came_due() -> None:
     assert messages(server, busy)[0] == first
     server.api.clock.advance(1 + HOUR_MS)
     assert round_() == (1, 1)
-    assert server.admin.purges == [(busy, server.api.clock.now_ms - 3 * DAY_MS)]
-    assert messages(server, busy)[-1] == late and len(messages(server, busy)) == 2
+    assert server.admin.purges == [cut(server, busy)]
+    assert messages(server, busy) == [late]
     # Synapse stores an event a little after the module saw it: that hour stays for a while.
     server.api.clock.advance(2 * HOUR_MS)
     assert round_() == (1, 1)
@@ -780,6 +806,135 @@ def test_failed_rooms_and_rooms_that_got_an_expired_event_are_asked_about_again(
     assert {room_id for room_id, _ in server.admin.purges} == {failing, returned}
     assert (stats.failed, stats.quiet) == (0, 1)
     assert resolve(part.purger.round(full=False)).quiet == 3
+
+
+# -- where a purge ends ------------------------------------------------------------------
+
+CAROL = f"@carol:{HS2}"
+#: Also with the events read in many small pages.
+PAGES = pytest.mark.parametrize("page", [history.PAGE, 2])
+
+
+def due_until(server: Server, sent: int) -> RoundStats:
+    """The round that runs when the message sent then has just come due (after 3 days)."""
+    server.api.clock.advance(sent + 1 + 3 * DAY_MS - server.api.clock.now_ms)
+    stats = resolve(retention(server).purger.round(full=False))
+    assert stats.failed == 0
+    return stats
+
+
+def test_the_last_event_of_a_room_stays_until_another_follows() -> None:
+    server, [room_id] = with_rooms(1)
+    _, last = hourly(server, room_id, 2)
+    assert due_until(server, last).purged == 1
+    assert with_content(server, room_id) == [last]
+    [new] = hourly(server, room_id, 1)
+    assert due_until(server, new - 1).purged == 1
+    assert with_content(server, room_id) == [new]
+
+
+@pytest.mark.parametrize("later", [0, 3, 8])
+def test_a_message_that_came_too_late_does_not_say_where_to_cut(later: int) -> None:
+    """This server was offline for longer than the room keeps messages. Then it gets the last
+    one it missed, which has expired and is refused, and ``later`` messages follow."""
+    server, [room_id] = with_rooms(1)
+    _, last = hourly(server, room_id, 2)
+    missed = last + HOUR_MS
+    server.api.clock.advance(4 * DAY_MS)
+    assert resolve(guard(server)(event(room_id, missed))) is Codes.FORBIDDEN
+    depth = server.api.rooms[room_id].depth() + 5
+    server.api.refused_message(CAROL, room_id, ts=missed, depth=depth)
+    came = server.api.clock.now_ms
+    sent = hourly(server, room_id, later)
+    # Until the refused one is the last that came before the cut.
+    assert due_until(server, came).purged == 1
+    left = [t for t in messages(server, room_id) if t != missed]
+    assert left == with_content(server, room_id) == (sent or [last])
+
+
+def test_a_flood_of_refused_messages_does_not_stop_a_room_from_being_purged() -> None:
+    server, [room_id] = with_rooms(1)
+    _, last, new = hourly(server, room_id, 3)
+    for depth in range(2, 2 * history.PAGE):
+        server.api.refused_message(CAROL, room_id, ts=0, depth=depth)
+    stats = due_until(server, last)
+    assert (stats.purged, stats.stripped) == (1, 0)
+    assert with_content(server, room_id) == [new]
+
+
+@PAGES
+def test_messages_after_one_as_deep_as_can_be_lose_their_content(
+    monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    monkeypatch.setattr(history, "PAGE", page)
+    server, [room_id] = with_rooms(1)
+    before = hourly(server, room_id, 3)
+    server.api.clock.advance(HOUR_MS)
+    deepest = server.api.message(CAROL, room_id, depth=MAX_DEPTH).origin_server_ts
+    after = hourly(server, room_id, 6)
+    assert {e.depth for e in server.api.rooms[room_id].timeline[-7:]} == {MAX_DEPTH}
+    stats = due_until(server, after[2])
+    assert (stats.purged, stats.stripped) == (1, 4)
+    assert messages(server, room_id) == [deepest, *after]
+    assert with_content(server, room_id) == after[3:]
+    # Only what came due since then, and never the last one.
+    assert due_until(server, after[3]).stripped == 1
+    assert due_until(server, after[5]).stripped == 1
+    assert due_until(server, after[5] + DAY_MS).stripped == 0
+    assert with_content(server, room_id) == after[5:]
+    [new] = hourly(server, room_id, 1)
+    assert due_until(server, new - 1).stripped == 1
+    assert with_content(server, room_id) == [new]
+    assert messages(server, room_id) == [deepest, *after, new]
+    assert before[0] not in messages(server, room_id)
+
+
+@PAGES
+@pytest.mark.parametrize("beside", [False, True], ids=["a lie", "a server that was cut off"])
+def test_a_message_that_lies_less_deep_than_it_should_has_nothing_deleted_early(
+    monkeypatch: pytest.MonkeyPatch, page: int, beside: bool
+) -> None:
+    """Either it follows the last one and says that it lies less deep, and so do those after
+    it. Or its server did not know the others when it was written."""
+    monkeypatch.setattr(history, "PAGE", page)
+    server, [room_id] = with_rooms(1)
+    start = server.api.rooms[room_id].depth()
+    before = hourly(server, room_id, 6)
+    server.api.clock.advance(HOUR_MS)
+    low = server.api.message(CAROL, room_id, depth=start + 2, beside=beside).origin_server_ts
+    after = hourly(server, room_id, 3)
+    depths = [e.depth - start for e in server.api.rooms[room_id].timeline[-3:]]
+    assert depths == ([7, 8, 9] if beside else [3, 4, 5])
+    stats = due_until(server, before[4])
+    assert (stats.purged, stats.stripped) == (1, 4)
+    assert messages(server, room_id) == [*before[1:], low, *after]
+    assert with_content(server, room_id) == [before[5], low, *after]
+    # The rest of those before it go once a purge gets there.
+    stats = due_until(server, after[1])
+    assert with_content(server, room_id) == after[2:]
+    assert (stats.purged, stats.stripped) == ((1, 0) if beside else (1, 1))
+    assert messages(server, room_id) == ([] if beside else before[4:]) + after[2:]
+    more = hourly(server, room_id, 6)
+    assert due_until(server, more[4]).purged == 1
+    assert messages(server, room_id) == more[5:]
+
+
+def test_messages_fetched_later_go_by_the_time_they_were_sent() -> None:
+    server, [room_id] = with_rooms(1)
+    room = server.api.rooms[room_id]
+    for state in room.timeline:  # from before a user here came into the room
+        state.internal_metadata.outlier = True
+    depth = room.depth()
+    [here] = hourly(server, room_id, 1)
+    fetched = [here - days * DAY_MS for days in (2, 1)]
+    for n, sent in enumerate(reversed(fetched)):
+        server.api.fetched_message(CAROL, room_id, ts=sent, depth=depth - n)
+    part = retention(server)
+    assert resolve(part.round()).purged == 0
+    assert with_content(server, room_id) == [*fetched, here]
+    server.api.clock.advance(FULL_ROUND_MS + HOUR_MS)
+    assert resolve(part.round()).purged == 1
+    assert with_content(server, room_id) == [fetched[1], here]
 
 
 def test_only_the_first_event_of_an_hour_goes_to_the_database(
