@@ -58,7 +58,7 @@ String chatErrorText(BuildContext context, UsirError error) {
       wait(const Duration(days: 1)),
     ),
     _ when error.kind == ErrorKind.notFound => texts.messagesErrorGone,
-    _ => errorText(context, error),
+    _ => fileErrorText(context, error),
   };
 }
 

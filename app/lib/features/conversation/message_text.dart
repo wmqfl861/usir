@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
+import 'l10n/conversation_localizations.dart';
 
 /// The text of a message, with whom it mentions in another colour.
 ///
@@ -42,6 +43,46 @@ class MessageText extends StatelessWidget {
     // As narrow as its longest line, for a bubble that fits.
     textWidthBasis: TextWidthBasis.longestLine,
   );
+}
+
+/// The text of a message, or only the beginning of a very long one, with a
+/// button that shows all of it.
+class ShortenedText extends StatelessWidget {
+  const ShortenedText({
+    super.key,
+    required this.text,
+    this.mentions = const [],
+    required this.onWhole,
+  });
+
+  /// The text.
+  final String text;
+
+  /// Whom it mentions and where.
+  final List<Mention> mentions;
+
+  /// Shows all of it.
+  final VoidCallback onWhole;
+
+  @override
+  Widget build(BuildContext context) {
+    final beginning = beginningOf(text);
+    if (beginning == null) return MessageText(text: text, mentions: mentions);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        MessageText(text: '$beginning…', mentions: mentions),
+        UsirButton(
+          key: const Key('message.wholeText'),
+          label: ConversationLocalizations.of(context).conversationWholeText,
+          rank: ButtonRank.plain,
+          expand: false,
+          onPressed: onWhole,
+        ),
+      ],
+    );
+  }
 }
 
 /// [text] in pieces, those of [mentions] in [style]. The places come from

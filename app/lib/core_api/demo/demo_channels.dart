@@ -32,8 +32,36 @@ void fillDemoChannels(MockCommunity community) {
         _ => const HistoryStart.beginning(),
       },
     );
+    if (channel.kind == ChannelKind.announcement) {
+      community.pinned = [
+        for (final index in _pinned[which] ?? const <int>[])
+          '${channel.roomId}-$index',
+      ];
+    }
+  }
+  for (final (person, megabytes)
+      in _takes[which] ?? const <(DemoPerson, int)>[]) {
+    community.setOtherFiles(demoHandle(person), megabytes * 1000 * 1000);
   }
 }
+
+/// Which announcements are pinned, by their place in [_said], the one pinned
+/// last first.
+const _pinned = {
+  DemoCommunity.hiking: [2, 0],
+  DemoCommunity.translation: [1],
+};
+
+/// How many megabytes members have sent in the chat channels.
+const _takes = {
+  DemoCommunity.hiking: [
+    (DemoPerson.gu, 742),
+    (DemoPerson.yuan, 318),
+    (DemoPerson.shuqing, 96),
+    (DemoPerson.me, 21),
+  ],
+  DemoCommunity.translation: [(DemoPerson.me, 1_990)],
+};
 
 MockConversation _open(
   MockCommunity community,
@@ -68,7 +96,7 @@ MockConversation _open(
     messages.add(message);
     items.add(TimelineItem.message(message: message));
   }
-  final conversation = MockConversation(
+  final conversation = DemoConversation(
     channel.roomId!,
     items: items,
     start: start,
@@ -226,13 +254,23 @@ Iterable<_Said> _said(DemoCommunity community, String key) =>
       (DemoCommunity.hiking, 'files') => [
         _Said.content(
           DemoPerson.jiaming,
-          demoFile('北线路线图.pdf', 'application/pdf', 2_400_000),
+          demoFile('北线路线图.pdf', 'application/pdf', 2_400_000, here: true),
           _day * 9,
         ),
         _Said.content(
           DemoPerson.me,
-          demoFile('装备清单.xlsx', 'application/vnd.ms-excel', 48_000),
+          demoFile('装备清单.xlsx', 'application/vnd.ms-excel', 48_000, here: true),
           _day * 8,
+        ),
+        _Said.content(DemoPerson.ada, demoImage(), _day * 5),
+        _Said.content(
+          DemoPerson.yuan,
+          demoFile(
+            '周末爬山 2026 年下半年的路线、集合地点和备用的下山路线（讨论稿）.docx',
+            'application/msword',
+            640_000,
+          ),
+          _day * 2 + _hour * 5,
         ),
         _Said.content(
           DemoPerson.gu,

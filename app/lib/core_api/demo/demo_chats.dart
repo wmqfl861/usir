@@ -240,7 +240,7 @@ MockConversation _conversation(ChatSummary chat) {
     );
   }
   final started = messages.firstOrNull?.sentAtMs;
-  final conversation = MockConversation(
+  final conversation = DemoConversation(
     chat.chatId,
     items: [
       if (started != null && start is HistoryStart_Beginning)

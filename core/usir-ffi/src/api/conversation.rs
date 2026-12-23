@@ -757,6 +757,13 @@ pub enum NewContent {
         /// Send the original instead of a smaller version. Where the picture
         /// was taken and with what is taken out either way.
         original: bool,
+        /// The name that the other side sees, as in [`NewContent::File`]:
+        /// for a picture that people look for by its name, such as one among
+        /// the group files. With `original` it stays as it is; a smaller
+        /// version can be in another format, and the name then ends in that
+        /// one's. `None` in a chat for a picture from the photo library:
+        /// the name there often says when it was taken.
+        name: Option<String>,
     },
     /// A voice message.
     Voice {
@@ -772,7 +779,7 @@ pub enum NewContent {
     File {
         /// The copy.
         path: String,
-        /// The name that the other side sees.
+        /// The name that the other side sees ([`AttachmentInfo::name`]).
         name: String,
     },
 }

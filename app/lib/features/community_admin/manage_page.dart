@@ -9,6 +9,7 @@ import '../communities/community_value.dart';
 import '../communities/l10n/communities_localizations.dart';
 import 'admin_page.dart';
 import 'applications_page.dart';
+import 'file_usage_page.dart';
 import 'invite_page.dart';
 import 'l10n/community_admin_localizations.dart';
 import 'waiting_page.dart';
@@ -76,6 +77,20 @@ class ManagePage extends StatelessWidget {
                 ),
             ],
           ),
+          if (actions.contains(CommunityAction.manageFiles))
+            Section(
+              children: [
+                SectionRow(
+                  key: const Key('manage.files'),
+                  title: texts.adminFileUsage,
+                  subtitle: texts.adminFileUsageRowText,
+                  onTap: () => openPage<void>(
+                    context,
+                    FileUsagePage(communityId: communityId),
+                  ),
+                ),
+              ],
+            ),
         ],
       );
     },

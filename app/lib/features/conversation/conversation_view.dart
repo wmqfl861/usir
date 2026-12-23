@@ -9,7 +9,6 @@ import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
-import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
@@ -23,6 +22,7 @@ import 'loaded_window.dart';
 import 'message_menu.dart';
 import 'message_row.dart';
 import 'message_texts.dart';
+import 'opened_conversation.dart';
 import 'text_page.dart';
 import 'timeline.dart';
 import 'timeline_lines.dart';
@@ -32,7 +32,7 @@ import 'timeline_lines.dart';
 ///
 /// It opens the conversation when it appears and disposes of it when it goes,
 /// so a page that shows another one gives the view another key.
-class ConversationView extends StatefulWidget {
+class ConversationView extends StatelessWidget {
   const ConversationView({
     super.key,
     required this.id,
@@ -42,6 +42,8 @@ class ConversationView extends StatefulWidget {
     this.onSender,
     this.describe = errorText,
     this.notices,
+    this.above,
+    this.commands,
     this.empty,
     this.panel,
     this.writes = true,
@@ -70,6 +72,18 @@ class ConversationView extends StatefulWidget {
   final Widget? Function(BuildContext context, ConversationState state)?
   notices;
 
+  /// What stays above the messages and leads to some of them
+  /// ([ConversationHost.goTo]).
+  final Widget Function(BuildContext context, ConversationHost host)? above;
+
+  /// What the user can do with a message here besides what every conversation
+  /// offers.
+  final List<MessageCommand> Function(
+    BuildContext context,
+    MessageView message,
+  )?
+  commands;
+
   /// What goes in place of the messages while there are none; `null` for a
   /// line that says so.
   final WidgetBuilder? empty;
@@ -87,64 +101,17 @@ class ConversationView extends StatefulWidget {
   final String? hint;
 
   @override
-  State<ConversationView> createState() => _ConversationViewState();
-}
-
-class _ConversationViewState extends State<ConversationView> {
-  UsirApp? _core;
-  Conversation? _conversation;
-  UsirError? _error;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final core = CoreScope.of(context);
-    if (identical(core, _core)) return;
-    _core = core;
-    _open();
-  }
-
-  Future<void> _open() async {
-    final core = _core!;
-    _conversation?.dispose();
-    _conversation = _error = null;
-    try {
-      final conversation = await widget.open(core);
-      if (!mounted || !identical(core, _core)) return conversation.dispose();
-      setState(() => _conversation = conversation);
-    } on UsirError catch (error) {
-      if (mounted && identical(core, _core)) setState(() => _error = error);
-    }
-  }
-
-  @override
-  void dispose() {
-    _conversation?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => switch ((_conversation, _error)) {
-    (final conversation?, _) => _Opened(
-      key: ObjectKey(conversation),
-      conversation: conversation,
-      view: widget,
-    ),
-    (_, final error?) => PageError(
-      error: error,
-      text: widget.describe(context, error),
-      onRetry: () {
-        _open();
-        setState(() {});
-      },
-    ),
-    _ => const PageLoading(),
-  };
+  Widget build(BuildContext context) => OpenedConversation(
+    open: open,
+    describe: describe,
+    builder: (context, conversation) =>
+        _Opened(conversation: conversation, view: this),
+  );
 }
 
 /// The view of a conversation that is open.
 class _Opened extends StatefulWidget {
-  const _Opened({super.key, required this.conversation, required this.view});
+  const _Opened({required this.conversation, required this.view});
 
   final Conversation conversation;
   final ConversationView view;
@@ -372,9 +339,14 @@ class _OpenedState extends State<_Opened>
 
   @override
   Future<void> openMenu(MessageView message) async {
-    final choice = await chooseForMessage(context, message);
+    final choice = await chooseForMessage(
+      context,
+      message,
+      more: widget.view.commands?.call(context, message) ?? const [],
+    );
     if (!mounted || choice == null) return;
-    switch (choice) {
+    if (choice is MessageCommand) return _do(choice.run);
+    switch (choice as MessageChoice) {
       case MessageChoice.copy:
         if (message.content case MessageContent_Text(:final text)) {
           await copyText(context, text);
@@ -430,7 +402,7 @@ class _OpenedState extends State<_Opened>
     if (window == null) return;
     openPage<void>(
       context,
-      MessageImagePage(message: message, window: window, host: this),
+      MessageImagePage(message: message, messages: window, host: this),
     );
   }
 
@@ -451,8 +423,9 @@ class _OpenedState extends State<_Opened>
                 ),
                 child: SingleChildScrollView(child: notices),
               ),
+          ?widget.view.above?.call(context, this),
           Expanded(child: _messages(context)),
-          _Problem(action: _action, describe: describe),
+          ActionProblem(action: _action, describe: describe),
           if (!widget.view.writes)
             SizedBox(height: MediaQuery.paddingOf(context).bottom)
           else if (state != null)
@@ -620,11 +593,18 @@ class _MoreComes extends StatelessWidget {
   );
 }
 
-/// Why what the user did with a message did not work, until they close it.
-class _Problem extends StatelessWidget {
-  const _Problem({required this.action, required this.describe});
+/// Why something that the user did here did not work, until they close it.
+class ActionProblem extends StatelessWidget {
+  const ActionProblem({
+    super.key,
+    required this.action,
+    required this.describe,
+  });
 
+  /// What they did.
   final UserAction action;
+
+  /// What to tell them about the error.
   final DescribeError describe;
 
   @override
