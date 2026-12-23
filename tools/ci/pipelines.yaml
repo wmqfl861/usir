@@ -64,8 +64,8 @@ pipelines:
     - tests/e2e/wp1/restore_clients.py
     - tests/e2e/wp1/push_gateway.sh
     - tests/e2e/wp1/push_gateway.py
-    # Whether that job can install on its runner at all.
-    - tools/ci/tcp-443.sh
+    # The network that job installs it in.
+    - tools/ci/own-network.sh
     - .github/workflows/server.yml
   directory:
     - server/directory/
