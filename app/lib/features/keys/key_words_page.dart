@@ -235,7 +235,7 @@ class _Word extends StatelessWidget {
               ),
             ),
             Flexible(
-              child: Text(
+              child: WholeText(
                 word,
                 key: Key('keys.place.$place'),
                 style: texts.titleMedium,

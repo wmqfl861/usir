@@ -14,18 +14,19 @@ class EmojiToCompare extends StatelessWidget {
   /// The emoji.
   final List<VerificationEmoji> emoji;
 
-  /// How wide one of them is with its name, before the user has made the
-  /// texts larger.
+  /// How wide one of them is with its name, as long as the phone does not
+  /// ask for large text.
   static const double _width = 76;
 
   @override
   Widget build(BuildContext context) {
     final texts = MovingLocalizations.of(context);
     final styles = Theme.of(context).textTheme;
-    final width = MediaQuery.textScalerOf(context).scale(_width);
+    final width = MediaQuery.textScalerOf(context).scale(1) * _width;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = (constraints.maxWidth ~/ width).clamp(1, 4);
+        // Two at least, or comparing them would take a lot of scrolling.
+        final columns = (constraints.maxWidth ~/ width).clamp(2, 4);
         return Wrap(
           alignment: WrapAlignment.center,
           runSpacing: Gaps.l,
@@ -46,7 +47,7 @@ class EmojiToCompare extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Text(
+                      WholeText(
                         texts.movingEmoji('${one.number}'),
                         style: styles.bodyMedium,
                         textAlign: TextAlign.center,

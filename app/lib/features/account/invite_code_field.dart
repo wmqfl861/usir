@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/design.dart';
 import 'l10n/account_localizations.dart';
 import 'login_draft.dart';
 
@@ -32,20 +33,22 @@ class InviteCodeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = AccountLocalizations.of(context);
-    return TextField(
-      key: const Key('login.inviteCode'),
-      controller: draft.inviteCode,
-      enabled: enabled,
-      autocorrect: false,
-      enableSuggestions: false,
-      textInputAction: TextInputAction.done,
-      decoration: InputDecoration(
-        labelText: texts.accountInviteLabel,
-        helperText: texts.accountInviteHelper(draft.server.serverName),
-        helperMaxLines: 4,
+    return LabeledField(
+      label: texts.accountInviteLabel,
+      field: (label) => TextField(
+        key: const Key('login.inviteCode'),
+        controller: draft.inviteCode,
+        enabled: enabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(
+          label: label,
+          helperText: texts.accountInviteHelper(draft.server.serverName),
+        ),
+        onChanged: (_) => onChanged?.call(),
+        onSubmitted: (_) => onSubmitted?.call(),
       ),
-      onChanged: (_) => onChanged?.call(),
-      onSubmitted: (_) => onSubmitted?.call(),
     );
   }
 }

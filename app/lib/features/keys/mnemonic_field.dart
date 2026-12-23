@@ -36,6 +36,7 @@ class MnemonicField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final texts = KeysLocalizations.of(context);
     final auth = CoreScope.of(context).auth();
     return ListenableBuilder(
       listenable: controller,
@@ -59,23 +60,27 @@ class MnemonicField extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: Gaps.xs,
           children: [
-            TextField(
-              controller: controller,
-              enabled: enabled,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              textInputAction: TextInputAction.done,
-              keyboardType: TextInputType.text,
-              minLines: 3,
-              maxLines: null,
-              decoration: _decoration(
-                KeysLocalizations.of(context),
-                check,
-                stillTyping: completions.isNotEmpty,
+            LabeledField(
+              label: texts.keysWordsLabel,
+              field: (label) => TextField(
+                controller: controller,
+                enabled: enabled,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                textInputAction: TextInputAction.done,
+                keyboardType: TextInputType.text,
+                minLines: 3,
+                maxLines: null,
+                decoration: _decoration(
+                  texts,
+                  label,
+                  check,
+                  stillTyping: completions.isNotEmpty,
+                ),
+                onChanged: (_) => onChanged?.call(),
               ),
-              onChanged: (_) => onChanged?.call(),
             ),
             if (completions.isNotEmpty)
               Wrap(
@@ -119,6 +124,7 @@ class MnemonicField extends StatelessWidget {
 
   InputDecoration _decoration(
     KeysLocalizations texts,
+    Widget label,
     MnemonicCheck check, {
     required bool stillTyping,
   }) {
@@ -138,10 +144,9 @@ class MnemonicField extends StatelessWidget {
       error = null;
     }
     return InputDecoration(
-      labelText: texts.keysWordsLabel,
+      label: label,
       helperText: texts.keysWordsCount(words.length),
       errorText: error,
-      errorMaxLines: 3,
     );
   }
 }

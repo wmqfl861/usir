@@ -184,7 +184,7 @@ class _Address extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: Gaps.xs,
       children: [
-        Text(host, style: texts.titleMedium),
+        WholeText(host, style: texts.titleMedium),
         Text(
           url,
           style: texts.bodyMedium!.copyWith(

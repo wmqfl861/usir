@@ -54,10 +54,11 @@ void _goThrough(WidgetTester tester, List<AppLifecycleState> states) =>
 
 Future<void> _bringIntoView(WidgetTester tester, Finder target) async {
   if (target.hitTestable().evaluate().isNotEmpty) return;
-  // A long page builds its end only once it comes near.
-  final page = tester
-      .state<ScrollableState>(find.byType(Scrollable).first)
-      .position;
+  // A long page builds its end only once it comes near. What stands above or
+  // below it may scroll too, but is not as high.
+  final page = listsOnScreen(tester)
+      .map((list) => list.position)
+      .reduce((a, b) => b.viewportDimension > a.viewportDimension ? b : a);
   while (target.evaluate().isEmpty && page.extentAfter > 0) {
     page.jumpTo(math.min(page.pixels + 100, page.maxScrollExtent));
     await tester.pump();

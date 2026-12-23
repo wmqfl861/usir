@@ -73,7 +73,7 @@ class StepPage extends StatelessWidget {
                   children: [
                     Semantics(
                       header: true,
-                      child: Text(heading, style: texts.headlineSmall),
+                      child: WholeText(heading, style: texts.headlineSmall),
                     ),
                     if (intro case final intro?)
                       Padding(

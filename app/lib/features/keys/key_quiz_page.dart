@@ -93,25 +93,26 @@ class _KeyQuizPageState extends State<KeyQuizPage> {
                 spacing: Gaps.l,
                 children: [
                   for (final (index, place) in _places.indexed)
-                    TextField(
-                      key: Key('keys.word.$index'),
-                      controller: _words[index],
-                      enabled: !_action.running,
-                      autofocus: index == 0,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      textInputAction: index + 1 < _places.length
-                          ? TextInputAction.next
-                          : TextInputAction.done,
-                      decoration: InputDecoration(
-                        labelText: texts.keysQuizWord(place),
+                    LabeledField(
+                      label: texts.keysQuizWord(place),
+                      field: (label) => TextField(
+                        key: Key('keys.word.$index'),
+                        controller: _words[index],
+                        enabled: !_action.running,
+                        autofocus: index == 0,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        enableIMEPersonalizedLearning: false,
+                        textInputAction: index + 1 < _places.length
+                            ? TextInputAction.next
+                            : TextInputAction.done,
+                        decoration: InputDecoration(label: label),
+                        onSubmitted: index + 1 < _places.length
+                            ? null
+                            : (_) {
+                                if (_isFilledIn) _check();
+                              },
                       ),
-                      onSubmitted: index + 1 < _places.length
-                          ? null
-                          : (_) {
-                              if (_isFilledIn) _check();
-                            },
                     ),
                 ],
               ),
