@@ -80,11 +80,11 @@ AVATAR_TYPE = "m.room.avatar"
 #: Power level of a community's admins in its space; the owner's is higher.
 ADMIN_LEVEL = 50
 LIST_PAGE = 100
-_MXC_RE = re.compile(r"^mxc://([^/]+)/([A-Za-z0-9_-]+)$")
-_ROOM_ID_RE = re.compile(r"^![A-Za-z0-9._~+/=:-]+$")
-_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-_CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_EVENT_ID_RE = re.compile(r"^\$[A-Za-z0-9._~+/=:-]+$")
+_MXC_RE = re.compile(r"mxc://([^/]+)/([A-Za-z0-9_-]+)")
+_ROOM_ID_RE = re.compile(r"![A-Za-z0-9._~+/=:-]+")
+_KEY_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+_CLAIM_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_EVENT_ID_RE = re.compile(r"\$[A-Za-z0-9._~+/=:-]+")
 _KIND_CATEGORY = {
     RoomKind.CHAT: st.CHAT,
     RoomKind.FILES: st.FILES,
@@ -130,9 +130,19 @@ def _invalid(message: str) -> SynapseError:
 
 def _string(body: Mapping[str, Any], name: str, pattern: re.Pattern[str]) -> str:
     value = body.get(name)
-    if not isinstance(value, str) or len(value) > 255 or not pattern.match(value):
+    if not isinstance(value, str) or len(value) > 255 or not pattern.fullmatch(value):
         raise _invalid(f"{name} is missing or malformed")
     return value
+
+
+def _space_id(call: Call) -> str | None:
+    """The community that a query is about. The name of its server only has to be text: no two
+    rooms have the same ID."""
+    call.query("server_name")
+    space_id = call.query("space_id")
+    if space_id is not None and (len(space_id) > 255 or not _ROOM_ID_RE.fullmatch(space_id)):
+        raise _invalid("space_id is malformed")
+    return space_id
 
 
 def _level(value: Any, default: int) -> int:
@@ -228,7 +238,7 @@ class Claims:
         assert user_id is not None  # noqa: S101 - Access.USER
         body = call.json()
         _version(body)
-        match = _MXC_RE.match(_string(body, "mxc_uri", _MXC_RE))
+        match = _MXC_RE.fullmatch(_string(body, "mxc_uri", _MXC_RE))
         assert match is not None  # noqa: S101
         if match.group(1) != self._api.server_name:
             raise UsirError(USIR_MEDIA_ADDRESS_INVALID, "the address is not on this server")
@@ -453,9 +463,7 @@ class Claims:
     async def usage(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id = call.user_id
         assert user_id is not None  # noqa: S101 - Access.USER
-        space_id = call.query("space_id")
-        if space_id is not None and not _ROOM_ID_RE.match(space_id):
-            raise _invalid("space_id is malformed")
+        space_id = _space_id(call)
         limits = self._limits()
         used = await self._store.usage(user_id, space_id)
         answer: dict[str, Any] = {
@@ -472,13 +480,13 @@ class Claims:
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id = call.user_id
         assert user_id is not None  # noqa: S101 - Access.USER
-        space_id = call.query("space_id")
-        if space_id is None or not _ROOM_ID_RE.match(space_id):
-            raise _invalid("space_id is missing or malformed")
+        space_id = _space_id(call)
+        if space_id is None:
+            raise _invalid("space_id is missing")
         if not await self._is_admin(user_id, space_id):
             raise SynapseError(403, "only the owner and admins list the files", Codes.FORBIDDEN)
         cursor = call.query("cursor") or ""
-        if cursor and not _CLAIM_ID_RE.match(cursor):
+        if cursor and not _CLAIM_ID_RE.fullmatch(cursor):
             raise _invalid("cursor is malformed")
         claims = await self._store.claims_in(space_id, cursor, LIST_PAGE + 1)
         page = claims[:LIST_PAGE]
@@ -509,10 +517,10 @@ class Claims:
         """The files this server holds for a community, a copy of another server's
         included; 404 when it neither knows the community nor holds files of it."""
         space_id = call.params["space_id"]
-        if not _ROOM_ID_RE.match(space_id) or len(space_id) > 255:
+        if not _ROOM_ID_RE.fullmatch(space_id) or len(space_id) > 255:
             raise _invalid("space_id is malformed")
         cursor = call.query("cursor") or ""
-        if cursor and not _CLAIM_ID_RE.match(cursor):
+        if cursor and not _CLAIM_ID_RE.fullmatch(cursor):
             raise _invalid("cursor is malformed")
         claims = await self._store.claims_in(space_id, cursor, LIST_PAGE + 1)
         if not claims and not cursor:

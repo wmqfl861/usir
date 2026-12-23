@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -74,10 +74,12 @@ class Callbacks:
         is_mine: Callable[[str], bool],
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
+        creating: Mapping[str, str | None],
         check_other_servers: Callable[[], bool] = lambda: True,
         joined: Callable[[str, str], None] = lambda room_id, user_id: None,
     ) -> None:
-        """``joined(room_id, user_id)``: a join of a room of a local community is here."""
+        """``creating``: the accounts with a community being created, and the number of the
+        request. ``joined(room_id, user_id)``: a join of a room of a local community is here."""
         self._reconciler = reconciler
         self._applications = applications
         self._joins = joins
@@ -87,6 +89,7 @@ class Callbacks:
         self._is_mine = is_mine
         self._limits = limits
         self._clock_ms = clock_ms
+        self._creating = creating
         self._check_other_servers = check_other_servers
         self._joined = joined
 
@@ -205,8 +208,9 @@ class Callbacks:
                 settings = ev.parse_settings(event.content)
             except ev.InvalidContent:
                 return
-            now = self._clock_ms()
-            await self._store.add_space(room_id, settings.owner, settings.encrypted, now)
+            owner, now = settings.owner, self._clock_ms()
+            request_id = self._creating.get(owner)
+            await self._store.add_space(room_id, owner, settings.encrypted, now, request_id)
             self._reconciler.spaces.add(room_id)
 
     # -- triggers -------------------------------------------------------------

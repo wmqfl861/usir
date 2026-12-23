@@ -22,7 +22,7 @@ from usir_synapse.common.router import ADMIN_SESSION_COOKIE, MAX_JSON_BODY_BYTES
 from usir_synapse.common.testing import FakeRequest
 from usir_synapse_dev.module import DevLoginConfig, DevLoginModule
 
-OPERATIONS = contracts.operations()
+OPERATIONS = tuple(op for op in contracts.operations() if op.owner == "wp1")
 #: A value that each path parameter can have.
 VALUES = {"code": "ABCDEFGHJKMNPQRS", "user_id": "@bo:hs1.usir.test"}
 TOO_LARGE = b'{"v": 1, "x": "' + b"x" * MAX_JSON_BODY_BYTES + b'"}'

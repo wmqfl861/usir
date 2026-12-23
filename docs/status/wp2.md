@@ -7,6 +7,15 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第二十二批（第四阶段）：“建立社群”没有收到回答时再发一次，不会多建一个（WP6 提出）。
+
+- 问题：App 发出“建立社群”以后没有收到回答（断网，或者服务器正好重启），不知道建成了没有。再发一次就多建一个，也多占一个名额，每个账号最多 10 个。
+- 做法：App 给请求一个随机的编号 `request_id`，重发时不变。服务器把编号和社群一起记下，至少记一天（升级脚本 `005_requests.sql`）；同一个账号用同一个编号再来，得到同一个社群，不再看上限（ADR 0002 第 3 条）。不带编号的请求和原来一样。
+- 写测试时发现：服务器正好在建空间的中途停掉，会留下一个没有设置、谁也进不去的空间，一直占着群主的一个名额。现在同一个编号再来就当作没有建成，重新建；没有人再来的，下一次全量对账把它去掉，至少过一分钟。建了一半的频道由对账器补齐，这一条原来就有，补了测试。
+- WP2 的两份 HTTP 约定里漏写的回答补上了，例如建立社群的 401、413 和 429。以后漏写测试会失败：模块在 WP2 的测试里给出的每个回答都和约定核对，约定里的每个接口都要在（`tests/contracts.py`，原来只管 WP1 的接口）。
+- 顺带：名字、简介、头像地址里有 U+0000 或半个代理对的，答 400；文件的几个接口不再收末尾带换行的编号。
+- 测试：`tests/community/test_http_hooks.py` 里“the same request again”的几个；`tests/community/test_contracts.py`；真实 Synapse 上的 `test_synapse_community.py::test_a_creation_that_is_sent_again_makes_one_community`；`tests/e2e/wp2/test_restart.py::test_a_creation_cut_off_by_a_restart_makes_one_community` 在建社群的五个时刻杀掉服务器。
+
 第二十一批（第四阶段）：成员被移出社群，他自己的服务器却不知道，现在补得上了（验证报告 04 的发现 19）。
 
 - 问题：成员的服务器停机时他被移出，恢复以后每个房间只收到补发的一条，不一定是“移出”；是的话也缺了前面的消息，接不上，去要又被拒绝，因为它的人都不在房间里了，只好丢掉。成员在自己的服务器上还在社群里，写的消息谁也收不到。验证报告 04 的发现 11、13 各留下一种少见的情形，结果也是这样。
@@ -220,6 +229,7 @@
 - `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
 - `community/removals.py` 换掉“别的服务器问房间的事时，它的人在不在里面”这一道检查，和答它的五个函数（补消息、单个事件、房间状态的两种问法、授权链），还换掉补发时挑事件的函数（`per_destination_queue.py` 里的 `filter_events_for_server`）。单元测试拿 Synapse 自己的补发循环查后一个；其余只由每晚的 `tests/e2e/wp2/test_missed_removals.py` 跑到；里面的 `test_a_server_gets_what_came_before_the_removal_and_nothing_else` 把能问的都问一遍，升级以后多出来的问法要加进去。
 - `community/reminders.py`：绕过发往一台服务器的队列、直接发一批事件（`TransactionManager.send_new_transaction`），按 `unsigned.replaces_state` 往回找移出。也只有上面那个文件跑得到。
+- 建了一半的房间：Synapse 先存头两个事件，再一批存下其余的初始状态，而且是先问完模块（`check_event_allowed`）才存。`community/callbacks.py` 在这时记下社群，`community/reconciler.py` 据此认出没有建成的空间。每晚的 `tests/e2e/wp2/test_restart.py` 在建社群的中途杀掉服务器，查得到。
 - `community/held_back.py`：等在队列里的事件（通知器的 `pending_new_room_events`）和位置空出来时的回调。`test_a_message_waits_for_its_turn_and_no_longer` 查得到；上游改好以后，去掉这个文件它也该通过。
 - 读别的服务器的回答时的大小上限：联邦客户端的 `parser` 参数和 `JsonParser.MAX_RESPONSE_SIZE`（`community/answers.py`、`retention/existence.py`）。单元测试直接用 Synapse 的读取函数查。
 - `retention/history.py`：按深度和按到达顺序翻页、找清除的截止点、`expire_event`。真实 Synapse 上的 `tests/retention/test_synapse_retention.py` 查得到。上游哪天开始核对深度，这里可以简化。

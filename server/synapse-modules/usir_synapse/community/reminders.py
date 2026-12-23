@@ -105,8 +105,8 @@ class Reminders:
         if (
             event.type != plan.MEMBER
             and server != self._server
-            and not await self._store.is_host_joined(event.room_id, server)
             and len(self._signs) < MAX_SIGNS
+            and not await self._store.is_host_joined(event.room_id, server)
         ):
             key = (event.room_id, event.sender)
             self._signs[key] = max(int(event.origin_server_ts), self._signs.get(key, 0))
