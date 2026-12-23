@@ -26,6 +26,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 usir-testkit = { workspace = true, features = ["devlogin"] }
+# examples/backup_bench.rs: backups of real archives.
+usir-store.workspace = true
 # tests/devserver.rs: the provider on the real client against the development
 # environment.
 getrandom.workspace = true

@@ -417,9 +417,10 @@ pub struct MessageView {
 /// sender, its content and its quote like any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnprovenReason {
-    /// It came with a backup file from before the account changed its keys.
-    /// The app marks the message for good: whoever had the old key could have
-    /// written it into the file.
+    /// It came with a backup file from before the account changed its keys:
+    /// whoever had the old key could have written it into the file. The
+    /// message stays marked, unless it reaches this phone once more by
+    /// itself.
     OldBackup,
     /// Its key did not come from the phone that wrote it: an admin handed it
     /// on with the history when the user joined, or it came from the key
