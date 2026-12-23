@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/log_out_page.dart';
@@ -152,6 +153,25 @@ void main() {
   testWidgets('says nothing of it to those who have one', (tester) async {
     await _open(tester, _regular());
     expect(key('logOut.first'), findsNothing);
+  });
+
+  testWidgets('a backup file comes before that', (tester) async {
+    for (final (phone, text) in [
+      (_regular(), '以后换手机也找得回来'),
+      (_keyIdentity(), '退出以后再导出的文件只能看'),
+    ]) {
+      await _open(tester, phone);
+      expect(find.textContaining(text), findsOneWidget);
+      await tapOn(tester, key('backup.first'));
+      expect(find.byType(ExportBackupPage), findsOneWidget);
+    }
+    await _open(
+      tester,
+      _regular()..endSession(SessionReason.accountDeleted),
+      'me.remove',
+    );
+    await tapOn(tester, key('backup.first'));
+    expect(find.byType(ExportBackupPage), findsOneWidget);
   });
 
   testWidgets('what is left can be deleted at any time later', (tester) async {

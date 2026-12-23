@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
+import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/me/about_page.dart';
 import 'package:usir_app/features/me/language_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
@@ -44,6 +45,7 @@ void main() {
       ('me.profile', ProfilePage),
       ('me.code', OwnCodePage),
       ('me.account', AccountAndBackupPage),
+      ('me.backup', BackupPage),
       ('me.devices', DevicesPage),
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
@@ -126,6 +128,9 @@ void main() {
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);
+    await goBack(tester);
+    await tapOn(tester, key('me.backup'));
+    expect(find.byType(BackupPage), findsOneWidget);
     await goBack(tester);
     // The way back in is where the way out was.
     await tapOn(tester, key('me.logIn'));

@@ -81,7 +81,6 @@
   "keysFileInstead": "Use a key file instead",
   "keysFileLogInHeading": "Log in with a key file",
   "keysFileLogInIntro": "Choose the key file that you saved and enter its password. A backup file of a key identity works, too.",
-  "keysFileOpen": "Open",
   "keysFileAccountHeading": "Log in to this account?",
   "keysFileAccount": "Account",
   "keysFileTime": "File written",

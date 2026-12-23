@@ -8,6 +8,8 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../backup/backup_first.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import 'account_and_backup_page.dart';
 import 'l10n/security_localizations.dart';
@@ -88,6 +90,11 @@ class _LogOutPageState extends State<LogOutPage> {
           ],
           children: [
             ?_warning(texts, state),
+            BackupFirst(
+              text: (state?.keyIdentity ?? false)
+                  ? BackupLocalizations.of(context).backupFirstLogOutKey
+                  : BackupLocalizations.of(context).backupFirstLogOut,
+            ),
             MessagesHere(
               keep: _keep,
               keepText: texts.securityMessagesKeepLogOut,

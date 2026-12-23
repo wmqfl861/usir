@@ -17,6 +17,7 @@ class StepPage extends StatelessWidget {
     this.children = const [],
     this.actions = const [],
     this.barActions = const [],
+    this.canLeave = true,
   });
 
   /// Which step of how many this page is, from 1.
@@ -37,12 +38,17 @@ class StepPage extends StatelessWidget {
   /// Icon buttons at the end of the title bar.
   final List<Widget> barActions;
 
+  /// Whether the title bar has an arrow that leads back. It has none where a
+  /// `PopScope` keeps the user on the page for a while.
+  final bool canLeave;
+
   @override
   Widget build(BuildContext context) {
     final colors = UsirColors.of(context);
     final texts = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: canLeave,
         actions: barActions,
         title: switch (step) {
           null => null,
