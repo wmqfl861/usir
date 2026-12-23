@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+NSFaceIDUsageDescription = "Shows that it is you, to unlock U社 and before anything that only you may do.";
+NSLocalNetworkUsageDescription = "To exchange messages directly with a phone on the same network: your history when you change phones, and private messages without a server in between.";
