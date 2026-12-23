@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
+use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{CreateRoom, KeyRule, Session, codes};
@@ -495,4 +496,21 @@ fn a_late_answer_does_not_let_a_message_out_in_the_clear() {
         assert_eq!(refused.code, codes::KEY_RULE_MISSING);
         assert_eq!(server.requests(), 0, "a message went out in the clear");
     });
+}
+
+/// The request the self-check of an app build makes to check HTTPS on the
+/// device. An error says what is wrong, also from below the SDK.
+#[tokio::test]
+async fn the_self_check_asks_for_the_versions() {
+    let server = TestServer::answering(404, NOT_FOUND, "/");
+    ask_versions(&server.url).await.expect("the server answers");
+
+    let nobody = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port");
+    let err = ask_versions(&format!("http://{nobody}"))
+        .await
+        .expect_err("nobody listens");
+    assert_eq!(err.kind, ErrorKind::Network);
+    assert!(err.message.contains("Connection refused"), "{err:?}");
 }

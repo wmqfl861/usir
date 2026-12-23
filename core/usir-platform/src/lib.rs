@@ -53,7 +53,10 @@ mod tests {
 
         let class = "app/rust_builder/android/src/main/kotlin/org/rustls/platformverifier/CertificateVerifier.kt";
         let source = std::fs::read_to_string(format!("{core}/../{class}")).unwrap();
-        assert!(source.contains(&format!("rustls-platform-verifier` {VERSION}")), "{class}");
+        assert!(
+            source.contains(&format!("rustls-platform-verifier` {VERSION}")),
+            "{class}"
+        );
     }
 
     #[test]
