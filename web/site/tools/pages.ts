@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { PROVIDERS, type Provider } from "../src/reauth.ts";
 import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
 import { DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
+import { downloadContent, downloadTitle } from "./download.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, markdown } from "./markdown.ts";
 
@@ -262,15 +263,13 @@ const oidcPage: Page = {
 </main>`,
 };
 
-const DOWNLOAD_TITLE: Readonly<Record<Language, string>> = { zh: "下载 U社", en: "Get U社" };
-
 /** The home page: its text, then the way to the download page. */
 function homePage(language: Language): Page {
   const site = SITE[language];
   const text = HOMES[language];
   const path = `${site.prefix}/`;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
-  const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${DOWNLOAD_TITLE[language]}</a></p>`;
+  const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${downloadTitle(language)}</a></p>`;
   return {
     file: `${language === "zh" ? "" : "en/"}index.html`,
     path,
@@ -281,22 +280,15 @@ function homePage(language: Language): Page {
   };
 }
 
-const DOWNLOAD: Readonly<Record<Language, Html>> = {
-  zh: html`<h1>下载 U社</h1>
-<p>U社 还没有正式发布。发布以后，这里会有 Android 安装包、带签名的版本清单和应用商店的链接。</p>`,
-  en: html`<h1>Get U社</h1>
-<p>U社 has not been released yet. Once it is, this page will have the Android package, the signed list of versions and links to the app stores.</p>`,
-};
-
-function downloadPage(language: Language): Page {
+function downloadPage(language: Language, config: SiteConfig): Page {
   const site = SITE[language];
   const path = `${site.prefix}/download`;
   return {
     file: `${language === "zh" ? "" : "en/"}download.html`,
     path,
     lang: site.lang,
-    title: DOWNLOAD_TITLE[language],
-    body: frame(language, path, DOWNLOAD[language]),
+    title: downloadTitle(language),
+    body: frame(language, path, downloadContent(language, config.downloads ?? {})),
   };
 }
 
@@ -415,7 +407,7 @@ export function sitePages(config: SiteConfig): readonly Page[] {
     landing("c"),
     oidcPage,
     ...LANGUAGES.map(homePage),
-    ...LANGUAGES.map(downloadPage),
+    ...LANGUAGES.map((language) => downloadPage(language, config)),
     ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
     ...LANGUAGES.map((language) => deletionPage(language, config)),
     notFound,

@@ -35,10 +35,21 @@ const PAGE_HEADERS: Readonly<Record<string, Readonly<Record<string, string>>>> =
   },
   "delete-account.html": { "Cache-Control": "no-store" },
   "en/delete-account.html": { "Cache-Control": "no-store" },
+  // The app that looks for a new version asks for this one, never for a copy.
+  "android/release.json": { "Cache-Control": "no-cache" },
 };
 
 export const HTML_TYPE = "text/html; charset=utf-8";
 export const JSON_TYPE = "application/json";
+export const PACKAGE_TYPE = "application/vnd.android.package-archive";
+
+/**
+ * The signed list of Android versions. The app looks for it at this address for good, as
+ * the address is part of every version (contracts/formats/android-release.md).
+ */
+export const LIST_FILE = "android/release.json";
+/** The Android packages, when they are on the website itself. */
+export const PACKAGE_FILE = /^android\/usir-[0-9A-Za-z][0-9A-Za-z.-]*\.apk$/;
 
 /** The files the app association needs, served as JSON. */
 const WELL_KNOWN = new Set([
@@ -73,9 +84,12 @@ export function resolve(pathname: string, has: (file: string) => boolean): Answe
     file = "index.html";
   } else if (pathname === "/en" || pathname === "/en/") {
     file = "en/index.html";
-  } else if (WELL_KNOWN.has(pathname)) {
+  } else if (WELL_KNOWN.has(pathname) || pathname === `/${LIST_FILE}`) {
     file = pathname.slice(1);
     type = JSON_TYPE;
+  } else if (PACKAGE_FILE.test(pathname.slice(1))) {
+    file = pathname.slice(1);
+    type = PACKAGE_TYPE;
   } else if (PAGE.test(pathname) && !/\/(?:index|404)$/.test(pathname)) {
     file = `${pathname.slice(1)}.html`;
   }
