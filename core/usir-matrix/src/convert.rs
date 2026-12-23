@@ -22,7 +22,9 @@ use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde_json::Value;
-use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
+use usir_types::matrix::{
+    EventEncryption, Membership, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type,
+};
 use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
 
 use crate::history::Gap;
@@ -135,6 +137,21 @@ pub(crate) fn sync_items(
     items
 }
 
+/// The rooms that somebody left as `items` show, or may have left in what
+/// they leave out.
+pub(crate) fn rooms_left(items: &[SyncItem]) -> HashSet<&RoomId> {
+    let left = |event: &RoomEvent| {
+        let membership = event.content["membership"].as_str().and_then(Membership::parse);
+        event.event_type == "m.room.member" && matches!(membership, Some(Membership::Leave | Membership::Ban))
+    };
+    let rooms = items.iter().filter_map(|item| match item {
+        SyncItem::Gap { room_id, .. } => Some(room_id),
+        SyncItem::State(event) | SyncItem::Timeline(event) if left(event) => Some(&event.room_id),
+        _ => None,
+    });
+    rooms.collect()
+}
+
 /// What the sync left out of a room before `timeline`, up to the token `to`,
 /// or without one to the beginning of the room.
 ///
@@ -245,18 +262,36 @@ pub(crate) fn state_event(room: &RoomId, json: &Value) -> Option<RoomEvent> {
 }
 
 fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> Option<RoomEvent> {
+    // State events are never encrypted. A state key in a decrypted message is
+    // one that its sender wrote there, for it to pass as the room's state.
+    let state_key = json["state_key"]
+        .as_str()
+        .filter(|_| encryption == EventEncryption::Plain);
     Some(RoomEvent {
         room_id,
         event_id: EventId::new(json["event_id"].as_str()?),
         sender: UserId::new(json["sender"].as_str()?),
         event_type: json["type"].as_str()?.to_owned(),
-        state_key: json["state_key"].as_str().map(ToOwned::to_owned),
+        state_key: state_key.map(ToOwned::to_owned),
         origin_server_ts: Timestamp::from_millis(json["origin_server_ts"].as_i64().unwrap_or_default()),
         content: json
             .get("content")
             .cloned()
             .unwrap_or(Value::Object(Default::default())),
         encryption,
+        replaces: state_key.and_then(|_| replaced(json)),
+    })
+}
+
+/// What a state event took the place of, as the account's server added it.
+fn replaced(json: &Value) -> Option<ReplacedState> {
+    let unsigned = &json["unsigned"];
+    Some(ReplacedState {
+        event_id: EventId::new(unsigned["replaces_state"].as_str()?),
+        content: unsigned
+            .get("prev_content")
+            .filter(|content| content.is_object())
+            .cloned(),
     })
 }
 
