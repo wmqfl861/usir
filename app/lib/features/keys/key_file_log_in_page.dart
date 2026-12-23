@@ -2,11 +2,13 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/backup.dart';
+import '../../core_api/generated/api/auth.dart';
 import '../../design/design.dart';
 import '../../shell/user_action.dart';
 import '../account/l10n/account_localizations.dart';
+import '../account/login_draft.dart';
 import '../backup/open_file_page.dart';
+import '../backup/opened_backup.dart';
 import '../common/common.dart';
 import 'key_texts.dart';
 import 'l10n/keys_localizations.dart';
@@ -14,7 +16,10 @@ import 'l10n/keys_localizations.dart';
 /// Opens a key file, or a backup file of a key identity, to log in with it.
 /// Whose it is comes on the next page, [KeyFileAccountPage].
 class KeyFileLogInPage extends StatelessWidget {
-  const KeyFileLogInPage({super.key});
+  const KeyFileLogInPage({super.key, required this.onLoggedIn});
+
+  /// Takes what the login ended with, as [LoginDraft.onLoggedIn] does.
+  final ValueChanged<LoggedIn> onLoggedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -22,7 +27,8 @@ class KeyFileLogInPage extends StatelessWidget {
     return OpenFilePage(
       heading: texts.keysFileLogInHeading,
       intro: texts.keysFileLogInIntro,
-      next: (file) => KeyFileAccountPage(file: file),
+      next: (backup) =>
+          KeyFileAccountPage(backup: backup, onLoggedIn: onLoggedIn),
     );
   }
 }
@@ -30,10 +36,14 @@ class KeyFileLogInPage extends StatelessWidget {
 /// Whose account an open file is of, before logging in with it: whoever
 /// writes a file chooses its password, so that it opens proves nothing.
 class KeyFileAccountPage extends StatefulWidget {
-  const KeyFileAccountPage({super.key, required this.file});
+  const KeyFileAccountPage({super.key, required this.backup, this.onLoggedIn});
 
-  /// The file, open.
-  final BackupFile file;
+  /// The file.
+  final OpenedBackup backup;
+
+  /// Takes what the login ended with, as [LoginDraft.onLoggedIn] does;
+  /// `null` where the account goes on as it was on this phone.
+  final ValueChanged<LoggedIn>? onLoggedIn;
 
   @override
   State<KeyFileAccountPage> createState() => _KeyFileAccountPageState();
@@ -41,7 +51,7 @@ class KeyFileAccountPage extends StatefulWidget {
 
 class _KeyFileAccountPageState extends State<KeyFileAccountPage> {
   final _logIn = UserAction();
-  late final _info = widget.file.info();
+  late final _info = widget.backup.file.info();
   bool _loggedIn = false;
 
   @override
@@ -51,7 +61,19 @@ class _KeyFileAccountPageState extends State<KeyFileAccountPage> {
   }
 
   Future<void> _go() async {
-    final loggedIn = await _logIn.run(widget.file.logIn);
+    final backup = widget.backup;
+    // The page that opened the file closes as soon as the account is there.
+    backup.hold();
+    final loggedIn = await _logIn.run(backup.file.logIn);
+    if (loggedIn) {
+      widget.onLoggedIn?.call(
+        LoggedIn(
+          LoginOutcome.existingAccount,
+          backup: _info.keyFile ? null : backup,
+        ),
+      );
+    }
+    backup.release();
     if (mounted) setState(() => _loggedIn = loggedIn);
   }
 

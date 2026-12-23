@@ -13,6 +13,7 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
 import 'package:usir_app/shell/connection_watch.dart';
@@ -54,6 +55,14 @@ void main() {
         ..updateSecurity(keyReplacement: KeyReplacement.underWay);
       return MockUsirApp(phone: phone);
     },
+    page: _page,
+  );
+
+  pageGolden(
+    'banner_not_held',
+    core: () => MockUsirApp(
+      phone: MockPhone.regular(encryption: EncryptionState.notHeld),
+    ),
     page: _page,
   );
 
@@ -201,6 +210,32 @@ void main() {
     await settle(tester);
     expect(alert, findsNothing);
     expect(key('banner.keyReplacement'), findsOneWidget);
+  });
+
+  testWidgets('says that the phone lacks the encryption keys, and leads on', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final notHeld = key('banner.notHeld');
+    core.phone.updateSecurity(
+      encryption: EncryptionState.notHeld,
+      alerts: [SecurityAlert.identityReplaced],
+    );
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    // Somebody else may have done it, which comes first.
+    expect(notHeld, findsNothing);
+    expect(key('banner.alert'), findsOneWidget);
+    core.phone.settle({SecurityAlert.identityReplaced});
+    await settle(tester);
+    expect(find.text('这台手机还读不了加密的消息'), findsOneWidget);
+    expect(_connection, findsNothing);
+    await tapOn(tester, notHeld);
+    expect(find.byType(BringOverPage), findsOneWidget);
+    await goBack(tester);
+    core.phone.updateSecurity(encryption: EncryptionState.ready);
+    await settle(tester);
+    expect(notHeld, findsNothing);
   });
 
   testWidgets('the page that lists them all does not say one twice', (

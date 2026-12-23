@@ -6,7 +6,7 @@
 | --- | --- |
 | 来源 | Ubuntu 24.04 的软件包 `fonts-noto-cjk` 1:20230817+repack1-3（打包的是 [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) 的 Sans 2.004）里 `NotoSansCJK-Regular.ttc` 的 SC 字体。下载地址和校验值写在 `tools/fonts/golden_font.py`，校验值与 Ubuntu 签名过的软件包索引一致 |
 | 许可证 | SIL Open Font License 1.1。[OFL.txt](OFL.txt) 是字体自带的版权声明（name 表第 0 条）加上许可证全文，全文取自同一个软件包的 copyright 文件。这两个文件不适用本仓库的 AGPL-3.0-only |
-| 子集 | ASCII、Latin-1、常用标点、全角字符，GB 2312 的符号和 3755 个一级汉字，以及 [extra-characters.txt](extra-characters.txt) 列出的字，共 4270 个字符 |
+| 子集 | ASCII、Latin-1、常用标点、全角字符，GB 2312 的符号和 3755 个一级汉字，以及 [extra-characters.txt](extra-characters.txt) 列出的字，共 4273 个字符 |
 | 改名 | 字族名改为 Usir Test Sans。子集算修改过的字体，按许可证不能沿用保留的字体名，改名也免得它被当成完整的字体 |
 
 ## 怎样更新
