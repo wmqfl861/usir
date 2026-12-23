@@ -143,6 +143,9 @@ impl CommunitiesApi {
     /// fails: without communities, or without an account on this device,
     /// the list is empty. The stream ends only when the core library
     /// closes; nothing comes after the end, and the list stays as it is.
+    ///
+    /// What a function below changes, the list gives before that function
+    /// returns: a community just created, joined or applied to is there.
     pub fn community_list(&self, sink: StreamSink<Vec<CommunityListDiff>>) -> Result<(), UsirError> {
         // Until the community engine is wired in there are no communities
         // and nothing feeds the stream: the empty list, then the stream

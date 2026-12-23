@@ -91,15 +91,19 @@ impl Member {
     /// What the backup of this device has now: what matters only on one
     /// device is not in it.
     async fn backup(&self) -> Arc<MemoryArchive> {
+        let backup = Arc::new(MemoryArchive::new());
+        self.back_up_into(&backup).await;
+        backup
+    }
+
+    async fn back_up_into(&self, archive: &MemoryArchive) {
         let records = self.archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await.unwrap();
         let records = records.into_iter().map(|(key, value)| Mutation::SetRecord {
             module: ARCHIVE_MODULE.to_owned(),
             key,
             value: Some(value),
         });
-        let backup = MemoryArchive::new();
-        backup.commit(records.collect()).await.unwrap();
-        Arc::new(backup)
+        archive.commit(records.collect()).await.unwrap();
     }
 
     /// A new phone of the account that starts with `backup`, before its
@@ -149,6 +153,101 @@ async fn an_invitation_lists_the_community_with_what_came_along() {
     let view = restarted.view(&c);
     assert_eq!((view.state, view.channels.len()), (CommunityState::Member, 4));
     assert_eq!(view.avatar.as_deref(), Some(picture));
+}
+
+/// The app shows who sent the invitation by the name they give themselves,
+/// and has a handle to block them with, but not their account.
+#[tokio::test]
+async fn an_invitation_says_who_sent_it() {
+    let c = Community::new("approval").await;
+    let owner = user("owner");
+    c.server.set_global_name(&owner, Some("老王")).unwrap();
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    let restarted = dave.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    for dave in [&dave, &restarted] {
+        let by = dave.view(&c).invited_by.expect("known");
+        assert_eq!(
+            (by.user_id.clone(), by.display_name.as_deref()),
+            (owner.clone(), Some("老王"))
+        );
+        assert_eq!(dave.engine.member(&c.space, &by.handle), Some(owner.clone()));
+        assert!(!by.handle.contains("owner"));
+        // The same one every time, also in the list.
+        assert_eq!(dave.view(&c).invited_by, Some(by.clone()));
+        assert_eq!(dave.engine.communities()[0].invited_by, Some(by));
+    }
+
+    // Another admin, who has no name, invites the account once more.
+    let carol = user("carol");
+    let admin = c.server.logged_in_client("carol").await;
+    c.server.force_join(&c.space, &carol).unwrap();
+    c.server.set_global_name(&carol, None).unwrap();
+    admin.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    let by = dave.view(&c).invited_by.expect("known");
+    assert_eq!((by.user_id, by.display_name), (carol.clone(), None));
+    assert_eq!(dave.engine.member(&c.space, &by.handle), Some(carol));
+
+    // Once accepted, or gone, there is nobody to name.
+    dave.engine.join(c.here()).await.unwrap();
+    assert_eq!(dave.view(&c).invited_by, None);
+    dave.settle().await;
+    assert_eq!(dave.view(&c).invited_by, None);
+    let erin = c.member("erin").await;
+    c.invites(&erin.id).await;
+    erin.settle().await;
+    let handle = erin.view(&c).invited_by.expect("known").handle;
+    erin.engine.leave(&c.space).await.unwrap();
+    assert_eq!(erin.engine.member(&c.space, &handle), None);
+}
+
+/// Whoever the user blocked cannot put a community on the list. What the
+/// user asked for goes on, whoever does it.
+#[tokio::test]
+async fn invitations_from_blocked_accounts_do_not_show() {
+    let c = Community::new("approval").await;
+    let (dave, erin, frank) = (c.member("dave").await, c.member("erin").await, c.member("frank").await);
+    for account in [&dave, &erin] {
+        account.contacts.block(&user("owner"));
+    }
+    c.invites(&dave.id).await;
+    assert_eq!(dave.settle().await, []);
+    assert_eq!(dave.engine.communities(), []);
+    assert_eq!(dave.records(&c).await, [""; 0]);
+    let dave = dave.restart(&c).await;
+    dave.engine.start().await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.engine.communities(), []);
+
+    erin.engine.apply(c.here(), None).await.unwrap();
+    c.invites(&erin.id).await;
+    for (key, ..) in CHANNELS {
+        c.owner.invite(c.room(key), &erin.id).await.unwrap();
+    }
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Member));
+    assert_eq!(c.channels_of(&erin.id).await, [Some(Membership::Join); 4]);
+
+    // The chats cannot say: it shows.
+    frank.contacts.broken.store(true, Ordering::SeqCst);
+    c.invites(&frank.id).await;
+    frank.settle().await;
+    assert_eq!(frank.state(&c), Some(CommunityState::Invited));
+
+    // What somebody else sent before stays, also after a restart.
+    frank.contacts.broken.store(false, Ordering::SeqCst);
+    let carol = c.server.logged_in_client("carol").await;
+    c.server.force_join(&c.space, &user("carol")).unwrap();
+    frank.contacts.block(&user("carol"));
+    carol.invite(&c.space, &frank.id).await.unwrap();
+    assert_eq!(frank.settle().await, []);
+    let frank = frank.restart(&c).await;
+    frank.engine.start().await.unwrap();
+    let by = frank.view(&c).invited_by.expect("known");
+    assert_eq!(by.user_id, user("owner"));
 }
 
 /// The invitations to the channels came before the user accepted the one to
@@ -696,35 +795,126 @@ async fn a_backup_brings_back_only_what_still_stands() {
     phone.settle().await;
     assert_eq!(phone.state(&c), Some(CommunityState::Invited));
 
-    // Nothing says that an application ended which the user withdrew after
-    // the backup, but the user can take it off.
-    let erin = c.member("erin").await;
+    // An applicant, and a former member who was invited again.
+    let (erin, frank) = (c.member("erin").await, c.insider("frank").await);
     erin.engine.apply(c.here(), None).await.unwrap();
-    let (backup, another) = (erin.backup().await, erin.backup().await);
-    erin.engine.leave(&c.space).await.unwrap();
-    let phone = erin.new_phone(&c, backup).await;
-    phone.settle().await;
-    assert_eq!(phone.state(&c), Some(CommunityState::Applied));
-    phone.engine.leave(&c.space).await.unwrap();
-    assert_eq!(phone.state(&c), Some(CommunityState::Left));
-    // Withdrawn on the other phone: no event of this one is still to come
-    // that would be mistaken for it.
+    // Here the app was only closed before a sync had the application.
+    let restarted = erin.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    assert_eq!(restarted.state(&c), Some(CommunityState::Applied));
+    frank.engine.leave(&c.space).await.unwrap();
+    frank.settle().await;
+    c.invites(&frank.id).await;
+    for (account, state) in [(&erin, CommunityState::Applied), (&frank, CommunityState::Invited)] {
+        account.settle().await;
+        let channels = account.view(&c).channels.len();
+        for stands in [true, false] {
+            let backup = account.backup().await;
+            if !stands {
+                account.engine.leave(&c.space).await.unwrap();
+            }
+            let phone = account.new_phone(&c, backup).await;
+            assert_eq!(phone.state(&c), Some(CommunityState::Left), "{state:?}, {stands}");
+            assert_eq!(phone.view(&c).channels.len(), channels);
+            phone.settle().await;
+            let now = if stands { &state } else { &CommunityState::Left };
+            assert_eq!(phone.state(&c).as_ref(), Some(now), "{state:?}, {stands}");
+            let restarted = phone.restart(&c).await;
+            restarted.engine.start().await.unwrap();
+            assert_eq!(restarted.state(&c).as_ref(), Some(now), "{state:?}, {stands}");
+        }
+    }
+}
+
+/// The user withdraws an application on this device that was withdrawn on
+/// another one, which no sync has told yet.
+#[tokio::test]
+async fn an_application_withdrawn_elsewhere_can_be_withdrawn_here() {
+    let c = Community::new("approval").await;
+    let (phone, tablet) = (c.member("erin").await, c.member("erin").await);
     phone.engine.apply(c.here(), None).await.unwrap();
-    for device in [&erin, &phone] {
+    for device in [&phone, &tablet] {
         device.settle().await;
         assert_eq!(device.state(&c), Some(CommunityState::Applied));
     }
-    erin.engine.leave(&c.space).await.unwrap();
-    phone.settle().await;
-    assert_eq!(phone.state(&c), Some(CommunityState::Left));
-
-    // A server that does not know the room does not keep the user from it.
-    let client = FakeMatrix::new(SERVER).logged_in_client("erin").await;
-    let phone = Member::new(&c, client, another, erin.id.clone());
-    phone.engine.start().await.unwrap();
-    assert_eq!(phone.state(&c), Some(CommunityState::Applied));
     phone.engine.leave(&c.space).await.unwrap();
-    assert_eq!(phone.state(&c), Some(CommunityState::Left));
+    tablet.engine.leave(&c.space).await.unwrap();
+    assert_eq!(tablet.state(&c), Some(CommunityState::Left));
+    for device in [&phone, &tablet] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Left));
+    }
+    // No event of this device is still to come that a later withdrawal
+    // would be mistaken for.
+    tablet.engine.apply(c.here(), None).await.unwrap();
+    for device in [&phone, &tablet] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+    }
+    phone.engine.leave(&c.space).await.unwrap();
+    tablet.settle().await;
+    assert_eq!(tablet.state(&c), Some(CommunityState::Left));
+}
+
+/// Since the backup the account was banned, or the community dissolved and
+/// its rooms deleted. The server does not show the space to a new phone,
+/// whose first sync has the ban, but nothing of deleted rooms.
+#[tokio::test]
+async fn a_backup_makes_nobody_a_member_who_is_out_by_now() {
+    for banned in [true, false] {
+        let c = Community::new("approval").await;
+        let dave = c.insider("dave").await;
+        let backup = dave.backup().await;
+        c.clock.advance(Duration::from_secs(60 * 60));
+        let at = c.clock.now();
+        if banned {
+            c.owner.ban(&c.space, &dave.id, Some("发广告")).await.unwrap();
+        } else {
+            for room in c.rooms.values().chain([&c.space]) {
+                c.server.delete_room(room).unwrap();
+            }
+        }
+        let phone = dave.new_phone(&c, backup).await;
+        let shows = |phone: &Member| {
+            let view = phone.view(&c);
+            assert_eq!((view.actions.len(), view.channels.len()), (0, 4), "banned: {banned}");
+            (view.state, view.since, view.reason)
+        };
+        assert_eq!(shows(&phone), (CommunityState::Left, None, None));
+        phone.settle().await;
+        let by_operator = false;
+        let expected = if banned {
+            let state = CommunityState::Banned { by_operator };
+            (state, Some(at), Some("发广告".to_owned()))
+        } else {
+            (CommunityState::Left, None, None)
+        };
+        assert_eq!(shows(&phone), expected);
+        let restarted = phone.restart(&c).await;
+        restarted.engine.start().await.unwrap();
+        restarted.settle().await;
+        assert_eq!(shows(&restarted), expected);
+    }
+
+    // The old phone was only off, and waits for its sync to say how.
+    let c = Community::new("approval").await;
+    let dave = c.insider("dave").await;
+    c.owner.ban(&c.space, &dave.id, Some("发广告")).await.unwrap();
+    let restarted = dave.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    assert_eq!(restarted.state(&c), Some(CommunityState::Member));
+    restarted.settle().await;
+    let view = restarted.view(&c);
+    assert_eq!(view.state, CommunityState::Banned { by_operator: false });
+    assert_eq!(view.reason.as_deref(), Some("发广告"));
+
+    // A server that does not answer says nothing.
+    let erin = c.insider("erin").await;
+    let (phone, knobs) = c.flaky_member("erin").await;
+    erin.back_up_into(&phone.archive).await;
+    knobs.state_unreadable.store(true, Ordering::SeqCst);
+    phone.engine.start().await.unwrap();
+    assert_eq!(phone.state(&c), Some(CommunityState::Member));
 }
 
 /// An error that says nothing about the invitation leaves it as it is.

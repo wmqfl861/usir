@@ -832,7 +832,8 @@ pub struct GapPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
-    /// The logged-in account was invited to a room.
+    /// The logged-in account was invited to a room; also once more, by
+    /// another member, while it had not answered yet.
     Invited {
         /// The room.
         room_id: RoomId,
@@ -1006,6 +1007,11 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Runs one sync: waits at most `timeout` for news, processes the
     /// response and returns its items. Every subscriber gets the same items.
+    ///
+    /// The first sync of a new device has the rooms the account is in, its
+    /// open invites and knocks, and the rooms that others removed or banned
+    /// it from, up to the event that did it. It has nothing of the rooms that
+    /// the account left itself.
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
 
     /// The items of every later sync.
@@ -1119,9 +1125,9 @@ pub trait MatrixGateway: Send + Sync {
     /// name, the picture, the topic, the join rule, the encryption, the
     /// markers of communities, channels and direct chats
     /// (`org.usir.community`, `org.usir.channel`, `org.usir.dm`), and the
-    /// member event of the account itself. This stripped state is not
-    /// signed, see [`Self::room_creator`]. Of any other state there is `None`
-    /// until the account is in the room.
+    /// member events of the account itself and of who invited it. This
+    /// stripped state is not signed, see [`Self::room_creator`]. Of any other
+    /// state there is `None` until the account is in the room.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
 
     /// One event of `room`, asked of the server and decrypted on this

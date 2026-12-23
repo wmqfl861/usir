@@ -693,14 +693,14 @@ async fn a_dissolved_community_offers_nothing_more() {
         Some(json!({ "v": 1, "dissolved_ts": at.as_millis() }))
     );
     let view = owner.view(&c);
-    assert_eq!(view.state, CommunityState::Dissolved { at });
+    assert_eq!(view.state, CommunityState::Dissolved { at: Some(at) });
     assert_eq!(view.actions, []);
     assert_eq!(owner.engine.banned(&c.space), Some(Vec::new()));
     let restarted = owner.restart(&c).await;
     c.service.kick(&c.space, &owner.id, None).await.unwrap();
     restarted.engine.start().await.unwrap();
     restarted.settle().await;
-    assert_eq!(restarted.view(&c).state, CommunityState::Dissolved { at });
+    assert_eq!(restarted.view(&c).state, CommunityState::Dissolved { at: Some(at) });
 }
 
 #[tokio::test]

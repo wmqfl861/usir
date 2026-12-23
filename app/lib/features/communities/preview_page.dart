@@ -183,6 +183,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
       CommunityState_Dissolved() => (texts.communitiesErrorDissolved, null),
       CommunityState_Left() ||
       CommunityState_Removed() ||
+      CommunityState_Blocked() ||
       CommunityState_Rejected() ||
       CommunityState_JoinUndone() => (null, null),
     };

@@ -332,6 +332,7 @@ macro_rules! matrix_conformance_tests {
             invites_and_knocks_come_with_some_of_the_state,
             kicks_and_bans,
             accounts_learn_of_their_own_bans,
+            new_devices_learn_of_removals_and_bans,
             room_state_lists_every_state_event,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
@@ -2018,14 +2019,16 @@ pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness)
 }
 
 /// Whoever is invited to a room or knocked on it can read what came along:
-/// what the room shows of itself, and the account's own member event. The
-/// other state waits until the account is in, and a room that the account
-/// has nothing to do with shows nothing.
+/// what the room shows of itself, the account's own member event, and that
+/// of who invited it. The other state, with the other members, waits until
+/// the account is in, and a room that the account has nothing to do with
+/// shows nothing. An invite by another member comes as a new one.
 pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
     let carol = harness.new_account().await;
     let dave = harness.new_account().await;
+    let erin = harness.new_account().await;
     let shown = [
         ("m.room.join_rules", json!({ "join_rule": "knock" })),
         ("m.room.name", json!({ "name": "读书会" })),
@@ -2038,6 +2041,7 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
         .map(|(event_type, content)| StateEvent::new(*event_type, content.clone()));
     let hidden = StateEvent::new(HIDDEN, json!({ "v": 1 }));
     let room = plain_room(&alice, state.chain([hidden]).collect()).await;
+    invite_and_join(harness, &alice, &erin, &room).await;
 
     alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
     let early = bob.matrix.state(&room, "m.room.name", "").await;
@@ -2055,7 +2059,7 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
     })
     .await;
 
-    for (account, membership) in [(&bob, "invite"), (&carol, "knock")] {
+    for (account, membership, inviter) in [(&bob, "invite", Some(&alice)), (&carol, "knock", None)] {
         for (event_type, content) in &shown {
             let read = account.matrix.state(&room, event_type, "").await.expect("came along");
             assert_eq!(read.as_ref(), Some(content), "{membership}: {event_type}");
@@ -2063,6 +2067,20 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
         let own = account.matrix.state(&room, "m.room.member", account.user_id.as_str());
         let own = own.await.expect("own member event").expect("came along");
         assert_eq!(own["membership"], membership);
+        for member in [&alice, &erin] {
+            let read = account.matrix.state(&room, "m.room.member", member.user_id.as_str());
+            let read = read
+                .await
+                .expect("no error")
+                .map(|content| content["membership"].clone());
+            let expected = inviter.filter(|inviter| inviter.user_id == member.user_id);
+            assert_eq!(
+                read,
+                expected.map(|_| json!("join")),
+                "{membership}: {}",
+                member.user_id
+            );
+        }
         for event_type in [HIDDEN, "m.room.power_levels", "m.room.encryption"] {
             let read = account.matrix.state(&room, event_type, "").await.expect("not there");
             assert_eq!(read, None, "{membership}: {event_type}");
@@ -2070,6 +2088,19 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
         account.matrix.room_state(&room).await.expect_err("not in the room");
     }
     dave.matrix.state(&room, "m.room.name", "").await.expect_err("unknown");
+
+    // Another member may invite the account once more.
+    erin.matrix.invite(&room, &bob.user_id).await.expect("invite again");
+    sync_until(harness, &bob, "the other member's invite", |item| match item {
+        SyncItem::Invited { room_id, inviter } if *room_id == room => {
+            inviter.as_ref().filter(|by| **by == erin.user_id).map(drop)
+        }
+        _ => None,
+    })
+    .await;
+    let read = bob.matrix.state(&room, "m.room.member", erin.user_id.as_str()).await;
+    let read = read.expect("no error").expect("came along");
+    assert_eq!(read["membership"], "join");
 
     bob.matrix.join(&room).await.expect("join");
     sync_until(harness, &bob, "the join", |item| {
@@ -2185,6 +2216,47 @@ pub async fn accounts_learn_of_their_own_bans(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &bob.user_id, "leave")
     })
     .await;
+}
+
+/// A new device learns with its first sync where the account was removed or
+/// banned, although it never had the room. Of a room that the account left
+/// itself it hears nothing.
+pub async fn new_devices_learn_of_removals_and_bans(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let mut rooms = Vec::new();
+    for _ in 0..3 {
+        let room = plain_room(&alice, Vec::new()).await;
+        invite_and_join(harness, &alice, &bob, &room).await;
+        rooms.push(room);
+    }
+    let [removed, banned, left] = &rooms[..] else {
+        panic!("three rooms");
+    };
+    let removal = alice.matrix.kick(removed, &bob.user_id, Some("off topic")).await;
+    removal.expect("kick bob");
+    let ban = alice.matrix.ban(banned, &bob.user_id, Some("spam")).await;
+    ban.expect("ban bob");
+    bob.matrix.leave(left).await.expect("leave");
+
+    let phone = harness.new_device(&bob).await;
+    let creator = async |room: &RoomId| phone.matrix.room_creator(room).await.expect("the creator");
+    for room in &rooms {
+        assert_eq!(creator(room).await, None, "before the first sync");
+    }
+    let items = phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    for (room, membership, reason) in [(removed, "leave", "off topic"), (banned, "ban", "spam")] {
+        let own = |item: &SyncItem| member_event(item, room, &bob.user_id, membership);
+        let end = items.iter().find_map(own).unwrap_or_else(|| panic!("the {membership}"));
+        assert_eq!((&end.sender, &end.content["reason"]), (&alice.user_id, &json!(reason)));
+        assert_eq!(creator(room).await.as_ref(), Some(&alice.user_id), "{membership}");
+    }
+    let of_left = |item: &SyncItem| match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => event.room_id == *left,
+        _ => false,
+    };
+    assert!(!items.iter().any(of_left), "{items:?}");
+    assert_eq!(creator(left).await, None, "of the room that bob left");
 }
 
 /// The whole current state of a room comes in one call, with the sender

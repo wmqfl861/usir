@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
+use usir_types::error_codes::{
+    USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
+};
 use usir_types::matrix::RoomProfile;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
@@ -547,6 +549,17 @@ pub enum JoinLimit {
     JoinedCommunities,
 }
 
+/// What the operator of a server decided that it does not deal with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocked {
+    /// The server on the other side: that of the community or that of the
+    /// member. `USIR_GOVERNANCE_SERVER_BLOCKED`.
+    Server,
+    /// The community. `USIR_GOVERNANCE_COMMUNITY_BLOCKED`.
+    Community,
+}
+
 /// Why a server undid a join: `error` in the `org.usir.cause` of the leave
 /// event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,6 +569,10 @@ pub struct JoinUndone {
     pub limit: Option<JoinLimit>,
     /// The most the server allows, if it said so.
     pub max: Option<u32>,
+    /// The server does not deal with the other side, whenever the member
+    /// joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<Blocked>,
 }
 
 /// Whether a leave event undoes a join, and why. The caller checks who sent
@@ -564,17 +581,21 @@ pub fn parse_join_undone(content: &Value) -> Option<JoinUndone> {
     let cause = content.get(CAUSE_FIELD).filter(|c| version_ok(c))?;
     let error = cause.get("error")?;
     let errcode = string(error, "errcode").filter(|c| !c.is_empty())?;
-    if errcode != USIR_COMMUNITY_LIMIT_EXCEEDED {
-        return Some(JoinUndone::default());
+    let mut undone = JoinUndone::default();
+    match errcode.as_str() {
+        USIR_COMMUNITY_LIMIT_EXCEEDED => {
+            undone.limit = enum_value(error, "limit");
+            undone.max = error
+                .get("max")
+                .and_then(Value::as_u64)
+                .and_then(|max| u32::try_from(max).ok())
+                .filter(|max| *max > 0);
+        }
+        USIR_GOVERNANCE_SERVER_BLOCKED => undone.blocked = Some(Blocked::Server),
+        USIR_GOVERNANCE_COMMUNITY_BLOCKED => undone.blocked = Some(Blocked::Community),
+        _ => {}
     }
-    Some(JoinUndone {
-        limit: enum_value(error, "limit"),
-        max: error
-            .get("max")
-            .and_then(Value::as_u64)
-            .and_then(|max| u32::try_from(max).ok())
-            .filter(|max| *max > 0),
-    })
+    Some(undone)
 }
 
 /// The state key of a mute: the user ID without the leading `@`.
@@ -756,6 +777,14 @@ mod tests {
             Some(JoinUndone {
                 limit: Some(JoinLimit::Members),
                 max: Some(5000),
+                blocked: None,
+            })
+        );
+        assert_eq!(
+            parse_join_undone(&content(&examples[2])),
+            Some(JoinUndone {
+                blocked: Some(Blocked::Server),
+                ..JoinUndone::default()
             })
         );
         // The join it undoes is the cause.
@@ -773,7 +802,13 @@ mod tests {
                 CAUSE_FIELD: { "v": 1, "event_id": "$join", "error": error },
             }))
         };
-        let limit = |limit: Option<JoinLimit>, max: Option<u32>| Some(JoinUndone { limit, max });
+        let limit = |limit: Option<JoinLimit>, max: Option<u32>| {
+            Some(JoinUndone {
+                limit,
+                max,
+                blocked: None,
+            })
+        };
         assert_eq!(
             read(json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": "joined_communities", "max": 200 })),
             limit(Some(JoinLimit::JoinedCommunities), Some(200))
@@ -790,6 +825,14 @@ mod tests {
         assert_eq!(
             read(json!({ "errcode": "USIR_SOMETHING_ELSE", "limit": "members", "max": 7 })),
             limit(None, None)
+        );
+        let community = JoinUndone {
+            blocked: Some(Blocked::Community),
+            ..JoinUndone::default()
+        };
+        assert_eq!(
+            read(json!({ "errcode": "USIR_GOVERNANCE_COMMUNITY_BLOCKED", "limit": "members", "max": 7 })),
+            Some(community)
         );
         // Without a code, or not an object, it says nothing.
         for error in [json!({ "limit": "members" }), json!({ "errcode": "" }), json!("full")] {
