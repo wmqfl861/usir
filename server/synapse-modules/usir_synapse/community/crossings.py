@@ -30,7 +30,15 @@ anyone. So for the rooms of communities
   to send to a server which did not answer a request.
 - it asks for the name and picture of the invited user before it holds the room, not after.
 
-Written against Synapse 1.167.0; tests/e2e/wp2/test_federation.py runs it on two servers.
+On the other side, a user of this server who accepts an invitation of another server's
+community can be faster than the invitation: they hear of it when this server signs it, and
+only then does the room's own server store it and send it to everyone in the room. As long as
+it is not part of the room here, Synapse takes them for somebody without an invitation and has
+the other server let them in, which takes many seconds in a room of thousands. So their join
+waits ``ACCEPTED_S`` for it, in rooms that this server is in; the first one of a server has to
+go that way in any case.
+
+Written against Synapse 1.167; tests/e2e/wp2/test_federation.py runs it on two servers.
 """
 
 from __future__ import annotations
@@ -42,7 +50,9 @@ from urllib.parse import quote
 
 from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.logging.context import make_deferred_yieldable, run_in_background
+from synapse.types.state import StateFilter
 from synapse.util.async_helpers import Linearizer, timeout_deferred
+from synapse.util.duration import Duration
 from twisted.internet import defer
 
 from usir_synapse.community.answers import SmallObject
@@ -58,6 +68,11 @@ ANSWER_S = 8
 #: How long a server that asks for a join waits for an invitation that is on its way: a
 #: little longer, so that by then it is stored or was given up.
 INVITATION_S = 10
+#: How long a user of this server who accepts an invitation waits for it to become part of
+#: the room here, and how often this looks for it.
+ACCEPTED_S = 3
+LOOK_AGAIN = Duration(milliseconds=100)
+MEMBER = "m.room.member"
 #: What an invitation says about the invited user.
 PROFILE = ("displayname", "avatar_url")
 
@@ -99,6 +114,7 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
     if hs is None:
         return  # a test double of ModuleApi
     clock = hs.get_clock()
+    store, states = hs.get_datastores().main, hs.get_storage_controllers().state
     members, federation = hs.get_room_member_handler(), hs.get_federation_handler()
     transport, profiles = hs.get_federation_transport_client(), hs.get_profile_handler()
     change, join_template = members.update_membership, federation.on_make_join_request
@@ -111,9 +127,30 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
         limited = timeout_deferred(deferred=deferred, timeout=seconds, clock=clock)
         return await make_deferred_yieldable(limited)
 
+    async def invitation_is_here(room_id: str, user_id: str) -> None:
+        if not await store.is_host_joined(room_id, hs.hostname):
+            return
+        if await store.is_partial_state_room(room_id):
+            return  # Synapse asks the other server until it knows the whole room
+        key = (MEMBER, user_id)
+        only = StateFilter.from_types([key])
+        until_ms = clock.time_msec() + ACCEPTED_S * 1000
+        while clock.time_msec() < until_ms:
+            known = await store.get_local_current_membership_for_user_in_room(user_id, room_id)
+            membership, invitation = known
+            if membership != "invite":
+                return
+            in_the_room = await states.get_current_state_ids(room_id, only)
+            if in_the_room.get(key) == invitation:
+                return
+            await clock.sleep(LOOK_AGAIN)
+        logger.info("a join did not wait any longer for its invitation to arrive")
+
     async def update_membership(
         requester: Any, target: Any, room_id: str, action: str, *args: Any, **kwargs: Any
     ) -> tuple[str, int]:
+        if action == "join" and hs.is_mine(target) and not ours(room_id):
+            await invitation_is_here(room_id, target.to_string())
         if action != "invite" or hs.is_mine(target) or not ours(room_id):
             event_id, position = await change(requester, target, room_id, action, *args, **kwargs)
             return str(event_id), int(position)

@@ -30,6 +30,7 @@ from harness import (
     Homeserver,
     User,
     WriteLock,
+    compose,
     invitations,
     now_ms,
     q,
@@ -151,6 +152,39 @@ def test_an_invited_member_of_the_other_server_joins_without_the_first_servers_h
         lambda: memberships(owner, channels, ruth.user_id) == {"join"},
         SETTLE_S,
     )
+
+
+def test_whoever_accepts_an_invitation_at_once_waits_for_it_on_their_own_server(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """ruth hears that she is invited when hs2 signs the invitation. hs1 stores it and sends
+    it to the room only after that, which is made to take a second here. Her join waits for
+    it, instead of having hs1 let her in (usir_synapse/community/crossings.py)."""
+    owner, space_id, channels = community(hs1, stamp, join_mode="approval")
+    general = channels["general"]
+    rita, ruth = (hs2.login(f"{name}{stamp}") for name in ("rita", "ruth"))
+    for user, room_id in ((rita, space_id), (rita, general), (ruth, space_id)):
+        assert owner.act(room_id, "invite", user.user_id)[0] == 200
+        status, body = user.join(room_id, hs1.name)
+        assert status == 200, body
+    partial = f"SELECT count(*) FROM partial_state_rooms WHERE room_id = '{general}'"
+    wait_for("hs2 to know the channel", lambda: int(sql(hs2, partial)) == 0, SETTLE_S)
+
+    with ThreadPoolExecutor(2) as pool, WriteLock(hs1, "events") as storing:
+        inviting = pool.submit(owner.act, general, "invite", ruth.user_id)
+        wait_for("ruth to hear of it", lambda: general in invitations(ruth), SETTLE_S)
+        joining = pool.submit(ruth.join, general, hs1.name)
+        time.sleep(1)
+        assert not inviting.done() and not joining.done()
+        storing.release()
+        assert inviting.result()[0] == 200
+        status, body = joining.result()
+        assert status == 200, body
+    assert ruth.membership(general, ruth.user_id) == "join"
+    # The first one of hs2 had to ask hs1, which takes many seconds in a room of thousands.
+    asked = compose("logs", "--since", "3m", hs2.service).stdout
+    asks = [f"/make_join/{q(general)}/{q(user.user_id)}" in asked for user in (rita, ruth)]
+    assert asks == [True, False]
 
 
 def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server(
