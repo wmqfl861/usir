@@ -1352,6 +1352,28 @@ pub trait MatrixGateway: Send + Sync {
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()>;
 }
 
+/// Reads single events for notifications, beside the app's
+/// [`MatrixGateway`]: in the iOS notification extension or a background
+/// service of Android, while the app runs or after it ended.
+///
+/// It changes nothing, neither what the app keeps on the phone nor what the
+/// server keeps for it, so the app receives everything as if nobody had read
+/// it before.
+#[async_trait]
+pub trait EventReader: Send + Sync {
+    /// The event `event` of `room`, asked of the server and decrypted on this
+    /// device if it can: [`EventEncryption::UnableToDecrypt`] when neither the
+    /// app has its room key nor the server has it waiting.
+    ///
+    /// `rule` is the one that the app sets for the room. With
+    /// [`KeyRule::Direct`] an event of a third account is `NotFound`
+    /// (`M_NOT_FOUND`), as in [`MatrixGateway::event`]; whether the event is
+    /// encrypted at all, and by whom, is for the caller to compare with the
+    /// rule. Fails with `Unauthorized` when the server does not take the
+    /// session any more.
+    async fn event(&self, room: &RoomId, event: &EventId, rule: &KeyRule) -> Result<RoomEvent>;
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

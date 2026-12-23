@@ -16,7 +16,8 @@ matrix-sdk.workspace = true
 matrix-sdk-base.workspace = true
 async-trait.workspace = true
 futures.workspace = true
-serde_json.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 # The secrets the crypto store wrapper passes through (stores.rs).
 zeroize.workspace = true
 # The key of one Megolm message (room_keys.rs).
