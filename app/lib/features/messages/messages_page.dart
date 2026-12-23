@@ -6,6 +6,7 @@ import '../../core_api/generated/api/chats.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../scan/scan_page.dart';
 import 'chat_row.dart';
@@ -39,7 +40,7 @@ class MessagesPage extends StatelessWidget {
               onPressed: start,
             ),
           ],
-          banner: readOnly ? StatusBanner(text: texts.messagesReadOnly) : null,
+          banner: const AccountBanner(),
           body: ChatsAndNotices(
             builder: (context, chats, notices) {
               if (chats == null) return const PageLoading();

@@ -9,7 +9,9 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../me/setting_rows.dart';
+import 'community_link_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
@@ -81,7 +83,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
     final description = community.description?.trim() ?? '';
     return UsirPage(
       title: texts.communitiesProfile,
-      banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
+      banner: const AccountBanner(),
       children: [
         CommunityHeader(community: community),
         if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))
@@ -114,6 +116,16 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               ),
             ),
             NicknameRow(community: community, readOnly: readOnly),
+            if (community.link != null)
+              SectionRow(
+                key: const Key('profile.code'),
+                title: texts.communitiesCodeRow,
+                subtitle: texts.communitiesCodeRowText,
+                onTap: () => openPage<void>(
+                  context,
+                  CommunityLinkPage(communityId: community.communityId),
+                ),
+              ),
           ],
         ),
         if (community.joinMode case final mode?) JoinModeNotice(mode: mode),

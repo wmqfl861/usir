@@ -158,6 +158,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesRemoved => '你被移出了社群';
 
   @override
+  String get communitiesBlocked => '被服务器屏蔽了';
+
+  @override
   String get communitiesBanned => '你被社群拉黑了';
 
   @override
@@ -218,6 +221,22 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesByOperator => '由服务器运营者执行';
+
+  @override
+  String get communitiesBlockedHere => '你的服务器屏蔽了这个社群。';
+
+  @override
+  String communitiesBlockedServerHere(String server) {
+    return '这个社群在 $server 上，你的服务器不再和那台服务器来往。';
+  }
+
+  @override
+  String communitiesBlockedServerThere(String server) {
+    return '这个社群在 $server 上，那台服务器不再和你的服务器来往。';
+  }
+
+  @override
+  String get communitiesBlockedText => '社群里没有人移出你。取消屏蔽以后，才能再加入。';
 
   @override
   String get communitiesKept => '以前收到的内容还在这部手机上。';
@@ -324,7 +343,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesUncheckedText =>
-      '这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。';
+      '这里的名称、简介、服务器、加入方式和邀请人的名字都是对方写的。接受之前，App 不会去取那边的任何内容。';
 
   @override
   String get communitiesTheirDescription => '对方写的简介';
@@ -343,6 +362,15 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesDeclined => '已拒绝';
+
+  @override
+  String get communitiesInviter => '邀请人';
+
+  @override
+  String get communitiesBlockInviter => '拉黑邀请人';
+
+  @override
+  String get communitiesBlockInviterText => '对方也不能再邀请你。这个邀请会一起拒绝。';
 
   @override
   String get communitiesAppliedText =>
@@ -386,6 +414,28 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesProfile => '社群资料';
+
+  @override
+  String get communitiesCode => '社群的二维码';
+
+  @override
+  String get communitiesCodeRow => '二维码和链接';
+
+  @override
+  String get communitiesCodeRowText => '转给想加入的人';
+
+  @override
+  String get communitiesCodeOpen => '扫码或者打开链接的人可以直接加入。';
+
+  @override
+  String get communitiesCodeApproval => '扫码或者打开链接的人可以申请加入，群主或管理员同意以后才能进来。';
+
+  @override
+  String get communitiesCodeInvite =>
+      '扫码或者打开链接，只能看到社群的资料。想加入的人要把自己的二维码或链接交给群主或管理员，由他们邀请。';
+
+  @override
+  String get communitiesCodeLink => '拿到链接的人都看得到社群的名称、头像和成员数。';
 
   @override
   String get communitiesRole => '我的身份';
