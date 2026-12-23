@@ -162,4 +162,75 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   @override
   String get securityIdentityBackupText =>
       '手机丢了，就靠它登录，找回服务器上还留着的消息。隔一段时间核对一次，看看备份还在不在、对不对。';
+
+  @override
+  String get securityDevices => '登录设备';
+
+  @override
+  String get securityThisPhone => '这台手机';
+
+  @override
+  String get securityOtherDevices => '其他设备';
+
+  @override
+  String get securityDevicesNone => '没有别的设备登录着这个账号。';
+
+  @override
+  String get securityDevicesNote => '名字是那台设备登录的时候自己报的，不一定是真的。点一台设备，可以移除它。';
+
+  @override
+  String get securityDeviceNoName => '没有名字的设备';
+
+  @override
+  String get securityDeviceTakingOver => '正在登录这个账号';
+
+  @override
+  String securityDeviceSeen(String time) {
+    return '最近在线：$time';
+  }
+
+  @override
+  String get securityDeviceSeenTitle => '最近在线';
+
+  @override
+  String get securityDeviceNeverSeen => '没有记录';
+
+  @override
+  String get securityDeviceVerification => '验证';
+
+  @override
+  String get securityDeviceVerified => '验证过';
+
+  @override
+  String get securityDeviceUnverified => '没有验证过';
+
+  @override
+  String securityDeviceWarning(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '不是的话，有人拿到了你的 12 个词或者密钥文件：先移除它，再更换密钥。',
+      'other': '不是的话，有人登进了你的账号：先移除它，再换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。',
+    });
+    return '它读不了加密的消息。是你自己正在登录的新手机，就去那台手机上继续。$_temp0';
+  }
+
+  @override
+  String get securityDeviceRemove => '移除这台设备';
+
+  @override
+  String securityDeviceRemoveText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '它会马上退出这个账号。它上面的聊天记录和密钥还留在它那里：拿着它的人看得到记录，也能用密钥再登录。手机丢了或者被人拿走了，移除之后还要更换密钥。',
+      'other': '它会马上退出这个账号。它上面已经有的聊天记录还留在它那里，拿着它的人照样看得到。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityDeviceRemoveGo => '移除';
+
+  @override
+  String get securityDeviceRemoved => '设备已经移除';
+
+  @override
+  String get securityDeviceGone => '这台设备已经不在这个账号里了。';
 }

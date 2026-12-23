@@ -34,6 +34,27 @@ const demoIdentity = LoginIdentity.email(address: 'xiaoman@example.org');
 /// What stands for the recovery key of [DemoPerson.me].
 const demoRecoveryKey = 'demo recovery key';
 
+/// The phones that are logged in to the account of [DemoPerson.me]: this
+/// one, and an older one that they still have.
+List<AccountDevice> demoDevices() => [
+  AccountDevice(
+    deviceId: 'DEMOPHONE',
+    name: 'Pixel 9',
+    thisPhone: true,
+    takingOver: false,
+    verified: true,
+    lastSeenAtMs: demoTime(Duration.zero),
+  ),
+  AccountDevice(
+    deviceId: 'DEMOOLD',
+    name: 'iPhone 13',
+    thisPhone: false,
+    takingOver: false,
+    verified: true,
+    lastSeenAtMs: demoTime(const Duration(days: 26, hours: 3)),
+  ),
+];
+
 /// The official server, with two announcements, and one that somebody else
 /// runs: it asks new accounts for an invite code, `demo`, and has no relay.
 List<MockServer> demoServers() => [

@@ -3,7 +3,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/auth.dart';
-import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
@@ -11,32 +10,19 @@ import '../common/common.dart';
 import 'code_page.dart';
 import 'l10n/account_localizations.dart';
 import 'login_texts.dart';
+import 'reauth.dart';
 
 /// The second verification of an account that logs in with codes: what the
 /// user is about to confirm, then the code, after which the core library
-/// does it. Closes with true then.
+/// does it. Closes with true then. See [verifyAgain].
 class CodeReauthPage extends StatefulWidget {
-  const CodeReauthPage({
-    super.key,
-    required this.reauth,
-    required this.heading,
-    required this.intro,
-    required this.action,
-    this.describe,
-  });
+  const CodeReauthPage({super.key, required this.reauth, required this.texts});
 
   /// The verification.
   final Reauth reauth;
 
-  /// What the user confirms, and what comes of it.
-  final String heading;
-  final String intro;
-
-  /// The same in a word or two, as the label of the button that does it.
-  final String action;
-
-  /// What to tell the user when it failed for a reason of its own.
-  final String? Function(BuildContext context, UsirError error)? describe;
+  /// What it is for.
+  final ReauthTexts texts;
 
   @override
   State<CodeReauthPage> createState() => _CodeReauthPageState();
@@ -72,7 +58,7 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
     setState(() => _doing = true);
     try {
       await widget.reauth.verifyCode(code: code, loginGuard: loginGuard);
-      if (mounted) closePage(context, true);
+      if (mounted) closePageOf(context, true);
     } finally {
       if (mounted) setState(() => _doing = false);
     }
@@ -91,9 +77,9 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
         address: address,
         sent: sent,
         send: widget.reauth.sendCode,
-        action: widget.action,
+        action: widget.texts.action,
         submit: _verify,
-        describe: widget.describe,
+        describe: widget.texts.describe,
       ),
     );
   }
@@ -103,8 +89,8 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
     return ListenableBuilder(
       listenable: _send,
       builder: (context, _) => StepPage(
-        heading: widget.heading,
-        intro: widget.intro,
+        heading: widget.texts.heading,
+        intro: widget.texts.intro,
         actions: [
           UsirButton(
             key: const Key('reauth.send'),

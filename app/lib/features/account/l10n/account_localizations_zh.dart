@@ -464,4 +464,44 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String accountErrorCodeInvalidLeft(int count) {
     return '验证码不对，还能再试 $count 次';
   }
+
+  @override
+  String accountReauthService(String service) {
+    return '去 $service 登录一次，确认是你本人。';
+  }
+
+  @override
+  String accountReauthServiceGo(String service) {
+    return '用 $service 验证';
+  }
+
+  @override
+  String accountReauthServiceInBrowser(String service) {
+    return '请在打开的网页上登录 $service，登录完会回到这里。网页关掉了或者打不开，可以再打开一次。';
+  }
+
+  @override
+  String accountReauthServiceNoWay(String service) {
+    return '这台手机打不开 $service 的登录页。等它能打开网页了，再来一次。';
+  }
+
+  @override
+  String accountErrorReauthFailed(String service) {
+    return '$service 没有让你登录，也可能是登录取消了。请再试一次。';
+  }
+
+  @override
+  String accountErrorReauthAnswer(String service) {
+    return '服务器不认 $service 的答复，请再登录一次。';
+  }
+
+  @override
+  String accountErrorReauthOther(String service) {
+    return '刚才登录的不是这个账号用的 $service 账号，请换一个再试。';
+  }
+
+  @override
+  String accountErrorReauthOtherThan(String service, String email) {
+    return '刚才登录的不是这个账号用的 $service 账号，请用 $email 登录。';
+  }
 }

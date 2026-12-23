@@ -8,7 +8,7 @@ import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
-import '../account/code_reauth_page.dart';
+import '../account/reauth.dart';
 import '../common/common.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_value.dart';
@@ -65,16 +65,16 @@ class _LoginGuardPageState extends State<LoginGuardPage> {
     if (!asked || !mounted) return;
     // None when another device has removed it meanwhile.
     if (reauth case final reauth?) {
-      final isRemoved = await openPage<bool>(
+      final isRemoved = await verifyAgain(
         context,
-        CodeReauthPage(
-          reauth: reauth,
+        reauth: reauth,
+        texts: ReauthTexts(
           heading: texts.securityGuardRemoveHeading,
           intro: texts.securityGuardRemoveText,
           action: texts.securityGuardRemove,
         ),
       );
-      if (isRemoved != true || !mounted) return;
+      if (!isRemoved || !mounted) return;
     }
     toast(context, texts.securityGuardIsOff);
     await state.reload();
