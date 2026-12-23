@@ -77,7 +77,7 @@ step="ending the app"
 # Not with force-stop, after which Android leaves it out again.
 shell "kill -9 \$(pidof $package)"
 step="putting the files into the app"
-shell run-as "$package" sh -c "'rm -rf ./*; for d in files databases shared_prefs app_other; do mkdir -p \$d; echo $marker >\$d/$marker; done; du -sk .'"
+shell run-as "$package" sh -c "'rm -rf ./*; for d in files databases shared_prefs app_other; do mkdir -p \$d; echo $marker >\$d/$marker; done'"
 [ "$(shell grep -r -l -F "$marker" "/data/data/$package" | wc -l)" = 4 ] || {
   echo "error: could not put the files into the app" >&2
   exit 1
@@ -92,7 +92,10 @@ shell bmgr transport "$transport" >/dev/null
 }
 
 failed=0
-# check <kind of backup> <the transport's setting for it>
+# check <kind of backup> <the transport's setting for it> <Android's answer>
+#
+# No other answer counts: when Android skips the app for a reason of its own,
+# such as "Size quota exceeded", none of the files is there either.
 check() {
   step="$1: preparing the transport"
   shell settings put secure backup_local_transport_parameters "$2"
@@ -102,16 +105,22 @@ check() {
   limit=120
   answer="$(shell bmgr backupnow "$package")"
   limit=30
-  echo "$1: $(grep "^Package $package with result" <<<"$answer" || echo "no answer: $answer")"
+  answer="$(sed -n "s/^Package $package with result: //p" <<<"$answer")"
+  echo "$1: ${answer:-no answer}"
   step="$1: looking into the transport's directory"
   copies="$(shell "grep -r -l -F $marker /data/data/com.android.localtransport /data/user_de/0/com.android.localtransport 2>/dev/null; true")"
-  if [ -n "$copies" ] || ! grep -q "^Package $package with result" <<<"$answer"; then
-    echo "error: $1 holds files of the app, or did not run: ${copies:-no copies}" >&2
+  if [ -n "$copies" ]; then
+    echo "error: $1 holds files of the app: $copies" >&2
+    failed=1
+  elif [ "$answer" != "$3" ]; then
+    echo "error: $1: the app's settings should have made Android answer: $3" >&2
     failed=1
   fi
 }
-check "the backup to the cloud" is_encrypted=true
-check "the transfer to a new phone" is_device_transfer=true
+check "the backup to the cloud" is_encrypted=true "Backup is not allowed"
+# What the transport says to an app that hands over nothing.
+check "the transfer to a new phone" is_device_transfer=true \
+  "Transport rejected package because it wasn't able to process it at the time"
 step=
 [ "$failed" -ne 0 ] || echo "neither kind of backup holds a file of the app"
 exit "$failed"

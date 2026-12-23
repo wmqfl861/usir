@@ -39,6 +39,7 @@
 - `app/integration_test/selfcheck_test.dart` 在 Android 和 iOS 的模拟器上经核心库存、换、删一个秘密，每次读回来核对。
 - `tests/e2e/wp9/android_backup.sh` 在 Android 模拟器上往四个默认会备份的目录里各放一个文件，再让系统做一次云备份和一次换机迁移，两边都没有这些文件。
 - 两样都在 mobile-build 里，每次合并到主干后都跑。
+- 2026-12-23 在 Android 15 的模拟器上去掉清单里的设置对照过：只写 `allowBackup="false"` 时，云备份不做，换机迁移照样把四个文件带走；两样都不写时，云备份也带走。所以第 2 条的两样都要有。
 
 ### 剩下的风险
 
