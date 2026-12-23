@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import { DirectoryApi, type DirectoryReport, type ListingEntry } from "../src/directory.ts";
 import { DirectoryPage, validCategories } from "../src/directory-pages.tsx";
+import type { EvidenceItem } from "../src/evidence.tsx";
 import type { DirectoryPath } from "../src/routes.ts";
 import {
   DIRECTORY_TEXT as D,
   EVIDENCE_LABELS,
+  FILE_TEXT as F,
   failureLabel,
   reasonLabel,
   STATUS_LABELS,
@@ -51,6 +53,7 @@ function show(page: DirectoryPath, server: FakeServer, onSessionEnded: () => voi
     <DirectoryPage
       page={page}
       directory={new DirectoryApi(api, server.fetch)}
+      api={api}
       onSessionEnded={onSessionEnded}
     />,
     root,
@@ -327,6 +330,23 @@ describe("the directory's reports", () => {
     await note("");
     expect(await called(server, "PUT", REPORT, 2)).toEqual({ v: 1, state: "open" });
     await vi.waitFor(() => expect(buttons()).toContain(D.resolve));
+  });
+
+  it("let the operator look at a file in the message: this server gets it, not the directory", async () => {
+    const server = new FakeServer();
+    const reported = report();
+    const content = { msgtype: "m.image", body: "cat.jpg", url: "mxc://hs2.usir.test/Picture" };
+    const evidence = [{ ...reported.report.evidence[0], content }] as EvidenceItem[];
+    const item = { ...reported, report: { ...reported.report, evidence } };
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [item] });
+    const view = "/_usir/admin/v1/media/hs2.usir.test/Picture/view";
+    server.answer("POST", view, 401, { errcode: "M_MISSING_TOKEN" });
+    const ended = vi.fn();
+    show("directory/reports", server, ended);
+    await shows(F.inMessage(1));
+    click(button(F.show));
+    expect(await called(server, "POST", view)).toEqual({ v: 1 });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1));
   });
 
   it("can be read once resolved", async () => {
