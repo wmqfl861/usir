@@ -51,7 +51,8 @@ impl Online {
     }
 
     async fn look_for(&self, room: &RoomId) -> Option<Place> {
-        let mut looks = self.follow(|present| {
+        let room = room.clone();
+        let mut looks = self.follow(move |present| {
             let changes = match &present {
                 Present::AtWork(modules) => {
                     let chats = modules.archive.changes().map(drop);
@@ -60,20 +61,22 @@ impl Online {
                 }
                 Present::Nothing | Present::Kept(_) => pending().boxed(),
             };
-            let now = once(ready(()));
-            now.chain(changes).map(move |()| present.clone())
+            let (now, room) = (once(ready(())), room.clone());
+            now.chain(changes)
+                .then(move |()| place_in(present.clone(), room.clone()))
         });
-        if let Some(place) = place_in(looks.next().await?, room).await {
-            return Some(place);
+        let place = looks.next().await?;
+        if place.is_some() {
+            return place;
         }
         let nothing_more = self.shows_the_first_sync();
         tokio::pin!(nothing_more);
         loop {
             tokio::select! {
                 biased;
-                Some(present) = looks.next() => {
-                    if let Some(place) = place_in(present, room).await {
-                        return Some(place);
+                Some(place) = looks.next() => {
+                    if place.is_some() {
+                        return place;
                     }
                 }
                 () = &mut nothing_more => return None,
@@ -102,8 +105,8 @@ impl Online {
     }
 }
 
-async fn place_in(present: Present, room: &RoomId) -> Option<Place> {
-    let chat = ConversationId::of_direct_chat(room);
+async fn place_in(present: Present, room: RoomId) -> Option<Place> {
+    let chat = ConversationId::of_direct_chat(&room);
     if let Ok(Some(_)) = present.archive()?.conversation(&chat).await {
         return Some(Place::Chat(chat));
     }
@@ -113,7 +116,7 @@ async fn place_in(present: Present, room: &RoomId) -> Option<Place> {
     let communities = modules.communities.engine().await.communities();
     communities.into_iter().find_map(|view| {
         let mut channels = view.channels.into_iter();
-        let channel = channels.find(|channel| channel.room.as_ref() == Some(room))?;
+        let channel = channels.find(|channel| channel.room.as_ref() == Some(&room))?;
         Some(Place::Channel {
             community: view.community,
             key: channel.key,

@@ -9,7 +9,7 @@ use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::Role;
 use usir_dm::delivery::Path;
-use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
+use usir_dm::engine::{ChatChange, ChatState, ChatView, MessageProgress, StartChat};
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
@@ -182,12 +182,22 @@ async fn start_chat(one: &App, other: &App) -> ConversationId {
     chat
 }
 
+/// The messages of `app` in `chat` that the other side has not confirmed.
+async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
+    let chats = app.modules().await.chats;
+    chats.progress(chat).next().await.unwrap()
+}
+
 /// Whether the server of `app` keeps a message of it for the other side of
 /// `chat`.
 async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
-    let chats = app.modules().await.chats;
-    let waiting = chats.progress(chat).next().await.unwrap();
+    let waiting = waiting(app, chat).await;
     waiting.iter().any(|message| message.paths.contains(&Path::Server))
+}
+
+/// Whether the other side has confirmed all messages of `app` in `chat`.
+async fn has_receipts(app: &App, chat: &ConversationId) -> bool {
+    waiting(app, chat).await.is_empty()
 }
 
 #[tokio::test]
@@ -465,9 +475,15 @@ async fn everything_rests_and_goes_on() {
     let alice = App::set_up(&world, ALICE).await;
     let bob = App::set_up(&world, BOB).await;
     let chat = start_chat(&alice, &bob).await;
+    // Alice's phone does not use the server before it knows whether that is
+    // all right with Bob. It does when it has his receipt.
+    alice.send(&chat, "before").await;
+    in_time(&world, || async { bob.says(&chat).await == ["before"] }).await;
+    in_time(&world, || has_receipts(&alice, &chat)).await;
 
     let rest = bob.online.rest();
-    rest.stop().await.unwrap();
+    let (stopped, _) = takes(&world, TENTH, rest.stop()).await;
+    stopped.unwrap();
     assert!(!bob.is_at_work().await);
     let refused = bob.online.with(|_| async { Ok(()) }).await.unwrap_err();
     assert_eq!(refused.code, error::codes::CLOSED);
@@ -480,12 +496,12 @@ async fn everything_rests_and_goes_on() {
         all_rest().await;
     }
     let archive = bob.account.state().archive.unwrap();
-    let latest = Window::Latest { limit: 1 };
-    assert!(archive.messages(&chat, latest).await.unwrap().is_empty());
+    let latest = Window::Latest { limit: 100 };
+    assert_eq!(archive.messages(&chat, latest).await.unwrap().len(), 1);
     assert!(!bob.is_at_work().await);
 
     rest.go_on().await;
-    in_time(&world, || async { bob.says(&chat).await == ["meanwhile"] }).await;
+    in_time(&world, || async { bob.says(&chat).await == ["before", "meanwhile"] }).await;
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop, and a login waits.

@@ -4,7 +4,7 @@
 //! what works for the account while it is logged in, and otherwise what the
 //! phone has kept.
 
-use std::future::ready;
+use std::future::{pending, ready};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -230,7 +230,7 @@ impl<S: Stream, O: Fn(Present) -> S> Following<S, O> {
             let item = async {
                 match &mut self.stream {
                     Some(stream) => stream.next().await,
-                    None => None,
+                    None => pending().await,
                 }
             };
             tokio::select! {
@@ -241,7 +241,11 @@ impl<S: Stream, O: Fn(Present) -> S> Following<S, O> {
                     }
                     self.has_changed = true;
                 }
-                Some(item) = item => return Some(item),
+                item = item => match item {
+                    Some(item) => return Some(item),
+                    // One that has ended must not be asked again.
+                    None => self.stream = None,
+                },
             }
         }
     }
@@ -257,5 +261,48 @@ impl<S: Stream, O: Fn(Present) -> S> Following<S, O> {
         self.stream = None;
         self.of = now;
         self.stream = self.of.clone().map(|present| Box::pin((self.open)(present)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::FutureExt;
+
+    use super::*;
+    use crate::account::Phase;
+
+    #[tokio::test]
+    async fn a_stream_that_has_ended_is_not_asked_again() {
+        let account = watch::Sender::new(State {
+            phase: Phase::SignedOut,
+            reason: None,
+            account: None,
+            archive: None,
+            login: None,
+            new_phone: None,
+        });
+        // The app is open as long as this is here.
+        let open_app = watch::Sender::new(None);
+        let view = View {
+            account: account.subscribe(),
+            modules: open_app.subscribe(),
+            rests: watch::Sender::new(false).subscribe(),
+        };
+        // It panics when it is asked after its end.
+        let open = |_| unfold(true, |is_first| ready(is_first.then_some(((), false))));
+        let mut following = Following {
+            view,
+            has_changed: true,
+            of: None,
+            stream: None,
+            open,
+        };
+        assert!(following.next().await.is_some());
+        for _ in 0..3 {
+            assert!(following.next().now_or_never().is_none());
+            account.send_modify(|_| {});
+        }
+        drop(open_app);
+        assert!(following.next().await.is_none());
     }
 }
