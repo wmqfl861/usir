@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'contact_texts.dart';
 import 'l10n/messages_localizations.dart';
+import 'verify_in_person_page.dart';
 
 /// What this phone finds out about the identity of [contact], and what the
 /// user can do when it is not certain who that is.
@@ -22,6 +24,7 @@ class IdentityPanel extends StatefulWidget {
   const IdentityPanel({
     super.key,
     required this.contact,
+    this.name,
     this.link,
     this.onConfirmed,
     this.below,
@@ -30,11 +33,15 @@ class IdentityPanel extends StatefulWidget {
   /// Whose identity.
   final ContactRef contact;
 
+  /// What the user knows them by.
+  final String? name;
+
   /// The link or the content of the QR code that the user came from. What
   /// it names is compared with what the servers show.
   final String? link;
 
-  /// The user confirmed the identity, and messages go to it now.
+  /// The user confirmed the identity or verified it in person, and messages
+  /// go to it now, which they did not before.
   final VoidCallback? onConfirmed;
 
   /// Builds what depends on the identity, below what there is to say about
@@ -55,6 +62,14 @@ class _IdentityPanelState extends State<IdentityPanel> {
   ContactIdentity? _identity;
   Timer? _again;
   bool _asked = false;
+
+  /// The code that the user scanned in person, when it named another identity
+  /// than the servers show. What the page says keeps comparing with it, or
+  /// it would go back to saying that nothing looks wrong.
+  String? _scanned;
+
+  /// What to compare with what the servers show.
+  String? get _link => _scanned ?? widget.link;
 
   @override
   void didChangeDependencies() {
@@ -81,7 +96,7 @@ class _IdentityPanelState extends State<IdentityPanel> {
     await _look.run(
       () async => found = await security.contactIdentity(
         contact: widget.contact,
-        link: widget.link,
+        link: _link,
       ),
     );
     if (!mounted) return;
@@ -119,7 +134,7 @@ class _IdentityPanelState extends State<IdentityPanel> {
       return;
     }
     toast(context, texts.messagesContactConfirmed);
-    if (widget.link == null) {
+    if (_link == null) {
       setState(() => _identity = now);
     } else {
       // The answer does not say whether the link fits.
@@ -129,11 +144,53 @@ class _IdentityPanelState extends State<IdentityPanel> {
     if (_identity?.reachable ?? false) widget.onConfirmed?.call();
   }
 
+  /// Opens the page for scanning the code on the phone of the contact, of
+  /// whom this page shows [identity]. What comes of it shows here behind that
+  /// page already.
+  Future<void> _onVerify(ContactIdentity identity) async {
+    var verified = false;
+    void lookUpWith(String? scanned) {
+      if (!mounted) return;
+      _scanned = scanned;
+      _confirm.clear();
+      _lookUpAnew();
+    }
+
+    await openPage<void>(
+      context,
+      VerifyInPersonPage(
+        contact: widget.contact,
+        name: widget.name,
+        userId: identity.userId,
+        onVerified: (_) {
+          verified = true;
+          lookUpWith(null);
+        },
+        onMismatch: lookUpWith,
+      ),
+      modal: true,
+    );
+    if (verified && !identity.reachable && mounted) widget.onConfirmed?.call();
+  }
+
   /// Forgets what the page shows and asks again.
   Future<void> _lookUpAnew() {
     setState(() => _identity = null);
     return _lookUp();
   }
+
+  /// Whether verifying them in person is the first thing to do about
+  /// [identity], and not only something for when the user meets them anyway.
+  static bool _isBestWayOn(ContactIdentity identity) =>
+      !identity.reachable || identity.linkMismatch;
+
+  Widget _verifyButton(ContactIdentity identity, ButtonRank rank) => UsirButton(
+    key: const Key('contact.verify'),
+    label: MessagesLocalizations.of(context).messagesVerify,
+    icon: Icons.qr_code_scanner,
+    rank: rank,
+    onPressed: _confirm.running ? null : () => _onVerify(identity),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -147,9 +204,15 @@ class _IdentityPanelState extends State<IdentityPanel> {
           if (_confirm.error case final error?)
             ErrorNotice(error: error, text: contactErrorText(context, error)),
           if (identity != null) ...[
-            for (final remark in identity.remarks(context)) _Remark(remark),
+            for (final remark in identity.remarks(
+              context,
+              scanned: _scanned != null,
+            ))
+              _Remark(remark),
             if (identity.detail case final detail? when !identity.reachable)
               _Detail(detail),
+            if (identity.verifiable && _isBestWayOn(identity))
+              _verifyButton(identity, ButtonRank.primary),
             if (identity.shown case final shown?)
               UsirButton(
                 key: const Key('contact.confirm'),
@@ -159,6 +222,8 @@ class _IdentityPanelState extends State<IdentityPanel> {
                 onPressed: () => _onConfirm(shown),
               ),
             ?widget.below?.call(context, identity),
+            if (identity.verifiable && !_isBestWayOn(identity))
+              _verifyButton(identity, ButtonRank.secondary),
           ] else if (_look.error case final error?)
             ErrorNotice(
               error: error,
