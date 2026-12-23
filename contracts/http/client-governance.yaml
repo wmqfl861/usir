@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.6.0
+  version: 0.7.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -210,10 +210,81 @@ paths:
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+  /_usir/client/v1/directory/communities/{space_id}:
+    get:
+      operationId: getDirectoryListingState
+      summary: What the directory said about a community, for its owner
+      description: >
+        That a community is listed is a setting of its owner, in effect as soon as this
+        server took it. Whether the directory takes the community is the directory's
+        decision: it answers whenever this server tells it about a change, and every day
+        (submit of directory.yaml). This operation says what it answered last, from what
+        this server keeps; the directory is not asked. A community that its owner takes
+        off the directory goes through the same states until the directory knows, and the
+        search may find it until then.
+
+        Only for the owner of a community created on this server; everybody else gets 403
+        M_FORBIDDEN, whatever the room is. 503 when this server takes part in no
+        directory. The app asks when it shows the listing and when the owner wants to know
+        again; nothing is pushed.
+      parameters:
+        - name: space_id
+          in: path
+          required: true
+          schema: {$ref: 'common.yaml#/components/schemas/RoomId'}
+      responses:
+        '200':
+          description: The state of the listing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryListing'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+      x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
   schemas:
+    DirectoryListing:
+      type: object
+      required: [v, state]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        state: {$ref: '#/components/schemas/DirectoryListingState'}
+        reason: {$ref: '#/components/schemas/DirectoryRefusal'}
+        since_ts:
+          description: >
+            Since when: for waiting and no_answer the change that the directory has not
+            answered yet, for taken, unreachable and refused the first of the answers in a
+            row that said so. Absent for not_listed.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        answered_ts:
+          description: When the directory last answered about this community. Absent before it ever did.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+    DirectoryListingState:
+      description: >
+        not_listed: the community is not listed, and the directory knows. waiting: this
+        server is about to tell the directory about the last change, which takes seconds,
+        or the directory has not fetched it yet. no_answer: the directory could not be
+        reached or did not answer properly; this server tries again. taken: the directory
+        has the listing. It may still have to be looked at by an operator of the directory
+        before the search finds it; the directory does not say so. unreachable: the
+        directory answered that it could not get the listing from this server; both try
+        again. refused: the directory does not take the community, see reason; this server
+        submits it again every day. New values may be added; unknown values mean the same
+        as waiting.
+      type: string
+      examples: [taken]
+    DirectoryRefusal:
+      description: >
+        Why the directory refused the community: reason of Rejected in directory.yaml, only
+        with the state refused. Absent when the directory gave none. New values may be
+        added; unknown values mean that it was refused.
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,63}$'
+      examples: [removed]
     ReportTarget:
       description: What is reported.
       oneOf:

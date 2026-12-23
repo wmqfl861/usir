@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from tests import contracts
 from usir_synapse import UsirModule
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
@@ -110,24 +111,31 @@ class DirectoryRequest:
 Answer = tuple[int, Any] | Exception
 
 
+def said(result: str) -> Answer:
+    """A submission whose pull came to ``result``."""
+    return 202, {"v": 1, "result": result}
+
+
 class FakeDirectory:
     """An ``HttpSender`` playing the directory: records requests, answers per path.
 
     ``answers[path]`` is a list of answers used one after another (the last one stays),
-    each ``(status, json body)`` or an exception to raise; ``on_submit`` runs while a
-    submission is being answered.
+    each ``(status, json body)``, an exception to raise, or a function of the request that
+    gives one of them; ``on_submit`` runs while a submission is being answered. Unless a
+    test says otherwise, the directory gets through to the server and takes what it finds:
+    ``listed`` tells it, as a pull would.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, listed: Callable[[str], bool]) -> None:
         self.requests: list[DirectoryRequest] = []
-        self.answers: dict[str, list[Answer]] = {
-            "/v1/submit": [(202, {"v": 1})],
+        self.answers: dict[str, list[Answer | Callable[[DirectoryRequest], Answer]]] = {
+            "/v1/submit": [lambda r: said("taken" if listed(r.body["space_id"]) else "not_listed")],
             "/v1/categories": [(200, categories(1))],
             "/v1/search": [(200, {"v": 1, "items": []})],
         }
         self.on_submit: Callable[[], None] | None = None
 
-    def answer(self, path: str, *answers: Answer) -> None:
+    def answer(self, path: str, *answers: Answer | Callable[[DirectoryRequest], Answer]) -> None:
         self.answers[path] = list(answers)
 
     def paths(self) -> list[str]:
@@ -148,6 +156,8 @@ class FakeDirectory:
             self.on_submit()
         queue = self.answers.get(path, [(404, {"errcode": "M_UNRECOGNIZED"})])
         answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if callable(answer):
+            answer = answer(self.requests[-1])
         if isinstance(answer, Exception):
             raise answer
         status, payload = answer
@@ -190,7 +200,7 @@ class Server:
         assert resolve(self.module.started)
         self.ctx = self.module.ctx
         self.spaces = FakeSpaces()
-        self.directory_service = FakeDirectory()
+        self.directory_service = FakeDirectory(self.serves)
         self.local: set[str] = set()
         self.ctx.rooms.register("community-fake", self._classify)
         self.directory = Directory(
@@ -201,6 +211,10 @@ class Server:
         )
         self.directory.register()
         resolve(self.directory.start())
+
+    def serves(self, space_id: str) -> bool:
+        """Whether the directory finds a listing when it asks this server for one."""
+        return resolve(self.directory.listings.listing(space_id)) is not None
 
     async def _classify(self, room_id: str) -> RoomClass | None:
         if room_id in self.local:
@@ -251,7 +265,7 @@ class Server:
     ) -> tuple[int, dict[str, Any]]:
         request = FakeRequest(method, group.value + path, **kwargs)
         try:
-            return resolve(self.ctx.router.dispatch(group, request))  # type: ignore[arg-type]
+            return contracts.dispatch(self.ctx.router, group, request)
         except Exception as e:
             code = getattr(e, "code", None)
             if not isinstance(code, int):

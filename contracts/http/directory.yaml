@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.5.0
+  version: 0.6.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -110,11 +110,12 @@ paths:
         community delisted while its server was down comes back. The body has only the
         server name and the space ID; anyone may send it, because the directory only uses
         what it pulls from that server. The directory pulls at once and waits up to 15
-        seconds for the result: 202 means the listing was taken (indexed, or held for
-        manual review: the answer does not say which, so the keyword list stays private),
-        the community was delisted, or the pull is still to come, because it did not work
-        this time or too many others are running; 403 means the directory refuses the
-        community, with the reason. Unknown fields are ignored.
+        seconds for the result, which a 202 names: the listing was taken, the server says
+        that the community is not listed, or the directory could not get the listing this
+        time. A 202 without a result means that the pull is still to come, because too
+        many others are running or this one takes longer. The answer never says that a
+        listing is held for manual review, so the keyword list stays private. 403 means
+        the directory refuses the community, with the reason. Unknown fields are ignored.
       security: []
       requestBody:
         required: true
@@ -130,10 +131,10 @@ paths:
                   $ref: '#/components/schemas/SpaceId'
       responses:
         '202':
-          description: Taken, delisted, or queued for another pull.
+          description: What the pull came to, or that it is still to come.
           content:
             application/json:
-              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+              schema: {$ref: '#/components/schemas/Submitted'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403':
           description: USIR_DIRECTORY_REJECTED with the reason.
@@ -516,6 +517,21 @@ components:
           type: array
           items: {$ref: 'common.yaml#/components/schemas/CommunityCard'}
         next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+    Submitted:
+      type: object
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        result:
+          description: >
+            What the pull came to that this submission started. taken: the directory has
+            the listing; whether it is in the index or held for manual review it does not
+            say. not_listed: the server says that the community is not listed, and the
+            directory does not list it either. unreachable: the directory could not get
+            the listing from the server this time. Absent while the pull is still to come.
+            New values may be added; unknown values mean the same as none.
+          type: string
+          examples: [taken]
     Rejected:
       description: The Error structure with errcode USIR_DIRECTORY_REJECTED.
       allOf:

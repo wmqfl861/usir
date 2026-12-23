@@ -77,7 +77,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
-| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet) |
+| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page: what waits on this server (open reports, suspended accounts), what it
-// blocks, how registering is set, and its version. The counts are those of each list's
-// first page; each links to its page. A list that cannot be read says so and leaves the
-// others.
+// blocks, which listed communities the directory has not got, how registering is set, and
+// its version. The counts are those of each list's first page; each links to its page. A
+// list that cannot be read says so and leaves the others.
 
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
@@ -22,17 +22,42 @@ export interface OverviewPageProps {
   onNavigate: (to: PagePath) => void;
 }
 
-const COUNTS = [
-  { label: O.reports, path: "/reports?state=open", page: "reports" },
-  { label: O.suspended, path: "/accounts?state=suspended", page: "accounts" },
-  { label: O.blockedServers, path: "/blocked_servers", page: "servers" },
-  { label: O.blockedCommunities, path: "/blocked_communities", page: "communities" },
-] as const satisfies readonly { label: string; path: string; page: PagePath }[];
+interface Count {
+  name: string;
+  label: string;
+  path: string;
+  page: PagePath;
+  /** Only shown once the answer has it: a server without a directory lists nothing. */
+  needs?: "directory";
+}
+
+const COUNTS: readonly Count[] = [
+  { name: "reports", label: O.reports, path: "/reports?state=open", page: "reports" },
+  { name: "accounts", label: O.suspended, path: "/accounts?state=suspended", page: "accounts" },
+  {
+    name: "unlisted",
+    label: O.unlisted,
+    path: "/listed_communities?problems=true",
+    page: "communities",
+    needs: "directory",
+  },
+  { name: "servers", label: O.blockedServers, path: "/blocked_servers", page: "servers" },
+  {
+    name: "communities",
+    label: O.blockedCommunities,
+    path: "/blocked_communities",
+    page: "communities",
+  },
+];
 
 interface FirstPage {
   items: unknown[];
   next_cursor?: string;
+  directory?: string;
 }
+
+const shown = ({ needs }: Count, read: Read<FirstPage>): boolean =>
+  needs === undefined || (read !== null && ("failed" in read || read.value[needs] !== undefined));
 
 export function OverviewPage({
   api,
@@ -101,10 +126,11 @@ export function OverviewPage({
     <>
       <p class="hint">{O.intro}</p>
       <ul class="counts">
-        {COUNTS.map(({ label, page }, at) => {
+        {COUNTS.map((entry, at) => {
+          const { name, label, page } = entry;
           const read = counts[at] ?? null;
-          return (
-            <li key={page} data-page={page}>
+          return !shown(entry, read) ? null : (
+            <li key={name} data-count={name}>
               <span>{label}</span>
               <strong>
                 {read === null

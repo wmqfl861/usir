@@ -460,6 +460,11 @@ impl Default for Options {
     }
 }
 
+/// The answer to a submission whose pull came to `result`.
+pub fn result(result: &str) -> (u16, Value) {
+    (202, json!({"v": 1, "result": result}))
+}
+
 impl TestDirectory {
     pub async fn start(options: Options) -> TestDirectory {
         let db = TestDb::new().await;
@@ -549,7 +554,7 @@ impl TestDirectory {
         }
     }
 
-    /// `POST /v1/submit`; returns the status and the JSON body.
+    /// `POST /v1/submit`; returns the status and the JSON body ([`result`] in a 202).
     pub async fn submit(&self, server_name: &str, space_id: &str) -> (u16, Value) {
         let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
         self.post("/v1/submit", body).await

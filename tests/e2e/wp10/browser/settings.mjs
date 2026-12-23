@@ -225,9 +225,9 @@ try {
   // -- the overview, the first page ---------------------------------------------------
   const counts = {};
   for (const name of ["reports", "accounts", "servers", "communities"]) {
-    const strong = page.locator(`main li[data-page="${name}"] strong`);
+    const strong = page.locator(`main li[data-count="${name}"] strong`);
     await page
-      .locator(`main li[data-page="${name}"] strong`, { hasText: /^(\d+( 以上)?|读不到)$/ })
+      .locator(`main li[data-count="${name}"] strong`, { hasText: /^(\d+( 以上)?|读不到)$/ })
       .waitFor({ timeout: WAIT_MS });
     counts[name] = await strong.textContent();
   }

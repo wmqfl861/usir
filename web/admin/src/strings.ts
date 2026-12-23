@@ -219,6 +219,83 @@ export const COMMUNITY_TEXT = {
   notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
 } as const;
 
+/** The communities that their owners list (listed-communities.tsx). */
+export const LISTED_TEXT = {
+  title: "上架的社群",
+  hint: (directory: string | undefined) =>
+    `群主上架了的社群，和社群目录${directory === undefined ? "" : ` ${directory} `}最近一次的回答。上架在这台服务器上马上生效，收不收由目录决定。`,
+  noDirectory: "这台服务器没有连接社群目录：用户不能搜索社群，群主也不能把社群上架。",
+  show: "显示",
+  problems: "目录没有收录的",
+  all: "全部",
+  noProblems: "没有。上架的社群，目录都收下了，或者正在告诉它。",
+  since: (state: string, time: string) => `${state}，${time} 起`,
+  answered: (time: string) => `目录上次回答：${time}`,
+  neverAnswered: "目录还没有回答过",
+  next: (time: string) => `下次告诉目录：${time}`,
+} as const;
+
+interface ListingState {
+  label: string;
+  hint?: string;
+}
+
+const WAITING: ListingState = { label: "正在告诉目录" };
+
+/** DirectoryListingState of client-governance.yaml. */
+const LISTING_STATES = new Map<string, ListingState>([
+  ["waiting", WAITING],
+  [
+    "no_answer",
+    {
+      label: "目录没有回答",
+      hint: "这台服务器连不上目录，或者目录出了错。服务器会自己再试。",
+    },
+  ],
+  [
+    "taken",
+    {
+      label: "目录收下了",
+      hint: "新上架或者刚改过的，可能要等目录的运营者看过，才搜得到。",
+    },
+  ],
+  [
+    "unreachable",
+    {
+      label: "目录取不到资料",
+      hint: "目录要从这台服务器取社群的资料，取不到。请用别的网络（例如手机的流量）打开这台服务器的 /_usir/public/v1/version：没有内容，就是从外面连不上。改好以后不用做别的，服务器会自己再试。",
+    },
+  ],
+  ["refused", { label: "目录没有收" }],
+]);
+
+/** What a state means to the operator; one that is not known here says as much as waiting. */
+export function listingState(state: string): ListingState {
+  return LISTING_STATES.get(state) ?? WAITING;
+}
+
+/** Rejected of directory.yaml: those that somebody can do something about. */
+const REFUSALS = new Map([
+  ["removed", "目录的运营者下架了它，只有他们能恢复。"],
+  ["server_rejected", "目录不收这台服务器上的社群。"],
+  [
+    "not_usir_server",
+    "目录认不出这是 U社 的服务器：从外面打开 /_usir/public/v1/version，应该有内容，里面写着 listing。",
+  ],
+  [
+    "card_invalid",
+    "社群的资料不合目录的要求，例如没有名称，或者标签里有重复的、空的。要群主来改。",
+  ],
+  ["invite_only", "仅限邀请的社群不能上架。"],
+]);
+
+/** Why the directory refused a community. */
+export function refusal(reason: string | undefined): string {
+  return reason === undefined
+    ? "目录没有说原因。"
+    : (REFUSALS.get(reason) ?? `目录给的原因：${reason}`);
+}
+
 export const MEDIA_TEXT = {
   find: "按地址处理一个文件",
   uriLabel: "文件的地址",
@@ -426,6 +503,7 @@ export const OVERVIEW_TEXT = {
   suspended: "暂停中的账号",
   blockedServers: "屏蔽的服务器",
   blockedCommunities: "屏蔽的社群",
+  unlisted: "上架了、目录没有收录的社群",
   registration: "注册",
   count: (n: number, more: boolean) => (more ? `${n} 以上` : String(n)),
   methodsOn: (methods: string) => `开着的注册方式：${methods}`,

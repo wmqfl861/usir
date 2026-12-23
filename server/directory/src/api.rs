@@ -31,7 +31,7 @@ use crate::ratelimit::{Caller, Callers, Places, RateLimiter};
 use crate::reports::{self, Announced, Announcement, Inbox};
 use crate::store::{Store, SubmitResult};
 use crate::text;
-use crate::worker::{Processed, Worker};
+use crate::worker::Worker;
 
 /// Request bodies are a few hundred bytes.
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -407,11 +407,12 @@ async fn submit(
             ));
         }
     }
-    let accepted = || (StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response();
-    // Pull right away so that a refusal reaches the caller; a slow pull
+    // What the caller hears while the pull is still to come.
+    let later = || (StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response();
+    // Pull right away so that the caller hears what came of it; a slow pull
     // finishes in the background. Without a free place the worker does it.
     let Some(place) = state.pulls.take(caller) else {
-        return Ok(accepted());
+        return Ok(later());
     };
     let worker = state.worker.clone();
     let (s, r) = (server_name.to_owned(), space_id.to_owned());
@@ -421,11 +422,17 @@ async fn submit(
     });
     let wait = Duration::from_millis(state.server.submit_wait_ms);
     match tokio::time::timeout(wait, pull).await {
-        Ok(Ok(Ok(Some(Processed::Rejected(reason))))) => return Err(ApiError::rejected(reason)),
+        Ok(Ok(Ok(Some(processed)))) => match processed.answer() {
+            Ok(result) => {
+                let body = Json(json!({"v": 1, "result": result}));
+                return Ok((StatusCode::ACCEPTED, body).into_response());
+            }
+            Err(reason) => return Err(ApiError::rejected(reason)),
+        },
         Ok(Ok(Err(e))) => tracing::warn!(error = %e, "pulling a submission failed"),
         _ => {}
     }
-    Ok(accepted())
+    Ok(later())
 }
 
 /// A server announces a report of a community. The answer comes before the

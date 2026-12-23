@@ -32,7 +32,14 @@ const DIRECTORY = "http://127.0.0.1:8092";
 const ASSERTION = "/_usir/admin/v1/directory_assertion";
 const UPDATES = "/_usir/admin/v1/updates";
 /** What the overview, the first page, reads each time it is shown (below /_usir/admin/v1/). */
-const OVERVIEW_READS = ["reports", "accounts", "blocked_servers", "blocked_communities", "config"];
+const OVERVIEW_READS = [
+  "reports",
+  "accounts",
+  "listed_communities",
+  "blocked_servers",
+  "blocked_communities",
+  "config",
+];
 const WAIT_MS = 15_000;
 
 const results = [];
@@ -188,7 +195,7 @@ try {
     toDirectory.every((r) => r.cookie === null && r.referer === null),
   );
   const own = requests.filter((r) => r.origin === SERVERS.hs2 && !r.path.startsWith("/admin/"));
-  // Besides, the overview (the first page) reads four lists and the tunables once.
+  // Besides, the overview (the first page) reads five lists and the tunables once.
   const overview = OVERVIEW_READS.map((path) => `/_usir/admin/v1/${path}`);
   check(
     "from hs2 the page asks for the session, the server's version, the overview's reads and one assertion, which lasts the whole run",

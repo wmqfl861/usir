@@ -144,9 +144,9 @@ def test_rooms_that_are_not_a_community_are_not_found(admin: Admin, room_id: str
 
 
 def test_a_failed_closure_is_reported_and_not_logged(admin: Admin) -> None:
-    admin.close_error = SynapseError(502, "the reconciler could not finish")
+    admin.close_error = SynapseError(500, "the marker could not be sent")
     st, _ = admin.close(SPACE)
-    assert st == 502
+    assert st == 500
     assert admin.actions() == []
 
 
