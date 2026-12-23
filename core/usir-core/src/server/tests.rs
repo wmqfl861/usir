@@ -386,6 +386,22 @@ async fn not_everything_is_the_name_of_a_server() {
     }
 }
 
+/// A name never leads to a server without TLS (ADR 0016). The other tests
+/// here switch that off.
+#[tokio::test]
+async fn servers_are_looked_up_over_tls() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+    let name = listener.local_addr().expect("its address").to_string();
+    let first_byte = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("somebody asks");
+        stream.read_u8().await.expect("something is sent")
+    });
+    let servers = HttpServers::new(Arc::new(ManualClock::default())).expect("a client");
+    assert_eq!(failure(servers.find(&name).await).0, ErrorKind::Network);
+    // A handshake (RFC 8446, 5.1).
+    assert_eq!(first_byte.await.expect("a byte"), 0x16);
+}
+
 #[tokio::test]
 async fn nothing_answers() {
     let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
