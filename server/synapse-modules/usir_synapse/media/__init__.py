@@ -108,6 +108,7 @@ class Media:
             doc="Days after which an upload without a declaration is deleted.",
             minimum=1,
             maximum=3650,
+            lowering_deletes=True,
         )
         t.define(
             "media.expiry_interval_s",

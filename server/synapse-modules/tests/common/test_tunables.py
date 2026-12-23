@@ -10,7 +10,7 @@ import pytest
 
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.testing import FakeModuleApi, resolve
-from usir_synapse.common.tunables import Tunable, TunableError, Tunables
+from usir_synapse.common.tunables import LOWER_WAIT_MS, Tunable, TunableError, Tunables
 
 
 @pytest.fixture
@@ -44,6 +44,8 @@ def stored(api: FakeModuleApi) -> dict[str, Any]:
         ({"key": "retention.days", "default": [1]}, "default must be"),
         ({"key": "retention.days", "default": 0, "minimum": 1}, "at least 1"),
         ({"key": "retention.days", "default": "x", "choices": ("a",)}, "one of"),
+        ({"key": "retention.on", "default": True, "lowering_deletes": True}, "only a number"),
+        ({"key": "retention.how", "default": "x", "lowering_deletes": True}, "only a number"),
     ],
 )
 def test_bad_definitions(api: FakeModuleApi, kwargs: dict[str, Any], message: str) -> None:
@@ -175,3 +177,107 @@ def test_updates_take_effect_and_notify(
         again.on_change("retention.nope", sync_listener)
     with pytest.raises(TunableError):
         again.get("retention.nope")
+
+
+# -- how long something is kept: a lower value waits -------------------------------------
+
+
+def kept(api: FakeModuleApi, **config: Any) -> Tunables:
+    """Loaded, with one tunable of which a lower value deletes something."""
+    tunables = make(api)
+    tunables.define("media.days", 90, doc="kept", minimum=1, maximum=365, lowering_deletes=True)
+    tunables.set_config_overrides({f"media.{name}": value for name, value in config.items()})
+    resolve(tunables.load())
+    return tunables
+
+
+def test_a_lower_value_that_deletes_something_waits_a_week(api: FakeModuleApi) -> None:
+    tunables = kept(api)
+    changed = api.clock.now_ms
+    assert resolve(tunables.update({"media.days": 30, "retention.days": 3})) == {
+        "media.days": 30,
+        "retention.days": 3,
+    }
+    assert tunables.get("retention.days") == 3  # deletes nothing: at once
+    assert tunables.coming("retention.days") is None
+    for loaded in (tunables, kept(api)):  # a restart in between changes nothing
+        assert loaded.get("media.days") == loaded.snapshot()["media.days"] == 90
+        assert loaded.coming("media.days") == (30, changed + LOWER_WAIT_MS)
+    api.clock.advance(LOWER_WAIT_MS - 1)
+    assert tunables.get("media.days") == 90
+    api.clock.advance(1)
+    for loaded in (tunables, kept(api)):
+        assert loaded.get("media.days") == loaded.snapshot()["media.days"] == 30
+        assert loaded.coming("media.days") is None
+
+
+def test_a_higher_value_counts_at_once_and_so_does_taking_a_lower_one_back(
+    api: FakeModuleApi,
+) -> None:
+    tunables = kept(api)
+    resolve(tunables.update({"media.days": 120}))
+    assert (tunables.get("media.days"), tunables.coming("media.days")) == (120, None)
+    resolve(tunables.update({"media.days": 30}))
+    resolve(tunables.update({"media.days": 120}))
+    api.clock.advance(LOWER_WAIT_MS)
+    for loaded in (tunables, kept(api)):
+        assert (loaded.get("media.days"), loaded.coming("media.days")) == (120, None)
+
+
+def test_another_lower_value_waits_from_when_it_was_set(api: FakeModuleApi) -> None:
+    """However many changes it takes: nothing goes sooner than a week after the last one."""
+    tunables = kept(api)
+    resolve(tunables.update({"media.days": 30}))
+    api.clock.advance(LOWER_WAIT_MS - 1)
+    resolve(tunables.update({"media.days": 30}))  # the same once more: no new wait
+    assert tunables.coming("media.days") == (30, api.clock.now_ms + 1)
+    for value in (60, 1):  # below what counts, above and below what was to come
+        resolve(tunables.update({"media.days": value}))
+        assert tunables.get("media.days") == 90
+        assert tunables.coming("media.days") == (value, api.clock.now_ms + LOWER_WAIT_MS)
+    api.clock.advance(1)
+    assert tunables.get("media.days") == 90
+
+
+def test_what_is_set_on_the_server_does_not_wait(api: FakeModuleApi) -> None:
+    """In the module config, or in the table with the server stopped."""
+    assert kept(api, days=5).get("media.days") == 5
+    api.db.query(
+        "INSERT INTO usir_common_tunables (name, value, updated_ts) VALUES (?, ?, 0)",
+        ("media.days", "3"),
+    )
+    tunables = kept(api, days=5)
+    assert (tunables.get("media.days"), tunables.coming("media.days")) == (3, None)
+
+
+def test_nobody_is_told_of_a_change_that_may_come_later(api: FakeModuleApi) -> None:
+    with pytest.raises(TunableError, match="use get"):
+        kept(api).on_change("media.days", lambda key, value: None)
+
+
+# -- for tests only ----------------------------------------------------------------------
+
+
+def test_what_only_tests_change_is_set_on_the_server_alone(
+    api: FakeModuleApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    def load(**config: Any) -> Tunables:
+        tunables = make(api)
+        tunables.define("media.day_ms", 1000, doc="a day", tests_only=True)
+        tunables.set_config_overrides({f"media.{name}": value for name, value in config.items()})
+        resolve(tunables.load())
+        return tunables
+
+    tunables = load(day_ms=5)
+    assert tunables.get("media.day_ms") == 5
+    with pytest.raises(TunableError, match="only the module config"):
+        resolve(tunables.update({"media.ratio": 1, "media.day_ms": 1}))
+    assert (tunables.get("media.day_ms"), tunables.get("media.ratio")) == (5, 0.5)
+    assert stored(api) == {}
+    assert "media.day_ms" not in caplog.text
+    api.db.query(
+        "INSERT INTO usir_common_tunables (name, value, updated_ts) VALUES (?, ?, 0)",
+        ("media.day_ms", "7"),
+    )
+    assert load(day_ms=5).get("media.day_ms") == 7
+    assert "tunable media.day_ms is for tests, and is 7 here" in caplog.text

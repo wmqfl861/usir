@@ -509,6 +509,22 @@ def test_files_are_released_by_their_uploader_or_the_communitys_admins(
     assert usage(c, BOB) == (0, 0)
 
 
+def test_a_suspended_owner_deletes_only_files_of_their_own(community: Community) -> None:
+    c = community
+    of_bob, own = (c.declare(user, c.reserve(user), 100)["claim_id"] for user in (BOB, ANN))
+
+    class Suspended:  # as ``governance`` refuses a suspended account whatever is asked
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            raise SynapseError(403, "suspended", Codes.USER_ACCOUNT_SUSPENDED)
+
+    c.server.module.ctx.usage.install(Suspended(), owner="test")  # type: ignore[arg-type]
+    with pytest.raises(SynapseError) as raised:
+        c.post("/media/release", ANN, claim_id=of_bob)
+    assert (raised.value.code, raised.value.errcode) == (403, "M_USER_SUSPENDED")
+    c.post("/media/release", ANN, claim_id=own)
+    assert usage(c, BOB) == (100, 100)
+
+
 def test_a_full_community_takes_files_again_once_the_owner_deletes_one(
     community: Community, tmp_path: Path
 ) -> None:

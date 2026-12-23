@@ -13,6 +13,7 @@
 # Version 4 (WP1, fourth phase): one account can be invited into three communities
 # of 30 channels in a row, not into one.
 # Version 5 (WP1, fourth phase): no search index.
+# Version 6 (WP10, fourth phase): no addresses for rooms.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -62,6 +63,10 @@ enable_search: false
 # ---- No public room directory, no link previews --------------------------------
 enable_room_list_search: false
 room_list_publication_rules:
+  - action: deny
+# Nor addresses for rooms (#name:server). U社 has no use for them, and by default whoever is
+# in a room can give it one in this server's name.
+alias_creation_rules:
   - action: deny
 allow_public_rooms_without_auth: false
 allow_public_rooms_over_federation: false

@@ -366,6 +366,18 @@ def psql(db_service, user, database, statement):
     return compose("exec", "-T", db_service, "psql", "-U", user, "-d", database, "-c", statement)
 
 
+def end_appeal_period(server, user):
+    """As if the appeal period of an account suspended on hs1 or hs2 were over. It lasts a week
+    at least, whatever the back end sets, so a check has to write this on the server."""
+    psql(
+        f"{server}-db",
+        "synapse",
+        "synapse",
+        "UPDATE usir_governance_accounts SET appeal_until_ts = suspended_ts"  # noqa: S608
+        f" WHERE user_id = '{user}'",
+    )
+
+
 def logs(service, since):
     """The service's log since a time (RFC 3339 or a duration such as 5m)."""
     return compose("logs", "--no-color", "--since", since, service)

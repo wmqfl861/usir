@@ -55,7 +55,7 @@ from usir_synapse.common.router import (
     Router,
 )
 from usir_synapse.common.signing import b64url, b64url_decode
-from usir_synapse.common.tunables import TunableError, Tunables
+from usir_synapse.common.tunables import LOWER_WAIT_DAYS, TunableError, Tunables
 
 logger = logging.getLogger(__name__)
 
@@ -357,10 +357,13 @@ class AdminApi:
 
 
 def config_body(tunables: Tunables) -> dict[str, Any]:
-    """The ``Config`` of admin-auth.yaml: every tunable with its value and limits."""
+    """The ``Config`` of admin-auth.yaml: every tunable with its value and limits, but for
+    those that only tests change."""
     values: dict[str, Any] = {}
     current = tunables.snapshot()
     for tunable in tunables.definitions():
+        if tunable.tests_only:
+            continue
         entry: dict[str, Any] = {
             "value": current[tunable.key],
             "default": tunable.default,
@@ -373,6 +376,11 @@ def config_body(tunables: Tunables) -> dict[str, Any]:
             entry["max"] = tunable.maximum
         if tunable.choices is not None:
             entry["choices"] = list(tunable.choices)
+        if tunable.lowering_deletes:
+            entry["lower_after_days"] = LOWER_WAIT_DAYS
+        coming = tunables.coming(tunable.key)
+        if coming is not None:
+            entry["next_value"], entry["next_from_ts"] = coming
         values[tunable.key] = entry
     return {"v": 1, "values": values}
 

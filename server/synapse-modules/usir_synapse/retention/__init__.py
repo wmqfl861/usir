@@ -84,6 +84,7 @@ class Retention:
             doc="How long this server keeps the messages of DM rooms, in days.",
             minimum=1,
             maximum=3650,
+            lowering_deletes=True,
         )
         t.define(
             "retention.other_days",
@@ -95,6 +96,7 @@ class Retention:
             ),
             minimum=1,
             maximum=3650,
+            lowering_deletes=True,
         )
         t.define(
             "retention.interval_s",
@@ -109,6 +111,7 @@ class Retention:
             doc="Length of a retention day in milliseconds. Only tests shorten it.",
             minimum=1000,
             maximum=DAY_MS,
+            tests_only=True,
         )
         t.define(
             "retention.purge_timeout_s",
