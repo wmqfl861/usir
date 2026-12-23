@@ -22,6 +22,6 @@
    python3 tools/fonts/golden_font.py build /tmp/font-package app/test/fonts
    ```
 
-3. 在 Linux 上重新生成截图（`cd app && flutter test --update-goldens test/mock_core/goldens_test.dart`），逐张看过，和字体一起提交。
+3. 在 Linux 上重新生成截图（`cd app && flutter test --update-goldens --exclude-tags host-core`），逐张看过，和字体一起提交。
 
 app 流水线的 `test font` 任务在字体或脚本改动时按同样的步骤再做一遍，和提交的文件不一致就失败；它做出的文件在名为 `test-font` 的产物里。

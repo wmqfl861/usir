@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The app on the mock core with the demo data, for working on its pages
+// without servers and without building the core library:
+//
+//   flutter run -t lib/main_mock.dart
+//
+// Release builds start with main.dart and contain nothing of this.
+
+import 'package:material_ui/material_ui.dart';
+
+import 'core_api/demo/demo_core.dart';
+import 'core_api/mock/throwing_core.dart';
+import 'shell/usir_shell.dart';
+
+void main() {
+  installThrowingCore();
+  runApp(UsirShell(core: demoCore()));
+}

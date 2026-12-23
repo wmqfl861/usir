@@ -675,7 +675,8 @@ impl IdentityProvider for DeviceIdentity {
         let checks = join_all(others.iter().map(|other| self.check_account(other, true))).await;
         let mut rechecked = checks.iter().all(Result::is_ok);
         for other in &others {
-            let check = self.last_check(other).await?;
+            // What cannot be read of another account does not stop this one.
+            let check = self.last_check(other).await.ok().flatten();
             rechecked &= check.is_some_and(|check| check.verdict() != IdentityVerdict::Warning);
         }
         self.check_account(user, rechecked).await

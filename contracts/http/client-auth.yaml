@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.1
+  version: 0.5.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -18,8 +18,8 @@ info:
     rate limited per client address, IPv6 by /64 (the entry proxy forwards the address
     only for /auth/ and /_usir/public/): too many requests get the standard 429
     M_LIMIT_EXCEEDED. Registrations have their own, tunable, limit per address. Request
-    bodies are JSON objects with v = 1. Field-level details are completed by WP1 in
-    phase 1.
+    bodies are JSON objects with v = 1. Text with U+0000 or half a surrogate pair
+    cannot be stored: 400 M_INVALID_PARAM, as for any other invalid field.
 
 
     When a session has ended, every authenticated call, Matrix's and those under
@@ -74,7 +74,9 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Challenge'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
   /_usir/client/v1/auth/email/start:
@@ -100,6 +102,7 @@ paths:
         '200': {$ref: '#/components/responses/CodeSent'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
@@ -136,6 +139,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
   /_usir/client/v1/auth/phone/start:
@@ -164,6 +168,7 @@ paths:
         '200': {$ref: '#/components/responses/CodeSent'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
@@ -179,6 +184,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
   /_usir/client/v1/auth/oidc/nonce:
@@ -216,7 +222,9 @@ paths:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   server_nonce: {$ref: 'common.yaml#/components/schemas/B64url'}
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
   /_usir/client/v1/auth/oidc/google:
@@ -251,6 +259,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH]
@@ -272,6 +281,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH]
@@ -304,7 +314,9 @@ paths:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   challenge: {$ref: 'common.yaml#/components/schemas/B64url'}
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
   /_usir/client/v1/auth/key/verify:
@@ -358,6 +370,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_KEY_NOT_REGISTERED]
   /_usir/client/v1/auth/reauth/start:
@@ -464,6 +477,7 @@ paths:
                   resend_after_ms: {type: integer, minimum: 0}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
@@ -542,6 +556,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED]
   /_usir/client/v1/auth/takeover/progress:
@@ -561,7 +576,10 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/Empty'}
       responses:
         '200': {$ref: '#/components/responses/Takeover'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_AUTH_TAKEOVER_NOT_FOUND]
   /_usir/client/v1/auth/takeover/complete:
     post:
@@ -579,7 +597,10 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_AUTH_TAKEOVER_NOT_FOUND]
   /_usir/client/v1/auth/takeover/status:
     get:
@@ -634,6 +655,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_REAUTH_INVALID, USIR_AUTH_OWNS_COMMUNITIES]
   /_usir/client/v1/auth/login_guard:
@@ -702,6 +724,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_REAUTH_INVALID]
     delete:
@@ -733,6 +756,7 @@ paths:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_REAUTH_INVALID]
   /_usir/client/v1/auth/key/rotate:
@@ -780,6 +804,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_ROTATION_CONFLICT, USIR_AUTH_KEY_CHAIN_FULL]
   /_usir/client/v1/relay/credentials:

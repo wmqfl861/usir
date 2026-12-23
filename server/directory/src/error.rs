@@ -5,6 +5,7 @@
 //! generated registry, so the two cannot drift apart.
 
 use axum::Json;
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
@@ -121,6 +122,20 @@ impl ApiError {
             error_codes::USIR_DIRECTORY_UNAVAILABLE,
             "the directory is temporarily unavailable",
         )
+    }
+}
+
+/// A path that is not UTF-8 once decoded.
+impl From<PathRejection> for ApiError {
+    fn from(_: PathRejection) -> Self {
+        ApiError::invalid_param("the path is malformed")
+    }
+}
+
+/// A parameter that comes twice, for example.
+impl From<QueryRejection> for ApiError {
+    fn from(_: QueryRejection) -> Self {
+        ApiError::invalid_param("the query is malformed")
     }
 }
 

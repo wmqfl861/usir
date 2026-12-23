@@ -17,7 +17,7 @@ use std::iter;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -41,9 +41,12 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
 use usir_types::clock::timeout;
-use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret};
-use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, SyncItem};
-use usir_types::{Clock, CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, Timestamp, UserId};
+use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoverySecret};
+use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, codes};
+use usir_types::{
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
+    canonical_json,
+};
 
 /// The directory and the key of a client's stores.
 type Store = (PathBuf, [u8; 32]);
@@ -709,68 +712,132 @@ fn a_pause_answers_no_room_key_requests() {
     });
 }
 
-/// A way to the development server that passes every request on, except
-/// those with `held` in their path: they never get an answer.
-struct HoldingProxy {
-    url: String,
-    holds: Arc<AtomicU64>,
+/// What a [`Gateway`] does with an upload of room keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Uploads {
+    PassOn,
+    /// Nothing, until it is told something else.
+    Hold,
+    /// Answers that it failed.
+    Refuse,
+    /// Answers that the server took it, which never hears of it.
+    Swallow,
 }
 
-impl HoldingProxy {
-    fn to(homeserver_url: &str, held: &'static str) -> Self {
+/// A way to the development server that passes every request on, except the
+/// uploads of room keys, with which it does as it is told.
+struct Gateway {
+    url: String,
+    state: Arc<GatewayState>,
+}
+
+struct GatewayState {
+    server: String,
+    /// What the first line of a request says when it is such an upload.
+    upload: &'static str,
+    uploads: Mutex<Uploads>,
+    told: Condvar,
+    /// How many uploads came that it did not pass on at once.
+    caught: AtomicU64,
+}
+
+impl Gateway {
+    fn to(homeserver_url: &str, upload: &'static str, uploads: Uploads) -> Self {
         let server = homeserver_url.strip_prefix("http://").expect("plain HTTP");
-        let server = server.trim_end_matches('/').to_owned();
+        let state = Arc::new(GatewayState {
+            server: server.trim_end_matches('/').to_owned(),
+            upload,
+            uploads: Mutex::new(uploads),
+            told: Condvar::new(),
+            caught: AtomicU64::new(0),
+        });
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let url = format!("http://{}", listener.local_addr().expect("address"));
-        let holds = Arc::new(AtomicU64::new(0));
-        let count = Arc::clone(&holds);
+        let shared = Arc::clone(&state);
         thread::spawn(move || {
             for client in listener.incoming().map_while(Result::ok) {
-                let (server, count) = (server.clone(), Arc::clone(&count));
-                thread::spawn(move || pass_on(client, &server, held, &count));
+                let state = Arc::clone(&shared);
+                thread::spawn(move || state.answer(client));
             }
         });
-        Self { url, holds }
+        Self { url, state }
+    }
+
+    /// From now on it does `uploads`, also with those that it holds.
+    fn tell(&self, uploads: Uploads) {
+        *self.state.uploads.lock().expect("what to do") = uploads;
+        self.state.told.notify_all();
+    }
+
+    /// Waits until it has caught an upload.
+    async fn catches_one(&self) {
+        let caught = async {
+            while self.state.caught.load(Ordering::SeqCst) == 0 {
+                DevClock.sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let caught = timeout(&DevClock, Duration::from_secs(10), caught).await;
+        caught.expect("the upload goes out");
     }
 }
 
-/// Passes on the one request of the connection `client`, or holds it until
-/// the client gives up.
-fn pass_on(mut client: TcpStream, server: &str, held: &str, holds: &AtomicU64) -> io::Result<()> {
-    let mut request = BufReader::new(client.try_clone()?);
-    let mut head = String::new();
-    request.read_line(&mut head)?;
-    let holding = head.contains(held);
-    head.push_str("Connection: close\r\n");
-    let mut length = 0;
-    loop {
-        let mut header = String::new();
-        if request.read_line(&mut header)? == 0 {
-            return Ok(());
+impl GatewayState {
+    /// Answers the one request of the connection `client`.
+    fn answer(&self, mut client: TcpStream) -> io::Result<()> {
+        let mut request = BufReader::new(client.try_clone()?);
+        let mut head = String::new();
+        request.read_line(&mut head)?;
+        let is_upload = head.contains(self.upload);
+        head.push_str("Connection: close\r\n");
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            if request.read_line(&mut header)? == 0 {
+                return Ok(());
+            }
+            let lower = header.to_ascii_lowercase();
+            if let Some(value) = lower.strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+            if !lower.starts_with("connection:") {
+                head.push_str(&header);
+            }
+            if header == "\r\n" {
+                break;
+            }
         }
-        let lower = header.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap_or(0);
+        let mut body = vec![0; length];
+        request.read_exact(&mut body)?;
+        let uploads = if is_upload { self.catch() } else { Uploads::PassOn };
+        let made_up = match uploads {
+            Uploads::PassOn | Uploads::Hold => None,
+            Uploads::Refuse => Some(("502 Bad Gateway", json!({ "errcode": "M_UNKNOWN", "error": "refused" }))),
+            Uploads::Swallow => Some(("200 OK", json!({ "etag": "1", "count": 1 }))),
+        };
+        if let Some((status, answer)) = made_up {
+            let answer = answer.to_string();
+            let length = answer.len();
+            return write!(
+                client,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{answer}"
+            );
         }
-        if !lower.starts_with("connection:") {
-            head.push_str(&header);
-        }
-        if header == "\r\n" {
-            break;
-        }
+        let mut server = TcpStream::connect(&self.server)?;
+        server.write_all(head.as_bytes())?;
+        server.write_all(&body)?;
+        io::copy(&mut server, &mut client)?;
+        Ok(())
     }
-    let mut body = vec![0; length];
-    request.read_exact(&mut body)?;
-    if holding {
-        holds.fetch_add(1, Ordering::SeqCst);
-        io::copy(&mut request, &mut io::sink())?;
-        return Ok(());
+
+    /// What to do with an upload that came, once it is not to be held.
+    fn catch(&self) -> Uploads {
+        let uploads = self.uploads.lock().expect("what to do");
+        if *uploads != Uploads::PassOn {
+            self.caught.fetch_add(1, Ordering::SeqCst);
+        }
+        let told = self.told.wait_while(uploads, |uploads| *uploads == Uploads::Hold);
+        *told.expect("what to do")
     }
-    let mut server = TcpStream::connect(server)?;
-    server.write_all(head.as_bytes())?;
-    server.write_all(&body)?;
-    io::copy(&mut server, &mut client)?;
-    Ok(())
 }
 
 /// A server that never answers the upload of room keys does not hold up a
@@ -784,12 +851,12 @@ fn a_pause_waits_only_so_long_for_an_upload() {
         let key = enable_recovery(&alice).await;
         alice.crypto.reset_key_backup(&key).await.expect("a key backup");
 
-        let proxy = HoldingProxy::to(harness.server.homeserver_url(), "/room_keys/keys");
+        let gateway = Gateway::to(harness.server.homeserver_url(), "/room_keys/keys", Uploads::Hold);
         let clock = Arc::new(ManualClock::new(Timestamp::from_millis(1_800_000_000_000)));
         let session = alice.matrix.session().expect("session");
         let (dir, store_key) = harness.store_of(&alice);
         drop(alice);
-        let config = MatrixConfig::new(&proxy.url, &dir).with_clock(clock.clone());
+        let config = MatrixConfig::new(&gateway.url, &dir).with_clock(clock.clone());
         let alice = MatrixClient::new(config, &store_key).await.expect("open the client");
         alice.restore_session(session).await.expect("restore the session");
         let room = alice.create_room(CreateRoom::default()).await.expect("create a room");
@@ -800,13 +867,7 @@ fn a_pause_waits_only_so_long_for_an_upload() {
         let sent = alice.send_message(&room, "m.room.message", content).await;
         sent.expect("send a message");
         alice.sync_once(Duration::ZERO).await.expect("sync");
-        let goes_out = async {
-            while proxy.holds.load(Ordering::SeqCst) == 0 {
-                DevClock.sleep(Duration::from_millis(20)).await;
-            }
-        };
-        let held = timeout(&DevClock, Duration::from_secs(10), goes_out).await;
-        held.expect("the upload goes out");
+        gateway.catches_one().await;
 
         let mut pausing = alice.pause_for_key_rotation();
         let waiting = timeout(&DevClock, Duration::from_secs(1), &mut pausing).await;
@@ -815,6 +876,197 @@ fn a_pause_waits_only_so_long_for_an_upload() {
         clock.advance(Duration::from_secs(10));
         let paused = timeout(&DevClock, Duration::from_secs(5), pausing).await;
         paused.expect("the wait ends").expect("pause");
+    });
+}
+
+/// A phone at the end of a key rotation, behind a [`Gateway`]: it has a room
+/// key from the second message on, the old key backup has it from the first
+/// on, and the gateway has caught the upload of the phone's copy to the new
+/// one.
+struct EndingRotation {
+    harness: SynapseHarness,
+    /// The device that made the old key backup and has sent both messages.
+    alice: TestAccount,
+    gateway: Gateway,
+    phone: MatrixClient,
+    new: RecoverySecret,
+    room: RoomId,
+    messages: [EventId; 2],
+    /// How many room keys the old key backup has.
+    sessions: u64,
+}
+
+impl EndingRotation {
+    async fn behind(uploads: Uploads) -> Self {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let old = enable_recovery(&alice).await;
+        alice.crypto.reset_key_backup(&old).await.expect("a key backup");
+        // Someone else's room: a new device of the creator changes the
+        // session of a community's room.
+        let request = CreateRoom {
+            invite: vec![alice.user_id.clone()],
+            ..CreateRoom::default()
+        };
+        let room = harness.new_account().await.matrix.create_room(request).await;
+        let room = room.expect("create a room");
+        sync_until(&harness, &alice, "the invite", |item| {
+            matches!(item, SyncItem::Invited { room_id, .. } if *room_id == room).then_some(())
+        })
+        .await;
+        alice.matrix.join(&room).await.expect("join");
+        while alice.matrix.set_key_rule(&room, KeyRule::Community).await.is_err() {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        // matrix-sdk starts new sessions until it has the room's members.
+        let mut first = send_text(&alice, &room, "before the phone").await;
+        let mut sessions = 1;
+        loop {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let next = send_text(&alice, &room, "before the phone").await;
+            let keys = alice.crypto.export_room_keys(&room, &[first, next.clone()]).await;
+            first = next;
+            if keys.expect("the room keys").len() == 1 {
+                break;
+            }
+            sessions += 1;
+        }
+        while harness.key_backup(&alice, None).await.expect("the version").count < sessions {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+
+        let phone = harness.new_device(&alice).await;
+        phone.crypto.recover(&old).await.expect("recover on the phone");
+        let is_signed = async || {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let devices = alice.matrix.devices(&alice.user_id).await.expect("the devices");
+            let signed = |device: &DeviceInfo| device.device_id == phone.device_id() && device.signed_by.is_some();
+            devices.iter().any(signed)
+        };
+        while !is_signed().await {}
+        let second = send_text(&alice, &room, "to the phone too").await;
+        phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        while !reads(phone.matrix.as_ref(), &room, &second).await {
+            phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        assert!(!reads(phone.matrix.as_ref(), &room, &first).await);
+
+        // The second version of a new account.
+        let gateway = Gateway::to(harness.server.homeserver_url(), "/room_keys/keys?version=2", uploads);
+        let session = phone.matrix.session().expect("session");
+        let (dir, store_key) = harness.store_of(&phone);
+        drop(phone);
+        let config = MatrixConfig::new(&gateway.url, &dir).with_clock(Arc::new(DevClock));
+        let phone = MatrixClient::new(config, &store_key).await.expect("open the client");
+        phone.restore_session(session).await.expect("restore the session");
+
+        // Without a reset of cross-signing, which the end does not ask about.
+        let new = RecoverySecret::Key(phone.generate_recovery_key().expect("a recovery key"));
+        let statement = [("seq".to_owned(), canonical_json::Value::Integer(1))];
+        let chain = canonical_json::Value::Array(vec![canonical_json::Value::Object(statement.into())]);
+        phone.prepare_key_rotation(&old, &new, &chain).await.expect("prepare");
+        phone.set_default_recovery_key(&new).await.expect("the new default");
+        let master_key = phone.held_master_key().await.expect("the identity");
+        let master_key = master_key.expect("its private keys");
+        phone
+            .store_cross_signing_keys(&new, &master_key)
+            .await
+            .expect("store the keys");
+        phone.reset_key_backup(&new).await.expect("a new key backup");
+        phone.sync_once(Duration::ZERO).await.expect("sync");
+        gateway.catches_one().await;
+        Self {
+            harness,
+            alice,
+            gateway,
+            phone,
+            new,
+            room,
+            messages: [first, second],
+            sessions,
+        }
+    }
+
+    /// The rotation `ended`, with `room_keys` restored: the old key backup is
+    /// gone, and another phone reads both messages with the new one.
+    async fn is_over(&self, ended: Result<OldKeyBackups, UsirError>, room_keys: u64) {
+        let left = Vec::new();
+        assert_eq!(
+            ended.expect("end the rotation"),
+            OldKeyBackups::Restored { room_keys, left }
+        );
+        assert_eq!(self.harness.key_backup(&self.alice, Some("1")).await, None);
+        let next = self.harness.new_device(&self.alice).await;
+        next.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        next.crypto.recover(&self.new).await.expect("recover on the next phone");
+        let restored = next.crypto.restore_room_keys_from_backup().await;
+        assert_eq!(restored.expect("restore the room keys"), self.sessions);
+        for message in &self.messages {
+            assert!(reads(next.matrix.as_ref(), &self.room, message).await);
+        }
+    }
+}
+
+async fn send_text(sender: &TestAccount, room: &RoomId, body: &str) -> EventId {
+    let content = json!({ "msgtype": "m.text", "body": body });
+    let sent = sender.matrix.send_message(room, "m.room.message", content).await;
+    sent.expect("send a message")
+}
+
+/// Whether `reader` has the room key of `message`.
+async fn reads(reader: &dyn MatrixGateway, room: &RoomId, message: &EventId) -> bool {
+    let seen = reader.event(room, message).await.expect("fetch the message");
+    matches!(seen.encryption, EventEncryption::Decrypted { .. })
+}
+
+/// The end of a key rotation restores a room key from its first message on
+/// while the upload of the later copy is under way: the server gets the
+/// restored one too before the old key backup goes.
+#[test]
+fn a_rotation_ends_while_an_upload_is_under_way() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Hold).await;
+        let restored = async {
+            while !reads(&ending.phone, &ending.room, &ending.messages[0]).await {
+                DevClock.sleep(Duration::from_millis(50)).await;
+            }
+            ending.gateway.tell(Uploads::PassOn);
+        };
+        let (ended, ()) = futures::join!(ending.phone.finish_key_rotation(&ending.new), restored);
+        ending.is_over(ended, ending.sessions).await;
+    });
+}
+
+/// The same after that upload failed: matrix-sdk keeps it and sends it once
+/// more, as it was.
+#[test]
+fn a_rotation_ends_after_an_upload_failed() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Refuse).await;
+        ending.gateway.tell(Uploads::PassOn);
+        let ended = ending.phone.finish_key_rotation(&ending.new).await;
+        ending.is_over(ended, ending.sessions).await;
+    });
+}
+
+/// The old key backup stays until the server shows the restored room keys in
+/// the new one, whatever it answered to the uploads.
+#[test]
+fn a_rotation_does_not_end_while_the_server_loses_uploads() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Swallow).await;
+        let refused = ending.phone.finish_key_rotation(&ending.new).await;
+        let refused = refused.expect_err("the server does not have the room key");
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Unavailable, codes::SECRET_NOT_KEPT)
+        );
+        let old = ending.harness.key_backup(&ending.alice, Some("1")).await;
+        assert_eq!(old.map(|backup| backup.count), Some(ending.sessions));
+        ending.gateway.tell(Uploads::PassOn);
+        let ended = ending.phone.finish_key_rotation(&ending.new).await;
+        // The first try restored it on the phone.
+        ending.is_over(ended, 0).await;
     });
 }
 

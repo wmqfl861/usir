@@ -185,6 +185,7 @@ macro_rules! identity_conformance_tests {
             account_ids_say_what_kind_of_account_to_check,
             another_master_key_than_the_accepted_one_asks,
             a_master_key_used_again_is_not_verified_in_person,
+            what_was_verified_in_person_is_said_after_it_changed,
             peer_records_are_compared_in_full,
             a_restored_phone_recognises_an_old_declaration_from_the_record,
             the_root_id_on_another_account_is_only_recognised,
@@ -2024,7 +2025,10 @@ pub async fn another_master_key_than_the_accepted_one_asks<H: IdentityHarness>(h
             assert_eq!(accepted.verdict(), IdentityVerdict::NoObjection);
             assert_eq!(accepted.action(Registration::None), ContactAction::Proceed);
             assert_eq!(accepted.verified_in_person, in_person);
+            assert_eq!(accepted.accepted_in_person, in_person);
             assert_eq!(bob.check(&user).await, accepted);
+            // Confirming what was accepted takes nothing from it.
+            assert_eq!(bob.confirm(&accepted).await, accepted);
         };
 
         // Only seen, one after the other.
@@ -2032,6 +2036,7 @@ pub async fn another_master_key_than_the_accepted_one_asks<H: IdentityHarness>(h
             server.show(&user, Some(name));
             let seen = bob.check(&user).await;
             assert_eq!((seen.kind, &seen.accepted), (kind, &None));
+            assert!(!seen.accepted_in_person);
             assert_eq!(seen.master_key, Some(setup.master_key(name)));
             assert_eq!(seen.verdict(), IdentityVerdict::NoObjection);
             assert_eq!(seen.action(Registration::None), ContactAction::Proceed);
@@ -2045,6 +2050,7 @@ pub async fn another_master_key_than_the_accepted_one_asks<H: IdentityHarness>(h
         let replaced = bob.check(&user).await;
         assert_eq!(replaced.master_key.as_ref(), Some(&third));
         assert_eq!(replaced.accepted.as_ref(), Some(&second));
+        assert_eq!(replaced.accepted_in_person, in_person);
         assert_eq!(replaced.verdict(), IdentityVerdict::Changed);
         assert!(!replaced.verified && !replaced.verified_in_person);
         for registered in [
@@ -2080,6 +2086,11 @@ pub async fn another_master_key_than_the_accepted_one_asks<H: IdentityHarness>(h
         let earlier = bob.check(&user).await;
         assert_eq!(earlier.accepted.as_ref(), Some(&third));
         assert_eq!(earlier.verdict(), IdentityVerdict::Changed);
+
+        // Confirming another one than the one verified in person is less.
+        let confirmed = bob.confirm(&earlier).await;
+        assert_eq!(confirmed.accepted.as_ref(), Some(&second));
+        assert!(!confirmed.accepted_in_person);
     }
 }
 
@@ -2111,6 +2122,58 @@ pub async fn a_master_key_used_again_is_not_verified_in_person<H: IdentityHarnes
         assert_eq!(other.action(Registration::None), ContactAction::Refuse);
         server.show_the_real_one(&alice_id);
     }
+}
+
+/// When a key identity that the user verified in person shows another master
+/// key, a longer chain or another account, the check says that there was a
+/// verification in person, until the user accepts the other one.
+pub async fn what_was_verified_in_person_is_said_after_it_changed<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let hs2 = FakeMatrix::new(OTHER_SERVER);
+    let alice = setup.key_account(314).await;
+    let moved_id = setup.key_account_on(&hs2, OTHER_SERVER, 314).await.user_id();
+    let bob = setup.federated_account("bob", 315, &hs2).await;
+    let alice_id = alice.user_id();
+    let in_person = |check: &IdentityCheck| (check.verified_in_person, check.accepted_in_person);
+
+    // Verified before there was a declaration, and after.
+    let declaration = setup.harness.declaration(&alice_id);
+    setup.harness.set_declaration(&alice_id, None);
+    assert_eq!(in_person(&bob.check(&alice_id).await), (false, false));
+    let scanned = alice.scan().await;
+    let unbound = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+    assert_eq!(in_person(&unbound), (true, true));
+    setup.harness.set_declaration(&alice_id, declaration);
+    let declared = bob.check(&alice_id).await;
+    assert_eq!(in_person(&declared), (true, true));
+    // Confirming the same identity takes nothing from it.
+    assert_eq!(bob.confirm(&declared).await, declared);
+
+    // The same root ID on another account, which the user only confirms.
+    let elsewhere = bob.check(&moved_id).await;
+    assert_eq!(elsewhere.verdict(), IdentityVerdict::Changed);
+    assert_eq!(in_person(&elsewhere), (false, true));
+    assert_eq!(in_person(&bob.confirm(&elsewhere).await), (false, false));
+    assert_eq!(in_person(&bob.check(&alice_id).await), (true, true));
+
+    // Another master key with the same chain.
+    setup.harness.clock().advance(MINUTE);
+    let alice = setup.reset_on_new_device(&alice, 316).await;
+    let reset = bob.check(&alice_id).await;
+    assert_eq!(valid(&reset), (ChainComparison::Same, MasterKeyBinding::Changed));
+    assert_eq!(in_person(&reset), (false, true));
+    assert_eq!(in_person(&bob.confirm(&reset).await), (false, false));
+
+    // A longer chain.
+    let scanned = alice.scan().await;
+    let verified = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+    assert_eq!(in_person(&verified), (true, true));
+    setup.harness.clock().advance(MINUTE);
+    setup.rotate(&alice).await;
+    let rotated = bob.check(&alice_id).await;
+    assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Changed));
+    assert_eq!(in_person(&rotated), (false, true));
+    assert_eq!(in_person(&bob.confirm(&rotated).await), (false, false));
 }
 
 /// A peer record gives way to what the user confirmed, and a first sight

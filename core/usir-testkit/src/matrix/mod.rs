@@ -1858,6 +1858,11 @@ impl MatrixGateway for FakeMatrixClient {
         if !valid {
             return Err(unknown_token());
         }
+        // As the real client when it starts: the upload goes to the version
+        // whose key the device holds.
+        self.server
+            .lock()
+            .resume_key_uploads(&session.user_id, &session.device_id);
         self.lock().session = Some(session);
         Ok(())
     }

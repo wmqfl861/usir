@@ -20,17 +20,22 @@
 //! - [`KeyRuleCryptoStore`] answers `inbound_group_sessions_for_backup`, what
 //!   the SDK is about to upload to the key backup, with nothing while a key
 //!   rotation pauses this device ([`crate::pause`]), and then neither stores
-//!   nor shows a backup key that another device of the account sent.
+//!   nor shows a backup key that another device of the account sent;
+//! - [`KeyRuleCryptoStore`] marks a room key as backed up only while the copy
+//!   it has is the one that was uploaded ([`HandedOut`]), and hands every
+//!   room key out for upload as if its sender had given it to this device.
 //!
-//! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md` and
-//! `docs/adr/0009-history-key-bundles.md` list what to compare when the
-//! traits change.
+//! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
+//! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
+//! list what to compare when the traits change.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::future;
+use futures::lock::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 use matrix_sdk::ruma::events::presence::PresenceEvent;
 use matrix_sdk::ruma::events::receipt::{Receipt, ReceiptThread, ReceiptType};
 use matrix_sdk::ruma::events::secret::request::SecretName;
@@ -46,8 +51,8 @@ use matrix_sdk::ruma::{
 };
 use matrix_sdk_base::cross_process_lock::CrossProcessLockGeneration;
 use matrix_sdk_base::crypto::olm::{
-    Curve25519PublicKey, InboundGroupSession, OlmMessageHash, OutboundGroupSession, PrivateCrossSigningIdentity,
-    SenderDataType,
+    Curve25519PublicKey, InboundGroupSession, OlmMessageHash, OutboundGroupSession, PickledInboundGroupSession,
+    PrivateCrossSigningIdentity, SenderDataType,
 };
 use matrix_sdk_base::crypto::store::types::{
     BackupKeys, Changes, DehydratedDeviceKey, PendingChanges, RoomKeyCounts, RoomKeyWithheldEntry,
@@ -404,15 +409,64 @@ impl StateStore for KeyRuleStateStore {
     }
 }
 
+/// The sessions whose stored copy is the one that matrix-sdk was handed last
+/// for the key backup, by their IDs.
+///
+/// When the server has taken an upload, matrix-sdk has its sessions marked as
+/// backed up by their IDs alone. A better copy that came in while the upload
+/// was under way, or before a failed one was sent again, as from an old key
+/// backup at the end of a key rotation, would count as backed up although the
+/// server has only the later one. So nothing but these is marked, and the
+/// rest is uploaded again.
+#[derive(Default)]
+pub(crate) struct HandedOut(AsyncMutex<HashSet<String>>);
+
+impl HandedOut {
+    /// Before `sessions` are saved; nothing is handed out or marked until the
+    /// answer is dropped.
+    async fn saving(&self, sessions: &[InboundGroupSession]) -> AsyncMutexGuard<'_, HashSet<String>> {
+        let mut handed_out = self.0.lock().await;
+        for session in sessions {
+            handed_out.remove(session.session_id());
+        }
+        handed_out
+    }
+
+    /// Marks no session of `store` as backed up any more, and none of those
+    /// of an upload that is still under way when its answer comes.
+    pub(crate) async fn reset_backup_state(&self, store: &DynCryptoStore) -> Result<(), CryptoStoreError> {
+        let mut handed_out = self.0.lock().await;
+        handed_out.clear();
+        store.reset_backup_state().await
+    }
+}
+
+/// `session` as if its sender had given it to this device. matrix-sdk uploads
+/// an imported one with a `forwarded_count` of 1, and Synapse replaces a copy
+/// by one with a lower count even if that starts at a later message: the copy
+/// that a device got when it joined the conversation late would replace the
+/// one restored from an old key backup.
+async fn as_given_by_its_sender(session: InboundGroupSession) -> Result<InboundGroupSession, CryptoStoreError> {
+    if !session.has_been_imported() {
+        return Ok(session);
+    }
+    let session = PickledInboundGroupSession {
+        imported: false,
+        ..session.pickle().await
+    };
+    Ok(InboundGroupSession::from_pickle(session)?)
+}
+
 /// The SDK's crypto store with a last check of the key rules before an
 /// outbound room key is stored to go out, the sessions of key bundles
-/// narrowed by [`History`], and the key backup held back by
-/// [`RotationPause`].
+/// narrowed by [`History`], the key backup held back by [`RotationPause`],
+/// and [`HandedOut`].
 pub(crate) struct KeyRuleCryptoStore {
     inner: Arc<DynCryptoStore>,
     rules: Arc<KeyRules>,
     history: Arc<History>,
     pause: Arc<RotationPause>,
+    handed_out: Arc<HandedOut>,
 }
 
 impl KeyRuleCryptoStore {
@@ -421,12 +475,14 @@ impl KeyRuleCryptoStore {
         rules: Arc<KeyRules>,
         history: Arc<History>,
         pause: Arc<RotationPause>,
+        handed_out: Arc<HandedOut>,
     ) -> Self {
         Self {
             inner,
             rules,
             history,
             pause,
+            handed_out,
         }
     }
 
@@ -494,7 +550,9 @@ impl CryptoStore for KeyRuleCryptoStore {
                 .secrets
                 .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
         }
+        let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
         self.inner.save_changes(changes).await?;
+        drop(saving);
         self.note_used_now(&used_now).await
     }
 
@@ -530,9 +588,11 @@ impl CryptoStore for KeyRuleCryptoStore {
             None if history::is_importing() => Vec::new(),
             None => bundled(&sessions),
         };
+        let saving = self.handed_out.saving(&sessions).await;
         self.inner
             .save_inbound_group_sessions(sessions, backed_up_to_version)
             .await?;
+        drop(saving);
         self.note_used_now(&bundled).await
     }
 
@@ -604,37 +664,52 @@ impl CryptoStore for KeyRuleCryptoStore {
             .await
     }
 
-    /// The room keys to upload to `backup_version` next; none while a key
-    /// rotation holds them back from it, which ends the SDK's upload round.
+    /// The room keys to upload to `backup_version` next, each as if its
+    /// sender had given it to this device ([`as_given_by_its_sender`]); none
+    /// while a key rotation holds them back from it, which ends the SDK's
+    /// upload round.
     async fn inbound_group_sessions_for_backup(
         &self,
         backup_version: &str,
         limit: usize,
     ) -> Result<Vec<InboundGroupSession>, Self::Error> {
+        let mut handed_out = self.handed_out.0.lock().await;
         let sessions = self
             .inner
             .inbound_group_sessions_for_backup(backup_version, limit)
             .await?;
         // Asked after the read: a pause that began meanwhile counts.
-        Ok(if self.pause.takes_uploads(backup_version) {
-            sessions
-        } else {
-            Vec::new()
-        })
+        if !self.pause.takes_uploads(backup_version) {
+            return Ok(Vec::new());
+        }
+        handed_out.extend(sessions.iter().map(|session| session.session_id().to_owned()));
+        drop(handed_out);
+        future::try_join_all(sessions.into_iter().map(as_given_by_its_sender)).await
     }
 
+    /// Marks those of the uploaded sessions whose stored copy is still the
+    /// one that was handed out ([`HandedOut`]).
     async fn mark_inbound_group_sessions_as_backed_up(
         &self,
         backup_version: &str,
         room_and_session_ids: &[(&RoomId, &str)],
     ) -> Result<(), Self::Error> {
+        let mut handed_out = self.handed_out.0.lock().await;
+        let uploaded: Vec<(&RoomId, &str)> = room_and_session_ids
+            .iter()
+            .copied()
+            .filter(|(_, session_id)| handed_out.remove(*session_id))
+            .collect();
+        if uploaded.is_empty() {
+            return Ok(());
+        }
         self.inner
-            .mark_inbound_group_sessions_as_backed_up(backup_version, room_and_session_ids)
+            .mark_inbound_group_sessions_as_backed_up(backup_version, &uploaded)
             .await
     }
 
     async fn reset_backup_state(&self) -> Result<(), Self::Error> {
-        self.inner.reset_backup_state().await
+        self.handed_out.reset_backup_state(self.inner.as_ref()).await
     }
 
     async fn load_backup_keys(&self) -> Result<BackupKeys, Self::Error> {
@@ -786,9 +861,11 @@ impl CryptoStore for KeyRuleCryptoStore {
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::ruma::{owned_device_id, owned_room_id, owned_user_id};
+    use matrix_sdk::ruma::api::client::backup::add_backup_keys;
+    use matrix_sdk::ruma::{device_id, owned_device_id, owned_room_id, owned_user_id, uint, user_id};
+    use matrix_sdk_base::crypto::OlmMachineBuilder;
     use matrix_sdk_base::crypto::olm::{ForwarderData, KnownSenderData, SenderData};
-    use matrix_sdk_base::crypto::store::types::SecretsInboxItem;
+    use matrix_sdk_base::crypto::store::types::{BackupDecryptionKey, SecretsInboxItem};
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
     use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
     use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
@@ -823,7 +900,7 @@ mod tests {
 
     /// A crypto store on `inner` with no key rules.
     fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
-        KeyRuleCryptoStore::new(Arc::clone(inner), Arc::default(), history, pause)
+        KeyRuleCryptoStore::new(Arc::clone(inner), Arc::default(), history, pause, Arc::default())
     }
 
     /// Sessions saved with a backup version come from the key backup: even
@@ -866,6 +943,70 @@ mod tests {
                 history::seen(&*inner, &room, &bundled_id).await.unwrap(),
                 Some(clock.now())
             );
+        });
+    }
+
+    /// What matrix-sdk uploaded counts as backed up only while the store
+    /// still has the same copy: when the session comes back from its first
+    /// message on, while the later copy is on its way or before the failed
+    /// upload of it goes out again, that copy goes up next. No copy says that
+    /// it was imported, so Synapse replaces none by one that starts later.
+    #[test]
+    fn a_better_copy_is_uploaded_after_the_one_on_its_way() {
+        usir_testkit::block_on(async {
+            for failed_first in [false, true] {
+                let inner = MemoryStore::new().into_crypto_store();
+                let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+                let machine = OlmMachineBuilder::new(user_id!("@alice:hs1.usir.test"), device_id!("PHONE"))
+                    .with_crypto_store(store.into_crypto_store())
+                    .build()
+                    .await
+                    .unwrap();
+                let backups = machine.backup_machine();
+                let key = BackupDecryptionKey::new();
+                let public_key = key.megolm_v1_public_key();
+                public_key.set_version("2".to_owned());
+                backups
+                    .save_decryption_key(Some(key), Some("2".to_owned()))
+                    .await
+                    .unwrap();
+                backups.enable_backup_v1(public_key).await.unwrap();
+
+                let session = bundled_session(&owned_room_id!("!room:hs1.usir.test"));
+                let restore = async |first_message| {
+                    let copy = session.export_at_index(first_message).await;
+                    let imported = machine.store().import_exported_room_keys(vec![copy], |_, _| {}).await;
+                    assert_eq!(imported.unwrap().imported_count, 1);
+                };
+                // The next request, with the first message of its only copy
+                // and how often that says it was forwarded.
+                let upload = async || {
+                    let (id, request) = backups.backup().await.unwrap()?;
+                    let mut copies = request.rooms.values().flat_map(|room| room.sessions.values());
+                    let copy = copies.next().unwrap().deserialize().unwrap();
+                    assert!(copies.next().is_none());
+                    Some((id, (copy.first_message_index, copy.forwarded_count)))
+                };
+                let answered = async |id: &TransactionId| {
+                    let response = add_backup_keys::v3::Response::new("etag".to_owned(), uint!(1));
+                    machine.mark_request_as_sent(id, &response).await.unwrap();
+                };
+
+                restore(5).await;
+                let (mut on_its_way, copy) = upload().await.unwrap();
+                assert_eq!(copy, (uint!(5), uint!(0)));
+                restore(0).await;
+                if failed_first {
+                    let (again, copy) = upload().await.unwrap();
+                    assert_eq!((&again, copy), (&on_its_way, (uint!(5), uint!(0))), "the same again");
+                    on_its_way = again;
+                }
+                answered(&on_its_way).await;
+                let (next, copy) = upload().await.expect("the better copy");
+                assert_eq!(copy, (uint!(0), uint!(0)));
+                answered(&next).await;
+                assert!(upload().await.is_none(), "all is backed up");
+            }
         });
     }
 

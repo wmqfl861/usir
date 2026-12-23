@@ -54,7 +54,6 @@ from usir_synapse.governance.admin import (
     invalid,
     note_in,
     note_of,
-    query_of,
 )
 
 if TYPE_CHECKING:
@@ -403,12 +402,12 @@ class AccountsAdmin:
             router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        state = query_of(call, "state")
+        state = call.query("state")
         if state is None:
             raise SynapseError(400, "state is missing", Codes.MISSING_PARAM)
         if state not in (SUSPENDED, DEACTIVATED):
             raise invalid("state")
-        return 200, await self._accounts.page(state, query_of(call, "cursor"))
+        return 200, await self._accounts.page(state, call.query("cursor"))
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
         account = await self._accounts.get(call.params["user_id"])

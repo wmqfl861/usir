@@ -90,6 +90,15 @@ abstract final class MockCommunityErrors {
     message: "the account's encryption identity changed (mock core)",
   );
 
+  /// The device lost who its private chat with the account was with; the
+  /// user can confirm the account's encryption identity
+  /// ([Community.confirmIdentity]).
+  static const identityNoRecord = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_IDENTITY_NO_RECORD',
+    message: 'nothing to compare the encryption identity with (mock core)',
+  );
+
   /// The account has no encryption identity yet.
   static const identityNotSetUp = UsirError(
     kind: ErrorKind.conflict,
@@ -430,11 +439,12 @@ class MockCommunity with MockOpaque implements Community {
 
   /// What the check of who an account is ends with in an encrypted
   /// community, by account; for those not in here it passes.
-  /// [MockCommunityErrors.identityChanged] goes once the app confirms it,
-  /// any other one when the test takes it out.
+  /// [MockCommunityErrors.identityChanged] and
+  /// [MockCommunityErrors.identityNoRecord] go once the app confirms the
+  /// identity, any other one when the test takes it out.
   final Map<String, UsirError> identityProblems = {};
 
-  /// What confirming a changed identity fails with, for example
+  /// What confirming an identity fails with, for example
   /// [MockCommunityErrors.identityChanged] when it changed once more since;
   /// `null` confirms it.
   UsirError? confirmError;
@@ -465,8 +475,8 @@ class MockCommunity with MockOpaque implements Community {
   /// Ends once the tasks started so far have.
   Future<void> _lastTask = Future.value();
 
-  /// The accounts whose changed identity the app was asked to confirm, and
-  /// those it confirmed.
+  /// The accounts whose identity the app was asked to confirm, and those it
+  /// confirmed.
   final Set<String> _asked = {};
   final Set<String> _confirmed = {};
 
@@ -689,7 +699,10 @@ class MockCommunity with MockOpaque implements Community {
         identityProblems[user] ??
         (stopped ? MockCommunityErrors.identityChanged : null);
     if (problem == null) return;
-    if (problem == MockCommunityErrors.identityChanged) _asked.add(user);
+    if (problem == MockCommunityErrors.identityChanged ||
+        problem == MockCommunityErrors.identityNoRecord) {
+      _asked.add(user);
+    }
     throw problem;
   }
 

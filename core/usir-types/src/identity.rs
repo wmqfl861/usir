@@ -633,6 +633,13 @@ pub struct IdentityCheck {
     /// whose declaration is compared with what was accepted
     /// ([`MasterKeyBinding`]).
     pub accepted: Option<MasterKey>,
+    /// The user verified in person, on this device, what this check compares
+    /// the account with: the master key accepted last or, for a key
+    /// identity, what was accepted of its declaration. Stays when the
+    /// account uses another one, unlike `verified_in_person`: then
+    /// ([`IdentityVerdict::Changed`]) the app asks the user to meet the
+    /// contact again rather than only to confirm.
+    pub accepted_in_person: bool,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
     pub key_identity: Option<KeyIdentityCheck>,
@@ -1204,6 +1211,7 @@ mod tests {
             verified: false,
             verified_in_person: false,
             accepted: None,
+            accepted_in_person: false,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
@@ -1387,6 +1395,7 @@ mod tests {
                 verified: false,
                 verified_in_person: false,
                 accepted: None,
+                accepted_in_person: false,
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
@@ -1447,6 +1456,7 @@ mod tests {
             verified: false,
             verified_in_person: false,
             accepted: None,
+            accepted_in_person: false,
             key_identity: None,
         };
         assert_eq!(without.shown(), None);

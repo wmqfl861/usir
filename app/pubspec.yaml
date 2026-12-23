@@ -23,6 +23,8 @@ dependencies:
   freezed_annotation: ^3.1.0
   # The version is the one flutter_localizations pins.
   intl: any
+  # What time it is, so that tests can stop it.
+  clock: ^1.1.2
   # The data and cache directories handed to the core library.
   path_provider: ^2.1.6
   # Builds core/usir-ffi into the app with cargokit.
@@ -35,6 +37,9 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Reads the app's own code in test/checks/. The version is the one that
+  # freezed and build_runner bring.
+  analyzer: any
   # Run by tools/gen_ffi.sh through the code generator.
   build_runner: ^2.17.2
   freezed: ^4.0.3

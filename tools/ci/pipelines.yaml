@@ -143,3 +143,10 @@ pipelines:
     # ... and that the dev homeservers keep the configuration baseline.
     - server/deploy/dev/compose.yaml
     - server/deploy/dev/synapse/
+    # ... and that no package of an analytics or crash reporting service comes in.
+    - app/pubspec.lock
+    - app/licenses/
+    - core/Cargo.lock
+    - server/directory/Cargo.lock
+    - web/admin/package-lock.json
+    - web/site/package-lock.json

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
+use axum::extract::rejection::{BytesRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -408,8 +408,9 @@ pub async fn session(Extension(session): Session) -> Json<Value> {
 /// `GET /admin/v1/listings`
 pub async fn listings(
     State(state): State<AppState>,
-    Query(query): Query<PageQuery>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Query(query) = query?;
     let statuses = statuses(query.status.as_deref())?;
     let offset = offset_of(&query)?;
     let rows = state
@@ -423,8 +424,9 @@ pub async fn listings(
 /// `GET /admin/v1/review_queue`
 pub async fn review_queue(
     State(state): State<AppState>,
-    Query(query): Query<PageQuery>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Query(query) = query?;
     let offset = offset_of(&query)?;
     let rows = state
         .store
@@ -452,9 +454,10 @@ fn note_of(body: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
 pub async fn update_listing(
     State(state): State<AppState>,
     Extension(session): Session,
-    Path((server_name, space_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Path((server_name, space_id)) = path?;
     if !ids::is_server_name(&server_name) || !ids::is_hashed_room_id(&space_id) {
         return Err(ApiError::usir(
             error_codes::USIR_DIRECTORY_NOT_LISTED,
@@ -664,8 +667,9 @@ pub async fn set_categories(
 /// `GET /admin/v1/reports`
 pub async fn reports(
     State(state): State<AppState>,
-    Query(query): Query<PageQuery>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Query(query) = query?;
     let wanted = match query.state.as_deref() {
         None | Some("") => None,
         Some(s @ ("open" | "resolved")) => Some(s),
@@ -689,9 +693,10 @@ pub async fn reports(
 pub async fn resolve_report(
     State(state): State<AppState>,
     Extension(session): Session,
-    Path(id): Path<String>,
+    path: Result<Path<String>, PathRejection>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Path(id) = path?;
     let body = json_object(body)?;
     check_v(&body)?;
     let wanted = match body.get("state") {

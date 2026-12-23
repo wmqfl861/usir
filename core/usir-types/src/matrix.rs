@@ -144,9 +144,11 @@ pub mod codes {
     /// ([`crate::CryptoGateway::prepare_key_rotation`]; `Unsupported`):
     /// this app cannot read it and leaves it as it is.
     pub const KEY_ROTATION_NEWER: &str = "USIR_MATRIX_KEY_ROTATION_NEWER";
-    /// Secret storage does not show a secret or its key just written, also
-    /// after a second try ([`crate::CryptoGateway::prepare_key_rotation`]):
-    /// the server did not keep it (`Unavailable`).
+    /// The server does not show what this device just wrote, also after a
+    /// second try, so it did not keep it (`Unavailable`): a secret or its key
+    /// in secret storage ([`crate::CryptoGateway::prepare_key_rotation`]), or
+    /// the restored room keys in the current key backup version
+    /// ([`crate::CryptoGateway::finish_key_rotation`]).
     pub const SECRET_NOT_KEPT: &str = "USIR_MATRIX_SECRET_NOT_KEPT";
 
     /// Every code of this module.

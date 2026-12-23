@@ -1001,6 +1001,36 @@ fn a_stored_key_identity_is_not_written_over() {
     });
 }
 
+/// What is kept about one account cannot be read, for example because a
+/// later version of the app wrote it. The other accounts of its root ID can
+/// be checked still.
+#[test]
+fn what_cannot_be_read_of_one_account_does_not_stop_the_others() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    let hs2 = FakeMatrix::new(OTHER_SERVER);
+    block_on(async {
+        let alice_id = setup.key_account(487).await.user_id();
+        let moved_id = setup.key_account_on(&hs2, OTHER_SERVER, 487).await.user_id();
+        let bob = setup.federated_account("bob", 488, &hs2).await;
+        bob.check(&alice_id).await;
+        let unreadable = Some(b"{}".to_vec());
+        bob.identity
+            .write_record(check_record(&alice_id), unreadable)
+            .await
+            .unwrap();
+        assert!(bob.identity.check_contact(&alice_id).await.is_err());
+
+        let check = bob.check(&moved_id).await;
+        assert_eq!(check.verdict(), IdentityVerdict::Changed);
+        let others = KnownAccounts::Others {
+            accounts: vec![alice_id],
+            rechecked: false,
+        };
+        assert_eq!(check.key_identity.unwrap().accounts, others);
+    });
+}
+
 /// The names and the texts of what the user accepted: backups and later
 /// versions of the app have them.
 #[test]
@@ -1035,7 +1065,8 @@ fn what_the_user_accepted_is_kept_by_these_names() {
         );
         assert_eq!(kept(format!("accepted/{alice_id}")).await, None);
         assert_eq!(kept(format!("in_person/{carol_id}")).await, Some(carols.clone()));
-        assert_eq!(kept(format!("accepted/{carol_id}")).await, Some(carols));
+        let accepted = |from: &str| Some(json!({ "master_key": carols, "from": { "kind": from } }));
+        assert_eq!(kept(format!("accepted/{carol_id}")).await, accepted("in_person"));
         assert_eq!(kept(format!("root/{root}")).await, None);
 
         harness.set_declaration(&alice_id, declaration);

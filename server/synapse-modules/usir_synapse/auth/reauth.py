@@ -469,6 +469,7 @@ class ReauthFlow:
             or not isinstance(username, str)
             or not isinstance(credential, str)
             or not isinstance(session, str)
+            or not all(map(payload.is_text, (username, credential, session)))
         ):
             return None
         user_id = self.ctx.api.get_qualified_user_id(username)

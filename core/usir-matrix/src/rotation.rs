@@ -16,7 +16,8 @@
 //! this device backs up to: with the key of an old version in its store it
 //! would also upload to it again. They are imported as if from a file, so
 //! they count as not backed up and go to the new version, and they get no
-//! time of use for later history invites (ADR 0009).
+//! time of use for later history invites (ADR 0009). An old version is
+//! deleted only once the server shows its room keys in the new one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,11 +43,14 @@ use crate::recovery::{
     incomplete, keys_missing, not_found, not_synced, open_first, opened_by, put, put_copies, readers, store_error,
 };
 
+/// The IDs of Megolm sessions, by room.
+type SessionIds = BTreeMap<OwnedRoomId, BTreeSet<String>>;
+
 fn not_kept(what: &str) -> UsirError {
     UsirError::new(
         ErrorKind::Unavailable,
         codes::SECRET_NOT_KEPT,
-        format!("the server does not show {what} just written to secret storage"),
+        format!("the server does not show {what} just written to it"),
     )
 }
 
@@ -307,10 +311,20 @@ impl Recovery<'_> {
             return Err(not_synced());
         }
         let mut room_keys = 0;
+        let mut restored = BTreeMap::new();
         for (version, key) in &to_restore {
-            room_keys += self.take_room_keys(version, key).await?;
+            room_keys += self.take_room_keys(version, key, &mut restored).await?;
         }
         self.wait_for_upload(&current.version).await?;
+        // What the server has in the new version is what the next device
+        // gets, so the old ones go only once the server shows it.
+        if !self.backup_holds(&current.version, &restored).await? {
+            self.reset_backup_state().await?;
+            self.wait_for_upload(&current.version).await?;
+            if !self.backup_holds(&current.version, &restored).await? {
+                return Err(not_kept("the restored room keys"));
+            }
+        }
         for (version, _) in &to_restore {
             let request = delete_backup_version::v3::Request::new((*version).clone());
             match self.client.send(request).await {
@@ -335,9 +349,9 @@ impl Recovery<'_> {
 
     /// Imports the room keys that key backup version `version` holds and
     /// `key` decrypts, of every room this device knows but those it knows to
-    /// be unencrypted. Answers how many it did not have, or had only from a
-    /// later message index.
-    async fn take_room_keys(&self, version: &str, key: &BackupDecryptionKey) -> Result<u64> {
+    /// be unencrypted, and adds them to `read`. Answers how many it did not
+    /// have, or had only from a later message index.
+    async fn take_room_keys(&self, version: &str, key: &BackupDecryptionKey, read: &mut SessionIds) -> Result<u64> {
         let mut taken: usize = 0;
         for room in self.rooms_with_room_keys() {
             let request = get_backup_keys_for_room::v3::Request::new(version.to_owned(), room.clone());
@@ -362,18 +376,51 @@ impl Recovery<'_> {
                     ))
                 })
                 .collect();
+            if room_keys.is_empty() {
+                continue;
+            }
+            let session_ids = room_keys.iter().map(|key| key.session_id.clone());
+            read.entry(room.clone()).or_default().extend(session_ids);
             taken += self.import_room_keys(&room, room_keys).await?;
         }
         Ok(u64::try_from(taken).unwrap_or(u64::MAX))
+    }
+
+    /// Whether the server shows in key backup version `version` every room
+    /// key of `sessions` that this device has, each from the first message on
+    /// that this device can read.
+    async fn backup_holds(&self, version: &str, sessions: &SessionIds) -> Result<bool> {
+        for (room, session_ids) in sessions {
+            let request = get_backup_keys_for_room::v3::Request::new(version.to_owned(), room.clone());
+            let shown = match self.client.send(request).await {
+                Ok(response) => response.sessions,
+                Err(e) if not_found(&e) => return Ok(false),
+                Err(e) => return Err(http_error("read the restored room keys in the key backup", &e)),
+            };
+            for session_id in session_ids {
+                let held = self
+                    .store
+                    .get_inbound_group_session(room, session_id)
+                    .await
+                    .map_err(|e| store_error("read a restored room key", e))?;
+                // One that matrix-sdk could not import is of no use to any
+                // device.
+                let Some(held) = held else {
+                    continue;
+                };
+                let shown = shown.get(session_id).and_then(|data| data.deserialize().ok());
+                if shown.is_none_or(|shown| shown.first_message_index > held.first_known_index().into()) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Imports `room_keys` of `room` as from a file: those this device does
     /// not have, or has only from a later message index.
     async fn import_room_keys(&self, room: &OwnedRoomId, room_keys: Vec<ExportedRoomKey>) -> Result<usize> {
         debug_assert!(room_keys.iter().all(|key| key.room_id == *room));
-        if room_keys.is_empty() {
-            return Ok(0);
-        }
         let machine = self.base.olm_machine().await;
         let machine = machine
             .as_ref()

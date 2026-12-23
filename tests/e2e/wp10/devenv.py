@@ -8,6 +8,7 @@ print a response body that can hold a token.
 # A helper for scripts against the local dev servers: fixed URLs, commands and values.
 # ruff: noqa: S310, S603
 
+import concurrent.futures
 import http.client
 import json
 import pathlib
@@ -15,6 +16,7 @@ import secrets
 import socket
 import ssl
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -96,6 +98,18 @@ def ingress(server_name, method, path, headers):
         return resp.status, json.loads(raw).get("errcode")
     except ValueError:
         return resp.status, None
+
+
+def at_once(*calls):
+    """The answers to calls made at the same moment, each from a thread of its own."""
+    ready = threading.Barrier(len(calls))
+
+    def run(call):
+        ready.wait(30)
+        return call()
+
+    with concurrent.futures.ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(run, calls))
 
 
 def need(step, st, res):

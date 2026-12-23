@@ -963,6 +963,60 @@ pub async fn rotations_end_only_once_this_devices_room_keys_are_backed_up(harnes
     fetches(&third, &room, &from_second, "from the second device").await;
 }
 
+/// A room key that the end of a rotation moved to the new key backup stays
+/// there from its first message on, also once another device of the account
+/// uploads the copy it has, which starts at a later message: the next device
+/// reads the first message.
+pub async fn later_copies_replace_no_restored_room_keys(harness: &dyn MatrixHarness) {
+    let alice = resettable_account(harness).await;
+    let old = set_up_secrets(&alice).await;
+    let bob = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &room).await;
+    let first = send_text(&alice, &room, "before the tablet").await;
+    backed_up(harness, &alice, 1).await;
+
+    let tablet = harness.new_device(&alice).await;
+    tablet.crypto.recover(&old).await.expect("recover on the tablet");
+    sees_signed(harness, &alice, &tablet).await;
+    let second = send_text(&alice, &room, "to the tablet too").await;
+    let sessions = session_count(&alice, &room, &[&first, &second]).await;
+    assert_eq!(sessions, 1, "one session");
+    // The first device syncs no more (see the module's notes).
+    sees(harness, &tablet, &second).await;
+    fetches(&tablet, &room, &second, "to the tablet too").await;
+    fetches_ciphertext(&tablet, &room, &first).await;
+
+    // The phone comes after both messages: it gets the room key from the
+    // backup alone.
+    let phone = recovered_device(harness, &alice, &old).await;
+    let new = new_recovery_key(&alice);
+    prepare_and_pause(&phone, &old, &new).await;
+    replace_the_keys(harness, &phone, &new).await;
+    let ended = phone.crypto.finish_key_rotation(&new).await.expect("finish");
+    let restored = OldKeyBackups::Restored {
+        room_keys: 1,
+        left: Vec::new(),
+    };
+    assert_eq!(ended, restored);
+    fetches(&phone, &room, &first, "before the tablet").await;
+
+    assert_eq!(
+        tablet.crypto.recover(&new).await.expect("recover on the tablet"),
+        RecoveryOutcome::Complete
+    );
+    // It has uploaded to the old key backup until now, and goes on with the
+    // new one once it starts again.
+    let tablet = harness.restart(tablet).await;
+    register_peer(harness, &tablet, &bob, &room).await;
+    // Its own session shows when its upload is there.
+    send_text(&tablet, &room, "from the tablet").await;
+    backed_up(harness, &tablet, 2).await;
+    let next = recovered_device(harness, &alice, &new).await;
+    next.crypto.restore_room_keys_from_backup().await.expect("restore");
+    fetches(&next, &room, &first, "before the tablet").await;
+}
+
 /// New cross-signing keys wait on the device until the server takes them
 /// after a second verification: until then nothing changes, and a refused
 /// credential or one of an earlier UIA session leaves them waiting. The

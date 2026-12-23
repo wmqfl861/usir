@@ -78,6 +78,7 @@ use zeroize::Zeroizing;
 use crate::error::{http_error, sdk};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
+use crate::stores::HandedOut;
 
 /// The only encryption algorithm of secret storage keys.
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
@@ -636,6 +637,8 @@ pub(crate) struct Recovery<'a> {
     /// method for.
     pub(crate) base: &'a BaseClient,
     pub(crate) store: &'a DynCryptoStore,
+    /// What `store` says is backed up is reset through this.
+    pub(crate) handed_out: &'a HandedOut,
     pub(crate) pause: &'a RotationPause,
     pub(crate) user: OwnedUserId,
 }
@@ -1139,23 +1142,19 @@ impl Recovery<'_> {
             // this device backed up to they would claim room keys that are
             // not there, and a deletion would not wait for them (ADR 0010).
             if held.backup_version.as_ref() != Some(version) {
-                // The answer to an upload request under way would mark its
-                // room keys as backed up again after the reset: first let
-                // the round end. The version this device uploads to is not
-                // the current one any more, so the server refuses every
-                // request from now on; one with room keys in it stops the
-                // upload, which the import below then resumes with this
-                // version. As in `reset_backup`, the start-up task first.
+                // First let the upload round end. The version this device
+                // uploads to is not the current one any more, so the server
+                // refuses every request from now on; one with room keys in
+                // it stops the upload, which the import below then resumes
+                // with this version. As in `reset_backup`, the start-up task
+                // first.
                 let encryption = self.client.encryption();
                 encryption.wait_for_e2ee_initialization_tasks().await;
                 let backups = encryption.backups();
                 if backups.are_enabled().await {
                     let _ = backups.wait_for_steady_state().await;
                 }
-                self.store
-                    .reset_backup_state()
-                    .await
-                    .map_err(|e| store_error("reset the backup state", e))?;
+                self.reset_backup_state().await?;
             }
         }
         let backup = backup.map(|(key, backup_version)| {
@@ -1469,6 +1468,13 @@ impl Recovery<'_> {
             }
         }
         Ok(u64::try_from(restored).unwrap_or(u64::MAX))
+    }
+
+    /// Counts no room key of this device as backed up any more, so that the
+    /// next upload round uploads them all.
+    pub(crate) async fn reset_backup_state(&self) -> Result<()> {
+        let reset = self.handed_out.reset_backup_state(self.store).await;
+        reset.map_err(|e| store_error("reset the backup state", e))
     }
 
     /// Waits until this device has backed up every room key it has to key

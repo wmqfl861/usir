@@ -54,7 +54,7 @@ from usir_synapse.common.error_codes import (
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.governance.admin import OWNER, actor, invalid, note_of, query_of
+from usir_synapse.governance.admin import OWNER, actor, invalid, note_of
 from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
 from usir_synapse.governance.guard import CREATE, MEMBER, NOT_SPAM, server_of
@@ -311,23 +311,21 @@ def _page_txn(txn: Any, after: tuple[int, str] | None, limit: int) -> list[Block
 
 
 def _put_txn(txn: Any, row: BlockedCommunity) -> tuple[BlockedCommunity, bool]:
-    txn.execute(_SELECT + " WHERE space_id = ?", (row.space_id,))
-    found = txn.fetchone()
-    if found is None:
-        txn.execute(
-            "INSERT INTO usir_governance_blocked_communities"
-            " (space_id, server_name, name, note, blocked_ts) VALUES (?, ?, ?, ?, ?)",
-            (row.space_id, row.server_name, row.name, row.note, row.blocked_ts),
-        )
+    # ON CONFLICT: as in ``servers``.
+    txn.execute(
+        "INSERT INTO usir_governance_blocked_communities"
+        " (space_id, server_name, name, note, blocked_ts) VALUES (?, ?, ?, ?, ?)"
+        " ON CONFLICT DO NOTHING",
+        (row.space_id, row.server_name, row.name, row.note, row.blocked_ts),
+    )
+    if txn.rowcount == 1:
         return row, True
     txn.execute(
         "UPDATE usir_governance_blocked_communities SET note = ? WHERE space_id = ?",
         (row.note, row.space_id),
     )
-    old = _row(found)
-    return BlockedCommunity(
-        old.space_id, old.server_name, old.name, row.note, old.blocked_ts
-    ), False
+    txn.execute(_SELECT + " WHERE space_id = ?", (row.space_id,))
+    return _row(txn.fetchone()), False
 
 
 def _delete_txn(txn: Any, space_id: str) -> bool:
@@ -454,7 +452,7 @@ class BlockedCommunitiesAdmin:
         return space_id
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        cursor = query_of(call, "cursor")
+        cursor = call.query("cursor")
         after = None if cursor is None else decode_cursor(cursor)
         rows = await self._blocked.page(after, PAGE_SIZE + 1)
         answer: dict[str, Any] = {"v": 1, "items": [row.body() for row in rows[:PAGE_SIZE]]}

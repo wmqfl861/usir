@@ -146,6 +146,20 @@ def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
     assert select(config, ["docs/trace/04-accounts.md"]) == ["tools"]
 
 
+def test_what_ships_is_checked_for_trackers_when_its_packages_change() -> None:
+    # tools/tests/test_no_tracking.py
+    config = load_config()
+    for path in (
+        "app/pubspec.lock",
+        "app/licenses/gradle.yaml",
+        "core/Cargo.lock",
+        "server/directory/Cargo.lock",
+        "web/admin/package-lock.json",
+        "web/site/package-lock.json",
+    ):
+        assert "tools" in select(config, [path]), path
+
+
 def test_orchestrator_changes_run_everything() -> None:
     config = load_config()
     assert select(config, [".github/workflows/ci.yml"]) == list(config.pipelines)

@@ -1529,6 +1529,19 @@ impl Server {
         Ok(version.to_string())
     }
 
+    /// The client of `device` starts: it uploads to the key backup version
+    /// whose key it holds from now on, also when another one took over from
+    /// the version it uploaded to before.
+    pub(super) fn resume_key_uploads(&mut self, user: &UserId, device: &DeviceId) {
+        let device = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device));
+        if let Some(device) = device {
+            device.uploading = device.backup_key.as_ref().map(|held| held.version);
+        }
+    }
+
     /// `device` uploads the sessions it holds and does not count as backed
     /// up, as the real client does after each sync, to the version it
     /// uploads to. A copy from an earlier message index replaces the one

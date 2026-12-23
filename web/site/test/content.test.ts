@@ -1,9 +1,10 @@
 // @vitest-environment node
 // SPDX-License-Identifier: AGPL-3.0-only
 // The text pages and the home page (content/): each is there in Chinese and in English
-// with the same sections, its links stay on the website and in its language, and the
+// with the same sections, its links stay on the website and in its language, the
 // self-hosting guide says only what the installer, the backup script and usir-admin can
-// do.
+// do and asks for the server that the deployment's README asks for, and the page about
+// appeals gives the appeal period of the module.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -82,6 +83,16 @@ describe.each(NAMES.map((name) => [name]))("%s", (name) => {
     const english = `${en.title}\n${en.body.text}`.replaceAll("U社", "");
     expect(english).not.toMatch(/\p{Script=Han}/u);
     expect(`${zh.title}${zh.body.text}`).toMatch(/\p{Script=Han}/u);
+  });
+});
+
+describe("the page about appeals", () => {
+  it("gives the appeal period that the module has unless an operator changes it", () => {
+    const accounts = read("server/synapse-modules/usir_synapse/governance/accounts.py");
+    const days = /APPEAL_PERIOD_DAYS,\n\s+(\d+),/.exec(accounts)?.[1];
+    expect(days).toBeDefined();
+    expect(TEXTS.zh.appeals.body.text).toContain(`从暂停的时候算起 ${days} 天`);
+    expect(TEXTS.en.appeals.body.text).toContain(`${days} days from the suspension`);
   });
 });
 
@@ -192,6 +203,25 @@ describe("the self-hosting guide", () => {
         }
       }
     }
+  });
+
+  it("asks for the server and the disk that the deployment's README asks for", () => {
+    /** What stands under a heading, up to the next one. */
+    const section = (page: Document) =>
+      /<h3 id="minimum">[\s\S]*?(?=<h[23][ >])/.exec(page.body.text)?.[0] ?? "";
+    const readme = /^### 最低配置\n([\s\S]*?)^#/m.exec(read("server/deploy/README.md"))?.[1] ?? "";
+    const [, cores, memory, disk] =
+      /^\*\*(\d+) 核、(\d+) GB 内存、(\d+) GB 磁盘。\*\*/.exec(readme.trim()) ?? [];
+    expect(disk).toBeDefined();
+    const [zh, en] = pages.map(section) as [string, string];
+    expect(zh).toContain(`<strong>${cores} 核、${memory} GB 内存、${disk} GB 磁盘。</strong>`);
+    expect(en).toContain(
+      `<strong>${cores} CPU core, ${memory} GB of memory and ${disk} GB of disk.</strong>`,
+    );
+    const amounts = [...readme.matchAll(/约[占 ]*([\d.]+ GB)/g)].map((m) => m[1]);
+    expect(amounts.length).toBeGreaterThan(2);
+    expect([...zh.matchAll(/约[占 ]*([\d.]+ GB)/g)].map((m) => m[1])).toEqual(amounts);
+    expect([...en.matchAll(/about ([\d.]+ GB)/gi)].map((m) => m[1])).toEqual(amounts);
   });
 
   it("downloads the installer the way the deployment's README does", () => {

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/list_changes.dart';
+
+/// The account IDs that U社 gives out (contracts/formats/account-id.md).
+final _account = RegExp(
+  r'^@(u[a-z2-7]{16}|k[a-z2-7]{32}):(usir|community)\.example$',
+);
+
+void main() {
+  test('the accounts have the shape of real ones, on reserved servers', () {
+    final people = DemoPerson.values.map((person) => person.id);
+    final members = demoCommunities()
+        .expand((community) => community.memberList)
+        .map((member) => member.userId!);
+    for (final id in [...people, ...members]) {
+      expect(id, matches(_account));
+    }
+    expect(people.toSet(), hasLength(DemoPerson.values.length));
+  });
+
+  test('there is a chat in every state, with every alert and message', () {
+    final chats = demoChats();
+    expect(chats.map((chat) => chat.chatId).toSet(), hasLength(chats.length));
+    expect(chats.map((c) => c.state).toSet(), ChatState.values.toSet());
+    expect(chats.expand((c) => c.alerts).toSet(), ChatAlert.values.toSet());
+    final last = chats.map((c) => c.lastMessage).nonNulls;
+    expect(last.map((m) => m.kind).toSet(), PreviewKind.values.toSet());
+    expect(last.map((m) => m.path).toSet(), {...MessagePath.values, null});
+    final times = [
+      for (final chat in chats)
+        ?chat.lastMessage?.sentAtMs ?? chat.request?.sentAtMs,
+    ];
+    expect(times, [...times]..sort((a, b) => b.compareTo(a)));
+  });
+
+  test('there is a community in every state, role and way to join', () {
+    final views = demoCommunities().map((community) => community.current);
+    expect(views.map((v) => v.state.runtimeType).toSet(), hasLength(9));
+    expect(views.map((v) => v.role).toSet(), CommunityRole.values.toSet());
+    expect(views.map((v) => v.joinMode).toSet(), JoinMode.values.toSet());
+    expect(
+      views.map((v) => v.communityId).toSet(),
+      DemoCommunity.values.map((community) => community.id).toSet(),
+    );
+  });
+
+  test('the lists of a community agree with its view', () async {
+    final core = demoCore();
+    final hiking = await core.communitiesApi.openCommunity(
+      communityId: DemoCommunity.hiking.id,
+    );
+    final view = await hiking.view().first;
+    final applications = <JoinApplication>[];
+    for (final change in await hiking.applications().first) {
+      applyApplicationChange(applications, change);
+    }
+    expect(applications, hasLength(view.applications));
+    expect(view.hints, contains(const CommunityHint.membersWaiting(count: 1)));
+    final members = <MemberEntry>[];
+    for (final change in await hiking.members().first) {
+      applyMemberChange(members, change);
+    }
+    expect(members.first.role, CommunityRole.owner);
+    expect(members.last.invited, isTrue);
+    expect(members.singleWhere((m) => m.isMe).userId, DemoPerson.me.id);
+  });
+
+  test('the notices lead to chats and communities that are there', () {
+    final notices = demoNotices();
+    expect(notices.map((n) => n.kind).toSet(), NoticeKind.values.toSet());
+    final chats = demoChats().map((chat) => chat.chatId);
+    for (final notice in notices) {
+      switch (notice.kind) {
+        case NoticeKind.dmRequest || NoticeKind.identityChanged:
+          expect(chats, contains(notice.subjectId));
+        case NoticeKind.joinRequest || NoticeKind.report:
+          expect(
+            DemoCommunity.values.map((community) => community.id),
+            contains(notice.subjectId),
+          );
+        case NoticeKind.operatorAnnouncement:
+          break;
+      }
+    }
+  });
+
+  test('the directory has several pages, and its cards open', () async {
+    final core = demoCore();
+    final first = await core.directoryApi.search(query: const DirectoryQuery());
+    expect(first.nextCursor, isNotNull);
+    final keys = demoCategories.map((category) => category.key).toSet();
+    for (final card in demoCards()) {
+      expect(keys, contains(card.category));
+      final preview = await core.communitiesApi.previewCommunity(
+        communityId: card.communityId,
+      );
+      expect(preview.name, card.name);
+    }
+  });
+
+  test('the links open', () async {
+    final core = demoCore();
+    expect(
+      await core.openLink(link: demoUserLink(DemoPerson.ada)),
+      LinkTarget.user(userId: DemoPerson.ada.id),
+    );
+    expect(
+      await core.openLink(link: demoCommunityLink(DemoCommunity.film)),
+      LinkTarget.community(communityId: DemoCommunity.film.id),
+    );
+  });
+
+  test('its times count back from the clock', () {
+    final now = DateTime(2026, 7, 1, 14, 30);
+    withClock(Clock.fixed(now), () {
+      expect(demoTime(Duration.zero), now.millisecondsSinceEpoch);
+      expect(
+        demoChats().first.lastMessage!.sentAtMs,
+        now.subtract(const Duration(minutes: 3)).millisecondsSinceEpoch,
+      );
+    });
+  });
+}

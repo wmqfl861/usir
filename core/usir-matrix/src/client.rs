@@ -74,7 +74,7 @@ use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of,
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
-use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
+use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Some events of one room, as the SDK made them.
 type Timeline<'a> = (&'a MatrixRoomId, &'a [TimelineEvent]);
@@ -173,6 +173,8 @@ pub struct MatrixClient {
     /// interface for: exporting an inbound Megolm session, and when this
     /// device saw each session used ([`crate::history`]).
     crypto_store: Arc<DynCryptoStore>,
+    /// The room keys that matrix-sdk is uploading to the key backup.
+    handed_out: Arc<HandedOut>,
     history: Arc<History>,
     /// One history invite at a time, each with its own cutoff. A restore
     /// from the key backup holds it around each room's download: the SDK
@@ -227,6 +229,7 @@ impl MatrixClient {
             base,
             rules: stores.rules,
             crypto_store: stores.crypto,
+            handed_out: stores.handed_out,
             history,
             history_lock: AsyncMutex::new(()),
             rule_lock: AsyncMutex::new(()),
@@ -246,6 +249,7 @@ impl MatrixClient {
             client: &self.client,
             base: &self.base,
             store: self.crypto_store.as_ref(),
+            handed_out: &self.handed_out,
             pause: &self.pause,
             user: self.own_user()?,
         })
@@ -802,6 +806,7 @@ struct Stores {
     config: StoreConfig,
     /// The crypto store without its wrapper.
     crypto: Arc<DynCryptoStore>,
+    handed_out: Arc<HandedOut>,
     rules: Arc<KeyRules>,
     pause: Arc<RotationPause>,
 }
@@ -821,6 +826,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let crypto = crypto.into_crypto_store();
     let pause = Arc::new(RotationPause::load(crypto.as_ref()).await?);
     let rules = Arc::new(KeyRules::new(Arc::clone(&pause)));
+    let handed_out = Arc::new(HandedOut::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
         .state_store(KeyRuleStateStore::new(state.into_state_store(), Arc::clone(&rules)))
@@ -829,12 +835,14 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             Arc::clone(&rules),
             Arc::clone(history),
             Arc::clone(&pause),
+            Arc::clone(&handed_out),
         ))
         .event_cache_store(event_cache)
         .media_store(media);
     Ok(Stores {
         config,
         crypto,
+        handed_out,
         rules,
         pause,
     })

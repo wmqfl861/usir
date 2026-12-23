@@ -473,9 +473,10 @@ struct Device {
     /// The master key of every account the user verified in person, while
     /// the account uses it.
     in_person: HashMap<UserId, MasterKey>,
-    /// The master key the user confirmed last or verified in person, of
-    /// every account that is no key identity, whatever it uses now.
-    accepted: HashMap<UserId, MasterKey>,
+    /// The master key the user confirmed last or verified in person, and
+    /// which of the two, of every account that is no key identity, whatever
+    /// it uses now.
+    accepted: HashMap<UserId, (MasterKey, Source)>,
     /// Per root ID of an unbound key identity verified in person, the
     /// current key scanned, until a declaration is seen.
     scanned: HashMap<String, Scan>,
@@ -675,6 +676,15 @@ impl Source {
             Self::Confirmed | Self::InPerson => false,
         }
     }
+
+    /// Where the same comes from when it is accepted once more, `from`
+    /// there: what was verified in person stays so.
+    fn accepted_again(self, from: Self) -> Self {
+        match self {
+            Self::InPerson => self,
+            _ => from,
+        }
+    }
 }
 
 /// What is remembered for a root ID.
@@ -707,6 +717,10 @@ impl RootMemory {
     }
 
     fn set_account(&mut self, user: &UserId, master_key: &MasterKey, ts: i64, from: Source) {
+        let from = match self.account(user) {
+            Some(known) if known.master_key == *master_key => known.from.accepted_again(from),
+            _ => from,
+        };
         self.accounts.retain(|account| account.user != *user);
         if self.accounts.len() == MAX_ACCOUNTS {
             self.accounts.remove(0);
@@ -722,8 +736,11 @@ impl RootMemory {
     /// Accepts `chain` from `from`, keeping only a pending extension that
     /// still extends it.
     fn accept(&mut self, chain: &[IdentityPublicKey], from: Source) {
+        self.chain_from = match self.chain.compare(chain) {
+            ChainComparison::Same => self.chain_from.accepted_again(from),
+            _ => from,
+        };
         self.chain = KnownChain::Keys(chain.to_vec());
-        self.chain_from = from;
         if self
             .pending
             .as_ref()
@@ -1003,9 +1020,22 @@ impl Device {
             master_key: fetched.master_key.clone(),
             verified: (signed && signatures_count) || in_person,
             verified_in_person: in_person,
-            accepted: self.accepted.get(user).cloned(),
+            accepted: self.accepted.get(user).map(|(master_key, _)| master_key.clone()),
+            accepted_in_person: self.accepted_from(user) == Some(Source::InPerson),
             key_identity,
         }
+    }
+
+    /// Where what a check of `user` compares with came from.
+    fn accepted_from(&self, user: &UserId) -> Option<Source> {
+        let Some(root) = root_id_of(user) else {
+            return self.accepted.get(user).map(|(_, from)| *from);
+        };
+        if self.scanned.contains_key(root) {
+            return Some(Source::InPerson);
+        }
+        let memory = self.roots.get(root)?;
+        Some(memory.account(user).map_or(memory.chain_from, |account| account.from))
     }
 
     /// The check of `user` from `fetched`, read against what is remembered
@@ -1026,10 +1056,15 @@ impl Device {
 
     /// The user accepts `master_key` for an account that is no key identity:
     /// for one, what is remembered for its root ID says so.
-    fn accept(&mut self, user: &UserId, master_key: &MasterKey) {
-        if root_id_of(user).is_none() {
-            self.accepted.insert(user.clone(), master_key.clone());
+    fn accept(&mut self, user: &UserId, master_key: &MasterKey, from: Source) {
+        if root_id_of(user).is_some() {
+            return;
         }
+        let from = match self.accepted.get(user) {
+            Some((known, earlier)) if known == master_key => earlier.accepted_again(from),
+            _ => from,
+        };
+        self.accepted.insert(user.clone(), (master_key.clone(), from));
     }
 
     /// Stores `check` as the last check of `user` and sends
@@ -2014,7 +2049,7 @@ impl IdentityProvider for FakeIdentity {
             memory.set_account(user, &master_key, *ts, Source::Confirmed);
             device.scanned.remove(root);
         }
-        device.accept(user, &master_key);
+        device.accept(user, &master_key, Source::Confirmed);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),
@@ -2094,7 +2129,7 @@ impl IdentityProvider for FakeIdentity {
             }
         }
         device.in_person.insert(user.clone(), master_key.clone());
-        device.accept(user, master_key);
+        device.accept(user, master_key, Source::InPerson);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),

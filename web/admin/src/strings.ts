@@ -191,12 +191,13 @@ export const COMMUNITY_TEXT = {
   choose: "确定",
   close: "关闭社群",
   closeHint:
-    "关闭不能撤销：社群从目录下架，成员被移出，房间被删除，服务器不再重建它。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
+    "关闭不能撤销：社群从目录下架，谁也不能再在里面发言，成员被移出，十来分钟后频道连同消息和文件一起删除，服务器不再重建它。已经收到的举报和证据不受影响。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
   spaceIdLabel: "社群的空间 ID",
   spaceIdPlaceholder: "! 开头的房间 ID",
   badSpaceId: "这不是房间 ID，格式是 ! 开头的一串字母、数字和 ._~+/=:-。",
   confirmClose: (spaceId: string) => `确认关闭：请再输入一遍空间 ID ${spaceId}`,
-  closed: "已经关闭，服务器会在后台移出成员、删除房间。",
+  closed:
+    "已经关闭。服务器在后台移出成员，大的社群要几分钟，再过十来分钟删除频道。社群的空间再留几天（天数在“保留期”里），让当时没有联网的成员也能知道。",
   blockedNow: "已经屏蔽，见下面的“屏蔽的社群”。",
   blocked: "屏蔽的社群",
   blockHint:
@@ -311,6 +312,8 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "community.retention_default_days": "新社群的聊天频道，消息默认保存多少天",
   "community.retention_min_days": "群主给聊天频道设的保留期最短多少天",
   "community.retention_max_days": "群主给聊天频道设的保留期最长多少天，设得更长的按这个算",
+  "community.dissolved_days":
+    "社群解散或关闭以后，它的空间再留多少天。这几天里，当时没有联网的成员还能知道它解散了，也还能举报它；频道连同消息和文件十来分钟后就删除，不受这一项影响",
   "media.system_days": "上传前没有登记用途的文件，多少天后删掉",
   "media.account_bytes": "每个账号在这台服务器上能放的文件总量",
   "media.community_bytes": "每个社群在这台服务器上的文件空间（它在这台服务器上的成员合计）",
