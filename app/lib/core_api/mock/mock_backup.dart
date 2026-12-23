@@ -1,8 +1,634 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
+import '../generated/api/app.dart';
 import '../generated/api/backup.dart';
+import '../generated/api/conversation.dart';
+import '../generated/api/error.dart';
+import '../generated/api/security.dart';
+import '../generated/api/task.dart';
+import 'mock_conversation.dart';
+import 'mock_security.dart';
 import 'mock_support.dart';
+import 'mock_task.dart';
+
+/// The errors of backups, of moving to a new phone and of restoring from
+/// the server that the mocks throw besides those of every module
+/// ([MockErrors]) and [MockSecurityErrors]: the codes of
+/// `core/usir-ffi/src/api/backup.rs`.
+abstract final class MockBackupErrors {
+  /// This is no backup file of this app.
+  static const notABackup = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_BACKUP_NOT_A_BACKUP',
+    message: 'not a backup file (mock core)',
+  );
+
+  /// The password is wrong.
+  static const wrongPassword = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_BACKUP_WRONG_PASSWORD',
+    message: 'the password is wrong (mock core)',
+  );
+
+  /// The file is not complete or was changed.
+  static const damaged = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_BACKUP_DAMAGED',
+    message: 'the file is damaged (mock core)',
+  );
+
+  /// The file holds something that no version of this app writes.
+  static const malformed = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_BACKUP_MALFORMED',
+    message: 'the file holds something unknown (mock core)',
+  );
+
+  /// A newer version of the app wrote the file.
+  static const newerFormat = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_BACKUP_NEWER_FORMAT',
+    message: 'a newer version of the app wrote the file (mock core)',
+  );
+
+  /// The file cannot be imported here, only read.
+  static const notOwn = UsirError(
+    kind: ErrorKind.forbidden,
+    code: 'USIR_BACKUP_NOT_OWN',
+    message: 'the file can only be read here (mock core)',
+  );
+
+  /// The file holds no key of a key identity.
+  static const noKey = UsirError(
+    kind: ErrorKind.notFound,
+    code: 'USIR_BACKUP_NO_KEY',
+    message: 'the file holds no key identity (mock core)',
+  );
+
+  /// The QR code is not of the phone that is taking this account over.
+  static const migrationOtherPhone = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_BACKUP_MIGRATION_OTHER_PHONE',
+    message: 'this is not the new phone of the account (mock core)',
+  );
+
+  /// The two phones do not reach each other.
+  static const migrationNotNearby = UsirError(
+    kind: ErrorKind.network,
+    code: 'USIR_BACKUP_MIGRATION_NOT_NEARBY',
+    message: 'the phones do not reach each other (mock core)',
+  );
+
+  /// The other phone is not the account's old one, or the numbers differ.
+  static const migrationRefused = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_BACKUP_MIGRATION_REFUSED',
+    message: 'the other phone was refused (mock core)',
+  );
+
+  /// The account has set up neither a recovery key nor a password.
+  static const recoveryDisabled = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_MATRIX_RECOVERY_DISABLED',
+    message: 'the account has set up no recovery (mock core)',
+  );
+
+  /// The server describes the copy of the keys as this app never does.
+  static const recoveryParamsRejected = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_MATRIX_RECOVERY_PARAMS_REJECTED',
+    message: 'the copy of the keys is not one of this app (mock core)',
+  );
+
+  /// The text is no recovery key, and the account has one.
+  static const recoveryKeyMalformed = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_MATRIX_RECOVERY_KEY_MALFORMED',
+    message: 'this is no recovery key (mock core)',
+  );
+
+  /// It is not the account's present recovery key or password.
+  static const recoverySecretWrong = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_MATRIX_RECOVERY_SECRET_WRONG',
+    message: 'the recovery key or password is wrong (mock core)',
+  );
+
+  /// The copy of the keys does not hold the encryption identity.
+  static const recoveryIncomplete = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_MATRIX_RECOVERY_INCOMPLETE',
+    message: 'the copy lacks the encryption identity (mock core)',
+  );
+
+  /// The copy holds another encryption identity than the server shows.
+  static const crossSigningMismatch = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_MATRIX_CROSS_SIGNING_MISMATCH',
+    message: 'the copy holds another encryption identity (mock core)',
+  );
+}
+
+/// What came over in the mocks, unless a test says otherwise.
+const mockTransferReport = TransferReport(
+  conversations: 2,
+  messages: 40,
+  messageKeys: 3,
+  leftOut: 0,
+  needsUpdate: false,
+  unsent: 0,
+  noMessageKeys: false,
+);
+
+/// A backup file or key file as the mocks know it, by its path in
+/// [MockPhone.files].
+class MockBackup {
+  const MockBackup({
+    required this.userId,
+    required this.password,
+    this.key,
+    this.keyFile = false,
+    this.encryptionIdentity = 1,
+    this.createdAtMs = 1797465600000,
+    this.damaged = false,
+    this.openError,
+    this.report = mockTransferReport,
+    this.conversations = const [
+      ArchivedConversation(
+        conversationId: 'mock-archived-chat',
+        kind: ArchivedKind.chat,
+        name: 'Alice',
+        lastActivityAtMs: 1797465000000,
+      ),
+      ArchivedConversation(
+        conversationId: 'mock-archived-channel',
+        kind: ArchivedKind.channel,
+        name: 'general',
+        communityName: '读书会',
+        lastActivityAtMs: 1797460000000,
+      ),
+    ],
+  });
+
+  /// The account it is of.
+  final String userId;
+
+  /// What opens it.
+  final String password;
+
+  /// The key of a key identity in it ([MockMnemonics]).
+  final int? key;
+
+  /// Whether it is a key file, which holds nothing but [key].
+  final bool keyFile;
+
+  /// Which encryption identity of a regular account it holds
+  /// ([MockPhone.encryptionIdentity]); `null` for none.
+  final int? encryptionIdentity;
+
+  /// When it was exported.
+  final int createdAtMs;
+
+  /// Part of it is unreadable: importing ends with
+  /// [MockBackupErrors.damaged], unless the user accepts that.
+  final bool damaged;
+
+  /// What opening it fails with, for example [MockBackupErrors.newerFormat].
+  final UsirError? openError;
+
+  /// What importing it gives.
+  final TransferReport report;
+
+  /// What is in it.
+  final List<ArchivedConversation> conversations;
+}
+
+/// A task of the mock core with a result. It runs through by itself unless
+/// the test holds it ([MockBackupApi.holdTasks]): then the test drives it
+/// with [report] and [finish].
+class _MockResultTask<T> with MockOpaque {
+  _MockResultTask(this._result, {required bool held, required String stage}) {
+    if (held) return;
+    scheduleMicrotask(() {
+      report(TaskProgress(done: BigInt.one, total: BigInt.two, stage: stage));
+      report(TaskProgress(done: BigInt.two, total: BigInt.two, stage: stage));
+      finish();
+    });
+  }
+
+  final T Function() _result;
+  final _task = MockTaskHandle();
+  late final T _given;
+
+  /// Whether the app asked the task to stop.
+  bool get cancelRequested => _task.cancelRequested;
+
+  /// Whether the task has ended.
+  bool get ended => _task.ended;
+
+  /// Sends a progress update to the listeners.
+  void report(TaskProgress progress) => _task.report(progress);
+
+  /// Ends the task: with its result, or with [error].
+  void finish([UsirError? error]) {
+    if (ended) return;
+    if (error == null) {
+      try {
+        _given = _result();
+      } on UsirError catch (refused) {
+        return _task.finish(refused);
+      }
+    }
+    _task.finish(error);
+  }
+
+  Stream<TaskProgress> progress() => _task.progress();
+
+  Future<void> cancel() => _task.cancel();
+
+  Future<T> wait() async {
+    await _task.wait();
+    return _given;
+  }
+}
+
+/// The mock of [TransferTask].
+class MockTransferTask extends _MockResultTask<TransferReport>
+    implements TransferTask {
+  MockTransferTask._(super._result, {required super.held})
+    : super(stage: 'messages');
+}
+
+/// The mock of [ReadOnlyTask].
+class MockReadOnlyTask extends _MockResultTask<ReadOnlyArchive>
+    implements ReadOnlyTask {
+  MockReadOnlyTask._(super._result, {required super.held})
+    : super(stage: 'messages');
+
+  bool _handedOut = false;
+
+  @override
+  Future<ReadOnlyArchive> wait() async {
+    final archive = await super.wait();
+    if (_handedOut) throw MockErrors.notFound;
+    _handedOut = true;
+    return archive;
+  }
+}
+
+/// The mock of [BackupFile]: [file], opened with its password.
+class MockBackupFile with MockOpaque implements BackupFile {
+  MockBackupFile._(this._api, this.file);
+
+  final MockBackupApi _api;
+
+  /// The file.
+  final MockBackup file;
+
+  @override
+  BackupInfo info() {
+    final phone = _api.phone;
+    return BackupInfo(
+      userId: file.userId,
+      createdAtMs: file.createdAtMs,
+      keyFile: file.keyFile,
+      origin: phone.originOf(file),
+      canLogIn: file.key != null && phone.session.value.userId == null,
+    );
+  }
+
+  @override
+  Future<void> logIn() async {
+    final key = file.key;
+    if (key == null) throw MockBackupErrors.noKey;
+    _api.phone.signInWithKey(key, MockPhone.serverOf(file.userId));
+  }
+
+  @override
+  Future<TransferTask> importIntoAccount({required bool acceptDamaged}) async {
+    if (info().origin == BackupOrigin.unknown) throw MockBackupErrors.notOwn;
+    return _api._transfer(() {
+      if (file.damaged && !acceptDamaged) throw MockBackupErrors.damaged;
+      if (info().origin == BackupOrigin.own) {
+        _api.phone.updateSecurity(encryption: EncryptionState.ready);
+      }
+      return file.report;
+    });
+  }
+
+  @override
+  Future<ReadOnlyTask> openReadOnly() async {
+    final task = MockReadOnlyTask._(
+      () => MockReadOnlyArchive._(_api, info(), file),
+      held: _api.holdTasks,
+    );
+    _api.readings.add(task);
+    return task;
+  }
+}
+
+/// The mock of [ReadOnlyArchive]: the conversations of [file].
+class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
+  MockReadOnlyArchive._(this._api, this._info, this.file);
+
+  final MockBackupApi _api;
+  final BackupInfo _info;
+
+  /// The file.
+  final MockBackup file;
+
+  /// The conversations opened so far, by ID.
+  final Map<String, MockConversation> opened = {};
+
+  @override
+  BackupInfo info() => _info;
+
+  @override
+  Future<List<ArchivedConversation>> conversations() async =>
+      file.keyFile ? const [] : file.conversations;
+
+  @override
+  Future<Conversation> openConversation({
+    required String conversationId,
+  }) async {
+    final known = (await conversations()).any(
+      (conversation) => conversation.conversationId == conversationId,
+    );
+    if (!known) throw MockErrors.notFound;
+    return opened.putIfAbsent(
+      conversationId,
+      () => MockConversation(conversationId),
+    );
+  }
+
+  @override
+  Future<TransferTask> exportAgain({
+    required String path,
+    required String password,
+  }) async {
+    MockPhone.requireStrong(password);
+    return _api._transfer(() {
+      // It holds the messages only, so nobody can import it.
+      _api.phone.files[path] = MockBackup(
+        userId: file.userId,
+        password: password,
+        encryptionIdentity: null,
+        createdAtMs: file.createdAtMs,
+        report: file.report,
+        conversations: file.conversations,
+      );
+      return file.report;
+    });
+  }
+}
+
+/// The mock of [Migration]. The test plays the other phone with [connect],
+/// [report] and [finish].
+class MockMigration with MockOpaque implements Migration {
+  MockMigration._({
+    required this.isNewPhone,
+    required MigrationState first,
+    required this._onDone,
+  }) : _states = MockProgression(
+         first,
+         isLast: (state) =>
+             state is MigrationState_Done || state is MigrationState_Failed,
+       );
+
+  /// Whether this phone is the new one, which shows the QR code and asks
+  /// the user about the numbers.
+  final bool isNewPhone;
+
+  final MockProgression<MigrationState> _states;
+  final void Function() _onDone;
+  int _codes = 1;
+
+  /// Where it stands.
+  MigrationState get state => _states.value;
+
+  static MigrationState _qrCode(int number) => MigrationState.showQrCode(
+    code: MigrationQrCode(
+      content: 'usir://m#1/mock-migration-code-$number',
+      deviceId: 'MOCKNEWPHONEAAAA',
+      expiresAtMs: 1797465600000 + number * 120000,
+    ),
+  );
+
+  /// The new phone shows another QR code: the one before expired, or an
+  /// attempt with it failed.
+  void showNextQrCode() {
+    if (isNewPhone) _states.value = _qrCode(++_codes);
+  }
+
+  /// The two phones find each other. With a regular account both then show
+  /// [digits].
+  void connect({String? digits}) {
+    _states.value = const MigrationState.connecting();
+    if (digits != null) {
+      _states.value = MigrationState.compareNumbers(
+        digits: digits,
+        ask: isNewPhone,
+      );
+    }
+  }
+
+  /// How far the data is on its way.
+  void report(TaskProgress progress) =>
+      _states.value = MigrationState.transferring(progress: progress);
+
+  /// It ends: with everything moved, or with [error].
+  void finish({UsirError? error, TransferReport report = mockTransferReport}) {
+    if (_states.ended) return;
+    if (error == null) _onDone();
+    _states.value = error == null
+        ? MigrationState.done(report: report)
+        : MigrationState.failed(error: error);
+  }
+
+  @override
+  Stream<MigrationState> states() => _states.stream();
+
+  @override
+  Future<void> confirmNumbers({required bool same}) async {
+    if (state case MigrationState_CompareNumbers(ask: true)) {
+      if (same) {
+        report(TaskProgress(done: BigInt.zero, stage: 'keys'));
+      } else {
+        finish(error: MockBackupErrors.migrationRefused);
+      }
+    } else {
+      throw MockErrors.invalidInput;
+    }
+  }
+
+  @override
+  Future<void> cancel() async => finish(error: MockErrors.cancelled);
+
+  @override
+  void dispose() {
+    finish(error: MockErrors.cancelled);
+    super.dispose();
+  }
+}
 
 /// The mock of [BackupApi], on fake data in memory. WP4 adds a fake here
 /// for every function it gives the Rust object.
-class MockBackupApi with MockOpaque implements BackupApi {}
+///
+/// The files are those of [phone] ([MockPhone.files]): tests put them there,
+/// and exporting writes them. Tasks run through by themselves, unless
+/// [holdTasks] is set: the tests then end the ones in [transfers] and
+/// [readings]. In [migrations] the test plays the other phone.
+class MockBackupApi with MockOpaque implements BackupApi {
+  /// The phone; [MockUsirApp] puts its own here.
+  MockPhone phone = MockPhone();
+
+  /// The tasks started from now on wait for the test.
+  bool holdTasks = false;
+
+  /// The exports, imports and restores started so far, the latest last.
+  final List<MockTransferTask> transfers = [];
+
+  /// The files opened to be read so far, the latest last.
+  final List<MockReadOnlyTask> readings = [];
+
+  /// The moves from phone to phone started so far, the latest last.
+  final List<MockMigration> migrations = [];
+
+  /// The QR codes of the phone that is taking the account over;
+  /// [MockUsirApp.openLink] adds those that it takes with
+  /// [LinkEntry.migrationScan].
+  final Set<String> migrationLinks = {};
+
+  /// Whether the server has no backup of the message keys that this phone
+  /// can open.
+  bool noMessageKeys = false;
+
+  /// What [restoreFromServer] fails with, for example
+  /// [MockBackupErrors.recoveryIncomplete].
+  UsirError? restoreError;
+
+  /// What [exportContacts] writes.
+  ContactsReport contacts = const ContactsReport(contacts: 5, communities: 2);
+
+  MockTransferTask _transfer(TransferReport Function() result) {
+    final task = MockTransferTask._(result, held: holdTasks);
+    transfers.add(task);
+    return task;
+  }
+
+  @override
+  Future<TransferTask> exportBackup({
+    required String path,
+    required String password,
+  }) async {
+    MockPhone.requireStrong(password);
+    final security = phone.security.value;
+    if (security.keyReplacement == KeyReplacement.underWay) {
+      throw MockSecurityErrors.keyRotationUnderWay;
+    }
+    return _transfer(() {
+      phone.files[path] = MockBackup(
+        userId: phone.session.value.userId!,
+        password: password,
+        key: phone.key,
+        encryptionIdentity: security.encryption == EncryptionState.ready
+            ? phone.encryptionIdentity
+            : null,
+      );
+      return mockTransferReport;
+    });
+  }
+
+  @override
+  Future<BackupFile> openBackup({
+    required String path,
+    required String password,
+  }) async => MockBackupFile._(this, phone.openFile(path, password));
+
+  MockMigration _migration({
+    required bool isNewPhone,
+    required MigrationState first,
+  }) {
+    final migration = MockMigration._(
+      isNewPhone: isNewPhone,
+      first: first,
+      onDone: () {
+        if (isNewPhone) {
+          phone.updateSecurity(encryption: EncryptionState.ready);
+        }
+      },
+    );
+    migrations.add(migration);
+    return migration;
+  }
+
+  @override
+  Future<Migration> receiveFromOldPhone() async {
+    if (phone.session.value.phase != SessionPhase.takeoverPending) {
+      throw MockErrors.invalidInput;
+    }
+    return _migration(isNewPhone: true, first: MockMigration._qrCode(1));
+  }
+
+  @override
+  Future<Migration> sendToNewPhone({required String link}) async {
+    phone.throwServerError();
+    if (!migrationLinks.contains(link)) {
+      throw MockBackupErrors.migrationOtherPhone;
+    }
+    return _migration(
+      isNewPhone: false,
+      first: const MigrationState.connecting(),
+    );
+  }
+
+  @override
+  Future<TransferTask> restoreFromServer({String? secret}) async {
+    phone.throwServerError();
+    _checkRecovery(secret);
+    final error = restoreError;
+    if (error != null) throw error;
+    return _transfer(() {
+      phone.updateSecurity(encryption: EncryptionState.ready);
+      return TransferReport(
+        conversations: mockTransferReport.conversations,
+        // They come as the app opens the conversations.
+        messages: 0,
+        messageKeys: noMessageKeys ? 0 : mockTransferReport.messageKeys,
+        leftOut: 0,
+        needsUpdate: false,
+        unsent: 0,
+        noMessageKeys: noMessageKeys,
+      );
+    });
+  }
+
+  void _checkRecovery(String? secret) {
+    if (phone.key != null) return;
+    final security = phone.security.value;
+    if (secret == null) {
+      if (security.encryption == EncryptionState.ready) return;
+      throw MockSecurityErrors.crossSigningNotHeld;
+    }
+    final expected = phone.recoverySecret;
+    if (security.recovery == RecoveryState.missing || expected == null) {
+      throw MockBackupErrors.recoveryDisabled;
+    }
+    // Spaces in a recovery key do not count, and its length shows whether
+    // the text can be one.
+    String plain(String text) => security.recovery == RecoveryState.key
+        ? text.replaceAll(RegExp(r'\s'), '')
+        : text.trim();
+    if (plain(secret) == plain(expected)) return;
+    throw security.recovery == RecoveryState.key &&
+            plain(secret).length != plain(expected).length
+        ? MockBackupErrors.recoveryKeyMalformed
+        : MockBackupErrors.recoverySecretWrong;
+  }
+
+  @override
+  Future<ContactsReport> exportContacts({required String path}) async =>
+      contacts;
+}

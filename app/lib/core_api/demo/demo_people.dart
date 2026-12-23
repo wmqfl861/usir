@@ -36,6 +36,9 @@ enum DemoPerson {
 
   /// The display name.
   final String? nickname;
+
+  /// The server the account is on.
+  String get server => id.substring(id.indexOf(':') + 1);
 }
 
 /// The moment [ago] before now, as C1 gives times: in milliseconds since the
