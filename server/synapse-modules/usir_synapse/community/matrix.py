@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 StateFilter = Iterable[tuple[str, str | None]]
 
+#: How many changes of a member's name and picture are looked back over (``Rooms.entered``):
+#: a server can send as many of them as it likes.
+MAX_NAMES = 200
+
 
 @dataclass(frozen=True)
 class StateEvent:
@@ -36,6 +40,8 @@ class StateEvent:
     depth: int
     #: Where this server stored the event, in the order of all its events.
     stored: int = 0
+    #: The state event it replaced, if any.
+    replaced: str | None = None
 
     @property
     def membership(self) -> str | None:
@@ -45,6 +51,7 @@ class StateEvent:
 
 def state_event(event: Any) -> StateEvent:
     """A ``StateEvent`` from a Synapse event (``EventBase``)."""
+    replaced = event.unsigned.get("replaces_state")
     return StateEvent(
         event_id=event.event_id,
         type=event.type,
@@ -54,6 +61,7 @@ def state_event(event: Any) -> StateEvent:
         origin_server_ts=int(event.origin_server_ts),
         depth=int(event.depth),
         stored=int(event.internal_metadata.stream_ordering or 0),
+        replaced=replaced if isinstance(replaced, str) else None,
     )
 
 
@@ -126,6 +134,10 @@ class Rooms(Protocol):
     ) -> None:
         """An unencrypted to-device message to every device of ``user_id``, who may be
         on another server and need not share a room with ``sender``."""
+
+    async def entered(self, member: StateEvent) -> StateEvent:
+        """The join with which someone who is in a room came in. Each change of their name or
+        picture there is another join event, which replaces the one before."""
 
     async def servers_in(self, room_id: str) -> set[str]:
         """The servers with someone joined to the room."""
@@ -266,6 +278,17 @@ class ModuleRooms:
         wanted = [event_id for (_, user), event_id in ids.items() if user not in without]
         events = await self._hs.get_datastores().main.get_events(wanted)
         return {str(event.state_key): state_event(event) for event in events.values()}
+
+    async def entered(self, member: StateEvent) -> StateEvent:
+        store = self._hs.get_datastores().main
+        for _ in range(MAX_NAMES):
+            if member.replaced is None:
+                break
+            before = await store.get_event(member.replaced, allow_none=True)
+            if before is None or before.content.get("membership") != "join":
+                break
+            member = state_event(before)
+        return member
 
     async def servers_in(self, room_id: str) -> set[str]:
         if self._hs is None:

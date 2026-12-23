@@ -6,8 +6,9 @@
 - A file in a chat channel goes when the channel's messages from the time of its
   upload are purged here: upload time plus the channel's retention on this server (the
   days its ``m.room.retention`` states, tightened to ``community.retention_max_days``,
-  the same rule as ``retention.policy``). A DM file goes after ``retention.dm_days``.
-  Files of group files, announcements, community pictures and profiles do not expire.
+  the same rule as ``retention.policy``), or when the channel is deleted here with all
+  its messages. A DM file goes after ``retention.dm_days``. Files of group files,
+  announcements, community pictures and profiles do not expire.
 - A system-category file goes ``media.system_days`` after its upload.
 - A file goes when the message it was sent with is deleted, at once or, when that went
   unnoticed, with one of the next runs (``deletions``).
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 DAY_MS = 86_400_000
 BATCH = 200
+#: Instead of the days that a channel states: it is gone.
+GONE = 0
 CREATE = "m.room.create"
 RETENTION = "m.room.retention"
 
@@ -161,8 +164,11 @@ class Expiry:
             return None
         if room_id not in stated:
             state = await self._api.get_room_state(room_id, [(CREATE, ""), (RETENTION, "")])
-            stated[room_id] = stated_days(state)
+            here = (CREATE, "") in state or await self._stored(room_id)
+            stated[room_id] = stated_days(state) if here else GONE
         days = stated[room_id]
+        if days == GONE:
+            return 0
         wanted = days if days is not None else periods.community_default_days
         return max(1, min(wanted, periods.community_max_days)) * periods.day_ms
 
@@ -185,9 +191,13 @@ class Expiry:
         # What is known about other servers' rooms is kept a while: the state first.
         if (CREATE, "") in await self._api.get_room_state(space_id, [(CREATE, "")]):
             return (await self._kinds.classify(space_id, remote=True)).kind is RoomKind.SPACE
-        # No state: deleted, or a copy that no user of this server is in any more.
+        return await self._stored(space_id)
+
+    async def _stored(self, room_id: str) -> bool:
+        """Whether a room without state here is a copy that no user of this server is in any
+        more; otherwise it is deleted."""
         try:
-            await self._admin.room_members(space_id)
+            await self._admin.room_members(room_id)
         except AdminApiError as e:
             if e.code == 404:
                 return False

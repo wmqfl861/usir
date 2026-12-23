@@ -24,12 +24,15 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+import pytest
 from synapse.api.constants import MAX_DEPTH, Direction
 from synapse.api.errors import NotFoundError
+from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
 from synapse.util.clock import Clock
 from twisted.internet import task
+from twisted.web.iweb import UNKNOWN_LENGTH
 
 from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
@@ -39,6 +42,31 @@ from usir_synapse.community import Community
 
 INFINITE = 10**9
 MEMBER = "m.room.member"
+
+
+def assert_read_in_part(parser: Any) -> None:
+    """Synapse's federation client, given this parser, takes a JSON object of another server,
+    but not all of one that does not end."""
+    piece, pieces = b" " * 10_000, 1000
+    taken = 0
+
+    def deliver(protocol: Any) -> None:
+        nonlocal taken
+        protocol.makeConnection(transport)
+        for _ in range(pieces):
+            if transport.aborted:
+                return
+            protocol.dataReceived(piece)
+            taken += len(piece)
+
+    transport = SimpleNamespace(aborted=False)
+    transport.abortConnection = lambda: setattr(transport, "aborted", True)
+    answer = SimpleNamespace(length=UNKNOWN_LENGTH, deliverBody=deliver)
+    parser.write(b'{"v": 1}')
+    with pytest.raises(BodyExceededMaxSize):
+        resolve(read_body_with_max_size(answer, parser, parser.MAX_RESPONSE_SIZE))
+    assert 64 * 1024 < taken < 1024 * 1024
+    assert parser.finish() == {"v": 1}
 
 
 @dataclass
@@ -51,6 +79,8 @@ class FakeMetadata:
     beside: bool = False
     #: Not shown as part of the timeline: state that a purge went over.
     outlier: bool = False
+    #: When this server stored it; only told for what it fetched later.
+    received_ts: int | None = None
 
     def is_soft_failed(self) -> bool:
         return self.soft_failed
@@ -457,6 +487,8 @@ class FakeHomeServer:
         # Nor does an invitation go through Synapse's requests here, see
         # ``RoomServer.signature``.
         self.transport = SimpleNamespace(send_invite_v2=None)
+        # Events are announced as they come here (``community.held_back``).
+        self.notifier = SimpleNamespace(add_replication_callback=lambda announce: None)
 
     def is_mine(self, user: Any) -> bool:
         return self._server.is_mine(user.to_string())
@@ -496,6 +528,9 @@ class FakeHomeServer:
 
     def get_federation_transport_client(self) -> SimpleNamespace:
         return self.transport
+
+    def get_notifier(self) -> SimpleNamespace:
+        return self.notifier
 
     def get_profile_handler(self) -> SimpleNamespace:
         return SimpleNamespace()
@@ -856,6 +891,7 @@ class RoomServer(FakeModuleApi):
         earliest = min((e.received_ts for e in room.timeline), default=0)
         event.depth, event.origin_server_ts = depth, ts
         event.received_ts = min(earliest, 0) - 1
+        event.internal_metadata.received_ts = self.clock.now_ms
         room.timeline.insert(0, event)
         self.stored_events[event.event_id] = event
         return event
