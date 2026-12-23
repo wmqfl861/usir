@@ -159,6 +159,8 @@ pub struct Network {
     online: AtomicBool,
     /// The device cannot read what it stored about rooms.
     unreadable: AtomicBool,
+    /// The server gives the member list of a room to anyone.
+    public_lists: AtomicBool,
     faults: Mutex<BTreeMap<Call, VecDeque<Fault>>>,
     calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
@@ -191,6 +193,7 @@ impl Network {
             identity,
             online: AtomicBool::new(true),
             unreadable: AtomicBool::new(false),
+            public_lists: AtomicBool::new(false),
             faults: Mutex::default(),
             calls: Mutex::default(),
             listeners: Mutex::default(),
@@ -288,6 +291,12 @@ impl Network {
     /// `syncs` of its syncs are over.
     pub fn list_late(&self, device: DeviceKey, syncs: usize) {
         lock(&self.unlisted).insert(device, syncs);
+    }
+
+    /// From now on the server gives the member list of a room also to an
+    /// account that is not in it.
+    pub fn publish_lists(&self) {
+        self.public_lists.store(true, Ordering::Relaxed);
     }
 
     /// Whether the device cannot read what it stored about rooms.
@@ -514,8 +523,15 @@ impl MatrixGateway for Network {
     }
 
     async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
-        self.pass(Call::CompleteMembers, self.matrix.complete_members(room))
-            .await
+        let list = async {
+            match self.matrix.complete_members(room).await {
+                Err(error) if error.kind == ErrorKind::Forbidden && self.public_lists.load(Ordering::Relaxed) => {
+                    self.matrix.members(room).await
+                }
+                answer => answer,
+            }
+        };
+        self.pass(Call::CompleteMembers, list).await
     }
 
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {

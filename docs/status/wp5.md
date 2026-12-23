@@ -184,7 +184,7 @@
 
 逐条拿掉过这一部分的 35 处规则：2 处没有用处，删了；6 处起初没有测试发现，补了测试。
 
-证据：`core/usir-dm/tests/engine/communities.rs`（13 个场景），`core/usir-dm/tests/engine/faults.rs`，整个引擎的固定场景 327 个、随机测试 2 组。
+证据：`core/usir-dm/tests/engine/communities.rs`（14 个场景），`core/usir-dm/tests/engine/faults.rs`，整个引擎的固定场景 328 个、随机测试 2 组。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 

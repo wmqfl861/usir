@@ -187,7 +187,7 @@ impl Remote {
     /// Checks that the identity of the sender of `waiting` vouches for the
     /// device that sent it, and then whether the sender and this account
     /// share the community that it names.
-    pub async fn check_requester(self, waiting: Waiting) -> Outcome<Finding> {
+    pub async fn check_requester(self, waiting: Waiting, me: UserId) -> Outcome<Finding> {
         let sender = waiting.sender.clone();
         self.checked(&sender, async |check| {
             let vouched_for = match &check.master_key {
@@ -207,7 +207,7 @@ impl Remote {
                 ));
             }
             let shares_community = match &waiting.request.source {
-                Some(community) => match self.is_member(&sender, community).await {
+                Some(community) => match self.is_shared(community, [&me, &sender]).await {
                     // This account is not in it, for example.
                     Err(error) if !error.is_retryable() => false,
                     found => found?,
@@ -222,11 +222,11 @@ impl Remote {
         .await
     }
 
-    /// Whether `user` is in `community`, a space that an account of the
-    /// named server created. Fails or says no when this account is not in
-    /// it. Nobody but the server of this account is asked, and it only when
-    /// it left something out of the member list.
-    async fn is_member(&self, user: &UserId, community: &CommunityRef) -> Result<bool> {
+    /// Whether both accounts, this one and another, are in `community`, a
+    /// space that an account of the named server created. Can also fail when
+    /// this one is not in it. Nobody but the server of this account is asked,
+    /// and it only when it left something out of the member list.
+    async fn is_shared(&self, community: &CommunityRef, both: [&UserId; 2]) -> Result<bool> {
         let space = &community.space_id;
         let created = self.matrix.room_creation(space).await?.is_some_and(|creation| {
             let server = creation.creator.server_name();
@@ -236,8 +236,11 @@ impl Remote {
             return Ok(false);
         }
         let members = self.matrix.complete_members(space).await?;
-        let mut joined = members.iter().filter(|member| member.membership == Membership::Join);
-        Ok(joined.any(|member| member.user_id == *user))
+        let is_in = |user: &UserId| {
+            let mut joined = members.iter().filter(|member| member.membership == Membership::Join);
+            joined.any(|member| member.user_id == *user)
+        };
+        Ok(both.into_iter().all(is_in))
     }
 
     /// Checks `peer` again.

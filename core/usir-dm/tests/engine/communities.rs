@@ -4,6 +4,7 @@
 //! both accounts are in it, and a user who does not want any does not see
 //! them.
 
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -173,6 +174,21 @@ fn a_request_does_not_name_what_is_not_true() {
 }
 
 #[test]
+fn a_list_that_anyone_can_read_does_not_make_this_account_a_member() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let club = Service::new(&mut world).community(&mut world, &[&alice, &bob]);
+    leave(&mut world, &bob, &club);
+    world.sync(&bob);
+    bob.network.publish_lists();
+    let (network, space) = (bob.network.clone(), club.space_id.clone());
+    let list = world.call(async move { network.complete_members(&space).await.unwrap() });
+    assert!(list.iter().any(|member| member.user_id == alice.user));
+    let chat = ask(&mut world, &alice, &bob, &club);
+    assert_eq!(named(&bob, &chat), None);
+}
+
+#[test]
 fn a_user_who_wants_none_does_not_see_them_and_the_other_is_declined() {
     let mut world = World::new();
     let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
@@ -185,7 +201,7 @@ fn a_user_who_wants_none_does_not_see_them_and_the_other_is_declined() {
 
     let chat = ask(&mut world, &alice, &bob, &club);
     assert_eq!(alice.state(&chat), Some(ChatState::Declined));
-    assert_eq!(showed(&bob), [earlier.clone()]);
+    assert_eq!(showed(&bob), from_ref(&earlier));
     for prefix in ["invite/", "request/", "leaving/"] {
         assert_eq!(world.kept(&bob, prefix), Vec::<String>::new(), "{prefix}");
     }

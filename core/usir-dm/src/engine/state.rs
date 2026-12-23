@@ -574,7 +574,7 @@ impl Core {
             }
             Task::CheckRequest(room, sender) => {
                 let waiting = self.requests.get(&(room.clone(), sender.clone()))?;
-                remote.check_requester(waiting.clone()).boxed()
+                remote.check_requester(waiting.clone(), self.me.clone()).boxed()
             }
             Task::Accept(id) => {
                 let chat = self.chats.get(id).filter(|chat| chat.accepted)?;
