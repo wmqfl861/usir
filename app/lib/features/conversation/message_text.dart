@@ -29,16 +29,7 @@ class MessageText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text.rich(
-    TextSpan(
-      children: mentionSpans(
-        text,
-        mentions,
-        TextStyle(
-          color: UsirColors.of(context).accent,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    ),
+    TextSpan(children: mentionSpans(text, mentions, mentionStyle(context))),
     style: style ?? Theme.of(context).textTheme.bodyLarge,
     // As narrow as its longest line, for a bubble that fits.
     textWidthBasis: TextWidthBasis.longestLine,
@@ -84,6 +75,12 @@ class ShortenedText extends StatelessWidget {
     );
   }
 }
+
+/// How a mention looks in a text.
+TextStyle mentionStyle(BuildContext context) => TextStyle(
+  color: UsirColors.of(context).accent,
+  fontWeight: FontWeight.w600,
+);
 
 /// [text] in pieces, those of [mentions] in [style]. The places come from
 /// other phones: one that is not in the text, or overlaps the one before it,

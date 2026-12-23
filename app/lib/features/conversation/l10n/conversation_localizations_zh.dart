@@ -148,6 +148,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String get conversationMention => '提醒这个人';
+
+  @override
   String get conversationOwner => '群主';
 
   @override
@@ -578,6 +581,20 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String conversationTooLong(int max, int over) {
     return '最多 $max 个字，现在多了 $over 个。';
   }
+
+  @override
+  String conversationTooMany(int max, int over) {
+    return '最多提醒 $max 个人，现在多了 $over 个。';
+  }
+
+  @override
+  String get conversationEveryone => '所有人';
+
+  @override
+  String get conversationMentionEveryone => '提醒全体成员';
+
+  @override
+  String get conversationMentionMuted => '社群端到端加密，设了免打扰的人不会收到提醒。';
 
   @override
   String conversationReplyTo(String name) {

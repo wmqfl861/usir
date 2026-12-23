@@ -387,7 +387,7 @@ void main() {
         ),
       ),
     ),
-    act: (tester) => tester.tap(key('message.showAnyway')),
+    act: (tester) => tapAbove(tester, key('message.showAnyway')),
   );
 
   // Longer than a message can be, below one that shows only its start.

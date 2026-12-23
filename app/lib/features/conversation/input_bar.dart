@@ -21,6 +21,7 @@ import 'conversation_host.dart';
 import 'emoji_panel.dart';
 import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
+import 'mentioning.dart';
 import 'message_texts.dart';
 import 'quote_block.dart';
 import 'send_pictures_page.dart';
@@ -34,6 +35,9 @@ class InputBar extends StatefulWidget {
     required this.composer,
     required this.host,
     this.hint,
+    this.whom,
+    this.offersEveryone = false,
+    this.tellsMuted = true,
     required this.onSent,
   });
 
@@ -46,6 +50,16 @@ class InputBar extends StatefulWidget {
   /// What the field says while it is empty, if not just that it is for
   /// messages.
   final String? hint;
+
+  /// Asks the user whom to mention, once they have written an "@"; `null`
+  /// where there is nobody to choose from.
+  final Future<Mentioned?> Function()? whom;
+
+  /// Whether there is a tick for mentioning everyone.
+  final bool offersEveryone;
+
+  /// Whether a mention also reaches those who have muted the conversation.
+  final bool tellsMuted;
 
   /// Called when a message went out.
   final VoidCallback onSent;
@@ -153,6 +167,29 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
 
   Future<void> _send() async {
     if (await _composer.send()) widget.onSent();
+  }
+
+  // Whom the text mentions.
+
+  Future<void> _onTyped() async {
+    final whom = widget.whom;
+    if (whom == null || !_composer.text.asks) return;
+    final chosen = await whom();
+    if (!mounted) return;
+    if (chosen != null) _composer.text.mention(chosen);
+    focus();
+  }
+
+  void _mentionEveryone(bool on) {
+    const everyone = MentionTarget.everyone();
+    if (on) {
+      _composer.text.mentionFirst((
+        target: everyone,
+        name: ConversationLocalizations.of(context).conversationEveryone,
+      ));
+    } else {
+      _composer.text.forget(everyone);
+    }
   }
 
   // What the user says.
@@ -368,150 +405,187 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   Widget _bar(BuildContext context) {
     final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
-    final over = _composer.over;
     final emoji = _panel == _Panel.emoji;
     final sources = _panel == _Panel.sources;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_recording.error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: Gaps.s),
-            child: ActionProblem(
-              action: _recording,
-              describe: _describeRecording,
-            ),
-          ),
-        if (_attaching.error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: Gaps.s),
-            child: ActionProblem(
-              action: _attaching,
-              describe: (context, error) => fileErrorText(
-                context,
-                error,
-                otherwise: widget.host.describe,
-              ),
-            ),
-          ),
-        if (_composer.error case final error?)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Gaps.m, Gaps.s, Gaps.m, 0),
-            child: ErrorNotice(
-              error: error,
-              text: widget.host.describe(context, error),
-            ),
-          ),
-        if (_composer.replyTo != null)
-          Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: Gaps.l),
-                  child: _answered(context),
-                ),
-              ),
-              IconButton(
-                key: const Key('input.cancelReply'),
-                tooltip: texts.conversationReplyCancel,
-                icon: const Icon(Icons.close),
-                onPressed: _composer.answerNothing,
-              ),
-            ],
-          ),
-        if (over > 0)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, 0),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                texts.conversationTooLong(Composer.maxLength, over),
-                key: const Key('input.tooLong'),
-                style: Theme.of(context).textTheme.bodySmall!
-                    .copyWith(color: colors.danger),
-              ),
-            ),
-          ),
-        Flexible(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _button(
-                key: 'input.voice',
-                label: _speaks
-                    ? texts.conversationKeyboard
-                    : texts.conversationSpeak,
-                icon: _speaks ? Icons.keyboard_outlined : Icons.mic_none,
-                onPressed: _speaks ? focus : _speak,
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
-                  child: _speaks
-                      ? VoiceBar(
-                          starting: _recording,
-                          onFailed: _onNotRecording,
-                          describe: widget.host.describe,
-                          send: _sender(),
-                        )
-                      : TextField(
-                          key: _field,
-                          controller: _composer.text,
-                          focusNode: _focus,
-                          // The emoji go where the cursor is, without a
-                          // keyboard.
-                          readOnly: _panel != null,
-                          showCursor: true,
-                          onTap: _panel != null ? focus : null,
-                          minLines: 1,
-                          maxLines: 5,
-                          keyboardType: TextInputType.multiline,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            hintText: widget.hint ?? texts.conversationField,
-                            isDense: true,
-                            // As high as the buttons beside it.
-                            contentPadding: const EdgeInsets.all(Gaps.m),
-                          ),
-                        ),
-                ),
-              ),
-              _button(
-                key: 'input.emoji',
-                label: emoji
-                    ? texts.conversationKeyboard
-                    : texts.conversationEmoji,
-                icon: emoji
-                    ? Icons.keyboard_outlined
-                    : Icons.emoji_emotions_outlined,
-                onPressed: emoji ? focus : () => _show(_Panel.emoji),
-              ),
-              if (_speaks || _composer.isEmpty)
-                _button(
-                  key: 'input.attach',
-                  label: sources
-                      ? texts.conversationKeyboard
-                      : texts.conversationAttach,
-                  icon: sources
-                      ? Icons.keyboard_outlined
-                      : Icons.add_circle_outline,
-                  onPressed: sources ? focus : _showSources,
-                )
-              else
-                _button(
-                  key: 'input.send',
-                  label: texts.conversationSend,
-                  icon: Icons.send,
-                  ink: colors.accent,
-                  onPressed: _composer.ready ? _send : null,
-                ),
-            ],
+    final above = [
+      if (_recording.error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: Gaps.s),
+          child: ActionProblem(
+            action: _recording,
+            describe: _describeRecording,
           ),
         ),
-      ],
+      if (_attaching.error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: Gaps.s),
+          child: ActionProblem(
+            action: _attaching,
+            describe: (context, error) =>
+                fileErrorText(context, error, otherwise: widget.host.describe),
+          ),
+        ),
+      if (_composer.error case final error?)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Gaps.m, Gaps.s, Gaps.m, 0),
+          child: ErrorNotice(
+            error: error,
+            text: widget.host.describe(context, error),
+          ),
+        ),
+      if (_composer.replyTo != null)
+        Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: Gaps.l),
+                child: _answered(context),
+              ),
+            ),
+            IconButton(
+              key: const Key('input.cancelReply'),
+              tooltip: texts.conversationReplyCancel,
+              icon: const Icon(Icons.close),
+              onPressed: _composer.answerNothing,
+            ),
+          ],
+        ),
+      if (widget.offersEveryone && !_speaks)
+        CheckRow(
+          key: const Key('input.everyone'),
+          title: texts.conversationMentionEveryone,
+          subtitle: _composer.mentionsEveryone && !widget.tellsMuted
+              ? texts.conversationMentionMuted
+              : null,
+          value: _composer.mentionsEveryone,
+          onChanged: _mentionEveryone,
+        ),
+      if (_composer.over case final over when over > 0)
+        _tooMuch(
+          'input.tooLong',
+          texts.conversationTooLong(Composer.maxLength, over),
+        ),
+      if (_composer.tooMany case final over when over > 0)
+        _tooMuch(
+          'input.tooMany',
+          texts.conversationTooMany(Composer.maxMentions, over),
+        ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (above.isNotEmpty)
+            Flexible(
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: above,
+                ),
+              ),
+            ),
+          ConstrainedBox(
+            // On a small screen with large text the field leaves some room
+            // to what is above it.
+            constraints: BoxConstraints(
+              maxHeight: constraints.maxHeight * (above.isEmpty ? 1 : 0.6),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _button(
+                  key: 'input.voice',
+                  label: _speaks
+                      ? texts.conversationKeyboard
+                      : texts.conversationSpeak,
+                  icon: _speaks ? Icons.keyboard_outlined : Icons.mic_none,
+                  onPressed: _speaks ? focus : _speak,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
+                    child: _speaks
+                        ? VoiceBar(
+                            starting: _recording,
+                            onFailed: _onNotRecording,
+                            describe: widget.host.describe,
+                            send: _sender(),
+                          )
+                        : TextField(
+                            key: _field,
+                            controller: _composer.text,
+                            focusNode: _focus,
+                            // The emoji go where the cursor is, without a
+                            // keyboard.
+                            readOnly: _panel != null,
+                            showCursor: true,
+                            onTap: _panel != null ? focus : null,
+                            onChanged: (_) => _onTyped(),
+                            minLines: 1,
+                            maxLines: 5,
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              hintText: widget.hint ?? texts.conversationField,
+                              isDense: true,
+                              // As high as the buttons beside it.
+                              contentPadding: const EdgeInsets.all(Gaps.m),
+                            ),
+                          ),
+                  ),
+                ),
+                _button(
+                  key: 'input.emoji',
+                  label: emoji
+                      ? texts.conversationKeyboard
+                      : texts.conversationEmoji,
+                  icon: emoji
+                      ? Icons.keyboard_outlined
+                      : Icons.emoji_emotions_outlined,
+                  onPressed: emoji ? focus : () => _show(_Panel.emoji),
+                ),
+                if (_speaks || _composer.isEmpty)
+                  _button(
+                    key: 'input.attach',
+                    label: sources
+                        ? texts.conversationKeyboard
+                        : texts.conversationAttach,
+                    icon: sources
+                        ? Icons.keyboard_outlined
+                        : Icons.add_circle_outline,
+                    onPressed: sources ? focus : _showSources,
+                  )
+                else
+                  _button(
+                    key: 'input.send',
+                    label: texts.conversationSend,
+                    icon: Icons.send,
+                    ink: colors.accent,
+                    onPressed: _composer.ready ? _send : null,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
+
+  /// Why the text cannot go as it is.
+  Widget _tooMuch(String key, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, 0),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        text,
+        key: Key(key),
+        style: Theme.of(context).textTheme.bodySmall!
+            .copyWith(color: UsirColors.of(context).danger),
+      ),
+    ),
+  );
 
   Widget _button({
     required String key,

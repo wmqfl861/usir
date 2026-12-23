@@ -341,9 +341,13 @@ void main() {
       _core(chatWith(state: ChatState.requested, alerts: ChatAlert.values)),
       _page,
     );
+    final list = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    );
     for (final alert in ChatAlert.values) {
       final card = key('alert.${alert.name}');
-      await tester.scrollUntilVisible(card, 100);
+      await tester.scrollUntilVisible(card, 100, scrollable: list);
       expect(card, findsOneWidget);
     }
     // Which account the peer is comes before who that is.

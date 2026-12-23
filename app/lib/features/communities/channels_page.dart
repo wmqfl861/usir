@@ -12,6 +12,7 @@ import '../../shell/navigation.dart';
 import '../common/common.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
+import '../conversation/mentioning.dart';
 import '../conversation/message_menu.dart';
 import 'channel_tabs.dart';
 import 'community_parts.dart';
@@ -20,6 +21,7 @@ import 'community_value.dart';
 import 'group_files_view.dart';
 import 'l10n/communities_localizations.dart';
 import 'member_page.dart';
+import 'mention_page.dart';
 import 'pinned_news.dart';
 import 'profile_page.dart';
 
@@ -281,6 +283,13 @@ class _Channel extends StatelessWidget {
               ),
             )
           : null,
+      whom: _member
+          ? (context, {required everyone}) => openPage<Mentioned>(
+              context,
+              MentionPage(communityId: id, everyone: everyone),
+            )
+          : null,
+      offersEveryone: channel.kind == ChannelKind.announcement,
       // A phone that was in the channel before still has its messages.
       empty: wait == null
           ? null

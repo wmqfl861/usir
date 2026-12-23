@@ -22,6 +22,7 @@ import 'image_page.dart';
 import 'input_bar.dart';
 import 'l10n/conversation_localizations.dart';
 import 'loaded_window.dart';
+import 'mentioning.dart';
 import 'message_menu.dart';
 import 'message_row.dart';
 import 'message_texts.dart';
@@ -44,6 +45,8 @@ class ConversationView extends StatelessWidget {
     this.start = const WindowStart.firstUnread(),
     this.showsSenders = false,
     this.onSender,
+    this.whom,
+    this.offersEveryone = false,
     this.describe = errorText,
     this.notices,
     this.above,
@@ -68,6 +71,18 @@ class ConversationView extends StatelessWidget {
 
   /// Opens the page about who sent a message, for a tap on their picture.
   final void Function(BuildContext context, MessageSender sender)? onSender;
+
+  /// Asks the user whom to mention, `null` where there is nobody to choose
+  /// from. With `everyone` they may choose everyone, too.
+  final Future<Mentioned?> Function(
+    BuildContext context, {
+    required bool everyone,
+  })?
+  whom;
+
+  /// Whether those who may mention everyone have a tick for it, as where all
+  /// messages are announcements.
+  final bool offersEveryone;
 
   /// What to tell the user about an error.
   final DescribeError describe;
@@ -190,6 +205,20 @@ class _OpenedState extends State<_Opened>
     null => null,
     final open => (sender) => open(context, sender),
   };
+
+  @override
+  ValueChanged<MessageSender>? get onMention {
+    final state = _state;
+    final writes = widget.view.writes && state != null && state.noSend == null;
+    if (!writes || widget.view.whom == null) return null;
+    return (sender) {
+      _composer.text.mention((
+        target: MentionTarget.member(memberId: sender.memberId),
+        name: oneLine(nameOfSender(context, sender.name, inChannel: true)),
+      ));
+      _input.currentState?.focus();
+    };
+  }
 
   @override
   void initState() {
@@ -430,50 +459,78 @@ class _OpenedState extends State<_Opened>
   Widget build(BuildContext context) {
     final state = _state;
     return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          if (state != null)
-            if (widget.view.notices?.call(context, state) case final notices?)
-              ConstrainedBox(
-                // The messages keep some room below many long warnings.
-                constraints: BoxConstraints(
-                  maxHeight: constraints.maxHeight * 0.4,
-                ),
-                child: SingleChildScrollView(child: notices),
-              ),
+      builder: (context, constraints) {
+        // What is around the messages scrolls on its own where there is
+        // little room, such as with many long warnings and large text.
+        Widget atMost(double part, Widget child) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: constraints.maxHeight * part),
+          child: child,
+        );
+        final above = [
+          if (state != null) ?widget.view.notices?.call(context, state),
           ?widget.view.above?.call(context, this),
-          Expanded(child: _messages(context)),
-          ActionProblem(action: _action, describe: describe),
-          // The phone would fall asleep in the middle of a long one.
-          ListenableBuilder(
-            listenable: voices,
-            builder: (context, _) =>
-                voices.player?.state.value == VoicePlayerState.playing
-                ? const KeepScreenOn(child: SizedBox.shrink())
-                : const SizedBox.shrink(),
-          ),
-          if (!widget.view.writes)
-            SizedBox(height: MediaQuery.paddingOf(context).bottom)
-          else if (state != null)
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: constraints.maxHeight * 0.6,
+        ];
+        return Column(
+          children: [
+            if (above.isNotEmpty)
+              atMost(
+                0.4,
+                SingleChildScrollView(
+                  primary: false,
+                  child: Column(children: above),
+                ),
               ),
-              child: _bottom(context, state),
+            Expanded(child: _messages(context)),
+            // The phone would fall asleep in the middle of a long one.
+            ListenableBuilder(
+              listenable: voices,
+              builder: (context, _) =>
+                  voices.player?.state.value == VoicePlayerState.playing
+                  ? const KeepScreenOn(child: SizedBox.shrink())
+                  : const SizedBox.shrink(),
             ),
-        ],
-      ),
+            atMost(
+              0.6,
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  atMost(
+                    0.3,
+                    SingleChildScrollView(
+                      primary: false,
+                      child: ActionProblem(action: _action, describe: describe),
+                    ),
+                  ),
+                  if (!widget.view.writes)
+                    SizedBox(height: MediaQuery.paddingOf(context).bottom)
+                  else if (state != null)
+                    Flexible(child: _bottom(context, state)),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   Widget _bottom(BuildContext context, ConversationState state) {
     final reason = state.noSend;
     if (reason == null) {
+      final everyone = state.mayMentionEveryone;
       return InputBar(
         key: _input,
         composer: _composer,
         host: this,
         hint: widget.view.hint,
+        whom: switch (widget.view.whom) {
+          null => null,
+          final ask => () => ask(context, everyone: everyone),
+        },
+        offersEveryone: widget.view.offersEveryone && everyone,
+        // A server that cannot see whom a message mentions cannot make an
+        // exception for them.
+        tellsMuted: state.mute.mentions != null,
         onSent: _toEnd,
       );
     }

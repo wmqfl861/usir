@@ -33,8 +33,7 @@ final _toMember = ComposeRequestPage(
 
 /// Writes [note] and sends the request.
 Future<void> _send(WidgetTester tester, [String note = '']) async {
-  await tester.enterText(key('compose.note'), note);
-  await settle(tester);
+  await typeInto(tester, key('compose.note'), note);
   await tapOn(tester, key('compose.send'));
 }
 
@@ -48,7 +47,7 @@ void main() {
   pageGolden(
     'compose_too_long',
     page: () => _page,
-    act: (tester) => tester.enterText(key('compose.note'), 'usir ' * 101),
+    act: (tester) => typeInto(tester, key('compose.note'), 'usir ' * 101),
   );
 
   pageGolden(
