@@ -46,7 +46,9 @@ server's, nor the token.
 
 ``report`` reads the lines of any number of runs and prints, per network and step, the
 attempts, the share that worked, the median and the 90th percentile of the time, and
-the kinds of failure; ``--json`` writes the same for the report.
+the kinds of failure; ``--json`` writes the same for the report. It also takes the files
+of the measurement app, which has steps of its own for the messages on the phone, and
+says which phones they come from.
 
 Usage::
 
@@ -71,6 +73,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import secrets
 import socket
 import ssl
@@ -657,8 +660,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def percentile(values: list[float], share: float) -> float:
-    ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, max(0, round(share * len(ordered) + 0.5) - 1))]
+    """The smallest value that at least this share of them stays within."""
+    return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
 
 
 def read(paths: Iterable[Path]) -> list[dict[str, Any]]:
@@ -686,7 +689,25 @@ STEP_ORDER = (
     "message",
     "long_poll",
     "account",
+    # Only on phones: app/lib/features/measure/step_rows.dart.
+    "archive_fill",
+    "archive_fill_slowest",
+    "archive_receive",
+    "app_start",
+    "archive_open",
+    "archive_list",
+    "archive_other_previews",
+    "archive_first_chat",
+    "archive_first_page",
+    "archive_chat",
+    "archive_page",
+    "archive_jump",
+    "archive_export",
+    "archive_delete_chat",
 )
+
+#: Lines that say something about the network or the phone and are not attempts.
+NOTES = ("dns_families", "phone")
 
 
 def step_rank(step: str) -> int:
@@ -699,7 +720,7 @@ def step_rank(step: str) -> int:
 def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for entry in entries:
-        if entry["step"] == "dns_families" or entry.get("skipped"):
+        if entry["step"] in NOTES or entry.get("skipped"):
             continue
         key = (entry["label"], entry["step"], entry.get("family", ""))
         groups.setdefault(key, []).append(entry)
@@ -727,7 +748,8 @@ def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    rows = summarize(read(args.files))
+    entries = read(args.files)
+    rows = summarize(entries)
     print("| 网络 | 步骤 | 次数 | 成功 | 成功率 | 中位数（毫秒） | 第 90 百分位（毫秒） | 失败 |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in rows:
@@ -737,6 +759,12 @@ def cmd_report(args: argparse.Namespace) -> int:
             f"| {row['share_ok']:.0%} | {row['median_ms'] if row['median_ms'] is not None else ''} "
             f"| {row['p90_ms'] if row['p90_ms'] is not None else ''} | {errors} |"
         )
+    # The first line of each file from the measurement app.
+    phones = [entry for entry in entries if entry["step"] == "phone"]
+    if phones:
+        print("\n| 网络 | 手机 | 系统 | 内核 |\n| --- | --- | --- | --- |")
+    for phone in phones:
+        print(f"| {phone['label']} | {phone['model']} | {phone['system']} | {phone['kernel']} |")
     if args.json:
         args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
     return 0

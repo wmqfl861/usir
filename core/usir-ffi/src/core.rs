@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice, SessionPhase, SessionState};
 use crate::frb_generated::StreamSink;
+use crate::measure::Measurements;
 
 /// The opened core library.
 pub(crate) struct Core {
@@ -14,6 +15,7 @@ pub(crate) struct Core {
     pub(crate) config: AppConfig,
     #[allow(dead_code, reason = "read by the modules that WP3 wires in")]
     pub(crate) host: HostServices,
+    pub(crate) measurements: Measurements,
     state: Mutex<CoreState>,
 }
 
@@ -32,6 +34,7 @@ impl Core {
         Self {
             config,
             host,
+            measurements: Measurements::default(),
             state: Mutex::new(CoreState {
                 session: SessionState {
                     phase: SessionPhase::SignedOut,

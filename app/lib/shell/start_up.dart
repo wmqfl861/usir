@@ -14,10 +14,13 @@ import 'usir_shell.dart';
 /// the user try again: an app that starts without the history would look as
 /// if there were no messages.
 class StartUp extends StatefulWidget {
-  const StartUp({super.key, required this.open});
+  const StartUp({super.key, required this.open, this.home});
 
   /// Opens the core library.
   final Future<UsirApp> Function() open;
+
+  /// The first page, for the measuring app; by default the one of [UsirShell].
+  final Widget? home;
 
   @override
   State<StartUp> createState() => _StartUpState();
@@ -45,7 +48,10 @@ class _StartUpState extends State<StartUp> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _opening,
     builder: (context, _) => switch ((_core, _opening.error)) {
-      (final core?, _) => UsirShell(core: core),
+      (final core?, _) => switch (widget.home) {
+        null => UsirShell(core: core),
+        final home => UsirShell(core: core, home: home),
+      },
       (null, final error?) => UsirFrame(
         home: Scaffold(
           body: PageError(error: error, onRetry: _open),

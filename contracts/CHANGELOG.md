@@ -112,6 +112,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C1 `DiagnosticsApi`、`MeasurementTask` | `core/usir-ffi/src/api/diagnostics.rs`，初版里只有空的对象，现在补上函数。只有测量 App 用，正式的 App 不用。`measure_connection(server, rounds, gap_s)` 量从手机的网络连一台服务器，每一步要多久。`fill_archive(messages)`、`measure_archive()`、`archive_measurement()`、`discard_archive()` 量手机上的存档：用另外的目录和密钥，碰不到用户的存档，量完就删；两步之间要关掉 App 再打开。每次测量是一个 `MeasurementTask`（`results`、`progress`、`cancel`、`wait`），同时只能有一个。结果里没有地址、账号和消息内容。错误码 `USIR_DIAGNOSTICS_BUSY`（有一个还在测）和 `USIR_DIAGNOSTICS_RESTART_NEEDED`（要先重开 App），都是 `Conflict`；失败的一步记成固定的几个词，写在 `Measurement.error` 的说明里。直连由 WP5、推送到达由 WP9 以后加 | WP3、WP5、WP7（Mock 核心多一个对象） | #692 |
 | 2026-12-23 | C2 `SecretStore` | `core/usir-types/src/secret_store.rs`，只改说明，签名不变。手机上的实现是 `core/usir-platform` 的 `secret_store()`，Android 用 Keystore，iOS 用钥匙串，做法见 `docs/adr/0018-on-device-storage.md`。写明三点：手机重启后从第一次解锁起读得到，再锁上也读得到；不随系统的备份和换机走，卸载 App 就没有了；有而读不出来时答错误，不答 `None`，调用方不能当成没有、另造一把 | WP3、WP4 | #664 |
 
 ## WP10
