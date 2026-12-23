@@ -229,6 +229,19 @@ impl RecalledBy {
 }
 
 impl MessageRecord {
+    /// Takes the marks of this phone out of what a sender wrote: the one of
+    /// [`Self::recall`] and the one of [`Self::mark_from_old_backup`]. Every
+    /// module does this with a message that came in, before it goes into the
+    /// archive. Otherwise its sender could have it show as taken back by the
+    /// operator, or as one that nobody vouches for and that a later message
+    /// with the same ID replaces.
+    pub fn remove_marks(&mut self) {
+        if let Some(content) = self.content.as_object_mut() {
+            content.remove(RECALLED);
+            content.remove(UNPROVEN);
+        }
+    }
+
     /// Leaves nothing of what the message says but that `by` took it back.
     /// It keeps its place in the timeline.
     pub fn recall(&mut self, by: RecalledBy) {
@@ -262,8 +275,7 @@ impl MessageRecord {
         true
     }
 
-    /// Whether [`Self::mark_from_old_backup`] marked it. A sender who writes
-    /// the mark himself only casts doubt on his own message.
+    /// Whether [`Self::mark_from_old_backup`] marked it.
     pub fn is_from_old_backup(&self) -> bool {
         self.content.get(UNPROVEN).and_then(Value::as_str) == Some(OLD_BACKUP)
     }
@@ -678,6 +690,30 @@ mod tests {
             };
             assert_eq!(said.recalled_by(), None, "{}", said.content);
         }
+    }
+
+    #[test]
+    fn a_sender_cannot_set_the_marks_of_this_phone() {
+        let came = |content: Value| {
+            let mut record = MessageRecord {
+                conversation: ConversationId::new("c"),
+                id: MessageId::new("m"),
+                sender: UserId::new("@a:s"),
+                timestamp: Timestamp::from_millis(5),
+                event_id: None,
+                content,
+            };
+            record.remove_marks();
+            assert_eq!((record.recalled_by(), record.is_from_old_backup()), (None, false));
+            record.content
+        };
+        assert_eq!(came(json!({ "org.usir.recalled": "operator" })), json!({}));
+        let said = json!({ "msgtype": "m.text", "body": "hi", "org.usir.dm": { "org.usir.recalled": "sender" } });
+        let mut marked = said.clone();
+        marked["org.usir.recalled"] = json!("admin");
+        marked["org.usir.unproven"] = json!("old_backup");
+        assert_eq!(came(marked), said, "nothing else changes");
+        assert_eq!(came(json!("org.usir.recalled")), json!("org.usir.recalled"));
     }
 
     fn nested(levels: usize) -> Value {
