@@ -159,8 +159,6 @@ SETTINGS = (
     "client_ids",
     "sms_signature",
     "load_official_settings",
-    "json_string",
-    "fcm_project",
     "apns_key",
     "push_endpoints",
     "load_push_settings",

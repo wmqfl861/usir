@@ -79,6 +79,17 @@ abstract final class MockChatErrors {
     message: 'too many chat requests today (mock core)',
     retryAfterMs: BigInt.from(Duration.millisecondsPerDay),
   );
+
+  /// The user asked the peer to come online as often as possible for now;
+  /// the next time is in [retryAfterMs].
+  static UsirError nudgeLimitExceeded({
+    int retryAfterMs = Duration.millisecondsPerHour,
+  }) => UsirError(
+    kind: ErrorKind.rateLimited,
+    code: UsirErrorCodes.dmNudgeLimitExceeded,
+    message: 'too many nudges within an hour (mock core)',
+    retryAfterMs: BigInt.from(retryAfterMs),
+  );
 }
 
 /// The account behind an entry of a community's member list, for
@@ -99,10 +110,11 @@ class MockMember {
 /// Tests seed the list with [ChatSummary]s and play the other side with
 /// [receiveRequest], [answerRequest], [peerLeaves] and [updateChat]; the
 /// account's server and its defaults are [relayAvailable],
-/// [neverServerByDefault], [hideIpByDefault] and [requestsLeft], and
-/// [peerErrors] says which accounts a chat cannot be opened with. A seeded
-/// chat that shows no account, a request through a member list, takes its
-/// account from [peers]; a seeded chat with `blocked` set blocks its peer.
+/// [neverServerByDefault], [hideIpByDefault], [requestsLeft] and
+/// [nudgesPerHour], and [peerErrors] says which accounts a chat cannot be
+/// opened with. A seeded chat that shows no account, a request through a
+/// member list, takes its account from [peers]; a seeded chat with `blocked`
+/// set blocks its peer. [nudges] has what [nudge] sent.
 ///
 /// An open conversation goes with its chat in the list: it says why nothing
 /// can be sent there, and the list takes the unread count, the notifications
@@ -120,6 +132,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     this._neverServerByDefault = false,
     this._hideIpByDefault = false,
     this.requestsLeft,
+    this.nudgesPerHour = 3,
     int Function()? clock,
   }) : members = members ?? {},
        names = names ?? {},
@@ -157,6 +170,13 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   /// How many more requests the server takes today; `null` for no limit.
   int? requestsLeft;
+
+  /// How often the user can ask the same peer to come online within an
+  /// hour. The server may allow fewer than the app.
+  int nudgesPerHour;
+
+  /// The peers that were asked to come online, and when.
+  final List<(String peer, int atMs)> nudges = [];
 
   /// The conversations opened so far, by chat.
   final Map<String, MockConversation> conversations = {};
@@ -347,6 +367,44 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     final chat = _find(chatId);
     if (chat == null) return const Stream.empty();
     return (chat.settings ??= _MockSettings(_settingsOf(chat))).stream();
+  }
+
+  @override
+  Future<void> nudge({required String chatId}) async {
+    final chat = _chat(chatId);
+    final summary = chat.summary;
+    if (summary.state != ChatState.active) throw MockChatErrors.wrongState;
+    if (summary.blocked) throw MockChatErrors.peerBlocked;
+    for (final alert in summary.alerts) {
+      switch (alert) {
+        case ChatAlert.identityChanged ||
+            ChatAlert.peerChoiceNeeded ||
+            ChatAlert.peerUnconfirmed:
+          throw MockChatErrors.identityUnconfirmed;
+        case ChatAlert.identityRefused:
+          throw MockChatErrors.identityRefused;
+        case ChatAlert.identityUpdating:
+          throw MockChatErrors.identityUpdating;
+        case ChatAlert.extraAccount:
+          continue;
+      }
+    }
+    // Every chat with the peer counts.
+    final (peer, now) = (chat.peer ?? chatId, _clock());
+    final recent = [
+      for (final (nudged, at) in nudges)
+        if (nudged == peer && at > now - Duration.millisecondsPerHour) at,
+    ];
+    if (recent.length >= nudgesPerHour) {
+      // With a limit of none, the server says how long that holds.
+      final first = nudgesPerHour == 0
+          ? now
+          : recent[recent.length - nudgesPerHour];
+      throw MockChatErrors.nudgeLimitExceeded(
+        retryAfterMs: first + Duration.millisecondsPerHour - now,
+      );
+    }
+    nudges.add((peer, now));
   }
 
   @override

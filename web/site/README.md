@@ -99,7 +99,7 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 
 ## 内容安全策略
 
-每个页面是一个 HTML 文件，样式和脚本都写在页面里，打开页面是它唯一的一次请求。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
+每个页面是一个 HTML 文件，样式、脚本和图标都写在页面里，打开页面是它唯一的一次请求。图标是 `web/shared/icon.svg`，和后台用同一个，形状和颜色由 App 的 `app/lib/design/app_mark.dart`（WP7）定。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
 
 ```
 default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; img-src data:;
@@ -112,7 +112,7 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 
 正式的官网装在官方服务器上，`server/deploy/install.sh --site-domain <域名>` 装好它，之后用那台服务器上的 `bin/publish-site` 换文字、放 App 的新版本，怎样用见[部署说明的“官网”](../../server/deploy/README.md#官网)，为什么这样见 [ADR 0025](../../docs/adr/0025-official-website.md)。
 
-- 页面在那台服务器上构建，用 `Dockerfile` 的镜像：Node 和网页后台的一样，里面有 `content/`、`src/`、`tools/`、从 `../shared/` 引用的两个文件，和 `package.json` 的 `dependencies`。构建要用的包放在 `dependencies`，只有检查和测试用的放在 `devDependencies`，后者不进镜像。引用了新的文件或者包，测试会提醒改 `Dockerfile` 和 `Dockerfile.dockerignore`。
+- 页面在那台服务器上构建，用 `Dockerfile` 的镜像：Node 和网页后台的一样，里面有 `content/`、`src/`、`tools/`、从 `../shared/` 引用的几个文件，和 `package.json` 的 `dependencies`。构建要用的包放在 `dependencies`，只有检查和测试用的放在 `devDependencies`，后者不进镜像。引用了新的文件或者包，测试会提醒改 `Dockerfile` 和 `Dockerfile.dockerignore`。
 - 页面由入口代理给出，规则写在 `server/deploy/ingress/website.caddy`，和 `tools/rules.ts` 是同一套：测试逐个地址对照，改一边就要改另一边。
 
 用别的静态文件服务器也行，但要照 `tools/rules.ts` 的规则，`npm run serve` 用的就是它：

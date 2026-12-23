@@ -254,7 +254,7 @@ sudo /opt/usir.failed-20261219T080000Z/bin/upgrade \
   --home /opt/usir --ref <升级前的提交>
 ```
 
-第二条命令运行时会提示这一版没有签名。这里不要紧：装回来的就是升级前的那个提交，编号是这台服务器自己记下的，一个提交的内容谁也换不掉。连不上 GitHub 的服务器，把 `--ref` 换成 `--from <升级前那一版的目录>`。
+第二条命令运行时会提示这一版没有签名。这里不要紧：装回来的就是升级前的那个提交，编号是这台服务器自己记下的，内容按这个编号从 GitHub 取，和第一次安装时一样。连不上 GitHub 的服务器，把 `--ref` 换成 `--from <升级前那一版的目录>`。
 
 升级前的版本还不会从备份恢复（它还没有 `--restore`）、读不了这个版本做的备份（两个版本的备份格式不一样，`bin/backup` 里的 `FORMAT`），或者装的不是一个确定的提交时，打印的命令不带 `--ref`：恢复的是升级前的数据，用的是最新的版本。备份的密钥另外存了、服务器上已经删掉时，`--backup-key` 给出另外存的那份。改名留下的 `/opt/usir.failed-…` 确认不要了再删。
 
@@ -411,7 +411,7 @@ Synapse 自己的 `macaroon_secret_key` 和 `form_secret` 也一起换掉，这�
 | --- | --- | --- |
 | `identity_key` | 邮箱和手机号只存着用它算出的散列，换了它，用邮箱和手机号注册的人谁也登录不了 | 同时拿到它和数据库的人，能很快试出每个账号的手机号，试出猜得到的邮箱，也能慢慢试登录保护口令。请设了口令的人换一个，别处用了同一个口令的也要换 |
 | `evidence_key` | 换了它，以前的举报内容就打不开了 | 同时拿到它和数据库的人读得到这些内容 |
-| 邮件服务器的密码、短信网关的令牌、谷歌和苹果推送的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-fcm-key-file`、`--push-apns-key-file` 给新的 |
+| 邮件服务器的密码、短信网关的令牌、苹果推送的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-apns-key-file` 给新的 |
 | 数据库口令 | 数据库只在本机开放，在别处用不上 | 不用管 |
 | 推送网关自己的密钥（`vapid_private_key.pem`） | 换了它，用 UnifiedPush 的手机要等 App 更新才收得到推送 | 不用管，只能用来发没有内容的提醒 |
 
@@ -546,22 +546,20 @@ sudo /opt/usir/bin/publish-site --text usir/web/site/content
 
 ```sh
 sudo usir-admin upgrade --push-domain push.example.org \
-  --push-fcm-key-file firebase.json \
   --push-apns-key-file AuthKey_ABCDE12345.p8 --push-apns-key-id ABCDE12345 --push-apns-team-id FGHIJ67890
 ```
 
 | 选项 | 说明 |
 | --- | --- |
-| `--push-domain NAME` | 推送网关的域名，和服务器名不同。每个 App 里都写着它，定了就不要再改。给空的值（`""`）就去掉推送网关，谷歌和苹果的密钥一起删掉 |
-| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `org.usir.app` |
-| `--push-fcm-key-file F` | 谷歌推送的密钥：在 Firebase 控制台“项目设置 → 服务账号”里生成的 JSON 文件。给空的值就去掉 |
+| `--push-domain NAME` | 推送网关的域名，和服务器名不同。每个 App 里都写着它，定了就不要再改。给空的值（`""`）就去掉推送网关，苹果的密钥一起删掉 |
+| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `org.usir.app`。谷歌那一路（`.android`）和 UnifiedPush 一样用网关的 VAPID 密钥发网页推送，不要 Firebase（ADR 0027），没有单独的选项 |
 | `--push-apns-key-file F`、`--push-apns-key-id ID`、`--push-apns-team-id ID` | 苹果推送的密钥：在苹果开发者网站“Certificates, Identifiers & Profiles → Keys”里建一个开了 APNs 的密钥，下载 `.p8` 文件（只能下载一次），连同 Key ID 和 Team ID 一起给。给空的文件名就去掉 |
 | `--push-endpoints LIST` | UnifiedPush 只往这些推送服务发：主机名，用逗号分开，可以带端口，`*.example.org` 是它的子域名。默认是四家公开的：`updates.push.services.mozilla.com`、`fcm.googleapis.com`、`ntfy.sh`、`up.conversations.im`。这个名单不能是空的：收到的请求里写着往哪里发，不限制的话谁都能让网关去连任何地方 |
 | `--push-contact EMAIL` | 推送服务找网关的运营者用的邮箱，会随每条 UnifiedPush 推送发给它们，默认 `postmaster@<服务器名>` |
 
-- 没有谷歌和苹果的密钥也能先装，这时只有 UnifiedPush（没有谷歌服务的安卓手机）；密钥到了，带上它们再运行一次。
+- 谷歌那一路和 UnifiedPush 一样用网关的 VAPID 密钥，不另外要密钥（ADR 0027）。没有苹果的密钥也能先装，这时没有 iOS；密钥到了，带上它再运行一次。
 - 装完时打印 App 的配置里要写的：网关的地址、VAPID 公钥、每种手机的 App 编号。都不是秘密，以后每次运行都再打印一遍。
-- 密钥在 `secrets/push/` 里：复制进去的谷歌和苹果的密钥，和安装脚本生成的 `vapid_private_key.pem`（VAPID 的私钥，UnifiedPush 用），只有推送网关的容器读得到，备份里有它们。原来的文件在哪里，用完自己删掉。
+- 密钥在 `secrets/push/` 里：复制进去的苹果的密钥，和安装脚本生成的 `vapid_private_key.pem`（VAPID 的私钥，UnifiedPush 和谷歌那一路共用），只有推送网关的容器读得到，备份里有它们。原来的文件在哪里，用完自己删掉。
 - `vapid_private_key.pem` 不能丢：每台用 UnifiedPush 的手机都和它的公钥绑在一起，换了它，这些手机都收不到推送，要等 App 换上新的公钥。不见了安装脚本就停下，不会悄悄生成新的；去掉推送网关时也留着。
 - 推送里只有房间和消息的编号，没有内容、发送人和未读数。网关不记收到的请求；它的日志里只有出错的种类，比如苹果不认这个密钥、哪个推送服务答了 503，用 `docker compose logs push` 看。
 - 网关是官方的 Sygnal 镜像，不改。它在自己的网络里，只在 127.0.0.1:5000 上开端口，从外面经入口代理只能访问收通知的那一个路径。为什么这样装、各方看得到什么，见 [ADR 0012](../../docs/adr/0012-push-gateway.md)；威胁模型是 [wp1-push](../../docs/threat-models/wp1-push.md)。
@@ -603,7 +601,7 @@ sudo usir-admin upgrade --push-domain push.example.org \
 ## 还没有的部分
 
 - 社群目录的默认地址。官方的目录部署好以后，把它设成 `--directory-url` 的默认值；在那之前不给这个选项就没有目录。
-- 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的密钥和一个假的推送服务测过；谷歌和苹果的通道要等 Firebase 项目和苹果开发者账号到位，用真机再测。
+- 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的苹果密钥和一个假的推送服务测过；苹果的通道要等苹果开发者账号到位，用真机再测；谷歌那一路是网页推送（ADR 0027），也要用真机测。
 - 经 TLS 连中继。中继的 443 端口不带 TLS，内容本来就是端到端加密的；有的防火墙会查 443 端口上是不是 TLS，过不去的话要加上，等“从中国大陆连接”那项验证的结果。
 - 没有试过的环境：中国大陆的服务器，arm64 的服务器。
 - 定时备份和把备份复制到别处：`bin/backup` 不自己定时，也不往别处复制，由运营者安排（见“备份”）。

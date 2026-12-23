@@ -77,6 +77,25 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// keeps neither for a request that was declined.
   Future<void> deleteChat({required String chatId});
 
+  /// Asks the peer of an active chat to open the app: its phone rings
+  /// and shows who asks. For a peer that is offline while something waits
+  /// for it. Nobody learns whether the peer was reached, or whether it
+  /// wants no such reminders ([`Settings::accept_nudges`]), so the app says
+  /// that it asked and no more.
+  ///
+  /// The reminder has no content and goes through the server and the push
+  /// service of the peer's phone, also with "never through the server". A
+  /// peer can be asked three times an hour. After that, or earlier when the
+  /// server allows fewer, this fails with `USIR_DM_NUDGE_LIMIT_EXCEEDED`,
+  /// and `retry_after_ms` says when it goes again. Fails with
+  /// `USIR_CHAT_WRONG_STATE` for a chat that is not active, with
+  /// `USIR_CHAT_PEER_BLOCKED`, with the `USIR_CHAT_IDENTITY_*` codes while
+  /// a [`ChatAlert`] about the peer's identity holds sending, and with
+  /// `Network` without a network. It is never sent again on its own.
+  ///
+  /// [`Settings::accept_nudges`]: crate::api::settings::Settings::accept_nudges
+  Future<void> nudge({required String chatId});
+
   /// The conversation of a private chat.
   Future<Conversation> openConversation({required String chatId});
 

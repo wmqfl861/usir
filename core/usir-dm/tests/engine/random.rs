@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Property tests: three phones start, answer, end and block chats, write to
-//! each other and take back what they wrote, change their delivery settings
-//! and make exceptions from them in any order while calls fail before or
-//! after the server did what they asked, or hang, phones lose the network or
+//! each other and take back what they wrote, ask each other to come online,
+//! change their delivery settings and make exceptions from them in any order
+//! while calls fail before or after the server did what they asked, or hang,
+//! phones lose the network or
 //! change it, disks are full, messages come before their keys or are gone
 //! before they come, some phones do not reach each other but through relays
 //! or not at all, or have no relay, users put the app away or move to new
@@ -23,6 +24,8 @@
 //!   not accept or that it blocked, nor what its address is in a chat where
 //!   its user hides that; no channel goes past the relays then, and an app
 //!   that is not open has none;
+//! - a nudge goes only to the peer of an active chat whom the user did not
+//!   block and whose identity it has no doubt about;
 //! - a phone shows only what one of the two wrote, keeps everything its user
 //!   wrote, says that a message was delivered only when the peer's phone
 //!   keeps it, and says of all others how far they are, right after every
@@ -39,6 +42,7 @@
 //! - every message arrives while both apps are open, whatever may not go
 //!   through the server;
 //! - every call has ended;
+//! - the server wakes a phone for nudges if its user wants them;
 //! - both phones agree on every chat, and with the server on who is in its
 //!   room; a request that shows on one side only is one that its receiver
 //!   blocked;
@@ -68,7 +72,8 @@ use proptest::strategy::Union;
 use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus};
 use usir_dm::engine::{
-    COMMUNITY_REQUESTS, ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat, WaitsFor,
+    ACCEPT_NUDGES, COMMUNITY_REQUESTS, ChatAlert, ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress,
+    StartChat, WaitsFor,
 };
 use usir_dm::events::{POLICY, RECALL, RECEIPT};
 use usir_dm::{Engine, codes};
@@ -113,6 +118,7 @@ enum Op {
     /// any.
     Recall(usize, Index, Option<Index>),
     MarkRead(usize, Index),
+    Nudge(usize, Index),
     /// The user says whether a message that has not arrived may go through
     /// the server.
     Allow(usize, Index, Index, bool),
@@ -124,6 +130,8 @@ enum Op {
     HideIp(usize, bool),
     /// Whether the user wants requests through communities.
     FromCommunities(usize, bool),
+    /// Whether the user wants to be asked to come online.
+    AcceptNudges(usize, bool),
     Block(usize, usize),
     Unblock(usize, usize),
     Sync(usize),
@@ -194,9 +202,13 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::Join,
         Call::Kick,
         Call::Leave,
+        Call::Nudge,
+        Call::ReadPushRule,
         Call::Redact,
+        Call::RemovePushRule,
         Call::SendMessage,
         Call::SendToDevice,
+        Call::WritePushRule,
         Call::WriteRecord,
     ]);
     let failure = prop::sample::select(vec![
@@ -239,6 +251,13 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         ),
         (1, Just(Op::RefuseGaps).boxed()),
         (2, chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)).boxed()),
+        (3, chat().prop_map(|(i, chat)| Op::Nudge(i, chat)).boxed()),
+        (
+            1,
+            (phone(), any::<bool>())
+                .prop_map(|(i, on)| Op::AcceptNudges(i, on))
+                .boxed(),
+        ),
         (
             4,
             (chat(), any::<Index>(), prop::bool::weighted(0.7))
@@ -629,6 +648,11 @@ impl Run {
                     self.read[i].insert(chat.id, count);
                 }
             }
+            Op::Nudge(i, index) => {
+                if let Some(chat) = self.pick(i, index) {
+                    self.nudge(i, chat);
+                }
+            }
             Op::Allow(i, index, message, allow) => {
                 if let Some((chat, id)) = self.pick_message(i, index, message) {
                     self.allow(i, &chat, id, allow);
@@ -651,7 +675,9 @@ impl Run {
                 }
             }
             // The app says that it cannot be changed.
-            Op::SetDefault(i, _) | Op::HideIp(i, _) | Op::FromCommunities(i, _) if self.full[i] => {}
+            Op::SetDefault(i, _) | Op::HideIp(i, _) | Op::FromCommunities(i, _) | Op::AcceptNudges(i, _)
+                if self.full[i] => {}
+            Op::AcceptNudges(i, on) => self.world.set_default(&self.phones[i], ACCEPT_NUDGES, on),
             Op::SetDefault(i, on) => self.world.set_default(&self.phones[i], NEVER_SERVER, on),
             Op::HideIp(i, on) => self.world.set_default(&self.phones[i], HIDE_IP, on),
             Op::FromCommunities(i, on) => {
@@ -729,6 +755,23 @@ impl Run {
             Op::Forge(i) => self.forge(i),
             Op::Confirm(i, j) => self.confirm(i, j),
         }
+    }
+
+    /// The user of phone `i` asks the peer of `chat` to come online.
+    fn nudge(&mut self, i: usize, chat: ChatView) {
+        let room = room_of(&chat.id);
+        let phone = &self.phones[i];
+        assert_eq!(phone.network.take_nudges(), [], "{} nudges by itself", phone.user);
+        self.call(i, async move |engine| engine.nudge(&chat.id).await);
+        let phone = &self.phones[i];
+        let nudges = phone.network.take_nudges();
+        if nudges.is_empty() {
+            return;
+        }
+        assert_eq!(nudges, [room]);
+        let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
+        let may = chat.state == ChatState::Active && !chat.blocked && !doubtful;
+        assert!(may, "{} nudges the peer of a chat that is {:?}", phone.user, chat.state);
     }
 
     /// The user of phone `i` writes a message in an active chat.
@@ -915,8 +958,8 @@ impl Run {
 
     /// The last impostor of account `i` writes to everyone that it has a
     /// chat with, says that it got everything, that the last message of the
-    /// account was taken back and what its settings are, wants a channel, and
-    /// asks when the app opens. The server deletes what it has of the account.
+    /// account was taken back and what its settings are, wants a channel, asks
+    /// when the app opens and nudges. The server deletes what it has of the account.
     fn forge(&mut self, i: usize) {
         let user = self.user(i);
         let Some(which) = self.impostors.iter().rposition(|impostor| impostor.user == user) else {
@@ -956,6 +999,7 @@ impl Run {
                 });
                 let message = json!({ "msgtype": "m.text", "body": text, "org.usir.dm": dm });
                 let _ = device.send_message(&room, MSG, message).await;
+                let _ = device.nudge(&room).await;
                 let receipt = json!({
                     "v": 1, "room_id": room, "epoch": far, "acked_seq": 1, "gaps": [], "max_seq": 1,
                 });
@@ -1556,6 +1600,9 @@ impl Run {
 
         for i in 0..PEOPLE.len() {
             self.check_copies(i);
+            let wanted = self.setting(i, ACCEPT_NUDGES) != Some(false);
+            let rules = self.world.server.push_rules_of(&self.user(i));
+            assert_eq!(rules.len(), usize::from(wanted), "{} has {rules:?}", self.user(i));
             let chats = self.phones[i].chats();
             for chat in &chats {
                 self.check_chat(i, chat);

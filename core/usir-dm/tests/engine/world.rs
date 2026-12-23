@@ -420,6 +420,7 @@ impl World {
         let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
         let (engine, runner) = Engine::new(Deps {
             matrix: phone.network.clone(),
+            push_rules: phone.network.clone(),
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
             clock,
@@ -704,6 +705,12 @@ impl World {
     pub fn mark_read(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.mark_read(&chat).await })
+    }
+
+    /// The user asks the peer to come online.
+    pub fn nudge(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.nudge(&chat).await })
     }
 
     pub fn set_never_server(&mut self, phone: &Phone, chat: &ConversationId, choice: Option<bool>) -> Result<()> {

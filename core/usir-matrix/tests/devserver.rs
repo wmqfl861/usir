@@ -175,6 +175,28 @@ impl SynapseHarness {
         login
     }
 
+    /// A new account behind a [`Gateway`], which does `uploads` with the
+    /// requests whose first line has `upload`.
+    async fn new_account_behind(&self, upload: &'static str, uploads: Uploads) -> TestAccount {
+        let login = self.google_login().await;
+        self.put_behind(&login.user_id, upload, uploads);
+        self.logged_in(&login).await
+    }
+
+    /// The devices of `user` that log in from now on are behind such a
+    /// [`Gateway`].
+    fn put_behind(&self, user: &UserId, upload: &'static str, uploads: Uploads) {
+        let gateway = Gateway::to(self.server.homeserver_url(), upload, uploads);
+        let mut gateways = self.gateways.lock().expect("the gateways");
+        gateways.insert(user.clone(), gateway);
+    }
+
+    /// The [`Gateway`] of `account` does `uploads` from now on.
+    fn tell(&self, account: &TestAccount, uploads: Uploads) {
+        let gateways = self.gateways.lock().expect("the gateways");
+        gateways.get(&account.user_id).expect("its gateway").tell(uploads);
+    }
+
     /// What `account`, one of [`Self::google_login`], verifies with.
     fn google_account(&self, account: &TestAccount) -> GoogleAccount {
         let accounts = self.google.lock().expect("the accounts");
@@ -252,13 +274,7 @@ impl MatrixHarness for SynapseHarness {
     // The answer to the login names the address of the server itself, to
     // which the client must not go.
     async fn new_deceivable_account(&self) -> TestAccount {
-        let login = self.google_login().await;
-        let gateway = Gateway::to(self.server.homeserver_url(), "/room_keys/keys", Uploads::PassOn);
-        self.gateways
-            .lock()
-            .expect("the gateways")
-            .insert(login.user_id.clone(), gateway);
-        self.logged_in(&login).await
+        self.new_account_behind("/room_keys/keys", Uploads::PassOn).await
     }
 
     async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential {
@@ -849,6 +865,90 @@ async fn enable_recovery(account: &TestAccount) -> RecoverySecret {
     key
 }
 
+/// Whether `account` has an identity that `other` sees, and which has signed
+/// all of its devices; the one of `account` must know the same of itself.
+async fn is_set_up(account: &TestAccount, other: &TestAccount) -> bool {
+    let own = account.crypto.own_cross_signing().await.expect("own cross-signing");
+    let seen = other.crypto.fetch_peer_cross_signing(&account.user_id).await;
+    let seen = seen.expect("ask the server").master_key;
+    assert_eq!(own.master_key, seen, "what the server has");
+    let devices = other.matrix.devices(&account.user_id).await.expect("devices");
+    let is_signed = seen.is_some() && devices.iter().all(|device| device.signed_by == seen);
+    assert_eq!(own.has_private_keys && own.device_signed, is_signed, "{own:?}");
+    is_signed
+}
+
+/// The set-up of cross-signing goes on where it stopped: matrix-sdk keeps a
+/// new identity before the server has it, and from then on takes it for the
+/// account's.
+#[test]
+fn a_set_up_that_stopped_halfway_goes_on() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let bob = harness.new_account().await;
+        // The keys of a device that has synced are on the server already,
+        // without a signature.
+        for (upload, uploads, synced) in [
+            ("/keys/device_signing/upload", Uploads::Refuse, false),
+            ("/keys/device_signing/upload", Uploads::Refuse, true),
+            ("/keys/device_signing/upload", Uploads::LoseAnswer, true),
+            ("/keys/signatures/upload", Uploads::Refuse, true),
+            ("/keys/signatures/upload", Uploads::LoseAnswer, true),
+        ] {
+            let what = format!("{upload}, {uploads:?}, {synced}");
+            let alice = harness.new_account_behind(upload, uploads).await;
+            if synced {
+                alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            }
+            let stopped = alice.crypto.bootstrap_cross_signing().await;
+            assert!(stopped.expect_err(&what).is_retryable(), "{what}");
+            // The app is closed, and what stopped it does so once more.
+            let alice = harness.restart(alice).await;
+            let is_done = is_set_up(&alice, &bob).await;
+            assert_eq!(is_done, upload.contains("signatures") && uploads == Uploads::LoseAnswer);
+            let again = alice.crypto.bootstrap_cross_signing().await;
+            // What the server has heard of does not go out again.
+            assert_eq!(again.is_ok(), uploads == Uploads::LoseAnswer, "{what}: {again:?}");
+
+            harness.tell(&alice, Uploads::PassOn);
+            alice.crypto.bootstrap_cross_signing().await.expect(&what);
+            assert!(is_set_up(&alice, &bob).await, "{what}");
+        }
+    });
+}
+
+/// A new phone that took the private keys, and stopped before the server had
+/// its signature, signs itself the next time. For that it needs no recovery
+/// key, which only the user has. The server takes an identity that comes from
+/// another device than the first for a new one, so uploading it once more
+/// would not do.
+#[test]
+fn a_recovery_that_stopped_before_the_signature_goes_on() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let bob = harness.new_account().await;
+        for uploads in [Uploads::Refuse, Uploads::LoseAnswer] {
+            let alice = harness.new_account().await;
+            let key = enable_recovery(&alice).await;
+            harness.put_behind(&alice.user_id, "/keys/signatures/upload", uploads);
+            let phone = harness.new_device(&alice).await;
+            phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let stopped = phone.crypto.recover(&key).await;
+            assert!(stopped.expect_err("no answer").is_retryable(), "{uploads:?}");
+            let phone = harness.restart(phone).await;
+            assert_eq!(is_set_up(&phone, &bob).await, uploads == Uploads::LoseAnswer);
+
+            harness.tell(&phone, Uploads::PassOn);
+            phone.crypto.bootstrap_cross_signing().await.expect("sign the phone");
+            assert!(is_set_up(&phone, &bob).await, "{uploads:?}");
+            assert_eq!(
+                phone.crypto.own_cross_signing().await,
+                alice.crypto.own_cross_signing().await
+            );
+        }
+    });
+}
+
 /// Rounds of syncs that a room key request and its answer get.
 const REQUEST_ROUNDS: usize = 6;
 
@@ -908,6 +1008,8 @@ enum Uploads {
     Hold,
     /// Answers that it failed.
     Refuse,
+    /// Passes it on, and answers that it failed.
+    LoseAnswer,
     /// Answers that another version of the key backup is the current one.
     WrongVersion,
     /// Answers that the server took it, which never hears of it.
@@ -1034,7 +1136,7 @@ impl GatewayState {
         request.read_exact(&mut body)?;
         let uploads = if is_upload { self.catch() } else { Uploads::PassOn };
         let made_up = match uploads {
-            Uploads::PassOn | Uploads::Hold => None,
+            Uploads::PassOn | Uploads::LoseAnswer | Uploads::Hold => None,
             Uploads::Refuse => Some(("502 Bad Gateway", json!({ "errcode": "M_UNKNOWN", "error": "refused" }))),
             Uploads::WrongVersion => Some((
                 "403 Forbidden",
@@ -1048,6 +1150,11 @@ impl GatewayState {
         let mut server = TcpStream::connect(&self.server)?;
         server.write_all(head.as_bytes())?;
         server.write_all(&body)?;
+        if uploads == Uploads::LoseAnswer {
+            io::copy(&mut server, &mut io::sink())?;
+            let lost = json!({ "errcode": "M_UNKNOWN", "error": "the answer is lost" });
+            return respond(&mut client, "502 Bad Gateway", &lost);
+        }
         let Some(rewrite) = rewrite else {
             io::copy(&mut server, &mut client)?;
             return Ok(());

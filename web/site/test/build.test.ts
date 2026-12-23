@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildSite } from "../tools/build.ts";
+import { buildSite, loadIcon } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
 import { SOURCE, sitePages } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
@@ -31,6 +31,8 @@ const PAGES = sitePages(DEFAULT_CONFIG);
 let dir: string;
 let files: string[];
 const pages = new Map<string, string>();
+/** Of every page, and in it: the browser asks for nothing but the page. */
+const icon = await loadIcon();
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "usir-site-"));
@@ -161,7 +163,7 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     expect(page_).not.toMatch(/<(?:iframe|object|embed|form|img|base|video|audio|source)\b/i);
     expect(page_).not.toMatch(/\son[a-z]+=/i);
     expect([...page_.matchAll(/<link\b[^>]*>/g)].map((m) => m[0])).toEqual([
-      '<link rel="icon" href="data:,">',
+      `<link rel="icon" href="${icon}">`,
     ]);
     for (const css of inline(page_, "style")) {
       expect(css).not.toMatch(/@import|url\(|@font-face/i);
@@ -171,7 +173,7 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
   it("links only to pages that exist, to their sections and to the source code", () => {
     const has = (f: string) => files.includes(f);
     for (const [, href = ""] of text().matchAll(/href="([^"]*)"/g)) {
-      if (href === "data:," || href === SOURCE) {
+      if (href === icon || href === SOURCE) {
         continue;
       }
       const [path = "", id] = href.split("#");
@@ -199,6 +201,21 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
       },
     );
   }
+});
+
+describe("the icon", () => {
+  it("is web/shared/icon.svg, which only draws: nothing in it runs or is fetched", async () => {
+    const [head = "", body = ""] = icon.split(",");
+    expect(head).toBe("data:image/svg+xml;base64");
+    const drawn = Buffer.from(body, "base64").toString("utf8");
+    const source = await readFile(join(import.meta.dirname, "../../shared/icon.svg"), "utf8");
+    const elements = (svg: string) => [...svg.matchAll(/<[a-z][^>]*>/gi)].map((m) => m[0]);
+    expect(elements(drawn)).toEqual(elements(source));
+    const names = elements(drawn).map((e) => /^<([a-z]+)/i.exec(e)?.[1]);
+    expect(new Set(names)).toEqual(new Set(["svg", "linearGradient", "stop", "path"]));
+    expect(drawn).not.toMatch(/<!--|href|\son[a-z]+=|style=/i);
+    expect(drawn.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toContain("//");
+  });
 });
 
 describe("the source code", () => {
@@ -366,7 +383,7 @@ describe("a build for another server", () => {
         // source code.
         const away = [...page.matchAll(/href="([^"]*)"/g)]
           .map((m) => m[1] ?? "")
-          .filter((href) => !/^(?:\/|#|data:,$)/.test(href));
+          .filter((href) => !/^[/#]/.test(href) && href !== icon);
         expect(away).toEqual([
           `https://support.apple.com/${file.startsWith("en/") ? "en-us" : "zh-cn"}/102571`,
           SOURCE,

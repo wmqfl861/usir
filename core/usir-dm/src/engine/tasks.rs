@@ -63,6 +63,8 @@ pub(super) enum Task {
     Fetch(ConversationId, EventId),
     /// Get the messages of a chat that a sync left out.
     FillGap(ConversationId, TimelineGap),
+    /// Have the server wake this phone for nudges, or not, as the user wants.
+    KeepNudgeRule,
 }
 
 impl Task {

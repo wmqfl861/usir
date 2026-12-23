@@ -288,6 +288,9 @@ pub(crate) struct Chat {
     /// the latest part last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<TimelineGap>,
+    /// When the user last asked the peer to come online.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nudged: Vec<Timestamp>,
     pub last_activity: Timestamp,
 }
 
@@ -333,6 +336,7 @@ impl Chat {
             watch: None,
             watcher: None,
             gaps: Vec::new(),
+            nudged: Vec::new(),
         }
     }
 
