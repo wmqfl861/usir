@@ -109,20 +109,19 @@ try {
   const calls = requests.filter((r) => !r.includes(" /admin/"));
   const loads = requests.filter((r) => r === "GET /admin/").length;
   // hs1 has a directory assertion key, so each time the page loads it asks once
-  // whether its backend manages the directory (going forward above loads it again).
-  // No directory page is opened here, so nothing goes to the directory. The first page
-  // is the overview, which reads four lists and the tunables.
+  // whether its backend manages the directory (going forward above loads it again), and
+  // once whether a security update is missing. No directory page is opened here, so
+  // nothing goes to the directory. The first page is the overview, which reads four lists
+  // and the tunables.
   const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
+  const everyLoad = [`POST ${API}directory_assertion`, `GET ${API}updates`];
   check(
-    "the page calls nothing but the admin API: its session, one directory assertion a load, the overview's reads",
+    "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads",
     calls.length > 0 &&
       calls.every(
-        (r) =>
-          r.endsWith(`${API}session`) ||
-          r === `POST ${API}directory_assertion` ||
-          overview.includes(r),
+        (r) => r.endsWith(`${API}session`) || everyLoad.includes(r) || overview.includes(r),
       ) &&
-      calls.filter((r) => r === `POST ${API}directory_assertion`).length === loads,
+      everyLoad.every((call) => calls.filter((r) => r === call).length === loads),
   );
   check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
 

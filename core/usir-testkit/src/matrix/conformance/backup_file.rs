@@ -162,7 +162,7 @@ pub async fn room_keys_go_to_the_key_backup_taken_last(harness: &dyn MatrixHarne
     phone.crypto.reset_key_backup(&recovery).await.expect("a key backup");
     let room = encrypted_room(harness, &operator, &[&phone]).await;
     let next = recovered_device(harness, &phone, &recovery).await;
-    set_rule(harness, &next, &room, KeyRule::Community).await;
+    set_rule(harness, &next, &room, its_own_space(&room)).await;
 
     // In the first round it has no room key at all, in the second one it has
     // uploaded all of them. The phone, which does not sync again, has none.
@@ -264,8 +264,8 @@ pub async fn imported_room_keys_are_backed_up_but_not_handed_over(harness: &dyn 
     let bob = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&alice, &bob]).await;
-    set_rule(harness, &alice, &room, KeyRule::Community).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &alice, &room, its_own_space(&room)).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let earlier = send_text(&bob, &room, "before the cutoff").await;
     sees(harness, &alice, &earlier).await;
     let topic = StateEvent::new("m.room.topic", json!({ "topic": "the cutoff" }));
@@ -286,7 +286,7 @@ pub async fn imported_room_keys_are_backed_up_but_not_handed_over(harness: &dyn 
     assert_eq!(backed_up(harness, &second, 1).await.count, 1, "uploaded");
     fetches(&second, &room, &earlier, "before the cutoff").await;
 
-    set_rule(harness, &second, &room, KeyRule::Community).await;
+    set_rule(harness, &second, &room, its_own_space(&room)).await;
     let later = send_text(&second, &room, "after the cutoff").await;
     second
         .matrix

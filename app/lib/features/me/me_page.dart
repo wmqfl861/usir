@@ -10,6 +10,7 @@ import '../../shell/website.dart';
 import '../account/l10n/account_localizations.dart';
 import '../common/common.dart';
 import '../messages/l10n/messages_localizations.dart';
+import '../security/app_lock_switch.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -49,24 +50,25 @@ class MePage extends StatelessWidget {
               ),
             ],
           ),
-          Section(
-            title: texts.meSettings,
-            children: [
-              SectionRow(
-                key: const Key('me.privacy'),
-                leading: const Icon(Icons.privacy_tip_outlined),
-                title: texts.mePrivacy,
-                onTap: () => openPage<void>(context, const PrivacyPage()),
-              ),
-              SectionRow(
-                key: const Key('me.notifications'),
-                leading: const Icon(Icons.notifications_outlined),
-                title: texts.meNotifications,
-                onTap: () => openPage<void>(context, const NotificationsPage()),
-              ),
-              CoreValue(
-                stream: (core) => core.settings().settings(),
-                builder: (context, settings) => SectionRow(
+          CoreValue(
+            stream: (core) => core.settings().settings(),
+            builder: (context, settings) => Section(
+              title: texts.meSettings,
+              children: [
+                SectionRow(
+                  key: const Key('me.privacy'),
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: texts.mePrivacy,
+                  onTap: () => openPage<void>(context, const PrivacyPage()),
+                ),
+                SectionRow(
+                  key: const Key('me.notifications'),
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: texts.meNotifications,
+                  onTap: () =>
+                      openPage<void>(context, const NotificationsPage()),
+                ),
+                SectionRow(
                   key: const Key('me.language'),
                   leading: const Icon(Icons.language),
                   title: texts.meLanguage,
@@ -75,8 +77,12 @@ class MePage extends StatelessWidget {
                       : languageName(texts, settings.language),
                   onTap: () => openPage<void>(context, const LanguagePage()),
                 ),
-              ),
-            ],
+                AppLockSwitch(
+                  key: const Key('me.appLock'),
+                  value: settings?.appLock,
+                ),
+              ],
+            ),
           ),
           CoreValue(
             stream: (core) => core.settings().server(),

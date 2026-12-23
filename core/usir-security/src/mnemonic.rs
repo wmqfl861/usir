@@ -10,6 +10,7 @@
 //! A mnemonic is the seed in other words, so what this module hands out is
 //! wiped when dropped, and so is what it builds while reading one.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
@@ -22,6 +23,8 @@ use crate::seed::{IdentitySeed, SEED_BYTES};
 
 /// Words of a mnemonic.
 pub const WORDS: usize = 12;
+/// The most words that [`complete`] gives.
+pub const MAX_COMPLETIONS: usize = 8;
 
 const ENGLISH: &str = include_str!("../../../contracts/formats/bip39/english.txt");
 const CHINESE_SIMPLIFIED: &str = include_str!("../../../contracts/formats/bip39/chinese_simplified.txt");
@@ -66,6 +69,20 @@ impl Language {
     /// The 2048 words, in order.
     pub fn words(self) -> &'static [&'static str] {
         &self.list().words
+    }
+
+    /// Whether `word` is in the list, written as the list has it.
+    fn has(self, word: &str) -> bool {
+        self.list().index.contains_key(word)
+    }
+
+    /// The list that `word`, the first of a mnemonic, is looked up in.
+    fn of_first(word: &str) -> Self {
+        if word.is_ascii() {
+            Self::English
+        } else {
+            Self::ChineseSimplified
+        }
     }
 }
 
@@ -161,14 +178,14 @@ fn typed_words(text: &str) -> Zeroizing<Vec<String>> {
 /// Reads a mnemonic the user typed, in the order of identity.md.
 pub fn parse(text: &str) -> Result<(Language, IdentitySeed), MnemonicError> {
     let words = typed_words(text);
+    read(&words)
+}
+
+fn read(words: &[String]) -> Result<(Language, IdentitySeed), MnemonicError> {
     if words.len() != WORDS {
         return Err(MnemonicError::WrongWordCount);
     }
-    let language = if words[0].is_ascii() {
-        Language::English
-    } else {
-        Language::ChineseSimplified
-    };
+    let language = Language::of_first(&words[0]);
     let index = &language.list().index;
     let mut bits = Zeroizing::new(0u128);
     let mut last = Zeroizing::new(0u16);
@@ -187,6 +204,58 @@ pub fn parse(text: &str) -> Result<(Language, IdentitySeed), MnemonicError> {
         return Err(MnemonicError::BadChecksum);
     }
     Ok((language, IdentitySeed::from_bytes(*seed)))
+}
+
+/// What a text amounts to while the user types it as a mnemonic.
+pub struct Typed {
+    /// The words in order, as [`parse`] reads them.
+    pub words: Zeroizing<Vec<String>>,
+    /// The list that most of the words are in; that of the first word when
+    /// there is no telling.
+    language: Language,
+    /// What [`parse`] answers.
+    pub problem: Option<MnemonicError>,
+}
+
+impl Typed {
+    /// Reads `text` as far as it goes.
+    pub fn new(text: &str) -> Self {
+        let words = typed_words(text);
+        let problem = read(&words).err();
+        let count = |language: Language| words.iter().filter(|word| language.has(word)).count();
+        let language = match count(Language::English).cmp(&count(Language::ChineseSimplified)) {
+            Ordering::Greater => Language::English,
+            Ordering::Less => Language::ChineseSimplified,
+            Ordering::Equal => words.first().map_or(Language::English, |word| Language::of_first(word)),
+        };
+        Self {
+            words,
+            language,
+            problem,
+        }
+    }
+
+    /// Whether `word`, one of [`Self::words`], is in the list of the others.
+    pub fn is_known(&self, word: &str) -> bool {
+        self.language.has(word)
+    }
+}
+
+/// The words of the two lists that begin with `prefix`, read like a typed
+/// word: at most [`MAX_COMPLETIONS`], in the order of the lists. None for an
+/// empty prefix.
+pub fn complete(prefix: &str) -> Vec<&'static str> {
+    let typed = typed_words(prefix);
+    let [prefix] = typed.as_slice() else {
+        return Vec::new();
+    };
+    [Language::English, Language::ChineseSimplified]
+        .into_iter()
+        .flat_map(Language::words)
+        .copied()
+        .filter(|word| word.starts_with(prefix.as_str()))
+        .take(MAX_COMPLETIONS)
+        .collect()
 }
 
 #[cfg(test)]
@@ -245,6 +314,74 @@ mod tests {
         // A zero width space inside a word splits it.
         let split = text.replacen("legal", "le\u{200b}gal", 1);
         assert_eq!(parse(&split).err(), Some(MnemonicError::WrongWordCount));
+    }
+
+    /// The words of `text`, with `?` in front of those that are not in the
+    /// list of the others, and what is wrong with it.
+    fn typed(text: &str) -> (String, Option<MnemonicError>) {
+        let typed = Typed::new(text);
+        let words = typed.words.iter().map(|word| {
+            let mark = if typed.is_known(word) { "" } else { "?" };
+            format!("{mark}{word}")
+        });
+        (words.collect::<Vec<_>>().join(" "), typed.problem)
+    }
+
+    #[test]
+    fn what_is_typed_so_far_is_read_and_unknown_words_are_marked() {
+        use MnemonicError::{BadChecksum, UnknownWord, WrongWordCount};
+        assert_eq!(typed(""), (String::new(), Some(WrongWordCount)));
+        assert_eq!(typed(" Legal  WINN"), ("legal ?winn".into(), Some(WrongWordCount)));
+        assert_eq!(typed("山水ｈｕｏ"), ("山 水 ?h ?u ?o".into(), Some(WrongWordCount)));
+        // The list is that of most of the words, not of the first, unless
+        // there are as many of each.
+        assert_eq!(typed("shan 水 火"), ("?shan 水 火".into(), Some(WrongWordCount)));
+        assert_eq!(typed("山 legal"), ("山 ?legal".into(), Some(WrongWordCount)));
+        assert_eq!(typed("legal 山"), ("legal ?山".into(), Some(WrongWordCount)));
+        assert_eq!(
+            typed("légal winner thank year wave sausage"),
+            (
+                "?l ?é ?g ?a ?l winner thank year wave sausage".into(),
+                Some(WrongWordCount)
+            )
+        );
+        let seed = IdentitySeed::from_bytes([0x7f; 16]);
+        for language in [Language::English, Language::ChineseSimplified] {
+            let text = to_text(&seed, language);
+            assert_eq!(typed(&text), (text.to_string(), None));
+            let (first, rest) = text.split_once(' ').unwrap();
+            let swapped = format!("{rest} {first}");
+            assert_eq!(typed(&swapped), (swapped.clone(), Some(BadChecksum)));
+            let strange = format!("? {rest}");
+            assert_eq!(typed(&strange), (format!("?{strange}"), Some(UnknownWord)));
+        }
+        // Eleven words of one list and one of the other.
+        let mixed = to_text(&seed, Language::English).replacen("legal", "山", 1);
+        assert_eq!(typed(&mixed), (format!("?{mixed}"), Some(UnknownWord)));
+    }
+
+    #[test]
+    fn a_word_is_completed_from_its_beginning() {
+        assert_eq!(complete("abs"), ["absent", "absorb", "abstract", "absurd"]);
+        assert_eq!(complete(" ABS"), complete("abs"));
+        assert_eq!(complete("ａｂｓ"), complete("abs"));
+        assert_eq!(complete("a").len(), MAX_COMPLETIONS);
+        assert_eq!(complete("a")[..2], ["abandon", "ability"]);
+        assert_eq!(complete("zoo"), ["zoo"]);
+        assert_eq!(complete("山"), ["山"]);
+        for nothing in ["", " ", "zooo", "ab le", "山水", "é"] {
+            assert_eq!(complete(nothing), Vec::<&str>::new(), "{nothing:?}");
+        }
+        // Four letters tell the English words apart.
+        for word in Language::English.words() {
+            let four = &word[..word.len().min(4)];
+            let begun = complete(four).into_iter().filter(|w| w.len() > 4 || *w == *word);
+            assert!(
+                begun.clone().count() <= 1 || word.len() < 4,
+                "{word}: {:?}",
+                begun.collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

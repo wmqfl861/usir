@@ -87,11 +87,15 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
   /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
   /// (`Unsupported`) for the QR code of a new phone whose app is newer or
-  /// older: the app asks the user to update both; with
-  /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
-  /// from is gone; and with `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`)
-  /// when the login service that the user is logging in with right now
-  /// sent them back without an answer.
+  /// older: the app asks the user to update both. The same code comes with
+  /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
+  /// is in a format that this app does not know
+  /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
+  /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+  /// member that the user came from is gone, and with
+  /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
+  /// that the user is logging in with right now sent them back without an
+  /// answer.
   Future<LinkTarget> openLink({required String link, required LinkEntry entry});
 
   /// The picture behind `uri`, an `mxc://` URI such as
@@ -333,10 +337,12 @@ sealed class LinkTarget with _$LinkTarget {
   /// shows the whole of it, with `host` standing out, and opens it in the
   /// browser when the user says so.
   const factory LinkTarget.web({
-    /// The address.
+    /// The address as the browser reads it, in ASCII: what the app shows
+    /// is what opens.
     required String url,
 
-    /// The host in it.
+    /// The host in it. A name in letters that ASCII does not have begins
+    /// with `xn--`, so one that only looks like another does not.
     required String host,
   }) = LinkTarget_Web;
 

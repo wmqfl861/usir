@@ -8,15 +8,18 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../directory/directory_entry.dart';
 import '../scan/scan_page.dart';
 import 'community_page.dart';
 import 'community_row.dart';
+import 'create_page.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'past_communities_page.dart';
 
-/// The Communities tab: the invitations first, then the communities that the
-/// account is in, those it is not in yet, and the way to those it was in.
+/// The Communities tab: the way to the public communities, the invitations,
+/// then the communities that the account is in, those it is not in yet, and
+/// the way to those it was in.
 class CommunitiesPage extends StatelessWidget {
   const CommunitiesPage({super.key});
 
@@ -24,69 +27,96 @@ class CommunitiesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
     return ReadOnlyValue(
-      builder: (context, readOnly) => UsirPage.custom(
-        title: texts.communitiesTitle,
-        actions: [ScanButton(enabled: !readOnly)],
-        banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
-        body: CommunitiesValue(
-          builder: (context, communities) {
-            if (communities == null) return const PageLoading();
-            if (communities.isEmpty) {
-              return PagePlaceholder(
-                icon: Icons.groups_outlined,
-                title: texts.communitiesEmpty,
-                text: texts.communitiesEmptyHint,
-              );
-            }
-            return _Communities(communities: communities);
-          },
-        ),
-      ),
+      builder: (context, readOnly) {
+        final create = readOnly
+            ? null
+            : () => openPage<void>(context, const CreateCommunityPage());
+        return UsirPage.custom(
+          title: texts.communitiesTitle,
+          actions: [
+            ScanButton(enabled: !readOnly),
+            IconButton(
+              key: const Key('communities.create'),
+              tooltip: texts.communitiesCreate,
+              icon: const Icon(Icons.add),
+              onPressed: create,
+            ),
+          ],
+          banner: readOnly
+              ? StatusBanner(text: texts.communitiesReadOnly)
+              : null,
+          body: CommunitiesValue(
+            builder: (context, communities) => ContentWidth(
+              child: CustomScrollView(
+                slivers: [
+                  // Nobody joins anything on a phone that only reads.
+                  if (!readOnly)
+                    const SliverToBoxAdapter(child: DirectoryEntry()),
+                  if (communities == null)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: PageLoading(),
+                    )
+                  else if (communities.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: PagePlaceholder(
+                        icon: Icons.groups_outlined,
+                        title: texts.communitiesEmpty,
+                        text: readOnly ? null : texts.communitiesEmptyHint,
+                        action: create == null
+                            ? null
+                            : UsirButton(
+                                key: const Key('communities.createFirst'),
+                                label: texts.communitiesCreate,
+                                rank: ButtonRank.secondary,
+                                expand: false,
+                                onPressed: create,
+                              ),
+                      ),
+                    )
+                  else
+                    ..._groups(context, communities),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
-}
 
-class _Communities extends StatelessWidget {
-  const _Communities({required this.communities});
-
-  final List<CommunityView> communities;
-
-  @override
-  Widget build(BuildContext context) {
+  List<Widget> _groups(BuildContext context, List<CommunityView> communities) {
     final texts = CommunitiesLocalizations.of(context);
     final groups = <CommunityGroup, List<CommunityView>>{};
     for (final community in communities) {
       groups.putIfAbsent(community.group, () => []).add(community);
     }
     final past = groups[CommunityGroup.past] ?? const [];
-    return ContentWidth(
-      child: CustomScrollView(
-        slivers: [
-          for (final (group, heading) in [
-            (CommunityGroup.invited, texts.communitiesInvitations),
-            (CommunityGroup.joined, texts.communitiesJoined),
-            (CommunityGroup.pending, texts.communitiesPending),
-          ])
-            if (groups[group] case final group?) ...[
-              SliverToBoxAdapter(child: ListHeading(text: heading)),
-              CommunityRows(communities: group),
-            ],
-          if (past.isNotEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(vertical: Gaps.l),
-              sliver: SliverToBoxAdapter(
-                child: ListRow(
-                  key: const Key('communities.past'),
-                  leading: const RowIcon(icon: Icons.history),
-                  title: texts.communitiesPast,
-                  line: TextSpan(text: texts.communitiesPastCount(past.length)),
-                  onTap: () => openPage(context, const PastCommunitiesPage()),
-                ),
-              ),
-            ),
+    return [
+      for (final (group, heading) in [
+        (CommunityGroup.invited, texts.communitiesInvitations),
+        (CommunityGroup.joined, texts.communitiesJoined),
+        (CommunityGroup.pending, texts.communitiesPending),
+      ])
+        if (groups[group] case final group?) ...[
+          SliverToBoxAdapter(child: ListHeading(text: heading)),
+          CommunityRows(communities: group),
         ],
-      ),
-    );
+      if (past.isNotEmpty)
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(vertical: Gaps.l),
+          sliver: SliverToBoxAdapter(
+            child: ListRow(
+              key: const Key('communities.past'),
+              leading: const RowIcon(icon: Icons.history),
+              title: texts.communitiesPast,
+              line: TextSpan(text: texts.communitiesPastCount(past.length)),
+              onTap: () => openPage(context, const PastCommunitiesPage()),
+            ),
+          ),
+        ),
+    ];
   }
 }
 

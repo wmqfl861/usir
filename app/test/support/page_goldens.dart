@@ -89,8 +89,10 @@ void pageGolden(
           ),
         );
         if (opened) {
+          // Out of sight until the app knows that it is not locked.
+          final navigator = find.byType(Navigator, skipOffstage: false).first;
           tester
-              .state<NavigatorState>(find.byType(Navigator).first)
+              .state<NavigatorState>(navigator)
               .push(MaterialPageRoute<void>(builder: (context) => page()));
         }
         await settle(tester);

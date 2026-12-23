@@ -55,8 +55,8 @@ use usir_types::matrix::{
     StateEvent, SyncItem, ToDeviceReport,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Rng, RoomId, Timestamp, UserId,
-    UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Rng, RoomCreation, RoomId, Timestamp,
+    UserId, UsirError,
 };
 
 /// How long one step may take: federation, the reconciler and the
@@ -363,8 +363,14 @@ impl MatrixGateway for CutOff {
     async fn room_creator(&self, room: &RoomId) -> usir_types::Result<Option<UserId>> {
         self.inner.room_creator(room).await
     }
+    async fn room_creation(&self, room: &RoomId) -> usir_types::Result<Option<RoomCreation>> {
+        self.inner.room_creation(room).await
+    }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<Member>> {
         self.inner.members(room).await
+    }
+    async fn complete_members(&self, room: &RoomId) -> usir_types::Result<Vec<Member>> {
+        self.inner.complete_members(room).await
     }
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> usir_types::Result<()> {
         self.inner.set_key_rule(room, rule).await
@@ -689,9 +695,10 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
 /// not know the room's creation yet; the engine sets the rule with the room's
 /// next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
+    let space = view.community.space_id.clone();
     let rule = match view.join_mode {
         Some(JoinMode::Open) => KeyRule::Unencrypted,
-        _ => KeyRule::Community,
+        _ => KeyRule::Community { space },
     };
     rooms(view)
         .iter()

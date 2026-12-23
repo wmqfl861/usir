@@ -8,6 +8,8 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 
 import '../../support/page_goldens.dart';
@@ -142,6 +144,19 @@ class TestCommunities extends MockCommunitiesApi {
   /// in it.
   UsirError? openError;
 
+  /// What creating a community fails with, if anything.
+  UsirError? createError;
+
+  /// The communities that the app asked for.
+  final List<NewCommunity> asked = [];
+
+  @override
+  Future<String> createCommunity({required NewCommunity community}) async {
+    asked.add(community);
+    if (createError case final error?) throw error;
+    return super.createCommunity(community: community);
+  }
+
   @override
   Future<CommunityPreview> previewCommunity({required String communityId}) {
     previewsAsked++;
@@ -171,11 +186,16 @@ class SilentCommunities extends MockCommunitiesApi {
       Stream<List<CommunityListDiff>>.multi((_) {});
 }
 
-/// A mock core with the account [me] signed in.
+/// A mock core with the account [me] signed in on [server], which has the
+/// name `usir.test`.
 MockUsirApp signedIn(
   MockCommunitiesApi communities, {
   SessionPhase phase = SessionPhase.signedIn,
+  MockServer? server,
 }) => MockUsirApp(
-  session: SessionState(phase: phase, userId: me),
+  phone: MockPhone(
+    session: SessionState(phase: phase, userId: me),
+    servers: [server ?? MockServer(name: 'usir.test')],
+  ),
   communities: communities,
 );

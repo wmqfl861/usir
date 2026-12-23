@@ -7,13 +7,17 @@
 //! link, because it carries a one-time key; the hand-back of a third-party
 //! login passes on what the login service put after the `#` of the callback
 //! page. [`Site::parse`] reads every kind in the order of links.md, and its
-//! answers are checked against `contracts/testvectors/links/`.
+//! answers are checked against `contracts/testvectors/links/`. What a link
+//! does depends on where it came into the app too: [`entry`].
+
+pub mod entry;
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use usir_types::constants::{LINK_SCHEME, WEBSITE_DOMAIN};
 use usir_types::transport::local_address_allowed;
+use usir_types::{ErrorKind, UsirError};
 use zeroize::Zeroizing;
 
 use crate::account_id;
@@ -38,6 +42,16 @@ pub const LINK_WHITESPACE: [char; 5] = ['\t', '\n', '\x0c', '\r', ' '];
 pub const STATE_BYTES: usize = 32;
 /// The longest `error` of a third-party login.
 pub const MAX_ERROR_CHARS: usize = 128;
+
+/// Error codes of links.
+pub mod codes {
+    /// A link of U社's that is not complete or not right (`InvalidInput`).
+    pub const MALFORMED: &str = "USIR_LINK_MALFORMED";
+    /// The migration code of a phone with another version of the app: update
+    /// both. Scanned in person, an identity in a format that this app does
+    /// not know: update it (`Unsupported`).
+    pub const NEWER_VERSION: &str = "USIR_LINK_NEWER_VERSION";
+}
 
 /// What a link is, once read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,6 +227,18 @@ impl fmt::Display for LinkError {
 }
 
 impl std::error::Error for LinkError {}
+
+impl From<LinkError> for UsirError {
+    fn from(error: LinkError) -> Self {
+        let (kind, code) = match error {
+            LinkError::NotAUsirLink | LinkError::TooLong | LinkError::Malformed => {
+                (ErrorKind::InvalidInput, codes::MALFORMED)
+            }
+            LinkError::UnsupportedVersion => (ErrorKind::Unsupported, codes::NEWER_VERSION),
+        };
+        Self::new(kind, code, error.code())
+    }
+}
 
 /// The website and the in-app scheme that links are written for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

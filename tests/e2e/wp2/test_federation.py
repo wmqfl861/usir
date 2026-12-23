@@ -29,9 +29,12 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    WriteLock,
+    compose,
     invitations,
     now_ms,
     q,
+    sql,
     timed,
     unanswering,
     wait_for,
@@ -151,6 +154,39 @@ def test_an_invited_member_of_the_other_server_joins_without_the_first_servers_h
     )
 
 
+def test_whoever_accepts_an_invitation_at_once_waits_for_it_on_their_own_server(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """ruth hears that she is invited when hs2 signs the invitation. hs1 stores it and sends
+    it to the room only after that, which is made to take a second here. Her join waits for
+    it, instead of having hs1 let her in (usir_synapse/community/crossings.py)."""
+    owner, space_id, channels = community(hs1, stamp, join_mode="approval")
+    general = channels["general"]
+    rita, ruth = (hs2.login(f"{name}{stamp}") for name in ("rita", "ruth"))
+    for user, room_id in ((rita, space_id), (rita, general), (ruth, space_id)):
+        assert owner.act(room_id, "invite", user.user_id)[0] == 200
+        status, body = user.join(room_id, hs1.name)
+        assert status == 200, body
+    partial = f"SELECT count(*) FROM partial_state_rooms WHERE room_id = '{general}'"
+    wait_for("hs2 to know the channel", lambda: int(sql(hs2, partial)) == 0, SETTLE_S)
+
+    with ThreadPoolExecutor(2) as pool, WriteLock(hs1, "events") as storing:
+        inviting = pool.submit(owner.act, general, "invite", ruth.user_id)
+        wait_for("ruth to hear of it", lambda: general in invitations(ruth), SETTLE_S)
+        joining = pool.submit(ruth.join, general, hs1.name)
+        time.sleep(1)
+        assert not inviting.done() and not joining.done()
+        storing.release()
+        assert inviting.result()[0] == 200
+        status, body = joining.result()
+        assert status == 200, body
+    assert ruth.membership(general, ruth.user_id) == "join"
+    # The first one of hs2 had to ask hs1, which takes many seconds in a room of thousands.
+    asked = compose("logs", "--since", "3m", hs2.service).stdout
+    asks = [f"/make_join/{q(general)}/{q(user.user_id)}" in asked for user in (rita, ruth)]
+    assert asks == [True, False]
+
+
 def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server(
     hs1: Homeserver, hs2: Homeserver, stamp: str
 ) -> None:
@@ -176,6 +212,34 @@ def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_serv
     assert owner.act(space_id, "kick", rita.user_id)[0] == 200
     wait_for("rita out of everything on hs2", lambda: not rita.joined_rooms(), SETTLE_S)
     assert memberships(owner, channels, rita.user_id) == {"leave"}
+
+
+def test_a_message_sent_while_a_channel_is_completed_does_not_wait_for_the_next(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """After a join on hs1, hs2 fetches the rest of the channel's state in the background.
+    Storing it takes seconds in a big community, and is made to take as long here. What
+    rita writes in another channel meanwhile must not stay on hs2 until something else
+    happens there (usir_synapse/community/held_back.py)."""
+    owner, space_id, channels = community(hs1, stamp)
+    joined, joining = channels["general"], channels["announcements"]
+    rita = hs2.login(f"rita{stamp}")
+    assert rita.join(space_id, hs1.name)[0] == 200
+    wait_for("her invitations", lambda: set(channels.values()) <= invitations(rita), SETTLE_S)
+    assert rita.join(joined, hs1.name)[0] == 200
+    partial = "SELECT count(*) FROM partial_state_rooms WHERE room_id IN"
+    known = f"{partial} ('{space_id}', '{joined}')"
+    wait_for("hs2 to know both rooms", lambda: int(sql(hs2, known)) == 0, SETTLE_S)
+
+    with WriteLock(hs2, "un_partial_stated_event_stream") as fetching:
+        assert rita.join(joining, hs1.name)[0] == 200
+        with WriteLock(hs2, "current_state_events") as storing:
+            fetching.release()
+            wait_for("hs2 to store the state", storing.awaited, SETTLE_S)
+            status, sent = rita.send_text(joined, "收到了吗")
+            assert status == 200, sent
+    path = f"/_matrix/client/v3/rooms/{q(joined)}/event/{q(sent['event_id'])}"
+    wait_for("her message on hs1", lambda: owner.call("GET", path)[0] == 200, 10)
 
 
 def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(

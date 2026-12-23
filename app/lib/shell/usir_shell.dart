@@ -9,11 +9,15 @@ import '../features/backup/l10n/backup_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
+import '../features/directory/l10n/directory_localizations.dart';
 import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
+import '../features/measure/l10n/measure_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
+import '../features/security/l10n/security_localizations.dart';
+import 'app_lock.dart';
 import 'core_scope.dart';
 import 'core_values.dart';
 import 'languages.dart';
@@ -81,10 +85,14 @@ class _UsirShellState extends State<UsirShell> {
       child: OpenedLinks(
         child: CoreValue(
           stream: (core) => core.settings().settings(),
-          builder: (context, settings) => UsirFrame(
-            locale: widget.locale ?? localeOf(settings?.language),
-            themeMode: widget.themeMode,
-            home: widget.home,
+          builder: (context, settings) => AppLock(
+            isOn: settings?.appLock,
+            child: UsirFrame(
+              locale: widget.locale ?? localeOf(settings?.language),
+              themeMode: widget.themeMode,
+              builder: (context, child) => AppLockCover(child: child!),
+              home: widget.home,
+            ),
           ),
         ),
       ),
@@ -99,6 +107,7 @@ class UsirFrame extends StatelessWidget {
     super.key,
     this.locale,
     this.themeMode = ThemeMode.system,
+    this.builder,
     required this.home,
   });
 
@@ -107,6 +116,9 @@ class UsirFrame extends StatelessWidget {
 
   /// Light or dark; by default as the phone is set.
   final ThemeMode themeMode;
+
+  /// Puts something around the navigator with all pages and dialogs.
+  final TransitionBuilder? builder;
 
   /// The first page.
   final Widget home;
@@ -122,9 +134,12 @@ class UsirFrame extends StatelessWidget {
     RecoveryLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
+    DirectoryLocalizations.delegate,
     ConversationLocalizations.delegate,
     MeLocalizations.delegate,
     ScanLocalizations.delegate,
+    MeasureLocalizations.delegate,
+    SecurityLocalizations.delegate,
   ];
 
   static final _light = usirTheme(Brightness.light);
@@ -140,6 +155,7 @@ class UsirFrame extends StatelessWidget {
     supportedLocales: supportedLocales,
     localeListResolutionCallback: (preferred, _) => chooseLocale(preferred),
     localizationsDelegates: localizationsDelegates,
+    builder: builder,
     home: home,
   );
 }

@@ -316,6 +316,28 @@ def test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early(stamp
         assert bodies(alice, room_id) == bodies(other, room_id) == ["23"]
 
 
+def test_messages_fetched_later_go_in_time_where_no_purge_gets_to_them(stamp: str) -> None:
+    """All messages of a channel lie as deep as can be, since a server lied. Then someone of
+    hs2 comes into it and looks at what was written before: hs2 fetches that from hs1, and
+    cannot go by the order in which it came."""
+    set_tunables(HS2, {"community.retention_max_days": 365})
+    owner, space_id, channels = community(stamp, retention_days=365)
+    general = channels["general"]
+    write_on_from(HS1, general, f"{MAX_DEPTH - 1}")
+    written = {send(owner, general, f"{n}") for n in range(3)}
+    member = HS2.login(f"late{stamp}")
+    join_everything(member, space_id, channels)
+    assert sorted(bodies(member, general)) == ["0", "1", "2"]
+    assert readable(HS2, [general]) == written
+    # 3 days again. The first round after a start is one of those that look for them.
+    set_tunables(HS2, HS2_DAYS)
+    started = time.monotonic()
+    wait_for("hs2 to delete them", lambda: not readable(HS2, [general]), SETTLE_S)
+    took("hs2 had none of the fetched messages any more, after it started", started)
+    assert bodies(member, general) == []
+    assert readable(HS1, [general]) == written
+
+
 # -- verification 06: files ---------------------------------------------------------------
 
 
@@ -440,6 +462,48 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
         names.add(new_device(user.server.login(user.user_id[1:].partition(":")[0])))
     private_chat(member, owner)
     assert [devices(member, owner), devices(owner, member)] == known
+
+
+def test_removed_channels_go_on_both_servers_and_the_others_stay(stamp: str) -> None:
+    """The user of hs2 is in one of the two channels and never took the invitation to the
+    other: hs2 does not know what kind of room that is, so hs1 has to take it back."""
+    owner, space_id, channels = community(stamp)
+    member = HS2.login(f"player{stamp}")
+    join_everything(member, space_id, channels)
+    before = owner.content(space_id, CHANNELS)
+    more = [
+        {"key": key, "name": key, "kind": "chat", "order": 3 + n}
+        for n, key in enumerate(("games", "music"))
+    ]
+    listing = {**before, "channels": [*before["channels"], *more]}
+    assert owner.put_state(space_id, CHANNELS, "", listing)[0] == 200
+    known = owner.channels(space_id, count=5, timeout_s=SETTLE_S)
+    games, music = known["games"], known["music"]
+    join_invited(member, [games])
+    wait_for("the invitation", lambda: music in invitations(member) or None, SETTLE_S)
+    wait_for("the owner in the channel", lambda: games in owner.joined_rooms() or None)
+    mxc = post_file(owner, space_id, games, "games", b"g" * 700).mxc
+    wait_for("hs2 to have the message", lambda: "file.bin" in bodies(member, games) or None)
+
+    assert owner.put_state(space_id, CHANNELS, "", before)[0] == 200
+    removed = time.monotonic()
+    for user in (owner, member):
+        silent = f"{user.server.service} to take no more messages"
+        wait_for(silent, lambda u=user: u.send_text(games, "?")[0] == 403 or None, SETTLE_S)
+        took(f"{user.server.service} took no more messages, after the removal", removed)
+    wait_for("hs1 to delete the channels", lambda: held(HS1, [games, music]) == 0, SETTLE_S)
+    took("hs1 deleted the 2 channels, after the removal", removed)
+    wait_for("hs2 to delete its copy", lambda: held(HS2, [games]) == 0, SETTLE_S)
+    took("hs2 deleted its copy, after the removal", removed)
+    wait_for("the invitation to go", lambda: music not in invitations(member), SETTLE_S)
+    # Long before its 90 days are over.
+    wait_for("hs1 to free the file", lambda: not downloadable(owner, mxc), SETTLE_S)
+    took("hs1 deleted the file, after the removal", removed)
+    wait_for("hs1 to give the quota back", lambda: account_bytes(owner) == 0)
+    assert member.joined_rooms() == {space_id, *channels.values()}
+    message = f"still here{stamp}"
+    send(member, channels["general"], message)
+    wait_for("the message on hs1", lambda: message in bodies(owner, channels["general"]))
 
 
 def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:

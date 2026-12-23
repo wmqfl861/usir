@@ -92,6 +92,44 @@ class CommunityDescription extends StatelessWidget {
   );
 }
 
+/// Whether everybody can join a community and read it, on a line about it:
+/// the mark of its [mode], with something [before] and [after] it. It is
+/// never cut: whoever writes there has to know.
+class JoinModeLine extends StatelessWidget {
+  const JoinModeLine({super.key, required this.mode, this.before, this.after});
+
+  /// How people join it.
+  final JoinMode mode;
+
+  /// What comes first, such as the user's role.
+  final String? before;
+
+  /// What comes last.
+  final String? after;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = UsirColors.of(context).muted;
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (before case final before?) TextSpan(text: '$before · '),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 2),
+              child: Icon(mode.icon, size: 14, color: muted),
+            ),
+          ),
+          TextSpan(text: mode.mark(context)),
+          if (after case final after?) TextSpan(text: ' · $after'),
+        ],
+      ),
+      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: muted),
+    );
+  }
+}
+
 /// Says how people join a community and what that means for its content.
 class JoinModeNotice extends StatelessWidget {
   const JoinModeNotice({super.key, required this.mode});

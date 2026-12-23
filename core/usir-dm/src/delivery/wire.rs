@@ -327,6 +327,7 @@ mod tests {
                 sender_device: Some(DeviceId::new("ALICEPHONE")),
                 sender_master_key: None,
             },
+            replaces: None,
         }
     }
 

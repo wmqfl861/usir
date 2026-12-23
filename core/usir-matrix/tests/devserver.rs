@@ -56,15 +56,34 @@ use usir_types::{
 /// The directory and the key of a client's stores.
 type Store = (PathBuf, [u8; 32]);
 
-/// A client of the server at `homeserver_url` whose stores live in
-/// `store_dir`, on the real clock like the server.
-async fn open_client(homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-    let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(Arc::new(DevClock));
-    MatrixClient::new(config, store_key).await.expect("open the client")
+/// The rule for a room of a community in the tests that are not about its
+/// space: the room is its own.
+fn its_own_space(room: &RoomId) -> KeyRule {
+    KeyRule::Community { space: room.clone() }
+}
+
+/// The clock of the devices: the real one, on which the server is, and the
+/// time that a test let pass on top.
+#[derive(Default)]
+struct PassingClock {
+    /// In milliseconds.
+    passed: AtomicU64,
+}
+
+#[async_trait]
+impl Clock for PassingClock {
+    fn now(&self) -> Timestamp {
+        DevClock.now() + Duration::from_millis(self.passed.load(Ordering::SeqCst))
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        DevClock.sleep(duration).await;
+    }
 }
 
 struct SynapseHarness {
     server: DevServer,
+    clock: Arc<PassingClock>,
     dir: tempfile::TempDir,
     next: AtomicU64,
     /// Where each device keeps its stores, for a restart.
@@ -83,6 +102,7 @@ impl SynapseHarness {
     fn on(server: DevServer) -> Self {
         Self {
             server,
+            clock: Arc::default(),
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(0),
             stores: Mutex::default(),
@@ -91,10 +111,17 @@ impl SynapseHarness {
         }
     }
 
-    /// A client whose stores live in a new directory, with a random key,
-    /// on the real clock like the server.
+    /// A client of the server at `homeserver_url` whose stores live in
+    /// `store_dir`, on the clock of this run.
+    async fn open_client(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
+        let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(self.clock.clone());
+        MatrixClient::new(config, store_key).await.expect("open the client")
+    }
+
+    /// Such a client that goes to the server itself.
     async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        open_client(self.server.homeserver_url(), store_dir, store_key).await
+        self.open_client(self.server.homeserver_url(), store_dir, store_key)
+            .await
     }
 
     /// Where the devices of `user` reach the server: at the account's
@@ -116,7 +143,8 @@ impl SynapseHarness {
     /// A client of a new device logged in with `login`.
     async fn logged_in(&self, login: &DevLogin) -> TestAccount {
         let (dir, key) = self.new_store();
-        let client = open_client(&self.homeserver_of(&login.user_id), &dir, &key).await;
+        let homeserver = self.homeserver_of(&login.user_id);
+        let client = self.open_client(&homeserver, &dir, &key).await;
         let session = client
             .login_with_token(&login.login_token, &login.device_id)
             .await
@@ -255,7 +283,25 @@ impl MatrixHarness for SynapseHarness {
 
     async fn show_identity(&self, account: &TestAccount, identity: &Value) {
         let identity = Some((account.user_id.clone(), identity.clone()));
-        self.tell_lies(account, Lies { identity, event: None });
+        let lies = Lies {
+            identity,
+            ..Lies::default()
+        };
+        self.tell_lies(account, lies);
+    }
+
+    async fn show_creation(&self, account: &TestAccount, room: &RoomId, creator: &UserId) {
+        let creation = Some((room.clone(), creator.clone()));
+        let lies = Lies {
+            creation,
+            ..Lies::default()
+        };
+        self.tell_lies(account, lies);
+    }
+
+    fn pass(&self, duration: Duration) {
+        let millis = u64::try_from(duration.as_millis()).expect("a short time");
+        self.clock.passed.fetch_add(millis, Ordering::SeqCst);
     }
 
     async fn delete_room(&self, member: &TestAccount, room: &RoomId) {
@@ -287,7 +333,8 @@ impl MatrixHarness for SynapseHarness {
         let session = account.matrix.session().expect("session");
         let (dir, key) = self.store_of(&account);
         drop(account);
-        let client = open_client(&self.homeserver_of(&session.user_id), &dir, &key).await;
+        let homeserver = self.homeserver_of(&session.user_id);
+        let client = self.open_client(&homeserver, &dir, &key).await;
         client.restore_session(session).await.expect("restore the session");
         TestAccount::new(Arc::new(client))
     }
@@ -798,7 +845,7 @@ fn a_pause_answers_no_room_key_requests() {
         let room = alice.matrix.create_room(CreateRoom::default()).await;
         let room = room.expect("create a room");
         alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
-        let rule = alice.matrix.set_key_rule(&room, KeyRule::Community).await;
+        let rule = alice.matrix.set_key_rule(&room, its_own_space(&room)).await;
         rule.expect("set the key rule");
         let content = json!({ "msgtype": "m.text", "body": "from before the phones" });
         let sent = alice.matrix.send_message(&room, "m.room.message", content).await;
@@ -860,6 +907,8 @@ struct Lies {
     /// Whoever asks for the first event gets the second one, under the ID of
     /// the first.
     event: Option<(EventId, EventId)>,
+    /// Who created a room, in what a sync brings of it.
+    creation: Option<(RoomId, UserId)>,
 }
 
 /// What a [`Gateway`] makes of an answer of the server.
@@ -1000,9 +1049,9 @@ impl GatewayState {
     /// when it gets a lie. Changes the line to ask for what the lie is made
     /// of, and for an answer in one piece.
     fn rewrite(&self, line: &mut String) -> Option<Rewrite> {
-        let Lies { identity, event } = self.lies.lock().expect("the lies").clone();
+        let lies = self.lies.lock().expect("the lies").clone();
         let in_one_piece = |line: &str| line.replace("HTTP/1.1", "HTTP/1.0");
-        if let Some((user, identity)) = identity
+        if let Some((user, identity)) = lies.identity
             && line.contains("/keys/query")
         {
             *line = in_one_piece(line);
@@ -1014,7 +1063,28 @@ impl GatewayState {
                 }
             }));
         }
-        if let Some((asked, instead)) = event
+        if let Some((room, creator)) = lies.creation
+            && line.contains("/sync?")
+        {
+            *line = in_one_piece(line);
+            return Some(Box::new(move |answer| {
+                let joined = answer.pointer_mut("/rooms/join");
+                let Some(room) = joined.and_then(|rooms| rooms.get_mut(room.as_str())) else {
+                    return;
+                };
+                // The state comes under another name when the SDK asks for the
+                // one after the timeline.
+                for list in room.as_object_mut().into_iter().flat_map(|room| room.values_mut()) {
+                    let events = list.get_mut("events").and_then(Value::as_array_mut);
+                    for event in events.into_iter().flatten() {
+                        if event["type"] == "m.room.create" {
+                            event["sender"] = json!(creator.as_str());
+                        }
+                    }
+                }
+            }));
+        }
+        if let Some((asked, instead)) = lies.event
             && line.contains("/event/")
             && line.contains(&asked.as_str()[1..])
         {
@@ -1056,7 +1126,7 @@ fn a_pause_waits_only_so_long_for_an_upload() {
         alice.restore_session(session).await.expect("restore the session");
         let room = alice.create_room(CreateRoom::default()).await.expect("create a room");
         alice.sync_once(Duration::ZERO).await.expect("sync");
-        let rule = alice.set_key_rule(&room, KeyRule::Community).await;
+        let rule = alice.set_key_rule(&room, its_own_space(&room)).await;
         rule.expect("set the key rule");
         let content = json!({ "msgtype": "m.text", "body": "before the pause" });
         let sent = alice.send_message(&room, "m.room.message", content).await;
@@ -1110,7 +1180,7 @@ impl EndingRotation {
         })
         .await;
         alice.matrix.join(&room).await.expect("join");
-        while alice.matrix.set_key_rule(&room, KeyRule::Community).await.is_err() {
+        while alice.matrix.set_key_rule(&room, its_own_space(&room)).await.is_err() {
             alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
         }
         // matrix-sdk starts new sessions until it has the room's members.
@@ -1308,7 +1378,7 @@ fn swapped_messages_give_no_key() {
         let room = phone.matrix.create_room(CreateRoom::default()).await;
         let room = room.expect("create a room");
         phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
-        let rule = phone.matrix.set_key_rule(&room, KeyRule::Community).await;
+        let rule = phone.matrix.set_key_rule(&room, its_own_space(&room)).await;
         rule.expect("set the key rule");
         let reported = send_text(&phone, &room, "the reported message").await;
         let private = send_text(&phone, &room, "nobody reports this").await;
@@ -1322,7 +1392,11 @@ fn swapped_messages_give_no_key() {
         assert!(harness.opens(&phone, &room, &reported, &honest[0].key).await);
 
         let event = Some((reported.clone(), private));
-        harness.tell_lies(&phone, Lies { identity: None, event });
+        let lies = Lies {
+            event,
+            ..Lies::default()
+        };
+        harness.tell_lies(&phone, lies);
         let refused = ask().await.expect_err("another message");
         assert_eq!(
             (refused.kind, refused.code.as_str()),

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The frame of the backend: logging in with the link, the session, the pages. On the
-// official server it also has the directory's pages (directory-pages.tsx), which it
-// shows once the module has signed an assertion for this session.
+// The frame of the backend: logging in with the link, the session, the pages, and above
+// every page the notice that a security update is missing. On the official server it also
+// has the directory's pages (directory-pages.tsx), which it shows once the module has
+// signed an assertion for this session.
 
 import { useEffect, useState } from "preact/hooks";
 import { AccountsPage } from "./account-pages.tsx";
@@ -29,6 +30,9 @@ import {
   PAGES,
   TEXT,
 } from "./strings.ts";
+import type { Read } from "./ui.tsx";
+import { UpdateNotice } from "./update-notice.tsx";
+import { type Updates, useUpdates } from "./updates.ts";
 
 type State =
   | { kind: "checking" }
@@ -106,6 +110,8 @@ export function App({ api, directory, window }: AppProps) {
     };
   }, [directory, signedIn]);
 
+  const { updates, readUpdates } = useUpdates(api, signedIn, () => signOut("sessionEnded"));
+
   const navigate = (to: PagePath) => {
     window.history.pushState(null, "", hrefOf(to));
     setPage(to);
@@ -161,9 +167,12 @@ export function App({ api, directory, window }: AppProps) {
         )}
       </nav>
       <main>
+        <UpdateNotice updates={updates} />
         <Page
           page={page}
           api={api}
+          updates={updates}
+          readUpdates={readUpdates}
           hasDirectory={hasDirectory}
           directory={directory}
           onSessionEnded={() => signOut("sessionEnded")}
@@ -192,6 +201,8 @@ function SignedOut({ notice }: { notice: Notice | null }) {
 function Page({
   page,
   api,
+  updates,
+  readUpdates,
   hasDirectory,
   directory,
   onSessionEnded,
@@ -199,6 +210,8 @@ function Page({
 }: {
   page: PagePath | null;
   api: AdminApi;
+  updates: Read<Updates>;
+  readUpdates: () => void;
   hasDirectory: boolean | null;
   directory: DirectoryApi;
   onSessionEnded: () => void;
@@ -215,7 +228,9 @@ function Page({
         {hasDirectory === null && <p class="state">{DIRECTORY_TEXT.checking}</p>}
         {hasDirectory === false && <p>{DIRECTORY_TEXT.noDirectory}</p>}
         {hasDirectory === true && (
+          // Some of them share a component: the key keeps each one's state to itself.
           <DirectoryPage
+            key={page}
             page={page}
             directory={directory}
             api={api}
@@ -229,7 +244,14 @@ function Page({
   return (
     <section>
       <h2>{title}</h2>
-      {page === "" && <OverviewPage {...props} onNavigate={onNavigate} />}
+      {page === "" && (
+        <OverviewPage
+          {...props}
+          updates={updates}
+          readUpdates={readUpdates}
+          onNavigate={onNavigate}
+        />
+      )}
       {page === "reports" && <ReportsPage {...props} />}
       {page === "accounts" && <AccountsPage {...props} />}
       {page === "communities" && (

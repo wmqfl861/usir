@@ -9,15 +9,16 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
+| `lib/main_measure.dart` | 测量 App，发给测试者用：从自己的网络连测试服务器要多久，手机里有一百万条消息时多快，长列表滚动流不流畅。页面在 `lib/features/measure/` |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
-| `integration_test/` | 手机上的核心库自检和接 Mock 核心的冒烟测试 |
+| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，连 HTTPS 服务器的测试，测量 App 的测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
@@ -33,6 +34,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **链接**：扫到的、点开的、粘贴的链接都用 `followLink(context, link: …, entry: …)`（`lib/shell/follow_link.dart`）：打开人或社群的页面，网页地址先给用户看清楚再交给浏览器，打不开的说明原因。当面核对和迁移的页面有自己的入口，自己处理结果。
 - **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`。
 - **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。App 生成的密码和密钥用 `MadeUpSecret` 显示，它的复制按钮走 `SystemServices.copySecret`；再用 `TypeBackField` 让用户把结尾输回来，记下了才能继续。
+- **只有机主能做的事**：谁拿着解了锁的手机都能借它把账号带走的操作，如换恢复密钥、导出备份，先 `if (!await confirmOwner(context, reason: …)) return;`（`lib/shell/app_lock.dart`）。它弹出手机自己的解锁验证，手机没有锁屏密码时直接放行。有哪些操作写在 `core/usir-ffi/src/api/security.rs` 的“The app lock”。测试里用 `systemOf(tester).owner` 决定用户怎样回答，`leaveApp`、`comeBack` 离开和回到 App。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。
@@ -45,6 +47,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 flutter pub get
 flutter run -t lib/main_mock.dart        # 在模拟器上看界面，数据是编造的
 flutter run --profile -t lib/main_scroll_test.dart   # 在真机上量长列表的滚动，约 4 分钟
+flutter run --release -t lib/main_measure.dart --dart-define=USIR_MEASURE_SERVER=https://<测试服务器>   # 测量 App，在真机上
 ../tools/gen_ffi.sh                      # 改了 core/usir-ffi/src/api/ 之后重新生成绑定，一起提交
 ../tools/gen_l10n.sh                     # 改了 ARB 文件之后重新生成文案类，一起提交
 flutter test --exclude-tags host-core    # 对着 Mock 核心
@@ -54,6 +57,7 @@ flutter build apk --release --split-per-abi --target-platform android-arm64,andr
 flutter build ios --release --no-codesign
 flutter test integration_test/selfcheck_test.dart -d <模拟器>   # 核心库的自检
 flutter test integration_test/smoke_test.dart -d <模拟器>       # 接 Mock 核心的冒烟测试
+flutter test integration_test/measure_test.dart -d <模拟器>     # 测量 App 打得开、量得完
 ```
 
 测试的写法见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“App 的界面测试”。

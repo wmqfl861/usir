@@ -134,7 +134,9 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_security::mnemonic::{self, MnemonicError, Typed};
 use usir_types::UsirError;
+use zeroize::Zeroizing;
 
 use crate::api::security::NewKey;
 use crate::api::task::TaskHandle;
@@ -708,9 +710,20 @@ impl AuthApi {
     /// or pasted into. Asks no server: whether an account has them only
     /// logging in shows.
     #[frb(sync)]
-    pub fn check_mnemonic(&self, text: String) -> Result<MnemonicCheck, UsirError> {
-        let _ = text;
-        Err(self.no_key_identities_yet())
+    pub fn check_mnemonic(&self, text: String) -> MnemonicCheck {
+        let typed = Typed::new(&Zeroizing::new(text));
+        let word = |word: &String| MnemonicWord {
+            text: word.clone(),
+            known: typed.is_known(word),
+        };
+        MnemonicCheck {
+            words: typed.words.iter().map(word).collect(),
+            problem: typed.problem.map(|problem| match problem {
+                MnemonicError::WrongWordCount => MnemonicProblem::WordCount,
+                MnemonicError::UnknownWord => MnemonicProblem::UnknownWord,
+                MnemonicError::BadChecksum => MnemonicProblem::Checksum,
+            }),
+        }
     }
 
     /// The words of the lists that begin with `prefix`, to complete a word
@@ -718,9 +731,9 @@ impl AuthApi {
     /// for an empty `prefix`. Four letters are enough to tell the English
     /// words apart.
     #[frb(sync)]
-    pub fn complete_mnemonic_word(&self, prefix: String) -> Result<Vec<String>, UsirError> {
-        let _ = prefix;
-        Err(self.no_key_identities_yet())
+    pub fn complete_mnemonic_word(&self, prefix: String) -> Vec<String> {
+        let words = mnemonic::complete(&Zeroizing::new(prefix));
+        words.into_iter().map(str::to_owned).collect()
     }
 
     /// Makes a key identity on this phone for a new account on `server`: the

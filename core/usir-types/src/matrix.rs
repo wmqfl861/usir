@@ -18,9 +18,10 @@
 //!
 //! Every room that this account sends messages in has a [`KeyRule`], set by
 //! the module that owns the room. It decides whether messages are encrypted
-//! and who gets the room keys; the server can change neither. In a room of
-//! a community the creator, the server's service account, never gets a room
-//! key. In a direct chat only the peer registered by the caller gets them,
+//! and who gets the room keys; the server can change neither. In a channel
+//! of a community only its members that are in the community's space as well
+//! get them, and never the creator, the server's service account. In a
+//! direct chat only the peer registered by the caller gets them,
 //! and only while the peer's current master key is the registered one. In
 //! both, nothing goes out while the server shows the room without
 //! encryption. Without a rule no message goes out at all. A sync reports
@@ -36,6 +37,7 @@
 //! - the display name and avatar of the account, which the server also
 //!   writes into the member event of every room.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -45,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::string_id;
-use crate::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
+use crate::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomCreation, RoomId, Timestamp, UserId, UsirError};
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
 /// fake alike. Client codes, never sent by a server.
@@ -64,6 +66,17 @@ pub mod codes {
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
     /// registers the new key once the user has accepted it.
     pub const PEER_KEY_CHANGED: &str = "USIR_MATRIX_PEER_KEY_CHANGED";
+    /// The ID of a room does not prove what the server says about its
+    /// creation ([`super::MatrixGateway::room_creation`]): it stands for
+    /// another creation event, or the room has a version whose IDs prove
+    /// nothing. Such a room is no channel of a community, and
+    /// [`super::KeyRule::Community`] cannot be set there.
+    pub const ROOM_CREATION_UNPROVEN: &str = "USIR_MATRIX_ROOM_CREATION_UNPROVEN";
+    /// An account is not in the space that the [`super::KeyRule::Community`]
+    /// of a room names, so it gets no room keys there: this account, which
+    /// then cannot send a message, or the one to be invited with
+    /// [`super::MatrixGateway::invite_with_history`].
+    pub const OUTSIDE_COMMUNITY: &str = "USIR_MATRIX_OUTSIDE_COMMUNITY";
     /// Joining by a restricted join rule failed: as far as the server
     /// knows, the account is in none of the rooms the rule names. It can
     /// succeed later, once the server has seen the account join one of
@@ -173,6 +186,8 @@ pub mod codes {
         RECOVERY_DISABLED,
         RECOVERY_PARAMS_REJECTED,
         RECOVERY_SECRET_WRONG,
+        ROOM_CREATION_UNPROVEN,
+        OUTSIDE_COMMUNITY,
         RECOVERY_KEY_MALFORMED,
         RECOVERY_PASSPHRASE_TOO_SHORT,
         RECOVERY_INCOMPLETE,
@@ -202,13 +217,20 @@ pub mod codes {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum KeyRule {
-    /// A room of a community: every member except the room's creators,
-    /// which are the sender of `m.room.create` and its
-    /// `additional_creators` as the account's own server reports them.
-    /// Other servers check that event against the room ID of room version
-    /// 12; a client cannot, because the client-server API leaves out the
-    /// event's hashes.
-    Community,
+    /// A channel of a community: the members that are in the community's
+    /// space as well, each invited or joined, except the creators of the
+    /// channel ([`RoomCreation::creators`]).
+    ///
+    /// The members of a community see who is in its space. An account that a
+    /// server puts into a channel alone gets no room keys, and is reported
+    /// ([`KeyRuleAlert::OutsideCommunity`]). The creators are those that the
+    /// ID of the channel proves, so no server can pass off the service
+    /// account as a member.
+    Community {
+        /// The space of the community. A room that belongs to none can name
+        /// itself: every member but the creators gets its room keys then.
+        space: RoomId,
+    },
     /// A direct chat: only `peer`, and only while its current master
     /// cross-signing key is `master_key`.
     Direct {
@@ -242,6 +264,21 @@ pub enum KeyRuleAlert {
         user_id: UserId,
         /// The device.
         device_id: DeviceId,
+    },
+    /// An account is in a channel of a community, but has not been in the
+    /// community's space for [`OUTSIDE_COMMUNITY_AFTER`]. Those who leave a
+    /// community are taken out of its channels a little later, by the
+    /// community's server; this one stayed, or never was in the space. The
+    /// members of the community do not see it among them, and it gets no
+    /// room keys.
+    OutsideCommunity {
+        /// The channel.
+        room_id: RoomId,
+        /// The account.
+        user_id: UserId,
+        /// Its membership in the channel, [`Membership::Invite`] or
+        /// [`Membership::Join`].
+        membership: Membership,
     },
     /// An account other than the two of a direct chat is invited to its
     /// room or joined it. It gets no room keys, and its events are not
@@ -405,6 +442,10 @@ pub struct CreateRoom {
     pub is_direct: bool,
     /// More state events in the initial state.
     pub initial_state: Vec<StateEvent>,
+    /// More fields for the content of the creation event (`m.room.create`),
+    /// which nobody can change later ([`MatrixGateway::room_creation`]), such
+    /// as `additional_creators`. The server adds the room version itself.
+    pub creation_content: serde_json::Map<String, Value>,
 }
 
 impl Default for CreateRoom {
@@ -415,6 +456,7 @@ impl Default for CreateRoom {
             invite: Vec::new(),
             is_direct: false,
             initial_state: Vec::new(),
+            creation_content: serde_json::Map::new(),
         }
     }
 }
@@ -460,6 +502,17 @@ pub enum EventEncryption {
     UnableToDecrypt,
 }
 
+/// What a state event took the place of ([`RoomEvent::replaces`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReplacedState {
+    /// The state event of the same type and state key that counted before.
+    pub event_id: EventId,
+    /// Its content. `None` when the server left it out, which it does at
+    /// times except in a sync and in [`MatrixGateway::fill_gap`]: then
+    /// [`MatrixGateway::event`] has it.
+    pub content: Option<Value>,
+}
+
 /// An event in the timeline of a room.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoomEvent {
@@ -479,6 +532,14 @@ pub struct RoomEvent {
     pub content: Value,
     /// Whether and how it was encrypted.
     pub encryption: EventEncryption,
+    /// Of a state event, the one whose place it took; `None` when it is the
+    /// first of its type and state key, and for other events. Tells someone
+    /// who changed their name from someone who joined.
+    ///
+    /// The account's own server adds this, and nobody signs it: it is there
+    /// to be shown, not to decide by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<ReplacedState>,
 }
 
 /// The message event types that matrix-sdk sends in the clear even in an
@@ -630,6 +691,118 @@ impl RoomListCheck {
             self.compared = Some(now);
         }
     }
+}
+
+/// How long an account can be in a channel of a community without being in
+/// the community's space before [`KeyRuleAlert::OutsideCommunity`] tells of
+/// it. The community's server takes those who left the space out of the
+/// channels within minutes, and what happens to an account in both reaches
+/// other servers one after the other.
+pub const OUTSIDE_COMMUNITY_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// The accounts that this device found in channels of communities but not
+/// in their spaces, for the implementations of [`MatrixGateway`].
+#[derive(Clone, Debug, Default)]
+pub struct Outsiders {
+    /// When each channel was last compared with its space, and when each
+    /// account found there was found first.
+    channels: BTreeMap<RoomId, (Timestamp, BTreeMap<UserId, Timestamp>)>,
+    /// When the server was last asked for the members of each space because
+    /// of an account that was missing there.
+    asked: BTreeMap<RoomId, BTreeMap<UserId, Timestamp>>,
+}
+
+impl Outsiders {
+    /// How long after a comparison the next sync compares a channel again.
+    const INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+    /// How many channels a sync compares at most. Each takes two lists of
+    /// members, long ones in a large community; without a limit the first
+    /// sync after a start would do that for every channel.
+    const AT_ONCE: usize = 8;
+
+    /// Those of `channels` whose members a sync now compares with the ones of
+    /// their spaces, which the account is in: where the last comparison is
+    /// too long ago, the ones that waited longest first.
+    pub fn due(&self, channels: impl IntoIterator<Item = RoomId>, now: Timestamp) -> BTreeSet<RoomId> {
+        let compared = |channel: &RoomId| self.channels.get(channel).map(|(compared, _)| *compared);
+        let channels = channels.into_iter().map(|channel| (compared(&channel), channel));
+        let mut due: Vec<(Option<Timestamp>, RoomId)> = channels
+            .filter(|(compared, _)| compared.is_none_or(|compared| has_passed(Self::INTERVAL, compared, now)))
+            .collect();
+        due.sort();
+        due.truncate(Self::AT_ONCE);
+        due.into_iter().map(|(_, channel)| channel).collect()
+    }
+
+    /// Notes that `outside` are all the accounts in `channel` that are not
+    /// in its space, and returns those that have been outside for
+    /// [`OUTSIDE_COMMUNITY_AFTER`].
+    pub fn compared(&mut self, channel: &RoomId, outside: &BTreeSet<UserId>, now: Timestamp) -> BTreeSet<UserId> {
+        let (_, before) = self.channels.remove(channel).unwrap_or_default();
+        let since = |user: &UserId| {
+            // Not a time still to come: the clock was set back.
+            let before = before.get(user).filter(|since| **since <= now);
+            before.copied().unwrap_or(now)
+        };
+        let found: BTreeMap<UserId, Timestamp> = outside.iter().map(|user| (user.clone(), since(user))).collect();
+        let settled = found
+            .iter()
+            .filter(|(_, since)| has_passed(OUTSIDE_COMMUNITY_AFTER, **since, now));
+        let settled = settled.map(|(user, _)| user.clone()).collect();
+        self.channels.insert(channel.clone(), (now, found));
+        settled
+    }
+
+    /// Whether to ask the server for the members of `space` before
+    /// `outside`, accounts in one of its channels, get no room key: it may
+    /// know more by now than this device. Not again for the same accounts
+    /// within [`OUTSIDE_COMMUNITY_AFTER`].
+    pub fn must_ask(&self, space: &RoomId, outside: &BTreeSet<UserId>, now: Timestamp) -> bool {
+        let asked = self.asked.get(space);
+        let asked = |user: &UserId| asked.and_then(|asked| asked.get(user));
+        outside
+            .iter()
+            .any(|user| asked(user).is_none_or(|at| has_passed(OUTSIDE_COMMUNITY_AFTER, *at, now)))
+    }
+
+    /// The server has given the members of `space` because of `outside`.
+    pub fn asked(&mut self, space: &RoomId, outside: &BTreeSet<UserId>, now: Timestamp) {
+        let asked = self.asked.entry(space.clone()).or_default();
+        asked.retain(|_, at| !has_passed(OUTSIDE_COMMUNITY_AFTER, *at, now));
+        asked.extend(outside.iter().map(|user| (user.clone(), now)));
+    }
+
+    /// Forgets what was found in `channel`, whose rule is set anew: the next
+    /// sync compares it again.
+    pub fn forget(&mut self, channel: &RoomId) {
+        self.channels.remove(channel);
+    }
+}
+
+/// The rooms that somebody left as `items` of a sync show, or may have left
+/// in what they leave out, for the implementations of [`MatrixGateway`]: the
+/// next message in such a room, and in each channel of a community whose
+/// space it is, needs a new room key. Whoever left may have got the current
+/// one in a key bundle, from another member than the one who sends with it.
+pub fn rooms_left(items: &[SyncItem]) -> BTreeSet<&RoomId> {
+    let left = |event: &RoomEvent| {
+        let membership = event.content["membership"].as_str().and_then(Membership::parse);
+        event.event_type == "m.room.member" && matches!(membership, Some(Membership::Leave | Membership::Ban))
+    };
+    let rooms = items.iter().filter_map(|item| match item {
+        SyncItem::Gap { room_id, .. } => Some(room_id),
+        SyncItem::State(event) | SyncItem::Timeline(event) if left(event) => Some(&event.room_id),
+        _ => None,
+    });
+    rooms.collect()
+}
+
+/// Whether `duration` has passed from `since` to `now`. A time that is still
+/// to come has passed as well: the clock was set back.
+fn has_passed(duration: Duration, since: Timestamp, now: Timestamp) -> bool {
+    now.checked_duration_since(since)
+        .is_none_or(|passed| passed >= duration)
 }
 
 string_id!(
@@ -866,10 +1039,13 @@ pub trait MatrixGateway: Send + Sync {
     /// as well. As after [`Self::invite`], this device's next message starts
     /// a new session.
     ///
-    /// Only in a room whose key rule is [`KeyRule::Community`], and never
-    /// to a creator of the room: fails with [`codes::KEY_RULE_MISSING`]
-    /// without a rule or with [`KeyRule::Unencrypted`], and with
-    /// `InvalidInput` in a direct chat or for a creator.
+    /// Only in a room whose key rule is [`KeyRule::Community`], to a user
+    /// who is in the space of the community, and never to a creator of the
+    /// room: fails with [`codes::KEY_RULE_MISSING`] without a rule or with
+    /// [`KeyRule::Unencrypted`], with [`codes::OUTSIDE_COMMUNITY`] for a
+    /// user who is not in the space, and with `InvalidInput` in a direct
+    /// chat or for a creator. So invite to the space first; that counts at
+    /// once, without a sync in between, because this asks the server.
     ///
     /// Pass in `signed_by` the master key of the user whenever something
     /// was decided by it: it was checked, as for an account with a key
@@ -980,6 +1156,27 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("fill_gap"))
     }
 
+    /// The creation of `room`, as the ID of the room proves it: which
+    /// account created it, with which content. No server can tell another
+    /// story about an existing room, but a server can make up a room that
+    /// never existed, created by whoever it likes; see
+    /// [`crate::room_creation`].
+    ///
+    /// `None` as long as this device does not have the whole creation event:
+    /// of a room that it does not know, of one that the account is invited
+    /// to or knocked on (what comes along then leaves out the time), and
+    /// after joining or creating a room until the next sync. After leaving a
+    /// room it may be `None` again.
+    ///
+    /// Fails with `Conflict` [`codes::ROOM_CREATION_UNPROVEN`] when the ID
+    /// stands for another creation event than the one the server shows, and
+    /// for every room of another version than
+    /// [`crate::room_creation::PROVABLE_VERSION`], whose ID proves nothing.
+    async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        let _ = room;
+        Err(UsirError::unsupported("room_creation"))
+    }
+
     /// The account that created `room`, the sender of its `m.room.create`,
     /// as of the last sync: from the room's state for a room the account is
     /// or was in, and otherwise from the stripped state that came with an
@@ -987,12 +1184,14 @@ pub trait MatrixGateway: Send + Sync {
     /// `m.room.create` there by default); still known after such a room was
     /// left, for example after a refused knock. `None` for a room this
     /// device does not know, also one it just created or knocked on before
-    /// the next sync, and for one whose stripped state lacked the creation
-    /// event. Only the sender: not the `additional_creators` of room
+    /// the next sync, for one whose stripped state lacked the creation
+    /// event, and for one whose ID shows that the server names a false
+    /// creator. Only the sender: not the `additional_creators` of room
     /// version 12.
     ///
-    /// Stripped state is not signed: it is only as trustworthy as the
-    /// servers that passed it on, the room's server and the account's own.
+    /// This is only what the servers say, the room's and the account's own,
+    /// where [`Self::room_creation`] has no answer: before joining, and in a
+    /// room of an older version.
     async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
         let _ = room;
         Err(UsirError::unsupported("room_creator"))
@@ -1008,6 +1207,19 @@ pub trait MatrixGateway: Send + Sync {
     /// ordered by account. Not narrowed by the key rule.
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>>;
 
+    /// The member list of `room` like [`Self::members`], but complete: when
+    /// something may be missing in it, as after a sync that left events out
+    /// or after inviting someone, this asks the server for all of it first,
+    /// and fails when there is no answer. It is the list that decides who
+    /// gets the room keys, before the key rule narrows it.
+    ///
+    /// Fails with `Forbidden` (`M_FORBIDDEN`) in a room that the account is
+    /// not in, and with `NotFound` for one that this device does not know.
+    async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        let _ = room;
+        Err(UsirError::unsupported("complete_members"))
+    }
+
     /// Sets the key rule of `room`, replacing an earlier one. From the next
     /// message on, its room key goes only to the recipients of the new rule;
     /// an account the new rule leaves out gets no later room key. When the
@@ -1015,9 +1227,17 @@ pub trait MatrixGateway: Send + Sync {
     /// new room key: after a peer changed its keys, the earlier one may lie
     /// in a key backup that the peer's old recovery secret still opens. The
     /// first rule after a start replaces nothing, so call this before you
-    /// store a changed registration, not after. Fails with
-    /// `NotFound` while the room, or for [`KeyRule::Community`] its
-    /// `m.room.create`, is not known on this device yet: sync first. Fails
+    /// store a changed registration, not after.
+    ///
+    /// Set the rules after a start before the first sync, as far as the
+    /// caller remembers its rooms: when a sync shows that someone left the
+    /// space of a community, the next message in each of its channels starts
+    /// a new room key as well.
+    ///
+    /// Fails with `NotFound` while the room, or for [`KeyRule::Community`]
+    /// its creation ([`Self::room_creation`]), is not known on this device
+    /// yet: sync first. Fails with [`codes::ROOM_CREATION_UNPROVEN`] when the
+    /// creation of a room for [`KeyRule::Community`] cannot be proven. Fails
     /// with `InvalidInput` when the peer of [`KeyRule::Direct`] is the
     /// account itself, and when the room has the rule [`KeyRule::Direct`]
     /// and `rule` is another kind: a direct chat stays one, whatever the
@@ -1044,6 +1264,8 @@ pub trait MatrixGateway: Send + Sync {
     /// - with [`codes::PEER_KEY_CHANGED`] when the peer of a direct chat
     ///   does not have the registered master key, also when that shows only
     ///   while sending;
+    /// - with [`codes::OUTSIDE_COMMUNITY`] when its rule is
+    ///   [`KeyRule::Community`] and this account is not in the space;
     /// - with `InvalidInput` in an encrypted room when the server could read
     ///   something of the message, see [`check_encryptable`];
     /// - with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] in an encrypted
@@ -1150,6 +1372,44 @@ mod tests {
     }
 
     #[test]
+    fn syncs_show_which_rooms_somebody_left() {
+        let member = |room: &str, membership: &str| RoomEvent {
+            room_id: RoomId::new(room),
+            event_id: EventId::new("$event"),
+            sender: UserId::new("@a:s"),
+            event_type: "m.room.member".to_owned(),
+            state_key: Some("@a:s".to_owned()),
+            origin_server_ts: Timestamp::from_millis(1),
+            content: json!({ "membership": membership }),
+            encryption: EventEncryption::Plain,
+            replaces: None,
+        };
+        let topic = RoomEvent {
+            event_type: "m.room.topic".to_owned(),
+            ..member("!topic", "leave")
+        };
+        let gap = SyncItem::Gap {
+            room_id: RoomId::new("!gap"),
+            gap: TimelineGap::new("gap"),
+        };
+        let items = [
+            SyncItem::Timeline(member("!join", "join")),
+            SyncItem::Timeline(member("!invite", "invite")),
+            SyncItem::Timeline(topic),
+            SyncItem::Knocked {
+                room_id: RoomId::new("!knocked"),
+            },
+            SyncItem::Timeline(member("!left", "leave")),
+            SyncItem::State(member("!banned", "ban")),
+            SyncItem::Timeline(member("!left", "join")),
+            gap,
+        ];
+        let left = ["!banned", "!gap", "!left"].map(RoomId::new);
+        assert_eq!(rooms_left(&items), left.iter().collect());
+        assert_eq!(rooms_left(&items[..4]), BTreeSet::new());
+    }
+
+    #[test]
     fn the_room_list_is_compared_once_an_hour_and_not_in_the_first_sync() {
         let at = |minutes: i64| Timestamp::from_millis(minutes * 60_000);
         let mut check = RoomListCheck::default();
@@ -1253,9 +1513,100 @@ mod tests {
         let json = serde_json::to_value(&rule).unwrap();
         assert_eq!(json, json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" }));
         assert_eq!(serde_json::from_value::<KeyRule>(json).unwrap(), rule);
+        let space = RoomId::new("!space");
         assert_eq!(
-            serde_json::to_value(KeyRule::Community).unwrap(),
-            json!({ "kind": "community" })
+            serde_json::to_value(KeyRule::Community { space }).unwrap(),
+            json!({ "kind": "community", "space": "!space" })
+        );
+    }
+
+    #[test]
+    fn accounts_outside_a_community_are_reported_after_ten_minutes() {
+        let at = |minutes: i64| Timestamp::from_millis(minutes * 60_000);
+        let users = |names: &[&str]| names.iter().map(|name| UserId::new(*name)).collect::<BTreeSet<_>>();
+        let channel = RoomId::new("!channel");
+        let is_due = |outsiders: &Outsiders, now| !outsiders.due([channel.clone()], now).is_empty();
+        let mut outsiders = Outsiders::default();
+        assert!(is_due(&outsiders, at(100)), "never compared");
+        assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(100)), users(&[]));
+        assert!(!is_due(&outsiders, at(104)));
+        assert!(is_due(&outsiders, at(105)));
+
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(105)),
+            users(&[])
+        );
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(110)),
+            users(&["@a:s"])
+        );
+        // One that was in the space meanwhile starts anew.
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@b:s"]), at(115)),
+            users(&["@b:s"])
+        );
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(120)),
+            users(&["@b:s"])
+        );
+        // The clock was set back: nobody has been there for long.
+        assert!(is_due(&outsiders, at(50)));
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(50)),
+            users(&[])
+        );
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s"]), at(60)),
+            users(&["@a:s"])
+        );
+
+        outsiders.forget(&channel);
+        assert!(is_due(&outsiders, at(60)));
+        assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(60)), users(&[]));
+    }
+
+    #[test]
+    fn a_sync_compares_a_few_channels_and_every_one_gets_its_turn() {
+        let at = |seconds: i64| Timestamp::from_millis(seconds * 1000);
+        let channels: Vec<RoomId> = (0..200).map(|n| RoomId::new(format!("!{n}"))).collect();
+        let mut outsiders = Outsiders::default();
+        let mut last: BTreeMap<RoomId, i64> = BTreeMap::new();
+        // Two hours of syncs that nothing ends before the 30 seconds.
+        for now in (0..7200).step_by(30) {
+            let due = outsiders.due(channels.clone(), at(now));
+            assert!(due.len() <= Outsiders::AT_ONCE, "{} at once", due.len());
+            for channel in due {
+                outsiders.compared(&channel, &BTreeSet::new(), at(now));
+                last.insert(channel, now);
+            }
+        }
+        // 200 channels, 8 with each sync: every one is compared once in 25.
+        assert_eq!(last.len(), channels.len());
+        assert!(last.values().all(|last| 7200 - last <= 25 * 30), "{last:?}");
+    }
+
+    #[test]
+    fn the_server_is_asked_once_about_an_account_outside() {
+        let at = |minutes: i64| Timestamp::from_millis(minutes * 60_000);
+        let users = |names: &[&str]| names.iter().map(|name| UserId::new(*name)).collect::<BTreeSet<_>>();
+        let space = RoomId::new("!space");
+        let mut outsiders = Outsiders::default();
+        assert!(!outsiders.must_ask(&space, &users(&[]), at(0)), "nobody is missing");
+        assert!(outsiders.must_ask(&space, &users(&["@a:s"]), at(0)));
+        assert!(outsiders.must_ask(&space, &users(&["@a:s"]), at(0)), "no answer yet");
+        outsiders.asked(&space, &users(&["@a:s"]), at(0));
+        assert!(!outsiders.must_ask(&space, &users(&["@a:s"]), at(9)));
+        assert!(outsiders.must_ask(&RoomId::new("!other"), &users(&["@a:s"]), at(9)));
+
+        // Another account, maybe in another channel of the community.
+        assert!(outsiders.must_ask(&space, &users(&["@b:s"]), at(9)));
+        outsiders.asked(&space, &users(&["@b:s"]), at(9));
+        assert!(!outsiders.must_ask(&space, &users(&["@a:s"]), at(9)));
+        assert!(outsiders.must_ask(&space, &users(&["@a:s", "@b:s"]), at(10)));
+        assert!(!outsiders.must_ask(&space, &users(&["@b:s"]), at(18)));
+        assert!(
+            outsiders.must_ask(&space, &users(&["@b:s"]), at(8)),
+            "the clock was set back"
         );
     }
 

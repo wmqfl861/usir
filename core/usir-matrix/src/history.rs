@@ -364,6 +364,7 @@ mod tests {
     use matrix_sdk::ruma::{owned_user_id, room_id};
     use matrix_sdk_base::crypto::store::{CryptoStore, IntoCryptoStore, MemoryStore};
     use matrix_sdk_base::crypto::{OlmMachine, OlmMachineBuilder};
+    use matrix_sdk_base::store::IntoStateStore;
 
     use super::*;
     use crate::key_rules::KeyRules;
@@ -549,9 +550,17 @@ mod tests {
     #[tokio::test]
     async fn a_history_invite_sees_only_the_expected_identity() {
         let inner = MemoryStore::new().into_crypto_store();
+        let state = matrix_sdk_base::store::MemoryStore::new().into_state_store();
         let rules = Arc::new(KeyRules::default());
         let history = Arc::new(History::new(None));
-        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, history, Arc::default(), Arc::default());
+        let store = KeyRuleCryptoStore::new(
+            Arc::clone(&inner),
+            state,
+            rules,
+            history,
+            Arc::default(),
+            Arc::default(),
+        );
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;
         let erins = show_new_identity(&inner, &erin).await;
