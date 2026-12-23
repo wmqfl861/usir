@@ -164,6 +164,13 @@ nav section h2 {
   font-style: italic;
 }
 
+/* A character that does not show, or that turns the text, written as its number. */
+.codepoint {
+  font-size: 0.75em;
+  white-space: nowrap;
+  background: color-mix(in srgb, #c27c0e 25%, transparent);
+}
+
 .note-form label {
   display: grid;
   gap: 0.25rem;

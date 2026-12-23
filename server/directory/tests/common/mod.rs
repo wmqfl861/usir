@@ -24,6 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use url::Url;
 
 use base64::Engine;
@@ -554,6 +555,19 @@ impl TestDirectory {
     pub async fn submit_from(&self, ip: &str, server_name: &str, space_id: &str) -> (u16, Value) {
         let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
         self.post_from(ip, "/v1/submit", body).await
+    }
+
+    /// [`TestDirectory::submit_from`] without waiting for the answer, which comes once the
+    /// pull is done. For a pull that the test holds up.
+    pub fn submitting(&self, ip: &str, server_name: &str, space_id: &str) -> JoinHandle<u16> {
+        let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
+        let request = self
+            .client
+            .post(format!("{}/v1/submit", self.base))
+            .header("x-forwarded-for", ip)
+            .header("content-type", "application/json")
+            .body(serde_json::to_vec(&body).expect("json"));
+        tokio::spawn(async move { request.send().await.expect("request").status().as_u16() })
     }
 
     /// Announces the report `seed` of `from_server` from a caller at `ip`.

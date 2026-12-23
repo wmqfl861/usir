@@ -189,7 +189,7 @@ describe("closing and blocking a community", () => {
 
   it("blocks a community of another server and puts it first in the list", async () => {
     const server = new FakeServer();
-    listing(server, [blocked({ space_id: OTHER, name: "旧的", note: undefined })]);
+    listing(server, [blocked({ space_id: OTHER, name: "旧的\u202E", note: undefined })]);
     server.answer("PUT", `${API}/blocked_communities/${SPACE_PATH}`, 200, {
       v: 1,
       community: blocked({ blocked_ts: NOW + 1 }),
@@ -210,7 +210,7 @@ describe("closing and blocking a community", () => {
     await page.shows(T.blockedNow);
     expect(listed().map((entry) => entry.querySelector("h3")?.textContent)).toEqual([
       "转卖群",
-      "旧的",
+      "旧的[U+202E]",
     ]);
   });
 });

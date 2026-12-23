@@ -110,6 +110,10 @@ describe("headersOf", () => {
     },
   );
 
+  it("after a visit only HTTPS will do, for a year, on this name and none below it", () => {
+    expect(HEADERS["Strict-Transport-Security"]).toBe(`max-age=${365 * 24 * 60 * 60}`);
+  });
+
   it("the version list is asked for anew each time", () => {
     expect(headersOf(resolve("/android/release.json", has))).toEqual({
       ...HEADERS,
