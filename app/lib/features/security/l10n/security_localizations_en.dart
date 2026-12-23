@@ -426,4 +426,78 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityDone => 'OK';
+
+  @override
+  String get securityNewPhoneStrip => 'Another phone is logging in as you';
+
+  @override
+  String get securityNewPhone => 'Another phone is logging in';
+
+  @override
+  String get securityNewPhoneText =>
+      'Once that is done, the account is used on that phone, and this one is logged out.';
+
+  @override
+  String get securityNewPhoneNameNote =>
+      'It chose this name itself, so the name proves nothing.';
+
+  @override
+  String get securityNewPhoneYou => 'Is it you?';
+
+  @override
+  String get securityNewPhoneYouText =>
+      'Then go on with it there. There is nothing to do here.';
+
+  @override
+  String get securityNewPhoneNotYou => 'Is it not you?';
+
+  @override
+  String securityNewPhoneNotYouText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'email': 'Then somebody can read the codes in your mailbox. Set a login passphrase right away: it logs that phone out, and every later login needs it. Then change the password of your mailbox.',
+      'emailGuard': 'Then somebody can read the codes in your mailbox and knows your login passphrase. Change the passphrase right away, which logs that phone out. Then change the password of your mailbox.',
+      'phone': 'Then somebody gets your text messages. Set a login passphrase right away: it logs that phone out, and every later login needs it. Then ask your carrier whether somebody else was given your number.',
+      'phoneGuard': 'Then somebody gets your text messages and knows your login passphrase. Change the passphrase right away, which logs that phone out. Then ask your carrier whether somebody else was given your number.',
+      'google': 'Then somebody is in your Google account. Remove that phone right away, then change the password of your Google account.',
+      'apple': 'Then somebody is in your Apple account. Remove that phone right away, then change the password of your Apple account.',
+      'key': 'Then somebody has your 12 words or your key file. Remove that phone right away, then replace the key.',
+      'other': 'Remove that phone right away.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityNewPhoneSetGuard => 'Not me: set a passphrase';
+
+  @override
+  String get securityNewPhoneChangeGuard => 'Not me: change the passphrase';
+
+  @override
+  String get securityNewPhoneRemove => 'Not me: remove that phone';
+
+  @override
+  String get securityNewPhoneOnlyRemove => 'Only remove that phone';
+
+  @override
+  String get securityNewPhoneOver => 'That phone is no longer logging in';
+
+  @override
+  String get securityNewPhoneOverText =>
+      'The account is still on this phone, as before.';
+
+  @override
+  String get securityNewPhoneAfter => 'If it was not you';
+
+  @override
+  String securityNewPhoneAfterText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'email': 'Change the password of your mailbox now if you have not done so: somebody can read the codes in it.',
+      'phone': 'Ask your carrier whether somebody else was given your number: somebody gets your text messages.',
+      'google': 'Change the password of your Google account now if you have not done so: somebody can get into it.',
+      'apple': 'Change the password of your Apple account now if you have not done so: somebody can get into it.',
+      'key': 'Replace the key: they have your 12 words or your key file and can log in again at any time.',
+      'other': 'Look at Devices for any that you do not know.',
+    });
+    return '$_temp0';
+  }
 }

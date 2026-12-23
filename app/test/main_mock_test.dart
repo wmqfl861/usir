@@ -9,6 +9,9 @@ void main() {
   testWidgets('the app runs on the demo data', (tester) async {
     mock_app.main();
     await tester.pumpAndSettle();
+    // What the operator announces comes first.
+    await tester.tap(find.byKey(const Key('announcements.seen')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('tab.me')));
     await tester.pumpAndSettle();
     expect(find.text(DemoPerson.me.nickname!), findsOneWidget);

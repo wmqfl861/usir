@@ -275,7 +275,7 @@ void main() {
   });
 
   testWidgets('communities have to go first', (tester) async {
-    await _open(tester, demoCore());
+    await _open(tester, demoCore(hasNews: false));
     expect(find.text('名下还有 1 个社群'), findsOneWidget);
     await tester.scrollUntilVisible(key('delete.go'), 200);
     expect(canTap(tester, key('delete.go')), isFalse);

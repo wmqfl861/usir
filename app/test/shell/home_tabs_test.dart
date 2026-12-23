@@ -16,7 +16,7 @@ void main() {
   pageGolden(
     'tabs',
     opened: false,
-    core: demoCore,
+    core: () => demoCore(hasNews: false),
     page: () => const HomeTabs(),
     act: (tester) => tester.tap(find.byKey(const Key('tab.me'))),
   );

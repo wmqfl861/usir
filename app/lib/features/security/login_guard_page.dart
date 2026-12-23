@@ -6,7 +6,6 @@ import '../../core_api/generated/api/auth.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
-import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/reauth.dart';
 import '../common/common.dart';
@@ -33,20 +32,9 @@ class _LoginGuardPageState extends State<LoginGuardPage> {
   }
 
   Future<void> _onSet(LoginGuardState state, {required bool changes}) async {
-    final texts = SecurityLocalizations.of(context);
-    final isOwner = await confirmOwner(
-      context,
-      reason: changes
-          ? texts.securityGuardChangeHeading
-          : texts.securityGuardNewHeading,
-    );
-    if (!isOwner || !mounted) return;
-    final isSet = await openPage<bool>(
-      context,
-      SetLoginGuardPage(changes: changes),
-    );
-    if (isSet != true || !mounted) return;
-    toast(context, texts.securityGuardIsSet);
+    final isSet = await setLoginGuard(context, changes: changes);
+    if (!isSet || !mounted) return;
+    toast(context, SecurityLocalizations.of(context).securityGuardIsSet);
     await state.reload();
   }
 
