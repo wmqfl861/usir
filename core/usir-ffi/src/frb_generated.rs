@@ -9871,7 +9871,7 @@ impl SseDecode for crate::api::conversation::MessageView {
         let mut var_content = <crate::api::conversation::MessageContent>::sse_decode(deserializer);
         let mut var_quote = <Option<crate::api::conversation::Quote>>::sse_decode(deserializer);
         let mut var_mentionsMe = <bool>::sse_decode(deserializer);
-        let mut var_unproven = <bool>::sse_decode(deserializer);
+        let mut var_unproven = <Option<crate::api::conversation::UnprovenReason>>::sse_decode(deserializer);
         let mut var_sending = <Option<crate::api::conversation::SendState>>::sse_decode(deserializer);
         let mut var_path = <Option<crate::api::chats::MessagePath>>::sse_decode(deserializer);
         let mut var_actions = <Vec<crate::api::conversation::MessageAction>>::sse_decode(deserializer);
@@ -10466,6 +10466,17 @@ impl SseDecode for Option<u64> {
     }
 }
 
+impl SseDecode for Option<crate::api::conversation::UnprovenReason> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::conversation::UnprovenReason>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::security::OwnLink {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10880,6 +10891,18 @@ impl SseDecode for u8 {
 impl SseDecode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
+}
+
+impl SseDecode for crate::api::conversation::UnprovenReason {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::conversation::UnprovenReason::OldBackup,
+            1 => crate::api::conversation::UnprovenReason::HandedOver,
+            _ => unreachable!("Invalid variant for UnprovenReason: {}", inner),
+        };
+    }
 }
 
 impl SseDecode for crate::api::conversation::UnreadableReason {
@@ -14306,6 +14329,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::backup::TransferReport> for c
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::conversation::UnprovenReason {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::OldBackup => 0.into_dart(),
+            Self::HandedOver => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::conversation::UnprovenReason {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::conversation::UnprovenReason>
+    for crate::api::conversation::UnprovenReason
+{
+    fn into_into_dart(self) -> crate::api::conversation::UnprovenReason {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::conversation::UnreadableReason {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -17140,7 +17181,7 @@ impl SseEncode for crate::api::conversation::MessageView {
         <crate::api::conversation::MessageContent>::sse_encode(self.content, serializer);
         <Option<crate::api::conversation::Quote>>::sse_encode(self.quote, serializer);
         <bool>::sse_encode(self.mentions_me, serializer);
-        <bool>::sse_encode(self.unproven, serializer);
+        <Option<crate::api::conversation::UnprovenReason>>::sse_encode(self.unproven, serializer);
         <Option<crate::api::conversation::SendState>>::sse_encode(self.sending, serializer);
         <Option<crate::api::chats::MessagePath>>::sse_encode(self.path, serializer);
         <Vec<crate::api::conversation::MessageAction>>::sse_encode(self.actions, serializer);
@@ -17667,6 +17708,16 @@ impl SseEncode for Option<u64> {
     }
 }
 
+impl SseEncode for Option<crate::api::conversation::UnprovenReason> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::conversation::UnprovenReason>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::security::OwnLink {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -18039,6 +18090,22 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::conversation::UnprovenReason {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::conversation::UnprovenReason::OldBackup => 0,
+                crate::api::conversation::UnprovenReason::HandedOver => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
 }
 
 impl SseEncode for crate::api::conversation::UnreadableReason {

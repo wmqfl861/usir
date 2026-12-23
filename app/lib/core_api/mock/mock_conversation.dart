@@ -259,7 +259,6 @@ class MockConversation with MockOpaque implements Conversation {
         final quoted => _quoteOf(quoted),
       },
       mentionsMe: false,
-      unproven: false,
       sending: sending,
       actions: mockActions(sending),
     );
@@ -528,15 +527,23 @@ class MockConversation with MockOpaque implements Conversation {
     },
   );
 
-  /// Takes the content of the message at [index] away, there and wherever it
-  /// is quoted.
+  /// Takes the content of the message at [index] away, with its quote and its
+  /// mentions, there and wherever it is quoted.
   void _blank(int index, RecalledBy by) {
     final message = _messageAt(index)!;
     _replace(
       index,
       _item(
-        message.copy(
+        MessageView(
+          messageId: message.messageId,
+          sender: message.sender,
+          outgoing: message.outgoing,
+          sentAtMs: message.sentAtMs,
           content: MessageContent.recalled(by: by),
+          mentionsMe: false,
+          unproven: message.unproven,
+          sending: message.sending,
+          path: message.path,
           actions: const [],
         ),
       ),
@@ -673,12 +680,7 @@ class MockConversation with MockOpaque implements Conversation {
   MessageContent _contentOf(NewContent content) {
     const leaving = AttachmentState.transferring();
     return switch (content) {
-      NewContent_Text(:final text, :final mentions) =>
-        text.trim().isEmpty ||
-                text.trim().runes.length > maxTextLength ||
-                _members(mentions).length > maxMentions
-            ? throw MockErrors.invalidInput
-            : MessageContent.text(text: text.trim(), mentions: mentions),
+      NewContent_Text(:final text, :final mentions) => _textOf(text, mentions),
       NewContent_Image(:final path) => MessageContent.image(
         file: AttachmentInfo(name: _nameIn(path), state: leaving),
       ),
@@ -694,10 +696,32 @@ class MockConversation with MockOpaque implements Conversation {
     };
   }
 
-  static Set<String> _members(List<Mention> mentions) => {
-    for (final mention in mentions)
-      if (mention.target case MentionTarget_Member(:final memberId)) memberId,
-  };
+  /// The text without the white space around it, and with the mentions where
+  /// they are in it then.
+  static MessageContent _textOf(String text, List<Mention> mentions) {
+    final trimmed = text.trim();
+    final members = {
+      for (final mention in mentions)
+        if (mention.target case MentionTarget_Member(:final memberId)) memberId,
+    };
+    if (trimmed.isEmpty ||
+        trimmed.runes.length > maxTextLength ||
+        members.length > maxMentions) {
+      throw MockErrors.invalidInput;
+    }
+    final before = text.length - text.trimLeft().length;
+    return MessageContent.text(
+      text: trimmed,
+      mentions: [
+        for (final mention in mentions)
+          Mention(
+            start: mention.start - before,
+            end: mention.end - before,
+            target: mention.target,
+          ),
+      ],
+    );
+  }
 
   static String _nameIn(String path) =>
       path.substring(path.lastIndexOf('/') + 1);

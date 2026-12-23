@@ -400,10 +400,9 @@ pub struct MessageView {
     pub quote: Option<Quote>,
     /// Whether it mentions the user, by name or together with everyone.
     pub mentions_me: bool,
-    /// It came with a backup file from before the account changed its keys.
-    /// The app marks it for good: whoever had the old key could have written
-    /// it into the file.
-    pub unproven: bool,
+    /// Why it is less certain who wrote it; `None` when this phone checked
+    /// that.
+    pub unproven: Option<UnprovenReason>,
     /// How far a message of this account is; `None` for those of others.
     pub sending: Option<SendState>,
     /// Private chats: how it travelled. `None` while it waits on this phone,
@@ -412,6 +411,24 @@ pub struct MessageView {
     /// What the user may do with it now. Copying a text and opening an
     /// attachment are always possible and not listed.
     pub actions: Vec<MessageAction>,
+}
+
+/// Why it is less certain who wrote a message, which the app shows with its
+/// sender, its content and its quote like any other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnprovenReason {
+    /// It came with a backup file from before the account changed its keys.
+    /// The app marks the message for good: whoever had the old key could have
+    /// written it into the file.
+    OldBackup,
+    /// Its key did not come from the phone that wrote it: an admin handed it
+    /// on with the history when the user joined, or it came from the key
+    /// backup after a change of phones. So this phone cannot check who wrote
+    /// the message. All of the history from before this phone was there is
+    /// like that, and the app says so once, where the messages after it
+    /// begin, not at every one. Only in the channels of encrypted
+    /// communities.
+    HandedOver,
 }
 
 /// Who sent a message.
@@ -516,7 +533,9 @@ pub enum MessageContent {
         /// The file.
         file: AttachmentInfo,
     },
-    /// It was taken back or deleted; the content is gone.
+    /// It was taken back or deleted. The content is gone, and with it what it
+    /// quoted and whom it mentioned: [`MessageView::quote`] is `None` and
+    /// [`MessageView::mentions_me`] is false.
     Recalled {
         /// Who did it.
         by: RecalledBy,
@@ -592,7 +611,9 @@ pub enum UnreadableReason {
 pub enum UnvouchedReason {
     /// It came unencrypted.
     NotEncrypted,
-    /// It came from a device that the sender's identity does not vouch for.
+    /// It came from a device that the sender's identity does not vouch for,
+    /// or its key came from somewhere else although this phone was there when
+    /// it was sent.
     UnknownDevice,
 }
 
@@ -720,9 +741,10 @@ pub enum NewContent {
     /// Text.
     Text {
         /// 1 to 10,000 characters (Unicode scalar values), without the white
-        /// space around them.
+        /// space around them, which the core library takes away.
         text: String,
-        /// Whom it mentions and where: at most 50 members, besides everyone.
+        /// Whom it mentions, at most 50 members besides everyone, and where
+        /// in the text as it is given here.
         mentions: Vec<Mention>,
     },
     /// An image.

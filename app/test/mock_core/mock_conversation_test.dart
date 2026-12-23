@@ -47,7 +47,6 @@ MessageView _message(
       content ?? MessageContent.text(text: text ?? 'text $id', mentions: []),
   quote: quote,
   mentionsMe: mentionsMe,
-  unproven: false,
   sending: sending ?? (outgoing ? const SendState.delivered() : null),
   actions:
       actions ??
@@ -472,6 +471,31 @@ void main() {
       },
     );
 
+    test('keeps mentions where they are when it trims the text', () async {
+      const text = '  @小林 晚上见 ';
+      const member = MentionTarget.member(memberId: 'lin');
+      final conversation = MockConversation('c');
+      final id = await conversation.send(
+        message: NewMessage(
+          content: NewContent.text(
+            text: text,
+            mentions: [
+              Mention(
+                start: text.indexOf('@'),
+                end: text.indexOf(' 晚'),
+                target: member,
+              ),
+            ],
+          ),
+        ),
+      );
+      final content = conversation.message(id)!.content as MessageContent_Text;
+      expect(content.text, '@小林 晚上见');
+      final mention = content.mentions.single;
+      expect(content.text.substring(mention.start, mention.end), '@小林');
+      expect(mention.target, member);
+    });
+
     test('takes nothing in when the phone cannot', () async {
       final conversation = MockConversation('c')..refusal = MockErrors.offline;
       const message = NewMessage(
@@ -640,7 +664,14 @@ void main() {
       final conversation = MockConversation(
         'c',
         items: [
-          TimelineItem.message(message: _message('sent', outgoing: true)),
+          TimelineItem.message(
+            message: _message(
+              'sent',
+              outgoing: true,
+              mentionsMe: true,
+              quote: const Quote(messageId: 'gone'),
+            ),
+          ),
           TimelineItem.message(
             message: _message(
               'waits',
@@ -672,6 +703,8 @@ void main() {
         const MessageContent.recalled(by: RecalledBy.sender),
       );
       expect(sent.actions, isEmpty);
+      expect(sent.quote, isNull);
+      expect(sent.mentionsMe, isFalse);
       final quoted = conversation.message('answer')!.quote!.quoted!;
       expect(quoted.kind, PreviewKind.recalled);
       expect(quoted.text, isNull);

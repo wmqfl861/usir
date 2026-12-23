@@ -2582,11 +2582,13 @@ class NewContent_Text extends NewContent {
   
 
 /// 1 to 10,000 characters (Unicode scalar values), without the white
-/// space around them.
+/// space around them, which the core library takes away.
  final  String text;
-/// Whom it mentions and where: at most 50 members, besides everyone.
+/// Whom it mentions, at most 50 members besides everyone, and where
+/// in the text as it is given here.
  final  List<Mention> _mentions;
-/// Whom it mentions and where: at most 50 members, besides everyone.
+/// Whom it mentions, at most 50 members besides everyone, and where
+/// in the text as it is given here.
  List<Mention> get mentions {
   if (_mentions is EqualUnmodifiableListView) return _mentions;
   // ignore: implicit_dynamic_type

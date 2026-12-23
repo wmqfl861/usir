@@ -8031,6 +8031,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnprovenReason dco_decode_box_autoadd_unproven_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_unproven_reason(raw);
+  }
+
+  @protected
   UsirError dco_decode_box_autoadd_usir_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_usir_error(raw);
@@ -9305,7 +9311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       content: dco_decode_message_content(arr[4]),
       quote: dco_decode_opt_box_autoadd_quote(arr[5]),
       mentionsMe: dco_decode_bool(arr[6]),
-      unproven: dco_decode_bool(arr[7]),
+      unproven: dco_decode_opt_box_autoadd_unproven_reason(arr[7]),
       sending: dco_decode_opt_box_autoadd_send_state(arr[8]),
       path: dco_decode_opt_box_autoadd_message_path(arr[9]),
       actions: dco_decode_list_message_action(arr[10]),
@@ -9699,6 +9705,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnprovenReason? dco_decode_opt_box_autoadd_unproven_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_unproven_reason(raw);
+  }
+
+  @protected
   OwnLink dco_decode_own_link(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -9984,6 +9996,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  UnprovenReason dco_decode_unproven_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return UnprovenReason.values[raw as int];
   }
 
   @protected
@@ -11718,6 +11736,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnprovenReason sse_decode_box_autoadd_unproven_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_unproven_reason(deserializer));
+  }
+
+  @protected
   UsirError sse_decode_box_autoadd_usir_error(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_usir_error(deserializer));
@@ -13391,7 +13417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_content = sse_decode_message_content(deserializer);
     var var_quote = sse_decode_opt_box_autoadd_quote(deserializer);
     var var_mentionsMe = sse_decode_bool(deserializer);
-    var var_unproven = sse_decode_bool(deserializer);
+    var var_unproven = sse_decode_opt_box_autoadd_unproven_reason(deserializer);
     var var_sending = sse_decode_opt_box_autoadd_send_state(deserializer);
     var var_path = sse_decode_opt_box_autoadd_message_path(deserializer);
     var var_actions = sse_decode_list_message_action(deserializer);
@@ -13942,6 +13968,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UnprovenReason? sse_decode_opt_box_autoadd_unproven_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_unproven_reason(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_link = sse_decode_opt_String(deserializer);
@@ -14236,6 +14275,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_decode_unit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  UnprovenReason sse_decode_unproven_reason(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return UnprovenReason.values[inner];
   }
 
   @protected
@@ -16248,6 +16294,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_unproven_reason(
+    UnprovenReason self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_unproven_reason(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_usir_error(
     UsirError self,
     SseSerializer serializer,
@@ -17658,7 +17713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_message_content(self.content, serializer);
     sse_encode_opt_box_autoadd_quote(self.quote, serializer);
     sse_encode_bool(self.mentionsMe, serializer);
-    sse_encode_bool(self.unproven, serializer);
+    sse_encode_opt_box_autoadd_unproven_reason(self.unproven, serializer);
     sse_encode_opt_box_autoadd_send_state(self.sending, serializer);
     sse_encode_opt_box_autoadd_message_path(self.path, serializer);
     sse_encode_list_message_action(self.actions, serializer);
@@ -18168,6 +18223,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_unproven_reason(
+    UnprovenReason? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_unproven_reason(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_own_link(OwnLink self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.link, serializer);
@@ -18409,6 +18477,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_unproven_reason(
+    UnprovenReason self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

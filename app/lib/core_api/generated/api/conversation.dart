@@ -17,7 +17,7 @@ import 'task.dart';
 part 'conversation.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Conversation>>
 abstract class Conversation implements RustOpaqueInterface {
@@ -551,7 +551,9 @@ sealed class MessageContent with _$MessageContent {
     required AttachmentInfo file,
   }) = MessageContent_File;
 
-  /// It was taken back or deleted; the content is gone.
+  /// It was taken back or deleted. The content is gone, and with it what it
+  /// quoted and whom it mentioned: [`MessageView::quote`] is `None` and
+  /// [`MessageView::mentions_me`] is false.
   const factory MessageContent.recalled({
     /// Who did it.
     required RecalledBy by,
@@ -644,10 +646,9 @@ class MessageView {
   /// Whether it mentions the user, by name or together with everyone.
   final bool mentionsMe;
 
-  /// It came with a backup file from before the account changed its keys.
-  /// The app marks it for good: whoever had the old key could have written
-  /// it into the file.
-  final bool unproven;
+  /// Why it is less certain who wrote it; `None` when this phone checked
+  /// that.
+  final UnprovenReason? unproven;
 
   /// How far a message of this account is; `None` for those of others.
   final SendState? sending;
@@ -668,7 +669,7 @@ class MessageView {
     required this.content,
     this.quote,
     required this.mentionsMe,
-    required this.unproven,
+    this.unproven,
     this.sending,
     this.path,
     required this.actions,
@@ -739,10 +740,11 @@ sealed class NewContent with _$NewContent {
   /// Text.
   const factory NewContent.text({
     /// 1 to 10,000 characters (Unicode scalar values), without the white
-    /// space around them.
+    /// space around them, which the core library takes away.
     required String text,
 
-    /// Whom it mentions and where: at most 50 members, besides everyone.
+    /// Whom it mentions, at most 50 members besides everyone, and where
+    /// in the text as it is given here.
     required List<Mention> mentions,
   }) = NewContent_Text;
 
@@ -1102,6 +1104,24 @@ sealed class TimelineNote with _$TimelineNote {
   const factory TimelineNote.encrypted() = TimelineNote_Encrypted;
 }
 
+/// Why it is less certain who wrote a message, which the app shows with its
+/// sender, its content and its quote like any other.
+enum UnprovenReason {
+  /// It came with a backup file from before the account changed its keys.
+  /// The app marks the message for good: whoever had the old key could have
+  /// written it into the file.
+  oldBackup,
+
+  /// Its key did not come from the phone that wrote it: an admin handed it
+  /// on with the history when the user joined, or it came from the key
+  /// backup after a change of phones. So this phone cannot check who wrote
+  /// the message. All of the history from before this phone was there is
+  /// like that, and the app says so once, where the messages after it
+  /// begin, not at every one. Only in the channels of encrypted
+  /// communities.
+  handedOver,
+}
+
 /// Why this phone cannot read a message.
 enum UnreadableReason {
   /// Its key is not here yet. It may still come, and the message then
@@ -1117,7 +1137,9 @@ enum UnvouchedReason {
   /// It came unencrypted.
   notEncrypted,
 
-  /// It came from a device that the sender's identity does not vouch for.
+  /// It came from a device that the sender's identity does not vouch for,
+  /// or its key came from somewhere else although this phone was there when
+  /// it was sent.
   unknownDevice,
 }
 
