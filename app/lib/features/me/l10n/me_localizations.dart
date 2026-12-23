@@ -461,6 +461,156 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'知道了'**
   String get meNewAnnouncementsSeen;
+
+  /// Page about what takes up space on the phone, and the row that opens it
+  ///
+  /// In zh, this message translates to:
+  /// **'存储空间'**
+  String get meStorage;
+
+  /// Heading above what takes up space on this phone, by kind
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上'**
+  String get meStorageHere;
+
+  /// What the messages take up, without pictures and files
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录'**
+  String get meStorageMessages;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'文字、语音这些。一直留着，不在这里清理。'**
+  String get meStorageMessagesText;
+
+  /// What pictures, videos and files take up in all chats
+  ///
+  /// In zh, this message translates to:
+  /// **'图片、视频和文件'**
+  String get meStorageFiles;
+
+  /// What copies of what the server has take up
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存'**
+  String get meStorageCache;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'头像、社群的图片这些，要用时会再取。'**
+  String get meStorageCacheText;
+
+  /// Small button beside the size of the cache: deletes it
+  ///
+  /// In zh, this message translates to:
+  /// **'清掉'**
+  String get meStorageClearCache;
+
+  /// Shown for a moment once the cache is deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'缓存清掉了'**
+  String get meStorageCacheCleared;
+
+  /// Heading above the chats that have pictures or files on this phone, the one with the most first; a tap on one leads to clearing them
+  ///
+  /// In zh, this message translates to:
+  /// **'按聊天清理'**
+  String get meStorageByChat;
+
+  /// The row that leads to clearing the pictures and files of all chats at once
+  ///
+  /// In zh, this message translates to:
+  /// **'所有聊天'**
+  String get meStorageAll;
+
+  /// In place of the chats when none has pictures or files on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'哪个聊天里都没有图片、视频和文件。'**
+  String get meStorageNone;
+
+  /// Page that deletes the pictures and files of chats from this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'清理图片和文件'**
+  String get meClearHeading;
+
+  /// What that means for one chat; name is that of the person or of the channel
+  ///
+  /// In zh, this message translates to:
+  /// **'“{name}”里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。'**
+  String meClearIntro(String name);
+
+  /// What that means for all chats
+  ///
+  /// In zh, this message translates to:
+  /// **'所有聊天里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。'**
+  String get meClearIntroAll;
+
+  /// Box to tick: pictures and videos, with their size below
+  ///
+  /// In zh, this message translates to:
+  /// **'图片和视频'**
+  String get meClearPictures;
+
+  /// Box to tick: files other than pictures and videos, with their size below
+  ///
+  /// In zh, this message translates to:
+  /// **'其他文件'**
+  String get meClearFiles;
+
+  /// Button: deletes what is ticked, after a question
+  ///
+  /// In zh, this message translates to:
+  /// **'清理 {size}'**
+  String meClearGo(String size);
+
+  /// Title of that question
+  ///
+  /// In zh, this message translates to:
+  /// **'清理 {size}？'**
+  String meClearSure(String size);
+
+  /// Text of that question
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。'**
+  String get meClearSureText;
+
+  /// Button of that question: delete them now
+  ///
+  /// In zh, this message translates to:
+  /// **'清理'**
+  String get meClearConfirm;
+
+  /// While they are being deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'正在清理'**
+  String get meClearing;
+
+  /// How far that is
+  ///
+  /// In zh, this message translates to:
+  /// **'{done} / {total} 个文件'**
+  String meClearingFiles(int done, int total);
+
+  /// Button that stops it
+  ///
+  /// In zh, this message translates to:
+  /// **'停下'**
+  String get meClearStop;
+
+  /// Shown for a moment once they are deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'清理好了'**
+  String get meCleared;
 }
 
 class _MeLocalizationsDelegate extends LocalizationsDelegate<MeLocalizations> {

@@ -211,4 +211,88 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get meNewAnnouncementsSeen => '知道了';
+
+  @override
+  String get meStorage => '存储空间';
+
+  @override
+  String get meStorageHere => '这台手机上';
+
+  @override
+  String get meStorageMessages => '聊天记录';
+
+  @override
+  String get meStorageMessagesText => '文字、语音这些。一直留着，不在这里清理。';
+
+  @override
+  String get meStorageFiles => '图片、视频和文件';
+
+  @override
+  String get meStorageCache => '缓存';
+
+  @override
+  String get meStorageCacheText => '头像、社群的图片这些，要用时会再取。';
+
+  @override
+  String get meStorageClearCache => '清掉';
+
+  @override
+  String get meStorageCacheCleared => '缓存清掉了';
+
+  @override
+  String get meStorageByChat => '按聊天清理';
+
+  @override
+  String get meStorageAll => '所有聊天';
+
+  @override
+  String get meStorageNone => '哪个聊天里都没有图片、视频和文件。';
+
+  @override
+  String get meClearHeading => '清理图片和文件';
+
+  @override
+  String meClearIntro(String name) {
+    return '“$name”里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。';
+  }
+
+  @override
+  String get meClearIntroAll => '所有聊天里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。';
+
+  @override
+  String get meClearPictures => '图片和视频';
+
+  @override
+  String get meClearFiles => '其他文件';
+
+  @override
+  String meClearGo(String size) {
+    return '清理 $size';
+  }
+
+  @override
+  String meClearSure(String size) {
+    return '清理 $size？';
+  }
+
+  @override
+  String get meClearSureText =>
+      '服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。';
+
+  @override
+  String get meClearConfirm => '清理';
+
+  @override
+  String get meClearing => '正在清理';
+
+  @override
+  String meClearingFiles(int done, int total) {
+    return '$done / $total 个文件';
+  }
+
+  @override
+  String get meClearStop => '停下';
+
+  @override
+  String get meCleared => '清理好了';
 }
