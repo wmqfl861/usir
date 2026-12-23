@@ -31,6 +31,7 @@
 //! For tests that log in as a user does, [`DevServer::mail_code`] and
 //! [`DevServer::sms_code`] read the code that the server sent, and
 //! [`DevServer::id_token`] is what a login service gives the app.
+//! [`DevServer::pushes`] shows what reached the stand-in of the push gateway.
 
 use std::time::Duration;
 
@@ -54,9 +55,11 @@ pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
 
 mod codes;
 mod google;
+mod push;
 
 pub use codes::{DEFAULT_MAILPIT, MAILPIT_ENV};
 pub use google::{DEFAULT_FAKES, FAKES_ENV, GoogleAccount};
+pub use push::PUSH_GATEWAY;
 
 const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
 const ATTEMPTS: u32 = 5;

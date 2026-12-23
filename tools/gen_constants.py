@@ -4,8 +4,9 @@
 
 The sources are ``contracts/constants.yaml`` and ``contracts/errors/*.yaml``. Usage::
 
-    python3 tools/gen_constants.py          # rewrite the generated files
-    python3 tools/gen_constants.py --check  # exit 1 if any generated file is stale
+    python3 tools/gen_constants.py            # rewrite the generated files
+    python3 tools/gen_constants.py --check    # exit 1 if any generated file is stale
+    python3 tools/gen_constants.py --release  # exit 1 if any value is still a placeholder
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ class Constant:
     name: str
     value: str | tuple[str, ...]
     doc: str
+    placeholder: bool = False
 
     @property
     def is_list(self) -> bool:
@@ -62,9 +64,12 @@ def load(path: Path) -> list[Constant]:
     seen: set[str] = set()
     for index, entry in enumerate(entries):
         where = f"{path}: constants[{index}]"
-        if not isinstance(entry, dict) or set(entry) != {"name", "value", "doc"}:
-            raise ConstantsError(f"{where}: needs exactly the keys name, value and doc")
+        if not isinstance(entry, dict) or set(entry) - {"placeholder"} != {"name", "value", "doc"}:
+            raise ConstantsError(f"{where}: needs name, value and doc; optional placeholder")
         name, value, doc = entry["name"], entry["value"], entry["doc"]
+        placeholder = entry.get("placeholder", False)
+        if not isinstance(placeholder, bool):
+            raise ConstantsError(f"{where}: placeholder must be true or false")
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise ConstantsError(f"{where}: name {name!r} is not snake_case")
         if name in seen:
@@ -80,7 +85,8 @@ def load(path: Path) -> list[Constant]:
             value = tuple(value)
         else:
             _check_value(where, value)
-        result.append(Constant(name=name, value=value, doc=" ".join(doc.split())))
+        doc = " ".join(doc.split()) + (" A placeholder." if placeholder else "")
+        result.append(Constant(name=name, value=value, doc=doc, placeholder=placeholder))
     return result
 
 
@@ -98,15 +104,29 @@ def _camel(name: str) -> str:
     return head + "".join(part.capitalize() for part in rest)
 
 
+# Where rustfmt breaks a line (core/rustfmt.toml: 120 columns, and lists up to 60% of that),
+# so that `cargo fmt --check` passes on the generated file.
+RUST_WIDTH = 120
+RUST_LIST_WIDTH = 72
+
+
 def render_rust(constants: list[Constant]) -> str:
     lines = [f"// {SPDX}", f"// {GENERATED}", "", f"//! {SUMMARY}", ""]
     for c in constants:
         lines.append(f"/// {c.doc}")
         if c.is_list:
             items = ", ".join(f'"{v}"' for v in c.value)
-            lines.append(f"pub const {_upper(c.name)}: &[&str] = &[{items}];")
+            head = f"pub const {_upper(c.name)}: &[&str] = &["
+            if len(items) <= RUST_LIST_WIDTH and len(head + items + "];") <= RUST_WIDTH:
+                lines.append(f"{head}{items}];")
+            else:
+                lines += [head, *(f'    "{v}",' for v in c.value), "];"]
         else:
-            lines.append(f'pub const {_upper(c.name)}: &str = "{c.value}";')
+            head, value = f"pub const {_upper(c.name)}: &str =", f'"{c.value}";'
+            if len(f"{head} {value}") <= RUST_WIDTH:
+                lines.append(f"{head} {value}")
+            else:
+                lines += [head, f"    {value}"]
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -425,10 +445,16 @@ def generate(root: Path) -> dict[Path, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail if a generated file is stale")
+    parser.add_argument("--release", action="store_true", help="fail if a value is still a placeholder")
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     try:
+        if args.release:
+            placeholders = [c.name for c in load(args.root / SOURCE) if c.placeholder]
+            for name in placeholders:
+                print(f"still a placeholder: {name}", file=sys.stderr)
+            return 1 if placeholders else 0
         outputs = generate(args.root)
     except ConstantsError as err:
         print(f"error: {err}", file=sys.stderr)

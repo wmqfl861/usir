@@ -15,7 +15,7 @@ pub const DEFAULT_MAILPIT: &str = "http://127.0.0.1:8025";
 pub const MAILPIT_ENV: &str = "USIR_DEV_MAILPIT";
 
 /// `text` as a value in a query.
-fn query_value(text: &str) -> String {
+pub(super) fn query_value(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
@@ -60,7 +60,7 @@ impl DevServer {
         )
     }
 
-    async fn get_outside(&self, url: &str) -> Result<Value> {
+    pub(super) async fn get_outside(&self, url: &str) -> Result<Value> {
         let what = "messages from outside";
         let response = self.http.get(url).send().await.map_err(|e| network(what, &e))?;
         read_json(what, response).await

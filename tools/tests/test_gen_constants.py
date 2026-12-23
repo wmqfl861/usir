@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import gen_constants
-from gen_constants import ConstantsError, generate, load
+from gen_constants import Constant, ConstantsError, generate, load, render_rust
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,6 +33,21 @@ def test_values_reach_the_output() -> None:
     assert 'pub const NAMESPACE: &str = "org.usir";' in outputs[next(iter(gen_constants.TARGETS))]
 
 
+def test_long_values_in_rust_are_broken_like_rustfmt_does() -> None:
+    rust = render_rust(
+        [
+            Constant(name="short", value="a", doc="Fits."),
+            Constant(name="long", value="b" * 100, doc="Longer than a line."),
+            Constant(name="few", value=("c" * 33, "d" * 33), doc="72 columns between the brackets."),
+            Constant(name="many", value=("e" * 34, "f" * 33), doc="One more."),
+        ]
+    )
+    assert 'pub const SHORT: &str = "a";\n' in rust
+    assert f'pub const LONG: &str =\n    "{"b" * 100}";\n' in rust
+    assert f'pub const FEW: &[&str] = &["{"c" * 33}", "{"d" * 33}"];\n' in rust
+    assert f'pub const MANY: &[&str] = &[\n    "{"e" * 34}",\n    "{"f" * 33}",\n];\n' in rust
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -44,6 +59,8 @@ def test_values_reach_the_output() -> None:
         "version: 1\nconstants: [{name: a, value: [], doc: c}]",
         "version: 1\nconstants: [{name: a, value: b}]",
         "version: 1\nconstants: [{name: a, value: 3, doc: c}]",
+        "version: 1\nconstants: [{name: a, value: b, doc: c, placeholder: 1}]",
+        "version: 1\nconstants: [{name: a, value: b, doc: c, extra: d}]",
     ],
 )
 def test_malformed_sources_are_rejected(tmp_path: Path, body: str) -> None:
@@ -51,6 +68,19 @@ def test_malformed_sources_are_rejected(tmp_path: Path, body: str) -> None:
     (tmp_path / "contracts" / "constants.yaml").write_text(body)
     with pytest.raises(ConstantsError):
         generate(tmp_path)
+
+
+def test_nothing_is_released_with_a_placeholder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "contracts").mkdir()
+    source = tmp_path / "contracts" / "constants.yaml"
+    source.write_text(
+        "version: 1\nconstants: [{name: a, value: b, doc: C.}, {name: d, value: e, doc: F., placeholder: true}]"
+    )
+    assert [c.doc for c in load(source)] == ["C.", "F. A placeholder."]
+    assert gen_constants.main(["--root", str(tmp_path), "--release"]) == 1
+    assert capsys.readouterr().err == "still a placeholder: d\n"
+    source.write_text("version: 1\nconstants: [{name: a, value: b, doc: C., placeholder: false}]")
+    assert gen_constants.main(["--root", str(tmp_path), "--release"]) == 0
 
 
 def test_check_detects_stale_files(tmp_path: Path) -> None:

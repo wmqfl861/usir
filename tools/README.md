@@ -6,7 +6,7 @@
 | --- | --- |
 | `check.sh` | 提 PR 之前的本地检查：按改动挑出 CI 会跑的流水线，在本机跑它们的检查；也可以点名流水线或 `--all` |
 | `gen.sh` | 重新生成全部生成的代码，`--check` 只检查是否过期；新的生成器都接到这里 |
-| `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查 |
+| `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查，`--release` 查还有没有占位值 |
 | `gen_ffi.sh` | 用 flutter_rust_bridge 2.13.0 从 `core/usir-ffi/src/api/` 生成 C1 的绑定：`core/usir-ffi/src/frb_generated.rs` 和 `app/lib/core_api/generated/`，补上许可标识并格式化 |
 | `gen_l10n.sh` | 按功能目录生成 App 的文案类：`app/lib/features/<功能>/l10n/` 里的中文和英文 ARB 文件，各生成一个 `<功能>Localizations` |
 | `ci/app_checks.py` | App 的两项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致 |
