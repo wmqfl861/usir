@@ -3,7 +3,6 @@
 // What the tests of the pages behind the Me tab share.
 
 import 'package:clock/clock.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
@@ -13,6 +12,8 @@ import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
+
+export '../../support/clipboard.dart';
 
 /// Starts the app in Chinese with [page] as its first page, on [phone], at
 /// [pictureTime].
@@ -47,25 +48,4 @@ Settings settingsOf(MockPhone phone) => phone.settings.value;
     find.descendant(of: row, matching: find.byType(Switch)),
   );
   return (found.value, found.onChanged != null);
-}
-
-/// What the device puts on the clipboard, the latest last.
-List<String> watchClipboard(WidgetTester tester) {
-  final copied = <String>[];
-  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-    SystemChannels.platform,
-    (call) async {
-      if (call.method == 'Clipboard.setData') {
-        copied.add((call.arguments as Map)['text'] as String);
-      }
-      return null;
-    },
-  );
-  addTearDown(
-    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      null,
-    ),
-  );
-  return copied;
 }

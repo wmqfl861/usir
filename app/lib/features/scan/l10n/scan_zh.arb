@@ -1,0 +1,107 @@
+{
+  "@@locale": "zh",
+  "scanTitle": "扫一扫",
+  "@scanTitle": {
+    "description": "Title of the page that scans QR codes, and the button that opens it."
+  },
+  "scanHint": "扫别人或者社群的二维码，也可以粘贴他们的链接。",
+  "@scanHint": {
+    "description": "Below the picture of the camera on the page that scans QR codes, also when there is no picture."
+  },
+  "scanPicture": "相机的画面，正在找二维码",
+  "@scanPicture": {
+    "description": "What screen readers say for the picture of the camera."
+  },
+  "scanNotAllowedTitle": "U社 还不能使用相机",
+  "@scanNotAllowedTitle": {
+    "description": "In place of the picture of the camera: the user does not let the app use the camera."
+  },
+  "scanNotAllowedText": "扫二维码要用相机，请在手机的设置里允许。画面只用来找二维码，不保存，也不发给任何人。",
+  "@scanNotAllowedText": {
+    "description": "Why the app needs the camera, and what it does with the picture."
+  },
+  "scanOpenSettings": "打开手机的设置",
+  "@scanOpenSettings": {
+    "description": "Button that opens the page of the phone's settings about this app."
+  },
+  "scanNoSettings": "打不开手机的设置，请自己到设置里找到 U社。",
+  "@scanNoSettings": {
+    "description": "Shown for a moment when the phone did not open its settings."
+  },
+  "scanBusyTitle": "相机打不开",
+  "@scanBusyTitle": {
+    "description": "In place of the picture of the camera: it does not start."
+  },
+  "scanBusyText": "可能有别的 App 正在用它。关掉那个 App，再试一次。",
+  "@scanBusyText": {
+    "description": "Why the camera may not start."
+  },
+  "scanMissingTitle": "这部手机没有能用的相机",
+  "@scanMissingTitle": {
+    "description": "In place of the picture of the camera: the phone has none."
+  },
+  "scanMissingText": "请对方把链接发给你，点开或者粘贴都可以。",
+  "@scanMissingText": {
+    "description": "What to do on a phone without a camera."
+  },
+  "scanPaste": "粘贴链接",
+  "@scanPaste": {
+    "description": "Button on the page that scans QR codes: opens a link from the clipboard instead."
+  },
+  "scanNothingToPaste": "剪贴板里没有文字",
+  "@scanNothingToPaste": {
+    "description": "Shown for a moment when the clipboard has no text."
+  },
+  "scanUnknownTitle": "{from, select, code{这不是 U社 的二维码} other{这不是 U社 的链接}}",
+  "@scanUnknownTitle": {
+    "description": "Title of a dialog: the app has no use for the QR code or link. from is code or link.",
+    "placeholders": {
+      "from": {
+        "type": "String",
+        "example": "code"
+      }
+    }
+  },
+  "scanUnknownText": "这里能打开的是别人和社群的二维码和链接，还有网页地址。",
+  "@scanUnknownText": {
+    "description": "Which QR codes and links the app opens."
+  },
+  "scanMalformedTitle": "{from, select, code{这个二维码不完整} other{这个链接不完整}}",
+  "@scanMalformedTitle": {
+    "description": "Title of a dialog: the QR code or link is one of the app, but something in it is missing or wrong. from is code or link.",
+    "placeholders": {
+      "from": {
+        "type": "String",
+        "example": "code"
+      }
+    }
+  },
+  "scanMalformedText": "请对方在 U社 里重新打开二维码，或者重新复制一次链接。",
+  "@scanMalformedText": {
+    "description": "What to do about a QR code or link that is not complete."
+  },
+  "scanMigrationTitle": "这是换手机用的二维码",
+  "@scanMigrationTitle": {
+    "description": "Title of a dialog: the user scanned the QR code that a new phone shows, in the wrong place."
+  },
+  "scanMigrationText": "请在旧手机的迁移页面里扫码。",
+  "@scanMigrationText": {
+    "description": "Where to scan the QR code of a new phone."
+  },
+  "scanWebTitle": "要打开这个网页吗？",
+  "@scanWebTitle": {
+    "description": "Title of a dialog that shows a web address before the browser opens it."
+  },
+  "scanWebText": "先看清楚是不是你要去的网站。",
+  "@scanWebText": {
+    "description": "In the dialog about a web address, above the address."
+  },
+  "scanWebOpen": "打开网页",
+  "@scanWebOpen": {
+    "description": "Button that opens a web address in the browser."
+  },
+  "scanCommunityTitle": "这是一个社群",
+  "@scanCommunityTitle": {
+    "description": "Title of a dialog: the QR code or link leads to a community, which this version of the app does not open yet."
+  }
+}

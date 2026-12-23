@@ -10,7 +10,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、复制密码、选文件和存文件、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`OpenedLinks` 把在 App 外面点开的链接交给核心库；`CorePicture` 显示核心库取来的头像 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
@@ -29,7 +29,8 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
 - **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。
 - **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。
-- **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。
+- **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。扫码用 `CodeScanner(onCode: …)`（`lib/features/scan/code_scanner.dart`），它填满给它的地方，相机不能用时自己说明；扫到的文字原样交给核心库的 `openLink`，带上这一页的入口。测试里用 `systemOf(tester).showCode('…')` 让相机看到一个码。
+- **链接**：扫到的、点开的、粘贴的链接都用 `followLink(context, link: …, entry: …)`（`lib/shell/follow_link.dart`）：打开人或社群的页面，网页地址先给用户看清楚再交给浏览器，打不开的说明原因。当面核对和迁移的页面有自己的入口，自己处理结果。
 - **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`。
 - **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。App 生成的密码和密钥用 `MadeUpSecret` 显示，它的复制按钮走 `SystemServices.copySecret`；再用 `TypeBackField` 让用户把结尾输回来，记下了才能继续。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。

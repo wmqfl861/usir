@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/auth.dart';
 import '../core_api/generated/api/error.dart';
+import 'code_camera.dart';
 import 'opened_links.dart';
 
 /// What the pages need from the phone, beyond what Flutter gives and the
@@ -15,8 +16,8 @@ import 'opened_links.dart';
 /// Every function says when this phone does not have the thing, and the
 /// page then shows another way: no function here is there on every phone.
 abstract interface class SystemServices {
-  /// Opens [url], an `https` address, in the user's browser. False when
-  /// nothing on this phone opens it.
+  /// Opens [url], an `http` or `https` address, in the user's browser. False
+  /// when nothing on this phone opens it.
   Future<bool> openInBrowser(String url);
 
   /// Lets the user log in to [service] with the component that this phone
@@ -85,6 +86,16 @@ abstract interface class SystemServices {
   /// dialog. Fails with a [UsirError] when it could not be written, and then
   /// deletes what there is of it.
   Future<bool> keepFile(String path, {required String name});
+
+  /// Turns on the camera on the back of the phone to look for QR codes, for
+  /// `CodeScanner`. Asks the user whether the app may use it if they have
+  /// not said so yet; the camera says how that went ([CodeCamera.state]).
+  /// One is open at a time.
+  CodeCamera openCamera();
+
+  /// Opens the page of the phone's settings where the user lets this app use
+  /// the camera, or not. False when the phone does not open it.
+  Future<bool> openAppSettings();
 }
 
 /// What came of logging in to a service with the component of the phone
@@ -181,6 +192,12 @@ class NoSystemServices implements SystemServices {
   @override
   Future<bool> keepFile(String path, {required String name}) async =>
       throw _noDialogs;
+
+  @override
+  CodeCamera openCamera() => const NoCamera();
+
+  @override
+  Future<bool> openAppSettings() async => false;
 }
 
 /// Hands the services of the phone to the widgets below.
