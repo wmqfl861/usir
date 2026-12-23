@@ -675,6 +675,7 @@ async fn no_other_room_gets_the_nickname() {
     let c = Community::new("open").await;
     let (alice, knobs) = c.named_member("alice").await;
     let mut other = Community::by("usir-service", c.server.clone(), c.clock.clone(), "open").await;
+    knobs.creator_unknown.store(true, Ordering::SeqCst);
     alice.engine.join(other.here()).await.unwrap();
     other.reconcile_join(&alice.id);
     alice.settle().await;
@@ -682,7 +683,6 @@ async fn no_other_room_gets_the_nickname() {
     let shared = c.room("talk").clone();
     other.show_as_channel("talk", &shared).await;
     alice.settle().await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
     alice.set_nickname(&other, Some("老王")).await.unwrap();
     alice.at_the_deadline(&c).await;
     assert_eq!(
