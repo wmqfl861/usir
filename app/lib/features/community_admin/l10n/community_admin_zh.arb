@@ -1,0 +1,338 @@
+{
+  "@@locale": "zh",
+  "adminManage": "管理社群",
+  "@adminManage": {
+    "description": "Title of the page on which the owner and the admins manage a community, and of the row that opens it."
+  },
+  "adminToDo": "{count, plural, other{{count} 件事等你处理}}",
+  "@adminToDo": {
+    "description": "What screen readers say for the number on the row adminManage: applications to review and invitations to complete.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminApplications": "入群申请",
+  "@adminApplications": {
+    "description": "Title of the page with the applications to join a community, and of the row that opens it."
+  },
+  "adminApplicationsNone": "没有等着审核的申请",
+  "@adminApplicationsNone": {
+    "description": "Shown instead of the list of applications when it is empty."
+  },
+  "adminApplicationsNoneText": "有人申请加入的时候，“消息”页会提醒你。",
+  "@adminApplicationsNoneText": {
+    "description": "Below adminApplicationsNone."
+  },
+  "adminApplicationsOff": "现在不能审核申请",
+  "@adminApplicationsOff": {
+    "description": "Shown instead of the list of applications when the user may not review any."
+  },
+  "adminApplicationsOffText": "只有加入方式是“申请后审核”的社群才有申请，由群主和管理员审核。",
+  "@adminApplicationsOffText": {
+    "description": "Below adminApplicationsOff."
+  },
+  "adminApproveGives": "你同意以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方，对方看得到加入之前的内容。",
+  "@adminApproveGives": {
+    "description": "At the top of the list of applications: what an approval gives away."
+  },
+  "adminApproveGivesLess": "你同意以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。",
+  "@adminApproveGivesLess": {
+    "description": "The same as adminApproveGives where the owner turned earlier chat messages off for new members."
+  },
+  "adminTakesTime": "邀请要一个频道一个频道地发，有时要几分钟。你不用等在这一页，它会接着发。",
+  "@adminTakesTime": {
+    "description": "Below adminApproveGives and similar texts."
+  },
+  "adminAnswer": "回答",
+  "@adminAnswer": {
+    "description": "Heading of an applicant's answer to the question of the community."
+  },
+  "adminNoAnswer": "没有回答",
+  "@adminNoAnswer": {
+    "description": "Shown instead of the answer of an applicant who gave none."
+  },
+  "adminApprove": "同意",
+  "@adminApprove": {
+    "description": "Button: lets an applicant in."
+  },
+  "adminReject": "拒绝",
+  "@adminReject": {
+    "description": "Button: turns an application down."
+  },
+  "adminApproved": "已同意，邀请都发出去了。",
+  "@adminApproved": {
+    "description": "On an application after the user approved it and everything was sent."
+  },
+  "adminRejected": "已拒绝。",
+  "@adminRejected": {
+    "description": "On an application after the user turned it down."
+  },
+  "adminApplicationGone": "这份申请已经不在了。对方撤回了，或者别的管理员处理过了。",
+  "@adminApplicationGone": {
+    "description": "On an application that went away while the page was open, and when approving or turning down one that is not there any more."
+  },
+  "adminRejectHeading": "拒绝“{name}”的申请",
+  "@adminRejectHeading": {
+    "description": "Heading of the page on which the user turns an application down.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRejectText": "对方会知道没有通过，以后还可以再申请。",
+  "@adminRejectText": {
+    "description": "Below adminRejectHeading."
+  },
+  "adminReason": "理由（可以不写）",
+  "@adminReason": {
+    "description": "Label of the field for why the user turns down or takes out somebody."
+  },
+  "adminReasonSeen": "对方看得到。理由不加密，经手的服务器也看得到。",
+  "@adminReasonSeen": {
+    "description": "Below the field adminReason."
+  },
+  "adminPreparing": "正在准备邀请",
+  "@adminPreparing": {
+    "description": "While the invitations of somebody have not started to go out."
+  },
+  "adminInLine": "在排队，前面还有别人的邀请没发完",
+  "@adminInLine": {
+    "description": "While the invitations of somebody wait for those of others."
+  },
+  "adminSendingSpace": "正在邀请进社群",
+  "@adminSendingSpace": {
+    "description": "While the first invitation of somebody goes out."
+  },
+  "adminSendingChannels": "正在发各个频道的邀请",
+  "@adminSendingChannels": {
+    "description": "While the invitations of somebody into the channels go out."
+  },
+  "adminSendingWait": "服务器要求等一会儿，到时候会接着发",
+  "@adminSendingWait": {
+    "description": "While the invitations of somebody are held up by a rate limit."
+  },
+  "adminSendingCount": "{done} / {total}",
+  "@adminSendingCount": {
+    "description": "How many of the invitations of somebody are out.",
+    "placeholders": {
+      "done": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      },
+      "total": {
+        "type": "int",
+        "example": "6",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminStop": "停止",
+  "@adminStop": {
+    "description": "Button: stops the invitations that are going out."
+  },
+  "adminStopped": "停下来了。社群的邀请已经发出去，有的频道还没有。",
+  "@adminStopped": {
+    "description": "After the user stopped the invitations of somebody half way."
+  },
+  "adminPartly": "社群的邀请发出去了，有的频道还没有",
+  "@adminPartly": {
+    "description": "Title of why the invitations of somebody stopped half way."
+  },
+  "adminPartlyGoesOn": "这部手机过一会儿会接着发，不用你做什么。",
+  "@adminPartlyGoesOn": {
+    "description": "Below adminPartly and on those whom this phone is still inviting."
+  },
+  "adminGoOn": "接着发",
+  "@adminGoOn": {
+    "description": "Button: sends the invitations that are still missing."
+  },
+  "adminIdentityChangedText": "可能是对方换了手机，或者重新设置了加密，也可能有人在冒充。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。",
+  "@adminIdentityChangedText": {
+    "description": "Why somebody is not invited: this phone knows another encryption identity of theirs."
+  },
+  "adminIdentityLostText": "你和对方私聊过，可是这部手机不记得对方当时的身份，比如聊天是从服务器恢复的。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。",
+  "@adminIdentityLostText": {
+    "description": "Why somebody is not invited: this phone lost whom the private chat was with."
+  },
+  "adminIdentityNotSetUpText": "对方登录 U社 以后，App 会自己设好。到时候再试一次。",
+  "@adminIdentityNotSetUpText": {
+    "description": "Why somebody is not invited: they have no encryption identity yet."
+  },
+  "adminIdentityUpdatingText": "一般几秒钟就好。过一分钟再试一次。",
+  "@adminIdentityUpdatingText": {
+    "description": "Why somebody is not invited: they are changing their key right now."
+  },
+  "adminIdentityRefusedText": "服务器给出的身份证明不对，有人可能在冒充对方。请当面扫对方手机上的二维码核对。核对之前，社群的内容不会交给对方。",
+  "@adminIdentityRefusedText": {
+    "description": "Why somebody is not invited: their identity failed its check."
+  },
+  "adminConfirmText": "确认以后，社群的内容会交给现在的这个身份。还没有当面或者打电话问过，就先不要确认。",
+  "@adminConfirmText": {
+    "description": "Asks the user before they confirm somebody's changed encryption identity in order to invite them."
+  },
+  "adminErrorBanned": "对方被这个社群拉黑了，要先解除拉黑。",
+  "@adminErrorBanned": {
+    "description": "Why somebody cannot be invited."
+  },
+  "adminErrorBudget": "今天能交出去的历史消息到了服务器的上限。",
+  "@adminErrorBudget": {
+    "description": "Why invitations stopped: the server limits how much is handed over in a day."
+  },
+  "adminErrorLeft": "对方已经不在这个社群里了。",
+  "@adminErrorLeft": {
+    "description": "Why invitations stopped."
+  },
+  "adminErrorNobody": "找不到这个账号。",
+  "@adminErrorNobody": {
+    "description": "Why somebody cannot be invited."
+  },
+  "adminInvite": "邀请成员",
+  "@adminInvite": {
+    "description": "Title of the page on which the user scans the code of whom to invite, and of the row that opens it."
+  },
+  "adminInviteRowText": "扫对方的二维码，或者粘贴对方的链接",
+  "@adminInviteRowText": {
+    "description": "Below adminInvite on the row."
+  },
+  "adminInviteHint": "请对方打开“我的”里的“我的二维码”给你扫，也可以让对方把链接发给你。",
+  "@adminInviteHint": {
+    "description": "Below the picture of the camera on the page adminInvite."
+  },
+  "adminInviteOther": "{from, select, code{这不是账号的二维码} other{这不是账号的链接}}",
+  "@adminInviteOther": {
+    "description": "Title of a dialog: the code or the link leads somewhere else.",
+    "placeholders": {
+      "from": {
+        "type": "String",
+        "example": "code"
+      }
+    }
+  },
+  "adminInviteOtherText": "邀请谁，就用谁自己的二维码或链接，在对方手机的“我的”里。",
+  "@adminInviteOtherText": {
+    "description": "Below adminInviteOther."
+  },
+  "adminInviteOff": "现在不能邀请成员",
+  "@adminInviteOff": {
+    "description": "Shown instead of the page adminInvite when the user may not do it any more."
+  },
+  "adminInviteOffText": "只有群主和管理员能邀请。",
+  "@adminInviteOffText": {
+    "description": "Below adminInviteOff."
+  },
+  "adminIsMember": "对方已经在这个社群里了。",
+  "@adminIsMember": {
+    "description": "On the page about whom to invite, or why somebody cannot be invited."
+  },
+  "adminIsInvited": "已经邀请过，对方还没有接受。上次要是没有发完，可以再发一次，只补还没有发的。",
+  "@adminIsInvited": {
+    "description": "On the page about whom to invite."
+  },
+  "adminInviteGives": "邀请以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方。对方接受了，就看得到加入之前的内容。",
+  "@adminInviteGives": {
+    "description": "Above the button adminInviteSend: what the invitation gives away."
+  },
+  "adminInviteGivesLess": "邀请以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。",
+  "@adminInviteGivesLess": {
+    "description": "The same as adminInviteGives where the owner turned earlier chat messages off for new members."
+  },
+  "adminInviteOpen": "谁都能加入这个社群。对方会收到邀请，接受了就进来。",
+  "@adminInviteOpen": {
+    "description": "Above the button adminInviteSend in a community that is open to everybody."
+  },
+  "adminInviteSend": "邀请进社群",
+  "@adminInviteSend": {
+    "description": "Button: invites the person on the page."
+  },
+  "adminInviteAgain": "再发一次邀请",
+  "@adminInviteAgain": {
+    "description": "Button: invites somebody again who has not accepted yet."
+  },
+  "adminInviteSent": "邀请发出去了，等对方接受。",
+  "@adminInviteSent": {
+    "description": "After the invitations of somebody went out."
+  },
+  "adminInviteNext": "再邀请一位",
+  "@adminInviteNext": {
+    "description": "Button after an invitation went out: back to the scanner."
+  },
+  "adminWaiting": "没有发完的邀请",
+  "@adminWaiting": {
+    "description": "Title of the page with the members who have not been invited into every channel, and of the row that opens it."
+  },
+  "adminWaitingCount": "{count, plural, other{{count} 名成员}}",
+  "@adminWaitingCount": {
+    "description": "On the row adminWaiting: how many wait.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminWaitingNone": "没有要补发的邀请",
+  "@adminWaitingNone": {
+    "description": "Shown instead of the list of unfinished invitations when it is empty."
+  },
+  "adminWaitingText": "这些成员已经在社群里，还没有收到有的频道的邀请，所以看不到里面的内容。同意他们加入的那部手机没有发完，你确认以后，可以由这部手机补发。",
+  "@adminWaitingText": {
+    "description": "At the top of the list of unfinished invitations."
+  },
+  "adminWaitingWho": "名单是服务器给的。补发会把以前的内容交给对方，不认识的人先问清楚，不要急着补发。",
+  "@adminWaitingWho": {
+    "description": "Below adminWaitingText: why the user has to look at who it is."
+  },
+  "adminWaitingChannels": "还差的频道",
+  "@adminWaitingChannels": {
+    "description": "Heading of the names of the channels that a member has not been invited into."
+  },
+  "adminWaitingChanged": "对方的加密身份变了，所以这部手机停了下来，等你决定。",
+  "@adminWaitingChanged": {
+    "description": "On a member whom this phone was inviting."
+  },
+  "adminWaitingSend": "补发",
+  "@adminWaitingSend": {
+    "description": "Button: sends a member the invitations that are missing."
+  },
+  "adminWaitingSure": "给“{name}”补发邀请？",
+  "@adminWaitingSure": {
+    "description": "Asks the user before the missing invitations go out.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminWaitingSureText": "这些频道以前的内容会一起交给对方。先确定对方是你们社群的人。",
+  "@adminWaitingSureText": {
+    "description": "Below adminWaitingSure."
+  },
+  "adminWaitingSent": "都发出去了。",
+  "@adminWaitingSent": {
+    "description": "On a member after the missing invitations went out."
+  },
+  "adminWaitingGone": "不用补发了。别的手机发完了，或者对方已经退出。",
+  "@adminWaitingGone": {
+    "description": "On a member who went off the list while the page was open."
+  },
+  "adminWaitingMore": "{count, plural, other{还有 {count} 名成员也在等，处理完上面的才显示。}}",
+  "@adminWaitingMore": {
+    "description": "Below the list of unfinished invitations, which names only the first 100.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      }
+    }
+  }
+}

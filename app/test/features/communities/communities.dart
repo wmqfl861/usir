@@ -165,12 +165,38 @@ CommunityPreview previewOf({
   joinQuestion: question,
 );
 
+/// A community that remembers what the app told those it turned down.
+class TestCommunity extends MockCommunity {
+  TestCommunity(
+    super.view, {
+    super.userId,
+    super.members,
+    super.applications,
+    super.waiting,
+    super.clock,
+  });
+
+  /// The accounts whose applications were rejected, and for what reasons.
+  final List<(String, String?)> rejected = [];
+
+  @override
+  Future<void> rejectApplication({
+    required String userId,
+    String? reason,
+  }) async {
+    await super.rejectApplication(userId: userId, reason: reason);
+    rejected.add((userId, reason));
+  }
+}
+
 /// Communities as the account [me] has them, which count how often the app
 /// asks for a preview.
 class TestCommunities extends MockCommunitiesApi {
   TestCommunities({
     List<CommunityView> views = const [],
     List<MemberEntry> members = const [],
+    List<JoinApplication> applications = const [],
+    List<WaitingMember> waiting = const [],
     CommunityPreview? preview,
     UsirError? error,
   }) : super(
@@ -178,10 +204,12 @@ class TestCommunities extends MockCommunitiesApi {
          serverName: 'usir.test',
          communities: [
            for (final view in views)
-             MockCommunity(
+             TestCommunity(
                view,
                userId: me,
                members: members,
+               applications: applications,
+               waiting: waiting,
                clock: () => before(Duration.zero),
              ),
          ],
@@ -252,6 +280,8 @@ MockUsirApp signedIn(
   SessionPhase phase = SessionPhase.signedIn,
   MockServer? server,
   MockChatsApi? chats,
+  Map<String, LinkTarget>? links,
+  MockSecurityApi? security,
 }) => MockUsirApp(
   phone: MockPhone(
     session: SessionState(phase: phase, userId: me),
@@ -259,4 +289,6 @@ MockUsirApp signedIn(
   ),
   communities: communities,
   chats: chats,
+  links: links,
+  security: security,
 );
