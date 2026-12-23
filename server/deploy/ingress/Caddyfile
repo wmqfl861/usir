@@ -29,8 +29,9 @@
 # - /.well-known/matrix/server is answered by the proxy itself, so that other
 #   servers can always find port 443, even while Synapse restarts.
 #
-# push.caddy, imported at the end, is the site of the push gateway where there is
-# one (USIR_PUSH_DOMAIN).
+# Imported at the end, where there are any: the sites of the push gateway (push.caddy,
+# USIR_PUSH_DOMAIN) and of the community directory (directory.caddy,
+# USIR_DIRECTORY_DOMAIN).
 {
 	admin off
 	skip_install_trust
@@ -155,3 +156,4 @@ http://{$USIR_DOMAIN} {
 }
 
 import push.caddy
+import directory.caddy

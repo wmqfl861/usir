@@ -11,7 +11,7 @@ use futures::executor::block_on;
 use serde_json::{Value, json};
 use usir_dm::delivery::{
     Action, Chat, Delivery, DeliveryConfig, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, Post, RECORD_MODULE,
-    Step, ack_from_content,
+    ServerUse, Step, Unconfirmed, ack_from_content,
 };
 use usir_dm::frame::{Body, Hello, Summary};
 use usir_testkit::archive::MemoryArchive;
@@ -63,6 +63,12 @@ pub enum Op {
     Retention(usize),
     /// Phone `i` retries what waits.
     Retry(usize),
+    /// The user of phone `i` turns "never through the server" on or off; the
+    /// peer's phone hears of it at once.
+    Never(usize, bool),
+    /// The user of phone `i` lets the unconfirmed message `n` go through the
+    /// server all the same, or not.
+    Except(usize, u8, bool),
 }
 
 /// How a post ends.
@@ -122,13 +128,24 @@ struct Phone {
     peer_device: Option<DeviceId>,
     /// Its messages it has seen confirmed.
     confirmed: BTreeSet<MessageId>,
+    /// What it may use the server for, as far as it heard.
+    server: ServerUse,
+    /// The messages that its user let through the server, and whether the
+    /// user still does.
+    exceptions: BTreeMap<MessageId, bool>,
+    /// Something of the peer came through the server, and no receipt went
+    /// since.
+    server_brought: bool,
 }
 
 /// The data of an archive, to put into a new one.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Snapshot {
     messages: Vec<MessageRecord>,
     records: Vec<(String, Vec<u8>)>,
+    /// [`Phone::server_brought`] at that time: whoever restores it knows of
+    /// no receipt since.
+    server_brought: bool,
 }
 
 /// What the network did, for the properties.
@@ -168,6 +185,12 @@ pub struct Events {
     /// Confirmations of the peer's new identity with messages the server
     /// dropped, which wait for the peer to show up.
     pub dropped_at_confirmations: u64,
+    /// Messages that went to the server because the user made an exception
+    /// for them.
+    pub exceptions: u64,
+    /// Receipts through the server although a side keeps its messages off
+    /// it.
+    pub receipts_all_the_same: u64,
 }
 
 impl Events {
@@ -187,6 +210,8 @@ impl Events {
         self.identity_holds += other.identity_holds;
         self.channels_given_up += other.channels_given_up;
         self.dropped_at_confirmations += other.dropped_at_confirmations;
+        self.exceptions += other.exceptions;
+        self.receipts_all_the_same += other.receipts_all_the_same;
     }
 }
 
@@ -205,7 +230,8 @@ enum Input {
 pub struct World {
     now: i64,
     skew: [i64; 2],
-    server_allowed: bool,
+    /// Who keeps their messages off the server.
+    never: [bool; 2],
     conversation: ConversationId,
     room_id: RoomId,
     phones: [Phone; 2],
@@ -223,8 +249,9 @@ fn other(i: usize) -> usize {
 }
 
 impl World {
-    /// Two phones that both have the chat; `skew` shifts each phone's clock.
-    pub fn new(server_allowed: bool, skew: [i64; 2], seed: u64) -> Self {
+    /// Two phones that both have the chat; `never` says who keeps their
+    /// messages off the server, and `skew` shifts each phone's clock.
+    pub fn new(never: [bool; 2], skew: [i64; 2], seed: u64) -> Self {
         let conversation = ConversationId::new("dm-alice-bob");
         let room_id = RoomId::new("!dm:example.org");
         let phone = |name: &str| Phone {
@@ -240,11 +267,14 @@ impl World {
             stale_restore_at: None,
             peer_device: None,
             confirmed: BTreeSet::new(),
+            server: ServerUse::Nothing,
+            exceptions: BTreeMap::new(),
+            server_brought: false,
         };
         let mut world = Self {
             now: 0,
             skew,
-            server_allowed,
+            never,
             conversation,
             room_id,
             phones: [phone("alice"), phone("bob")],
@@ -296,6 +326,36 @@ impl World {
         self.phones[i].delivery.is_some()
     }
 
+    /// What phone `i` may use the server for.
+    fn server_use(&self, i: usize) -> ServerUse {
+        match (self.never[i], self.never[other(i)]) {
+            (_, true) => ServerUse::Receipts,
+            (true, false) => ServerUse::Exceptions,
+            (false, false) => ServerUse::Everything,
+        }
+    }
+
+    fn set_never(&mut self, i: usize, never: bool) {
+        self.never[i] = never;
+        for i in 0..2 {
+            self.tell_server_use(i);
+        }
+    }
+
+    fn tell_server_use(&mut self, i: usize) {
+        let server = self.server_use(i);
+        self.phones[i].server = server;
+        self.with(i, Input::Local, |d| d.set_server_use(server));
+    }
+
+    fn except(&mut self, i: usize, id: &MessageId, allowed: bool) {
+        let phone = &mut self.phones[i];
+        if !matches!(phone.crash, Some(Crash::BeforeCommit)) {
+            phone.exceptions.insert(id.clone(), allowed);
+        }
+        self.with(i, Input::Local, |d| d.set_exception(id, allowed));
+    }
+
     /// Runs one operation.
     pub fn run(&mut self, op: &Op) {
         match *op {
@@ -332,6 +392,14 @@ impl World {
                 self.with(i, Input::Local, |d| d.check_retention(now));
             }
             Op::Retry(i) => self.with(i, Input::Local, Delivery::retry),
+            Op::Never(i, never) => self.set_never(i, never),
+            Op::Except(i, n, allowed) => {
+                let unconfirmed = self.phones[i].delivery.as_ref();
+                let id = unconfirmed.and_then(|d| Some(d.unconfirmed().nth(n.into())?.id));
+                if let Some(id) = id {
+                    self.except(i, &id, allowed);
+                }
+            }
         }
     }
 
@@ -343,8 +411,7 @@ impl World {
         };
         let before: BTreeMap<MessageId, OutgoingState> = delivery
             .unconfirmed()
-            .into_iter()
-            .map(|(id, status)| (id, status.state))
+            .map(|message| (message.id, message.status.state))
             .collect();
         let held_before = delivery.is_held();
         let had_channel = delivery.channel().is_some();
@@ -372,7 +439,7 @@ impl World {
                 step.actions
             ));
         }
-        let after: BTreeSet<MessageId> = delivery.unconfirmed().into_iter().map(|(id, _)| id).collect();
+        let after: BTreeSet<MessageId> = delivery.unconfirmed().map(|message| message.id).collect();
         for action in &step.actions {
             let resent = match action {
                 Action::Frame(Body::Msg(msg)) => Some(MessageId::new(msg.message_id.clone())),
@@ -424,6 +491,7 @@ impl World {
     }
 
     fn act(&mut self, i: usize, action: Action) {
+        self.check_server(i, &action);
         match action {
             Action::Frame(body) => {
                 if let Body::Msg(msg) = &body {
@@ -453,6 +521,32 @@ impl World {
                 self.server.to_device[peer].push_back((for_device, content.clone()));
                 self.with(i, Input::Local, |d| d.receipt_sent(&content));
             }
+        }
+    }
+
+    /// The server gets nothing against the settings of the two.
+    fn check_server(&mut self, i: usize, action: &Action) {
+        let phone = &mut self.phones[i];
+        let server = phone.server;
+        match action {
+            Action::Post(Post { id, .. }) if server < ServerUse::Everything => {
+                self.traffic.events.exceptions += 1;
+                if server < ServerUse::Exceptions || phone.exceptions.get(id) != Some(&true) {
+                    self.violations
+                        .push(format!("phone {i} gave {id} to the server ({server:?})"));
+                }
+            }
+            Action::SendAck(_) if server < ServerUse::Everything => {
+                self.traffic.events.receipts_all_the_same += 1;
+                if !phone.server_brought {
+                    self.violations
+                        .push(format!("phone {i} gave the server a receipt that it need not"));
+                }
+            }
+            _ => {}
+        }
+        if matches!(action, Action::SendAck(_) | Action::Frame(Body::Ack(_))) {
+            phone.server_brought = false;
         }
     }
 
@@ -547,6 +641,7 @@ impl World {
             }
             let msg = IncomingMsg::from_room_event(&stored.event).expect("a valid event");
             let now = self.time(i);
+            self.phones[i].server_brought = true;
             self.with(i, Input::PeerShowsUp, |d| d.on_msg(msg, Path::Server, now));
             if !self.alive(i) {
                 return;
@@ -579,9 +674,12 @@ impl World {
         if !self.alive(i) {
             return;
         }
-        let Some((Post { id, attempt, content }, for_device)) = self.phones[i].posts.pop_front() else {
+        let Some((post, for_device)) = self.phones[i].posts.pop_front() else {
             return;
         };
+        let Post {
+            id, attempt, content, ..
+        } = post;
         if matches!(outcome, PostOutcome::Stored | PostOutcome::StoredButFailed) {
             self.purge();
             self.server.events += 1;
@@ -640,8 +738,7 @@ impl World {
         // The start itself does not crash: a pending crash hits a later step.
         let crash = self.phones[i].crash.take();
         self.apply(i, step);
-        let allowed = self.server_allowed;
-        self.with(i, Input::Local, |d| d.set_server_allowed(allowed));
+        self.tell_server_use(i);
         let peer_device = self.phones[other(i)].device.clone();
         self.phones[i].peer_device = Some(peer_device.clone());
         self.with(i, Input::Local, |d| d.set_peer_device(peer_device, now));
@@ -652,7 +749,11 @@ impl World {
         let archive = &self.phones[i].archive;
         let messages = block_on(archive.messages(&self.conversation, Window::Latest { limit: usize::MAX })).unwrap();
         let records = block_on(archive.records(RECORD_MODULE, "")).unwrap();
-        Snapshot { messages, records }
+        Snapshot {
+            messages,
+            records,
+            server_brought: self.phones[i].server_brought,
+        }
     }
 
     fn restore(&mut self, i: usize, stale: bool) {
@@ -662,10 +763,7 @@ impl World {
         }
         self.kill(i);
         let snapshot = if stale {
-            self.phones[i].backup.clone().unwrap_or(Snapshot {
-                messages: Vec::new(),
-                records: Vec::new(),
-            })
+            self.phones[i].backup.clone().unwrap_or_default()
         } else {
             self.snapshot(i)
         };
@@ -681,10 +779,15 @@ impl World {
             .collect();
         debug_assert!(lost.iter().all(|id| before.contains(id)));
         self.phones[i].lost_by_restore.extend(lost);
+        self.phones[i].server_brought = snapshot.server_brought;
         if stale {
             self.phones[i].stale_restore_at = Some(self.now);
-            // An older state does not know what was confirmed since.
+            // An older state does not know what was confirmed since, nor
+            // which exceptions the user took back.
             self.phones[i].confirmed.clear();
+            for allowed in self.phones[i].exceptions.values_mut() {
+                *allowed = true;
+            }
         }
         let archive = MemoryArchive::new();
         let mut mutations = vec![Mutation::PutConversation(self.conversation_record())];
@@ -718,14 +821,16 @@ impl World {
     }
 
     /// Brings both phones online with a good network until nothing moves,
-    /// with a channel or (if `channel` is false and the server may be used)
-    /// through the server only. With a channel, after the first round,
-    /// without any time passing, everything must be confirmed: the summaries
-    /// bring back what the server lost. Through the server only, what the
-    /// server lost waits for the retention period, then goes again when the
-    /// peer answers a watch.
+    /// with a channel or through the server only. With a channel, after the
+    /// first round, without any time passing, everything must be confirmed:
+    /// the summaries bring back what the server lost. Through the server
+    /// only, what the server lost waits for the retention period, then goes
+    /// again when the peer answers a watch.
+    ///
+    /// A side that keeps its messages off the server, while the peer does
+    /// not, first makes an exception for each, which has to be enough. Then
+    /// both let everything through.
     pub fn settle(&mut self, channel: bool) {
-        let channel = channel || !self.server_allowed;
         if !channel {
             self.disconnect();
         }
@@ -741,6 +846,28 @@ impl World {
             // A phone that gave up the channel sets up another one now.
             self.disconnect();
         }
+        if channel {
+            return self.confirm_all(true);
+        }
+        if let Some(i) = (0..2).find(|i| self.server_use(*i) == ServerUse::Exceptions) {
+            for id in self.unconfirmed()[i].clone().into_iter().map(|message| message.id) {
+                self.except(i, &id, true);
+            }
+            self.confirm_all(false);
+            if let [message, ..] = self.unconfirmed()[i].as_slice() {
+                self.violations
+                    .push(format!("phone {i}: the exception did not bring {message:?} across"));
+            }
+        }
+        for i in 0..2 {
+            self.set_never(i, false);
+        }
+        self.confirm_all(false);
+    }
+
+    /// See [`World::settle`]: until everything is confirmed, or for six
+    /// retention periods.
+    fn confirm_all(&mut self, channel: bool) {
         for round in 0..6 {
             self.quiesce(channel);
             if round == 0 && channel {
@@ -796,22 +923,18 @@ impl World {
 
     fn check_first_round(&mut self) {
         for (i, unconfirmed) in self.unconfirmed().into_iter().enumerate() {
-            for (id, status) in unconfirmed {
-                self.violations.push(format!(
-                    "phone {i}: {id} unconfirmed with both phones online: {status:?}"
-                ));
+            for message in unconfirmed {
+                self.violations
+                    .push(format!("phone {i}: unconfirmed with both phones online: {message:?}"));
             }
         }
     }
 
     /// What each phone has not seen confirmed.
-    pub fn unconfirmed(&self) -> [Vec<(MessageId, OutgoingStatus)>; 2] {
+    pub fn unconfirmed(&self) -> [Vec<Unconfirmed>; 2] {
         [0, 1].map(|i| {
-            self.phones[i]
-                .delivery
-                .as_ref()
-                .map(Delivery::unconfirmed)
-                .unwrap_or_default()
+            let delivery = self.phones[i].delivery.as_ref();
+            delivery.into_iter().flat_map(Delivery::unconfirmed).collect()
         })
     }
 

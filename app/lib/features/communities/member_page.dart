@@ -9,6 +9,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../messages/chat_actions.dart';
 import '../messages/chat_texts.dart';
@@ -95,7 +96,7 @@ class _MemberPageState extends State<MemberPage> {
     final role = roleText(context, member.role);
     return UsirPage(
       title: texts.communitiesMember,
-      banner: _banner(context, readOnly: readOnly),
+      banner: const AccountBanner(),
       children: [
         ProfileHeader(
           avatar: MemberAvatar(member: member, size: ProfileHeader.avatarSize),
@@ -172,7 +173,7 @@ class _MemberPageState extends State<MemberPage> {
     final texts = CommunitiesLocalizations.of(context);
     return UsirPage(
       title: texts.communitiesMember,
-      banner: _banner(context, readOnly: readOnly),
+      banner: const AccountBanner(),
       children: [
         ProfileHeader(
           avatar: Avatar(
@@ -187,12 +188,6 @@ class _MemberPageState extends State<MemberPage> {
       ],
     );
   }
-
-  Widget? _banner(BuildContext context, {required bool readOnly}) => readOnly
-      ? StatusBanner(
-          text: CommunitiesLocalizations.of(context).communitiesReadOnly,
-        )
-      : null;
 
   Widget _nickname(
     BuildContext context,

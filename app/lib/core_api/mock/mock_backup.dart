@@ -32,18 +32,19 @@ abstract final class MockBackupErrors {
     message: 'the password is wrong (mock core)',
   );
 
-  /// The file is not complete or was changed.
+  /// The file is not complete, was changed, or goes on as this app never
+  /// writes it.
   static const damaged = UsirError(
     kind: ErrorKind.invalidInput,
     code: 'USIR_BACKUP_DAMAGED',
     message: 'the file is damaged (mock core)',
   );
 
-  /// The file holds something that no version of this app writes.
+  /// The file does not begin as this app writes them.
   static const malformed = UsirError(
     kind: ErrorKind.invalidInput,
     code: 'USIR_BACKUP_MALFORMED',
-    message: 'the file holds something unknown (mock core)',
+    message: 'the file does not begin as one of this app (mock core)',
   );
 
   /// A newer version of the app wrote the file.
@@ -51,6 +52,13 @@ abstract final class MockBackupErrors {
     kind: ErrorKind.unsupported,
     code: 'USIR_BACKUP_NEWER_FORMAT',
     message: 'a newer version of the app wrote the file (mock core)',
+  );
+
+  /// This phone does not have the memory that a password takes right now.
+  static const noMemory = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_BACKUP_NO_MEMORY',
+    message: 'there is not enough memory for the password (mock core)',
   );
 
   /// The file cannot be imported here, only read.

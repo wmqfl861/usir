@@ -53,12 +53,14 @@
 //!   show. Nothing it writes shows, and it gets no receipt. A block is per
 //!   account and outlives the chats.
 //! - What a message is numbered and when it goes again is up to the
-//!   [`Delivery`](crate::delivery::Delivery) of its chat. Messages and
-//!   receipts go through the server only while both sides allow it: one side
-//!   that says "never through the server" keeps both off it, and so does a
-//!   peer whose settings this phone does not know yet, or for whom a device
-//!   told other ones that the phone could not place and has not looked for.
-//!   What may not go waits.
+//!   [`Delivery`](crate::delivery::Delivery) of its chat. Messages go
+//!   through the server only while both sides allow it: one side that says
+//!   "never through the server" keeps both off it, and so does a peer whose
+//!   settings this phone does not know yet, or for whom a device told other
+//!   ones that the phone could not place and has not looked for. When only
+//!   this side says so, the user can make an exception for a message. What
+//!   may not go waits, and [`Engine::progress`] says for what. The receipt
+//!   for what came through the server goes there all the same.
 //! - A message, a receipt or settings are the peer's when they come from a
 //!   device that its registered identity vouches for, by the key of the
 //!   device. What another identity wrote waits until the user confirms that
@@ -79,16 +81,17 @@
 //!   keeps its messages.
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
-//!   its address. While the app is open, this phone tries to have one to the
+//!   its address; without a relay of its own server a phone has none then.
+//!   While the app is open, this phone tries to have one to the
 //!   peer of each chat that is on the screen or in which messages wait. A
 //!   message waits for it, for two seconds until the peer answers and three
 //!   in all, before it goes through the server; once the peer did not answer
 //!   the next ones do not wait. When only the peer can help, its phone is
 //!   asked to say when its app opens.
 //!
-//! Still to come: "hide IP" for one chat, restoring the registration from
-//! peer records, the community that a request names, recalls, files,
-//! reminders, and the block list on the server (C2 has no call for it yet).
+//! Still to come: restoring the registration from peer records, the
+//! community that a request names, recalls, files, reminders, and the block
+//! list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -98,6 +101,7 @@ mod jobs;
 mod link;
 mod messages;
 mod peers;
+mod progress;
 mod rooms;
 mod state;
 mod tasks;
@@ -135,6 +139,7 @@ use state::Core;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
 pub use link::LinkConfig;
+pub use progress::{MessageProgress, Progress, WaitsFor};
 
 /// The setting "never through the server" of the direct chats that have no
 /// choice of their own, a boolean. It is `false` until the user sets it, and
@@ -164,6 +169,9 @@ pub struct Deps {
     pub signaling: Arc<dyn Signaling>,
     /// Sets up the channels, over the same signaling.
     pub connector: Arc<dyn Connector>,
+    /// Whether the account's server has a relay, as its `server_info` says.
+    /// Without one "hide IP" cannot be turned on.
+    pub has_relay: Arc<dyn Fn() -> bool + Send + Sync>,
     /// The values of the delivery protocol; how long the homeserver keeps
     /// messages is in its `server_info`.
     pub delivery: DeliveryConfig,
@@ -224,7 +232,12 @@ pub struct ChatSettings {
     pub never_server: Option<bool>,
     /// Whether it is on, by that choice or by the default.
     pub never_server_on: bool,
-    /// Whether "hide IP" is on.
+    /// The choice for "hide IP" from this peer, the same in every chat with
+    /// it; `None` follows the default.
+    pub hide_ip: Option<bool>,
+    /// Whether it is on, by that choice or by the default. It can be on
+    /// without a relay, when the default is or when the relay went away. The
+    /// chat has no channel then.
     pub hide_ip_on: bool,
     /// Whether the peer has "never through the server" on; `None` until its
     /// phone told, and nothing goes through the server before.
@@ -282,7 +295,8 @@ type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
     Start(StartChat, Reply<ConversationId>),
-    Accept(ConversationId, Reply<()>),
+    /// Accept, and whether to hide the address from the peer first.
+    Accept(ConversationId, bool, Reply<()>),
     Decline(ConversationId, Reply<()>),
     Delete(ConversationId, Reply<()>),
     Open(ConversationId, Reply<()>),
@@ -293,8 +307,16 @@ enum Command {
         reply_to: Option<MessageId>,
         reply: Reply<MessageId>,
     },
+    AnswerServerQuestion {
+        chat: ConversationId,
+        message: MessageId,
+        allow: bool,
+        reply: Reply<()>,
+    },
+    SendNow(ConversationId, MessageId, Reply<()>),
     MarkRead(ConversationId, Reply<()>),
     SetNeverServer(ConversationId, Option<bool>, Reply<()>),
+    SetHideIp(ConversationId, Option<bool>, Reply<()>),
     Block {
         user: UserId,
         name: Option<String>,
@@ -305,6 +327,7 @@ enum Command {
     Registered(UserId, Reply<Registered>),
     WatchChats(mpsc::UnboundedSender<ChatChange>),
     WatchBlocks(mpsc::UnboundedSender<Vec<Block>>),
+    Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
 }
 
 /// A chat that is on the screen ([`Engine::open`]), until this is dropped.
@@ -387,13 +410,17 @@ impl Engine {
         self.call(|reply| Command::Start(start, reply)).await
     }
 
-    /// Accepts an incoming request; does nothing for an active chat. Fails
-    /// with `USIR_CLIENT_NOT_FOUND` for a chat that is not there, also when
-    /// the peer withdrew it meanwhile, with [`codes::WRONG_STATE`] for one
-    /// that is no incoming request, and, with nothing answered, as
+    /// Accepts an incoming request; does nothing for an active chat. With
+    /// `hide_ip` it first hides this phone's address from the peer, as
+    /// [`Engine::set_hide_ip`] does; that stays when the rest fails.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for a chat that is not there, also
+    /// when the peer withdrew it meanwhile, with [`codes::WRONG_STATE`] for
+    /// one that is no incoming request, and, with nothing answered, with
+    /// [`codes::NO_RELAY`] for `hide_ip` without a relay, and otherwise as
     /// [`Engine::start_chat`] does.
-    pub async fn accept(&self, chat: &ConversationId) -> Result<()> {
-        self.call(|reply| Command::Accept(chat.clone(), reply)).await
+    pub async fn accept(&self, chat: &ConversationId, hide_ip: bool) -> Result<()> {
+        self.call(|reply| Command::Accept(chat.clone(), hide_ip, reply)).await
     }
 
     /// Declines an incoming request, which then is gone. The peer learns it
@@ -452,6 +479,48 @@ impl Engine {
         .await
     }
 
+    /// The messages of this side that the peer's phone has not confirmed, in
+    /// the order in which they were written, and how far each is: now, and
+    /// again after every change. One that is not among them any more is
+    /// confirmed; [`Delivery::outgoing_key`] names the record that says which
+    /// ways it went. Ends when the chat is gone.
+    pub fn progress(&self, chat: &ConversationId) -> BoxStream<'static, Vec<MessageProgress>> {
+        let (sender, receiver) = mpsc::unbounded();
+        // Without a runner the stream ends at once.
+        let _ = self.commands.unbounded_send(Command::Follow(chat.clone(), sender));
+        receiver.boxed()
+    }
+
+    /// The user's answer to [`Progress::AsksForServer`], for this one
+    /// message: with `allow` it goes through the server, otherwise it waits,
+    /// and the user can still allow it later. It holds until the peer's phone
+    /// has the message, also when the server deletes it before that. Does
+    /// nothing for a message that the peer's phone has, and a message that is
+    /// on its way to the server right now still goes there.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of this
+    /// side, and to allow it with [`codes::WRONG_STATE`] when the peer keeps
+    /// its messages off the server, which the user cannot change, and as
+    /// [`Engine::send`] does when no message can be sent.
+    pub async fn answer_server_question(&self, chat: &ConversationId, message: &MessageId, allow: bool) -> Result<()> {
+        self.call(|reply| Command::AnswerServerQuestion {
+            chat: chat.clone(),
+            message: message.clone(),
+            allow,
+            reply,
+        })
+        .await
+    }
+
+    /// Tries a message again that the server refused ([`Progress::Failed`]),
+    /// and those behind it. Does nothing for a message that went meanwhile.
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of this
+    /// side, and as [`Engine::send`] does when no message can be sent.
+    pub async fn send_now(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        self.call(|reply| Command::SendNow(chat.clone(), message.clone(), reply))
+            .await
+    }
+
     /// The user has seen the messages of a chat: none is unread.
     pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
@@ -464,6 +533,16 @@ impl Engine {
     pub async fn set_never_server(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetNeverServer(chat.clone(), choice, reply))
             .await
+    }
+
+    /// Sets whether to hide this phone's address from the peer, or with
+    /// `None` has it follow the default. It is about the peer, so it holds
+    /// for every chat with it: there are two when both sides asked at the
+    /// same time. A channel that shows the address closes at once, and the
+    /// next one goes through relays. Turning it on fails with
+    /// [`codes::NO_RELAY`] when the account's server has no relay.
+    pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
+        self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await
     }
 
     /// Blocks an account; does nothing when it is blocked. `name` and

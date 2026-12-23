@@ -9,6 +9,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import 'chat_actions.dart';
 import 'chat_texts.dart';
@@ -145,7 +146,7 @@ class _RequestPageState extends State<RequestPage> {
         final hideIp = relay && (_hideIp ?? hiddenByDefault);
         return UsirPage(
           title: texts.messagesRequestTitle,
-          banner: readOnly ? StatusBanner(text: texts.messagesReadOnly) : null,
+          banner: const AccountBanner(),
           children: [
             _Requester(chat: chat),
             _Note(note: chat.request?.note),

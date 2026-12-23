@@ -8,6 +8,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import 'chat_actions.dart';
 import 'chat_texts.dart';
@@ -121,7 +122,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
     final texts = MessagesLocalizations.of(context);
     return UsirPage(
       title: texts.messagesInfo,
-      banner: readOnly ? StatusBanner(text: texts.messagesReadOnly) : null,
+      banner: const AccountBanner(),
       children: [
         ProfileHeader(
           avatar: ChatAvatar(chat: chat, size: ProfileHeader.avatarSize),

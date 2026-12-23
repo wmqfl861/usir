@@ -161,10 +161,8 @@ fn status_in(step: &Step, conversation: &ConversationId, id: &MessageId) -> Opti
 }
 
 fn status(delivery: &Delivery, id: &MessageId) -> Option<OutgoingStatus> {
-    delivery
-        .unconfirmed()
-        .into_iter()
-        .find_map(|(m, status)| (m == *id).then_some(status))
+    let mut unconfirmed = delivery.unconfirmed();
+    unconfirmed.find_map(|message| (message.id == *id).then_some(message.status))
 }
 
 fn state_bytes(step: &Step, conversation: &ConversationId) -> Vec<u8> {
@@ -293,7 +291,7 @@ fn clocks_increase_even_when_the_time_does_not() {
 fn messages_go_through_the_server_when_allowed() {
     let rng = SeededRng::new(4);
     let mut alice = alice();
-    assert!(alice.set_server_allowed(true).actions.is_empty());
+    assert!(alice.set_server_use(ServerUse::Everything).actions.is_empty());
     let (id, step) = send(&mut alice, "hi", at(10), &rng);
     let [(posted, attempt, content)] = posts(&step).try_into().expect("one post");
     assert_eq!(posted, id);
@@ -347,8 +345,8 @@ fn receipts_confirm_what_they_cover() {
         });
         assert_eq!(status_in(&step, &conversation, id), expected, "message {index}");
     }
-    assert_eq!(alice.unconfirmed().len(), 1);
-    assert_eq!(alice.unconfirmed()[0].0, ids[1]);
+    let left: Vec<_> = alice.unconfirmed().map(|message| message.id).collect();
+    assert_eq!(left, [ids[1].clone()]);
     assert!(msgs(&step).is_empty(), "nothing is sent again while the channel is up");
 }
 
@@ -401,7 +399,7 @@ fn two_phones_talk_over_a_channel() {
         status_in(&confirmed[0], &alice.chat().conversation, &id).unwrap().state,
         OutgoingState::Delivered
     );
-    assert!(alice.unconfirmed().is_empty());
+    assert!(alice.unconfirmed().next().is_none());
     let (reply, step) = send(&mut bob, "pong", at(1), &rng);
     let [msg] = msgs(&step).try_into().unwrap();
     assert!(msg.clock > (T0 + 2) as u64, "a reply is ordered after what it answers");
@@ -413,8 +411,8 @@ fn two_phones_talk_over_a_channel() {
 fn every_copy_is_confirmed_and_stored_once_per_path() {
     let rng = SeededRng::new(8);
     let (mut alice, mut bob) = (alice(), bob());
-    alice.set_server_allowed(true);
-    bob.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
+    bob.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "twice", at(1), &rng);
     let (_, _, content) = posts(&step).remove(0);
     let from_server = from_room(content, "$e1", "ALICEPHONE");
@@ -462,7 +460,7 @@ fn receipts_wait_for_a_channel_when_the_server_is_off_limits() {
         "the summary carries the receipt"
     );
     let steps = cross(&step, &mut alice, Path::Direct, at(3));
-    assert!(alice.unconfirmed().is_empty(), "confirmed by the summary");
+    assert!(alice.unconfirmed().next().is_none(), "confirmed by the summary");
     assert_eq!(steps.len(), 1);
 }
 
@@ -501,7 +499,7 @@ fn a_closed_channel_hands_its_messages_to_the_server() {
     let step = alice.channel_closed();
     assert!(step.actions.is_empty(), "the server may not be used: it waits");
     assert_eq!(status(&alice, &id).unwrap().state, OutgoingState::Pending);
-    let step = alice.set_server_allowed(true);
+    let step = alice.set_server_use(ServerUse::Everything);
     let [(posted, _, content)] = posts(&step).try_into().unwrap();
     assert_eq!(posted, id);
     assert_eq!(content[DM_KEY]["seq"], json!(1), "the same assignment");
@@ -528,7 +526,7 @@ fn a_new_channel_replaces_the_old_one() {
 fn failed_posts_wait_for_a_retry() {
     let rng = SeededRng::new(13);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     let attempt = posts(&step)[0].1;
     let step = alice.server_send_failed(&id, attempt);
@@ -553,7 +551,7 @@ fn failed_posts_wait_for_a_retry() {
 fn the_server_drops_messages_after_its_retention() {
     let rng = SeededRng::new(14);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     let _ = alice.server_sent(&id, posts(&step)[0].1, at(2));
     let _ = alice.check_retention(at(3 * DAY));
@@ -580,7 +578,7 @@ fn the_server_drops_messages_after_its_retention() {
     alice.server_sent(&id, attempt, at(3 * DAY + 5));
     alice.check_retention(at(7 * DAY));
     let mut bob = bob();
-    bob.set_server_allowed(true);
+    bob.set_server_use(ServerUse::Everything);
     let (_, step) = send(&mut bob, "back", at(7 * DAY), &rng);
     let back = from_room(posts(&step)[0].2.clone(), "$back", "BOBPHONE");
     let step = alice.on_msg(back, Path::Server, at(7 * DAY + 1));
@@ -591,7 +589,7 @@ fn the_server_drops_messages_after_its_retention() {
 fn a_channel_brings_back_what_the_server_dropped() {
     let rng = SeededRng::new(15);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     let _ = alice.server_sent(&id, posts(&step)[0].1, at(2));
     let _ = alice.check_retention(at(4 * DAY));
@@ -615,7 +613,7 @@ fn a_channel_brings_back_what_the_server_dropped() {
 fn a_new_peer_device_starts_an_epoch_and_sends_again() {
     let rng = SeededRng::new(16);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     assert!(
         alice
             .set_peer_device(DeviceId::new("BOBPHONE"), at(0))
@@ -651,7 +649,7 @@ fn a_new_peer_device_starts_an_epoch_and_sends_again() {
         "a receipt of the old epoch does not count"
     );
     let _ = alice.on_ack(&ack_for((T0 + 10) as u64, &[1]), Path::Server, at(12));
-    assert!(alice.unconfirmed().is_empty());
+    assert!(alice.unconfirmed().next().is_none());
 }
 
 #[test]
@@ -671,8 +669,8 @@ fn a_new_peer_device_closes_the_channel_to_the_old_one() {
 fn a_changed_identity_holds_everything_until_confirmed() {
     let rng = SeededRng::new(18);
     let (mut alice, mut bob) = (alice(), bob());
-    alice.set_server_allowed(true);
-    bob.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
+    bob.set_server_use(ServerUse::Everything);
     let (_, step) = send(&mut bob, "before", at(1), &rng);
     let incoming = from_room(posts(&step)[0].2.clone(), "$b1", "BOBPHONE");
     let _ = alice.peer_identity_changed();
@@ -694,7 +692,7 @@ fn a_changed_identity_holds_everything_until_confirmed() {
 fn a_changed_identity_ends_the_channel() {
     let rng = SeededRng::new(32);
     let (mut alice, mut bob) = (alice(), bob());
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     alice.channel_opened(Path::Direct);
     alice.on_summary(&Summary::default(), at(1));
     let (id, _) = send(&mut alice, "x", at(2), &rng);
@@ -735,7 +733,7 @@ fn a_changed_identity_ends_the_channel() {
 fn what_the_server_dropped_waits_for_the_peer_under_its_confirmed_identity() {
     let rng = SeededRng::new(33);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     alice.server_sent(&id, posts(&step)[0].1, at(2));
     alice.check_retention(at(4 * DAY));
@@ -767,7 +765,7 @@ fn what_the_server_dropped_waits_for_the_peer_under_its_confirmed_identity() {
 fn a_new_device_under_the_new_identity_gets_what_waited() {
     let rng = SeededRng::new(39);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     alice.set_peer_device(DeviceId::new("BOBPHONE"), at(0));
     let (dropped, step) = send(&mut alice, "dropped", at(1), &rng);
     alice.server_sent(&dropped, posts(&step)[0].1, at(2));
@@ -828,11 +826,11 @@ fn a_restore_on_another_device_starts_an_epoch() {
 fn a_restart_during_a_post_sends_it_again() {
     let rng = SeededRng::new(20);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     let saved = state_bytes(&step, &alice.chat().conversation);
     let (mut restarted, _) = Delivery::load(alice_chat(), DeliveryConfig::default(), &saved, at(2)).unwrap();
-    let step = restarted.set_server_allowed(true);
+    let step = restarted.set_server_use(ServerUse::Everything);
     assert_eq!(posts(&step)[0].0, id);
     assert_eq!(status(&restarted, &id).unwrap().paths, paths(&[Path::Server]));
 }
@@ -846,7 +844,7 @@ fn a_peer_that_forgot_its_receipts_gets_a_new_epoch() {
         send(&mut alice, "x", at(n), &rng);
     }
     let _ = alice.on_ack(&ack_for(T0 as u64, &[1, 2]), Path::Direct, at(5));
-    let (third, _) = alice.unconfirmed()[0].clone();
+    let third = alice.unconfirmed().next().expect("the third message").id;
     alice.channel_closed();
     alice.channel_opened(Path::Direct);
     // Bob restored an older backup: he remembers only the first message.
@@ -1004,7 +1002,7 @@ fn content_is_checked_before_sending() {
 fn the_longest_message_fits_every_path() {
     let rng = SeededRng::new(34);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let empty = serde_json::to_vec(&text("")).unwrap().len();
     let longest = "x".repeat(MAX_CONTENT_LEN - empty);
     assert!(alice.send(text(&format!("{longest}x")), None, at(1), &rng).is_err());
@@ -1026,7 +1024,7 @@ fn the_longest_message_fits_every_path() {
 fn the_server_gets_one_message_at_a_time() {
     let rng = SeededRng::new(35);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (first, step) = send(&mut alice, "one", at(1), &rng);
     let [(posted, attempt, content)] = posts(&step).try_into().unwrap();
     assert_eq!(posted, first);
@@ -1034,6 +1032,7 @@ fn the_server_gets_one_message_at_a_time() {
         alice.posting(),
         Some(Post {
             id: first.clone(),
+            exception: false,
             attempt,
             content
         })
@@ -1069,7 +1068,7 @@ fn the_server_gets_one_message_at_a_time() {
 fn what_the_server_dropped_comes_back_one_at_a_time_too() {
     let rng = SeededRng::new(36);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let mut ids = Vec::new();
     for n in 0..3 {
         let (id, step) = send(&mut alice, "x", at(n), &rng);
@@ -1087,7 +1086,7 @@ fn what_the_server_dropped_comes_back_one_at_a_time_too() {
     assert!(step.actions.is_empty());
 
     // Without a path nothing changes: they wait for the peer again.
-    alice.set_server_allowed(false);
+    alice.set_server_use(ServerUse::Nothing);
     alice.check_retention(at(8 * DAY));
     alice.peer_online();
     for id in &ids {
@@ -1099,7 +1098,7 @@ fn what_the_server_dropped_comes_back_one_at_a_time_too() {
 fn a_receipt_is_owed_until_it_went() {
     let rng = SeededRng::new(37);
     let (mut alice, mut bob) = (alice(), bob());
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let message = |alice: &mut Delivery, body: &str, now: Timestamp| {
         let (id, step) = send(alice, body, now, &rng);
         let [(_, attempt, content)] = posts(&step).try_into().unwrap();
@@ -1116,7 +1115,9 @@ fn a_receipt_is_owed_until_it_went() {
     assert_eq!(bob.owed_receipt(), None, "the server may not be used");
     let saved = state_bytes(&step, &bob.chat().conversation);
     let (mut bob, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(4)).unwrap();
-    let [receipt] = to_device_acks(&bob.set_server_allowed(true)).try_into().unwrap();
+    let [receipt] = to_device_acks(&bob.set_server_use(ServerUse::Everything))
+        .try_into()
+        .unwrap();
     assert_eq!(bob.owed_receipt(), Some(receipt.clone()));
 
     // One that goes while another message comes in does not cover it.
@@ -1131,7 +1132,10 @@ fn a_receipt_is_owed_until_it_went() {
     assert_eq!(bob.owed_receipt(), None);
     let saved = state_bytes(&step, &bob.chat().conversation);
     let (mut restarted, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(6)).unwrap();
-    assert!(restarted.set_server_allowed(true).actions.is_empty(), "it went");
+    assert!(
+        restarted.set_server_use(ServerUse::Everything).actions.is_empty(),
+        "it went"
+    );
 
     // A copy that comes again shows that the receipt got lost.
     bob.on_msg(second.clone(), Path::Server, at(7));
@@ -1149,16 +1153,163 @@ fn a_receipt_is_owed_until_it_went() {
     assert_eq!(bob.owed_receipt(), None);
 }
 
+fn exceptions(delivery: &Delivery) -> Vec<Option<bool>> {
+    delivery.unconfirmed().map(|message| message.exception).collect()
+}
+
+fn states(delivery: &Delivery) -> Vec<OutgoingState> {
+    delivery.unconfirmed().map(|message| message.status.state).collect()
+}
+
+#[test]
+fn only_exceptions_go_to_the_server_while_this_side_keeps_off_it() {
+    let rng = SeededRng::new(41);
+    let mut alice = alice();
+    alice.set_server_use(ServerUse::Exceptions);
+    let [one, two, three] = [1, 2, 3].map(|n| {
+        let (id, step) = send(&mut alice, "x", at(n), &rng);
+        assert!(step.actions.is_empty(), "the user is asked first");
+        id
+    });
+    assert!(alice.retry().actions.is_empty());
+    assert!(alice.set_exception(&one, false).actions.is_empty());
+    let [(posted, attempt, _)] = posts(&alice.set_exception(&two, true)).try_into().unwrap();
+    assert_eq!(posted, two);
+    assert!(alice.posting().expect("the post").exception);
+    assert!(
+        alice.set_exception(&three, true).actions.is_empty(),
+        "one post at a time"
+    );
+    let [(posted, last, _)] = posts(&alice.server_sent(&two, attempt, at(4))).try_into().unwrap();
+    assert_eq!(posted, three);
+    assert!(alice.server_sent(&three, last, at(5)).actions.is_empty());
+    assert_eq!(exceptions(&alice), [Some(false), Some(true), Some(true)]);
+    assert_eq!(
+        states(&alice),
+        [OutgoingState::Pending, OutgoingState::Sent, OutgoingState::Sent]
+    );
+    assert!(alice.waits_for_peer(), "for the first one");
+    assert_eq!(status(&alice, &one).unwrap().paths, paths(&[]));
+
+    // The user may still change the answer.
+    let [(posted, attempt, _)] = posts(&alice.set_exception(&one, true)).try_into().unwrap();
+    assert_eq!(posted, one);
+    assert!(!alice.waits_for_peer());
+    // A post that has not begun is given up when the answer changes again.
+    alice.set_exception(&one, false);
+    alice.server_send_failed(&one, attempt);
+    assert!(alice.retry().actions.is_empty());
+    assert_eq!(alice.posting(), None);
+    // Without the setting nobody has to ask.
+    assert_eq!(posts(&alice.set_server_use(ServerUse::Everything))[0].0, one);
+}
+
+#[test]
+fn an_exception_is_only_from_the_choice_of_this_side() {
+    let rng = SeededRng::new(42);
+    let mut alice = alice();
+    let (id, _) = send(&mut alice, "x", at(1), &rng);
+    for server in [ServerUse::Nothing, ServerUse::Receipts] {
+        alice.set_server_use(server);
+        assert!(alice.set_exception(&id, true).actions.is_empty(), "{server:?}");
+        assert!(alice.waits_for_peer());
+    }
+    // It holds once the peer lets messages through.
+    assert_eq!(posts(&alice.set_server_use(ServerUse::Exceptions))[0].0, id);
+    // An answer about a message that the peer has changes nothing.
+    alice.on_ack(&ack_for(T0 as u64, &[1]), Path::Server, at(2));
+    assert_eq!(alice.set_exception(&id, false), Step::default());
+}
+
+#[test]
+fn an_exception_lasts_until_the_peer_has_the_message() {
+    let rng = SeededRng::new(43);
+    let mut alice = alice();
+    alice.set_server_use(ServerUse::Everything);
+    let (first, step) = send(&mut alice, "x", at(1), &rng);
+    let (second, _) = send(&mut alice, "x", at(2), &rng);
+    let step = alice.server_sent(&first, posts(&step)[0].1, at(3));
+    alice.server_sent(&second, posts(&step)[0].1, at(3));
+    // From now on the user keeps the messages off the server, except the
+    // second one.
+    alice.set_server_use(ServerUse::Exceptions);
+    let step = alice.set_exception(&second, true);
+    let saved = state_bytes(&step, &alice.chat().conversation);
+    let (mut alice, _) = Delivery::load(alice_chat(), DeliveryConfig::default(), &saved, at(4)).unwrap();
+    alice.set_server_use(ServerUse::Exceptions);
+    alice.check_retention(at(4 * DAY));
+    assert_eq!(states(&alice), [OutgoingState::NotReceived; 2]);
+    let [(posted, _, _)] = posts(&alice.peer_online()).try_into().unwrap();
+    assert_eq!(posted, second);
+    assert_eq!(states(&alice), [OutgoingState::NotReceived, OutgoingState::Pending]);
+    // The first one goes on the next channel.
+    assert_eq!(
+        msgs(&alice.channel_opened(Path::Direct))[0].message_id,
+        first.to_string()
+    );
+}
+
+#[test]
+fn what_came_through_the_server_gets_its_receipt_there() {
+    let rng = SeededRng::new(44);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.set_server_use(ServerUse::Everything);
+    let (id, step) = send(&mut alice, "one", at(1), &rng);
+    let [(_, attempt, content)] = posts(&step).try_into().unwrap();
+    alice.server_sent(&id, attempt, at(1));
+    let by_server = from_room(content, "$event", "ALICEPHONE");
+    alice.channel_opened(Path::Direct);
+    let (_, step) = send(&mut alice, "two", at(2), &rng);
+    let by_channel = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("ALICEPHONE")).unwrap();
+
+    // A side keeps the messages off the server. One that came over a channel
+    // which is gone by now has its receipt wait for the next one.
+    bob.set_server_use(ServerUse::Receipts);
+    assert!(bob.on_msg(by_channel, Path::Direct, at(3)).actions.is_empty());
+    assert_eq!(bob.owed_receipt(), None);
+    // The one that came through the server all the same has not.
+    for server in [ServerUse::Receipts, ServerUse::Exceptions] {
+        bob.set_server_use(server);
+        let [receipt] = to_device_acks(&bob.on_msg(by_server.clone(), Path::Server, at(4)))
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            ack_from_content(&bob.chat().room_id, &receipt).unwrap(),
+            ack_for(T0 as u64, &[1, 2])
+        );
+        bob.set_server_use(ServerUse::Nothing);
+        assert_eq!(bob.owed_receipt(), None, "there is no way now");
+        let again = to_device_acks(&bob.set_server_use(server));
+        assert_eq!(again, std::slice::from_ref(&receipt));
+        bob.receipt_sent(&receipt);
+        assert_eq!(bob.owed_receipt(), None);
+    }
+    // It went, so the next one is not for the server again.
+    let (_, step) = send(&mut alice, "three", at(5), &rng);
+    let by_channel = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("ALICEPHONE")).unwrap();
+    assert!(bob.on_msg(by_channel.clone(), Path::Direct, at(6)).actions.is_empty());
+    assert_eq!(to_device_acks(&bob.set_server_use(ServerUse::Everything)).len(), 1);
+
+    // Nor when it went on a channel.
+    bob.set_server_use(ServerUse::Nothing);
+    bob.on_msg(by_server, Path::Server, at(7));
+    bob.channel_opened(Path::Direct);
+    assert_eq!(acks(&bob.on_msg(by_channel.clone(), Path::Direct, at(8))).len(), 1);
+    bob.channel_closed();
+    bob.on_msg(by_channel, Path::Direct, at(9));
+    assert!(bob.set_server_use(ServerUse::Receipts).actions.is_empty());
+}
+
 #[test]
 fn a_receipt_waits_for_the_new_identity() {
     let rng = SeededRng::new(38);
     let (mut alice, mut bob) = (alice(), bob());
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (_, step) = send(&mut alice, "x", at(1), &rng);
     let message = from_room(posts(&step)[0].2.clone(), "$event", "ALICEPHONE");
     bob.peer_identity_changed();
     bob.on_msg(message, Path::Server, at(2));
-    assert!(bob.set_server_allowed(true).actions.is_empty(), "held");
+    assert!(bob.set_server_use(ServerUse::Everything).actions.is_empty(), "held");
     assert_eq!(bob.owed_receipt(), None);
     let step = bob.peer_identity_confirmed(at(3));
     assert_eq!(to_device_acks(&step).len(), 1);
@@ -1170,8 +1321,8 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     let rng = SeededRng::new(27);
     let (mut alice, mut bob) = (alice(), bob());
     let _ = alice.set_peer_device(DeviceId::new("BOBPHONE"), at(0));
-    alice.set_server_allowed(true);
-    bob.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
+    bob.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut bob, "first from the old phone", at(1), &rng);
     let first = from_room(posts(&step)[0].2.clone(), "$first", "BOBPHONE");
     bob.server_sent(&id, posts(&step)[0].1, at(1));
@@ -1193,7 +1344,7 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     let mut tablet = bob_chat();
     tablet.device = DeviceId::new("BOBTABLET");
     let mut bob = Delivery::new(tablet, DeliveryConfig::default(), at(0));
-    bob.set_server_allowed(true);
+    bob.set_server_use(ServerUse::Everything);
     let (_, step) = send(&mut bob, "from the tablet", at(4), &rng);
     let new = from_room(posts(&step)[0].2.clone(), "$new", "BOBTABLET");
     let step = alice.on_msg(new, Path::Server, at(5));
@@ -1208,7 +1359,7 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
 fn a_summary_brings_server_copies_the_peer_lacks_onto_the_channel() {
     let rng = SeededRng::new(28);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (first, step) = send(&mut alice, "one", at(1), &rng);
     alice.server_sent(&first, posts(&step)[0].1, at(2));
     let (second, step) = send(&mut alice, "two", at(3), &rng);
@@ -1236,7 +1387,7 @@ fn a_summary_brings_server_copies_the_peer_lacks_onto_the_channel() {
 fn a_post_that_lands_after_the_summary_goes_on_the_channel_too() {
     let rng = SeededRng::new(31);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (before, step) = send(&mut alice, "before", at(1), &rng);
     let before_post = posts(&step)[0].1;
     // A post that lands before the peer's summary waits for the summary.
@@ -1304,7 +1455,7 @@ fn a_post_that_lands_after_the_summary_goes_on_the_channel_too() {
 fn a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute() {
     let rng = SeededRng::new(29);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let mut ids = Vec::new();
     for n in 0..3 {
         let (id, step) = send(&mut alice, "x", at(n), &rng);
@@ -1329,7 +1480,7 @@ fn a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute() {
 fn an_online_peer_gets_what_the_server_dropped() {
     let rng = SeededRng::new(30);
     let mut alice = alice();
-    alice.set_server_allowed(true);
+    alice.set_server_use(ServerUse::Everything);
     let (id, step) = send(&mut alice, "x", at(1), &rng);
     alice.server_sent(&id, posts(&step)[0].1, at(2));
     assert!(alice.peer_online().actions.is_empty(), "on its way still");

@@ -172,8 +172,8 @@ pub struct Network {
     in_rooms: Mutex<Vec<Value>>,
     /// What it sent to devices, with the types.
     to_devices: Mutex<Vec<(String, Value)>>,
-    /// The rooms it gave messages for, one for each.
-    posts: Mutex<Vec<RoomId>>,
+    /// The messages that it gave to the server, with their rooms.
+    posts: Mutex<Vec<(RoomId, MessageId)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -252,8 +252,9 @@ impl Network {
         std::mem::take(&mut *lock(&self.in_rooms))
     }
 
-    /// The rooms that the engine gave messages for since the last time.
-    pub fn take_posts(&self) -> Vec<RoomId> {
+    /// The messages that the engine gave to the server since the last time,
+    /// with their rooms.
+    pub fn take_posts(&self) -> Vec<(RoomId, MessageId)> {
         std::mem::take(&mut *lock(&self.posts))
     }
 
@@ -457,7 +458,8 @@ impl MatrixGateway for Network {
         assert_eq!(event_type, MSG);
         self.require_known(room)?;
         lock(&self.in_rooms).push(content.clone());
-        lock(&self.posts).push(room.clone());
+        let id = content["org.usir.dm"]["id"].as_str().expect("the ID of the message");
+        lock(&self.posts).push((room.clone(), MessageId::new(id)));
         let send = self.matrix.send_message(room, event_type, content);
         self.pass(Call::SendMessage, send).await
     }

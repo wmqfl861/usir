@@ -27,6 +27,7 @@ use crate::record_key::{BoundRecordKey, RECORD_KEY_SECRET};
 use crate::sealed::RecordKey;
 use crate::{own_chain, signing};
 
+mod moving;
 mod network;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};

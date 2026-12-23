@@ -13,6 +13,12 @@
 //! What a check fetched is kept with its declaration already checked, so
 //! that the last check can be read again against what is remembered later:
 //! whether the signatures hold does not depend on it.
+//!
+//! [`Memory`] is everything remembered about one contact, on whatever
+//! server, for adding what a backup remembers.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -59,25 +65,82 @@ enum Source {
     Record { updated_ts: i64 },
     /// The user confirmed it on this device.
     Confirmed,
-    /// The user verified it in person on this device.
+    /// The user verified it in person on this device, or verified it
+    /// elsewhere and confirmed the same here.
     InPerson,
+    /// The user confirmed it on another device, or verified it in person
+    /// there, and it came with a backup written at `created_ts`. The backup
+    /// may be old: a later record counts for more.
+    Backup { created_ts: i64, in_person: bool },
 }
 
 impl Source {
     /// Whether a peer record written at `updated_ts` that disagrees replaces
     /// what came from here.
     fn yields_to_record(self, updated_ts: i64) -> bool {
-        match self {
-            Self::FirstSight => true,
-            Self::Record { updated_ts: earlier } => updated_ts > earlier,
-            Self::Confirmed | Self::InPerson => false,
-        }
+        Self::Record { updated_ts }.counts_for_more_than(self)
     }
 
     /// What came from here is accepted once more, `from` there: confirming
     /// takes nothing from what was verified in person.
     fn accepted_again(self, from: Self) -> Self {
-        if self == Self::InPerson { self } else { from }
+        match from {
+            _ if !self.is_in_person() => from,
+            Self::Confirmed | Self::InPerson => Self::InPerson,
+            Self::FirstSight | Self::Record { .. } | Self::Backup { .. } => self,
+        }
+    }
+
+    fn is_in_person(self) -> bool {
+        matches!(self, Self::InPerson | Self::Backup { in_person: true, .. })
+    }
+
+    /// The user accepted it, here or on another device. A first sight is
+    /// only what a server showed.
+    fn is_decision(self) -> bool {
+        self != Self::FirstSight
+    }
+
+    /// Whether what came from here replaces what came from `other` when they
+    /// disagree. What the user decided on this device stays, whatever comes
+    /// from elsewhere; of the rest the later one counts, and a first sight
+    /// for nothing.
+    fn counts_for_more_than(self, other: Self) -> bool {
+        let rank = |source: Self| match source {
+            Self::FirstSight => (0, 0),
+            Self::Record { updated_ts: ts } | Self::Backup { created_ts: ts, .. } => (1, ts),
+            Self::Confirmed | Self::InPerson => (2, 0),
+        };
+        rank(self) > rank(other)
+    }
+
+    /// Where something came from that came from here and from `other` alike.
+    fn and(self, other: Self) -> Self {
+        let (more, less) = if other.counts_for_more_than(self) {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        match more {
+            _ if !less.is_in_person() => more,
+            Self::Record { updated_ts: ts } | Self::Backup { created_ts: ts, .. } => Self::Backup {
+                created_ts: ts,
+                in_person: true,
+            },
+            Self::FirstSight | Self::Confirmed | Self::InPerson => Self::InPerson,
+        }
+    }
+
+    /// The same for the device that takes it over from a backup written at
+    /// `created_ts`.
+    fn taken_over(self, created_ts: i64) -> Self {
+        match self {
+            Self::Confirmed | Self::InPerson => Self::Backup {
+                created_ts,
+                in_person: self == Self::InPerson,
+            },
+            Self::FirstSight | Self::Record { .. } | Self::Backup { .. } => self,
+        }
     }
 }
 
@@ -143,6 +206,44 @@ impl KnownChain {
             Self::End(known) => known.length > end.length || *known == *end,
         }
     }
+
+    /// How another accepted chain compares, as [`Self::compare`] says. Of a
+    /// chain whose keys are not known, one that is longer than the other
+    /// counts as an extension: nothing tells.
+    fn compare_known(&self, other: &Self) -> ChainComparison {
+        let end = match other {
+            Self::Keys(keys) => return self.compare(keys),
+            Self::End(end) => end,
+        };
+        match end.length.cmp(&self.length()) {
+            Ordering::Greater => ChainComparison::Extended,
+            _ if !self.agrees_with(end) => ChainComparison::Forked,
+            Ordering::Equal => ChainComparison::Same,
+            Ordering::Less => ChainComparison::Shorter,
+        }
+    }
+
+    /// Whether the keys can be ones: not a chain without its root key, and no
+    /// longer than one can be.
+    fn is_sound(&self, root_id: &str) -> bool {
+        match self {
+            Self::Keys(keys) => are_keys_of(keys, root_id),
+            Self::End(end) => end.length <= MAX_ROTATIONS && key_bytes(&end.key).is_some(),
+        }
+    }
+}
+
+fn key_bytes(key: &IdentityPublicKey) -> Option<[u8; 32]> {
+    b64::decode_array(key.as_str())
+}
+
+/// Whether `keys` can be a chain of the key identity `root_id`: whoever
+/// remembered it had checked its signatures.
+fn are_keys_of(keys: &[IdentityPublicKey], root_id: &str) -> bool {
+    let root_key = keys.first().and_then(key_bytes);
+    root_key.is_some_and(|root_key| account_id::root_id(&root_key) == root_id)
+        && keys.len() <= MAX_ROTATIONS as usize + 1
+        && keys.iter().all(|key| key_bytes(key).is_some())
 }
 
 /// The master key and `ts` accepted for an account.
@@ -275,6 +376,139 @@ impl RootMemory {
         }
     }
 
+    /// Remembers that `chain` was seen, when that says more than what is
+    /// remembered.
+    fn see(&mut self, chain: &[IdentityPublicKey]) {
+        match self.compare(chain).1 {
+            Some(Effect::Seen(longer)) => self.pending = Some(longer),
+            Some(Effect::Dispute) => self.disputed = true,
+            Some(Effect::Remember(_)) | None => {}
+        }
+    }
+
+    /// The first memory of the root ID of an unbound key identity that was
+    /// verified in person: `user` shows a declaration of `chain` now, made at
+    /// `ts`, that binds the master key `bound`. `None` when the chain does not
+    /// have the key that was scanned.
+    fn after_scan(scan: &Scan, user: &UserId, chain: &[IdentityPublicKey], bound: &MasterKey, ts: i64) -> Option<Self> {
+        let position = chain.iter().position(|key| *key == scan.key)?;
+        let mut memory = Self::new(KnownChain::Keys(chain[..=position].to_vec()), Source::InPerson);
+        let accepted_ts = if position + 1 == chain.len() && *bound == scan.master_key {
+            ts
+        } else {
+            0
+        };
+        memory.set_account(user, &scan.master_key, accepted_ts, Source::InPerson);
+        Some(memory)
+    }
+
+    /// Adds what the user's own backup remembers, `backup`
+    /// (contracts/formats/backup.md, "联系人的记忆").
+    ///
+    /// What the user decided on this device stays, and of what they decided
+    /// elsewhere the later one counts. What was only seen, here or there, is
+    /// then read against that: a first sight on this device as if the backup
+    /// had been here before it.
+    fn join(self, backup: Self) -> Self {
+        // Verifying in person on this device has settled which chain is the
+        // contact's, whatever was seen elsewhere.
+        let settled = self.chain_from == Source::InPerson;
+        let relation = self.chain.compare_known(&backup.chain);
+        let from_backup = if self.chain_from.is_decision() {
+            relation != ChainComparison::Same && backup.chain_from.counts_for_more_than(self.chain_from)
+        } else {
+            true
+        };
+        let (mut memory, other) = if from_backup { (backup, self) } else { (self, backup) };
+        if relation == ChainComparison::Same {
+            memory.chain_from = memory.chain_from.and(other.chain_from);
+            if let (KnownChain::End(_), KnownChain::Keys(_)) = (&memory.chain, &other.chain) {
+                memory.chain = other.chain.clone();
+            }
+        }
+
+        // What was accepted with a chain that went another way says nothing
+        // about this one, and an account that was only seen is for the user
+        // to look at.
+        let mut more = Vec::new();
+        for account in other.accounts {
+            if relation == ChainComparison::Forked {
+                break;
+            }
+            match memory.accounts.iter_mut().find(|known| known.user == account.user) {
+                Some(known) if known.master_key == account.master_key => {
+                    known.ts = known.ts.max(account.ts);
+                    known.from = known.from.and(account.from);
+                }
+                Some(known) if account.from.counts_for_more_than(known.from) => *known = account,
+                None if account.from.is_decision() => more.push(account),
+                Some(_) | None => {}
+            }
+        }
+        // Oldest first: those of the backup.
+        let place = if from_backup { memory.accounts.len() } else { 0 };
+        memory.accounts.splice(place..place, more);
+        let too_many = memory.accounts.len().saturating_sub(MAX_ACCOUNTS);
+        memory.accounts.drain(..too_many);
+
+        if !settled {
+            if let KnownChain::Keys(keys) = &other.chain {
+                memory.see(keys);
+            }
+            if let Some(pending) = &other.pending {
+                memory.see(pending);
+            }
+            memory.disputed |= other.disputed;
+        }
+        memory
+    }
+
+    /// The same for the device that takes it over from a backup written at
+    /// `created_ts`, where it was remembered for `root_id`. `None` when no
+    /// device remembers such a thing.
+    pub(crate) fn taken_over(mut self, root_id: &str, created_ts: i64) -> Option<Self> {
+        let sound = self.chain.is_sound(root_id)
+            && self.pending.iter().all(|pending| are_keys_of(pending, root_id))
+            && (1..=MAX_ACCOUNTS).contains(&self.accounts.len())
+            && self
+                .accounts
+                .iter()
+                .all(|account| self::root_id(&account.user) == Some(root_id));
+        if !sound {
+            return None;
+        }
+        self.chain_from = self.chain_from.taken_over(created_ts);
+        for account in &mut self.accounts {
+            account.from = account.from.taken_over(created_ts);
+        }
+        Some(self)
+    }
+
+    /// Adds what the user's own backup remembers when that is only a key
+    /// scanned in person: nothing was published then.
+    fn join_scan(self, scan: Scan) -> (Option<Self>, Option<Scan>) {
+        if self.chain_from.is_decision() {
+            return (Some(self), None);
+        }
+        // What was first seen here is the first declaration after the scan.
+        let KnownChain::Keys(chain) = &self.chain else {
+            return (None, Some(scan));
+        };
+        let memory = self
+            .accounts
+            .first()
+            .and_then(|account| Self::after_scan(&scan, &account.user, chain, &account.master_key, account.ts));
+        let Some(mut memory) = memory else {
+            return (None, Some(scan));
+        };
+        memory.see(chain);
+        if let Some(pending) = &self.pending {
+            memory.see(pending);
+        }
+        memory.disputed |= self.disputed;
+        (Some(memory), None)
+    }
+
     /// Replaces the accepted chain with the record's end, written at
     /// `updated_ts`. Keys seen beyond it that agree with it are an extension
     /// seen but not confirmed, as if the record had been read before the
@@ -305,6 +539,16 @@ pub(crate) struct Scan {
     master_key: MasterKey,
 }
 
+impl Scan {
+    /// The same for the device that takes it over from a backup, where it was
+    /// scanned of `root_id`. `None` when that is no root ID, or no key.
+    pub(crate) fn taken_over(self, root_id: &str) -> Option<Self> {
+        let account = UserId::new(format!("@k{root_id}:any"));
+        let sound = self::root_id(&account) == Some(root_id) && key_bytes(&self.key).is_some();
+        sound.then_some(self)
+    }
+}
+
 /// The master key that the user accepted last for an account that is no key
 /// identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,6 +556,118 @@ pub(crate) struct Accepted {
     master_key: MasterKey,
     /// Confirmed or verified in person.
     from: Source,
+}
+
+impl Accepted {
+    /// The same for the device that takes it over from a backup written at
+    /// `created_ts`.
+    pub(crate) fn taken_over(mut self, created_ts: i64) -> Self {
+        self.from = self.from.taken_over(created_ts);
+        self
+    }
+}
+
+/// What a device remembers about one contact: a key identity with all of its
+/// accounts, or one other account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Memory {
+    pub(crate) root: Option<RootMemory>,
+    pub(crate) scan: Option<Scan>,
+    /// For the account of a contact that is no key identity.
+    pub(crate) accepted: BTreeMap<UserId, Accepted>,
+    pub(crate) in_person: BTreeMap<UserId, MasterKey>,
+    /// The last check of each account. A backup has none.
+    pub(crate) last: BTreeMap<UserId, Checked>,
+}
+
+impl Memory {
+    /// This with what the user's own backup remembers about the contact, and
+    /// what the last checks say with it that they do not say without. The
+    /// same backup once more changes nothing.
+    pub(crate) fn join(&self, backup: Self, signer: Option<&Signer>) -> (Self, Vec<IdentityEvent>) {
+        let mut memory = self.clone();
+        (memory.root, memory.scan) = match (memory.root, memory.scan, backup.root, backup.scan) {
+            (None, None, root, scan) => (root, scan),
+            // The user scanned it on this device: that says more.
+            (root, Some(scan), _, _) => (root, Some(scan)),
+            (Some(mine), None, Some(theirs), _) => (Some(mine.join(theirs)), None),
+            (Some(mine), None, None, Some(scan)) => mine.join_scan(scan),
+            (root, None, None, None) => (root, None),
+        };
+        for (user, theirs) in backup.accepted {
+            match memory.accepted.get_mut(&user) {
+                Some(mine) if mine.master_key == theirs.master_key => mine.from = mine.from.and(theirs.from),
+                // The user decided on this device, or the later backup counts.
+                Some(mine) if theirs.from.counts_for_more_than(mine.from) => *mine = theirs,
+                Some(_) => {}
+                None => drop(memory.accepted.insert(user, theirs)),
+            }
+        }
+        for (user, master_key) in backup.in_person {
+            // Of a master key that the account does not use any more, or
+            // that the user went away from, it says nothing: whoever has it
+            // could bring it back.
+            let uses_it = memory
+                .last
+                .get(&user)
+                .is_none_or(|last| last.fetched.master_key.as_ref() == Some(&master_key));
+            if uses_it && memory.accepted_master_key(&user) == Some(&master_key) {
+                memory.in_person.entry(user).or_insert(master_key);
+            }
+        }
+        let mut events = Vec::new();
+        for (user, last) in &self.last {
+            let before = self.contact(user.clone(), signer).reread(&last.fetched);
+            let mut contact = memory.contact(user.clone(), signer);
+            let check = contact.reread(&last.fetched);
+            // What else happened since the last check, the next one says.
+            if substance(&check) != substance(&before) {
+                events.extend(contact.keep_check(last.fetched.clone(), &check));
+                memory.last.extend(contact.last.map(|last| (contact.user, last)));
+            }
+        }
+        (memory, events)
+    }
+
+    /// The master key that counts as accepted for `user`.
+    fn accepted_master_key(&self, user: &UserId) -> Option<&MasterKey> {
+        match (&self.root, &self.scan) {
+            (Some(root), _) => root.account(user).map(|account| &account.master_key),
+            (None, Some(scan)) => Some(&scan.master_key),
+            (None, None) => self.accepted.get(user).map(|accepted| &accepted.master_key),
+        }
+    }
+
+    /// What a check of `user` reads.
+    fn contact(&self, user: UserId, signer: Option<&Signer>) -> Contact {
+        Contact {
+            root: self.root.clone(),
+            scan: self.scan.clone(),
+            in_person: self.in_person.get(&user).cloned(),
+            accepted: self.accepted.get(&user).cloned(),
+            last: self.last.get(&user).cloned(),
+            signer: signer.cloned(),
+            user,
+        }
+    }
+}
+
+/// Which contact a [`Memory`] is about.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ContactKey {
+    /// The key identity with this root ID.
+    Root(String),
+    /// This account, which is no key identity's.
+    Account(UserId),
+}
+
+impl ContactKey {
+    pub(crate) fn of(user: &UserId) -> Self {
+        match root_id(user) {
+            Some(root) => Self::Root(root.to_owned()),
+            None => Self::Account(user.clone()),
+        }
+    }
 }
 
 /// The declaration in a profile, checked against the master key fetched with
@@ -438,16 +794,9 @@ impl Contact {
         };
         // The first valid declaration after an unbound key identity was
         // verified in person: compared with the current key scanned.
-        let Some(position) = chain.iter().position(|key| *key == scan.key) else {
+        let Some(mut memory) = RootMemory::after_scan(scan, &self.user, chain, bound, ts) else {
             return (status(ChainComparison::Forked, MasterKeyBinding::New), None);
         };
-        let mut memory = RootMemory::new(KnownChain::Keys(chain[..=position].to_vec()), Source::InPerson);
-        let accepted_ts = if position + 1 == chain.len() && *bound == scan.master_key {
-            ts
-        } else {
-            0
-        };
-        memory.set_account(&self.user, &scan.master_key, accepted_ts, Source::InPerson);
         let (comparison, seen) = memory.compare(chain);
         let binding = memory
             .account(&self.user)
@@ -507,7 +856,7 @@ impl Contact {
             verified: signed || in_person,
             verified_in_person: in_person,
             accepted: self.accepted.as_ref().map(|accepted| accepted.master_key.clone()),
-            accepted_in_person: self.accepted_from() == Some(Source::InPerson),
+            accepted_in_person: self.accepted_from().is_some_and(Source::is_in_person),
             key_identity,
         }
     }
@@ -795,62 +1144,4 @@ fn substance(check: &IdentityCheck) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What is remembered for a root ID, as this version writes it: backups
-    /// and later versions of the app have it.
-    #[test]
-    fn the_memory_of_a_root_id_stays_readable() {
-        let [first, second, third] = ["first", "second", "third"].map(|key| IdentityPublicKey::new(key.to_owned()));
-        let account = |server: &str, from| AccountMemory {
-            user: UserId::new(format!("@alice:{server}")),
-            master_key: MasterKey::new(server),
-            ts: 1,
-            from,
-        };
-        let seen = RootMemory {
-            chain: KnownChain::Keys(vec![first.clone(), second.clone()]),
-            chain_from: Source::Confirmed,
-            pending: None,
-            disputed: false,
-            accounts: vec![account("a", Source::FirstSight), account("b", Source::Confirmed)],
-        };
-        let from_a_record = RootMemory {
-            chain: KnownChain::End(ChainEnd {
-                length: 1,
-                key: second.clone(),
-            }),
-            chain_from: Source::Record { updated_ts: 2 },
-            pending: Some(vec![first, second, third]),
-            disputed: true,
-            accounts: vec![
-                account("a", Source::Record { updated_ts: 2 }),
-                account("b", Source::InPerson),
-            ],
-        };
-        for (memory, text) in [
-            (
-                seen,
-                concat!(
-                    r#"{"chain":{"keys":["first","second"]},"chain_from":{"kind":"confirmed"},"#,
-                    r#""pending":null,"disputed":false,"accounts":["#,
-                    r#"{"user":"@alice:a","master_key":"a","ts":1,"from":{"kind":"first_sight"}},"#,
-                    r#"{"user":"@alice:b","master_key":"b","ts":1,"from":{"kind":"confirmed"}}]}"#,
-                ),
-            ),
-            (
-                from_a_record,
-                concat!(
-                    r#"{"chain":{"end":{"length":1,"key":"second"}},"chain_from":{"kind":"record","updated_ts":2},"#,
-                    r#""pending":["first","second","third"],"disputed":true,"accounts":["#,
-                    r#"{"user":"@alice:a","master_key":"a","ts":1,"from":{"kind":"record","updated_ts":2}},"#,
-                    r#"{"user":"@alice:b","master_key":"b","ts":1,"from":{"kind":"in_person"}}]}"#,
-                ),
-            ),
-        ] {
-            assert_eq!(serde_json::to_string(&memory).unwrap(), text);
-            assert_eq!(serde_json::from_str::<RootMemory>(text).unwrap(), memory);
-        }
-    }
-}
+mod tests;

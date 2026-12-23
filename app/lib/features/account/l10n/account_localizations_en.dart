@@ -690,4 +690,8 @@ class AccountLocalizationsEn extends AccountLocalizations {
     });
     return 'This server no longer lets anyone log in with $_temp0, and your account has no other way. Ask the operator of the server.';
   }
+
+  @override
+  String get accountNoticeKeyReplacement =>
+      'The key is half replaced. Encrypted messages have to wait';
 }

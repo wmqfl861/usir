@@ -22,11 +22,14 @@
 //! It runs nothing in the background: whoever runs the sync loop passes
 //! every [`SyncItem`] to [`DeviceIdentity::handle`].
 //!
-//! Not here yet: rotating the key and restoring one that was rotated, which
-//! need more steps from C2; the rotation notice; handing the record key to a
-//! device that this one just verified, which comes with the verification of
-//! devices; and [`IdentityEvent::DevicesChanged`], which C2 does not report
-//! yet.
+//! What goes into a backup besides the archive, and what comes from one, is
+//! in `provider/backup.rs`.
+//!
+//! Not here yet: rotating the key and restoring one that was rotated from its
+//! mnemonic, which need more steps from C2; the rotation notice; handing the
+//! record key to a device that this one just verified, which comes with the
+//! verification of devices; and [`IdentityEvent::DevicesChanged`], which C2
+//! does not report yet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -67,16 +70,21 @@ use crate::seed::IdentitySeed;
 use crate::signing::PublicKey;
 use crate::{b64, key_login, key_reauth};
 
+mod backup;
 mod record_key;
 
+pub(crate) use backup::KeysTaken;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
 
 /// The profile field that holds an account's identity declaration.
 const DECLARATION_FIELD: &str = "org.usir.identity";
 /// The module of this crate's records in the archive.
-const MODULE: &str = "identity";
+pub(crate) const MODULE: &str = "identity";
 /// The record of the declaration this device signed last, as canonical JSON.
 const DECLARATION_RECORD: &str = "declaration";
+/// The record of the latest `ts` of a declaration of this device's key
+/// identity that came with a backup.
+const DECLARED_TS_RECORD: &str = "declared_ts";
 
 /// The [`IdentityProvider`] of one device.
 pub struct DeviceIdentity {
@@ -152,6 +160,11 @@ impl DeviceIdentity {
         lock(&self.subscribers).retain(|subscriber| subscriber.unbounded_send(event.clone()).is_ok());
     }
 
+    /// The archive this device remembers in.
+    pub(crate) fn archive(&self) -> &Arc<dyn Archive> {
+        &self.archive
+    }
+
     fn session_user(&self) -> Result<UserId> {
         self.matrix
             .session()
@@ -167,10 +180,7 @@ impl DeviceIdentity {
         let Some(bytes) = self.archive.record(MODULE, key).await? else {
             return Ok(None);
         };
-        // Never taken for nothing remembered: that would be a first sight.
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| UsirError::internal("what the archive remembers cannot be read"))
+        read_stored(&bytes).map(Some)
     }
 
     async fn write_record(&self, key: String, value: Option<Vec<u8>>) -> Result<()> {
@@ -373,9 +383,9 @@ impl DeviceIdentity {
     /// The `ts` of a new declaration: the start of the day (UTC), so that it
     /// does not tell when the key was rotated, but later than every
     /// declaration this key identity made before, so that contacts can tell
-    /// an old one shown again. Those are the one this device signed last and
-    /// one of the current chain in the profile, which only the current key
-    /// signs: nobody else can move it.
+    /// an old one shown again. Those are the one this device signed last, one
+    /// that came with a backup, and one of the current chain in the profile,
+    /// which only the current key signs: nobody else can move it.
     async fn next_ts(&self, own: &Own) -> Result<Timestamp> {
         let user = own.user_id.as_str();
         let last = self.last_signed().await?;
@@ -387,7 +397,8 @@ impl DeviceIdentity {
             .filter(|(keys, _)| keys == own.chain.keys());
         let now = self.clock.now().as_millis();
         let today = now - now.rem_euclid(DAY_MS);
-        let previous = last.into_iter().chain(published).map(|(_, ts)| ts).max();
+        let previous = last.into_iter().chain(published).map(|(_, ts)| ts);
+        let previous = previous.chain(self.stored(DECLARED_TS_RECORD).await?).max();
         Ok(Timestamp::from_millis(
             previous.map_or(today, |previous| today.max(previous.saturating_add(1))),
         ))
@@ -549,6 +560,7 @@ impl IdentityProvider for DeviceIdentity {
         // as it is there.
         for key in [
             DECLARATION_RECORD.to_owned(),
+            DECLARED_TS_RECORD.to_owned(),
             record_key_record(&own.user_id),
             offered_record(&own.user_id),
         ] {
@@ -777,6 +789,12 @@ impl IdentityProvider for DeviceIdentity {
 
 // ---------------------------------------------------------------------------
 // Records of the archive
+
+/// Reads what [`put_changed`] wrote. What cannot be read is never taken for
+/// nothing remembered: that would be a first sight.
+fn read_stored<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|_| UsirError::internal("what the archive remembers cannot be read"))
+}
 
 fn root_record(root_id: &str) -> String {
     format!("root/{root_id}")

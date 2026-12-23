@@ -18,17 +18,19 @@
 #
 #   MANIFEST        format, server name, version and time; no secret
 #   db.dump         pg_dump of the database, taken first: one consistent snapshot
+#   directory.dump  the same of the community directory's database, only where the
+#                   server has the directory (install.sh --directory-domain)
 #   .env            the options of install.sh
 #   secrets/        every secret but the backup key
 #   data/synapse/   Synapse's media and signing key
 #   data/caddy/     the certificates and the ACME account
 #
-# PostgreSQL's own files are not in it (the dump replaces them), nor config/,
+# PostgreSQL's own files are not in it (the dumps replace them), nor config/,
 # which install.sh writes again. A backup holds directories and regular files
 # only, which is what --unpack takes: a symbolic link (data on another disk
 # linked into place), a FIFO or a device file in the install stops the backup
 # before the dump, and what went into the archive is checked by the same rule
-# before the backup counts as made. While the archive is made, the dump lies
+# before the backup counts as made. While the archive is made, the dumps lie
 # unencrypted in <home>/backups/.stage.* on this machine, readable by root
 # only, also when --to names another disk: no plain copy reaches the place
 # where backups are kept. A run that is cut off leaves it there and the next
@@ -51,6 +53,9 @@ umask 077
 # otherwise (a new part or path, another kind of entry, another layout) needs a
 # new FORMAT, and check_manifest then has to accept the formats before it too.
 FORMAT=usir-server-backup-1
+# With directory.dump, for servers that have the community directory; all others stay
+# with the format that versions before it read too.
+FORMAT_DIRECTORY=usir-server-backup-2
 # Room left on a disk after the dump or the backup, in KiB.
 MARGIN_KB=102400
 # How long a backup waits for another one to finish, in seconds.
@@ -76,7 +81,8 @@ usage() {
 用法：sudo /opt/usir/bin/backup [--to DIR] [--keep N]
       /opt/usir/bin/backup --verify FILE [--key KEYFILE]
 
-把这台 U社 服务器备份成一个加密的文件：数据库、密钥、Synapse 的文件和证书。服务器不用停。
+把这台 U社 服务器备份成一个加密的文件：数据库（装了社群目录的，还有目录的数据库）、密钥、
+Synapse 的文件和证书。服务器不用停。
 备份用 secrets/backup_recipient 加密，只有 secrets/backup_key 解得开。这个密钥不在备份里：
 另外存一份，恢复时要用。
 
@@ -205,7 +211,7 @@ check_entries() {
         next
       }
       if (name ~ /^\// || name ~ /(^|\/)\.\.(\/|$)/ || name ~ /^secrets\/backup_key/ ||
-          name !~ /^(MANIFEST|db\.dump|\.env|\.first-invites-issued|secrets\/.*|data\/|data\/synapse\/.*|data\/caddy\/.*)$/) {
+          name !~ /^(MANIFEST|db\.dump|directory\.dump|\.env|\.first-invites-issued|secrets\/.*|data\/|data\/synapse\/.*|data\/caddy\/.*)$/) {
         print "备份文件里有不该有的内容：" name > "/dev/stderr"
         bad = 1
         next
@@ -236,7 +242,8 @@ manifest_value() {
 check_manifest() {
   local manifest domain
   manifest=$(cat)
-  grep -qx "format=$FORMAT" <<<"$manifest" || die "不认识这个备份的格式（要 $FORMAT）"
+  grep -qx -e "format=$FORMAT" -e "format=$FORMAT_DIRECTORY" <<<"$manifest" ||
+    die "不认识这个备份的格式（要 $FORMAT 或者 $FORMAT_DIRECTORY）"
   domain=$(manifest_value domain "$manifest")
   [ -n "$domain" ] || die "备份的 MANIFEST 里没有服务器名"
   [[ $domain =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "备份的 MANIFEST 里的服务器名不是一个域名"
@@ -263,6 +270,15 @@ server_of() {
 has_signing_key() {
   grep -qxF -- "- data/synapse/$1.signing.key" "$2" ||
     die "备份里没有服务器的签名密钥 data/synapse/$1.signing.key：这个备份不能用"
+}
+
+# has_directory_dump DIR ENTRIES: a backup of a server with the community directory, as
+# .env in DIR says, holds the directory's database. Without it a restore would put an
+# empty directory in its place.
+has_directory_dump() {
+  if grep -a -q "^USIR_DIRECTORY_DOMAIN='[^']" "$1/.env" && ! grep -qxF -- "- directory.dump" "$2"; then
+    die "备份里没有社群目录的数据库 directory.dump，可是设置（.env）里有目录：这个备份不能用"
+  fi
 }
 
 # list KEYFILE FILE ENTRIES: the backup decrypted once, what tar lists of it
@@ -304,6 +320,7 @@ verify() {
     die "备份文件里的 MANIFEST 和 .env 读不出来"
   domain=$(server_of "$SCRATCH")
   has_signing_key "$domain" "$SCRATCH/entries"
+  has_directory_dump "$SCRATCH" "$SCRATCH/entries"
   sha=$(sha256sum "$VERIFY" | cut -d' ' -f1)
   echo "备份没有问题：$domain，$(manifest_value created "$(cat "$SCRATCH/MANIFEST")") 做的，$files 个文件"
   echo "  SHA-256 $sha"
@@ -361,6 +378,7 @@ unpack() {
   local domain
   domain=$(server_of "$INTO")
   has_signing_key "$domain" "$SCRATCH/tree"
+  has_directory_dump "$INTO" "$SCRATCH/tree"
   tame "$INTO"
   UNPACKING=""
 }
@@ -370,7 +388,8 @@ unpack() {
 STAGE=""
 PARTIAL=""
 SCRATCH=""
-STOP_DB=0
+# The databases that start_database has started, to be stopped again.
+STARTED=()
 UNPACKING=""
 UNSAFE=""
 
@@ -379,7 +398,7 @@ cleanup() {
   if [ -n "$PARTIAL" ]; then rm -f "$PARTIAL"; fi
   if [ -n "$SCRATCH" ]; then rm -rf "$SCRATCH"; fi
   if [ -n "$UNPACKING" ]; then find "$UNPACKING" -mindepth 1 -delete 2>/dev/null || true; fi
-  if [ "$STOP_DB" = 1 ]; then compose stop db >/dev/null 2>&1 || true; fi
+  if [ "${#STARTED[@]}" -gt 0 ]; then compose stop "${STARTED[@]}" >/dev/null 2>&1 || true; fi
 }
 
 # safe_dir DIR: nobody but root (the user running this) can put anything into
@@ -441,14 +460,20 @@ psql_value() {
   compose exec -T db psql -U synapse -d synapse -Atc "$1"
 }
 
+# The same, asked of the directory's database.
+directory_psql_value() {
+  compose exec -T directory-db psql -U postgres -d directory -Atc "$1"
+}
+
+# start_database SERVICE NAME
 start_database() {
-  if [ -n "$(compose ps -q --status running db 2>/dev/null)" ]; then
+  if [ -n "$(compose ps -q --status running "$1" 2>/dev/null)" ]; then
     return 0
   fi
-  say "数据库没有在运行：先启动它，备份完再停下"
-  STOP_DB=1
-  compose up -d --wait --wait-timeout 300 db >/dev/null 2>&1 ||
-    die "数据库启动不了：cd $HOME_DIR && docker compose logs db"
+  say "${2}没有在运行：先启动它，备份完再停下"
+  STARTED+=("$1")
+  compose up -d --wait --wait-timeout 300 "$1" >/dev/null 2>&1 ||
+    die "${2}启动不了：cd $HOME_DIR && docker compose logs $1"
 }
 
 free_kb() {
@@ -464,23 +489,26 @@ need_space() {
     die "$1 所在的磁盘只剩 $((free / 1024)) MB，$3要 $((need / 1024)) MB。清出空间，或者用 --to 写到别的磁盘"
 }
 
-# Before the dump: the size of the tables without their indexes, more than the
+# Before the dumps: the size of the tables without their indexes, more than the
 # compressed dump in practice; the real size is checked again after it.
 check_room_for_dump() {
-  local kb
-  kb=$(psql_value "SELECT (coalesce(sum(pg_table_size(c.oid)), 0) / 1024)::bigint
+  local kb more=0 size="SELECT (coalesce(sum(pg_table_size(c.oid)), 0) / 1024)::bigint
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')") ||
-    die "读不到数据库的大小"
-  [[ $kb =~ ^[0-9]+$ ]] || die "读不到数据库的大小"
-  need_space "$1" "$kb" "数据库的导出"
+    WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')"
+  kb=$(psql_value "$size") || die "读不到数据库的大小"
+  if [ -n "$DIRECTORY" ]; then
+    more=$(directory_psql_value "$size") || die "读不到社群目录的数据库的大小"
+  fi
+  [[ $kb =~ ^[0-9]+$ && $more =~ ^[0-9]+$ ]] || die "读不到数据库的大小"
+  need_space "$1" $((kb + more)) "数据库的导出"
 }
 
 write_manifest() {
-  local version
+  local version format=$FORMAT
   version=$(psql_value 'SHOW server_version') || die "读不到数据库的版本"
+  if [ -n "$DIRECTORY" ]; then format=$FORMAT_DIRECTORY; fi
   {
-    echo "format=$FORMAT"
+    echo "format=$format"
     echo "domain=$DOMAIN"
     echo "revision=$(setting USIR_REVISION)"
     echo "created=$CREATED"
@@ -501,7 +529,16 @@ dump_database() {
   [ -s "$1" ] || die "数据库导出是空的"
 }
 
-# What of the install goes into a backup, after MANIFEST and db.dump.
+# The community directory's, all of it: besides the listings, the reports that wait for a
+# decision and what the operator has decided so far.
+dump_directory() {
+  say "导出社群目录的数据库"
+  compose exec -T directory-db pg_dump -U postgres -d directory --format=custom >"$1" ||
+    die "社群目录的数据库导出失败：cd $HOME_DIR && docker compose logs directory-db"
+  [ -s "$1" ] || die "社群目录的数据库导出是空的"
+}
+
+# What of the install goes into a backup, after MANIFEST and the dumps.
 set_parts() {
   PARTS=(.env secrets data/synapse data/caddy)
   if [ -e "$HOME_DIR/.first-invites-issued" ]; then PARTS+=(.first-invites-issued); fi
@@ -526,7 +563,7 @@ check_parts() {
   die "这些不是目录或普通文件，进不了备份，恢复时也会被拒绝：${shown%、}（共 ${#odd[@]} 个，在 $HOME_DIR 里）。数据放在别的磁盘上时，把那块磁盘挂载到这个位置（mount，或者 mount --bind），不要用符号链接"
 }
 
-# The archive on standard output: MANIFEST and db.dump from STAGE first, then
+# The archive on standard output: MANIFEST and the dumps from STAGE first, then
 # PARTS of the install, without the backup key or a copy of it beside it. What
 # went in is listed in STAGE/listing, the way `tar -tv` lists it. A socket is
 # left out without tar's "socket ignored", which cron would mail every night:
@@ -534,7 +571,7 @@ check_parts() {
 archive() {
   tar --numeric-owner --hard-dereference --warning=no-file-ignored --anchored \
     --exclude='secrets/backup_key*' -c -vv --index-file="$STAGE/listing" -f - \
-    -C "$STAGE" MANIFEST db.dump -C "$HOME_DIR" "${PARTS[@]}"
+    -C "$STAGE" MANIFEST db.dump ${DIRECTORY:+directory.dump} -C "$HOME_DIR" "${PARTS[@]}"
 }
 
 write_archive() {
@@ -559,6 +596,7 @@ write_archive() {
   check_entries <"$STAGE/entries" >/dev/null ||
     die "打出来的备份恢复时会被拒绝（见上面），没有留下它：打包时进来了链接、特殊文件或者别的路径"
   has_signing_key "$DOMAIN" "$STAGE/entries"
+  has_directory_dump "$HOME_DIR" "$STAGE/entries"
 }
 
 # Keep the newest KEEP backups of this server in DEST, by the time in their names.
@@ -583,6 +621,8 @@ backup() {
     die "$HOME_DIR 里上次从备份恢复还没有做完（有 $RESTORE_MARK），数据库还没有恢复，现在做的备份里没有数据。先把恢复做完：用同样的 install.sh --restore 和 --backup-key 再运行一次，然后再备份" 2
   DOMAIN=$(setting USIR_DOMAIN)
   [ -n "$DOMAIN" ] || die "$HOME_DIR/.env 里没有服务器名"
+  # The community directory's name, "" where the server has none.
+  DIRECTORY=$(setting USIR_DIRECTORY_DOMAIN)
   RECIPIENTS=$HOME_DIR/secrets/backup_recipient
   [ -s "$RECIPIENTS" ] || die "没有备份用的公钥 $RECIPIENTS：先用新版本的 install.sh 再运行一次"
   local own=$HOME_DIR/backups
@@ -602,7 +642,8 @@ backup() {
   clear_leftovers "$own"
   set_parts
   check_parts
-  start_database
+  start_database db 数据库
+  if [ -n "$DIRECTORY" ]; then start_database directory-db 社群目录的数据库; fi
   local now name dump_kb files_kb sha
   now=$(date -u +%s)
   CREATED=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)
@@ -613,7 +654,8 @@ backup() {
   STAGE=$(mktemp -d "$own/.stage.XXXXXX")
   write_manifest "$STAGE/MANIFEST"
   dump_database "$STAGE/db.dump"
-  dump_kb=$(du -k "$STAGE/db.dump" | cut -f1)
+  if [ -n "$DIRECTORY" ]; then dump_directory "$STAGE/directory.dump"; fi
+  dump_kb=$(du -ck "$STAGE"/*.dump | tail -n 1 | cut -f1)
   # -l: a hard link goes in as a copy and takes room as one.
   files_kb=$(cd "$HOME_DIR" && du -skl "${PARTS[@]}" | awk '{s += $1} END {print s + 0}')
   need_space "$DEST" $((dump_kb + files_kb)) "这次备份"
