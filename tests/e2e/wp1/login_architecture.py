@@ -5,7 +5,7 @@
 Verification 01 ("登录架构", docs/verification/01-login-architecture.md): the login
 methods of phase 1, token login, the login check, single-device takeover, the second
 verification, deactivation and the login passphrase, on hs1 of ``tools/dev/env.sh up``
-(Synapse 1.167.0 on PostgreSQL behind the module). Each run uses fresh addresses and keys:
+(Synapse 1.167 on PostgreSQL behind the module). Each run uses fresh addresses and keys:
 
 1. email: a code from Mailpit registers an account, ``m.login.token`` with the granted
    device ID logs it in; the account sets a login passphrase, without which the code of

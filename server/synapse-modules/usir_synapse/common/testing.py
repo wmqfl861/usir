@@ -42,7 +42,7 @@ T = TypeVar("T")
 #: Fixed start of the fake clock: 2026-01-01T00:00:00Z.
 START_MS = 1_767_225_600_000
 
-#: The callbacks Synapse 1.167.0 accepts from modules, by registration method.
+#: The callbacks Synapse 1.167 accepts from modules, by registration method.
 _SPAM_CHECKER_CALLBACKS = frozenset(
     {
         "check_event_for_spam",
@@ -505,7 +505,7 @@ class FakeModuleApi:
         auth_provider_id: str | None = None,
         initial_display_name: str | None = None,
     ) -> FakeLogin:
-        """``POST /_matrix/client/v3/login`` as Synapse 1.167.0 runs it.
+        """``POST /_matrix/client/v3/login`` as Synapse 1.167 runs it.
 
         With ``token``: ``m.login.token`` (the token is used up, even if the login is then
         refused). Without: any other login type that identified ``user_id`` (a password,
@@ -661,7 +661,7 @@ class FakeModuleApi:
     ) -> None:
         unknown = sorted(set(callbacks) - known)
         if unknown:
-            raise TypeError(f"Synapse 1.167.0 has no such callbacks: {unknown}")
+            raise TypeError(f"Synapse 1.167 has no such callbacks: {unknown}")
         for name, callback in callbacks.items():
             if callback is not None:
                 self.module_callbacks.setdefault(name, []).append(callback)

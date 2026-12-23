@@ -41,7 +41,7 @@ x-db: &db
     retries: 30
 
 x-synapse: &synapse
-  image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
+  image: matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
   # The image drops to uid 991 before starting Synapse; make the data volume
   # writable for it first, and copy the CA certificate of the ingress proxies
   # where it can read it (Caddy keeps its CA directory private). The keys of the
@@ -380,7 +380,7 @@ services:
   # SMS, third-party login and push: fakes/fakes.py, run with the Python of the
   # Synapse image (it has the cryptography package), so no extra image is needed.
   fakes:
-    image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
+    image: matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
     entrypoint: ["python", "-u", "/fakes/fakes.py"]
     user: "991:991"
     environment:
