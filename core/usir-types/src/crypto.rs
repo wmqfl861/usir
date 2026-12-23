@@ -396,6 +396,10 @@ pub trait CryptoGateway: Send + Sync {
     /// so the trust of other devices is never reset; a second device of the
     /// account becomes trusted only through verification (WP4). A separate
     /// step after login, never part of it.
+    ///
+    /// After a failure it is called again, and goes on where it stopped: the
+    /// server may have the identity by then, or this device alone, for which
+    /// it is not the account's yet ([`Self::own_cross_signing`]).
     async fn bootstrap_cross_signing(&self) -> Result<()>;
 
     /// The cross-signing state of the logged-in account, asked of the server.

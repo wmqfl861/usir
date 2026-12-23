@@ -47,6 +47,7 @@ use matrix_sdk::encryption::BundleImportError;
 use matrix_sdk::encryption::backups::futures::SteadyStateError;
 use matrix_sdk::encryption::identities::ManualVerifyError;
 use matrix_sdk::ruma::api::client::backup::{get_backup_info, get_latest_backup_info};
+use matrix_sdk::ruma::api::client::keys::get_keys;
 use matrix_sdk::ruma::api::error::ErrorKind as RumaErrorKind;
 use matrix_sdk::ruma::events::secret::request::SecretName;
 use matrix_sdk::ruma::events::secret_storage::key::{
@@ -776,9 +777,20 @@ impl Recovery<'_> {
         };
         let identity = public.map(UserIdentityData::Own);
         let master_key = identity.as_ref().and_then(master_key_of);
-        if let Some(master_key) = master_key.as_ref().filter(|_| has_private_keys) {
-            // Makes up for a stop right after the set-up.
-            self.held.note(self.store, master_key).await?;
+        if let Some(made) = master_key.as_ref().filter(|_| has_private_keys)
+            && !held::load(self.store).await?.contains(made)
+        {
+            // matrix-sdk keeps the identity that this device makes before the
+            // server has it, and the server may never have got it.
+            let shown = self.shown_master_key().await?;
+            if shown.as_ref() != Some(made) {
+                return Ok(OwnCrossSigning {
+                    master_key: shown,
+                    has_private_keys: false,
+                    device_signed: false,
+                });
+            }
+            self.held.note(self.store, made).await?;
         }
         Ok(OwnCrossSigning {
             master_key,
@@ -841,6 +853,24 @@ impl Recovery<'_> {
         let held = self.held_master_keys().await?;
         let replaced = master_key.is_some_and(|master_key| held::is_replaced(&held, &master_key));
         Ok(public.filter(|_| !replaced))
+    }
+
+    /// The account's master key in the answer of the server itself, whatever
+    /// matrix-sdk makes of it.
+    async fn shown_master_key(&self) -> Result<Option<MasterKey>> {
+        let mut request = get_keys::v3::Request::new();
+        request.device_keys.insert(self.user.clone(), Vec::new());
+        let shown = self
+            .client
+            .send(request)
+            .await
+            .map_err(|e| http_error("look at the own identity", &e))?;
+        let key = shown.master_keys.get(&self.user);
+        let key = key.and_then(|key| key.deserialize().ok()).and_then(|key| {
+            let key = key.keys.into_values().next()?;
+            Some(MasterKey::new(key.trim_end_matches('=')))
+        });
+        Ok(key)
     }
 
     pub(crate) async fn fetch_own_identity(&self) -> Result<()> {

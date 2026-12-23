@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What a phone does on its own after the login ([`DeviceIdentity::set_up`]):
+//! whether the 12 words alone bring everything back afterwards, wherever it
+//! was interrupted, and what it leaves to the user.
+
+use futures::poll;
+use usir_types::crypto::RecoveryState;
+use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule};
+use usir_types::{EventId, MatrixGateway as _};
+
+use super::*;
+
+type Real<'a> = Phone<'a, RealIdentityHarness>;
+
+const DEFAULT_KEY: &str = "m.secret_storage.default_key";
+const MASTER_SECRET: &str = "m.cross_signing.master";
+const BACKUP_SECRET: &str = "m.megolm_backup.v1";
+const DAY: Duration = Duration::from_millis(DAY_MS as u64);
+
+/// What a phone asks for that has nothing left to do.
+const LOOKS: [&str; 3] = ["own_cross_signing", "own_cross_signing", "profile_field"];
+/// And once a day.
+const DAILY_LOOKS: [&str; 6] = [LOOKS[0], LOOKS[1], LOOKS[2], "recover", "recovery_state", "secret"];
+
+/// The phone that has just registered a new key identity.
+async fn registered<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> Real<'a> {
+    let mut phone = setup.phone(seed);
+    let new = phone.identity.create_key_identity(SERVER, MnemonicLanguage::English);
+    let new = new.await.unwrap();
+    phone.mnemonic = Some(new.mnemonic.expose().to_owned());
+    phone.log_in(&setup.server, &new.identity.user_id).await;
+    phone
+}
+
+/// Another phone, where the 12 words of the key identity on `phone` were
+/// typed.
+async fn with_the_words_of<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>, seed: u64) -> Real<'a> {
+    let mut next = setup.phone(seed);
+    let words = phone.mnemonic.clone().expect("a key identity made on this phone");
+    next.identity.restore_key_identity(&words, SERVER).await.unwrap();
+    next.log_in(&setup.server, &phone.user_id()).await;
+    next.mnemonic = Some(words);
+    next
+}
+
+/// The account data that describes the default key of the secret storage of
+/// `user`.
+fn default_key(setup: &Setup<'_, RealIdentityHarness>, user: &UserId) -> String {
+    let default = setup.server.account_data(user, DEFAULT_KEY).expect("a default key");
+    format!("m.secret_storage.key.{}", default["key"].as_str().unwrap())
+}
+
+/// `phone` writes an encrypted message, and has uploaded its room key when
+/// there is a key backup.
+async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
+    let room = phone.client.create_room(CreateRoom::default()).await.unwrap();
+    phone.client.sync_once(Duration::ZERO).await.unwrap();
+    let rule = KeyRule::Community { space: room.clone() };
+    phone.client.set_key_rule(&room, rule).await.unwrap();
+    let text = json!({ "msgtype": "m.text", "body": "from the first phone" });
+    let sent = phone.client.send_message(&room, "m.room.message", text).await.unwrap();
+    phone.client.sync_once(Duration::ZERO).await.unwrap();
+    (room, sent)
+}
+
+async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
+    let event = phone.client.event(room, event).await.unwrap();
+    matches!(event.encryption, EventEncryption::Decrypted { .. })
+}
+
+/// Everything on `phone` comes back on another one with the 12 words alone:
+/// the messages, the identity that contacts know, and the records of chats.
+async fn comes_back(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, seed: u64, what: &str) {
+    let (room, record) = dm();
+    let sealed = phone.identity.seal(CTX, &room, &record).await.expect(what);
+    let message = write_message(phone).await;
+    let declared = setup.harness.network.profile(&phone.user_id());
+    assert!(declared.is_some(), "{what}");
+
+    let next = with_the_words_of(setup, phone, seed).await;
+    next.client.sync_once(Duration::ZERO).await.unwrap();
+    assert!(!reads_message(&next, &message).await, "{what}");
+    assert_eq!(next.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    assert!(reads_message(&next, &message).await, "{what}");
+    assert_eq!(next.master_key().await, phone.master_key().await, "{what}");
+    let own = next.client.own_cross_signing().await.unwrap();
+    assert!(own.has_private_keys && own.device_signed, "{what}: {own:?}");
+    let opened = next.identity.unseal(CTX, &room, &sealed).await.unwrap();
+    assert_eq!(opened, Unsealed::Record(record), "{what}");
+    let checked = next.identity.check_own_declaration().await.unwrap();
+    assert_eq!(checked, OwnDeclaration::Published, "{what}");
+    assert_eq!(setup.harness.network.profile(&phone.user_id()), declared, "{what}");
+}
+
+/// The 12 words bring everything back from the moment on when the phone that
+/// made them says that it is ready.
+#[test]
+fn a_new_key_identity_comes_back_with_its_words_alone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1200).await;
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        let mut events = alice.identity.subscribe();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(drain(&mut events), [IdentityEvent::RecordKeyChanged]);
+        comes_back(&setup, &alice, 1201, "the first phone").await;
+    });
+}
+
+/// Nothing is done twice, on any start; secret storage, which takes a phone a
+/// second to open, is looked at once a day.
+#[test]
+fn what_is_done_stays_done() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1210).await;
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        // Two at a time do it once as well.
+        let (one, other) = join(alice.identity.set_up(), alice.identity.set_up()).await;
+        assert_eq!((one.unwrap(), other.unwrap()), (SetUp::Ready, SetUp::Ready));
+        let asked = harness.network.requests();
+        for once in ["enable_recovery", "reset_key_backup", "restore_room_keys_from_backup"] {
+            assert_eq!(asked.iter().filter(|asked| **asked == once).count(), 1, "{asked:?}");
+        }
+        let next = with_the_words_of(&setup, &alice, 1211).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        for phone in [&alice, &next] {
+            harness.network.requests();
+            for identity in [&phone.identity, &restarted(&phone.identity)] {
+                assert_eq!(identity.set_up().await.unwrap(), SetUp::Ready);
+                assert_eq!(harness.network.requests(), LOOKS);
+            }
+        }
+        // A clock that was set back does not put it off.
+        for (forward, asks) in [
+            (DAY - Duration::from_millis(1), &LOOKS[..]),
+            (Duration::from_millis(1), &DAILY_LOOKS),
+            (Duration::from_millis(1), &LOOKS),
+        ] {
+            harness.clock.advance(forward);
+            assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+            assert_eq!(harness.network.requests(), asks, "{forward:?}");
+        }
+        harness.clock.set(Timestamp::from_millis(START));
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(harness.network.requests(), DAILY_LOOKS);
+    });
+}
+
+/// A connection that breaks at any request, whether or not the server still
+/// heard of it, leaves nothing out and nothing half done: the same call
+/// again goes on, on the first phone as on the next.
+#[test]
+fn it_goes_on_wherever_the_connection_broke() {
+    block_on(async {
+        for is_next in [false, true] {
+            for heard in [false, true] {
+                for answered in 0.. {
+                    let what = format!("next phone: {is_next}, answered: {answered}, heard: {heard}");
+                    let harness = RealIdentityHarness::new();
+                    let setup = Setup::new(&harness);
+                    let mut alice = registered(&setup, 1220).await;
+                    alice.client.sync_once(Duration::ZERO).await.unwrap();
+                    if is_next {
+                        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+                        alice = with_the_words_of(&setup, &alice, 1221).await;
+                        alice.client.sync_once(Duration::ZERO).await.unwrap();
+                    }
+                    harness.network.requests();
+                    harness.network.break_after(answered, heard);
+                    let set_up = alice.identity.set_up().await;
+                    if harness.network.is_whole() {
+                        assert_eq!(set_up.unwrap(), SetUp::Ready);
+                        assert!(answered >= 6, "{what}");
+                        break;
+                    }
+                    match set_up {
+                        // Other phones find the record key by themselves.
+                        Ok(set_up) => {
+                            assert_eq!(set_up, SetUp::Ready, "{what}");
+                            assert_eq!(harness.network.requests()[answered], "devices", "{what}");
+                        }
+                        Err(error) => assert!(error.is_retryable(), "{what}: {error:?}"),
+                    }
+                    if answered % 2 == 0 {
+                        alice.identity = restarted(&alice.identity);
+                    }
+                    assert_eq!(alice.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
+                    comes_back(&setup, &alice, 1222, &what).await;
+                }
+            }
+        }
+    });
+}
+
+/// The same when the app is closed at any moment.
+#[test]
+fn it_goes_on_wherever_the_app_was_closed() {
+    block_on(async {
+        for turns in 1.. {
+            let what = format!("closed after {turns} turns");
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let mut alice = registered(&setup, 1230).await;
+            alice.client.sync_once(Duration::ZERO).await.unwrap();
+            let is_done = {
+                let mut set_up = Box::pin(alice.identity.set_up());
+                let mut is_done = false;
+                for _ in 0..turns {
+                    is_done = poll!(&mut set_up).is_ready();
+                }
+                is_done
+            };
+            if is_done {
+                assert!(turns > 30, "{what}");
+                break;
+            }
+            alice.identity = restarted(&alice.identity);
+            assert_eq!(alice.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
+            comes_back(&setup, &alice, 1231, &what).await;
+        }
+    });
+}
+
+/// The answer to the upload of a new identity is lost: the phone has the keys
+/// and has not signed itself. It goes on with them, and makes no others.
+#[test]
+fn a_new_identity_that_the_server_has_is_not_made_again() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1235).await;
+        let user = alice.user_id();
+        setup.server.lose_next_identity_answer(&user).unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap_err().kind, ErrorKind::Network);
+        let made = setup.server.shown_identity(&user).expect("the server has it");
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(setup.server.shown_identity(&user), Some(made));
+        comes_back(&setup, &alice, 1236, "after the answer was lost").await;
+    });
+}
+
+/// What the server lost of the backup is there again a day later at the
+/// latest, as long as the phone still has it.
+#[test]
+fn what_the_server_lost_comes_back() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1240).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let forget = |secret: &str| setup.server.set_account_data(&user, secret, None).unwrap();
+        let version = || setup.server.key_backup(&user, None).map(|backup| backup.version);
+        for (seed, lost) in (1241..).zip([
+            &[DEFAULT_KEY][..],
+            &[MASTER_SECRET],
+            &[BACKUP_SECRET],
+            &[RECORD_KEY_SECRET],
+            &[DEFAULT_KEY, MASTER_SECRET, BACKUP_SECRET, RECORD_KEY_SECRET],
+            &["the key backup"],
+        ]) {
+            let what = format!("without {lost:?}");
+            for lost in lost {
+                match *lost {
+                    "the key backup" => {
+                        let version = version().expect("there is one");
+                        setup.server.delete_key_backup(&user, &version).unwrap();
+                    }
+                    secret => forget(secret),
+                }
+            }
+            harness.clock.advance(DAY);
+            assert_eq!(alice.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
+            comes_back(&setup, &alice, seed, &what).await;
+        }
+        // One that does not keep it either is an error, until it does.
+        setup.server.lose_account_data_writes(&user, MASTER_SECRET, 1).unwrap();
+        forget(MASTER_SECRET);
+        harness.clock.advance(DAY);
+        let error = alice.identity.set_up().await.unwrap_err();
+        assert_eq!(error.code, matrix_codes::RECOVERY_INCOMPLETE);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(alice.client.recovery_state().await.unwrap(), RecoveryState::Enabled);
+    });
+}
+
+/// The declaration goes out again when the profile does not have it, and
+/// what a server does not keep does not hold up the rest.
+#[test]
+fn a_declaration_that_is_missing_is_published() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1250).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.network.keep_declarations(&user, false);
+        let error = alice.identity.set_up().await.unwrap_err();
+        assert_eq!(
+            code(error),
+            (ErrorKind::Unavailable, codes::DECLARATION_NOT_KEPT.into())
+        );
+        // Everything else is there.
+        harness.network.requests();
+        alice.identity.set_up().await.unwrap_err();
+        let asked = harness.network.requests();
+        assert_eq!(asked[..3], LOOKS);
+        assert_eq!(asked[3..], ["own_cross_signing", "set_profile_field", "profile_field"]);
+        harness.network.keep_declarations(&user, true);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let declared = harness.network.profile(&user);
+        harness.network.set_declaration(&user, None);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(harness.network.profile(&user), declared);
+        comes_back(&setup, &alice, 1251, "after the declaration was gone").await;
+    });
+}
+
+/// Only what the user has opens the secret storage of a regular account: a
+/// new phone waits for it, and then fetches the room keys.
+#[test]
+fn a_regular_account_waits_for_the_user() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let client = setup.server.logged_in_client(&regular("alice")).await;
+        let alice = setup.phone_of(client, 1260);
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        for asks in [
+            &[
+                "own_cross_signing",
+                "recovery_state",
+                "bootstrap_cross_signing",
+                "own_cross_signing",
+                "restore_room_keys_from_backup",
+            ][..],
+            &["own_cross_signing"],
+        ] {
+            assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+            assert_eq!(harness.network.requests(), asks);
+        }
+        assert_eq!(harness.network.profile(&alice.user_id()), None);
+        assert_eq!(alice.client.recovery_state().await.unwrap(), RecoveryState::Disabled);
+        let password = passphrase("the recovery password of Alice");
+        alice.client.enable_recovery(&password).await.unwrap();
+        alice.client.reset_key_backup(&password).await.unwrap();
+        let message = write_message(&alice).await;
+
+        let next = setup.phone_of(setup.server.logged_in_client(&regular("alice")).await, 1261);
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.network.requests();
+        for _ in 0..2 {
+            assert_eq!(next.identity.set_up().await.unwrap(), SetUp::NotHeld);
+            assert_eq!(harness.network.requests(), ["own_cross_signing"]);
+        }
+        next.client.recover(&password).await.unwrap();
+        assert!(!reads_message(&next, &message).await);
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(reads_message(&next, &message).await);
+
+        // Without the key of the backup it asks again each time: the user may
+        // have brought it by then.
+        setup.server.add_key_backup(&alice.user_id()).unwrap();
+        let third = setup.phone_of(setup.server.logged_in_client(&regular("alice")).await, 1262);
+        third.client.sync_once(Duration::ZERO).await.unwrap();
+        let mut keys = alice.client.export_private_keys().await.unwrap();
+        keys.key_backup = None;
+        third.client.import_private_keys(&keys).await.unwrap();
+        harness.network.requests();
+        for _ in 0..2 {
+            assert_eq!(third.identity.set_up().await.unwrap(), SetUp::Ready);
+            let asked = ["own_cross_signing", "restore_room_keys_from_backup"];
+            assert_eq!(harness.network.requests(), asked);
+        }
+    });
+}
+
+/// The room keys of a phone that has not synced yet are fetched later: it
+/// knows no rooms so far.
+#[test]
+fn the_room_keys_need_a_sync() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1265).await;
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let message = write_message(&alice).await;
+        let next = with_the_words_of(&setup, &alice, 1266).await;
+        let error = next.identity.set_up().await.unwrap_err();
+        assert_eq!(code(error), (ErrorKind::Conflict, matrix_codes::NOT_SYNCED.into()));
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.network.requests();
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        let asked = [&LOOKS[..], &["restore_room_keys_from_backup"]].concat();
+        assert_eq!(harness.network.requests(), asked);
+        assert!(reads_message(&next, &message).await);
+    });
+}
+
+/// The account data that the server shows for `user` from now on is what it
+/// was when this was called.
+fn rollback<'a>(setup: &'a Setup<'_, RealIdentityHarness>, user: &UserId) -> impl Fn() + use<'a> {
+    let (server, user) = (&setup.server, user.clone());
+    let identity = server.shown_identity(&user).expect("an identity");
+    let names = [
+        DEFAULT_KEY,
+        MASTER_SECRET,
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        BACKUP_SECRET,
+        RECORD_KEY_SECRET,
+    ];
+    let names = names.into_iter().map(str::to_owned).chain([default_key(setup, &user)]);
+    let data: Vec<_> = names.map(|name| (server.account_data(&user, &name), name)).collect();
+    move || {
+        server.show_identity(&user, &identity).unwrap();
+        for (content, name) in &data {
+            server.set_account_data(&user, name, content.clone()).unwrap();
+        }
+    }
+}
+
+/// A server brings back the identity from before a reset together with its
+/// secret storage, which the same seed opens. A phone that held the later
+/// one leaves that to the user: whoever the reset was against may have the
+/// earlier keys.
+#[test]
+fn an_identity_from_before_a_reset_is_not_taken() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let old = registered(&setup, 1270).await;
+        old.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(old.identity.set_up().await.unwrap(), SetUp::Ready);
+        let roll_back = rollback(&setup, &old.user_id());
+        setup.reset_cross_signing(&old).await;
+        assert_eq!(old.identity.set_up().await.unwrap(), SetUp::Ready);
+        let made = old.master_key().await;
+
+        let new = with_the_words_of(&setup, &old, 1271).await;
+        new.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(new.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(new.master_key().await, made);
+        roll_back();
+        for phone in [&old, &new] {
+            harness.network.requests();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld);
+            assert_eq!(harness.network.requests(), ["own_cross_signing"]);
+            let own = phone.client.own_cross_signing().await.unwrap();
+            assert!(!own.has_private_keys, "{own:?}");
+        }
+    });
+}
+
+/// Secret storage is filled only by a device that holds an identity. A server
+/// that shows it, but no identity, does not get a new one.
+#[test]
+fn a_hidden_identity_is_not_replaced() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let full = setup.regular_account("full", 1280).await;
+        let password = passphrase("the recovery password of Alice");
+        full.client.enable_recovery(&password).await.unwrap();
+        let default = setup.server.account_data(&full.user_id(), DEFAULT_KEY);
+        let name = default_key(&setup, &full.user_id());
+        let key = setup.server.account_data(&full.user_id(), &name);
+
+        let key_identity = registered(&setup, 1281).await;
+        let alice = setup.phone_of(setup.server.logged_in_client(&regular("alice")).await, 1282);
+        for phone in [key_identity, alice] {
+            let user = phone.user_id();
+            setup
+                .server
+                .set_account_data(&user, DEFAULT_KEY, default.clone())
+                .unwrap();
+            setup.server.set_account_data(&user, &name, key.clone()).unwrap();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld);
+            assert_eq!(setup.server.shown_identity(&user), None);
+        }
+    });
+}
+
+/// When the server does not give back what the words open, nothing is made
+/// in its place: the user decides whether to start over.
+#[test]
+fn a_backup_that_does_not_open_is_left_to_the_user() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1290).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let made = alice.master_key().await;
+        let next = with_the_words_of(&setup, &alice, 1291).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        let key = default_key(&setup, &user);
+        for (secret, code) in [
+            (key.as_str(), matrix_codes::RECOVERY_DISABLED),
+            (MASTER_SECRET, matrix_codes::RECOVERY_INCOMPLETE),
+        ] {
+            let shown = setup.server.account_data(&user, secret);
+            setup.server.set_account_data(&user, secret, None).unwrap();
+            let recovery = next.identity.recovery_secret().await.unwrap();
+            assert_eq!(next.client.recover(&recovery).await.unwrap_err().code, code);
+            harness.network.requests();
+            assert_eq!(next.identity.set_up().await.unwrap(), SetUp::NotHeld);
+            // Read twice, and nothing written.
+            assert_eq!(harness.network.requests(), ["own_cross_signing", "recover", "recover"]);
+            setup.server.set_account_data(&user, secret, shown).unwrap();
+        }
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(next.master_key().await, made);
+    });
+}
+
+/// After a rotation what the new seed opens is filled anew, also on another
+/// phone. Halfway through one nothing is written, and it goes on from there.
+#[test]
+fn a_rotated_key_gets_a_backup_of_its_own() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1300).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let before = sealed_with(&alice.identity).await;
+        let version = || setup.server.key_backup(&user, None).expect("a key backup").version;
+        let first = version();
+
+        harness.rotate_key(&setup.server, &alice.identity).await;
+        let halfway = setup.on_a_new_phone(&alice, 1301).await;
+        halfway.client.sync_once(Duration::ZERO).await.unwrap();
+        for phone in [&alice, &halfway] {
+            harness.network.requests();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotReset);
+            let asked = harness.network.requests();
+            let writes = ["set_secret", "enable_recovery", "reset_key_backup", "set_profile_field"];
+            assert!(!asked.iter().any(|asked| writes.contains(asked)), "{asked:?}");
+        }
+
+        setup.go_on_with_rotation(&alice).await;
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_ne!(version(), first);
+        assert_ne!(sealed_with(&alice.identity).await, before);
+        let message = write_message(&alice).await;
+        let next = setup.on_a_new_phone(&alice, 1302).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(reads_message(&next, &message).await);
+        assert_eq!(sealed_with(&next.identity).await, sealed_with(&alice.identity).await);
+
+        // What the server hides now is not written again: this device cannot
+        // tell that all it holds was made after the rotation.
+        setup
+            .server
+            .set_account_data(&user, &default_key(&setup, &user), None)
+            .unwrap();
+        harness.clock.advance(DAY);
+        harness.network.requests();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(harness.network.requests(), [&LOOKS[..], &["recover"]].concat());
+
+        // An account that never had an identity gets it with the rotation.
+        let carol = registered(&setup, 1303).await;
+        harness.rotate_key(&setup.server, &carol.identity).await;
+        assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::NotReset);
+        assert_eq!(setup.server.shown_identity(&carol.user_id()), None);
+    });
+}
+
+/// A declaration that somebody else signed with this key identity's own key,
+/// or with one it replaced, stays where the user can be told about it, and
+/// nothing new goes where that key leads. What is there is fetched.
+#[test]
+fn someone_elses_declaration_is_not_covered_up() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1310).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let message = write_message(&alice).await;
+        let next = with_the_words_of(&setup, &alice, 1311).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        let signed = FakeDeclaration::Signed {
+            user_id: user.clone(),
+            chain: vec![alice.chain().await[0].clone(), setup.stranger_key(1312).await],
+            master_key: alice.master_key().await,
+            master_signed: true,
+            ts: START,
+        };
+        harness.network.set_declaration(&user, Some(signed.clone()));
+        let shown = harness.network.profile(&user);
+        harness.clock.advance(DAY);
+        let takes = [LOOKS[0], "recover", LOOKS[1], LOOKS[2], "restore_room_keys_from_backup"];
+        for (phone, asks) in [(&alice, &LOOKS[..]), (&next, &takes)] {
+            assert_eq!(
+                phone.identity.check_own_declaration().await.unwrap(),
+                OwnDeclaration::Leaked
+            );
+            harness.network.requests();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+            assert_eq!(harness.network.requests(), asks);
+            assert_eq!(harness.network.profile(&user), shown);
+        }
+        assert!(reads_message(&next, &message).await);
+
+        setup.rotate(&alice).await;
+        harness.network.set_declaration(&user, Some(signed));
+        let foreign = OwnDeclaration::Foreign {
+            names_master_key: false,
+        };
+        assert_eq!(alice.identity.check_own_declaration().await.unwrap(), foreign);
+        harness.network.requests();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let asked = [&LOOKS[..], &["restore_room_keys_from_backup"]].concat();
+        assert_eq!(harness.network.requests(), asked);
+        assert_eq!(harness.network.profile(&user), shown);
+
+        // Once it is gone, the rest is done.
+        harness.network.set_declaration(&user, None);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        let message = write_message(&alice).await;
+        let last = setup.on_a_new_phone(&alice, 1313).await;
+        last.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(last.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(reads_message(&last, &message).await);
+    });
+}
+
+/// Without a key that it can use the phone of a key identity makes nothing:
+/// it could not be brought back. And a key rotation under way makes all of it
+/// itself.
+#[test]
+fn without_a_usable_key_nothing_is_made() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let another = registered(&setup, 1320).await;
+        let nothing = async |phone: &Real<'_>, expected: &str| {
+            harness.network.requests();
+            assert_eq!(phone.identity.set_up().await.unwrap_err().code, expected);
+            assert_eq!(harness.network.requests(), [""; 0], "{expected}");
+            assert_eq!(setup.server.shown_identity(&phone.user_id()), None, "{expected}");
+        };
+        let without = setup.phone(1321);
+        assert_eq!(
+            without.identity.set_up().await.unwrap_err().code,
+            client_codes::NO_SESSION
+        );
+        without.log_in(&setup.server, &another.user_id()).await;
+        nothing(&without, codes::NO_KEY_IDENTITY).await;
+        let other = setup.phone(1322);
+        let made = other.identity.create_key_identity(SERVER, MnemonicLanguage::English);
+        made.await.unwrap();
+        other.log_in(&setup.server, &another.user_id()).await;
+        nothing(&other, codes::OTHER_ACCOUNT).await;
+        for (seed, newer, expected) in [
+            (1323, false, codes::KEY_IDENTITY_UNREADABLE),
+            (1324, true, codes::KEY_IDENTITY_NEWER),
+        ] {
+            let phone = registered(&setup, seed).await;
+            harness.make_key_identity_unreadable(&phone.identity, newer).await;
+            nothing(&phone, expected).await;
+        }
+        let rotating = registered(&setup, 1325).await;
+        rotating.client.pause_for_key_rotation().await.unwrap();
+        nothing(&rotating, matrix_codes::KEY_ROTATION_UNDER_WAY).await;
+        rotating.client.resume_after_key_rotation().await.unwrap();
+        assert_eq!(
+            rotating.identity.set_up().await.unwrap_err().code,
+            matrix_codes::NOT_SYNCED
+        );
+        assert_ne!(setup.server.shown_identity(&rotating.user_id()), None);
+    });
+}

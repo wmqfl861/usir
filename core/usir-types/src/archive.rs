@@ -93,6 +93,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "record_key/", false),
     record("identity", "root/", true),
     record("identity", "scan/", true),
+    record("identity", "set_up", false),
     // The direct chats (WP5).
     record("dm", "block/", true),
     record("dm", "delivery/", true),
