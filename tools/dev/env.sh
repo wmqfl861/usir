@@ -27,6 +27,10 @@
 # bundle> lets the builds of the directory and of the back end's pages download
 # their crates and npm packages (compose.build-ca.yaml).
 #
+# USIR_DEV_DIRECTORY_IMAGE=<file> is for CI, which keeps the image of the directory
+# between runs: `up` takes it from that file, or builds it and writes the file.
+# Nothing here checks that the file fits the sources: the caller names it by them.
+#
 # In the cloud development container the Docker daemon is installed but not
 # running; `up` starts it when run as root. See README.md for the details.
 
@@ -78,19 +82,28 @@ ensure_docker() {
   exit 1
 }
 
+# Whether the image of the directory comes from a file, see above.
+directory_kept() {
+  [ -n "${USIR_DEV_DIRECTORY_IMAGE:-}" ] && [ -f "$USIR_DEV_DIRECTORY_IMAGE" ]
+}
+
 # The images that come from registries: those of the services, except the ones
 # built here (the directory, the back end's pages), and the base images (FROM)
 # of those builds.
 registry_images() {
+  local kept=""
+  if directory_kept; then kept=directory; fi
   compose config --format json | python3 -c '
 import json, re, sys
 from pathlib import Path
 
 images = set()
-for service in json.load(sys.stdin)["services"].values():
+for name, service in json.load(sys.stdin)["services"].items():
     build = service.get("build")
     if build is None:
         images.add(service["image"])
+        continue
+    if name == sys.argv[1]:
         continue
     stages = set()
     dockerfile = Path(build["context"], build.get("dockerfile", "Dockerfile"))
@@ -102,7 +115,7 @@ for service in json.load(sys.stdin)["services"].values():
             if found.group(2):
                 stages.add(found.group(2))
 print("\n".join(sorted(images)))
-'
+' "$kept"
 }
 
 # Docker Hub limits anonymous pulls per address, and the development container
@@ -133,6 +146,19 @@ images_present() {
   for image in $(registry_images); do
     docker image inspect "$image" >/dev/null 2>&1 || return 1
   done
+}
+
+# The directory and the back end's pages, from the working tree; unchanged sources
+# come from the build cache.
+build_images() {
+  if directory_kept; then
+    docker load --quiet --input "$USIR_DEV_DIRECTORY_IMAGE" && compose build admin-ui
+    return
+  fi
+  compose build || return
+  if [ -n "${USIR_DEV_DIRECTORY_IMAGE:-}" ]; then
+    docker save --output "$USIR_DEV_DIRECTORY_IMAGE" usir-dev-directory
+  fi
 }
 
 check_limits() {
@@ -308,9 +334,7 @@ case "$cmd" in
     if ! images_present; then
       pull_images
     fi
-    # The directory and the back end's pages, from the working tree; unchanged
-    # sources come from the cache.
-    if ! compose build; then
+    if ! build_images; then
       echo "error: building the images failed. Behind a proxy that re-terminates TLS," >&2
       echo "set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
       exit 1

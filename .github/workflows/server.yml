@@ -40,14 +40,28 @@ jobs:
     name: devserver
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      USIR_DEV_DIRECTORY_IMAGE: /tmp/usir-dev-directory.tar
     steps:
       - uses: actions/checkout@v6
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
+      # The release build of the directory takes a minute and a half, so its image is kept,
+      # by all that it is built from (server/directory/Dockerfile.dockerignore).
+      - id: directory
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: dev-directory-${{ hashFiles('server/directory/Dockerfile*', 'server/directory/rust-toolchain.toml', 'server/directory/Cargo.toml', 'server/directory/Cargo.lock', 'server/directory/migrations/**', 'server/directory/src/**', 'core/usir-types/src/error_codes.rs', 'core/usir-types/src/constants.rs') }}
       - name: start the dev environment (loose rate limits)
         run: tools/dev/env.sh up
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.directory.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: ${{ steps.directory.outputs.cache-primary-key }}
       - name: smoke test
         run: tools/dev/env.sh smoke
       # The same environment with the rate limits of the configuration baseline.

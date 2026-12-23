@@ -65,7 +65,7 @@ pub(super) struct RecordKeyMemory {
 /// The account a record key belongs to, and the keys of it that it goes
 /// with: once the account has others, the record key counts as none.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Owner {
+pub(super) struct Owner {
     user: UserId,
     /// The account's master key, whose private keys this device holds: it
     /// changes when the account resets its cryptographic identity.
@@ -77,7 +77,7 @@ struct Owner {
 
 impl Owner {
     /// The keys as the archive writes them after the record key.
-    fn keys(&self) -> Vec<u8> {
+    pub(super) fn keys(&self) -> Vec<u8> {
         let keys = [Some(self.master_key), self.current_key];
         keys.into_iter().flatten().flatten().collect()
     }
@@ -95,7 +95,7 @@ pub(super) struct Account {
 }
 
 impl Account {
-    fn owner(&self) -> Option<Owner> {
+    pub(super) fn owner(&self) -> Option<Owner> {
         Some(Owner {
             user: self.user.clone(),
             master_key: self.master_key?,

@@ -95,6 +95,12 @@
 //!   in all, before it goes through the server; once the peer did not answer
 //!   the next ones do not wait. When only the peer can help, its phone is
 //!   asked to say when its app opens.
+//! - A nudge asks the peer to open the app ([`Engine::nudge`]). It says
+//!   nothing, so it goes through the server whatever the settings say. It is
+//!   no message: it has no number, gets no receipt and is not tried again.
+//!   When one comes in, nothing changes here. The server wakes the phone for
+//!   it by a push rule of the account, which the engine keeps there for as
+//!   long as the user wants to be asked ([`ACCEPT_NUDGES`]).
 //! - What the user takes back is gone from this phone at once. If it may have
 //!   left, the peer's phone is told, whatever the settings say, and the
 //!   server is asked to delete every copy that this phone knows of, one that
@@ -102,8 +108,8 @@
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
 //!
-//! Still to come: restoring the registration from peer records, files,
-//! reminders, and the block list on the server (C2 has no call for it yet).
+//! Still to come: restoring the registration from peer records, files, and
+//! the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -112,6 +118,7 @@ mod incoming;
 mod jobs;
 mod link;
 mod messages;
+mod nudges;
 mod peers;
 mod progress;
 mod recalls;
@@ -139,7 +146,7 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, Result, Rng, Signaling, Timestamp, UserId, UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, Signaling, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -166,12 +173,19 @@ pub const HIDE_IP: &str = "privacy.hide_ip";
 /// phone declines them by itself. Requests that name no community, as those
 /// by link or QR code, show either way.
 pub const COMMUNITY_REQUESTS: &str = "privacy.requests_from_communities";
+/// The setting whether the peers may ask this account to come online, a
+/// boolean; `true` until the user sets it. The server does the asking, by a
+/// push rule of the account that the engine writes or removes as soon as
+/// there is a network.
+pub const ACCEPT_NUDGES: &str = "privacy.accept_nudges";
 
 /// What the engine works with.
 #[derive(Clone)]
 pub struct Deps {
     /// The homeserver.
     pub matrix: Arc<dyn MatrixGateway>,
+    /// What it wakes this phone for.
+    pub push_rules: Arc<dyn PushRules>,
     /// Identities of contacts and sealed records.
     pub identity: Arc<dyn IdentityProvider>,
     /// The local archive.
@@ -335,6 +349,7 @@ enum Command {
     SendNow(ConversationId, MessageId, Reply<()>),
     Recall(ConversationId, MessageId, Reply<()>),
     MarkRead(ConversationId, Reply<()>),
+    Nudge(ConversationId, Reply<()>),
     SetNeverServer(ConversationId, Option<bool>, Reply<()>),
     SetHideIp(ConversationId, Option<bool>, Reply<()>),
     Block {
@@ -566,6 +581,25 @@ impl Engine {
             .await
     }
 
+    /// Asks the peer of an active chat to open its app: its phone shows who
+    /// asks, unless the peer turned that off, of which nobody hears. Whether
+    /// the peer is online, the call does not say either; it ends when the
+    /// server has the nudge. That goes through the server also when "never
+    /// through the server" is on, as it says nothing.
+    ///
+    /// The user can do so three times an hour for each peer. Beyond that it
+    /// fails with `RateLimited` (`USIR_DM_NUDGE_LIMIT_EXCEEDED`) and the time
+    /// after which it goes again. The server may allow fewer, and then
+    /// refuses in the same way.
+    ///
+    /// Fails as [`Engine::send`] does when no message can be sent, and with
+    /// [`codes::IDENTITY_UNCONFIRMED`], [`codes::IDENTITY_UPDATING`] or
+    /// [`codes::IDENTITY_REFUSED`]. Without a network it fails with
+    /// `Network` and is not tried again.
+    pub async fn nudge(&self, chat: &ConversationId) -> Result<()> {
+        self.call(|reply| Command::Nudge(chat.clone(), reply)).await
+    }
+
     /// The user has seen the messages of a chat: none is unread.
     pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
@@ -636,7 +670,9 @@ impl Engine {
 /// Something for every change of the settings that the engine goes by.
 fn settings_changes(archive: &dyn Archive) -> BoxStream<'static, ()> {
     let is_ours = |change: &ArchiveChange| match change {
-        ArchiveChange::SettingChanged { key } => [NEVER_SERVER, HIDE_IP, COMMUNITY_REQUESTS].contains(&key.as_str()),
+        ArchiveChange::SettingChanged { key } => {
+            [NEVER_SERVER, HIDE_IP, COMMUNITY_REQUESTS, ACCEPT_NUDGES].contains(&key.as_str())
+        }
         _ => false,
     };
     let changes = archive.changes();

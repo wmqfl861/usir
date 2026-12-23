@@ -89,8 +89,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: app-analyze-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: app-analyze-
+          key: app-analyze-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: app-analyze-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: dependencies
         working-directory: app
         run: flutter pub get
@@ -115,7 +115,7 @@ jobs:
           python3 tools/fonts/golden_font.py coverage
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
@@ -145,8 +145,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: app-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: app-test-
+          key: app-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: app-test-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: core library for Linux
         working-directory: core
         run: cargo build -p usir-ffi --locked
@@ -154,8 +154,9 @@ jobs:
         working-directory: app
         run: flutter pub get
       - name: against the mock core
+        # On its own, flutter test uses half of the processors.
         working-directory: app
-        run: flutter test --exclude-tags host-core
+        run: flutter test --concurrency "$(nproc)" --exclude-tags host-core
       - name: against the core library
         working-directory: app
         run: flutter test --tags host-core
@@ -169,7 +170,7 @@ jobs:
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:

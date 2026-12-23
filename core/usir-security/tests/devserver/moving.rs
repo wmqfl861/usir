@@ -43,10 +43,10 @@ fn a_key_identity_moves_from_phone_to_phone() {
         let created = old.identity.create_key_identity(&server, MnemonicLanguage::English);
         let created = created.await.expect("create a key identity");
         old.log_in(&world.key_login(&old, true).await).await;
-        old.matrix.bootstrap_cross_signing().await.expect("cross-signing");
-        old.identity.publish_declaration().await.expect("publish");
-        old.identity.set_up_record_key(None).await.expect("a record key");
+        old.sync().await;
+        assert_eq!(old.identity.set_up().await.expect("set up"), SetUp::Ready);
         let mut chat = Chat::begin(&world, &old).await;
+        let of_old = old.own().await.master_key.expect("a master key");
 
         let new = world.phone(&world.first).await;
         let restored = new.identity.restore_key_identity(created.mnemonic.expose(), &server);
@@ -61,6 +61,9 @@ fn a_key_identity_moves_from_phone_to_phone() {
         // The new phone takes the account over, which logs the old one out.
         new.post(&format!("{AUTH}/takeover/complete"), &json!({ "v": 1 })).await;
         old.matrix.sync_once(SYNC_TIMEOUT).await.expect_err("it is logged out");
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::Ready);
+        assert_eq!(new.own().await.master_key, Some(of_old));
+        assert_eq!(own_declaration(&new).await, OwnDeclaration::Published);
         chat.goes_on(&new).await;
     });
 }

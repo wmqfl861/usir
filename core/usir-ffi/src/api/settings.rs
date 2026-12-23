@@ -64,8 +64,8 @@ pub struct Settings {
     /// (`ChatsApi::set_hide_ip`). Off at first.
     pub hide_ip: bool,
     /// Whether the peers of private chats may ask this account to come
-    /// online, which reaches it as a notification without any content. On at
-    /// first.
+    /// online (`ChatsApi::nudge`), which reaches it as a notification without
+    /// any content. On at first.
     pub accept_nudges: bool,
     /// Whether members of the same communities may send this account
     /// requests for a private chat; if not, this phone declines them without
@@ -206,8 +206,10 @@ impl SettingsApi {
         Err(self.not_yet())
     }
 
-    /// Sets [`Settings::accept_nudges`]. Needs the server, as it is a push
-    /// rule, too.
+    /// Sets [`Settings::accept_nudges`]. It holds on this phone at once, also
+    /// without a network. The server, which wakes the phone for the reminders
+    /// by a push rule, hears of it as soon as there is one; until then some
+    /// can still come.
     pub async fn set_accept_nudges(&self, value: bool) -> Result<(), UsirError> {
         let _ = value;
         Err(self.not_yet())

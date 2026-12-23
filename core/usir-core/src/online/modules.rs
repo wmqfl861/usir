@@ -127,6 +127,7 @@ impl AtWork {
         let has_relay = move || info.borrow().as_ref().is_none_or(|info| info.relay_available);
         let (chats, runner) = Engine::new(Deps {
             matrix: matrix.clone(),
+            push_rules: login.device.push_rules.clone(),
             identity: identity.clone(),
             archive: archive.clone(),
             clock: clock.clone(),

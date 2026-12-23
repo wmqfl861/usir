@@ -100,8 +100,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-android-
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: dependencies
         working-directory: app
         run: flutter pub get
@@ -220,7 +220,7 @@ jobs:
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
@@ -268,8 +268,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-ios-
+          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
         # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
         working-directory: core
@@ -361,7 +361,7 @@ jobs:
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:

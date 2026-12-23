@@ -13,6 +13,9 @@
 //! private keys, in its crypto store, and never goes back to one that it held
 //! before the last one ([`crate::recovery::Recovery`]). Master keys are never
 //! used twice, so that refuses nobody who tells the truth.
+//!
+//! An identity that this device makes itself is noted once the server has it:
+//! until then it is not the account's, whatever matrix-sdk says.
 
 use futures::lock::Mutex as AsyncMutex;
 use matrix_sdk_base::crypto::store::DynCryptoStore;

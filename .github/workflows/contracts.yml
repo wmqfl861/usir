@@ -68,8 +68,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/usir-dm/protogen/target
-          key: contracts-protogen-${{ hashFiles('core/rust-toolchain.toml', 'core/usir-dm/protogen/Cargo.lock') }}
-          restore-keys: contracts-protogen-
+          key: contracts-protogen-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/usir-dm/protogen/Cargo.lock') }}
+          restore-keys: contracts-protogen-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: generated files match their sources (tools/gen.sh runs every generator)
         run: tools/gen.sh --check
       - name: generated Rust compiles
@@ -108,7 +108,7 @@ jobs:
           app/lib/generated/usir_constants.g.dart app/lib/generated/usir_error_codes.g.dart
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh core/usir-dm/protogen/target
+        run: tools/ci/prune_cargo_target.py core/usir-dm/protogen/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:

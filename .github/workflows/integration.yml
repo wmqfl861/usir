@@ -33,6 +33,8 @@ jobs:
     name: core on the dev server
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      USIR_DEV_DIRECTORY_IMAGE: /tmp/usir-dev-directory.tar
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -47,8 +49,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: core-test-
+          key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build
         working-directory: core
         run: cargo test --workspace --locked --features usir-matrix/devserver --test devserver --no-run
@@ -56,8 +58,20 @@ jobs:
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
+      # The release build of the directory takes a minute and a half, so its image is kept,
+      # by all that it is built from (server/directory/Dockerfile.dockerignore).
+      - id: directory
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: dev-directory-${{ hashFiles('server/directory/Dockerfile*', 'server/directory/rust-toolchain.toml', 'server/directory/Cargo.toml', 'server/directory/Cargo.lock', 'server/directory/migrations/**', 'server/directory/src/**', 'core/usir-types/src/error_codes.rs', 'core/usir-types/src/constants.rs') }}
       - name: start the dev environment
         run: tools/dev/env.sh up
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.directory.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: ${{ steps.directory.outputs.cache-primary-key }}
       - name: test against the development server
         working-directory: core
         # Each crate's tests, also after another crate's have failed: they

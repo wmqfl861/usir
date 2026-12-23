@@ -13,7 +13,9 @@
 # The toolchain comes from core/rust-toolchain.toml through rustup, which
 # checks the SHA-256 of every download. Caches are written only on main and
 # read everywhere, so pull requests never fill the 10 GB cache of the
-# repository; tools/ci/prune-cargo-target.sh keeps only third-party crates.
+# repository; tools/ci/prune_cargo_target.py keeps only the third-party
+# crates of the lock file. A new toolchain starts without a cache: it cannot
+# use what another one compiled.
 
 name: core
 
@@ -49,8 +51,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-lint-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: core-lint-
+          key: core-lint-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-lint-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: rustfmt
         working-directory: core
         run: cargo fmt --all --check
@@ -59,7 +61,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
@@ -89,8 +91,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: core-test-
+          key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build
         working-directory: core
         run: cargo test --workspace --locked --no-run
@@ -99,7 +101,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
@@ -168,8 +170,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: core-android-${{ matrix.target }}-
+          key: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build usir-ffi
         working-directory: core
         run: |
@@ -182,7 +184,7 @@ jobs:
         run: cargo clippy -p usir-platform --target "${{ matrix.target }}" --locked -- -D warnings
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:

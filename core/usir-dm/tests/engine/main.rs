@@ -13,6 +13,7 @@ mod messages;
 mod moments;
 mod moving;
 mod network;
+mod nudges;
 mod origin;
 mod peers;
 mod random;

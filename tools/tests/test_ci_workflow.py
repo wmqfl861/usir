@@ -5,6 +5,7 @@ A pipeline listed in pipelines.yaml but not wired into ci.yml would be
 selected and then never run, and the PR would still pass.
 """
 
+import itertools
 import re
 import subprocess
 from pathlib import Path
@@ -66,6 +67,68 @@ def test_no_commit_of_main_goes_unchecked() -> None:
 
     notify = yaml.safe_load((WORKFLOWS / "contracts-notify.yml").read_text(encoding="utf-8"))
     assert "concurrency" not in notify
+
+
+def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> None:
+    """All caches together may take 10 GB. A run with a new lock file starts from the cache of
+    the one before, but never from what another toolchain compiled: it cannot use that."""
+    read, written = set(), set()
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+            for before, step in itertools.pairwise([{}, *job.get("steps", [])]):
+                cached = str(step.get("with", {}).get("path", "")).split()
+                target = next((name for name in cached if name.endswith("/target")), None)
+                if target is None:
+                    continue
+                if step["uses"].startswith("actions/cache/restore@"):
+                    family = step["with"]["restore-keys"]
+                    assert re.search(r"-\$\{\{ hashFiles\('[^']+/rust-toolchain.toml'\) \}\}-$", family)
+                    lock = f"{Path(target).parent}/Cargo.lock"
+                    assert step["with"]["key"] == f"{family}${{{{ hashFiles('{lock}') }}}}"
+                    read.add((path.name, target))
+                else:
+                    assert step["uses"].startswith("actions/cache/save@")
+                    assert before["run"] == f"tools/ci/prune_cargo_target.py {target}"
+                    assert before["if"] == step["if"]
+                    assert "github.ref == 'refs/heads/main'" in step["if"]
+                    written.add((path.name, target))
+    # integration.yml reads what core.yml's test job keeps.
+    assert read - written == {("integration.yml", "core/target")}
+    assert written <= read
+
+
+def test_the_directory_is_kept_by_all_that_its_image_is_built_from() -> None:
+    """tools/dev/env.sh takes the image it is given without a look at the sources, so the key
+    of the cache has to change with each file that the build can read. That is what
+    Dockerfile.dockerignore lets through, and the Dockerfile."""
+    ignore = ROOT / "server" / "directory" / "Dockerfile.dockerignore"
+    lines = ignore.read_text(encoding="utf-8").splitlines()
+    first, *rules = [line for line in lines if line and not line.startswith("#")]
+    assert first == "*" and all(rule.startswith("!") for rule in rules)
+    read = [rule.removeprefix("!") for rule in rules]
+    names = {f"{name}/**" if (ROOT / name).is_dir() else name for name in read}
+
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            kept = job.get("env", {}).get("USIR_DEV_DIRECTORY_IMAGE")
+            if kept is None:
+                continue
+            found.append((path.name, name))
+            steps = {s.get("id") or s.get("uses") or s["run"]: s for s in job["steps"]}
+            restore, save = steps["directory"]["with"], steps["actions/cache/save@v6"]
+            assert set(restore) == {"path", "key"}, "an older image must not do instead"
+            hashed = re.fullmatch(r"dev-directory-\$\{\{ hashFiles\((.+)\) \}\}", restore["key"])
+            assert hashed, restore["key"]
+            files = re.findall(r"'([^']+)'", hashed.group(1))
+            assert set(files) == names | {"server/directory/Dockerfile*"}
+            assert restore["path"] == save["with"]["path"] == kept
+            # Only main fills the cache: what a pull request keeps, no other one can read.
+            assert "github.ref == 'refs/heads/main'" in save["if"]
+            used = ("directory", "tools/dev/env.sh up", "actions/cache/save@v6")
+            assert tuple(step for step in steps if step in used) == used
+    assert found == [("integration.yml", "core"), ("server.yml", "devserver")]
 
 
 IN_ITS_NETWORK = "sudo nsenter --net=/run/netns/usir "
