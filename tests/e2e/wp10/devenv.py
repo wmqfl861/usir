@@ -162,19 +162,24 @@ class _Ingress(http.client.HTTPSConnection):
         self.sock = self._tls.wrap_socket(sock, server_hostname=self.host)
 
 
-def ingress(server_name, method, path, headers):
-    """What another server gets from this one's ingress proxy: status and error code."""
+def from_outside(server_name, method, path, headers):
+    """What a server's ingress proxy answers: status, headers and bytes."""
     conn = _Ingress(server_name)
     try:
         conn.request(method, path, headers={"Host": server_name, **headers})
         resp = conn.getresponse()
-        raw = resp.read()
+        return resp.status, resp.headers, resp.read()
     finally:
         conn.close()
+
+
+def ingress(server_name, method, path, headers):
+    """What another server gets from this one's ingress proxy: status and error code."""
+    st, _, raw = from_outside(server_name, method, path, headers)
     try:
-        return resp.status, json.loads(raw).get("errcode")
+        return st, json.loads(raw).get("errcode")
     except ValueError:
-        return resp.status, None
+        return st, None
 
 
 def at_once(*calls):
