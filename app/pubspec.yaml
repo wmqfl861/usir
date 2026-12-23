@@ -23,6 +23,8 @@ dependencies:
   freezed_annotation: ^3.1.0
   # The version is the one flutter_localizations pins.
   intl: any
+  # What time it is, so that tests can stop it.
+  clock: ^1.1.2
   # The data and cache directories handed to the core library.
   path_provider: ^2.1.6
   # Builds core/usir-ffi into the app with cargokit.

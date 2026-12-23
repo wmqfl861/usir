@@ -22,6 +22,7 @@ const _exempt = [
 /// The packages the app itself uses, and why none of them reaches the
 /// network from Dart. A new one goes in here with its reason.
 const _direct = {
+  'clock': 'the time, which tests can stop',
   'flutter': 'the framework; networkUses finds its few classes that load',
   'flutter_localizations': 'the texts of the framework',
   'flutter_rust_bridge': 'calls the core library in the same process',

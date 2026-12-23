@@ -14,8 +14,11 @@ import 'generated/frb_generated.dart';
 /// the `usir_ffi.framework` the bindings would look for.
 const iosFramework = 'usir_rust_builder.framework/usir_rust_builder';
 
-/// Loads the core library of the app package. On Android the bindings find
-/// `libusir_ffi.so` in the package by themselves.
-Future<void> loadCoreLibrary() => RustLib.init(
-  externalLibrary: Platform.isIOS ? ExternalLibrary.open(iosFramework) : null,
-);
+/// Loads the core library of the app package, unless that is done already. On
+/// Android the bindings find `libusir_ffi.so` in the package by themselves.
+Future<void> loadCoreLibrary() async {
+  if (RustLib.instance.initialized) return;
+  await RustLib.init(
+    externalLibrary: Platform.isIOS ? ExternalLibrary.open(iosFramework) : null,
+  );
+}

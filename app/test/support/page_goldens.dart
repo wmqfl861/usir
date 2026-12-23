@@ -5,6 +5,7 @@
 
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +25,10 @@ const phone = Size(360, 780);
 /// size.
 const smallPhone = Size(320, 568);
 const largeText = 2.0;
+
+/// What time it is in the pictures: a Wednesday afternoon, wherever the
+/// machine is.
+final pictureTime = DateTime(2026, 7, 1, 14, 30);
 
 /// The space between the phones in a picture, which has one pixel per
 /// logical pixel: enough to see everything, and small enough to keep a
@@ -49,7 +54,8 @@ void setUpGoldens() {
 /// time; an empty mock core by default. [act] brings the page into the state
 /// to show, such as by a tap; it runs in every language, so it finds things
 /// by their keys and not by their texts. [opened] says that the page was
-/// opened from another one and has an arrow that leads back.
+/// opened from another one and has an arrow that leads back. The time stands
+/// still at [pictureTime].
 ///
 /// The test also checks what holds for every page:
 ///
@@ -65,28 +71,29 @@ void pageGolden(
   bool opened = true,
   Size size = phone,
 }) {
-  Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) async {
-    await tester.pumpWidget(
-      UsirShell(
-        // A new state every time.
-        key: UniqueKey(),
-        core: core?.call() ?? MockUsirApp(),
-        locale: locale,
-        themeMode: mode,
-        home: opened ? const SizedBox.shrink() : page(),
-      ),
-    );
-    if (opened) {
-      tester
-          .state<NavigatorState>(find.byType(Navigator).first)
-          .push(MaterialPageRoute<void>(builder: (context) => page()));
-    }
-    await settle(tester);
-    if (act != null) {
-      await act(tester);
-      await settle(tester);
-    }
-  }
+  Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
+      withClock(Clock.fixed(pictureTime), () async {
+        await tester.pumpWidget(
+          UsirShell(
+            // A new state every time.
+            key: UniqueKey(),
+            core: core?.call() ?? MockUsirApp(),
+            locale: locale,
+            themeMode: mode,
+            home: opened ? const SizedBox.shrink() : page(),
+          ),
+        );
+        if (opened) {
+          tester
+              .state<NavigatorState>(find.byType(Navigator).first)
+              .push(MaterialPageRoute<void>(builder: (context) => page()));
+        }
+        await settle(tester);
+        if (act != null) {
+          await act(tester);
+          await settle(tester);
+        }
+      });
 
   testWidgets('picture of $name', (tester) async {
     addTearDown(tester.view.reset);

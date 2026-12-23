@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app's start-up: load the core library, open it on the app's
-// directories and hand it to the shell. Tests start the shell with the
-// mock core instead (core_api/mock/).
+// directories and hand it to the shell. main_mock.dart starts the app on the
+// mock core instead.
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core_api/generated/api/app.dart';
 import 'core_api/library.dart';
-import 'shell/usir_shell.dart';
+import 'shell/start_up.dart';
+import 'shell/uncaught_errors.dart';
 
 /// The app's version; release builds pass it with
 /// `--dart-define=USIR_APP_VERSION=...`.
@@ -20,14 +22,16 @@ const appVersion = String.fromEnvironment(
   defaultValue: '0.0.0',
 );
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await loadCoreLibrary();
-  runApp(UsirShell(core: await openCore()));
+  if (kReleaseMode) logErrorsWithoutTheirTexts();
+  runApp(const StartUp(open: openCore));
 }
 
-/// Opens the core library on the app's data and cache directories.
+/// Loads the core library and opens it on the app's data and cache
+/// directories.
 Future<UsirApp> openCore() async {
+  await loadCoreLibrary();
   final data = await getApplicationSupportDirectory();
   await data.create(recursive: true);
   final cache = await getApplicationCacheDirectory();

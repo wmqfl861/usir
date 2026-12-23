@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:clock/clock.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,12 +9,12 @@ import 'l10n/common_localizations.dart';
 /// When something happened, as short as a list shows it: the time today,
 /// "yesterday", the day of the week in the last seven days, and the date
 /// before that, with the year unless it is this one.
-String listTime(BuildContext context, DateTime time, {DateTime? now}) {
+String listTime(BuildContext context, DateTime time) {
   final language = Localizations.localeOf(context).languageCode;
   time = time.toLocal();
-  now = (now ?? DateTime.now()).toLocal();
+  final now = clock.now().toLocal();
   final days = _daysBetween(time, now);
-  if (days == 0) return _clock(context, language).format(time);
+  if (days == 0) return _timeOfDay(context, language).format(time);
   if (days == 1) return CommonLocalizations.of(context).commonYesterday;
   if (days > 1 && days < 7) return DateFormat.EEEE(language).format(time);
   if (time.year == now.year) return DateFormat.MMMd(language).format(time);
@@ -25,11 +26,11 @@ String fullTime(BuildContext context, DateTime time) {
   final language = Localizations.localeOf(context).languageCode;
   time = time.toLocal();
   return '${DateFormat.yMMMd(language).format(time)} '
-      '${_clock(context, language).format(time)}';
+      '${_timeOfDay(context, language).format(time)}';
 }
 
 /// The time of day as the phone is set: 14:05 or 2:05 PM.
-DateFormat _clock(BuildContext context, String language) =>
+DateFormat _timeOfDay(BuildContext context, String language) =>
     MediaQuery.alwaysUse24HourFormatOf(context)
     ? DateFormat.Hm(language)
     : DateFormat.jm(language);
