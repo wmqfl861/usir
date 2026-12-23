@@ -99,16 +99,18 @@ pub mod codes {
     /// the account's current keys on the server: left from an earlier
     /// identity, or the server shows keys of its own.
     pub const CROSS_SIGNING_MISMATCH: &str = "USIR_MATRIX_CROSS_SIGNING_MISMATCH";
-    /// No reset of cross-signing waits for its second verification
-    /// ([`crate::CryptoGateway::finish_cross_signing_reset`]): none was
+    /// No reset of cross-signing waits
+    /// ([`crate::CryptoGateway::submit_cross_signing_reset`],
+    /// [`crate::CryptoGateway::finish_cross_signing_reset`]): none was
     /// started, it finished already, or the app stopped since.
     pub const CROSS_SIGNING_RESET_NOT_STARTED: &str = "USIR_MATRIX_CROSS_SIGNING_RESET_NOT_STARTED";
     /// The server refused the credential of a second verification: expired,
     /// used, or of another account or UIA session.
     pub const REAUTH_REFUSED: &str = "USIR_MATRIX_REAUTH_REFUSED";
     /// This device does not hold the key of the key backup version a call
-    /// needs: the server's current version
-    /// ([`crate::CryptoGateway::delete_other_key_backups`]), or a version the
+    /// needs: the server's current version, which in a key rotation has to
+    /// be one started after it
+    /// ([`crate::CryptoGateway::finish_key_rotation`]), or a version the
     /// server still has
     /// ([`crate::CryptoGateway::restore_room_keys_from_backup`]). It has no
     /// key, or one of another version. [`crate::CryptoGateway::recover`]
@@ -119,18 +121,35 @@ pub mod codes {
     pub const BACKUP_KEY_MISSING: &str = "USIR_MATRIX_BACKUP_KEY_MISSING";
     /// This device has not completed a sync yet, so it knows none of the
     /// account's rooms
-    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`]): sync, then
-    /// run the call again.
+    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`],
+    /// [`crate::CryptoGateway::finish_key_rotation`]): sync, then run the
+    /// call again.
     pub const NOT_SYNCED: &str = "USIR_MATRIX_NOT_SYNCED";
     /// This device holds the key of the server's current key backup version
     /// but does not upload its room keys there
-    /// ([`crate::CryptoGateway::delete_other_key_backups`]): it restored the
+    /// ([`crate::CryptoGateway::finish_key_rotation`]): it restored the
     /// key with [`crate::CryptoGateway::recover`] while it was uploading to
     /// an earlier version, or an upload to the earlier version reached the
     /// server after the new version. Running `recover` again with the
     /// current secret, or opening the client again, resumes the upload;
     /// then run the call again.
     pub const BACKUP_UPLOAD_STOPPED: &str = "USIR_MATRIX_BACKUP_UPLOAD_STOPPED";
+    /// A key rotation pauses this device
+    /// ([`crate::CryptoGateway::pause_for_key_rotation`]), and the call
+    /// would hand out, store or use what the old secret still opens
+    /// (`Unavailable`): try again once the rotation is over.
+    pub const KEY_ROTATION_UNDER_WAY: &str = "USIR_MATRIX_KEY_ROTATION_UNDER_WAY";
+    /// The key of the new recovery secret already holds the transition
+    /// secret of a rotation that a newer app started
+    /// ([`crate::CryptoGateway::prepare_key_rotation`]; `Unsupported`):
+    /// this app cannot read it and leaves it as it is.
+    pub const KEY_ROTATION_NEWER: &str = "USIR_MATRIX_KEY_ROTATION_NEWER";
+    /// The server does not show what this device just wrote, also after a
+    /// second try, so it did not keep it (`Unavailable`): a secret or its key
+    /// in secret storage ([`crate::CryptoGateway::prepare_key_rotation`]), or
+    /// the restored room keys in the current key backup version
+    /// ([`crate::CryptoGateway::finish_key_rotation`]).
+    pub const SECRET_NOT_KEPT: &str = "USIR_MATRIX_SECRET_NOT_KEPT";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -152,6 +171,9 @@ pub mod codes {
         BACKUP_KEY_MISSING,
         NOT_SYNCED,
         BACKUP_UPLOAD_STOPPED,
+        KEY_ROTATION_UNDER_WAY,
+        KEY_ROTATION_NEWER,
+        SECRET_NOT_KEPT,
     ];
 }
 
@@ -884,7 +906,12 @@ pub trait MatrixGateway: Send + Sync {
     ///   does not have the registered master key, also when that shows only
     ///   while sending;
     /// - with `InvalidInput` in an encrypted room when the server could read
-    ///   something of the message, see [`check_encryptable`].
+    ///   something of the message, see [`check_encryptable`];
+    /// - with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] in an encrypted
+    ///   room while a key rotation pauses this device
+    ///   ([`crate::CryptoGateway::pause_for_key_rotation`]). That takes a
+    ///   second or two, longer when the rotation is interrupted: keep the
+    ///   message and send it later.
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
 
     /// The devices of `user`, asking the server when this device does not

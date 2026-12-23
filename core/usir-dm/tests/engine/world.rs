@@ -133,8 +133,9 @@ impl World {
     pub fn reset_identity(&mut self, device: &Arc<FakeMatrixClient>) {
         let (server, device) = (self.server.clone(), device.clone());
         self.call(async move {
-            let started = device.start_cross_signing_reset().await.unwrap();
-            let CrossSigningReset::NeedsReauth { uia_session } = started else {
+            device.start_cross_signing_reset().await.unwrap();
+            let submitted = device.submit_cross_signing_reset().await.unwrap();
+            let CrossSigningReset::NeedsReauth { uia_session } = submitted else {
                 panic!("the account had no identity");
             };
             let user = device.session().unwrap().user_id;
