@@ -28,8 +28,10 @@
 //! What the phone does not have, the core library fetches from the server
 //! as far back as the conversation goes there. That can fail, and then the
 //! user tries again: at the ends of the window ([`WindowEdge::Failed`]),
-//! and in the middle of it, where messages are missing because the phone
-//! was offline for long ([`TimelineItem::Gap`]).
+//! and in the middle of a channel, where messages are missing because the
+//! phone was offline for long ([`TimelineItem::Gap`]). What is missing in a
+//! private chat the core library fetches without being asked, and there are
+//! no gaps to show.
 //!
 //! # Sending
 //!
@@ -63,7 +65,8 @@
 //!   read (`SessionPhase::ReadOnly`);
 //! - `M_FORBIDDEN`: the account may not do this in the channel (any more);
 //! - `USIR_CHAT_WRONG_STATE`, `USIR_CHAT_PEER_BLOCKED`: the private chat is
-//!   not one to send in, see [`crate::api::chats`];
+//!   not one to send in ([`NoSendReason::ChatNotActive`],
+//!   [`NoSendReason::PeerBlocked`]);
 //! - `USIR_ARCHIVE_STORAGE_FULL`: the phone has no space left, and nothing
 //!   was stored or sent.
 //!
@@ -92,7 +95,8 @@ pub struct ConversationState {
     /// Why the user cannot send here now; `None` when they can. The app
     /// shows the reason in place of the input bar.
     pub no_send: Option<NoSendReason>,
-    /// Messages of others that the user has not read.
+    /// Messages of others that the user has not read, as far as this phone
+    /// has them: what fills a [`TimelineItem::Gap`] can add to it.
     pub unread: u32,
     /// How many of those mention the user, by name or together with
     /// everyone. Always 0 in a private chat.
@@ -118,11 +122,14 @@ pub enum NoSendReason {
     ChatNotActive,
     /// This account blocked the peer of the private chat.
     PeerBlocked,
-    /// Nothing is sent in the private chat until the user has dealt with
-    /// this alert.
+    /// Nothing goes out in the private chat until the user has dealt with
+    /// this alert. It can come up at any moment, so
+    /// [`Conversation::send`] still takes a message in, and it waits with
+    /// those that waited already ([`WaitReason::PeerIdentity`]).
     ChatAlert {
         /// The alert; never [`ChatAlert::ExtraAccount`], which stops
-        /// nothing.
+        /// nothing, and never [`ChatAlert::IdentityUpdating`], which passes
+        /// by itself within a minute.
         alert: ChatAlert,
     },
     /// Only the owner and the admins post in this channel.
@@ -249,8 +256,11 @@ pub enum HistoryStart {
 }
 
 /// A change to the items of a [`MessageWindow`]; see the rules of lists in
-/// `crate::api`. The oldest item comes first. Messages are in the order in
-/// which they were sent, so a new one can go in between others.
+/// `crate::api`. The oldest item comes first. A private chat has its messages
+/// in the order in which they were sent, a channel in the one that the
+/// account's own server gives them. So a new one can go in between others,
+/// and in a channel [`MessageView::sent_at_ms`] can go back from one message
+/// to the next: another server can put any time there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineDiff {
     /// The whole window; the first batch is this alone.
@@ -300,7 +310,7 @@ pub enum TimelineItem {
     },
     /// Messages are missing here: they came while the phone was offline, and
     /// the server has not been asked for them yet. The item goes away once
-    /// the last of them is here.
+    /// the last of them is here. Only in channels.
     Gap {
         /// Opaque; constant for the item.
         id: String,
@@ -333,7 +343,8 @@ pub enum TimelineNote {
     /// The peer left the private chat.
     PeerLeft,
     /// The user confirmed a new identity of the peer: what comes after this
-    /// line went to the new one.
+    /// line went to the new one. So did what was still waiting then, although
+    /// it stands above the line, where the time it was written puts it.
     PeerConfirmed,
     /// Somebody joined the community, left it, or was taken out of it. In
     /// which channel it shows is up to the core library: in one at most.
@@ -379,8 +390,9 @@ pub struct MessageView {
     pub sender: Option<MessageSender>,
     /// This account sent it.
     pub outgoing: bool,
-    /// When it was sent, milliseconds since the Unix epoch: by the server's
-    /// clock in a channel, by the sender's in a private chat.
+    /// When it was sent, milliseconds since the Unix epoch: by the clock of
+    /// the sender's server in a channel, by the one of the sender's phone in
+    /// a private chat.
     pub sent_at_ms: i64,
     /// What it says.
     pub content: MessageContent,
@@ -446,8 +458,10 @@ pub struct Quote {
     /// The quoted message; the app goes to it with
     /// [`WindowStart::Message`].
     pub message_id: String,
-    /// What it says as far as this phone knows; `None` when it has never seen
-    /// the message.
+    /// What it says as far as this phone knows. `None` when it has never seen
+    /// the message, and when nobody vouches for who wrote it
+    /// ([`MessageContent::Unvouched`]): an answer must not turn what a server
+    /// could have made up into somebody's words.
     pub quoted: Option<QuotedMessage>,
 }
 
@@ -481,9 +495,10 @@ pub enum MessageContent {
         /// The file.
         file: AttachmentInfo,
         /// Its width in pixels once turned upright. With `height` the app
-        /// leaves the right space before it has the image.
+        /// leaves the right space before it has the image. `None` when the
+        /// sender gave none, or one that makes no sense.
         width: Option<u32>,
-        /// Its height in pixels once turned upright.
+        /// Its height in pixels once turned upright, as `width`.
         height: Option<u32>,
     },
     /// A voice message.
@@ -496,7 +511,7 @@ pub enum MessageContent {
         /// at most 100 values, and none when the sender gave none.
         waveform: Vec<u8>,
     },
-    /// Any other file, videos too.
+    /// Any other file: videos too, and images that are too large to show.
     File {
         /// The file.
         file: AttachmentInfo,
@@ -635,8 +650,10 @@ pub enum WaitReason {
     /// Private chats: for the peer's phone, which has not told yet whether
     /// the peer keeps messages off the server.
     PeerChoiceUnknown,
-    /// Private chats: for the user, who has to deal with an alert of the
-    /// chat first ([`NoSendReason::ChatAlert`]).
+    /// Private chats: for the identity of the peer to be certain. The user
+    /// has to deal with an alert of the chat first
+    /// ([`NoSendReason::ChatAlert`]), or it takes a moment by itself
+    /// ([`ChatAlert::IdentityUpdating`]).
     PeerIdentity,
     /// It came with a backup file, still unsent: for the user, who decides
     /// whether it goes ([`MessageAction::SendNow`]) or is taken back.
@@ -646,7 +663,8 @@ pub enum WaitReason {
 /// The file of an image, a voice message or a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentInfo {
-    /// Its name, as the sender gave it, without a path.
+    /// Its name, as the sender gave it, without a path, control characters
+    /// and characters that turn the direction of the text.
     pub name: Option<String>,
     /// Its size in bytes, as the sender gave it.
     pub size: Option<u64>,
@@ -691,10 +709,12 @@ pub struct NewMessage {
 
 /// The content of a [`NewMessage`].
 ///
-/// A file is given by the path of a copy that belongs to the app, for
-/// example in its cache directory. Once [`Conversation::send`] has returned
-/// an ID, that copy belongs to the core library, which stores the content
-/// encrypted and deletes the copy. When it fails, the copy stays the app's.
+/// A file is given by the path of a copy that belongs to the app. It lies in
+/// the app's internal cache directory, on the same volume as the data
+/// directory, so that the core library can move it away at once, however
+/// large it is. Once [`Conversation::send`] has returned an ID, that copy
+/// belongs to the core library, which stores the content encrypted and
+/// deletes the copy. When it fails, the copy stays the app's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewContent {
     /// Text.
@@ -702,12 +722,14 @@ pub enum NewContent {
         /// 1 to 10,000 characters (Unicode scalar values), without the white
         /// space around them.
         text: String,
-        /// Whom it mentions and where.
+        /// Whom it mentions and where: at most 50 members, besides everyone.
         mentions: Vec<Mention>,
     },
     /// An image.
     Image {
-        /// The copy.
+        /// The copy: a JPEG, PNG, WebP or GIF file. The core library cannot
+        /// read any other kind, nor take out where the picture was taken, so
+        /// the app turns such a one, HEIC for example, into a JPEG first.
         path: String,
         /// Send the original instead of a smaller version. Where the picture
         /// was taken and with what is taken out either way.
@@ -772,6 +794,11 @@ pub struct Draft {
 }
 
 /// See the module documentation.
+///
+/// The app disposes of it when it leaves the conversation. As long as the
+/// object of a private chat exists, the core library takes the chat to be on
+/// the screen: it keeps looking for the peer's phone and holds the direct
+/// connection, so the object must not wait for the garbage collector.
 #[frb(opaque)]
 pub struct Conversation {
     core: Arc<Core>,
@@ -808,10 +835,11 @@ impl Conversation {
 
     /// Sends a message and gives its ID; see "Sending" above. When the window
     /// does not reach the latest message, the app opens one that does. Fails,
-    /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for a text or
-    /// a list out of the bounds that [`NewContent`] gives and for a file that
-    /// cannot be read, and with one of the codes above while
-    /// [`ConversationState::no_send`] has a reason.
+    /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
+    /// anything that is not as [`NewContent`] says and for a file that cannot
+    /// be read, and with one of the codes above while
+    /// [`ConversationState::no_send`] has a reason other than
+    /// [`NoSendReason::ChatAlert`].
     pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
         let _ = message;
         Err(self.not_yet())

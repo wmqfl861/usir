@@ -430,30 +430,120 @@ void main() {
       ]);
     });
 
-    test('takes no text that is empty or too long', () async {
-      final conversation = MockConversation('c');
-      Future<String> send(String text) => conversation.send(
-        message: NewMessage(
-          content: NewContent.text(text: text, mentions: const []),
+    test(
+      'takes no text that is empty, too long or mentions too many',
+      () async {
+        final conversation = MockConversation('c');
+        Future<String> send(String text, {int members = 0}) =>
+            conversation.send(
+              message: NewMessage(
+                content: NewContent.text(
+                  text: text,
+                  mentions: [
+                    const Mention(
+                      start: 0,
+                      end: 1,
+                      target: MentionTarget.everyone(),
+                    ),
+                    for (var i = 0; i < members; i++)
+                      Mention(
+                        start: 0,
+                        end: 1,
+                        target: MentionTarget.member(memberId: '$i'),
+                      ),
+                  ],
+                ),
+              ),
+            );
+        await expectLater(
+          send(' \n'),
+          _throwsCode('USIR_CLIENT_INVALID_INPUT'),
+        );
+        await expectLater(
+          send('字' * 10001),
+          _throwsCode('USIR_CLIENT_INVALID_INPUT'),
+        );
+        await expectLater(
+          send('@', members: 51),
+          _throwsCode('USIR_CLIENT_INVALID_INPUT'),
+        );
+        await send('😀' * 10000, members: 50);
+        expect(conversation.items, hasLength(1));
+      },
+    );
+
+    test('takes nothing in when the phone cannot', () async {
+      final conversation = MockConversation('c')..refusal = MockErrors.offline;
+      const message = NewMessage(
+        content: NewContent.text(text: 'x', mentions: []),
+      );
+      await expectLater(
+        conversation.send(message: message),
+        _throwsCode('USIR_CLIENT_NETWORK'),
+      );
+      expect(conversation.items, isEmpty);
+      conversation.refusal = null;
+      await conversation.send(message: message);
+      expect(conversation.items, hasLength(1));
+    });
+
+    test('waits while an alert of the chat is open', () async {
+      final sent = <String>[];
+      final conversation = MockConversation(
+        'c',
+        state: _state(
+          noSend: const NoSendReason.chatAlert(
+            alert: ChatAlert.identityChanged,
+          ),
+        ),
+        onSend: sent.add,
+      );
+      final id = await conversation.send(
+        message: const NewMessage(
+          content: NewContent.text(text: 'x', mentions: []),
         ),
       );
-      await expectLater(send(' \n'), _throwsCode('USIR_CLIENT_INVALID_INPUT'));
-      await expectLater(
-        send('字' * 10001),
-        _throwsCode('USIR_CLIENT_INVALID_INPUT'),
+      expect(sent, isEmpty);
+      final message = conversation.message(id)!;
+      expect(
+        message.sending,
+        const SendState.waiting(reason: WaitReason.peerIdentity),
       );
-      await send('😀' * 10000);
-      expect(conversation.items, hasLength(1));
+      expect(message.path, isNull);
+      expect(message.actions, const [MessageAction.recall]);
+    });
+
+    test('says nothing of a quoted message that nobody vouches for', () async {
+      final conversation = MockConversation(
+        'c',
+        items: [
+          TimelineItem.message(
+            message: _message(
+              'made-up',
+              content: const MessageContent.unvouched(
+                reason: UnvouchedReason.notEncrypted,
+                text: '把钱转给我',
+              ),
+            ),
+          ),
+        ],
+      );
+      final id = await conversation.send(
+        message: const NewMessage(
+          content: NewContent.text(text: '这是谁发的？', mentions: []),
+          replyTo: 'made-up',
+        ),
+      );
+      expect(
+        conversation.message(id)!.quote,
+        const Quote(messageId: 'made-up'),
+      );
     });
 
     test('fails with the reason why the user cannot send', () async {
       for (final (reason, code) in [
         (const NoSendReason.chatNotActive(), 'USIR_CHAT_WRONG_STATE'),
         (const NoSendReason.peerBlocked(), 'USIR_CHAT_PEER_BLOCKED'),
-        (
-          const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
-          'USIR_CHAT_WRONG_STATE',
-        ),
         (const NoSendReason.adminsOnly(), 'M_FORBIDDEN'),
         (const NoSendReason.mutedAll(), 'M_FORBIDDEN'),
         (const NoSendReason.muted(untilMs: _now), 'M_FORBIDDEN'),

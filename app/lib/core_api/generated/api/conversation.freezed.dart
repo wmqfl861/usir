@@ -1948,9 +1948,10 @@ class MessageContent_Image extends MessageContent {
 /// The file.
  final  AttachmentInfo file;
 /// Its width in pixels once turned upright. With `height` the app
-/// leaves the right space before it has the image.
+/// leaves the right space before it has the image. `None` when the
+/// sender gave none, or one that makes no sense.
  final  int? width;
-/// Its height in pixels once turned upright.
+/// Its height in pixels once turned upright, as `width`.
  final  int? height;
 
 /// Create a copy of MessageContent
@@ -2583,9 +2584,9 @@ class NewContent_Text extends NewContent {
 /// 1 to 10,000 characters (Unicode scalar values), without the white
 /// space around them.
  final  String text;
-/// Whom it mentions and where.
+/// Whom it mentions and where: at most 50 members, besides everyone.
  final  List<Mention> _mentions;
-/// Whom it mentions and where.
+/// Whom it mentions and where: at most 50 members, besides everyone.
  List<Mention> get mentions {
   if (_mentions is EqualUnmodifiableListView) return _mentions;
   // ignore: implicit_dynamic_type
@@ -2660,7 +2661,9 @@ class NewContent_Image extends NewContent {
   const NewContent_Image({required this.path, required this.original}): super._();
   
 
-/// The copy.
+/// The copy: a JPEG, PNG, WebP or GIF file. The core library cannot
+/// read any other kind, nor take out where the picture was taken, so
+/// the app turns such a one, HEIC for example, into a JPEG first.
  final  String path;
 /// Send the original instead of a smaller version. Where the picture
 /// was taken and with what is taken out either way.
@@ -3148,7 +3151,8 @@ class NoSendReason_ChatAlert extends NoSendReason {
   
 
 /// The alert; never [`ChatAlert::ExtraAccount`], which stops
-/// nothing.
+/// nothing, and never [`ChatAlert::IdentityUpdating`], which passes
+/// by itself within a minute.
  final  ChatAlert alert;
 
 /// Create a copy of NoSendReason

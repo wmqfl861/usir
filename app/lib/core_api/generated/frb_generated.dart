@@ -19224,10 +19224,11 @@ class ConversationImpl extends RustOpaque implements Conversation {
 
   /// Sends a message and gives its ID; see "Sending" above. When the window
   /// does not reach the latest message, the app opens one that does. Fails,
-  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for a text or
-  /// a list out of the bounds that [`NewContent`] gives and for a file that
-  /// cannot be read, and with one of the codes above while
-  /// [`ConversationState::no_send`] has a reason.
+  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
+  /// anything that is not as [`NewContent`] says and for a file that cannot
+  /// be read, and with one of the codes above while
+  /// [`ConversationState::no_send`] has a reason other than
+  /// [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message}) => RustLib.instance.api
       .crateApiConversationConversationSend(that: this, message: message);
 

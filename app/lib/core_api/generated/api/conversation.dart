@@ -112,10 +112,11 @@ abstract class Conversation implements RustOpaqueInterface {
 
   /// Sends a message and gives its ID; see "Sending" above. When the window
   /// does not reach the latest message, the app opens one that does. Fails,
-  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for a text or
-  /// a list out of the bounds that [`NewContent`] gives and for a file that
-  /// cannot be read, and with one of the codes above while
-  /// [`ConversationState::no_send`] has a reason.
+  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
+  /// anything that is not as [`NewContent`] says and for a file that cannot
+  /// be read, and with one of the codes above while
+  /// [`ConversationState::no_send`] has a reason other than
+  /// [`NoSendReason::ChatAlert`].
   Future<String> send({required NewMessage message});
 
   /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
@@ -184,7 +185,8 @@ abstract class MessageWindow implements RustOpaqueInterface {
 
 /// The file of an image, a voice message or a file.
 class AttachmentInfo {
-  /// Its name, as the sender gave it, without a path.
+  /// Its name, as the sender gave it, without a path, control characters
+  /// and characters that turn the direction of the text.
   final String? name;
 
   /// Its size in bytes, as the sender gave it.
@@ -254,7 +256,8 @@ class ConversationState {
   /// shows the reason in place of the input bar.
   final NoSendReason? noSend;
 
-  /// Messages of others that the user has not read.
+  /// Messages of others that the user has not read, as far as this phone
+  /// has them: what fills a [`TimelineItem::Gap`] can add to it.
   final int unread;
 
   /// How many of those mention the user, by name or together with
@@ -521,10 +524,11 @@ sealed class MessageContent with _$MessageContent {
     required AttachmentInfo file,
 
     /// Its width in pixels once turned upright. With `height` the app
-    /// leaves the right space before it has the image.
+    /// leaves the right space before it has the image. `None` when the
+    /// sender gave none, or one that makes no sense.
     int? width,
 
-    /// Its height in pixels once turned upright.
+    /// Its height in pixels once turned upright, as `width`.
     int? height,
   }) = MessageContent_Image;
 
@@ -541,7 +545,7 @@ sealed class MessageContent with _$MessageContent {
     required Uint8List waveform,
   }) = MessageContent_Voice;
 
-  /// Any other file, videos too.
+  /// Any other file: videos too, and images that are too large to show.
   const factory MessageContent.file({
     /// The file.
     required AttachmentInfo file,
@@ -626,8 +630,9 @@ class MessageView {
   /// This account sent it.
   final bool outgoing;
 
-  /// When it was sent, milliseconds since the Unix epoch: by the server's
-  /// clock in a channel, by the sender's in a private chat.
+  /// When it was sent, milliseconds since the Unix epoch: by the clock of
+  /// the sender's server in a channel, by the one of the sender's phone in
+  /// a private chat.
   final PlatformInt64 sentAtMs;
 
   /// What it says.
@@ -737,13 +742,15 @@ sealed class NewContent with _$NewContent {
     /// space around them.
     required String text,
 
-    /// Whom it mentions and where.
+    /// Whom it mentions and where: at most 50 members, besides everyone.
     required List<Mention> mentions,
   }) = NewContent_Text;
 
   /// An image.
   const factory NewContent.image({
-    /// The copy.
+    /// The copy: a JPEG, PNG, WebP or GIF file. The core library cannot
+    /// read any other kind, nor take out where the picture was taken, so
+    /// the app turns such a one, HEIC for example, into a JPEG first.
     required String path,
 
     /// Send the original instead of a smaller version. Where the picture
@@ -807,11 +814,14 @@ sealed class NoSendReason with _$NoSendReason {
   /// This account blocked the peer of the private chat.
   const factory NoSendReason.peerBlocked() = NoSendReason_PeerBlocked;
 
-  /// Nothing is sent in the private chat until the user has dealt with
-  /// this alert.
+  /// Nothing goes out in the private chat until the user has dealt with
+  /// this alert. It can come up at any moment, so
+  /// [`Conversation::send`] still takes a message in, and it waits with
+  /// those that waited already ([`WaitReason::PeerIdentity`]).
   const factory NoSendReason.chatAlert({
     /// The alert; never [`ChatAlert::ExtraAccount`], which stops
-    /// nothing.
+    /// nothing, and never [`ChatAlert::IdentityUpdating`], which passes
+    /// by itself within a minute.
     required ChatAlert alert,
   }) = NoSendReason_ChatAlert;
 
@@ -846,8 +856,10 @@ class Quote {
   /// [`WindowStart::Message`].
   final String messageId;
 
-  /// What it says as far as this phone knows; `None` when it has never seen
-  /// the message.
+  /// What it says as far as this phone knows. `None` when it has never seen
+  /// the message, and when nobody vouches for who wrote it
+  /// ([`MessageContent::Unvouched`]): an answer must not turn what a server
+  /// could have made up into somebody's words.
   final QuotedMessage? quoted;
 
   const Quote({required this.messageId, this.quoted});
@@ -1040,7 +1052,7 @@ sealed class TimelineItem with _$TimelineItem {
 
   /// Messages are missing here: they came while the phone was offline, and
   /// the server has not been asked for them yet. The item goes away once
-  /// the last of them is here.
+  /// the last of them is here. Only in channels.
   const factory TimelineItem.gap({
     /// Opaque; constant for the item.
     required String id,
@@ -1061,7 +1073,8 @@ sealed class TimelineNote with _$TimelineNote {
   const factory TimelineNote.peerLeft() = TimelineNote_PeerLeft;
 
   /// The user confirmed a new identity of the peer: what comes after this
-  /// line went to the new one.
+  /// line went to the new one. So did what was still waiting then, although
+  /// it stands above the line, where the time it was written puts it.
   const factory TimelineNote.peerConfirmed() = TimelineNote_PeerConfirmed;
 
   /// Somebody joined the community, left it, or was taken out of it. In
@@ -1129,8 +1142,10 @@ enum WaitReason {
   /// the peer keeps messages off the server.
   peerChoiceUnknown,
 
-  /// Private chats: for the user, who has to deal with an alert of the
-  /// chat first ([`NoSendReason::ChatAlert`]).
+  /// Private chats: for the identity of the peer to be certain. The user
+  /// has to deal with an alert of the chat first
+  /// ([`NoSendReason::ChatAlert`]), or it takes a moment by itself
+  /// ([`ChatAlert::IdentityUpdating`]).
   peerIdentity,
 
   /// It came with a backup file, still unsent: for the user, who decides

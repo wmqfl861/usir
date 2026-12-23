@@ -57,6 +57,9 @@ class MockConversation with MockOpaque implements Conversation {
   /// The longest text, in characters.
   static const maxTextLength = 10000;
 
+  /// How many members a text mentions at most.
+  static const maxMentions = 50;
+
   /// The private chat or channel this conversation is.
   final String id;
 
@@ -73,6 +76,10 @@ class MockConversation with MockOpaque implements Conversation {
   /// Called with the ID of every message that goes out: a new one, one that
   /// the user sends once more, and one that may go through the server.
   void Function(String messageId)? onSend;
+
+  /// What [send] fails with, for example because the phone has no space
+  /// left; `null` to take messages in.
+  UsirError? refusal;
 
   /// The bytes of images and voice messages, by message.
   final Map<String, Uint8List> mediaBytes = {};
@@ -235,6 +242,11 @@ class MockConversation with MockOpaque implements Conversation {
   Future<String> send({required NewMessage message}) async {
     _checkSending();
     final content = _contentOf(message.content);
+    if (refusal case final error?) throw error;
+    final waits = current.noSend is NoSendReason_ChatAlert;
+    final sending = waits
+        ? const SendState.waiting(reason: WaitReason.peerIdentity)
+        : const SendState.sending();
     final messageId = '$id-sent-${++_lastId}';
     final view = MessageView(
       messageId: messageId,
@@ -248,14 +260,14 @@ class MockConversation with MockOpaque implements Conversation {
       },
       mentionsMe: false,
       unproven: false,
-      sending: const SendState.sending(),
-      actions: mockActions(const SendState.sending()),
+      sending: sending,
+      actions: mockActions(sending),
     );
     if (_attachmentOf(content) != null) {
       _transfers[messageId] = MockTaskHandle();
     }
     _edit(() => _insert(_items.length, _item(view)));
-    onSend?.call(messageId);
+    if (!waits) onSend?.call(messageId);
     return messageId;
   }
 
@@ -639,11 +651,14 @@ class MockConversation with MockOpaque implements Conversation {
   void _checkSending() {
     _checkWriting();
     switch (current.noSend) {
-      case null || NoSendReason_Archive() || NoSendReason_AccountReadOnly():
+      case null ||
+          NoSendReason_ChatAlert() ||
+          NoSendReason_Archive() ||
+          NoSendReason_AccountReadOnly():
         return;
       case NoSendReason_PeerBlocked():
         throw MockChatErrors.peerBlocked;
-      case NoSendReason_ChatNotActive() || NoSendReason_ChatAlert():
+      case NoSendReason_ChatNotActive():
         throw MockChatErrors.wrongState;
       case NoSendReason_AdminsOnly() ||
           NoSendReason_MutedAll() ||
@@ -659,7 +674,9 @@ class MockConversation with MockOpaque implements Conversation {
     const leaving = AttachmentState.transferring();
     return switch (content) {
       NewContent_Text(:final text, :final mentions) =>
-        text.trim().isEmpty || text.trim().runes.length > maxTextLength
+        text.trim().isEmpty ||
+                text.trim().runes.length > maxTextLength ||
+                _members(mentions).length > maxMentions
             ? throw MockErrors.invalidInput
             : MessageContent.text(text: text.trim(), mentions: mentions),
       NewContent_Image(:final path) => MessageContent.image(
@@ -676,6 +693,11 @@ class MockConversation with MockOpaque implements Conversation {
       ),
     };
   }
+
+  static Set<String> _members(List<Mention> mentions) => {
+    for (final mention in mentions)
+      if (mention.target case MentionTarget_Member(:final memberId)) memberId,
+  };
 
   static String _nameIn(String path) =>
       path.substring(path.lastIndexOf('/') + 1);
@@ -912,8 +934,9 @@ List<MessageAction> mockActions(SendState sending) => switch (sending) {
     const [MessageAction.quote, MessageAction.forward, MessageAction.recall],
 };
 
-/// What an answer to [message] shows of it.
-QuotedMessage mockQuoted(MessageView message) {
+/// What an answer to [message] shows of it; `null` for one that nobody
+/// vouches for.
+QuotedMessage? mockQuoted(MessageView message) {
   final (kind, text) = switch (message.content) {
     MessageContent_Text(:final text) => (
       PreviewKind.text,
@@ -929,9 +952,10 @@ QuotedMessage mockQuoted(MessageView message) {
     ),
     MessageContent_Recalled() => (PreviewKind.recalled, null),
     MessageContent_Unreadable() ||
-    MessageContent_Unvouched() ||
     MessageContent_Unknown() => (PreviewKind.unknown, null),
+    MessageContent_Unvouched() => (null, null),
   };
+  if (kind == null) return null;
   return QuotedMessage(
     senderName: message.sender?.name,
     outgoing: message.outgoing,
