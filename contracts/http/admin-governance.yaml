@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.7.0
+  version: 0.8.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -83,7 +83,10 @@ paths:
         the report has been resolved for the tunable governance.report_retention_days (90
         by default; checked hourly), and with it who reported and the comment; the report
         then shows neither of these and the evidence without content, also after it is
-        reopened. What was reported, the check results and the resolution stay.
+        reopened. What was reported, the check results and the resolution stay. Of a
+        private chat only the reported account stays, and of each evidence entry only
+        type, status, verified_by, failure and from: the members of the room tell who
+        reported, and room_id, event_id, sender and the times lead to the room.
         The files that the content names (pictures, voice messages and other files, their
         thumbnails too) are kept with it for as long, whatever becomes of the messages,
         as far as this server held them when the report came in; viewMedia gives them.
@@ -207,12 +210,15 @@ paths:
         Whatever else it would send, join, invite, remove, upload or change is refused
         with 403 M_USER_SUSPENDED, by Synapse or by the module, and so are the actions
         that go through the module's usage check. Messages between devices still go
-        through: the app needs them to read. The appeal period (tunable
-        governance.appeal_period_days) starts now and is fixed now: a later change of
-        the tunable applies to later suspensions only. The account can be deactivated
-        only after it ends. Suspending a suspended account changes only the note. Fires
-        the account_suspended notification of the shared part. The service account
-        cannot be suspended (M_INVALID_PARAM), and a deactivated account answers 404.
+        through: the app needs them to read. An app that ignores the suspension can
+        therefore go on in the private chats the account already has, from phone to
+        phone, until the other side blocks it or it is deactivated. The appeal period
+        (tunable governance.appeal_period_days) starts now and is fixed now: a later
+        change of the tunable applies to later suspensions only. The account can be
+        deactivated only after it ends. Suspending a suspended account changes only the
+        note. Fires the account_suspended notification of the shared part. The service
+        account cannot be suspended (M_INVALID_PARAM), and a deactivated account answers
+        404.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody: {$ref: '#/components/requestBodies/Note'}
@@ -935,7 +941,7 @@ components:
         received_ts:
           description: When this server got the report; the same as created_ts for local reports.
           $ref: 'common.yaml#/components/schemas/TsMs'
-        target: {$ref: 'client-governance.yaml#/components/schemas/ReportTarget'}
+        target: {$ref: '#/components/schemas/ReportedTarget'}
         reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
         listed:
           type: boolean
@@ -946,7 +952,34 @@ components:
           type: integer
           minimum: 0
           maximum: 20
-          description: How many evidence entries have the status verified.
+          description: How many evidence entries have the status verified, whoever checked them.
+        verified_here_count:
+          type: integer
+          minimum: 0
+          maximum: 20
+          description: >
+            How many of those this server checked itself. The others are the word of
+            from_server (verified_by), which may side with its own user: show them as
+            such, never as checked.
+    ReportedTarget:
+      description: >
+        What was reported, as the reporter named it (ReportTarget of
+        client-governance.yaml), without the room of a private chat once the content is
+        deleted (decryptReportEvidence).
+      oneOf:
+        - type: object
+          description: A community itself.
+          required: [kind, community]
+          properties:
+            kind: {const: community}
+            community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
+        - type: object
+          description: Harassment in a private chat, or by a request for one.
+          required: [kind, user_id]
+          properties:
+            kind: {const: dm}
+            room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+            user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
     Report:
       allOf:
         - $ref: '#/components/schemas/ReportSummary'
@@ -974,7 +1007,7 @@ components:
                 or message_key here: POST .../decrypt shows the content. For inbound
                 reports, megolm evidence is checked again against this server's own copy
                 with the handed-over message key, which is then deleted; verified_by
-                tells whose check the status is.
+                tells whose check the status is: this server's or the word of from_server.
               items: {$ref: 'public-governance.yaml#/components/schemas/EvidenceResult'}
             evidence_viewed_ts:
               description: The last time the content of the evidence was shown (POST .../decrypt).

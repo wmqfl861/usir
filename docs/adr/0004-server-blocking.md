@@ -25,7 +25,7 @@
 
 1. 判断一台服务器能不能打交道（`ServerPolicy`）：
    1. 本服务器自己总是可以。
-   2. 屏蔽名单在表 `usir_governance_blocked_servers` 里，条目按约定的 `BlockedServerEntry`：不带端口的服务器名匹配它的任何端口；`*.` 加域名匹配这个域名下的所有服务器，不含域名本身。名单在启动时读进内存，每分钟重读一次（首版只有一个进程，和可调数值的做法一样）。管理接口在第二阶段做。
+   2. 屏蔽名单在表 `usir_governance_blocked_servers` 里，条目按约定的 `BlockedServerEntry`：不带端口的服务器名匹配它的任何端口；`*.` 加域名匹配这个域名下的所有服务器，不含域名本身。名单在启动时读进内存，每分钟重读一次（首版只有一个进程，和可调数值的做法一样）。Synapse 不等模块启动完就会来问（用户加入、邀请、往回翻旧消息），模块启动失败以后也照样来问，所以第一次问的时候名单还没有读过，就先读；读不到就报错，不放行。管理接口在第二阶段做。
    3. 可调数值 `governance.interoperate_with_all_servers` 默认关。关着的时候，对方的 `GET /_usir/public/v1/version` 必须答出 U社 模块的版本和功能，判断和目录收录前的判断相同。
    4. 探测经 Synapse 自己的联邦客户端发出，所以服务器发现（`.well-known`、SRV）、证书校验和 `ip_range_blacklist` 都和 Synapse 一致，服务器名指不到内网地址。答出模块的记 1 天；答了但没有模块的记 1 小时，普通的 Matrix 服务器对这个路径答 404，就属于这种（Synapse 1.167 答的是一张网页，没有错误码）；连不上、429 和 5xx 不记，下次再问。最多记 1 万台。
    5. 收到事件时只看内存里的结果：没探测过的服务器先放行，同时在后台探测。加入、邀请、社群的预览和新建私聊本来就要等，先探测再判断；探测时连不上的放行，因为这些事本身也会失败。新建私聊在建房间之前判断，被拒时不留下空房间；一个账号能让本服务器多频繁地去问别的服务器，由 Synapse 自己的建房限速（`rc_room_creation`）限住，它在这个判断之前就生效。
@@ -85,14 +85,14 @@
    8. 不写自己名字的请求。`/_matrix/key/`、`/_matrix/federation/v1/version` 和 `/_usir/public/` 下的公开接口不要签名，谁都取得到，被屏蔽的服务器不写自己的名字也取得到；它们只给出公钥、版本和上架社群的公开资料。取事件、查账号的资料、下载文件都要签名，由入口代理拒绝（第 6 条）。
    9. 换一个名字重新搭的服务器，要另外屏蔽。同一个域名下的可以用 `*.` 加域名一次屏蔽。
 5. 屏蔽别的服务器上的社群（R10-07）用同样的回调，代码是 `governance/blocked_communities.py`，单元测试是 `tests/governance/test_blocked_communities.py`，两台服务器的实测是 `tests/e2e/wp10/community_blocking.py`：
-   1. 名单在表 `usir_governance_blocked_communities` 里，按空间编号，启动时读进内存，每分钟重读，改动后立即重读。本服务器建的房间不能屏蔽，本服务器的社群要关闭。本服务器还没有的空间也可以先屏蔽。
+   1. 名单在表 `usir_governance_blocked_communities` 里，按空间编号，启动时读进内存，每分钟重读，改动后立即重读；还没有读过的时候 Synapse 来问，和上面 1.2 一样先读。本服务器建的房间不能屏蔽，本服务器的社群要关闭。本服务器还没有的空间也可以先屏蔽。
    2. 哪些房间属于被屏蔽的社群：空间本身；空间列为子房间的（带 `via` 的 `m.space.child`，和名单一起读进内存）；自称属于它的，也就是频道标记 `org.usir.channel` 里的 `space_id`、带 `via` 的 `m.space.parent`，以及 WP2 对别的服务器社群副本的分类（`ctx.rooms.classify(remote=True)`）。自称的部分要读房间的状态，只在加入、邀请和清扫时读，收到普通事件时不读。
    3. `user_may_join_room`、`user_may_invite` 和 `federated_user_may_invite` 拒绝加入这些房间、邀请人进去、别的服务器邀请本服务器的用户进去，答 403 `USIR_GOVERNANCE_COMMUNITY_BLOCKED`。别的服务器发来邀请时，本服务器常常还没有这个房间，就看邀请带的简要状态：服务器的配置让邀请带上频道标记（`room_prejoin_state`）。这时 Synapse 还没有核对简要状态，但对方用它只能让自己的邀请失败。加入前无从判断的，和上面 2.4 一样，加入后马上退出（`on_new_event`）。
    4. 已经在里面的本服务器用户由清扫退出，和屏蔽服务器共用一次清扫：屏蔽后马上一遍，之后每天一遍。
    5. 目录的搜索转发经 `ctx.policy.community_blocked` 去掉它。
    6. 挡不住的：社群所在的服务器决定它的房间怎么说自己，既不被空间列出、也不自称属于这个空间的房间认不出来，这样的房间在 App 里也不算这个社群的；敲门照样发得出去，Synapse 没有给敲门的回调，只有之后的加入被拒；本服务器的用户退出之前发的消息照常送出（同 4.1）；别的服务器上的副本不受影响。要全部挡住，就屏蔽那台服务器。
-6. 入站的联邦请求先由入口代理问模块，再转给 Synapse。Synapse 没有给模块拦联邦请求的回调，所以要在代理上做。模块一侧的代码是 `governance/ingress.py`，单元测试是 `tests/governance/test_ingress.py`：
-   1. 代理对 `/_matrix/federation/` 下的每个请求，先把请求头（不带正文）发到模块的 `GET /_usir/internal/v1/federation_check`（Caddy 的 `forward_auth`）。模块答 200，代理就把原请求转给 Synapse；`X-Matrix` 头里写的服务器在屏蔽名单里，模块答 403 `USIR_GOVERNANCE_SERVER_BLOCKED`，代理原样答给对方。Synapse 没起来或者这一步出错时，对方得到 5xx，过一阵再试，既不放行也不算被屏蔽。这个路径只给代理用，从外面访问 `/_usir/internal/` 一律 404。
+6. 入站的联邦请求先由入口代理问模块，再转给 Synapse。Synapse 没有给模块拦联邦请求的回调，所以要在代理上做。模块一侧的代码是 `governance/ingress.py`，单元测试是 `tests/governance/test_ingress.py` 和 `test_start.py`（启动的时候和启动失败以后）：
+   1. 代理对 `/_matrix/federation/` 下的每个请求，先把请求头（不带正文）发到模块的 `GET /_usir/internal/v1/federation_check`（Caddy 的 `forward_auth`）。模块答 200，代理就把原请求转给 Synapse；`X-Matrix` 头里写的服务器在屏蔽名单里，模块答 403 `USIR_GOVERNANCE_SERVER_BLOCKED`，代理原样答给对方。模块的名单读好以前，这一步一直等着，没有时限；Synapse 没起来、模块启动失败或者这一步出错时，对方得到 5xx，过一阵再试，既不放行也不算被屏蔽。这个路径只给代理用，从外面访问 `/_usir/internal/` 一律 404。
    2. 头由 Synapse 自己的解析函数读，所以引号、空格、大小写和转义的各种写法，两边看到的都是同一个名字。一个请求带几个 `X-Matrix` 头时 Synapse 只认最后一个，这里只要有一个写着被屏蔽的服务器就拒绝。没有这个头、或者读不懂的放行，由 Synapse 拒绝，或者由它答不要签名的接口（比如 `/version`）。解析函数不属于模块接口，它随 Synapse 的版本一起固定；单元测试拿 Synapse 的校验器对照，它认定的来源必须在这里找到的名字里，升级后写法对不上会先在测试里失败。
    3. 这一步不核对签名，不能当作身份验证，为什么仍然可靠见“理由”。只看屏蔽名单，不看互通探测：不互通是兼容性的判断，探测的结果也可能一时不对，那些服务器的事件照旧按上面 2.1 软失败。
    4. `/_matrix/key/` 不问：这些请求不带 `X-Matrix`，别的服务器要从这里取本服务器的公钥来核对签名。

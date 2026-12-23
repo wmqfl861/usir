@@ -398,7 +398,7 @@ pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str
     let keys_left_out = report.evidence.iter().filter(with_key).count();
     let evidence: Option<Vec<Evidence>> = std::mem::take(&mut report.evidence)
         .into_iter()
-        .map(evidence_to_keep)
+        .map(|item| evidence_to_keep(item, &a.from_server))
         .collect();
     report.evidence = evidence.ok_or("copy_evidence")?;
     Ok(Details {
@@ -412,8 +412,9 @@ pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str
 }
 
 /// An entry with the fields of its type and never a message key; None for one that the
-/// contract does not allow.
-fn evidence_to_keep(item: Evidence) -> Option<Evidence> {
+/// contract does not allow. The directory has no copy of any event, so whose check it was
+/// is not for the reporting server to name: all of it is that server's word.
+fn evidence_to_keep(item: Evidence, from_server: &str) -> Option<Evidence> {
     let kept = Evidence {
         r#type: item.r#type,
         status: item.status,
@@ -444,7 +445,7 @@ fn evidence_to_keep(item: Evidence) -> Option<Evidence> {
             valid.then(|| Evidence {
                 room_id: item.room_id,
                 event_id: item.event_id,
-                verified_by: item.verified_by,
+                verified_by: Some(from_server.to_owned()),
                 sender: item.sender.map(without_nul),
                 origin_server_ts: item.origin_server_ts,
                 event_type: item.event_type.map(without_nul),
@@ -863,9 +864,10 @@ mod tests {
                  "room_id": "!chat:hs2.usir.test", "event_id": "$a1", "sender": "@bob:hs2.usir.test",
                  "origin_server_ts": 1_765_900_000_000_i64, "event_type": "m.room.message",
                  "content": {"msgtype": "m.text", "body": "辱骂"}},
-                {"type": "megolm", "status": "failed", "failure": "bad_mac",
+                {"type": "megolm", "status": "failed", "failure": "bad_mac", "verified_by": "hs1.usir.test",
                  "room_id": "!chat:hs2.usir.test", "event_id": "$a0"},
-                {"type": "room", "status": "not_found", "room_id": "!chat:hs2.usir.test", "event_id": "$gone"},
+                {"type": "room", "status": "not_found", "verified_by": "hs1.usir.test",
+                 "room_id": "!chat:hs2.usir.test", "event_id": "$gone"},
                 {"type": "direct", "status": "unverified", "from": "reported", "ts": 5, "content": {"body": "等着"}},
             ],
         }})
@@ -951,6 +953,18 @@ mod tests {
         );
         let text = details.report.get();
         assert!(!text.contains("a2V5") && !text.contains("@alice"));
+    }
+
+    #[test]
+    fn every_check_is_the_word_of_the_reporting_server() {
+        // It may name another server, this directory even, or nobody.
+        for (index, name) in ["hs2.usir.test", "directory.usir.test"].iter().enumerate() {
+            let pointer = format!("/report/evidence/{index}/verified_by");
+            let details = check(&with(copy(), &pointer, json!(name))).expect("valid");
+            assert_eq!(kept(&details), copy()["report"]);
+        }
+        let details = check(&without(copy(), "/report/evidence/2", "verified_by"));
+        assert_eq!(kept(&details.expect("valid")), copy()["report"]);
     }
 
     #[test]

@@ -40,6 +40,8 @@ interface EvidenceProps {
   onSessionEnded: () => void;
   /** The report, when this server keeps the files with it; null for one of the directory. */
   reportId: string | null;
+  /** The server that handed the report over; null for a report made on this server. */
+  from: string | null;
 }
 
 /**
@@ -76,9 +78,7 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
   return (
     <>
       <p class="meta">
-        <strong>{EVIDENCE_LABELS[item.status]}</strong>
-        {item.failure !== undefined && `：${failureLabel(item.failure)}`}
-        {item.verified_by !== undefined && ` · ${C.evidenceBy(item.verified_by)}`}
+        <Result item={item} from={props.from} directory={props.reportId === null} />
         {item.from !== undefined &&
           ` · ${item.from === "reported" ? C.fromReported : C.fromReporter}`}
         {item.sender !== undefined && (
@@ -127,6 +127,38 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
           <pre>{jsonText(item.content)}</pre>
         </details>
       )}
+    </>
+  );
+}
+
+/**
+ * What the check found, and whose check it was. The server that handed the report over may
+ * side with its own user, so what it says never looks like a check of this server. The
+ * directory has no messages to check: for it everything is that server's word, whatever
+ * the report names in verified_by.
+ */
+function Result({
+  item,
+  from,
+  directory,
+}: {
+  item: EvidenceItem;
+  from: string | null;
+  directory: boolean;
+}) {
+  const label = EVIDENCE_LABELS[item.status];
+  const why = item.failure === undefined ? "" : `：${failureLabel(item.failure)}`;
+  if (item.type === "direct") {
+    return <strong>{label}</strong>;
+  }
+  if (from !== null && (directory || item.verified_by === undefined || item.verified_by === from)) {
+    const unchecked = directory ? C.directoryCannotCheck : C.notCheckedHere;
+    return <>{`${C.said(from, `${label}${why}`)}（${unchecked}）`}</>;
+  }
+  return (
+    <>
+      <strong>{label}</strong>
+      {`${why} · ${C.checkedHere}`}
     </>
   );
 }

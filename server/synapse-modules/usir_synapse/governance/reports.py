@@ -42,7 +42,10 @@ its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts``
 the governance log), records an outcome and takes it back. Of a report resolved for
 ``governance.report_retention_days`` the content is deleted, the files with it, and who
 reported and in what words; what was reported, the check results and the outcome stay.
-Logs carry report IDs and counts, never accounts, rooms, comments or content.
+A private chat has two members, so its number names the reporter to whoever reads the
+database: of its reports only the reported account and the bare results stay
+(``what_stays``). Logs carry report IDs and counts, never accounts, rooms, comments or
+content.
 """
 
 from __future__ import annotations
@@ -116,6 +119,8 @@ REPORT_RETENTION_DAYS = "governance.report_retention_days"
 #: What is kept of a resolved report for a while only is deleted by this task, hourly.
 PURGE_TASK = "governance_report_content"
 PURGE_INTERVAL_MS = 60 * 60 * 1000
+#: Resolved reports forgotten in one transaction.
+FORGET_BATCH = 200
 
 REPORT_ID_PREFIX = "r_"
 REPORT_ID_BYTES = 16
@@ -415,8 +420,14 @@ class Report:
     def state(self) -> str:
         return "open" if self.resolved_ts is None else "resolved"
 
+    def _checked_here(self, result: Mapping[str, Any]) -> bool:
+        """Whether this server checked the result itself; otherwise it is the word of the
+        server that handed the report over."""
+        return self.origin == "local" or result.get("verified_by") != self.from_server
+
     def summary(self) -> dict[str, Any]:
         """``ReportSummary`` of admin-governance.yaml."""
+        verified = [e for e in self.evidence if e.get("status") == "verified"]
         body: dict[str, Any] = {
             "report_id": self.report_id,
             "origin": self.origin,
@@ -427,7 +438,8 @@ class Report:
             "reason": self.reason,
             "state": self.state,
             "evidence_count": len(self.evidence),
-            "verified_count": sum(1 for e in self.evidence if e.get("status") == "verified"),
+            "verified_count": len(verified),
+            "verified_here_count": sum(1 for e in verified if self._checked_here(e)),
         }
         if self.listed is not None:
             body["listed"] = self.listed
@@ -557,17 +569,37 @@ class ReportStore:
             (outcome, note, ts, report_id),
         )
 
-    async def forget(self, resolved_before_ts: int) -> int:
+    async def forget(self, resolved_before_ts: int, now_ms: int) -> int:
         """Deletes the content of the evidence, who reported and the comment of the
-        reports resolved before the time; of how many."""
-        return await self._db.run_db_interaction(
-            "usir_governance_report_forget",
-            _execute_txn,
-            "UPDATE usir_governance_reports SET content = NULL, reporter = NULL, comment = NULL"
-            " WHERE resolved_ts IS NOT NULL AND resolved_ts < ?"
-            " AND (content IS NOT NULL OR reporter IS NOT NULL OR comment IS NOT NULL)",
-            (resolved_before_ts,),
-        )
+        reports resolved before the time, and what else would name the reporter
+        (``what_stays``); of how many. A report that a recipient may still pick up stays
+        whole until the hour of its hand-over is over."""
+        forgotten = 0
+        while True:
+            batch = await self._db.run_db_interaction(
+                "usir_governance_report_forget", _forget_txn, resolved_before_ts, now_ms
+            )
+            forgotten += batch
+            if batch < FORGET_BATCH:
+                return forgotten
+
+
+#: What stays of the evidence of a private chat's report: what the check found, and whose
+#: check it was.
+STAYS_OF_A_RESULT = ("type", "status", "verified_by", "failure", "from")
+
+
+def what_stays(
+    target: dict[str, Any], evidence: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The target and the results of a report that is forgotten. The room of a private
+    chat, its events and when they were sent lead to its members, one of whom reported."""
+    if target["kind"] != "dm":
+        return target, evidence
+    return (
+        {"kind": "dm", "user_id": target["user_id"]},
+        [{key: item[key] for key in STAYS_OF_A_RESULT if key in item} for item in evidence],
+    )
 
 
 _INSERT = (
@@ -662,6 +694,28 @@ def _page_txn(
 def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> int:
     txn.execute(sql, args)
     return int(txn.rowcount or 0)
+
+
+def _forget_txn(txn: Any, resolved_before_ts: int, now_ms: int) -> int:
+    txn.execute(
+        "SELECT report_id, target, evidence FROM usir_governance_reports AS r"
+        " WHERE NOT forgotten AND resolved_ts IS NOT NULL AND resolved_ts < ?"
+        " AND NOT EXISTS (SELECT 1 FROM usir_governance_handovers AS h"
+        " WHERE h.report_id = r.report_id AND h.token_hash IS NOT NULL AND h.expires_ts > ?)"
+        " LIMIT ?",
+        (resolved_before_ts, now_ms, FORGET_BATCH),
+    )
+    rows = []
+    for report_id, target, evidence in txn.fetchall():
+        kept = what_stays(json.loads(target), json.loads(evidence))
+        rows.append((_dumps(kept[0]), _dumps(kept[1]), report_id))
+    if rows:
+        txn.executemany(
+            "UPDATE usir_governance_reports SET content = NULL, reporter = NULL,"
+            " comment = NULL, target = ?, evidence = ?, forgotten = TRUE WHERE report_id = ?",
+            rows,
+        )
+    return len(rows)
 
 
 def encode_cursor(report: Report) -> str:
@@ -937,9 +991,10 @@ class Reports:
 
     async def purge(self) -> int:
         """Deletes the content of reports resolved for the retention period, the files kept
-        with it, who reported and the comment."""
+        with it, who reported, the comment and what else leads to the reporter."""
         days = int(self._tunables.get(REPORT_RETENTION_DAYS))
-        reports = await self.store.forget(self._clock_ms() - days * DAY_MS)
+        now = self._clock_ms()
+        reports = await self.store.forget(now - days * DAY_MS, now)
         if reports:
             logger.info("deleted the content and the reporter of %d resolved reports", reports)
         if self._files is not None:
