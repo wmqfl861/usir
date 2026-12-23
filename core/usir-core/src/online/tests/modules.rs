@@ -620,7 +620,7 @@ async fn what_nobody_has_stored_comes_again() {
     }
 
     // The direct chats go by how long the server keeps their messages.
-    let changes = async |app: &App, days: u16| {
+    let changes = async |app: &App, days: u32| {
         let mut begun = app.next_modules();
         begun.next().await.unwrap();
         world.server.set_info(|info| info.retention.dm_days = Some(days));
