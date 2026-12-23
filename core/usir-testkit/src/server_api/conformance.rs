@@ -27,6 +27,7 @@ use usir_types::server_api::{
 use usir_types::{CryptoGateway, DeviceId, ErrorKind, MatrixGateway, Result, ServerApi, UserId};
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
+const FIVE_MINUTES: Duration = Duration::from_secs(300);
 
 /// A little more than a server waits between two codes to one address.
 const NEXT_CODE: Duration = Duration::from_secs(61);
@@ -41,7 +42,7 @@ pub trait ServerHarness: Send + Sync {
     fn with_login(&self, session: &Session) -> Arc<dyn ServerApi>;
 
     /// A new device on that server, not logged in yet.
-    fn device(&self) -> NewDevice;
+    async fn device(&self) -> NewDevice;
 
     /// What solves `challenge`.
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer;
@@ -178,7 +179,7 @@ async fn send_code(h: &dyn ServerHarness, address: &CodeAddress) -> (CodeSent, S
 
 /// Logs a new device in.
 async fn log_in(h: &dyn ServerHarness, result: &LoginResult) -> (NewDevice, Arc<dyn ServerApi>) {
-    let device = h.device();
+    let device = h.device().await;
     let session = device.matrix.login_with_token(&result.login_token, &result.device_id);
     let session = session.await.expect("the login token counts");
     assert_eq!(
@@ -201,7 +202,7 @@ async fn sign_up_with_code(h: &dyn ServerHarness, address: &CodeAddress) -> (Log
 /// A login of `key` with a new challenge.
 async fn key_login(h: &dyn ServerHarness, key: &dyn TestKey) -> KeyLogin {
     let challenge = h.server().key_challenge(None).await.expect("a challenge");
-    assert!(about(challenge.valid_for, TEN_MINUTES));
+    assert!(about(challenge.valid_for, FIVE_MINUTES));
     KeyLogin {
         public_key: key.public_key(),
         user_id: None,
@@ -235,9 +236,15 @@ async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResul
 /// Matrix.
 async fn assert_logged_out(device: &NewDevice, server: &dyn ServerApi) {
     let over = server.takeover().await.expect_err("logged out");
-    assert_eq!((over.kind, over.code.as_str()), (ErrorKind::Unauthorized, M_UNKNOWN_TOKEN));
+    assert_eq!(
+        (over.kind, over.code.as_str()),
+        (ErrorKind::Unauthorized, M_UNKNOWN_TOKEN)
+    );
     let over = device.matrix.sync_once(Duration::ZERO).await.expect_err("logged out");
-    assert_eq!((over.kind, over.code.as_str()), (ErrorKind::Unauthorized, M_UNKNOWN_TOKEN));
+    assert_eq!(
+        (over.kind, over.code.as_str()),
+        (ErrorKind::Unauthorized, M_UNKNOWN_TOKEN)
+    );
 }
 
 pub async fn servers_describe_themselves<H: ServerHarness>(h: &H) {
@@ -340,7 +347,9 @@ pub async fn login_services_sign_up_and_log_in<H: ServerHarness>(h: &H) {
         assert!(about(nonce.valid_for, TEN_MINUTES));
         let mut login = ServiceLogin {
             service,
-            id_token: h.sign_in(service, &person, TokenNonce::Login(&nonce.server_nonce)).await,
+            id_token: h
+                .sign_in(service, &person, TokenNonce::Login(&nonce.server_nonce))
+                .await,
             server_nonce: nonce.server_nonce,
             answer: None,
             invite_code: None,
@@ -359,7 +368,9 @@ pub async fn login_services_sign_up_and_log_in<H: ServerHarness>(h: &H) {
         let nonce = server.service_nonce(service).await.unwrap();
         let next = ServiceLogin {
             service,
-            id_token: h.sign_in(service, &person, TokenNonce::Login(&nonce.server_nonce)).await,
+            id_token: h
+                .sign_in(service, &person, TokenNonce::Login(&nonce.server_nonce))
+                .await,
             server_nonce: nonce.server_nonce,
             answer: None,
             invite_code: None,
@@ -377,7 +388,11 @@ pub async fn login_services_sign_up_and_log_in<H: ServerHarness>(h: &H) {
         let refused = server.log_in_with_service(&no_token).await;
         assert_eq!(code(refused), USIR_AUTH_OIDC_TOKEN_INVALID, "{service:?}");
         let again = server.log_in_with_service(&next).await.unwrap();
-        assert_eq!((again.user_id, again.new_account), (first.user_id, false), "{service:?}");
+        assert_eq!(
+            (again.user_id, again.new_account),
+            (first.user_id, false),
+            "{service:?}"
+        );
     }
 }
 
@@ -505,7 +520,7 @@ async fn key_proof(h: &dyn ServerHarness, key: &dyn TestKey, scope: &ReauthScope
     let user = key.user_id();
     let started = server.start_signed_reauth(scope, &user, ReauthSigner::Key).await;
     let started = started.expect("a second verification");
-    assert!(started.valid_for > Duration::from_secs(200) && started.valid_for <= TEN_MINUTES);
+    assert!(about(started.valid_for, FIVE_MINUTES));
     let purpose = scope.purpose().expect("a key can sign it");
     ReauthProof::Key {
         reauth_id: started.reauth_id,
@@ -600,7 +615,9 @@ pub async fn a_login_service_confirms<H: ServerHarness>(h: &H) {
 
     let reauth_id = start().await.unwrap().reauth_id;
     let id_token = h.sign_in(google, &person, TokenNonce::Reauth(&reauth_id)).await;
-    let confirmed = server.verify_reauth(&ReauthProof::Service { reauth_id, id_token }).await;
+    let confirmed = server
+        .verify_reauth(&ReauthProof::Service { reauth_id, id_token })
+        .await;
     assert_eq!(confirmed.unwrap().user_id, user);
 }
 
@@ -624,7 +641,9 @@ pub async fn a_login_passphrase_is_asked_for<H: ServerHarness>(h: &H) {
     let (sent, right) = send_code(h, &address).await;
     let refused = server.verify_code(&sent.session, &right, None).await;
     assert_eq!(code(refused), USIR_AUTH_LOGIN_GUARD_REQUIRED);
-    let refused = server.verify_code(&sent.session, &right, Some("another passphrase")).await;
+    let refused = server
+        .verify_code(&sent.session, &right, Some("another passphrase"))
+        .await;
     let refused = refused.unwrap_err();
     assert_eq!(
         (refused.code.as_str(), refused.retry_after_ms),
@@ -633,7 +652,10 @@ pub async fn a_login_passphrase_is_asked_for<H: ServerHarness>(h: &H) {
     // Whoever has the account learns of it.
     let guard = account.login_guard().await.unwrap();
     assert!(guard.wrong_attempts == 1 && guard.last_wrong.is_some());
-    let result = server.verify_code(&sent.session, &right, Some(PASSPHRASE)).await.unwrap();
+    let result = server
+        .verify_code(&sent.session, &right, Some(PASSPHRASE))
+        .await
+        .unwrap();
     assert_eq!((&result.user_id, result.new_account), (&first.user_id, false));
     assert!(result.takeover_required);
 }
@@ -650,7 +672,9 @@ pub async fn a_login_passphrase_can_be_removed<H: ServerHarness>(h: &H) {
     h.pass(NEXT_CODE).await;
     let answer = solved(h, LoginMethod::Email).await;
     let scope = ReauthScope::LoginGuard;
-    let sent = server.start_code_reauth(&scope, &result.user_id, &address, &answer).await;
+    let sent = server
+        .start_code_reauth(&scope, &result.user_id, &address, &answer)
+        .await;
     let sent = sent.unwrap();
     let right = h.last_code(&address).await;
     // A code for this does not log in.

@@ -120,7 +120,11 @@ impl FakeMatrix {
     /// The device that `access_token` belongs to.
     pub(crate) fn device_of(&self, access_token: &str) -> Result<(UserId, DeviceId)> {
         let server = self.lock();
-        server.access_tokens.get(access_token).cloned().ok_or_else(unknown_token)
+        server
+            .access_tokens
+            .get(access_token)
+            .cloned()
+            .ok_or_else(unknown_token)
     }
 
     pub(crate) fn takeover(&self, user: &UserId) -> Option<PendingTakeover> {

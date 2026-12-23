@@ -54,10 +54,10 @@ use crate::identity;
 use crate::matrix::FakeMatrix;
 
 const MINUTE: Duration = Duration::from_secs(60);
-/// How long a code, a challenge and a credential count.
+/// How long most things count: codes, puzzles, nonces, credentials.
 const TEN_MINUTES: Duration = Duration::from_secs(600);
-/// How long a second verification with a key goes on.
-const KEY_REAUTH: Duration = Duration::from_secs(300);
+/// How long a key has to sign something.
+const FIVE_MINUTES: Duration = Duration::from_secs(300);
 /// How long a login token counts; the fake takes it later as well.
 const LOGIN_TOKEN: Duration = Duration::from_secs(120);
 
@@ -562,7 +562,10 @@ impl State {
 
     /// Fails as long as the account wants its login passphrase as well.
     fn check_login_guard(&mut self, user: &UserId, given: Option<&str>, now: Timestamp) -> Result<()> {
-        let guard = self.accounts.get_mut(user).and_then(|account| account.login_guard.as_mut());
+        let guard = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.login_guard.as_mut());
         let Some(guard) = guard else {
             return Ok(());
         };
@@ -593,7 +596,10 @@ impl State {
         }
         if open.code != code {
             open.attempts -= 1;
-            return Err(refused(USIR_AUTH_CODE_INVALID, json!({ "attempts_left": open.attempts })));
+            return Err(refused(
+                USIR_AUTH_CODE_INVALID,
+                json!({ "attempts_left": open.attempts }),
+            ));
         }
         Ok(open)
     }
@@ -686,10 +692,7 @@ impl FakeServerApi {
 
     /// The same for what needs a login, whose account and device `work`
     /// gets.
-    fn as_account<T>(
-        &self,
-        work: impl FnOnce(&mut State, Timestamp, &UserId, &DeviceId) -> Result<T>,
-    ) -> Result<T> {
+    fn as_account<T>(&self, work: impl FnOnce(&mut State, Timestamp, &UserId, &DeviceId) -> Result<T>) -> Result<T> {
         let token = self.access_token.as_deref().ok_or_else(UsirError::no_session)?;
         self.request(|state, now| {
             let (user, device) = self.server.matrix.device_of(token)?;
@@ -714,7 +717,10 @@ impl FakeServerApi {
         answer: &ChallengeAnswer,
         purpose: CodePurpose,
     ) -> Result<CodeSent> {
-        if let CodePurpose::Login { invite_code: Some(code) } = &purpose {
+        if let CodePurpose::Login {
+            invite_code: Some(code),
+        } = &purpose
+        {
             state.check_invite_code(code)?;
         }
         state.use_answer(answer, to.method(), now)?;
@@ -722,7 +728,10 @@ impl FakeServerApi {
             let waited = now.saturating_duration_since(*last);
             if waited < MINUTE {
                 let wait = (MINUTE - waited).as_millis() as u64;
-                return Err(refused(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, json!({ "retry_in_ms": wait })));
+                return Err(refused(
+                    USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
+                    json!({ "retry_in_ms": wait }),
+                ));
             }
         }
         if state.deliveries_fail {
@@ -788,7 +797,13 @@ impl FakeServerApi {
 
     /// The credential for what a second verification of `user` was started
     /// for.
-    fn credential(&self, state: &mut State, now: Timestamp, user: &UserId, scope: ReauthScope) -> Result<Reauthenticated> {
+    fn credential(
+        &self,
+        state: &mut State,
+        now: Timestamp,
+        user: &UserId,
+        scope: ReauthScope,
+    ) -> Result<Reauthenticated> {
         let text = match &scope {
             ReauthScope::MatrixUia { session } => {
                 let credential = self.server.matrix.reauth_credential(user, session)?;
@@ -952,12 +967,10 @@ impl ServerApi for FakeServerApi {
         self.request(|state, now| {
             state.require_method(LoginMethod::Key)?;
             let challenge = made_up(self.number());
-            state
-                .key_challenges
-                .insert(challenge, now.saturating_add(TEN_MINUTES));
+            state.key_challenges.insert(challenge, now.saturating_add(FIVE_MINUTES));
             Ok(KeyChallenge {
                 challenge,
-                valid_for: TEN_MINUTES,
+                valid_for: FIVE_MINUTES,
             })
         })
     }
@@ -1024,7 +1037,10 @@ impl ServerApi for FakeServerApi {
                 let key = IdentityPublicKey::new(proof["rotation"][field].as_str()?);
                 identity::account_of_key(&key, "a.server").map(|_| key)
             };
-            let (previous, new) = (key("prev_key").ok_or_else(invalid)?, key("new_key").ok_or_else(invalid)?);
+            let (previous, new) = (
+                key("prev_key").ok_or_else(invalid)?,
+                key("new_key").ok_or_else(invalid)?,
+            );
             let signed = proof["ts"].as_i64().map(Timestamp::from_millis).ok_or_else(invalid)?;
             let late = now.saturating_duration_since(signed) > TEN_MINUTES;
             if late || proof["server_name"].as_str() != Some(&self.server_name()) {
@@ -1083,7 +1099,7 @@ impl ServerApi for FakeServerApi {
                 return Err(invalid_param());
             }
             let valid_for = match signer {
-                ReauthSigner::Key => KEY_REAUTH,
+                ReauthSigner::Key => FIVE_MINUTES,
                 ReauthSigner::Service(_) => TEN_MINUTES,
             };
             let reauth_id = made_up(self.number());
@@ -1270,7 +1286,10 @@ impl ServerApi for FakeServerApi {
 
     async fn remove_login_guard(&self, credential: &ReauthCredential) -> Result<()> {
         self.as_account(|state, now, user, _| {
-            let is_set = state.accounts.get(user).is_some_and(|account| account.login_guard.is_some());
+            let is_set = state
+                .accounts
+                .get(user)
+                .is_some_and(|account| account.login_guard.is_some());
             if is_set && state.use_credential(credential, &ReauthScope::LoginGuard, now).as_ref() != Some(user) {
                 return Err(reauth_invalid());
             }
@@ -1289,7 +1308,10 @@ impl ServerApi for FakeServerApi {
             let Some(valid_for) = state.relay else {
                 let day = 24 * 3600 * 1000;
                 let until_tomorrow = day - now.as_millis().rem_euclid(day);
-                return Err(refused(USIR_RELAY_QUOTA_EXCEEDED, json!({ "retry_in_ms": until_tomorrow })));
+                return Err(refused(
+                    USIR_RELAY_QUOTA_EXCEEDED,
+                    json!({ "retry_in_ms": until_tomorrow }),
+                ));
             };
             let end = now.saturating_add(valid_for).as_millis() / 1000;
             Ok(RelayCredentials {

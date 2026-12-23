@@ -111,7 +111,7 @@ impl ServerHarness for FakeHarness {
         Arc::new(self.server.api(Some(&session.access_token)))
     }
 
-    fn device(&self) -> NewDevice {
+    async fn device(&self) -> NewDevice {
         NewDevice::new(Arc::new(self.server.matrix.client()))
     }
 

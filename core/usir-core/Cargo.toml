@@ -26,9 +26,18 @@ tokio = { workspace = true, features = ["sync", "time"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-usir-testkit.workspace = true
+usir-testkit = { workspace = true, features = ["devlogin"] }
 futures.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+# tests/devserver.rs: a login that ends on a device.
+usir-matrix.workspace = true
+tempfile.workspace = true
+
+# Needs the development environment, like usir-matrix's own: run with
+# `--features usir-matrix/devserver --test devserver`.
+[[test]]
+name = "devserver"
+required-features = ["usir-matrix/devserver"]
 
 [lints]
 workspace = true
