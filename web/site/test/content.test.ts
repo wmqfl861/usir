@@ -3,8 +3,9 @@
 // The text pages and the home page (content/): each is there in Chinese and in English
 // with the same sections, its links stay on the website and in its language, the
 // self-hosting guide says only what the installer, the backup script and usir-admin can
-// do and asks for the server that the deployment's README asks for, and it and the page
-// about appeals give the module's own numbers.
+// do, asks for the server that the deployment's README asks for and upgrades the way the
+// server's own letter says, and it and the page about appeals give the module's own
+// numbers.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -241,10 +242,27 @@ describe("the self-hosting guide", () => {
     );
     expect(readme).toHaveLength(1);
     for (const page of pages) {
-      expect(fetches(code(page))).toEqual(readme);
+      // Once to install, once to upgrade.
+      expect(fetches(code(page))).toEqual([...readme, ...readme]);
       expect(code(page)).toContainEqual(
         expect.stringMatching(/^sudo bash install\.sh --domain [a-z.]+$/),
       );
+    }
+  });
+
+  it("upgrades the way the server's letter about a security update says", () => {
+    for (const language of LANGUAGES) {
+      const letter = read(`${modules}auth/texts/update_email.${language}.txt`).split("\n");
+      const steps = letter.filter((line) => /^(?:curl|sudo) /.test(line));
+      expect(steps).toHaveLength(2);
+      const page = TEXTS[language]["self-host"];
+      const upgrade = /<h2 id="upgrade">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0] ?? "";
+      const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(upgrade) ?? [];
+      expect(decode(block).trimEnd().split("\n")).toEqual(steps);
+      // Where the letter sends for what each version changes.
+      const [releases] = letter.filter((line) => line.endsWith("/RELEASES.md"));
+      expect(releases).toBeDefined();
+      expect(code(page)).toContain(releases);
     }
   });
 });

@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | R03-01 | 系统由六部分组成，技术上以开源协议 Matrix 为基础，评估见 Matrix 评估。 | 说明 | - |  |
 | R03-02 | （图）系统组成 · 手机 App、三类服务器、目录和推送网关 | 说明 | - |  |
-| R03-03 | 两台手机同时在线时直连，开启“隐藏 IP”后改经中继转发。其余情况下消息经过各自账号所在的服务器，官方服务器和自建服务器之间互通。 | 首版 | wp5, wp1 | 计划：私聊引擎接上以后，G2 的贯通测试在两台开发服务器上依次走直连、经中继和经服务器，一方开启“隐藏 IP”时只走中继；已有：直连和中继的通道 `core/usir-p2p/src/webrtc/tests.rs::two_phones_get_an_encrypted_channel_and_frames_go_both_ways`、`core/usir-p2p/tests/devserver.rs`（两台开发服务器各经自己的中继、同一台中继、允许中继时直连），`docs/verification/11-relay.md`；三条路之间切换不丢不重 `core/usir-dm/tests/delivery/main.rs`、`docs/verification/10-delivery-ack.md`；官方服务器和自建服务器之间的互通由 WP1 测 |
+| R03-03 | 两台手机同时在线时直连，开启“隐藏 IP”后改经中继转发。其余情况下消息经过各自账号所在的服务器，官方服务器和自建服务器之间互通。 | 首版 | wp5, wp1 | 两台真实服务器上，App 没打开时经服务器，打开以后直连，一方开启“隐藏 IP”时经中继 `core/usir-dm/tests/devserver/apps.rs::two_open_apps_talk_past_both_servers`、`core/usir-dm/tests/devserver/apps.rs::two_open_apps_talk_through_the_relays_of_both_servers`；直连和中继的通道 `core/usir-p2p/src/webrtc/tests.rs::two_phones_get_an_encrypted_channel_and_frames_go_both_ways`、`core/usir-p2p/tests/devserver.rs`（两台开发服务器各经自己的中继、同一台中继、允许中继时直连），`docs/verification/11-relay.md`；三条路之间切换不丢不重 `core/usir-dm/tests/delivery/main.rs`、`docs/verification/10-delivery-ack.md`；官方服务器和自建服务器之间的互通由 WP1 测 |
 | R03-04 | 组成部分：手机 App；作用：所有人使用社群和私聊的统一入口，首版只有一个版本；由谁运营：项目方发布 | 首版 | wp9, wp7 |  |
 | R03-05 | 组成部分：官方服务器；作用：默认承载账号、社群和直连不成时的私聊，首版部署在中国大陆以外；由谁运营：项目方 | 首版 | wp1 | 计划：第三阶段用一键安装脚本在中国大陆以外部署官方服务器，以安装后的自检和 `server_info` 作为验收，记进 `docs/status/wp1.md` |
 | R03-06 | 组成部分：自建服务器；作用：群主或个人自己部署，承载建在它上面的账号和这些账号建立的社群，与官方服务器互通；由谁运营：群主或个人 | 首版 | wp1 | `tools/dev/smoke.py` 的 federation 一项（两台服务器的账号同在一个房间，双向收到消息）；计划：一键安装脚本第一版在公网测试环境的两台服务器上各装一台，两边的账号互相加入社群、发起私聊 |

@@ -143,6 +143,8 @@ export class DeletionPage {
   /** The right code, while the page asks for the login passphrase to go with it. */
   private code: string | null = null;
   private verified: Verified | null = null;
+  /** Whether Google or Apple verified it; the page does not know which of the two. */
+  private atProvider = false;
   private resendAt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private busy = false;
@@ -338,7 +340,8 @@ export class DeletionPage {
     }
     this.setStatus(this.words.returning);
     try {
-      this.confirm(await this.api.verifyReauth(callback.state, { idToken: callback.idToken }));
+      const { state, idToken } = callback;
+      this.confirm(await this.api.verifyReauth(state, { idToken }), true);
     } finally {
       if (this.verified === null) {
         this.hideChooser(false);
@@ -346,8 +349,9 @@ export class DeletionPage {
     }
   }
 
-  private confirm(verified: Verified): void {
+  private confirm(verified: Verified, atProvider = false): void {
     this.verified = verified;
+    this.atProvider = atProvider;
     this.reauthId = null;
     this.forgetCode();
     this.hideChooser(true);
@@ -369,6 +373,10 @@ export class DeletionPage {
     this.byId("intro").hidden = true;
     this.show("done");
     this.text("done-text", this.words.done(verified.userId));
+    const apple = this.doc.getElementById("done-apple");
+    if (apple !== null) {
+      apple.hidden = !this.atProvider;
+    }
     this.setStatus("");
   }
 

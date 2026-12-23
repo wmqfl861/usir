@@ -276,10 +276,6 @@
   "@messagesStartMalformed": {
     "description": "Error: what the user entered looks like a link of this app but is broken."
   },
-  "messagesStartCommunity": "这是社群的链接，不是一个人的。请到“社群”页打开它。",
-  "@messagesStartCommunity": {
-    "description": "Error: the user gave the link of a community where that of a person was asked for."
-  },
   "messagesStartSelf": "这是你自己的账号。",
   "@messagesStartSelf": {
     "description": "Error: the user gave their own link or account ID."

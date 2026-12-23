@@ -19,4 +19,445 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesEmpty => '还没有加入社群';
+
+  @override
+  String get communitiesEmptyHint => '打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。';
+
+  @override
+  String get communitiesReadOnly => '这部手机现在只能查看，不能加入社群，也不能发送。';
+
+  @override
+  String get communitiesInvitations => '邀请';
+
+  @override
+  String get communitiesJoined => '我的社群';
+
+  @override
+  String get communitiesPending => '还没有加入';
+
+  @override
+  String get communitiesPast => '以前的社群';
+
+  @override
+  String communitiesPastCount(int count) {
+    return '$count 个';
+  }
+
+  @override
+  String get communitiesNoPast => '没有以前的社群';
+
+  @override
+  String get communitiesNameless => '没有名字的社群';
+
+  @override
+  String communitiesUnread(int count) {
+    return '$count 条未读';
+  }
+
+  @override
+  String get communitiesMuted => '免打扰';
+
+  @override
+  String get communitiesOwnerLine => '群主';
+
+  @override
+  String get communitiesAdminLine => '管理员';
+
+  @override
+  String get communitiesMemberLine => '成员';
+
+  @override
+  String get communitiesOpenMark => '任何人可加入，内容不加密';
+
+  @override
+  String get communitiesEncrypted => '端到端加密';
+
+  @override
+  String communitiesToReview(int count) {
+    return '$count 个申请等你审核';
+  }
+
+  @override
+  String get communitiesHandover => '正在等管理员交接频道';
+
+  @override
+  String get communitiesServerDown => '社群的服务器连不上';
+
+  @override
+  String get communitiesInvited => '有人邀请你加入';
+
+  @override
+  String get communitiesApplied => '已申请，等管理员审核';
+
+  @override
+  String get communitiesRejected => '申请没有通过';
+
+  @override
+  String get communitiesUndone => '加入以后又被撤销';
+
+  @override
+  String get communitiesLeft => '已经退出';
+
+  @override
+  String get communitiesNotJoined => '没有加入';
+
+  @override
+  String get communitiesRemoved => '你被移出了社群';
+
+  @override
+  String get communitiesBanned => '你被社群拉黑了';
+
+  @override
+  String get communitiesDissolved => '社群已经解散';
+
+  @override
+  String get communitiesJoinMode => '加入方式';
+
+  @override
+  String get communitiesModeOpen => '自由加入';
+
+  @override
+  String get communitiesModeOpenText => '加入的人都看得到里面的内容，服务器也看得到。内容只在传输的时候加密。';
+
+  @override
+  String get communitiesModeApproval => '申请后审核';
+
+  @override
+  String get communitiesModeApprovalText => '群主或管理员同意以后才能加入。服务器看不到里面的内容。';
+
+  @override
+  String get communitiesModeInvite => '仅限邀请';
+
+  @override
+  String get communitiesModeInviteText => '只有群主或管理员邀请的人才能加入。服务器看不到里面的内容。';
+
+  @override
+  String get communitiesCommunity => '社群';
+
+  @override
+  String get communitiesServer => '所在服务器';
+
+  @override
+  String get communitiesId => '社群编号';
+
+  @override
+  String get communitiesMembers => '成员';
+
+  @override
+  String communitiesMemberCount(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '$countString 人';
+  }
+
+  @override
+  String get communitiesDescription => '简介';
+
+  @override
+  String get communitiesWhen => '时间';
+
+  @override
+  String communitiesReason(String reason) {
+    return '理由：$reason';
+  }
+
+  @override
+  String get communitiesByOperator => '由服务器运营者执行';
+
+  @override
+  String get communitiesKept => '以前收到的内容还在这部手机上。';
+
+  @override
+  String get communitiesGone => '这个社群不在你的列表里了';
+
+  @override
+  String get communitiesAsk => '这个社群在别的服务器上';
+
+  @override
+  String communitiesAskText(String server) {
+    return '要看它的资料，得去问 $server。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器。链接要是专门发给你的，它就知道是你。';
+  }
+
+  @override
+  String get communitiesGoOn => '继续';
+
+  @override
+  String get communitiesQuestion => '入群问题';
+
+  @override
+  String get communitiesAnswer => '你的回答';
+
+  @override
+  String get communitiesAnswerSeen => '回答不加密，审核的人看得到，经手的服务器也看得到。';
+
+  @override
+  String get communitiesJoinSeen => '加入以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。';
+
+  @override
+  String get communitiesApplySeen => '审核的人会看到你的昵称和账号 ID。';
+
+  @override
+  String get communitiesJoin => '加入';
+
+  @override
+  String get communitiesApply => '申请加入';
+
+  @override
+  String get communitiesJoinedNow => '已加入';
+
+  @override
+  String get communitiesAppliedNow => '申请已发出';
+
+  @override
+  String get communitiesInviteOnly => '要先收到邀请';
+
+  @override
+  String get communitiesInviteOnlyText => '把你自己的二维码或链接发给这个社群的群主或管理员，请他们邀请你。';
+
+  @override
+  String get communitiesOwnCode => '打开我的二维码';
+
+  @override
+  String get communitiesFull => '已经满员';
+
+  @override
+  String communitiesFullText(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '这个社群最多 $maxString 人，要等有人退出才能加入。';
+  }
+
+  @override
+  String communitiesFullApplyText(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '这个社群最多 $maxString 人。你可以现在申请，要等有人退出才能通过。';
+  }
+
+  @override
+  String get communitiesIsMember => '你已经在这个社群里了。';
+
+  @override
+  String get communitiesIsInvited => '你已经收到这个社群的邀请。';
+
+  @override
+  String get communitiesIsApplied => '你已经申请了，正在等审核。';
+
+  @override
+  String get communitiesIsBanned => '你被这个社群拉黑了，现在不能加入。';
+
+  @override
+  String get communitiesOpen => '打开社群';
+
+  @override
+  String get communitiesOpenInvitation => '查看邀请';
+
+  @override
+  String get communitiesOpenApplication => '查看申请';
+
+  @override
+  String get communitiesInvitedText => '接受以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。';
+
+  @override
+  String get communitiesUnchecked => '没有核实过';
+
+  @override
+  String get communitiesUncheckedText =>
+      '这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。';
+
+  @override
+  String get communitiesTheirDescription => '对方写的简介';
+
+  @override
+  String get communitiesAccept => '接受邀请';
+
+  @override
+  String get communitiesDecline => '拒绝';
+
+  @override
+  String get communitiesDeclineTitle => '拒绝这个邀请？';
+
+  @override
+  String get communitiesDeclineText => '对方以后还可以再邀请你。';
+
+  @override
+  String get communitiesDeclined => '已拒绝';
+
+  @override
+  String get communitiesAppliedText =>
+      '没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。';
+
+  @override
+  String get communitiesWithdraw => '撤回申请';
+
+  @override
+  String get communitiesWithdrawTitle => '撤回申请？';
+
+  @override
+  String get communitiesWithdrawText => '撤回以后可以再申请。';
+
+  @override
+  String get communitiesWithdrawn => '已撤回';
+
+  @override
+  String get communitiesRejectedText => '可以重新申请。';
+
+  @override
+  String get communitiesNotJoinedText => '你撤回了申请，或者邀请已经失效。';
+
+  @override
+  String get communitiesDissolvedText => '频道都已经关闭，不能再加入。';
+
+  @override
+  String get communitiesApplyAgain => '重新申请';
+
+  @override
+  String get communitiesJoinAgain => '再次加入';
+
+  @override
+  String get communitiesTryAgain => '再试一次';
+
+  @override
+  String get communitiesUndoneUnknown => '服务器没有说明原因，过一会儿可以再试。';
+
+  @override
+  String get communitiesBannedText => '解除拉黑以后才能再加入。';
+
+  @override
+  String get communitiesProfile => '社群资料';
+
+  @override
+  String get communitiesRole => '我的身份';
+
+  @override
+  String get communitiesRetention => '聊天消息保留';
+
+  @override
+  String communitiesRetentionDays(int days) {
+    return '$days 天';
+  }
+
+  @override
+  String get communitiesRetentionText =>
+      '到期以后，服务器上的聊天消息就删掉了，别的服务器可能删得更早。群公告和群文件一直留到群主删除。';
+
+  @override
+  String get communitiesHistory => '新成员能看到加入前的聊天';
+
+  @override
+  String get communitiesYes => '能';
+
+  @override
+  String get communitiesNo => '不能';
+
+  @override
+  String get communitiesServiceDevice => '服务器的服务账号有异常';
+
+  @override
+  String get communitiesServiceDeviceText =>
+      '建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。';
+
+  @override
+  String get communitiesServerDownText => '别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。';
+
+  @override
+  String get communitiesMute => '免打扰';
+
+  @override
+  String get communitiesMuteText => '这个社群有新消息时不提醒，未读数照常显示。';
+
+  @override
+  String get communitiesMentions => '有人 @ 我时仍然提醒';
+
+  @override
+  String get communitiesLeave => '退出社群';
+
+  @override
+  String communitiesLeaveTitle(String name) {
+    return '退出“$name”？';
+  }
+
+  @override
+  String get communitiesLeaveOpenText => '以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。';
+
+  @override
+  String get communitiesLeaveText =>
+      '以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。';
+
+  @override
+  String get communitiesLeaveNow => '退出';
+
+  @override
+  String get communitiesLeftNow => '已退出';
+
+  @override
+  String get communitiesOwnerStays => '群主不能退出，要先把社群转让给别人，或者解散它。';
+
+  @override
+  String get communitiesErrorNotFound => '找不到这个社群。链接可能不完整，也可能它已经不在了。';
+
+  @override
+  String get communitiesErrorDissolved => '这个社群已经解散了。';
+
+  @override
+  String get communitiesErrorUnreachable => '社群所在的服务器连不上，过一会儿再试。';
+
+  @override
+  String get communitiesErrorServerBlocked => '你的服务器不和社群所在的服务器来往，所以看不到，也加入不了。';
+
+  @override
+  String get communitiesErrorBlocked => '你的服务器屏蔽了这个社群，所以看不到，也加入不了。';
+
+  @override
+  String get communitiesErrorForbidden => '现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。';
+
+  @override
+  String get communitiesLimitMembers => '社群满员了，要等有人退出才能加入。';
+
+  @override
+  String communitiesLimitMembersMax(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '社群满员了，最多 $maxString 人，要等有人退出才能加入。';
+  }
+
+  @override
+  String get communitiesLimitJoined => '你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。';
+
+  @override
+  String communitiesLimitJoinedMax(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '你的账号最多同时加入 $maxString 个社群，已经到了上限。先退出一个，再来加入。';
+  }
+
+  @override
+  String get communitiesLimitOwned => '你的账号建立的社群已经到了服务器的上限。';
+
+  @override
+  String communitiesLimitOwnedMax(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '你的账号最多建立 $maxString 个社群，已经到了上限。';
+  }
+
+  @override
+  String get communitiesLimitUnknown => '到了服务器的上限，现在不行。';
 }

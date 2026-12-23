@@ -4,8 +4,11 @@
 //! registered peer, messages and settings through the server, and what
 //! happens when the network, the disk or the app fails in between.
 
+mod channels;
 mod faults;
+mod gaps;
 mod messages;
+mod moments;
 mod moving;
 mod network;
 mod origin;

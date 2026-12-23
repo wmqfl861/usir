@@ -96,7 +96,4 @@ class ScanLocalizationsEn extends ScanLocalizations {
 
   @override
   String get scanWebOpen => 'Open the page';
-
-  @override
-  String get scanCommunityTitle => 'This is a community';
 }

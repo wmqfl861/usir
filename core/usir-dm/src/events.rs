@@ -15,6 +15,7 @@ use usir_types::matrix::{CreateRoom, StateEvent};
 use usir_types::{Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::chat::Registration;
+use crate::frame;
 
 /// The state event that marks a direct-chat room, written by its creator.
 pub const MARKER: &str = "org.usir.dm";
@@ -133,6 +134,28 @@ pub struct Policy {
     /// Names this version of the settings: later than every earlier one, and
     /// no earlier than the time of the change.
     pub clock: Timestamp,
+}
+
+impl Policy {
+    /// The same for the channel between the phones (C5).
+    pub(crate) fn to_frame(&self) -> frame::Policy {
+        frame::Policy {
+            never_server: self.never_server,
+            hide_ip: self.hide_ip,
+            clock: u64::try_from(self.clock.as_millis()).unwrap_or_default(),
+        }
+    }
+
+    /// The settings that came over the channel; `None` for a clock that no
+    /// settings have.
+    pub(crate) fn from_frame(told: &frame::Policy) -> Option<Self> {
+        let clock = Timestamp::from_millis(i64::try_from(told.clock).ok()?);
+        is_clock(clock).then_some(Self {
+            never_server: told.never_server,
+            hide_ip: told.hide_ip,
+            clock,
+        })
+    }
 }
 
 /// Integers in JSON stay below 2^53.
@@ -300,6 +323,16 @@ mod tests {
         }
         message["v"] = json!(0);
         assert!(PolicyMessage::from_content(&message).is_err());
+
+        let last = MAX_CLOCK.unsigned_abs();
+        for (clock, counts) in [(0, true), (last, true), (last + 1, false), (u64::MAX, false)] {
+            let told = frame::Policy {
+                never_server: true,
+                hide_ip: false,
+                clock,
+            };
+            assert_eq!(Policy::from_frame(&told).is_some(), counts, "{clock} over a channel");
+        }
     }
 
     #[test]

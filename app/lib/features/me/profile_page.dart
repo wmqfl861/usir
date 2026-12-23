@@ -8,8 +8,6 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
-import '../messages/lookups.dart';
-import '../messages/person_header.dart';
 import 'l10n/me_localizations.dart';
 import 'name_page.dart';
 import 'own_avatar.dart';
@@ -40,8 +38,8 @@ class ProfilePage extends StatelessWidget {
     return UsirPage(
       title: texts.meProfile,
       children: [
-        PersonHeader(
-          avatar: OwnAvatar(profile: profile, size: PersonHeader.avatarSize),
+        ProfileHeader(
+          avatar: OwnAvatar(profile: profile, size: ProfileHeader.avatarSize),
           name: profile.name ?? texts.meNoName,
         ),
         NameNote(

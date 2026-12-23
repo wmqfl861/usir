@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/communities/preview_page.dart';
 import 'package:usir_app/features/me/own_code_page.dart';
 import 'package:usir_app/features/messages/person_page.dart';
 import 'package:usir_app/features/scan/scan_page.dart';
@@ -20,6 +21,7 @@ import '../../support/clipboard.dart';
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
+import '../account/pages.dart';
 
 const _migration = 'usir://m#1';
 const _web = 'https://usir.exampel.org/u#login';
@@ -88,6 +90,18 @@ void main() {
     act: (tester) => _scan(tester, _web),
   );
 
+  testWidgets('opens from the tabs', (tester) async {
+    await startApp(tester, demoCore());
+    for (final tab in ['messages', 'communities']) {
+      await tapOn(tester, key('tab.$tab'));
+      await tapOn(tester, key('scan.open'));
+      expect(find.byType(ScanPage), findsOneWidget, reason: tab);
+      expect(systemOf(tester).openedCamera, isNotNull);
+      await tapOn(tester, find.byType(CloseButton));
+      expect(systemOf(tester).openedCamera, isNull);
+    }
+  });
+
   testWidgets('goes on to the person whose code it is', (tester) async {
     await _open(tester);
     final link = demoUserLink(DemoPerson.values[1]);
@@ -103,17 +117,27 @@ void main() {
     expect(key('first'), findsOneWidget);
   });
 
+  testWidgets('goes on to the community whose code it is', (tester) async {
+    await _open(tester);
+    await _scan(tester, demoCommunityLink(DemoCommunity.translation));
+    final page = tester.widget<CommunityPreviewPage>(
+      find.byType(CommunityPreviewPage),
+    );
+    expect(page.communityId, DemoCommunity.translation.id);
+    // It is on another server.
+    expect(page.askFirst, isTrue);
+  });
+
   testWidgets('says why a code leads nowhere, and goes on', (tester) async {
     final (_, system) = await _open(tester);
     for (final (code, title, text) in [
       (_migration, '这是换手机用的二维码', '请在旧手机的迁移页面里扫码。'),
       ('usir://u#broken', '这个二维码不完整', '重新打开二维码'),
       ('javascript:alert(1)', '这不是 U社 的二维码', '别人和社群的二维码'),
-      (demoCommunityLink(DemoCommunity.hiking), '这是一个社群', null),
     ]) {
       await _scan(tester, code);
       expect(find.text(title), findsOneWidget, reason: code);
-      if (text != null) expect(find.textContaining(text), findsOneWidget);
+      expect(find.textContaining(text), findsOneWidget);
       expect(system.openedCamera!.paused, isTrue);
       await _closeDialog(tester);
       expect(find.text(title), findsNothing);

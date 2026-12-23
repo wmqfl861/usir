@@ -163,8 +163,10 @@ pub struct Events {
     pub failed_posts: u64,
     pub new_epochs: u64,
     pub identity_holds: u64,
-    /// Confirmations of the peer's new identity with a channel up and
-    /// messages the server dropped, which then go on the channel.
+    /// Holds that began with a channel up, which counts no more.
+    pub channels_given_up: u64,
+    /// Confirmations of the peer's new identity with messages the server
+    /// dropped, which wait for the peer to show up.
     pub dropped_at_confirmations: u64,
 }
 
@@ -183,6 +185,7 @@ impl Events {
         self.failed_posts += other.failed_posts;
         self.new_epochs += other.new_epochs;
         self.identity_holds += other.identity_holds;
+        self.channels_given_up += other.channels_given_up;
         self.dropped_at_confirmations += other.dropped_at_confirmations;
     }
 }
@@ -317,6 +320,8 @@ impl World {
             }
             Op::Backup(i) => self.phones[i].backup = Some(self.snapshot(i)),
             Op::Restore(i, stale) => self.restore(i, stale),
+            // The channel that is up counts no more for this phone, but
+            // closes only later; the peer still sends on it.
             Op::IdentityChange(i) => self.with(i, Input::Local, Delivery::peer_identity_changed),
             Op::IdentityConfirm(i) => {
                 let now = self.time(i);
@@ -342,30 +347,30 @@ impl World {
             .map(|(id, status)| (id, status.state))
             .collect();
         let held_before = delivery.is_held();
+        let had_channel = delivery.channel().is_some();
         let epoch_before = delivery.epoch();
         let step = input(delivery);
+        let held = delivery.is_held();
+        let events = &mut self.traffic.events;
         if delivery.epoch() != epoch_before {
-            self.traffic.events.new_epochs += 1;
+            events.new_epochs += 1;
         }
-        if delivery.is_held() && !held_before {
-            self.traffic.events.identity_holds += 1;
+        if held && !held_before {
+            events.identity_holds += 1;
+            events.channels_given_up += u64::from(had_channel);
         }
-        let held = held_before && delivery.is_held();
-        // Right after a confirmation with a channel up, nothing may still be
-        // "not received": the channel shows that the peer is there. Here a
-        // channel always ends at the peer's current device, and a change of
-        // identity keeps the device.
-        if held_before && !delivery.is_held() && delivery.channel().is_some() {
-            if before.values().any(|state| *state == OutgoingState::NotReceived) {
-                self.traffic.events.dropped_at_confirmations += 1;
-            }
-            for (id, status) in delivery.unconfirmed() {
-                if status.state == OutgoingState::NotReceived {
-                    self.violations.push(format!(
-                        "phone {i}: {id} not received right after a confirmation with a channel up"
-                    ));
-                }
-            }
+        if held_before && !held && before.values().any(|state| *state == OutgoingState::NotReceived) {
+            events.dropped_at_confirmations += 1;
+        }
+        if held && delivery.channel().is_some() {
+            self.violations
+                .push(format!("phone {i} counts on a channel while holding for an identity"));
+        }
+        if held && !step.actions.is_empty() {
+            self.violations.push(format!(
+                "phone {i} sent {:?} while holding for an identity",
+                step.actions
+            ));
         }
         let after: BTreeSet<MessageId> = delivery.unconfirmed().into_iter().map(|(id, _)| id).collect();
         for action in &step.actions {
@@ -379,14 +384,6 @@ impl World {
             {
                 self.violations
                     .push(format!("phone {i} sent {id} again after it was confirmed"));
-            }
-            let sends = match action {
-                Action::Frame(Body::Msg(_) | Body::Ack(_)) | Action::Post(_) | Action::SendAck(_) => true,
-                Action::Frame(_) | Action::Hello(_) => false,
-            };
-            if held && sends {
-                self.violations
-                    .push(format!("phone {i} sent {action:?} while holding for an identity"));
             }
             if let Action::Post(Post { id, .. }) = action
                 && before.get(id) == Some(&OutgoingState::NotReceived)
@@ -738,6 +735,10 @@ impl World {
             }
             let now = self.time(i);
             self.with(i, Input::Local, |d| d.peer_identity_confirmed(now));
+        }
+        if (0..2).any(|i| self.phones[i].delivery.as_ref().is_some_and(|d| d.channel().is_none())) {
+            // A phone that gave up the channel sets up another one now.
+            self.disconnect();
         }
         for round in 0..6 {
             self.quiesce(channel);

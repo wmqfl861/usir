@@ -453,12 +453,6 @@ abstract class MessagesLocalizations {
   /// **'这个链接不完整或者有错，请对方重新复制一次。'**
   String get messagesStartMalformed;
 
-  /// Error: the user gave the link of a community where that of a person was asked for.
-  ///
-  /// In zh, this message translates to:
-  /// **'这是社群的链接，不是一个人的。请到“社群”页打开它。'**
-  String get messagesStartCommunity;
-
   /// Error: the user gave their own link or account ID.
   ///
   /// In zh, this message translates to:
