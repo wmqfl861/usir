@@ -9,9 +9,12 @@ import '../generated/api/auth.dart';
 import '../generated/api/backup.dart';
 import '../generated/api/error.dart';
 import '../generated/api/security.dart';
+import '../generated/api/settings.dart';
 import '../generated/api/task.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
+import 'mock_server.dart';
+import 'mock_settings.dart';
 import 'mock_support.dart';
 import 'mock_task.dart';
 
@@ -315,10 +318,10 @@ class MockProgression<T> {
   });
 }
 
-/// The phone that the mocks of signing in, of the account's security and of
-/// its backups share: who is logged in on it, how safe the account is, the
-/// files on it, and what the servers know of keys. [MockUsirApp] gives its
-/// mocks the same one.
+/// The phone that the mocks of signing in, of the settings, of the account's
+/// security and of its backups share: who is logged in on it, how safe the
+/// account is, the settings and files on it, and the servers it reaches.
+/// [MockUsirApp] gives its mocks the same one.
 ///
 /// The keys of key identities are the numbers of [MockMnemonics]. Tests
 /// begin with [MockPhone.new] for a phone without an account,
@@ -330,15 +333,34 @@ class MockPhone {
     SecurityState? security,
     this.key,
     this.recoverySecret,
+    LoginIdentity? loginIdentity,
+    OwnProfile? profile,
+    Settings settings = MockSettingsApi.defaults,
+    List<MockServer>? servers,
     Map<String, List<int>>? serverKeys,
     Map<String, MockBackup>? files,
   }) : session = MockValue(session),
        security = MockValue(security ?? _securityOf(session, key)),
+       profile = MockValue(profile ?? _profileOf(session)),
+       settings = MockValue(settings),
+       servers = {
+         for (final server
+             in servers ?? [MockServer(), MockServer(name: 'usir.test')])
+           server.name: server,
+       },
        serverKeys = serverKeys ?? {},
        files = files ?? {} {
     final (userId, key) = (session.userId, this.key);
-    if (userId != null && key != null) {
+    if (userId == null) return;
+    profiles[userId] = this.profile.value!;
+    final name = serverOf(userId);
+    final server = this.servers.putIfAbsent(name, () => MockServer(name: name));
+    if (key != null) {
+      this.loginIdentity = const LoginIdentity.key();
       this.serverKeys.putIfAbsent(userId, () => [key]);
+    } else {
+      final identity = this.loginIdentity = loginIdentity ?? defaultIdentity;
+      server.accounts.putIfAbsent(identity, () => MockAccount(userId));
     }
   }
 
@@ -350,6 +372,8 @@ class MockPhone {
     EncryptionState encryption = EncryptionState.ready,
     RecoveryState recovery = RecoveryState.missing,
     String? recoverySecret,
+    LoginIdentity? loginIdentity,
+    List<MockServer>? servers,
     Map<String, MockBackup>? files,
   }) : this(
          session: SessionState(phase: phase, userId: userId),
@@ -361,6 +385,8 @@ class MockPhone {
            alerts: const [],
          ),
          recoverySecret: recoverySecret,
+         loginIdentity: loginIdentity,
+         servers: servers,
          files: files,
        );
 
@@ -375,6 +401,9 @@ class MockPhone {
          key: key,
          files: files,
        );
+
+  /// How a regular account logs in, unless a test says otherwise.
+  static const defaultIdentity = LoginIdentity.email(address: 'me@example.org');
 
   /// The account of the key identity that begins with [key] on [server].
   static String accountOf(int key, String server) =>
@@ -396,15 +425,44 @@ class MockPhone {
     );
   }
 
+  static OwnProfile? _profileOf(SessionState session) => switch (session) {
+    SessionState(:final userId?) => OwnProfile(userId: userId),
+    _ => null,
+  };
+
   /// Who is logged in: what [MockUsirApp.sessionState] streams.
   final MockValue<SessionState> session;
 
   /// What [MockSecurityApi.securityState] streams.
   final MockValue<SecurityState> security;
 
+  /// What [MockSettingsApi.ownProfile] streams.
+  final MockValue<OwnProfile?> profile;
+
+  /// The profiles that the servers have, by account.
+  final Map<String, OwnProfile> profiles = {};
+
+  /// What [MockSettingsApi.settings] streams.
+  final MockValue<Settings> settings;
+
+  /// The servers that this phone reaches, by name. All others are offline.
+  final Map<String, MockServer> servers;
+
+  /// How the account on this phone logs in.
+  LoginIdentity? loginIdentity;
+
+  /// The login at Google or Apple that the user is at right now, whose
+  /// answer [MockUsirApp.openLink] takes.
+  MockServiceCheck? serviceCheck;
+
   /// The key of the key identity that is logged in; `null` for a regular
   /// account.
   int? key;
+
+  /// The key of the key identity whose archive cannot be opened
+  /// ([SessionPhase.archiveUnavailable]): the key is not in there, and
+  /// still on this phone.
+  int? keyWithoutArchive;
 
   /// The recovery key or password of the regular account that is logged in.
   String? recoverySecret;
@@ -423,6 +481,10 @@ class MockPhone {
   /// The accounts that are logged in on another phone, too: logging in to
   /// one ends in [SessionPhase.takeoverPending].
   final Set<String> inUseElsewhere = {};
+
+  /// Whether the messages of the account were on this phone before the
+  /// login that is under way, so that giving it up keeps them.
+  bool _hadMessages = false;
 
   /// The backup files and key files on this phone, by path.
   final Map<String, MockBackup> files;
@@ -464,20 +526,29 @@ class MockPhone {
   /// comes with its [key], with which the core library fetches the
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
-  /// up for that.
+  /// up for that. An account whose messages are on this phone already goes
+  /// on as it was.
   void signIn(
     String userId, {
     int? key,
     bool isNew = false,
     RecoveryState recovery = RecoveryState.missing,
+    LoginIdentity identity = defaultIdentity,
   }) {
+    final before = session.value.userId;
+    if (before != null && before != userId) throw MockLoginErrors.otherAccount;
+    _hadMessages = before != null;
     this.key = key;
+    keyWithoutArchive = null;
+    loginIdentity = key == null ? identity : const LoginIdentity.key();
     session.value = SessionState(
       phase: inUseElsewhere.contains(userId)
           ? SessionPhase.takeoverPending
           : SessionPhase.signedIn,
       userId: userId,
     );
+    if (before != null) return;
+    profile.value = profiles[userId] ??= OwnProfile(userId: userId);
     final onItsOwn = key != null || isNew;
     security.value = SecurityState(
       keyIdentity: key != null,
@@ -493,13 +564,101 @@ class MockPhone {
     }
   }
 
+  /// The account cannot be used on this phone any more, or not as it was,
+  /// for [reason]. Its messages stay, unless nobody can read them, or the
+  /// login that is over was the first one here or was not to keep them
+  /// ([keepMessages]).
+  void endSession(SessionReason reason, {bool keepMessages = true}) {
+    final phase = switch (reason) {
+      SessionReason.loggedOut ||
+      SessionReason.logInAgain ||
+      SessionReason.deviceGone ||
+      SessionReason.accountDeleted ||
+      SessionReason.accountSuspended => SessionPhase.readOnly,
+      SessionReason.takeoverEnded =>
+        _hadMessages && keepMessages
+            ? SessionPhase.readOnly
+            : SessionPhase.signedOut,
+      SessionReason.archiveKeyMissing ||
+      SessionReason.archiveDamaged ||
+      SessionReason.archiveTooNew => SessionPhase.archiveUnavailable,
+    };
+    if (phase != SessionPhase.readOnly) {
+      final left = phase == SessionPhase.archiveUnavailable ? key : null;
+      _forgetAccount();
+      keyWithoutArchive = left;
+    }
+    session.value = SessionState(
+      phase: phase,
+      userId: phase == SessionPhase.readOnly ? session.value.userId : null,
+      reason: reason,
+    );
+  }
+
+  /// Deletes everything of the account from this phone.
+  void removeAccount() {
+    _forgetAccount();
+    session.value = const SessionState(phase: SessionPhase.signedOut);
+  }
+
+  void _forgetAccount() {
+    key = null;
+    keyWithoutArchive = null;
+    recoverySecret = null;
+    loginIdentity = null;
+    profile.value = null;
+    settings.value = MockSettingsApi.withoutAccount(settings.value);
+    security.value = _securityOf(
+      const SessionState(phase: SessionPhase.signedOut),
+      null,
+    );
+  }
+
+  /// Another phone takes the account over from this one right now, or with
+  /// `null` does not any more.
+  void showNewPhone(NewPhone? newPhone) {
+    final now = session.value;
+    session.value = SessionState(
+      phase: now.phase,
+      userId: now.userId,
+      reason: now.reason,
+      newPhone: newPhone,
+    );
+  }
+
+  /// The server called [name], which answers unless [serverError] or the
+  /// server's own error says otherwise.
+  MockServer server(String name) {
+    throwServerError();
+    final server = servers[name];
+    if (server == null) throw MockErrors.offline;
+    final error = server.error;
+    if (error != null) throw error;
+    return server;
+  }
+
+  /// The server of the account on this phone.
+  MockServer? get ownServer {
+    final userId = session.value.userId;
+    return userId == null ? null : servers[serverOf(userId)];
+  }
+
+  /// The account on this phone as its server has it; `null` for a key
+  /// identity, and without an account.
+  MockAccount? get account => ownServer?.accounts[loginIdentity];
+
+  /// The server where [key] is an account.
+  String serverWithKey(int key) => serverOf(
+    serverKeys.entries.firstWhere((entry) => entry.value.contains(key)).key,
+  );
+
   /// Logs in to the account that has [key] on [server].
   void signInWithKey(int key, String server) {
     throwServerError();
     for (final MapEntry(key: userId, value: keys) in serverKeys.entries) {
       if (serverOf(userId) != server || !keys.contains(key)) continue;
       if (deactivated.contains(userId)) {
-        throw MockKeyIdentityErrors.deactivated;
+        throw MockLoginErrors.deactivated;
       }
       if (keys.last != key) throw MockKeyIdentityErrors.superseded;
       return signIn(userId, key: key);
@@ -518,6 +677,17 @@ class MockPhone {
       if (!taken.contains(key)) return key;
     }
     throw StateError('the mock has no more keys');
+  }
+
+  /// Throws unless there is an account on this phone that can be used.
+  void requireSession() {
+    final usable = switch (session.value.phase) {
+      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
+      SessionPhase.signedOut ||
+      SessionPhase.readOnly ||
+      SessionPhase.archiveUnavailable => false,
+    };
+    if (!usable) throw MockErrors.noSession;
   }
 
   /// Throws [serverError], if any.
@@ -948,9 +1118,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone
       ..throwServerError()
-      ..recoverySecret = secret
       ..updateSecurity(recovery: recovery);
+    _remember(secret, recovery);
   }
+
+  /// [secret] opens the copy of the account's keys from now on, on every
+  /// phone that logs in to it.
+  void _remember(String secret, RecoveryState recovery) => phone
+    ..recoverySecret = secret
+    ..account?.recoverySecret = secret
+    ..account?.recovery = recovery;
 
   @override
   Future<Reauth?> resetIdentity({String? secret}) async {
@@ -967,7 +1144,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone.throwServerError();
     return _reauth(() {
-      phone.recoverySecret = secret;
+      _remember(secret, recovery);
       _newIdentity(recovery);
     });
   }
@@ -983,7 +1160,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   }
 
   MockReauth _reauth(void Function() goOn) {
-    final reauth = MockReauth(goOn);
+    final reauth = MockReauth(goOn, phone: phone);
     reauths.add(reauth);
     return reauth;
   }
@@ -1013,7 +1190,13 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final device = deviceList.where((d) => d.deviceId == deviceId).firstOrNull;
     if (device == null) throw MockErrors.notFound;
     if (device.thisPhone) throw MockErrors.invalidInput;
-    void remove() => deviceList.removeWhere((d) => d.deviceId == deviceId);
+    void remove() {
+      deviceList.removeWhere((d) => d.deviceId == deviceId);
+      if (phone.session.value.newPhone?.deviceId == deviceId) {
+        phone.showNewPhone(null);
+      }
+    }
+
     if (phone.key == null) return _reauth(remove);
     remove();
     return null;
@@ -1204,6 +1387,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     phone.key = key;
     replacementKey = null;
     deviceList.removeWhere((d) => !d.thisPhone);
+    phone.showNewPhone(null);
     _newIdentity(RecoveryState.identityBackup);
     phone
       ..updateSecurity(keyReplacement: KeyReplacement.none)

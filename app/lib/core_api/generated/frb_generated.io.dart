@@ -361,8 +361,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Reauth
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    dynamic raw,
+  );
+
+  @protected
   SecurityApi
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
+    dynamic raw,
+  );
+
+  @protected
+  SettingsApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSettingsApi(
     dynamic raw,
   );
 
@@ -533,6 +545,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<Connection> dco_decode_StreamSink_connection_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<ConversationState>
   dco_decode_StreamSink_conversation_state_Sse(dynamic raw);
 
@@ -583,6 +598,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<OwnProfile?>
+  dco_decode_StreamSink_opt_box_autoadd_own_profile_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<ServerInfo?>
+  dco_decode_StreamSink_opt_box_autoadd_server_info_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<OwnLink> dco_decode_StreamSink_own_link_Sse(dynamic raw);
 
   @protected
@@ -594,6 +617,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<SessionState> dco_decode_StreamSink_session_state_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<Settings> dco_decode_StreamSink_settings_Sse(dynamic raw);
 
   @protected
   RustStreamSink<TaskProgress> dco_decode_StreamSink_task_progress_Sse(
@@ -619,7 +645,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind dco_decode_account_kind(dynamic raw);
 
   @protected
+  Announcement dco_decode_announcement(dynamic raw);
+
+  @protected
   AppConfig dco_decode_app_config(dynamic raw);
+
+  @protected
+  AppLanguage dco_decode_app_language(dynamic raw);
 
   @protected
   ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
@@ -670,6 +702,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
 
   @protected
+  AppLanguage dco_decode_box_autoadd_app_language(dynamic raw);
+
+  @protected
   AttachmentInfo dco_decode_box_autoadd_attachment_info(dynamic raw);
 
   @protected
@@ -692,6 +727,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatTarget dco_decode_box_autoadd_chat_target(dynamic raw);
+
+  @protected
+  CodeAddress dco_decode_box_autoadd_code_address(dynamic raw);
 
   @protected
   CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
@@ -754,6 +792,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkEntry dco_decode_box_autoadd_link_entry(dynamic raw);
 
   @protected
+  LoginIdentity dco_decode_box_autoadd_login_identity(dynamic raw);
+
+  @protected
   MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
 
   @protected
@@ -781,7 +822,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewMessage dco_decode_box_autoadd_new_message(dynamic raw);
 
   @protected
+  NewPhone dco_decode_box_autoadd_new_phone(dynamic raw);
+
+  @protected
   NoSendReason dco_decode_box_autoadd_no_send_reason(dynamic raw);
+
+  @protected
+  OwnProfile dco_decode_box_autoadd_own_profile(dynamic raw);
 
   @protected
   Quote dco_decode_box_autoadd_quote(dynamic raw);
@@ -791,6 +838,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendState dco_decode_box_autoadd_send_state(dynamic raw);
+
+  @protected
+  ServerInfo dco_decode_box_autoadd_server_info(dynamic raw);
+
+  @protected
+  SessionReason dco_decode_box_autoadd_session_reason(dynamic raw);
 
   @protected
   TaskProgress dco_decode_box_autoadd_task_progress(dynamic raw);
@@ -865,6 +918,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTarget dco_decode_chat_target(dynamic raw);
 
   @protected
+  CodeAddress dco_decode_code_address(dynamic raw);
+
+  @protected
+  CodeSent dco_decode_code_sent(dynamic raw);
+
+  @protected
   CommunityAction dco_decode_community_action(dynamic raw);
 
   @protected
@@ -895,6 +954,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityView dco_decode_community_view(dynamic raw);
 
   @protected
+  Connection dco_decode_connection(dynamic raw);
+
+  @protected
   ContactIdentity dco_decode_contact_identity(dynamic raw);
 
   @protected
@@ -908,6 +970,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationState dco_decode_conversation_state(dynamic raw);
+
+  @protected
+  ConversationStorage dco_decode_conversation_storage(dynamic raw);
 
   @protected
   DirectoryCard dco_decode_directory_card(dynamic raw);
@@ -1000,6 +1065,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AccountDevice> dco_decode_list_account_device(dynamic raw);
 
   @protected
+  List<Announcement> dco_decode_list_announcement(dynamic raw);
+
+  @protected
   List<ApplicationListDiff> dco_decode_list_application_list_diff(dynamic raw);
 
   @protected
@@ -1042,6 +1110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CommunityView> dco_decode_list_community_view(dynamic raw);
 
   @protected
+  List<ConversationStorage> dco_decode_list_conversation_storage(dynamic raw);
+
+  @protected
   List<DirectoryCard> dco_decode_list_directory_card(dynamic raw);
 
   @protected
@@ -1052,6 +1123,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<JoinApplication> dco_decode_list_join_application(dynamic raw);
+
+  @protected
+  List<LoginMethod> dco_decode_list_login_method(dynamic raw);
 
   @protected
   List<MemberAction> dco_decode_list_member_action(dynamic raw);
@@ -1103,6 +1177,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WaitingMember> dco_decode_list_waiting_member(dynamic raw);
+
+  @protected
+  LoginGuard dco_decode_login_guard(dynamic raw);
+
+  @protected
+  LoginIdentity dco_decode_login_identity(dynamic raw);
+
+  @protected
+  LoginMethod dco_decode_login_method(dynamic raw);
+
+  @protected
+  LoginOutcome dco_decode_login_outcome(dynamic raw);
+
+  @protected
+  LoginService dco_decode_login_service(dynamic raw);
 
   @protected
   MemberAction dco_decode_member_action(dynamic raw);
@@ -1177,6 +1266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewPasswordCheck dco_decode_new_password_check(dynamic raw);
 
   @protected
+  NewPhone dco_decode_new_phone(dynamic raw);
+
+  @protected
   NoSendReason dco_decode_no_send_reason(dynamic raw);
 
   @protected
@@ -1184,6 +1276,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticeKind dco_decode_notice_kind(dynamic raw);
+
+  @protected
+  NotificationContent dco_decode_notification_content(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -1199,6 +1294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     dynamic raw,
   );
+
+  @protected
+  AppLanguage? dco_decode_opt_box_autoadd_app_language(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
@@ -1240,6 +1338,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw);
 
   @protected
+  LoginIdentity? dco_decode_opt_box_autoadd_login_identity(dynamic raw);
+
+  @protected
   MessagePath? dco_decode_opt_box_autoadd_message_path(dynamic raw);
 
   @protected
@@ -1249,7 +1350,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MnemonicProblem? dco_decode_opt_box_autoadd_mnemonic_problem(dynamic raw);
 
   @protected
+  NewPhone? dco_decode_opt_box_autoadd_new_phone(dynamic raw);
+
+  @protected
   NoSendReason? dco_decode_opt_box_autoadd_no_send_reason(dynamic raw);
+
+  @protected
+  OwnProfile? dco_decode_opt_box_autoadd_own_profile(dynamic raw);
 
   @protected
   Quote? dco_decode_opt_box_autoadd_quote(dynamic raw);
@@ -1259,6 +1366,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendState? dco_decode_opt_box_autoadd_send_state(dynamic raw);
+
+  @protected
+  ServerInfo? dco_decode_opt_box_autoadd_server_info(dynamic raw);
+
+  @protected
+  SessionReason? dco_decode_opt_box_autoadd_session_reason(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -1271,6 +1384,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnLink dco_decode_own_link(dynamic raw);
+
+  @protected
+  OwnProfile dco_decode_own_profile(dynamic raw);
 
   @protected
   PreviewKind dco_decode_preview_kind(dynamic raw);
@@ -1306,13 +1422,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SendState dco_decode_send_state(dynamic raw);
 
   @protected
+  ServerInfo dco_decode_server_info(dynamic raw);
+
+  @protected
+  ServerLimits dco_decode_server_limits(dynamic raw);
+
+  @protected
+  ServerRetention dco_decode_server_retention(dynamic raw);
+
+  @protected
+  ServicePrompt dco_decode_service_prompt(dynamic raw);
+
+  @protected
   SessionPhase dco_decode_session_phase(dynamic raw);
+
+  @protected
+  SessionReason dco_decode_session_reason(dynamic raw);
 
   @protected
   SessionState dco_decode_session_state(dynamic raw);
 
   @protected
+  Settings dco_decode_settings(dynamic raw);
+
+  @protected
   SinceJoinedReason dco_decode_since_joined_reason(dynamic raw);
+
+  @protected
+  StorageUse dco_decode_storage_use(dynamic raw);
+
+  @protected
+  StoredKind dco_decode_stored_kind(dynamic raw);
 
   @protected
   TaskProgress dco_decode_task_progress(dynamic raw);
@@ -1621,8 +1761,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Reauth
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SecurityApi
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SettingsApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSettingsApi(
     SseDeserializer deserializer,
   );
 
@@ -1793,6 +1945,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<Connection> sse_decode_StreamSink_connection_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<ConversationState>
   sse_decode_StreamSink_conversation_state_Sse(SseDeserializer deserializer);
 
@@ -1851,6 +2008,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<OwnProfile?>
+  sse_decode_StreamSink_opt_box_autoadd_own_profile_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<ServerInfo?>
+  sse_decode_StreamSink_opt_box_autoadd_server_info_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<OwnLink> sse_decode_StreamSink_own_link_Sse(
     SseDeserializer deserializer,
   );
@@ -1862,6 +2031,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<SessionState> sse_decode_StreamSink_session_state_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<Settings> sse_decode_StreamSink_settings_Sse(
     SseDeserializer deserializer,
   );
 
@@ -1889,7 +2063,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind sse_decode_account_kind(SseDeserializer deserializer);
 
   @protected
+  Announcement sse_decode_announcement(SseDeserializer deserializer);
+
+  @protected
   AppConfig sse_decode_app_config(SseDeserializer deserializer);
+
+  @protected
+  AppLanguage sse_decode_app_language(SseDeserializer deserializer);
 
   @protected
   ApplicationListDiff sse_decode_application_list_diff(
@@ -1944,6 +2124,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer);
 
   @protected
+  AppLanguage sse_decode_box_autoadd_app_language(SseDeserializer deserializer);
+
+  @protected
   AttachmentInfo sse_decode_box_autoadd_attachment_info(
     SseDeserializer deserializer,
   );
@@ -1970,6 +2153,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatTarget sse_decode_box_autoadd_chat_target(SseDeserializer deserializer);
+
+  @protected
+  CodeAddress sse_decode_box_autoadd_code_address(SseDeserializer deserializer);
 
   @protected
   CommunityChange sse_decode_box_autoadd_community_change(
@@ -2056,6 +2242,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkEntry sse_decode_box_autoadd_link_entry(SseDeserializer deserializer);
 
   @protected
+  LoginIdentity sse_decode_box_autoadd_login_identity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MemberEntry sse_decode_box_autoadd_member_entry(SseDeserializer deserializer);
 
   @protected
@@ -2091,9 +2282,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewMessage sse_decode_box_autoadd_new_message(SseDeserializer deserializer);
 
   @protected
+  NewPhone sse_decode_box_autoadd_new_phone(SseDeserializer deserializer);
+
+  @protected
   NoSendReason sse_decode_box_autoadd_no_send_reason(
     SseDeserializer deserializer,
   );
+
+  @protected
+  OwnProfile sse_decode_box_autoadd_own_profile(SseDeserializer deserializer);
 
   @protected
   Quote sse_decode_box_autoadd_quote(SseDeserializer deserializer);
@@ -2105,6 +2302,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendState sse_decode_box_autoadd_send_state(SseDeserializer deserializer);
+
+  @protected
+  ServerInfo sse_decode_box_autoadd_server_info(SseDeserializer deserializer);
+
+  @protected
+  SessionReason sse_decode_box_autoadd_session_reason(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TaskProgress sse_decode_box_autoadd_task_progress(
@@ -2191,6 +2396,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTarget sse_decode_chat_target(SseDeserializer deserializer);
 
   @protected
+  CodeAddress sse_decode_code_address(SseDeserializer deserializer);
+
+  @protected
+  CodeSent sse_decode_code_sent(SseDeserializer deserializer);
+
+  @protected
   CommunityAction sse_decode_community_action(SseDeserializer deserializer);
 
   @protected
@@ -2223,6 +2434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityView sse_decode_community_view(SseDeserializer deserializer);
 
   @protected
+  Connection sse_decode_connection(SseDeserializer deserializer);
+
+  @protected
   ContactIdentity sse_decode_contact_identity(SseDeserializer deserializer);
 
   @protected
@@ -2238,6 +2452,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationState sse_decode_conversation_state(SseDeserializer deserializer);
+
+  @protected
+  ConversationStorage sse_decode_conversation_storage(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DirectoryCard sse_decode_directory_card(SseDeserializer deserializer);
@@ -2332,6 +2551,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Announcement> sse_decode_list_announcement(SseDeserializer deserializer);
+
+  @protected
   List<ApplicationListDiff> sse_decode_list_application_list_diff(
     SseDeserializer deserializer,
   );
@@ -2396,6 +2618,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ConversationStorage> sse_decode_list_conversation_storage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DirectoryCard> sse_decode_list_directory_card(
     SseDeserializer deserializer,
   );
@@ -2412,6 +2639,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<JoinApplication> sse_decode_list_join_application(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<LoginMethod> sse_decode_list_login_method(SseDeserializer deserializer);
 
   @protected
   List<MemberAction> sse_decode_list_member_action(
@@ -2487,6 +2717,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LoginGuard sse_decode_login_guard(SseDeserializer deserializer);
+
+  @protected
+  LoginIdentity sse_decode_login_identity(SseDeserializer deserializer);
+
+  @protected
+  LoginMethod sse_decode_login_method(SseDeserializer deserializer);
+
+  @protected
+  LoginOutcome sse_decode_login_outcome(SseDeserializer deserializer);
+
+  @protected
+  LoginService sse_decode_login_service(SseDeserializer deserializer);
+
+  @protected
   MemberAction sse_decode_member_action(SseDeserializer deserializer);
 
   @protected
@@ -2559,6 +2804,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewPasswordCheck sse_decode_new_password_check(SseDeserializer deserializer);
 
   @protected
+  NewPhone sse_decode_new_phone(SseDeserializer deserializer);
+
+  @protected
   NoSendReason sse_decode_no_send_reason(SseDeserializer deserializer);
 
   @protected
@@ -2566,6 +2814,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticeKind sse_decode_notice_kind(SseDeserializer deserializer);
+
+  @protected
+  NotificationContent sse_decode_notification_content(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -2579,6 +2832,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   Reauth?
   sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AppLanguage? sse_decode_opt_box_autoadd_app_language(
     SseDeserializer deserializer,
   );
 
@@ -2640,6 +2898,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinMode? sse_decode_opt_box_autoadd_join_mode(SseDeserializer deserializer);
 
   @protected
+  LoginIdentity? sse_decode_opt_box_autoadd_login_identity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessagePath? sse_decode_opt_box_autoadd_message_path(
     SseDeserializer deserializer,
   );
@@ -2655,7 +2918,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NewPhone? sse_decode_opt_box_autoadd_new_phone(SseDeserializer deserializer);
+
+  @protected
   NoSendReason? sse_decode_opt_box_autoadd_no_send_reason(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OwnProfile? sse_decode_opt_box_autoadd_own_profile(
     SseDeserializer deserializer,
   );
 
@@ -2673,6 +2944,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ServerInfo? sse_decode_opt_box_autoadd_server_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SessionReason? sse_decode_opt_box_autoadd_session_reason(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -2685,6 +2966,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer);
+
+  @protected
+  OwnProfile sse_decode_own_profile(SseDeserializer deserializer);
 
   @protected
   PreviewKind sse_decode_preview_kind(SseDeserializer deserializer);
@@ -2720,15 +3004,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SendState sse_decode_send_state(SseDeserializer deserializer);
 
   @protected
+  ServerInfo sse_decode_server_info(SseDeserializer deserializer);
+
+  @protected
+  ServerLimits sse_decode_server_limits(SseDeserializer deserializer);
+
+  @protected
+  ServerRetention sse_decode_server_retention(SseDeserializer deserializer);
+
+  @protected
+  ServicePrompt sse_decode_service_prompt(SseDeserializer deserializer);
+
+  @protected
   SessionPhase sse_decode_session_phase(SseDeserializer deserializer);
+
+  @protected
+  SessionReason sse_decode_session_reason(SseDeserializer deserializer);
 
   @protected
   SessionState sse_decode_session_state(SseDeserializer deserializer);
 
   @protected
+  Settings sse_decode_settings(SseDeserializer deserializer);
+
+  @protected
   SinceJoinedReason sse_decode_since_joined_reason(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StorageUse sse_decode_storage_use(SseDeserializer deserializer);
+
+  @protected
+  StoredKind sse_decode_stored_kind(SseDeserializer deserializer);
 
   @protected
   TaskProgress sse_decode_task_progress(SseDeserializer deserializer);
@@ -3081,8 +3389,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    Reauth self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     SecurityApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSettingsApi(
+    SettingsApi self,
     SseSerializer serializer,
   );
 
@@ -3281,6 +3603,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_connection_Sse(
+    RustStreamSink<Connection> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_conversation_state_Sse(
     RustStreamSink<ConversationState> self,
     SseSerializer serializer,
@@ -3353,6 +3681,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_opt_box_autoadd_own_profile_Sse(
+    RustStreamSink<OwnProfile?> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_opt_box_autoadd_server_info_Sse(
+    RustStreamSink<ServerInfo?> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_own_link_Sse(
     RustStreamSink<OwnLink> self,
     SseSerializer serializer,
@@ -3367,6 +3707,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_session_state_Sse(
     RustStreamSink<SessionState> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_settings_Sse(
+    RustStreamSink<Settings> self,
     SseSerializer serializer,
   );
 
@@ -3398,7 +3744,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_account_kind(AccountKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_announcement(Announcement self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_config(AppConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_app_language(AppLanguage self, SseSerializer serializer);
 
   @protected
   void sse_encode_application_list_diff(
@@ -3472,6 +3824,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_app_language(
+    AppLanguage self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_attachment_info(
     AttachmentInfo self,
     SseSerializer serializer,
@@ -3513,6 +3871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_chat_target(
     ChatTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_code_address(
+    CodeAddress self,
     SseSerializer serializer,
   );
 
@@ -3634,6 +3998,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_login_identity(
+    LoginIdentity self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_member_entry(
     MemberEntry self,
     SseSerializer serializer,
@@ -3685,8 +4055,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_new_phone(
+    NewPhone self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_no_send_reason(
     NoSendReason self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_own_profile(
+    OwnProfile self,
     SseSerializer serializer,
   );
 
@@ -3702,6 +4084,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_send_state(
     SendState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_server_info(
+    ServerInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_session_reason(
+    SessionReason self,
     SseSerializer serializer,
   );
 
@@ -3802,6 +4196,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chat_target(ChatTarget self, SseSerializer serializer);
 
   @protected
+  void sse_encode_code_address(CodeAddress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_code_sent(CodeSent self, SseSerializer serializer);
+
+  @protected
   void sse_encode_community_action(
     CommunityAction self,
     SseSerializer serializer,
@@ -3850,6 +4250,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_community_view(CommunityView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_connection(Connection self, SseSerializer serializer);
+
+  @protected
   void sse_encode_contact_identity(
     ContactIdentity self,
     SseSerializer serializer,
@@ -3873,6 +4276,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_conversation_state(
     ConversationState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_conversation_storage(
+    ConversationStorage self,
     SseSerializer serializer,
   );
 
@@ -3994,6 +4403,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_announcement(
+    List<Announcement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_application_list_diff(
     List<ApplicationListDiff> self,
     SseSerializer serializer,
@@ -4078,6 +4493,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_conversation_storage(
+    List<ConversationStorage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_directory_card(
     List<DirectoryCard> self,
     SseSerializer serializer,
@@ -4098,6 +4519,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_join_application(
     List<JoinApplication> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_login_method(
+    List<LoginMethod> self,
     SseSerializer serializer,
   );
 
@@ -4198,6 +4625,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_login_guard(LoginGuard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_login_identity(LoginIdentity self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_login_method(LoginMethod self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_login_outcome(LoginOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_login_service(LoginService self, SseSerializer serializer);
+
+  @protected
   void sse_encode_member_action(MemberAction self, SseSerializer serializer);
 
   @protected
@@ -4291,6 +4733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_new_phone(NewPhone self, SseSerializer serializer);
+
+  @protected
   void sse_encode_no_send_reason(NoSendReason self, SseSerializer serializer);
 
   @protected
@@ -4298,6 +4743,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_notice_kind(NoticeKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notification_content(
+    NotificationContent self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
@@ -4313,6 +4764,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     Reauth? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_app_language(
+    AppLanguage? self,
     SseSerializer serializer,
   );
 
@@ -4389,6 +4846,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_login_identity(
+    LoginIdentity? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_message_path(
     MessagePath? self,
     SseSerializer serializer,
@@ -4407,8 +4870,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_new_phone(
+    NewPhone? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_no_send_reason(
     NoSendReason? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_own_profile(
+    OwnProfile? self,
     SseSerializer serializer,
   );
 
@@ -4428,6 +4903,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_server_info(
+    ServerInfo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_session_reason(
+    SessionReason? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -4441,6 +4928,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_own_link(OwnLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_own_profile(OwnProfile self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_kind(PreviewKind self, SseSerializer serializer);
@@ -4479,16 +4969,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_send_state(SendState self, SseSerializer serializer);
 
   @protected
+  void sse_encode_server_info(ServerInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_limits(ServerLimits self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_retention(
+    ServerRetention self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_service_prompt(ServicePrompt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_session_phase(SessionPhase self, SseSerializer serializer);
 
   @protected
+  void sse_encode_session_reason(SessionReason self, SseSerializer serializer);
+
+  @protected
   void sse_encode_session_state(SessionState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_settings(Settings self, SseSerializer serializer);
 
   @protected
   void sse_encode_since_joined_reason(
     SinceJoinedReason self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_storage_use(StorageUse self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stored_kind(StoredKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_task_progress(TaskProgress self, SseSerializer serializer);

@@ -138,6 +138,12 @@ abstract class MeLocalizations {
   /// **'只读：这台设备不能再发送'**
   String get meReadOnly;
 
+  /// Session state: the messages stored on this device cannot be opened.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上的聊天记录打不开'**
+  String get meArchiveUnavailable;
+
   /// The version of the core library, at the bottom of the Me page.
   ///
   /// In zh, this message translates to:

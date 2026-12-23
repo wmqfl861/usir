@@ -528,7 +528,7 @@ return notHere(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String userId,  String serverName,  bool askFirst)?  user,TResult Function( String communityId,  String serverName,  bool askFirst)?  community,TResult Function( String userId)?  verifiedInPerson,TResult Function( String userId)?  anotherAccount,TResult Function( String deviceId)?  migration,TResult Function()?  loginCallback,TResult Function( String url,  String host)?  web,TResult Function( LinkKind kind)?  notHere,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String userId,  String serverName,  bool askFirst)?  user,TResult Function( String communityId,  String serverName,  bool askFirst)?  community,TResult Function( String userId)?  verifiedInPerson,TResult Function( String userId)?  anotherAccount,TResult Function( String deviceId)?  migration,TResult Function( String? email)?  loginCallback,TResult Function( String url,  String host)?  web,TResult Function( LinkKind kind)?  notHere,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case LinkTarget_User() when user != null:
 return user(_that.userId,_that.serverName,_that.askFirst);case LinkTarget_Community() when community != null:
@@ -536,7 +536,7 @@ return community(_that.communityId,_that.serverName,_that.askFirst);case LinkTar
 return verifiedInPerson(_that.userId);case LinkTarget_AnotherAccount() when anotherAccount != null:
 return anotherAccount(_that.userId);case LinkTarget_Migration() when migration != null:
 return migration(_that.deviceId);case LinkTarget_LoginCallback() when loginCallback != null:
-return loginCallback();case LinkTarget_Web() when web != null:
+return loginCallback(_that.email);case LinkTarget_Web() when web != null:
 return web(_that.url,_that.host);case LinkTarget_NotHere() when notHere != null:
 return notHere(_that.kind);case _:
   return orElse();
@@ -556,7 +556,7 @@ return notHere(_that.kind);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String userId,  String serverName,  bool askFirst)  user,required TResult Function( String communityId,  String serverName,  bool askFirst)  community,required TResult Function( String userId)  verifiedInPerson,required TResult Function( String userId)  anotherAccount,required TResult Function( String deviceId)  migration,required TResult Function()  loginCallback,required TResult Function( String url,  String host)  web,required TResult Function( LinkKind kind)  notHere,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String userId,  String serverName,  bool askFirst)  user,required TResult Function( String communityId,  String serverName,  bool askFirst)  community,required TResult Function( String userId)  verifiedInPerson,required TResult Function( String userId)  anotherAccount,required TResult Function( String deviceId)  migration,required TResult Function( String? email)  loginCallback,required TResult Function( String url,  String host)  web,required TResult Function( LinkKind kind)  notHere,}) {final _that = this;
 switch (_that) {
 case LinkTarget_User():
 return user(_that.userId,_that.serverName,_that.askFirst);case LinkTarget_Community():
@@ -564,7 +564,7 @@ return community(_that.communityId,_that.serverName,_that.askFirst);case LinkTar
 return verifiedInPerson(_that.userId);case LinkTarget_AnotherAccount():
 return anotherAccount(_that.userId);case LinkTarget_Migration():
 return migration(_that.deviceId);case LinkTarget_LoginCallback():
-return loginCallback();case LinkTarget_Web():
+return loginCallback(_that.email);case LinkTarget_Web():
 return web(_that.url,_that.host);case LinkTarget_NotHere():
 return notHere(_that.kind);}
 }
@@ -580,7 +580,7 @@ return notHere(_that.kind);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String userId,  String serverName,  bool askFirst)?  user,TResult? Function( String communityId,  String serverName,  bool askFirst)?  community,TResult? Function( String userId)?  verifiedInPerson,TResult? Function( String userId)?  anotherAccount,TResult? Function( String deviceId)?  migration,TResult? Function()?  loginCallback,TResult? Function( String url,  String host)?  web,TResult? Function( LinkKind kind)?  notHere,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String userId,  String serverName,  bool askFirst)?  user,TResult? Function( String communityId,  String serverName,  bool askFirst)?  community,TResult? Function( String userId)?  verifiedInPerson,TResult? Function( String userId)?  anotherAccount,TResult? Function( String deviceId)?  migration,TResult? Function( String? email)?  loginCallback,TResult? Function( String url,  String host)?  web,TResult? Function( LinkKind kind)?  notHere,}) {final _that = this;
 switch (_that) {
 case LinkTarget_User() when user != null:
 return user(_that.userId,_that.serverName,_that.askFirst);case LinkTarget_Community() when community != null:
@@ -588,7 +588,7 @@ return community(_that.communityId,_that.serverName,_that.askFirst);case LinkTar
 return verifiedInPerson(_that.userId);case LinkTarget_AnotherAccount() when anotherAccount != null:
 return anotherAccount(_that.userId);case LinkTarget_Migration() when migration != null:
 return migration(_that.deviceId);case LinkTarget_LoginCallback() when loginCallback != null:
-return loginCallback();case LinkTarget_Web() when web != null:
+return loginCallback(_that.email);case LinkTarget_Web() when web != null:
 return web(_that.url,_that.host);case LinkTarget_NotHere() when notHere != null:
 return notHere(_that.kind);case _:
   return null;
@@ -963,33 +963,71 @@ as String,
 
 
 class LinkTarget_LoginCallback extends LinkTarget {
-  const LinkTarget_LoginCallback(): super._();
+  const LinkTarget_LoginCallback({this.email}): super._();
   
 
+/// The email address of the Google or Apple account it is for, if it
+/// has one: Apple gives none this way.
+ final  String? email;
 
-
+/// Create a copy of LinkTarget
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LinkTarget_LoginCallbackCopyWith<LinkTarget_LoginCallback> get copyWith => _$LinkTarget_LoginCallbackCopyWithImpl<LinkTarget_LoginCallback>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkTarget_LoginCallback);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkTarget_LoginCallback&&(identical(other.email, email) || other.email == email));
 }
 
 
 @override
-int get hashCode => runtimeType.hashCode;
+int get hashCode {
+    return Object.hash(runtimeType,email);
+}
 
 @override
 String toString() {
-    return 'LinkTarget.loginCallback()';
+    return 'LinkTarget.loginCallback(email: $email)';
 }
 
 
 }
 
+/// @nodoc
+abstract mixin class $LinkTarget_LoginCallbackCopyWith<$Res> implements $LinkTargetCopyWith<$Res> {
+  factory $LinkTarget_LoginCallbackCopyWith(LinkTarget_LoginCallback value, $Res Function(LinkTarget_LoginCallback) _then) = _$LinkTarget_LoginCallbackCopyWithImpl;
+@useResult
+$Res call({
+ String? email
+});
 
 
+
+
+}
+/// @nodoc
+class _$LinkTarget_LoginCallbackCopyWithImpl<$Res>
+    implements $LinkTarget_LoginCallbackCopyWith<$Res> {
+  _$LinkTarget_LoginCallbackCopyWithImpl(this._self, this._then);
+
+  final LinkTarget_LoginCallback _self;
+  final $Res Function(LinkTarget_LoginCallback) _then;
+
+/// Create a copy of LinkTarget
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? email = freezed,}) {
+  return _then(LinkTarget_LoginCallback(
+email: freezed == email ? _self.email : email // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
 
 /// @nodoc
 
