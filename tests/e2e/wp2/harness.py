@@ -16,7 +16,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -381,6 +382,17 @@ def start(server: Homeserver) -> None:
     compose("start", server.service)
     wait_healthy(server)
     clear_backoff(server)
+
+
+@contextmanager
+def unanswering(server: Homeserver) -> Iterator[None]:
+    """The server takes requests and answers none, as one could do on purpose."""
+    compose("pause", server.service)
+    try:
+        yield
+    finally:
+        compose("unpause", server.service)
+        wait_healthy(server)
 
 
 def fill(server: Homeserver, prefix: str, count: int, rooms: list[str]) -> str:

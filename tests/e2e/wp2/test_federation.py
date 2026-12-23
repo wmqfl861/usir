@@ -12,6 +12,7 @@ them, which the community's own server must ignore, record and undo.
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -31,6 +32,8 @@ from harness import (
     invitations,
     now_ms,
     q,
+    timed,
+    unanswering,
     wait_for,
 )
 
@@ -269,6 +272,43 @@ def test_a_new_channel_invites_the_members_of_the_other_server(
     # Members here are joined; members of the other server get an invitation.
     wait_for("alice in the new channel", lambda: events in alice.joined_rooms(), SETTLE_S)
     wait_for("rita invited", lambda: owner.membership(events, rita.user_id) == "invite", SETTLE_S)
+    assert rita.join(events, hs1.name)[0] == 200
+
+
+def test_a_server_that_answers_no_invitation_does_not_delay_a_removal(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    bob = hs1.login(f"bob{stamp}")
+    assert bob.join(space_id)[0] == 200
+    wait_for(
+        "bob in the channels",
+        lambda: memberships(owner, channels, bob.user_id) == {"join"},
+        SETTLE_S,
+    )
+    listing = owner.content(space_id, CHANNELS)
+    listing["channels"].append({"key": "events", "name": "活动", "kind": "chat", "order": 3})
+    with unanswering(hs2):
+        status, body = owner.put_state(space_id, CHANNELS, "", listing)
+        assert status == 200, body
+        rooms = owner.channels(space_id, count=4, timeout_s=SETTLE_S)
+        events = rooms["events"]
+        wait_for(
+            "bob in the new channel",
+            lambda: owner.membership(events, bob.user_id) == "join",
+            SETTLE_S,
+        )
+        time.sleep(1)  # rita is next: her server is asked to sign the invitation
+        assert owner.act(space_id, "ban", bob.user_id)[0] == 200
+        took = timed(
+            "bob banned from all channels",
+            lambda: memberships(owner, rooms, bob.user_id) == {"ban"},
+        )
+        # Synapse alone would wait for the other server for up to four times a minute.
+        assert took < 20
+    wait_for("rita invited", lambda: events in invitations(rita), SETTLE_S)
     assert rita.join(events, hs1.name)[0] == 200
 
 

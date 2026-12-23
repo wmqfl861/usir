@@ -10,12 +10,13 @@
 第十七批（第四阶段）：自由加入的社群里，另一台服务器的成员也由服务账号邀请进已有的频道，在自己的服务器上加入；验证报告 04 补上大社群的数字（验收标准 14）。
 
 - 做法：另一台服务器的成员进空间以后，服务账号马上邀请他进每个频道，原来只在新建频道时邀请（ADR 0002 第 4 条）。受邀的人由自己的服务器签发加入，不用社群的服务器放行，既不走远程加入，也不会因为社群的服务器还没收到他加入空间的事件而被拒绝。加密社群不变，已有频道仍由审核人的 App 邀请。App 接受邀请就行（WP6），邀请没到之前自己加入也可以。
-- 5000 人、30 个频道的社群：另一台服务器后来的成员进完全部频道从约 200 秒降到 16 到 19 秒，紧接着头一个来的第二个成员从几分钟降到 47 秒；头一个成员仍要将近 4 分钟，慢在他的服务器取回成员名单。
+- 5000 人、30 个频道的社群：另一台服务器后来的成员进完全部频道从约 200 秒降到 14 秒，紧接着头一个来的第二个成员从几分钟降到 47 秒；头一个成员仍要将近 4 分钟，慢在他的服务器取回成员名单。
 - 同一个社群里再新建一个频道，11.4 分钟全体成员进入，每加一人的耗时不再随人数增长。量的时候发现 PostgreSQL 的一项默认设置不适合固态硬盘，改掉以后新建频道降到 7.7 分钟，移出从 5.2 秒降到 2.4 秒，新成员进完频道从 4.7 秒降到 3.3 秒（验证报告 04 的发现 12）。WP1 已经在正式部署和开发环境里改好（#566）。
 - 邀请和成员自己的加入不会撞在一起（`usir_synapse/community/crossings.py`，验证报告 04 的发现 13）：两件事从房间的同一个状态出发时，成员的服务器会漏掉紧接着的移出，他在自己的服务器上一直还在频道里。现在邀请还在路上，加入就等它入库；加入还在路上，就先不邀请。
-- 收到邀请才认识的房间，Synapse 不记是谁建的，社群解散后就不删副本；现在去读建房事件（`usir_synapse/retention/purger.py`，验证报告 07 的发现 11）。
-- 一个漏洞：每天向社群的服务器问一次有没有解散时，别的服务器能建一个自称属于那个社群的频道，替它回答“已经解散”，让这边删掉副本。现在只问空间的建房者所在的服务器（验证报告 07 的发现 10）。
-- 测试：`tests/community/test_crossings.py`；`tests/community/test_reconciler.py` 里邀请的几个；`tests/retention/test_retention.py` 里解散的几个；`tests/e2e/wp2/test_federation.py::test_an_invited_member_of_the_other_server_joins_without_the_first_servers_help` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`，`test_retention.py` 解散的两个改成先收到邀请再加入；测量 `scale.py remote`。
+- 不答邀请的服务器拖不住社群（安全评审指出，验证报告 04 的发现 14）：邀请要等对方的服务器签名，它收下请求不答，整个社群的移出和禁言原来都得等，一个这样的用户就能拖 4 分钟。现在让人进频道放到每一轮对账之后做，一有别的事就停下；房间最多等 8 秒，不答的服务器过一阵再问（`usir_synapse/community/reconciler.py` 的 `_let_in`，ADR 0002 第 4 条）。新建的频道进几千人的时候，移出也不用再等。
+- 收到邀请才认识的房间，Synapse 不记是谁建的，社群解散后就不删副本；现在一律去读建房事件（`usir_synapse/retention/purger.py`，验证报告 07 的发现 11）。
+- 一个漏洞：每天向社群的服务器问一次有没有解散时，别的服务器能建一个自称属于那个社群的频道，替它回答“已经解散”，让这边删掉副本。现在只问空间的建房者所在的服务器，建房者只从建房事件里读：Synapse 列表里记着的那一个，别的服务器改得掉（安全评审指出，验证报告 07 的发现 10）。
+- 测试：`tests/community/test_crossings.py`；`tests/community/test_arrivals.py`；`tests/community/test_reconciler.py` 里邀请的几个；`tests/retention/test_retention.py` 里解散的几个；`tests/e2e/wp2/test_federation.py::test_an_invited_member_of_the_other_server_joins_without_the_first_servers_help` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`，`test_retention.py` 解散的两个改成先收到邀请再加入；测量 `scale.py remote`。
 
 第十六批（第四阶段）：解散社群时没有在同步的手机，以后也能知道社群解散了（#526 第 1 条）；5000 人、30 个频道的社群，解散从 5.4 小时降到 21 分钟，10 秒后就谁也不能再发言。
 
