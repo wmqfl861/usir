@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:flutter/widgets.dart';
+
+import '../../core_api/generated/api/auth.dart';
+import '../../core_api/generated/api/error.dart';
+import '../../generated/usir_constants.g.dart';
+import '../../generated/usir_error_codes.g.dart';
+import '../common/common.dart';
+import 'l10n/account_localizations.dart';
+
+/// The error codes of the core library that logging in adds
+/// (`core/usir-ffi/src/api/auth.rs`); those of the server are in
+/// `UsirErrorCodes`.
+abstract final class LoginErrorCodes {
+  /// What was typed is no server name; the code of every module for
+  /// something typed that is not valid.
+  static const invalidInput = 'USIR_CLIENT_INVALID_INPUT';
+
+  /// Not a server that the app can use.
+  static const serverUnsupported = 'USIR_LOGIN_SERVER_UNSUPPORTED';
+
+  /// The server calls itself by another name.
+  static const serverMismatch = 'USIR_LOGIN_SERVER_MISMATCH';
+
+  /// No code can go to this address.
+  static const addressInvalid = 'USIR_LOGIN_ADDRESS_INVALID';
+
+  /// The login was for another account than the one on this phone.
+  static const otherAccount = 'USIR_LOGIN_OTHER_ACCOUNT';
+
+  /// The account was deleted.
+  static const deactivated = 'M_USER_DEACTIVATED';
+}
+
+/// The name of [method], such as "Email".
+String loginMethodName(BuildContext context, LoginMethod method) {
+  final texts = AccountLocalizations.of(context);
+  return switch (method) {
+    LoginMethod.email => texts.accountMethodEmail,
+    LoginMethod.phone => texts.accountMethodPhone,
+    LoginMethod.google => texts.accountMethodGoogle,
+    LoginMethod.apple => texts.accountMethodApple,
+    LoginMethod.key => texts.accountMethodKey,
+  };
+}
+
+/// The names of [methods] in one line.
+String loginMethodNames(BuildContext context, Iterable<LoginMethod> methods) =>
+    methods
+        .map((method) => loginMethodName(context, method))
+        .join(AccountLocalizations.of(context).accountListComma);
+
+/// What to tell the user when the server called [name] cannot be used.
+String serverErrorText(BuildContext context, UsirError error, String name) {
+  final texts = AccountLocalizations.of(context);
+  return switch (error.code) {
+    LoginErrorCodes.invalidInput => texts.accountErrorNotServerName,
+    LoginErrorCodes.serverUnsupported => texts.accountErrorServerUnsupported(
+      name,
+    ),
+    LoginErrorCodes.serverMismatch => texts.accountErrorServerMismatch(name),
+    // The official name is not typed, so it is right.
+    _
+        when error.kind == ErrorKind.network &&
+            name != UsirConstants.officialServerName =>
+      texts.accountErrorServerUnreachable(name),
+    _ => errorText(context, error),
+  };
+}
+
+/// What to tell the user when asking for a login code with [method] failed.
+String sendCodeErrorText(
+  BuildContext context,
+  UsirError error,
+  LoginMethod method,
+) {
+  final texts = AccountLocalizations.of(context);
+  final wait = retryAfter(error);
+  return switch (error.code) {
+    LoginErrorCodes.addressInvalid =>
+      method == LoginMethod.phone
+          ? texts.accountErrorPhoneInvalid
+          : texts.accountErrorEmailInvalid,
+    UsirErrorCodes.authMethodDisabled => texts.accountErrorMethodDisabled(
+      method.name,
+    ),
+    UsirErrorCodes.authInviteCodeInvalid => texts.accountErrorInviteInvalid,
+    UsirErrorCodes.authDeliveryLimitExceeded =>
+      wait == null
+          ? texts.accountErrorTooManyCodes
+          : texts.accountErrorTooManyCodesWait(waitText(context, wait)),
+    UsirErrorCodes.authDeliveryFailed => texts.accountErrorDelivery,
+    _ => errorText(context, error),
+  };
+}
+
+/// What to tell the user when logging in with [method] failed.
+String logInErrorText(
+  BuildContext context,
+  UsirError error,
+  LoginMethod method,
+) {
+  final texts = AccountLocalizations.of(context);
+  return switch (error.code) {
+    UsirErrorCodes.authCodeInvalid => texts.accountErrorCodeInvalid,
+    UsirErrorCodes.authCodeExpired => texts.accountErrorCodeExpired,
+    UsirErrorCodes.authLoginGuardInvalid => switch (retryAfter(error)) {
+      null => texts.accountErrorGuardInvalid,
+      final wait => texts.accountErrorGuardWait(waitText(context, wait)),
+    },
+    UsirErrorCodes.authMethodDisabled => texts.accountErrorNoSignUp(
+      method.name,
+    ),
+    UsirErrorCodes.authInviteCodeRequired => texts.accountErrorInviteRequired(
+      method.name,
+    ),
+    UsirErrorCodes.authInviteCodeInvalid => texts.accountErrorInviteInvalid,
+    LoginErrorCodes.deactivated => texts.accountErrorDeleted,
+    LoginErrorCodes.otherAccount => texts.accountErrorOtherAccount,
+    _ => errorText(context, error),
+  };
+}

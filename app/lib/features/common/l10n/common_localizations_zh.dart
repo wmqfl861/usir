@@ -128,4 +128,7 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonErrorArchiveBusy => '聊天记录正在被占用，这次没有保存。请再试一次。';
+
+  @override
+  String get commonNoBrowser => '手机上没有能打开网页的 App，请用别的设备打开这个地址';
 }

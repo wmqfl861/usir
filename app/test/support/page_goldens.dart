@@ -15,6 +15,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/languages.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import 'fake_system.dart';
 import 'golden_fonts.dart';
 import 'readable_text.dart';
 
@@ -57,6 +58,8 @@ void setUpGoldens() {
 /// opened from another one and has an arrow that leads back. The time stands
 /// still at [pictureTime].
 ///
+/// The page runs on a [FakeSystem], which [act] gets with [systemOf].
+///
 /// The test also checks what holds for every page:
 ///
 /// - what can be tapped is at least 48 pixels wide and high and has a name
@@ -78,6 +81,7 @@ void pageGolden(
             // A new state every time.
             key: UniqueKey(),
             core: core?.call() ?? MockUsirApp(),
+            system: FakeSystem(),
             locale: locale,
             themeMode: mode,
             home: opened ? const SizedBox.shrink() : page(),
