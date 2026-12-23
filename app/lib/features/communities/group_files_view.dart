@@ -8,12 +8,13 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
-import '../../generated/usir_error_codes.g.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../community_admin/file_usage_page.dart';
+import '../conversation/action_problem.dart';
+import '../conversation/chosen_file.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/file_names.dart';
@@ -237,19 +238,14 @@ class _GroupFilesState extends State<_GroupFiles>
     var sent = false;
     await _uploading.run(() async {
       if (_largest == null) await _askLargest();
-      final largest = _largest;
-      final copy = await system.newFile();
-      try {
-        final name = await system.pickFile(to: copy, limit: largest);
-        if (name != null && mounted) sent = await _send(copy, name);
-      } on UsirError catch (error) {
-        throw error.code == SystemErrorCodes.fileTooLarge
-            ? _tooLarge(largest)
-            : error;
-      } finally {
-        // From then on it is the core library's.
-        if (!sent) await system.deleteFile(copy);
-      }
+      sent = await sendChosenFile(
+        system: system,
+        limit: _largest,
+        agrees: (name, {required asItIs}) async =>
+            mounted && (!asItIs || await _agreesToSendAsItIs(name)),
+        send: (content) =>
+            conversation.send(message: NewMessage(content: content)),
+      );
     });
     // The new one is the first.
     if (sent && mounted && _scroll.hasClients) {
@@ -263,30 +259,7 @@ class _GroupFilesState extends State<_GroupFiles>
     }
   }
 
-  /// Sends the file [name], of which there is a [copy]. A picture goes
-  /// without the place where it was taken; where that cannot be taken out,
-  /// the user decides. False when they do not want it then.
-  Future<bool> _send(String copy, String name) async {
-    Future<void> send(NewContent content) =>
-        conversation.send(message: NewMessage(content: content));
-    if (isReadablePicture(name)) {
-      try {
-        await send(NewContent.image(path: copy, original: true, name: name));
-        return true;
-      } on UsirError catch (error) {
-        if (error.kind != ErrorKind.invalidInput) rethrow;
-        // It is not what its name says.
-      }
-      if (!await _agreesToSendAsItIs(name)) return false;
-    } else if (mayTellWhere(name) && !await _agreesToSendAsItIs(name)) {
-      return false;
-    }
-    await send(NewContent.file(path: copy, name: name));
-    return true;
-  }
-
   Future<bool> _agreesToSendAsItIs(String name) async {
-    if (!mounted) return false;
     final texts = CommunitiesLocalizations.of(context);
     return await confirm(
       context,
@@ -297,14 +270,6 @@ class _GroupFilesState extends State<_GroupFiles>
       confirmLabel: texts.communitiesFilesAsItIsConfirm,
     );
   }
-
-  /// The file is larger than the server takes, as the server itself says it.
-  static UsirError _tooLarge(int? largest) => UsirError(
-    kind: ErrorKind.invalidInput,
-    code: UsirErrorCodes.mediaTooLarge,
-    message: 'the file is larger than the server takes',
-    params: ErrorParams(maxBytes: largest),
-  );
 
   UserAction _actionOf(MessageView file) =>
       _actions.putIfAbsent(file.messageId, UserAction.new);

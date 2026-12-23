@@ -17,7 +17,7 @@ U社 is a fully open-source platform for communities. Once signed up, anyone can
 
 ## Nothing to worry about later {#trust}
 
-- All of the source code is public: anyone can read it, and anyone can run a server to keep using U社.
+- All of the source code is public, and so are descriptions (in Chinese) of the protocols we designed; the link is at the bottom of this page. Anyone can read them, and anyone can run a server to keep using U社.
 - Chats are kept on your phone. If your account is suspended or the server cannot be reached, you can still read and export your chats in the app, and export your contacts and the list of communities you are in.
 - Before the official server stops running, this will be announced in advance on the [announcements](/en/announcements) page and in the app.
 

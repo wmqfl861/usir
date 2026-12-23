@@ -180,6 +180,17 @@ MessageContent demoFile(
   ),
 );
 
+/// The way of a file by [path], or through the server in a channel, and the
+/// largest one that goes that way: 100 MB through a server or a relay.
+FileRoute demoRoute(MessagePath? path, {bool inChannel = false}) {
+  final limited =
+      inChannel || path == MessagePath.relayed || path == MessagePath.server;
+  return FileRoute(
+    path: path,
+    maxBytes: limited ? BigInt.from(100 << 20) : null,
+  );
+}
+
 /// A conversation whose attachments arrive a few seconds after the user asks
 /// for them.
 class DemoConversation extends MockConversation {
@@ -189,23 +200,46 @@ class DemoConversation extends MockConversation {
     super.gaps,
     super.state,
     super.start,
+    super.route,
     super.clock,
   });
 
   static const _steps = 12;
+
+  /// A picture that the user sends looks like the one of the demo: nothing
+  /// here reads files.
+  @override
+  Future<String> send({required NewMessage message}) async {
+    final messageId = await super.send(message: message);
+    if (message.content is NewContent_Image) {
+      thumbnailBytes[messageId] = mediaBytes[messageId] = demoPicture;
+    }
+    return messageId;
+  }
+
+  @override
+  void setSending(String messageId, SendState sending, {MessagePath? path}) {
+    super.setSending(messageId, sending, path: path);
+    final arrived = sending is SendState_Sent || sending is SendState_Delivered;
+    if (arrived && _file(messageId)?.state is AttachmentState_Transferring) {
+      finishTransfer(messageId);
+    }
+  }
+
+  AttachmentInfo? _file(String messageId) =>
+      switch (message(messageId)?.content) {
+        MessageContent_File(:final file) ||
+        MessageContent_Image(:final file) ||
+        MessageContent_Voice(:final file) => file,
+        _ => null,
+      };
 
   @override
   Future<void> download({required String messageId}) async {
     await super.download(messageId: messageId);
     var step = 0;
     Timer.periodic(const Duration(milliseconds: 250), (timer) {
-      final message = this.message(messageId);
-      final file = switch (message?.content) {
-        MessageContent_File(:final file) ||
-        MessageContent_Image(:final file) ||
-        MessageContent_Voice(:final file) => file,
-        _ => null,
-      };
+      final file = _file(messageId);
       // The user stopped it, or it was deleted.
       if (file?.state is! AttachmentState_Transferring) return timer.cancel();
       if (++step == _steps) {
