@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -156,9 +157,16 @@ class SynapseHttpSender:
         return HttpResponse(response.code, data)
 
 
+#: A path segment that is an account, a room or an event: ``@``, ``!``, ``#`` or ``$``.
+_ID_SEGMENT_RE = re.compile(r"%(?:40|21|23|24)[^/]*")
+
+
 class AdminApiError(Exception):
+    """The message is made for the logs, so the IDs in the path are left out of it."""
+
     def __init__(self, code: int, errcode: str | None, path: str) -> None:
-        super().__init__(f"Synapse admin API {path} answered {code} {errcode or ''}".strip())
+        shown = _ID_SEGMENT_RE.sub("<id>", path)
+        super().__init__(f"Synapse admin API {shown} answered {code} {errcode or ''}".strip())
         self.code = code
         self.errcode = errcode
 

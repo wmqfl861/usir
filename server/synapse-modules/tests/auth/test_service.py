@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.auth.harness import CLIENT, Server, errcode, make_server
+from tests.auth.harness import CLIENT, Server, errcode, make_server, seed_of
 from usir_synapse.common import registry
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
@@ -74,6 +74,28 @@ def test_challenges_are_limited_per_address(server: Server) -> None:
         server.post("/auth/challenge", {"v": 1, "method": "key"}, address="192.0.2.1")
     error = server.fails("POST", "/auth/challenge", {"v": 1, "method": "key"}, address="192.0.2.1")
     assert (error.code, errcode(error)) == (429, "M_LIMIT_EXCEEDED")
+
+
+def test_one_part_of_the_sweep_does_not_stop_the_others(
+    server: Server, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    result = server.key_login(seed_of("key1"))  # a grant that nobody uses
+    server.api.clock.advance(result["expires_in_ms"])
+    swept: list[str] = []
+
+    async def fails() -> None:
+        raise ConnectionError("the database is restarting")
+
+    async def last() -> None:
+        swept.append("SMS budget")
+
+    monkeypatch.setattr(server.auth.nonces, "sweep", fails)
+    monkeypatch.setattr(server.auth.sms_budget, "sweep", last)
+    server.run_sweep()
+    assert server.api.db.query("SELECT 1 FROM usir_auth_login_grants") == []  # before it
+    assert swept == ["SMS budget"]  # and after it
+    (record,) = [r for r in caplog.records if r.name == "usir_synapse.auth.service"]
+    assert record.levelname == "ERROR" and "nonces" in record.getMessage()
 
 
 def test_the_login_issuer_is_offered_to_other_modules(server: Server) -> None:

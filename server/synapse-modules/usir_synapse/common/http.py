@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""HTTP to the directory: Synapse's own client, with a time limit and a size limit.
+"""HTTP to other services: Synapse's own client, with a time limit and a size limit.
 
 ``common.service.SynapseHttpSender`` reads a body to its end, however long, and only
 has Synapse's 60 seconds of waiting for the headers. The directory is asked while users
-wait (search) and while the directory pulls (submit, up to 15 seconds), so here the
-whole exchange gets a time limit and the body a size limit.
+wait (search) and while the directory pulls (submit, up to 15 seconds), and logins wait
+for the signing keys of Google and Apple, so here the whole exchange gets a time limit
+and the body a size limit.
 
 Synapse's client logs the method, URL and status of every request it sends. Only URLs
 without personal data go through here: the directory's paths, never a query string
@@ -75,9 +76,7 @@ class TimedHttpSender:
                 with PreserveLoggingContext():
                     exchange.cancel()
 
-        timer = self._api.delayed_background_call(
-            self.timeout_ms, expire, desc="usir_directory_http_timeout"
-        )
+        timer = self._api.delayed_background_call(self.timeout_ms, expire, desc="usir_http_timeout")
         try:
             return await make_deferred_yieldable(exchange)
         except Exception:

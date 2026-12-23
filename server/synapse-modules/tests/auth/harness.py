@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 from synapse.module_api.errors import SynapseError
+from twisted.internet import defer
 
 from tests import contracts
 from tests.auth.oidc_provider import FakeProvider, JwksSender
@@ -31,7 +32,13 @@ from usir_synapse.auth.service import AuthService
 from usir_synapse.auth.sms import Sms
 from usir_synapse.common import constants, signing
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, Group
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.common.testing import (
+    FakeAdminApi,
+    FakeModuleApi,
+    FakeRequest,
+    resolve,
+    started,
+)
 
 VECTORS = Path(__file__).resolve().parents[4] / "contracts" / "testvectors"
 CLIENT = constants.HTTP_CLIENT_V1
@@ -211,6 +218,13 @@ class Server:
             client_address=address,
         )
         return contracts.dispatch(self.module.ctx.router, Group.CLIENT, request)
+
+    def under_way(
+        self, method: str, path: str, body: Any = None
+    ) -> defer.Deferred[tuple[int, dict[str, Any]]]:
+        """A request whose answer may take a while; ``resolve`` gives it once it is there."""
+        request = FakeRequest(method, CLIENT + path, json_body=body, client_address=ADDRESS)
+        return started(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
 
     def admin_request(
         self,

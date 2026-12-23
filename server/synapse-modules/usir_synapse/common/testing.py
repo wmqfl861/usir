@@ -18,6 +18,7 @@ Everything resolves synchronously, so ``resolve`` fails a test that would wait f
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -593,7 +594,8 @@ class FakeModuleApi:
     async def deactivate_account(self, user_id: str, *, by_admin: bool = False) -> None:
         """Synapse's ``deactivate_account``: every ``check_can_deactivate_user`` callback
         first (``POST /account/deactivate`` passes ``by_admin`` False, the admin API True),
-        then the devices go and the account is marked deactivated.
+        then the devices go, the account is marked deactivated, and every
+        ``on_user_deactivation_status_changed`` callback runs.
         """
         for callback in self.module_callbacks.get("check_can_deactivate_user", []):
             if not await callback(user_id, by_admin):
@@ -602,6 +604,20 @@ class FakeModuleApi:
         for device_id in sorted(user.devices):
             self.delete_device(user_id, device_id)
         user.deactivated = True
+        await self._deactivation_status_changed(user_id, True, by_admin)
+
+    async def reactivate_account(self, user_id: str) -> None:
+        """What ``PUT /_synapse/admin/v2/users/<user_id>`` with ``deactivated`` false does."""
+        self.users[user_id].deactivated = False
+        await self._deactivation_status_changed(user_id, False, True)
+
+    async def _deactivation_status_changed(
+        self, user_id: str, deactivated: bool, by_admin: bool
+    ) -> None:
+        for callback in self.module_callbacks.get("on_user_deactivation_status_changed", []):
+            # Synapse logs what a callback raises and goes on.
+            with contextlib.suppress(Exception):
+                await callback(user_id, deactivated, by_admin)
 
     def devices(self, user_id: str) -> set[str]:
         user = self.users.get(user_id)
