@@ -5,29 +5,32 @@
 //! device, and what the archive or secret storage holds that this version
 //! does not read.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::join;
+use serde_json::json;
 use usir_testkit::block_on;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::identity::conformance::{
-    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, passphrase, regular,
+    CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, regular,
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::identity::{ChainEnd, DeclarationStatus, KnownAccounts};
+use usir_types::matrix::{DeviceTarget, ToDeviceEvent};
 
+use super::record_key::{MAX_OFFERED, MAX_OTHER_KEYS};
 use super::*;
+use crate::record_key::{BoundRecordKey, RECORD_KEY_SECRET};
+use crate::sealed::RecordKey;
 use crate::{own_chain, signing};
 
 mod network;
 
-use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive, transition_secret};
+use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 
-/// The account data that names the default key of secret storage.
-const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 /// A chain secret in a version of its format that does not exist yet.
 const NEWER_CHAIN: &str = r#"{"links":[],"v":2}"#;
 
@@ -39,8 +42,6 @@ struct RealIdentityHarness {
     clock: Arc<ManualClock>,
     /// The crypto gateway of every provider made.
     devices: Mutex<Vec<Arc<Keys>>>,
-    /// The accounts whose secret storage was copied so far.
-    spares: AtomicUsize,
 }
 
 impl RealIdentityHarness {
@@ -49,7 +50,6 @@ impl RealIdentityHarness {
             network: Arc::default(),
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
-            spares: AtomicUsize::new(0),
         }
     }
 
@@ -62,28 +62,16 @@ impl RealIdentityHarness {
         keys.expect("a provider of this harness").clone()
     }
 
-    /// Steps 2 to 4 of a rotation to `key` for the logged-in `provider`: a
-    /// new default key, with only the transition secret under it. C2 has no
-    /// step for that yet, so the key is made on a spare account, and its
-    /// description moved.
-    async fn change_default_key(&self, server: &FakeMatrix, provider: &DeviceIdentity, key: &OwnKey) {
-        let recovery = key.recovery().unwrap();
-        let name = format!("spare{}", self.spares.fetch_add(1, Ordering::Relaxed));
-        let spare = server.logged_in_client(&name).await;
-        spare.bootstrap_cross_signing().await.unwrap();
-        spare.enable_recovery(&recovery).await.unwrap();
-        let spare = spare.session().unwrap().user_id;
-        let default = server.account_data(&spare, DEFAULT_KEY).unwrap();
-        let description = format!("m.secret_storage.key.{}", default["key"].as_str().unwrap());
-        for event_type in [description.as_str(), DEFAULT_KEY] {
-            let content = server.account_data(&spare, event_type);
-            server.set_account_data(&key.own.user_id, event_type, content).unwrap();
-        }
-        let transition = transition_secret(key.own.chain.statements());
-        let written = provider
-            .crypto
-            .set_secret(&recovery, "org.usir.key_rotation", &transition);
-        written.await.unwrap();
+    /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
+    /// `provider`: a new default key, with only the transition secret under
+    /// it.
+    async fn change_default_key(&self, provider: &DeviceIdentity, old: &OwnKey, key: &OwnKey) {
+        let (current, new) = (old.recovery().unwrap(), key.recovery().unwrap());
+        let chain = Value::Array(key.own.chain.statements().to_vec());
+        let device = &self.keys(provider).device;
+        let prepared = device.prepare_key_rotation(&current, &new, &chain);
+        prepared.await.unwrap();
+        device.set_default_recovery_key(&new).await.unwrap();
     }
 }
 
@@ -135,7 +123,7 @@ impl IdentityHarness for RealIdentityHarness {
         self.network.set_reachable(server_name, reachable);
     }
 
-    async fn rotate_key(&self, server: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
+    async fn rotate_key(&self, _: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
         let old = provider.own_key().await.unwrap();
         let seed = IdentitySeed::generate(&*provider.rng);
         let new_key = seed.identity_key().public_key();
@@ -151,14 +139,16 @@ impl IdentityHarness for RealIdentityHarness {
         provider.keep_own_key(&mut known, &key).await.unwrap();
         drop(known);
         if provider.own_session().await.is_ok() {
-            self.change_default_key(server, provider, &key).await;
+            self.change_default_key(provider, &old, &key).await;
         }
         key.own.identity()
     }
 
     async fn store_cross_signing_keys(&self, provider: &DeviceIdentity, _: &MasterKey) {
         let recovery = provider.recovery_secret().await.unwrap();
-        provider.crypto.enable_recovery(&recovery).await.unwrap();
+        let device = &self.keys(provider).device;
+        let made = device.held_master_key().await.unwrap().expect("the keys of the reset");
+        device.store_cross_signing_keys(&recovery, &made).await.unwrap();
     }
 
     async fn copy_key_identity(&self, from: &DeviceIdentity, to: &DeviceIdentity) {
@@ -167,6 +157,28 @@ impl IdentityHarness for RealIdentityHarness {
         let declaration = from.archive.record(MODULE, DECLARATION_RECORD).await.unwrap();
         let kept = to.write_record(DECLARATION_RECORD.to_owned(), declaration);
         kept.await.unwrap();
+    }
+
+    async fn make_key_identity_unreadable(&self, provider: &DeviceIdentity, newer: bool) {
+        let mut known = provider.own.lock().await;
+        let stored = provider
+            .secrets
+            .get(own::SECRET_NAME)
+            .await
+            .unwrap()
+            .expect("a key identity");
+        let mut bytes = stored.expose().to_vec();
+        if newer {
+            bytes[0] += 1;
+        } else {
+            bytes.pop();
+        }
+        provider
+            .secrets
+            .put(own::SECRET_NAME, SecretBytes::new(bytes))
+            .await
+            .unwrap();
+        *known = None;
     }
 
     async fn chain(&self, provider: &DeviceIdentity) -> Vec<IdentityPublicKey> {
@@ -187,8 +199,12 @@ impl IdentityHarness for RealIdentityHarness {
 
     async fn reset_record_key(&self, provider: &DeviceIdentity) {
         let recovery = provider.recovery_secret().await.unwrap();
-        let mut secret = RecordKey::generate(&SeededRng::new(153)).to_secret();
-        let secret = SecretBytes::new(std::mem::take(&mut *secret).into_bytes());
+        let held = provider.crypto.held_master_key().await.unwrap();
+        let bound = BoundRecordKey {
+            key: RecordKey::generate(&SeededRng::new(153)),
+            master_key: held.as_ref().and_then(master_key_bytes).expect("it holds them"),
+        };
+        let secret = SecretBytes::new(bound.to_secret().as_bytes().to_vec());
         let stored = provider.crypto.set_secret(&recovery, RECORD_KEY_SECRET, &secret);
         stored.await.unwrap();
     }
@@ -255,22 +271,40 @@ fn device(client: &FakeMatrixClient) -> DeviceTarget {
     }
 }
 
-/// The content of the message that hands over `key`.
-fn handing_over(key: &RecordKey) -> Json {
-    json!({ "v": 1, "record_key": key.to_secret().as_str() })
+/// The content of the message that hands over `key`, which goes with
+/// `master_key`.
+fn handing_over(key: &RecordKey, master_key: &MasterKey) -> Json {
+    json!({ "v": 1, "record_key": key.to_text().as_str(), "master_key": master_key.as_str() })
 }
 
 /// `key` handed over by a device that the identity of `phone`'s account
 /// signed.
 async fn handed_over(phone: &Phone<'_, RealIdentityHarness>, key: &RecordKey) -> ToDeviceEvent {
+    let master_key = phone.master_key().await;
     ToDeviceEvent {
         sender: phone.user_id(),
         sender_device: None,
         sender_key: None,
-        sender_master_key: Some(phone.master_key().await),
+        content: handing_over(key, &master_key),
+        sender_master_key: Some(master_key),
         event_type: RECORD_KEY_MESSAGE.into(),
-        content: handing_over(key),
     }
+}
+
+/// The key ID that `provider` seals with.
+async fn sealed_with(provider: &DeviceIdentity) -> Json {
+    let (room, record) = dm();
+    provider.seal(CTX, &room, &record).await.unwrap()["kid"].clone()
+}
+
+/// The error of sealing while there is no record key to use.
+async fn cannot_seal(provider: &DeviceIdentity) -> (ErrorKind, String) {
+    let (room, record) = dm();
+    code(provider.seal(CTX, &room, &record).await.unwrap_err())
+}
+
+fn waits() -> (ErrorKind, String) {
+    (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into())
 }
 
 /// What the next sync of `phone` brings goes to its provider. Answers how
@@ -377,6 +411,7 @@ fn the_record_key_kept_works_offline() {
         let sealed = alice.identity.seal(CTX, &room, &record).await.unwrap();
         harness.reset_record_key(&alice.identity).await;
         let second = setup.on_a_new_phone(&alice, 421).await;
+        setup.recover_from(&alice, &second).await;
         let newer = second.identity.seal(CTX, &room, &record).await.unwrap();
 
         let again = restarted(&alice.identity);
@@ -393,6 +428,7 @@ fn the_record_key_kept_works_offline() {
         assert_eq!(offline["kid"], sealed["kid"]);
 
         let third = setup.on_a_new_phone(&alice, 422).await;
+        setup.recover_from(&alice, &third).await;
         harness.keys(&third.identity).fail(Some(client_codes::NETWORK));
         let error = third.identity.seal(CTX, &room, &record).await.unwrap_err();
         assert_eq!(code(error), (ErrorKind::Network, client_codes::NETWORK.into()));
@@ -409,9 +445,7 @@ fn the_record_key_kept_works_offline() {
             let kept = again.seal(CTX, &room, &record).await.unwrap();
             assert_eq!(kept["kid"], sealed["kid"], "{spoiled}");
             harness.keys(&third.identity).fail(Some(spoiled));
-            let waits = third.identity.seal(CTX, &room, &record).await.unwrap_err();
-            let pending = (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into());
-            assert_eq!(code(waits), pending, "{spoiled}");
+            assert_eq!(cannot_seal(&third.identity).await, waits(), "{spoiled}");
         }
         harness.keys(&again).fail(Some(matrix_codes::RECOVERY_DISABLED));
         let none = again.seal(CTX, &room, &record).await.unwrap_err();
@@ -520,8 +554,7 @@ fn a_new_record_key_goes_to_the_accounts_other_devices() {
             Unsealed::Record(record.clone())
         );
         sync(&harness, &unsigned).await;
-        let waits = unsigned.identity.seal(CTX, &room, &record).await.unwrap_err();
-        assert_eq!(code(waits), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
+        assert_eq!(cannot_seal(&unsigned.identity).await, waits());
 
         // The key that is there already is not sent again.
         for phone in [&alice, &second] {
@@ -554,9 +587,9 @@ fn a_record_key_does_not_go_to_devices_of_another_identity() {
 }
 
 /// A record key counts only from a device of the same account that the
-/// identity signed whose private keys this phone holds: whoever chose the
-/// record key reads what is sealed with it, and writes records this phone
-/// believes.
+/// identity signed whose private keys this phone holds, and only one that
+/// goes with this identity: whoever chose the record key reads what is
+/// sealed with it, and writes records this phone believes.
 #[test]
 fn a_record_key_from_elsewhere_is_ignored() {
     let harness = RealIdentityHarness::new();
@@ -568,30 +601,32 @@ fn a_record_key_from_elsewhere_is_ignored() {
         let another = || async { setup.server.logged_in_client(&regular("alice")).await };
         let (second, unsigned) = (another().await, another().await);
         second.recover(&recovery).await.unwrap();
-        let bob = setup.regular_account("bob", 452).await.client;
+        let bob = setup.regular_account("bob", 452).await;
         let key = RecordKey::generate(&SeededRng::new(453));
-        let content = handing_over(&key);
-        let (room, record) = dm();
-        let waits = async |what: &str| {
-            let error = alice.identity.seal(CTX, &room, &record).await.unwrap_err();
-            let pending = (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into());
-            assert_eq!(code(error), pending, "{what}");
-        };
+        let content = handing_over(&key, &alice.master_key().await);
         let to = [device(&alice.client)];
         let identity = alice.client.own_cross_signing().await.unwrap().master_key.unwrap();
+        let changed = |field: &str, value: Json| {
+            let mut content = content.clone();
+            content[field] = value;
+            content
+        };
         for (from, event_type, content) in [
             (&unsigned, RECORD_KEY_MESSAGE, content.clone()),
-            (&bob, RECORD_KEY_MESSAGE, content.clone()),
+            (&bob.client, RECORD_KEY_MESSAGE, content.clone()),
             (&second, "org.usir.p2p.offer", content.clone()),
+            (&second, RECORD_KEY_MESSAGE, changed("v", json!(2))),
             (
                 &second,
                 RECORD_KEY_MESSAGE,
-                json!({ "v": 2, "record_key": content["record_key"] }),
+                changed("record_key", json!(b64::encode(&[1; 31]))),
             ),
+            (&second, RECORD_KEY_MESSAGE, changed("master_key", json!(null))),
+            // One that went with an earlier identity of the account.
             (
                 &second,
                 RECORD_KEY_MESSAGE,
-                json!({ "v": 1, "record_key": b64::encode(&[1; 31]) }),
+                changed("master_key", json!(bob.master_key().await)),
             ),
             (&second, RECORD_KEY_MESSAGE, json!({ "v": 1 })),
             (&second, RECORD_KEY_MESSAGE, json!([])),
@@ -600,7 +635,7 @@ fn a_record_key_from_elsewhere_is_ignored() {
             let sent = from.send_to_device(event_type, &to, &identity, content).await.unwrap();
             assert_eq!(sent.failed, [], "{what}");
             assert_eq!(sync(&harness, &alice).await, 1, "{what}");
-            waits(&what).await;
+            assert_eq!(cannot_seal(&alice.identity).await, waits(), "{what}");
         }
         // The server gives a device of its own the ID of a real one.
         let forged = setup
@@ -608,19 +643,14 @@ fn a_record_key_from_elsewhere_is_ignored() {
             .forge_to_device(&device(&second), &to[0], RECORD_KEY_MESSAGE, content.clone());
         forged.unwrap();
         assert_eq!(sync(&harness, &alice).await, 1);
-        waits("a device made up by the server").await;
-        let genuine = handed_over(&alice, &key).await;
-        let sender = bob.session().unwrap().user_id;
+        assert_eq!(cannot_seal(&alice.identity).await, waits());
         let of_bob = ToDeviceEvent {
-            sender,
-            ..genuine.clone()
+            sender: bob.user_id(),
+            ..handed_over(&alice, &key).await
         };
         alice.identity.handle(&SyncItem::ToDevice(of_bob)).await.unwrap();
-        waits("another account with this identity").await;
+        assert_eq!(cannot_seal(&alice.identity).await, waits());
 
-        // The server shows another identity, whose keys this phone does not
-        // hold.
-        let sealed_with = async |alice: &DeviceIdentity| alice.seal(CTX, &room, &record).await.unwrap()["kid"].clone();
         let kid = json!(b64::encode(&key.key_id()));
         let sent = second
             .send_to_device(RECORD_KEY_MESSAGE, &to, &identity, content)
@@ -629,11 +659,182 @@ fn a_record_key_from_elsewhere_is_ignored() {
         assert_eq!(sent.failed, []);
         assert_eq!(sync(&harness, &alice).await, 1);
         assert_eq!(sealed_with(&alice.identity).await, kid);
+
+        // The server shows another identity, whose keys this phone does not
+        // hold: neither the one it has nor the server's goes with it.
         setup.server.replace_identity(&alice.user_id()).unwrap();
         let of_the_server = handed_over(&alice, &RecordKey::generate(&SeededRng::new(454))).await;
-        assert_ne!(of_the_server.sender_master_key, genuine.sender_master_key);
         alice.identity.handle(&SyncItem::ToDevice(of_the_server)).await.unwrap();
-        assert_eq!(sealed_with(&alice.identity).await, kid);
+        assert_eq!(cannot_seal(&alice.identity).await, waits());
+        assert_ne!(alice.identity.offered(&alice.user_id()).await.unwrap().len(), 0);
+    });
+}
+
+/// A phone that another one verified gets the private keys and the record
+/// key in one go, in any order: the record key waits for the private keys of
+/// the identity it goes with. Those of other identities, which a server can
+/// make up, crowd out only the oldest.
+#[test]
+fn a_record_key_waits_for_the_private_keys() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.regular_account("alice", 455).await;
+        let recovery = passphrase("the recovery password of Alice");
+        alice.client.enable_recovery(&recovery).await.unwrap();
+        alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
+        let user = alice.user_id();
+        let another = async |seed| {
+            let client = setup.server.logged_in_client(&regular("alice")).await;
+            setup.phone_of(client, seed)
+        };
+        let take = async |phone: &DeviceIdentity, event: &ToDeviceEvent| {
+            let item = SyncItem::ToDevice(event.clone());
+            phone.handle(&item).await.unwrap();
+        };
+        let genuine = RecordKey::generate(&SeededRng::new(1));
+        let kid = json!(b64::encode(&genuine.key_id()));
+        let genuine = handed_over(&alice, &genuine).await;
+        let earlier = handed_over(&alice, &RecordKey::generate(&SeededRng::new(2))).await;
+        let made_up = |n: usize| {
+            let master_key = setup.master_key(&format!("made-up-{n}"));
+            ToDeviceEvent {
+                content: handing_over(&RecordKey::generate(&SeededRng::new(3)), &master_key),
+                sender_master_key: Some(master_key),
+                ..genuine.clone()
+            }
+        };
+        let changed = [IdentityEvent::RecordKeyChanged];
+
+        // The sync loop finds it, before anything is sealed.
+        let second = another(456).await;
+        let mut events = second.identity.subscribe();
+        take(&second.identity, &genuine).await;
+        assert_eq!(cannot_seal(&second.identity).await, waits());
+        second.client.recover(&recovery).await.unwrap();
+        assert_eq!(drain(&mut events), []);
+        let other = ToDeviceEvent {
+            event_type: "org.usir.p2p.offer".into(),
+            ..genuine.clone()
+        };
+        for expected in [&changed[..], &[]] {
+            take(&second.identity, &other).await;
+            assert_eq!(drain(&mut events), expected);
+        }
+        assert_eq!(sealed_with(&second.identity).await, kid);
+
+        // Or whatever needs it first, also after a restart. What the server
+        // makes up came before it and after it, and an earlier one of the
+        // same identity.
+        let third = another(457).await;
+        for n in 0..MAX_OFFERED + 3 {
+            take(&third.identity, &made_up(n)).await;
+        }
+        for event in [&earlier, &genuine] {
+            take(&third.identity, event).await;
+        }
+        for n in 0..MAX_OFFERED - 1 {
+            take(&third.identity, &made_up(100 + n)).await;
+        }
+        assert_eq!(third.identity.offered(&user).await.unwrap().len(), MAX_OFFERED);
+        assert_eq!(cannot_seal(&third.identity).await, waits());
+        let restarted = restarted(&third.identity);
+        third.client.recover(&recovery).await.unwrap();
+        let mut events = restarted.subscribe();
+        assert_eq!(sealed_with(&restarted).await, kid);
+        assert_eq!(drain(&mut events), changed);
+        assert_eq!(restarted.offered(&user).await.unwrap().len(), 0);
+
+        // One more, and it is gone. The password gives the account's.
+        let fourth = another(458).await;
+        take(&fourth.identity, &genuine).await;
+        for n in 0..MAX_OFFERED {
+            take(&fourth.identity, &made_up(n)).await;
+        }
+        fourth.client.recover(&recovery).await.unwrap();
+        assert_eq!(cannot_seal(&fourth.identity).await, waits());
+        fourth.identity.receive_record_key(&recovery).await.unwrap();
+        assert_eq!(sealed_with(&fourth.identity).await, sealed_with(&alice.identity).await);
+        assert_eq!(fourth.identity.offered(&user).await.unwrap().len(), 0);
+    });
+}
+
+/// A message from before the account reset its cryptographic identity,
+/// which the server delivers only now: the device it comes from recovered
+/// since, so the new identity signed it as well. It changes nothing, on a
+/// phone that has the new record key and on one that waits for it.
+#[test]
+fn a_record_key_from_before_a_reset_is_not_taken_from_a_device() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.regular_account("alice", 465).await;
+        let recovery = passphrase("the recovery password of Alice");
+        alice.client.enable_recovery(&recovery).await.unwrap();
+        alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
+        let old = sealed_with(&alice.identity).await;
+        let late = handed_over(&alice, &RecordKey::generate(&SeededRng::new(466))).await;
+        setup.reset_cross_signing(&alice).await;
+        let recovery = passphrase("another recovery password of Alice");
+        alice.client.enable_recovery(&recovery).await.unwrap();
+        // The other phone waits: nobody handed the new one over yet.
+        let second = setup.server.logged_in_client(&regular("alice")).await;
+        let second = setup.phone_of(second, 467);
+        second.client.recover(&recovery).await.unwrap();
+        let late = SyncItem::ToDevice(ToDeviceEvent {
+            sender_master_key: Some(alice.master_key().await),
+            ..late
+        });
+        second.identity.handle(&late).await.unwrap();
+        assert_eq!(cannot_seal(&second.identity).await, waits());
+        alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
+        let new = sealed_with(&alice.identity).await;
+        assert_ne!(new, old);
+        alice.identity.handle(&late).await.unwrap();
+        assert_eq!(sealed_with(&alice.identity).await, new);
+    });
+}
+
+/// A newer version of the app wrote the record key into the secret storage
+/// of a key identity: a phone goes on with the one it kept and says nothing
+/// final about other records, and one that kept none waits.
+#[test]
+fn a_key_identitys_record_key_of_a_newer_app_is_left_alone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(475).await;
+        alice.identity.set_up_record_key(None).await.unwrap();
+        let kept = sealed_with(&alice.identity).await;
+        let second = setup.on_a_new_phone(&alice, 476).await;
+        setup.recover_from(&alice, &second).await;
+        let recovery = alice.identity.recovery_secret().await.unwrap();
+        let newer = SecretBytes::new(br#"{"v":2}"#.to_vec());
+        let written = alice.client.set_secret(&recovery, RECORD_KEY_SECRET, &newer);
+        written.await.unwrap();
+
+        let again = restarted(&alice.identity);
+        let (mut events, mut seconds) = (again.subscribe(), second.identity.subscribe());
+        let (room, record) = dm();
+        let mut other = again.seal(CTX, &room, &record).await.unwrap();
+        assert_eq!(other["kid"], kept);
+        other["kid"] = json!(b64::encode(&[1; KID_BYTES]));
+        assert_eq!(
+            again.unseal(CTX, &room, &other).await.unwrap(),
+            Unsealed::OtherRecordKey
+        );
+        for _ in 0..2 {
+            assert_eq!(cannot_seal(&second.identity).await, waits());
+        }
+        for phone in [&again, &second.identity] {
+            let error = phone.set_up_record_key(None).await.unwrap_err();
+            assert_eq!(code(error), waits());
+        }
+        for events in [&mut events, &mut seconds] {
+            assert_eq!(drain(events), [IdentityEvent::UpdateNeeded]);
+        }
+        let shown = alice.client.secret(&recovery, RECORD_KEY_SECRET).await.unwrap();
+        assert_eq!(shown, Some(newer));
     });
 }
 
@@ -738,29 +939,65 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
             }
             assert_eq!(bob.identity.archive.record(MODULE, &key).await.unwrap(), unreadable);
         }
+    });
+}
 
-        let phone = setup.phone(482).identity;
-        let unreadable = || SecretBytes::new(vec![9; 40]);
-        phone.secrets.put(own::SECRET_NAME, unreadable()).await.unwrap();
-        for error in [
-            phone.own_key_identity().await.map(drop).unwrap_err(),
-            phone.recovery_secret().await.map(drop).unwrap_err(),
-            phone.forget_key_identity().await.unwrap_err(),
-            phone
-                .create_key_identity("hs1.usir.test", MnemonicLanguage::English)
-                .await
-                .map(drop)
-                .unwrap_err(),
-            phone
-                .restore_key_identity(alice.mnemonic.as_deref().unwrap(), "hs1.usir.test")
-                .await
-                .map(drop)
-                .unwrap_err(),
-        ] {
-            assert_eq!(error.kind, ErrorKind::Internal);
+/// A secure storage that does not answer, as before a phone's first unlock.
+struct Locked;
+
+#[async_trait]
+impl SecretStore for Locked {
+    async fn get(&self, _: &str) -> Result<Option<SecretBytes>> {
+        Err(UsirError::new(ErrorKind::Unavailable, "LOCKED", "not unlocked yet"))
+    }
+
+    async fn put(&self, name: &str, _: SecretBytes) -> Result<()> {
+        panic!("{name} was written over");
+    }
+
+    async fn delete(&self, name: &str) -> Result<()> {
+        panic!("{name} was removed");
+    }
+}
+
+/// A key identity that is stored but not read stays as it is, whatever is
+/// called. When the storage does not answer, it may well be one that can be
+/// read: then it does not go when the user agrees either.
+#[test]
+fn a_stored_key_identity_is_not_written_over() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let mnemonic = setup.key_account(482).await.mnemonic.unwrap();
+        let broken = setup.phone(483).identity;
+        let newer = setup.phone(484).identity;
+        for (phone, version) in [(&broken, 1), (&newer, 9)] {
+            let stored = SecretBytes::new(vec![version; 40]);
+            phone.secrets.put(own::SECRET_NAME, stored).await.unwrap();
         }
-        let stored = phone.secrets.get(own::SECRET_NAME).await.unwrap();
-        assert_eq!(stored, Some(unreadable()));
+        let mut locked = setup.phone(485).identity;
+        locked.secrets = Arc::new(Locked);
+        for (phone, code) in [
+            (&broken, codes::KEY_IDENTITY_UNREADABLE),
+            (&newer, codes::KEY_IDENTITY_NEWER),
+            (&locked, "LOCKED"),
+        ] {
+            let created = phone.create_key_identity(SERVER, MnemonicLanguage::English).await;
+            for answer in [
+                phone.own_key_identity().await.map(drop),
+                created.map(drop),
+                phone.restore_key_identity(&mnemonic, SERVER).await.map(drop),
+                phone.forget_key_identity().await,
+            ] {
+                assert_eq!(answer.unwrap_err().code, code);
+            }
+        }
+        let refused = locked.discard_unreadable_key_identity().await.unwrap_err();
+        assert_eq!(refused.code, "LOCKED");
+        for (phone, version) in [(&broken, 1), (&newer, 9)] {
+            let stored = phone.secrets.get(own::SECRET_NAME).await.unwrap();
+            assert_eq!(stored, Some(SecretBytes::new(vec![version; 40])));
+        }
     });
 }
 

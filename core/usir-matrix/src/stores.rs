@@ -16,7 +16,11 @@
 //!   now the sessions it saves from a key bundle, never those from the key
 //!   backup, and the room keys this device sends with;
 //! - [`KeyRuleCryptoStore`] fails `get_user_identity` within a history
-//!   invite that expects another identity of the invitee.
+//!   invite that expects another identity of the invitee;
+//! - [`KeyRuleCryptoStore`] answers `inbound_group_sessions_for_backup`, what
+//!   the SDK is about to upload to the key backup, with nothing while a key
+//!   rotation pauses this device ([`crate::pause`]), and then neither stores
+//!   nor shows a backup key that another device of the account sent.
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md` and
 //! `docs/adr/0009-history-key-bundles.md` list what to compare when the
@@ -62,6 +66,7 @@ use zeroize::Zeroizing;
 
 use crate::history::{self, History};
 use crate::key_rules::KeyRules;
+use crate::pause::RotationPause;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules.
 pub(crate) struct KeyRuleStateStore {
@@ -400,17 +405,29 @@ impl StateStore for KeyRuleStateStore {
 }
 
 /// The SDK's crypto store with a last check of the key rules before an
-/// outbound room key is stored to go out, and the sessions of key bundles
-/// narrowed by [`History`].
+/// outbound room key is stored to go out, the sessions of key bundles
+/// narrowed by [`History`], and the key backup held back by
+/// [`RotationPause`].
 pub(crate) struct KeyRuleCryptoStore {
     inner: Arc<DynCryptoStore>,
     rules: Arc<KeyRules>,
     history: Arc<History>,
+    pause: Arc<RotationPause>,
 }
 
 impl KeyRuleCryptoStore {
-    pub(crate) fn new(inner: Arc<DynCryptoStore>, rules: Arc<KeyRules>, history: Arc<History>) -> Self {
-        Self { inner, rules, history }
+    pub(crate) fn new(
+        inner: Arc<DynCryptoStore>,
+        rules: Arc<KeyRules>,
+        history: Arc<History>,
+        pause: Arc<RotationPause>,
+    ) -> Self {
+        Self {
+            inner,
+            rules,
+            history,
+            pause,
+        }
     }
 
     /// Notes `sessions` as used now, for later history invites: the
@@ -464,13 +481,19 @@ impl CryptoStore for KeyRuleCryptoStore {
     /// messages that carry it, and hands those messages out for sending only
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
-    /// this device sends with count as used now.
-    async fn save_changes(&self, changes: Changes) -> Result<(), Self::Error> {
+    /// this device sends with count as used now. Backup keys that other
+    /// devices sent are left out while none may be taken.
+    async fn save_changes(&self, mut changes: Changes) -> Result<(), Self::Error> {
         self.rules
             .check_outbound(&changes.outbound_group_sessions, self.inner.as_ref())
             .await?;
         let mut used_now = bundled(&changes.inbound_group_sessions);
         used_now.extend(sending(&changes.outbound_group_sessions));
+        if !self.pause.takes_secrets() {
+            changes
+                .secrets
+                .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
+        }
         self.inner.save_changes(changes).await?;
         self.note_used_now(&used_now).await
     }
@@ -494,7 +517,9 @@ impl CryptoStore for KeyRuleCryptoStore {
     /// message index: when the stored copy's sender data ranks above the
     /// backup copy's, the SDK keeps the stored session's data, the bundle's
     /// forwarder data with it, and takes only the backup's ratchet;
-    /// otherwise the backup copy replaces it.
+    /// otherwise the backup copy replaces it. The same goes for room keys
+    /// from an old key backup or a file, which come without a version
+    /// ([`history::importing`]).
     async fn save_inbound_group_sessions(
         &self,
         sessions: Vec<InboundGroupSession>,
@@ -502,6 +527,7 @@ impl CryptoStore for KeyRuleCryptoStore {
     ) -> Result<(), Self::Error> {
         let bundled = match backed_up_to_version {
             Some(_) => Vec::new(),
+            None if history::is_importing() => Vec::new(),
             None => bundled(&sessions),
         };
         self.inner
@@ -578,14 +604,23 @@ impl CryptoStore for KeyRuleCryptoStore {
             .await
     }
 
+    /// The room keys to upload to `backup_version` next; none while a key
+    /// rotation holds them back from it, which ends the SDK's upload round.
     async fn inbound_group_sessions_for_backup(
         &self,
         backup_version: &str,
         limit: usize,
     ) -> Result<Vec<InboundGroupSession>, Self::Error> {
-        self.inner
+        let sessions = self
+            .inner
             .inbound_group_sessions_for_backup(backup_version, limit)
-            .await
+            .await?;
+        // Asked after the read: a pause that began meanwhile counts.
+        Ok(if self.pause.takes_uploads(backup_version) {
+            sessions
+        } else {
+            Vec::new()
+        })
     }
 
     async fn mark_inbound_group_sessions_as_backed_up(
@@ -667,7 +702,12 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.delete_outgoing_secret_requests(request_id).await
     }
 
+    /// The secrets called `secret_name` that other devices of the account
+    /// sent; no backup key while none may be taken.
     async fn get_secrets_from_inbox(&self, secret_name: &SecretName) -> Result<Vec<Zeroizing<String>>, Self::Error> {
+        if *secret_name == SecretName::RecoveryKey && !self.pause.takes_secrets() {
+            return Ok(Vec::new());
+        }
         self.inner.get_secrets_from_inbox(secret_name).await
     }
 
@@ -748,6 +788,7 @@ impl CryptoStore for KeyRuleCryptoStore {
 mod tests {
     use matrix_sdk::ruma::{owned_device_id, owned_room_id, owned_user_id};
     use matrix_sdk_base::crypto::olm::{ForwarderData, KnownSenderData, SenderData};
+    use matrix_sdk_base::crypto::store::types::SecretsInboxItem;
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
     use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
     use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
@@ -780,17 +821,24 @@ mod tests {
         .expect("a session")
     }
 
+    /// A crypto store on `inner` with no key rules.
+    fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
+        KeyRuleCryptoStore::new(Arc::clone(inner), Arc::default(), history, pause)
+    }
+
     /// Sessions saved with a backup version come from the key backup: even
     /// with a bundle's forwarder data, which a merge keeps when the stored
     /// copy ranks higher, they are not seen used until this device sees
-    /// them used. Without one, a bundled session counts as used now.
+    /// them used. The same goes for those imported from an old key backup
+    /// at the end of a key rotation. Otherwise a bundled session counts as
+    /// used now.
     #[test]
     fn sessions_from_the_key_backup_are_not_seen_used() {
         usir_testkit::block_on(async {
             let clock = Arc::new(ManualClock::new(Timestamp::from_millis(1_000)));
             let history = Arc::new(History::new(Some(clock.clone())));
             let inner = MemoryStore::new().into_crypto_store();
-            let store = KeyRuleCryptoStore::new(Arc::clone(&inner), Arc::new(KeyRules::default()), history);
+            let store = store_on(&inner, history, Arc::default());
             let room = owned_room_id!("!room:hs1.usir.test");
 
             let restored = bundled_session(&room);
@@ -800,6 +848,13 @@ mod tests {
                 .await
                 .expect("save from the key backup");
             assert_eq!(history::seen(&*inner, &room, &restored_id).await.unwrap(), None);
+
+            let imported = bundled_session(&room);
+            let imported_id = imported.session_id().to_owned();
+            history::importing(store.save_inbound_group_sessions(vec![imported], None))
+                .await
+                .expect("import from an old key backup");
+            assert_eq!(history::seen(&*inner, &room, &imported_id).await.unwrap(), None);
 
             let bundled = bundled_session(&room);
             let bundled_id = bundled.session_id().to_owned();
@@ -811,6 +866,50 @@ mod tests {
                 history::seen(&*inner, &room, &bundled_id).await.unwrap(),
                 Some(clock.now())
             );
+        });
+    }
+
+    /// While a key rotation pauses the device, matrix-sdk finds no room key
+    /// to upload but for the key backup started since, and no backup key
+    /// that another device sent; one that arrives then is not kept.
+    #[test]
+    fn a_pause_closes_the_old_key_backup_and_the_inbox() {
+        usir_testkit::block_on(async {
+            let inner = MemoryStore::new().into_crypto_store();
+            let pause = Arc::new(RotationPause::default());
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::clone(&pause));
+            let session = bundled_session(&owned_room_id!("!room:hs1.usir.test"));
+            store.save_inbound_group_sessions(vec![session], None).await.unwrap();
+            let waiting = async |version: &str| {
+                let sessions = store.inbound_group_sessions_for_backup(version, 100).await;
+                sessions.unwrap().len()
+            };
+            let receive = async |secret: &str| {
+                let secrets = vec![SecretsInboxItem {
+                    secret_name: SecretName::RecoveryKey,
+                    secret: secret.to_owned().into(),
+                }];
+                let changes = Changes {
+                    secrets,
+                    ..Changes::default()
+                };
+                store.save_changes(changes).await.unwrap();
+            };
+            let inbox = async || {
+                let secrets = store.get_secrets_from_inbox(&SecretName::RecoveryKey).await.unwrap();
+                secrets.iter().map(|secret| secret.to_string()).collect::<Vec<_>>()
+            };
+            receive("before").await;
+            assert_eq!((waiting("1").await, inbox().await), (1, vec!["before".to_owned()]));
+
+            pause.begin(&*inner).await.unwrap();
+            receive("during").await;
+            assert_eq!((waiting("1").await, inbox().await), (0, Vec::new()));
+            pause.allow_backup(&*inner, "2").await.unwrap();
+            assert_eq!((waiting("1").await, waiting("2").await), (0, 1));
+
+            pause.end(&*inner).await.unwrap();
+            assert_eq!((waiting("1").await, inbox().await), (1, vec!["before".to_owned()]));
         });
     }
 }

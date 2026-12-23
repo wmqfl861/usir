@@ -210,8 +210,13 @@ impl FakeSecretName {
 pub enum FakeSecret {
     /// The private key of this master key.
     MasterKey(MasterKey),
-    /// A record key.
-    RecordKey([u8; KEY_BYTES]),
+    /// A record key and the master key it goes with (`sealed-record.md`).
+    RecordKey {
+        /// The record key.
+        key: [u8; KEY_BYTES],
+        /// The account's master key when it was made.
+        master_key: MasterKey,
+    },
     /// The keys of a rotation chain, root key first. Stands for the chain of
     /// signed rotation statements that both secrets of a rotation hold.
     Chain(Vec<IdentityPublicKey>),
@@ -315,19 +320,25 @@ impl FakeIdentityNetwork {
     }
 
     /// Replaces the record key under the default key of the secret storage
-    /// of the key identity `user`, as a reset of secret storage on another
-    /// device does: the records sealed before are sealed with another key.
+    /// of the key identity `user`, whose master key is `master_key`, as
+    /// setting it up on another device does that found none: the records
+    /// sealed before are sealed with another key.
     ///
     /// # Panics
     ///
     /// When no device of `user` has set up secret storage.
-    pub fn reset_record_key(&self, user: &UserId, rng: &dyn Rng) {
+    pub fn reset_record_key(&self, user: &UserId, master_key: &MasterKey, rng: &dyn Rng) {
         let mut key = [0u8; KEY_BYTES];
         rng.fill_bytes(&mut key);
+        let master_key = master_key.clone();
         let mut network = self.lock();
         let storage = network.storage.entry(user.clone()).or_default();
         let default = storage.default.clone().expect("the account has secret storage");
-        storage.write(&default, FakeSecretName::RecordKey, FakeSecret::RecordKey(key));
+        storage.write(
+            &default,
+            FakeSecretName::RecordKey,
+            FakeSecret::RecordKey { key, master_key },
+        );
     }
 
     /// Whether `user` has secret storage.
@@ -452,6 +463,9 @@ pub struct FakeIdentity {
 
 struct Device {
     own: Option<Own>,
+    /// Something is stored as the key identity that cannot be read: `own`
+    /// is `None` then.
+    unreadable: Option<Unreadable>,
     /// What is remembered for every root ID.
     roots: HashMap<String, RootMemory>,
     /// The last check of every account.
@@ -470,7 +484,38 @@ struct Device {
     storage_opens: bool,
     /// The record key this device kept, from the last time it could.
     kept_record_key: Option<KeptRecordKey>,
+    /// The user was asked to update the app because of the record key.
+    record_key_update_needed: bool,
+    /// Whose user signatures count, as it was when this was locked.
+    signer: Option<Signer>,
     subscribers: Subscribers<IdentityEvent>,
+}
+
+/// Why what a device stores as its key identity cannot be read.
+#[derive(Clone, Copy)]
+enum Unreadable {
+    /// It is broken.
+    Broken,
+    /// A later version of the app wrote it.
+    Newer,
+}
+
+impl Unreadable {
+    fn error(self) -> UsirError {
+        let (kind, code, message) = match self {
+            Self::Broken => (
+                ErrorKind::Internal,
+                codes::KEY_IDENTITY_UNREADABLE,
+                "the stored key identity cannot be read",
+            ),
+            Self::Newer => (
+                ErrorKind::Unsupported,
+                codes::KEY_IDENTITY_NEWER,
+                "a later version of the app stored the key identity",
+            ),
+        };
+        UsirError::new(kind, code, message)
+    }
 }
 
 #[derive(Clone)]
@@ -509,14 +554,55 @@ impl OwnSession {
     }
 }
 
-/// A record key in the local archive: the account it belongs to and the
-/// current key that the key identity had when it was kept, `None` for an
-/// account that is none (`sealed-record.md`). With another current key it
-/// counts as none.
+/// A record key in the local archive and what it belongs to
+/// (`sealed-record.md`). For anything else it counts as none.
 #[derive(Clone)]
 struct KeptRecordKey {
-    owner: (UserId, Option<IdentityPublicKey>),
+    owner: RecordKeyOwner,
     key: [u8; KEY_BYTES],
+}
+
+/// The account a record key belongs to and the keys of it that it goes with.
+#[derive(Clone, PartialEq, Eq)]
+struct RecordKeyOwner {
+    user: UserId,
+    /// The account's master key, whose private keys this device holds: it
+    /// changes when the account resets its cryptographic identity.
+    master_key: MasterKey,
+    /// The current key, on the device of a key identity: it changes with a
+    /// rotation, before cross-signing is reset.
+    current_key: Option<IdentityPublicKey>,
+}
+
+/// The logged-in account, as far as its record key goes.
+struct RecordKeyAccount {
+    user: UserId,
+    /// The current key of this device's key identity, when that is the
+    /// account: its seed opens secret storage.
+    current_key: Option<IdentityPublicKey>,
+    /// The account's master key, when this device holds its private keys.
+    master_key: Option<MasterKey>,
+}
+
+impl RecordKeyAccount {
+    fn owner(&self) -> Option<RecordKeyOwner> {
+        Some(RecordKeyOwner {
+            user: self.user.clone(),
+            master_key: self.master_key.clone()?,
+            current_key: self.current_key.clone(),
+        })
+    }
+}
+
+/// What secret storage holds as the record key.
+enum StoredRecordKey {
+    Key {
+        key: [u8; KEY_BYTES],
+        master_key: MasterKey,
+    },
+    /// A newer version of the app wrote it.
+    Newer,
+    None,
 }
 
 /// The record key to seal and open with.
@@ -764,11 +850,17 @@ enum Effect {
     FromScan(RootMemory),
 }
 
+/// The identity of the logged-in account whose private keys this device
+/// holds, which its user signatures are from: the master key and, for a key
+/// identity, the current key.
+type Signer = (MasterKey, Option<IdentityPublicKey>);
+
 /// What a check fetched, to read it again against what is remembered now.
 #[derive(Clone)]
 struct Fetched {
     master_key: Option<MasterKey>,
-    verified: bool,
+    /// Who signed it with the logged-in account's user-signing key.
+    verified_by: Option<Signer>,
     declaration: Option<FakeDeclaration>,
     /// The accounts the root ID was known from could all be checked first.
     others_rechecked: bool,
@@ -903,11 +995,13 @@ impl Device {
         // Between a rotation and the reset of cross-signing, whoever holds
         // the old seed signs users with this device's keys too.
         let signatures_count = !self.own.as_ref().is_some_and(|own| own.old_cross_signing);
+        // And after a reset, those of the identity from before are void.
+        let signed = fetched.verified_by.is_some() && fetched.verified_by == self.signer;
         IdentityCheck {
             user_id: user.clone(),
             kind,
             master_key: fetched.master_key.clone(),
-            verified: (fetched.verified && signatures_count) || in_person,
+            verified: (signed && signatures_count) || in_person,
             verified_in_person: in_person,
             accepted: self.accepted.get(user).cloned(),
             key_identity,
@@ -919,6 +1013,15 @@ impl Device {
     fn reread(&self, user: &UserId, fetched: &Fetched) -> IdentityCheck {
         let declaration = root_id_of(user).map(|root| self.declaration_status(user, root, fetched).0);
         self.finish(user, fetched, declaration)
+    }
+
+    /// The key identity this device holds, unless what it stores cannot be
+    /// read.
+    fn stored_own(&self) -> Result<Option<&Own>> {
+        match self.unreadable {
+            None => Ok(self.own.as_ref()),
+            Some(why) => Err(why.error()),
+        }
     }
 
     /// The user accepts `master_key` for an account that is no key identity:
@@ -973,6 +1076,7 @@ impl FakeIdentity {
             rng,
             state: Mutex::new(Device {
                 own: None,
+                unreadable: None,
                 roots: HashMap::new(),
                 last_checks: HashMap::new(),
                 in_person: HashMap::new(),
@@ -980,6 +1084,8 @@ impl FakeIdentity {
                 scanned: HashMap::new(),
                 storage_opens: true,
                 kept_record_key: None,
+                record_key_update_needed: false,
+                signer: None,
                 subscribers: Subscribers::new(),
             }),
         }
@@ -1001,7 +1107,7 @@ impl FakeIdentity {
     fn own_session(&self) -> Result<OwnSession> {
         let own = {
             let device = self.lock();
-            let own = device.own.as_ref().ok_or_else(no_key_identity)?;
+            let own = device.stored_own()?.ok_or_else(no_key_identity)?;
             OwnSession {
                 user_id: own.user_id.clone(),
                 chain: own.chain.clone(),
@@ -1165,7 +1271,18 @@ impl FakeIdentity {
             last_signed: own.last_signed.clone(),
             ..Own::new(own.user_id.clone(), own.chain.clone(), own.seed)
         });
-        self.lock().own = own;
+        let mut device = self.lock();
+        device.own = own;
+        device.unreadable = None;
+    }
+
+    /// Test control: what this device stores as its key identity cannot be
+    /// read any more; with `newer`, because a later version of the app wrote
+    /// it.
+    pub fn make_key_identity_unreadable(&self, newer: bool) {
+        let mut device = self.lock();
+        device.own = None;
+        device.unreadable = Some(if newer { Unreadable::Newer } else { Unreadable::Broken });
     }
 
     /// The keys of this device's rotation chain, root key first; empty
@@ -1200,21 +1317,29 @@ impl FakeIdentity {
         self.lock().roots.get(root).map(|memory| memory.chain.end())
     }
 
-    /// The logged-in account, and its current key when it is this device's
-    /// key identity.
-    fn record_key_owner(&self) -> Result<(UserId, Option<IdentityPublicKey>)> {
+    /// The logged-in account and the keys of it that its record key goes
+    /// with. By what this device keeps itself: a server can show another
+    /// master key.
+    async fn record_key_account(&self) -> Result<RecordKeyAccount> {
         let user = self.session_user()?;
-        let current_key = self
-            .lock()
-            .own
-            .as_ref()
-            .filter(|own| own.user_id == user)
-            .map(|own| own.current_key().clone());
-        Ok((user, current_key))
+        let current_key = if root_id_of(&user).is_some() {
+            let device = self.lock();
+            let own = device.stored_own()?.filter(|own| own.user_id == user);
+            own.map(|own| own.current_key().clone())
+        } else {
+            // For any other account it does not matter what is stored.
+            None
+        };
+        let master_key = self.crypto.held_master_key().await?;
+        Ok(RecordKeyAccount {
+            user,
+            current_key,
+            master_key,
+        })
     }
 
     /// The record key this device kept, when it belongs to `owner`.
-    fn kept_record_key(&self, owner: &(UserId, Option<IdentityPublicKey>)) -> Option<[u8; KEY_BYTES]> {
+    fn kept_record_key(&self, owner: &RecordKeyOwner) -> Option<[u8; KEY_BYTES]> {
         self.lock()
             .kept_record_key
             .as_ref()
@@ -1222,61 +1347,78 @@ impl FakeIdentity {
             .map(|kept| kept.key)
     }
 
-    fn keep_record_key(&self, owner: (UserId, Option<IdentityPublicKey>), key: [u8; KEY_BYTES]) {
+    /// Keeps `key` for `owner`. Answers whether the one kept before was
+    /// another, or none.
+    fn keep_record_key(&self, owner: RecordKeyOwner, key: [u8; KEY_BYTES]) -> bool {
+        if self.kept_record_key(&owner) == Some(key) {
+            return false;
+        }
         self.lock().kept_record_key = Some(KeptRecordKey { owner, key });
+        true
     }
 
-    /// The record key to use (`sealed-record.md`): for a key identity the
+    fn send(&self, event: &IdentityEvent) {
+        self.lock().subscribers.send(event);
+    }
+
+    /// The record key to use (`sealed-record.md`), once this device holds
+    /// the private keys of the account's identity: for a key identity the
     /// one in the account's secret storage when this device's seed opens it,
-    /// which it then keeps; else the one it kept, when it belongs to the
-    /// account's current key.
+    /// which it then keeps; else the one it kept.
     async fn record_key(&self) -> Result<RecordKey> {
-        let owner = self.record_key_owner()?;
-        let user = owner.0.clone();
-        if let Some(current_key) = &owner.1
-            && self.lock().storage_opens
-        {
-            let storage_key = FakeStorageKey(current_key.clone());
-            let Some(FakeSecret::RecordKey(key)) = self.network.secret(&user, &storage_key, FakeSecretName::RecordKey)
-            else {
-                return Err(no_record_key());
+        let account = self.record_key_account().await?;
+        let user = account.user.clone();
+        let Some(owner) = account.owner() else {
+            let disabled = match account.current_key {
+                Some(_) => !self.network.has_storage(&user),
+                None => self.crypto.recovery_state().await? == RecoveryState::Disabled,
             };
-            self.keep_record_key(owner, key);
-            let current = true;
-            return Ok(RecordKey { user, key, current });
+            return Err(if disabled {
+                no_record_key()
+            } else {
+                record_key_pending()
+            });
+        };
+        let kept = self.kept_record_key(&owner);
+        if account.current_key.is_some() && self.lock().storage_opens {
+            match self.stored_record_key(&account, None).await {
+                Ok(StoredRecordKey::Key { key, master_key }) if master_key == owner.master_key => {
+                    if self.keep_record_key(owner, key) {
+                        self.send(&IdentityEvent::RecordKeyChanged);
+                    }
+                    let current = true;
+                    return Ok(RecordKey { user, key, current });
+                }
+                Ok(StoredRecordKey::Key { .. } | StoredRecordKey::None) => return Err(no_record_key()),
+                Ok(StoredRecordKey::Newer) => drop(self.record_key_of_a_newer_app()),
+                Err(error) if error.code == matrix_codes::RECOVERY_DISABLED => return Err(no_record_key()),
+                Err(error) => return Err(error),
+            }
         }
-        if let Some(key) = self.kept_record_key(&owner) {
-            let current = false;
-            return Ok(RecordKey { user, key, current });
+        match kept {
+            Some(key) => {
+                let current = false;
+                Ok(RecordKey { user, key, current })
+            }
+            None if account.current_key.is_none() && self.crypto.recovery_state().await? == RecoveryState::Disabled => {
+                Err(no_record_key())
+            }
+            None => Err(record_key_pending()),
         }
-        if owner.1.is_none() && self.crypto.recovery_state().await? == RecoveryState::Disabled {
-            return Err(no_record_key());
-        }
-        Err(UsirError::new(
-            ErrorKind::NotFound,
-            codes::RECORD_KEY_PENDING,
-            "this device has not received the record key yet",
-        ))
     }
 
-    /// The record key in the secret storage of the logged-in account
-    /// `owner`, opened by this device's seed, or for a regular account by
-    /// `recovery`.
+    /// The record key in the secret storage of the logged-in account,
+    /// opened by this device's seed, or for a regular account by `recovery`.
     async fn stored_record_key(
         &self,
-        owner: &(UserId, Option<IdentityPublicKey>),
+        account: &RecordKeyAccount,
         recovery: Option<&RecoverySecret>,
-    ) -> Result<Option<[u8; KEY_BYTES]>> {
-        let (user, current_key) = owner;
-        let Some(current_key) = current_key else {
+    ) -> Result<StoredRecordKey> {
+        let Some(current_key) = &account.current_key else {
             let recovery = recovery
                 .ok_or_else(|| UsirError::invalid_input("only a key identity's device opens secret storage itself"))?;
             let secret = self.crypto.secret(recovery, RECORD_KEY_SECRET).await?;
-            return Ok(secret
-                .as_ref()
-                .and_then(|secret| std::str::from_utf8(secret.expose()).ok())
-                .and_then(b64url_decode)
-                .and_then(|key| key.try_into().ok()));
+            return Ok(secret.map_or(StoredRecordKey::None, |secret| read_record_key(&secret)));
         };
         if !self.lock().storage_opens {
             return Err(UsirError::new(
@@ -1285,7 +1427,7 @@ impl FakeIdentity {
                 "the seed does not open secret storage",
             ));
         }
-        if !self.network.has_storage(user) {
+        if !self.network.has_storage(&account.user) {
             return Err(UsirError::new(
                 ErrorKind::Conflict,
                 matrix_codes::RECOVERY_DISABLED,
@@ -1293,12 +1435,47 @@ impl FakeIdentity {
             ));
         }
         let storage_key = FakeStorageKey(current_key.clone());
-        Ok(
-            match self.network.secret(user, &storage_key, FakeSecretName::RecordKey) {
-                Some(FakeSecret::RecordKey(key)) => Some(key),
-                _ => None,
-            },
-        )
+        let secret = self
+            .network
+            .secret(&account.user, &storage_key, FakeSecretName::RecordKey);
+        Ok(match secret {
+            Some(FakeSecret::RecordKey { key, master_key }) => StoredRecordKey::Key { key, master_key },
+            Some(FakeSecret::Newer) => StoredRecordKey::Newer,
+            _ => StoredRecordKey::None,
+        })
+    }
+
+    /// Keeps the record key of `account` that secret storage holds. `false`
+    /// when it holds none, or one from before the account reset its
+    /// identity.
+    async fn take_stored_record_key(
+        &self,
+        account: &RecordKeyAccount,
+        recovery: Option<&RecoverySecret>,
+    ) -> Result<bool> {
+        let (key, master_key) = match self.stored_record_key(account, recovery).await? {
+            StoredRecordKey::Key { key, master_key } => (key, master_key),
+            StoredRecordKey::Newer => return Err(self.record_key_of_a_newer_app()),
+            StoredRecordKey::None => return Ok(false),
+        };
+        let owner = account.owner().ok_or_else(cross_signing_not_held)?;
+        if master_key != owner.master_key {
+            return Ok(false);
+        }
+        if self.keep_record_key(owner, key) {
+            self.send(&IdentityEvent::RecordKeyChanged);
+        }
+        Ok(true)
+    }
+
+    /// A newer version of the app wrote the record key in secret storage:
+    /// this one waits, and asks for an update once.
+    fn record_key_of_a_newer_app(&self) -> UsirError {
+        let mut device = self.lock();
+        if !std::mem::replace(&mut device.record_key_update_needed, true) {
+            device.subscribers.send(&IdentityEvent::UpdateNeeded);
+        }
+        record_key_pending()
     }
 
     /// Before any rotation: puts the cross-signing keys that this device
@@ -1338,11 +1515,7 @@ impl FakeIdentity {
             )
         })?;
         if !holds(&cross_signing) {
-            return Err(UsirError::new(
-                ErrorKind::Conflict,
-                codes::CROSS_SIGNING_NOT_HELD,
-                "this device does not hold the account's cross-signing keys",
-            ));
+            return Err(cross_signing_not_held());
         }
         Ok(master_key)
     }
@@ -1360,8 +1533,26 @@ impl FakeIdentity {
                 == Some(FakeSecret::MasterKey(master_key.clone()))
     }
 
+    /// Whose user signatures count on this device now.
+    async fn signer(&self) -> Result<Option<Signer>> {
+        if self.matrix.session().is_none() {
+            return Ok(None);
+        }
+        let account = self.record_key_account().await?;
+        Ok(account.master_key.map(|master_key| (master_key, account.current_key)))
+    }
+
+    /// What this device remembers, to read it with who signs users now.
+    async fn remembering(&self) -> Result<MutexGuard<'_, Device>> {
+        let signer = self.signer().await?;
+        let mut device = self.lock();
+        device.signer = signer;
+        Ok(device)
+    }
+
     /// Fetches what a check of `user` needs.
     async fn fetch(&self, user: &UserId, others_rechecked: bool) -> Result<Fetched> {
+        let signer = self.signer().await?;
         let peer = self.crypto.fetch_peer_cross_signing(user).await?;
         let declaration = match root_id_of(user) {
             Some(_) => self.network.fetch(user)?,
@@ -1369,7 +1560,7 @@ impl FakeIdentity {
         };
         Ok(Fetched {
             master_key: peer.master_key,
-            verified: peer.verified,
+            verified_by: signer.filter(|_| peer.verified),
             declaration,
             others_rechecked,
         })
@@ -1378,7 +1569,7 @@ impl FakeIdentity {
     /// One account's check, without checking other accounts first.
     async fn check_account(&self, user: &UserId, others_rechecked: bool) -> Result<IdentityCheck> {
         let fetched = self.fetch(user, others_rechecked).await?;
-        let mut device = self.lock();
+        let mut device = self.remembering().await?;
         // A verification in person is of one master key.
         if device
             .in_person
@@ -1567,7 +1758,7 @@ impl IdentityProvider for FakeIdentity {
     async fn create_key_identity(&self, server_name: &str, language: MnemonicLanguage) -> Result<NewKeyIdentity> {
         check_server_name(server_name)?;
         let mut device = self.lock();
-        if device.own.is_some() {
+        if device.stored_own()?.is_some() {
             return Err(key_identity_exists());
         }
         let mut seed = [0u8; SEED_BYTES];
@@ -1586,7 +1777,7 @@ impl IdentityProvider for FakeIdentity {
         let seed = parse_mnemonic(mnemonic)?;
         let user_id = user_id_of(&seed, server_name);
         let mut device = self.lock();
-        match &device.own {
+        match device.stored_own()? {
             Some(own) if own.user_id == user_id && own.seed == seed => Ok(own.identity()),
             Some(_) => Err(key_identity_exists()),
             None => {
@@ -1599,12 +1790,12 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn own_key_identity(&self) -> Result<Option<OwnKeyIdentity>> {
-        Ok(self.lock().own.as_ref().map(Own::identity))
+        Ok(self.lock().stored_own()?.map(Own::identity))
     }
 
     async fn recovery_secret(&self) -> Result<RecoverySecret> {
         let device = self.lock();
-        let own = device.own.as_ref().ok_or_else(no_key_identity)?;
+        let own = device.stored_own()?.ok_or_else(no_key_identity)?;
         let passphrase = b64url(&expand(&[b"usir:recovery:v1", &own.seed], KEY_BYTES));
         RecoveryPassphrase::new(passphrase).map(RecoverySecret::Passphrase)
     }
@@ -1613,8 +1804,7 @@ impl IdentityProvider for FakeIdentity {
         let session = self.matrix.session().map(|session| session.user_id);
         let mut device = self.lock();
         if device
-            .own
-            .as_ref()
+            .stored_own()?
             .is_some_and(|own| session.as_ref() == Some(&own.user_id))
         {
             return Err(UsirError::new(
@@ -1624,6 +1814,17 @@ impl IdentityProvider for FakeIdentity {
             ));
         }
         device.own = None;
+        Ok(())
+    }
+
+    async fn discard_unreadable_key_identity(&self) -> Result<()> {
+        let mut device = self.lock();
+        match device.unreadable {
+            Some(Unreadable::Broken) => device.unreadable = None,
+            Some(why) => return Err(why.error()),
+            None if device.own.is_some() => return Err(key_identity_exists()),
+            None => {}
+        }
         Ok(())
     }
 
@@ -1762,7 +1963,7 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn last_check(&self, user: &UserId) -> Result<Option<IdentityCheck>> {
-        let device = self.lock();
+        let device = self.remembering().await?;
         Ok(device
             .last_checks
             .get(user)
@@ -1770,7 +1971,7 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn confirm_contact(&self, user: &UserId, shown: &ShownIdentity) -> Result<IdentityCheck> {
-        let mut device = self.lock();
+        let mut device = self.remembering().await?;
         let (fetched, check) = self.last_reread(&device, user)?;
         let master_key = check.master_key.clone().ok_or_else(|| {
             UsirError::new(
@@ -1923,7 +2124,7 @@ impl IdentityProvider for FakeIdentity {
         let from = Source::Record {
             updated_ts: record.updated_ts,
         };
-        let mut device = self.lock();
+        let mut device = self.remembering().await?;
         let outcome = match device.roots.get_mut(root) {
             None => {
                 let mut memory = RootMemory::new(KnownChain::End(record.chain_end.clone()), from);
@@ -1999,20 +2200,24 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn set_up_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()> {
-        let owner = self.record_key_owner()?;
-        if let Some(key) = self.stored_record_key(&owner, recovery).await? {
-            self.keep_record_key(owner, key);
+        let account = self.record_key_account().await?;
+        if self.take_stored_record_key(&account, recovery).await? {
             return Ok(());
         }
-        let (user, current_key) = &owner;
-        if current_key.is_some() {
-            let chain = self.chain();
-            let master_key = self.crypto.own_cross_signing().await?.master_key;
-            let reset =
-                chain.len() <= 1 || master_key.is_some_and(|master_key| self.may_declare(user, &chain, &master_key));
-            if !reset {
-                return Err(not_reset("a new record key comes after the reset"));
+        let chain = match account.current_key {
+            Some(_) => self.chain(),
+            None => Vec::new(),
+        };
+        let rotated = chain.len() > 1;
+        let owner = account.owner().ok_or_else(|| {
+            if rotated {
+                not_reset("a new record key comes after the reset")
+            } else {
+                cross_signing_not_held()
             }
+        })?;
+        if rotated && !self.may_declare(&owner.user, &chain, &owner.master_key) {
+            return Err(not_reset("a new record key comes after the reset"));
         }
         let key = self.kept_record_key(&owner).unwrap_or_else(|| {
             let mut key = [0u8; KEY_BYTES];
@@ -2020,30 +2225,32 @@ impl IdentityProvider for FakeIdentity {
             key
         });
         self.keep_record_key(owner.clone(), key);
-        match (current_key, recovery) {
+        let master_key = owner.master_key;
+        match (owner.current_key, recovery) {
             (Some(current_key), _) => self.network.write_secret(
-                user,
-                &FakeStorageKey(current_key.clone()),
+                &owner.user,
+                &FakeStorageKey(current_key),
                 FakeSecretName::RecordKey,
-                FakeSecret::RecordKey(key),
+                FakeSecret::RecordKey { key, master_key },
             ),
             (None, Some(recovery)) => {
-                let secret = SecretBytes::new(b64url(&key).into_bytes());
+                let secret = record_key_secret(&key, &master_key);
                 self.crypto.set_secret(recovery, RECORD_KEY_SECRET, &secret).await?;
             }
             (None, None) => unreachable!("reading secret storage needs a recovery secret"),
         }
+        // Also for a key that was kept before: the app may have stopped
+        // between keeping a new one and storing it.
+        self.send(&IdentityEvent::RecordKeyChanged);
         Ok(())
     }
 
     async fn receive_record_key(&self, recovery: &RecoverySecret) -> Result<()> {
-        let owner = self.record_key_owner()?;
-        let key = self
-            .stored_record_key(&owner, Some(recovery))
-            .await?
-            .ok_or_else(no_record_key)?;
-        self.keep_record_key(owner, key);
-        Ok(())
+        let account = self.record_key_account().await?;
+        if self.take_stored_record_key(&account, Some(recovery)).await? {
+            return Ok(());
+        }
+        Err(no_record_key())
     }
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
@@ -2092,7 +2299,7 @@ impl FakeIdentity {
     /// The server name and current key that signatures use.
     fn signing_key(&self) -> Result<(String, IdentityPublicKey)> {
         let device = self.lock();
-        let own = device.own.as_ref().ok_or_else(no_key_identity)?;
+        let own = device.stored_own()?.ok_or_else(no_key_identity)?;
         Ok((own.server_name().to_owned(), own.identity().current_key))
     }
 }
@@ -2249,6 +2456,50 @@ fn no_record_key() -> UsirError {
         codes::NO_RECORD_KEY,
         "the account has no record key",
     )
+}
+
+fn record_key_pending() -> UsirError {
+    UsirError::new(
+        ErrorKind::NotFound,
+        codes::RECORD_KEY_PENDING,
+        "this device has not received the record key yet",
+    )
+}
+
+fn cross_signing_not_held() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_NOT_HELD,
+        "this device does not hold the account's cross-signing keys",
+    )
+}
+
+/// The value of the secret [`RECORD_KEY_SECRET`] of a regular account, as
+/// `sealed-record.md` writes it: that of the real provider, apart from the
+/// master key, which is whatever the gateway calls it.
+fn record_key_secret(key: &[u8; KEY_BYTES], master_key: &MasterKey) -> SecretBytes {
+    let secret = json!({ "v": 1, "record_key": b64url(key), "master_key": master_key.as_str() });
+    SecretBytes::new(secret.to_string().into_bytes())
+}
+
+/// Reads [`record_key_secret`].
+fn read_record_key(secret: &SecretBytes) -> StoredRecordKey {
+    let read = || {
+        let secret: Value = serde_json::from_slice(secret.expose()).ok()?;
+        let fields = secret.as_object()?;
+        let version = secret.get("v")?.as_i64()?;
+        if version > 1 {
+            return Some(StoredRecordKey::Newer);
+        }
+        if version != 1 || fields.len() != 3 {
+            return None;
+        }
+        Some(StoredRecordKey::Key {
+            key: b64url_decode(secret.get("record_key")?.as_str()?)?.try_into().ok()?,
+            master_key: MasterKey::new(secret.get("master_key")?.as_str()?),
+        })
+    };
+    read().unwrap_or(StoredRecordKey::None)
 }
 
 fn not_found(message: &str) -> UsirError {

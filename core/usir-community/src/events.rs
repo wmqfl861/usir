@@ -219,13 +219,6 @@ impl Status {
     pub fn pending_for(&self, user: &UserId) -> Option<&PendingInvite> {
         self.pending_invites.iter().find(|p| &p.user_id == user)
     }
-
-    /// Whether `user` may be waiting for channel invitations: the list names
-    /// them, or has more members than it shows.
-    pub fn may_wait(&self, user: &UserId) -> bool {
-        let shown = u32::try_from(self.pending_invites.len()).unwrap_or(u32::MAX);
-        self.pending_for(user).is_some() || self.pending_total > shown
-    }
 }
 
 /// `org.usir.community.mute`.

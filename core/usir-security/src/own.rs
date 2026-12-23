@@ -9,8 +9,8 @@
 //! JSON: reading it would leave copies in memory that nothing wipes.
 
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
-use usir_types::identity::{IdentityPublicKey, OwnKeyIdentity};
-use usir_types::{Result, SecretBytes, UserId, UsirError};
+use usir_types::identity::{IdentityPublicKey, OwnKeyIdentity, codes};
+use usir_types::{ErrorKind, Result, SecretBytes, UserId, UsirError};
 
 use crate::account_id::{self, AccountIdError};
 use crate::canonical_json::{self, Object, Value};
@@ -107,15 +107,26 @@ impl OwnKey {
 
     /// Reads the secret back, checking that its parts belong together.
     pub(crate) fn from_secret(secret: &SecretBytes) -> Result<Self> {
-        Self::parse(secret.expose()).ok_or_else(|| UsirError::internal("the stored key identity cannot be read"))
+        let bytes = secret.expose();
+        if bytes.first().is_some_and(|version| *version > VERSION) {
+            return Err(UsirError::new(
+                ErrorKind::Unsupported,
+                codes::KEY_IDENTITY_NEWER,
+                "a later version of the app stored the key identity",
+            ));
+        }
+        Self::parse(bytes).ok_or_else(|| {
+            UsirError::new(
+                ErrorKind::Internal,
+                codes::KEY_IDENTITY_UNREADABLE,
+                "the stored key identity cannot be read",
+            )
+        })
     }
 
     fn parse(bytes: &[u8]) -> Option<Self> {
-        let (version, rest) = bytes.split_first()?;
+        let rest = bytes.strip_prefix(&[VERSION])?;
         let (seed, public) = rest.split_first_chunk::<SEED_BYTES>()?;
-        if *version != VERSION {
-            return None;
-        }
         let seed = IdentitySeed::from_bytes(*seed);
         let current_key = seed.identity_key().public_key();
         let public = canonical_json::parse(std::str::from_utf8(public).ok()?).ok()?;
@@ -182,17 +193,34 @@ mod tests {
             OwnKey::from_secret(&SecretBytes::new(bytes)).map(|_| ())
         };
         assert!(with(&|_| {}).is_ok());
-        // Another seed, version or account, a chain cut off, and no JSON.
-        assert!(with(&|bytes| bytes[1] ^= 1).is_err());
-        assert!(with(&|bytes| bytes[0] = 2).is_err());
-        assert!(with(&|bytes| bytes.truncate(1 + SEED_BYTES)).is_err());
-        assert!(with(&|bytes| bytes.truncate(9)).is_err());
-        assert!(with(&|bytes| bytes.clear()).is_err());
+        // Another seed or account, a chain cut off, no JSON, and what no
+        // version wrote.
         let other = OwnKey::unrotated(seed(3), "hs1.usir.test").unwrap().to_secret();
-        assert!(with(&|bytes| bytes.splice(17.., other.expose()[17..].iter().copied()).for_each(drop)).is_err());
-        // The error says nothing about the content.
-        let error = OwnKey::from_secret(&SecretBytes::new(vec![1; 40])).unwrap_err();
-        assert_eq!(error.message, "the stored key identity cannot be read");
+        let changes: [&dyn Fn(&mut Vec<u8>); 6] = [
+            &|bytes| bytes[1] ^= 1,
+            &|bytes| bytes.splice(17.., other.expose()[17..].iter().copied()).for_each(drop),
+            &|bytes| bytes.truncate(1 + SEED_BYTES),
+            &|bytes| bytes.truncate(9),
+            &|bytes| bytes.clear(),
+            &|bytes| bytes[0] = 0,
+        ];
+        for change in changes {
+            let error = with(change).unwrap_err();
+            assert_eq!(
+                (error.kind, error.code.as_str()),
+                (ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE)
+            );
+            // It says nothing about the content.
+            assert_eq!(error.message, "the stored key identity cannot be read");
+        }
+        // A later version of the app wrote it.
+        for version in [2, 255] {
+            let error = with(&|bytes| bytes[0] = version).unwrap_err();
+            assert_eq!(
+                (error.kind, error.code.as_str()),
+                (ErrorKind::Unsupported, codes::KEY_IDENTITY_NEWER)
+            );
+        }
     }
 
     #[test]

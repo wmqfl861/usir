@@ -306,12 +306,24 @@ pub(crate) enum Declared {
     Valid { chain: Vec<IdentityPublicKey>, ts: i64 },
 }
 
+/// The identity of the logged-in account whose private keys this device
+/// holds: the one its user signatures are from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Signer {
+    pub(crate) master_key: MasterKey,
+    /// The current key, on the device of a key identity. Once it has rotated
+    /// its key, whoever holds the old seed signs users as well, although
+    /// cross-signing is reset only later.
+    pub(crate) current_key: Option<IdentityPublicKey>,
+}
+
 /// What a check of an account fetched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fetched {
     pub(crate) master_key: Option<MasterKey>,
-    /// The logged-in account's user signature, from the SDK.
-    pub(crate) verified: bool,
+    /// Who signed it with the logged-in account's user-signing key, as the
+    /// SDK found.
+    pub(crate) verified_by: Option<Signer>,
     /// `Missing` for an account that is no key identity.
     pub(crate) declaration: Declared,
     /// The accounts the root ID was known from could all be checked first.
@@ -354,6 +366,8 @@ pub(crate) struct Contact {
     /// For a key identity `root` holds it.
     pub(crate) accepted: Option<MasterKey>,
     pub(crate) last: Option<Checked>,
+    /// Not remembered but so now: the identity whose user signatures count.
+    pub(crate) signer: Option<Signer>,
 }
 
 impl Contact {
@@ -366,6 +380,7 @@ impl Contact {
             in_person: None,
             accepted: None,
             last: None,
+            signer: None,
         }
     }
 
@@ -463,11 +478,12 @@ impl Contact {
             }
         });
         let in_person = fetched.master_key.is_some() && self.in_person == fetched.master_key;
+        let signed = fetched.verified_by.is_some() && fetched.verified_by == self.signer;
         IdentityCheck {
             user_id: self.user.clone(),
             kind,
             master_key: fetched.master_key.clone(),
-            verified: fetched.verified || in_person,
+            verified: signed || in_person,
             verified_in_person: in_person,
             accepted: self.accepted.clone(),
             key_identity,

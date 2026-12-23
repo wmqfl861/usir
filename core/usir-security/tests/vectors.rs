@@ -869,7 +869,7 @@ fn links_read_as_the_vectors_show() {
 // sealed/
 
 fn record_key(data: &Json, name: &str) -> RecordKey {
-    RecordKey::from_secret(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
+    RecordKey::from_text(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
 }
 
 /// The nonce of a vector as the random source a record is sealed with:

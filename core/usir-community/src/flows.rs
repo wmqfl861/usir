@@ -14,7 +14,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::select;
 use usir_types::error::codes;
-use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
 use usir_types::{Clock, ErrorKind, Result, UsirError};
 
 use crate::invites::{ListedChannel, PlannedInvite};
@@ -32,36 +31,23 @@ pub struct Joined {
 /// The member's app joins `channels` one after another by the restricted
 /// rule: every channel of an unencrypted community after joining its space,
 /// or the chat channels of the 24-hour fallback. A channel that fails does
-/// not stop the others. But once one refused the member all through the
-/// waits of the policy, the others are asked once each: the community's
-/// server has not heard of the member yet, and a wait at every one of them
-/// would take minutes for nothing.
+/// not stop the others.
 pub async fn join_channels<F, Fut>(clock: &dyn Clock, channels: &[ListedChannel], mut join: F) -> Vec<Joined>
 where
     F: FnMut(&ListedChannel) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let mut policy = RetryPolicy::RESTRICTED_JOIN;
     let mut out = Vec::with_capacity(channels.len());
     for channel in channels {
-        let outcome = with_retries(clock, &policy, || join(channel))
+        let outcome = with_retries(clock, &RetryPolicy::RESTRICTED_JOIN, || join(channel))
             .await
             .map(|((), stats)| stats);
-        if refused(&outcome) {
-            policy.forbidden_retries = 0;
-        }
         out.push(Joined {
             channel: channel.clone(),
             outcome,
         });
     }
     out
-}
-
-/// Whether the restricted rule refused the member: the community's server
-/// does not know that they are in the space.
-pub(crate) fn refused<T>(outcome: &Result<T>) -> bool {
-    matches!(outcome, Err(e) if e.code == RESTRICTED_JOIN_DENIED)
 }
 
 /// How far a batch of invitations has come.
@@ -243,7 +229,7 @@ pub(crate) mod tests {
     use futures::FutureExt;
     use usir_testkit::clock::ManualClock;
     use usir_types::RoomId;
-    use usir_types::matrix::codes::{KEY_RULE_MISSING, PEER_KEY_CHANGED};
+    use usir_types::matrix::codes::{KEY_RULE_MISSING, PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED};
 
     use super::*;
     use crate::events::ChannelKind;
@@ -374,51 +360,6 @@ pub(crate) mod tests {
         .await;
         assert_eq!(joins[0].outcome.as_ref().map(|s| s.forbidden), Ok(2));
         assert_eq!(joins[1].outcome.as_ref().map_err(|e| e.kind), Err(ErrorKind::NotFound));
-    }
-
-    #[tokio::test]
-    async fn a_member_nobody_has_heard_of_waits_at_one_channel_only() {
-        let clock = ManualClock::default();
-        let start = clock.now();
-        let asked = RefCell::new(BTreeMap::<String, u32>::new());
-        let channels: Vec<_> = ["c00", "c01", "c02"].map(|k| channel(k, ChannelKind::Chat)).into();
-        let joins = drive(
-            &clock,
-            join_channels(&clock, &channels, |c| {
-                *asked.borrow_mut().entry(c.key.clone()).or_default() += 1;
-                async { Err(UsirError::new(ErrorKind::Forbidden, RESTRICTED_JOIN_DENIED, "not yet")) }
-            }),
-        )
-        .await;
-        assert!(joins.iter().all(|j| refused(&j.outcome)));
-        let asked: Vec<u32> = asked.into_inner().into_values().collect();
-        assert_eq!(asked, [21, 1, 1]);
-        assert_eq!(clock.now(), start.saturating_add(Duration::from_secs(10)));
-    }
-
-    /// A failure of any other kind says nothing about the next channel.
-    #[tokio::test]
-    async fn a_channel_without_an_answer_leaves_the_others_their_waits() {
-        let clock = ManualClock::default();
-        let asked = RefCell::new(BTreeMap::<String, u32>::new());
-        let channels: Vec<_> = ["c00", "c01"].map(|k| channel(k, ChannelKind::Chat)).into();
-        let joins = drive(
-            &clock,
-            join_channels(&clock, &channels, |c| {
-                let mut asked = asked.borrow_mut();
-                let times = asked.entry(c.key.clone()).or_default();
-                *times += 1;
-                let answer = match (c.key.as_str(), *times) {
-                    ("c00", _) => Err(UsirError::network("connection reset")),
-                    (_, 1..=3) => Err(UsirError::new(ErrorKind::Forbidden, RESTRICTED_JOIN_DENIED, "not yet")),
-                    _ => Ok(()),
-                };
-                async { answer }
-            }),
-        )
-        .await;
-        assert_eq!(joins[0].outcome.as_ref().map_err(|e| e.kind), Err(ErrorKind::Network));
-        assert_eq!(joins[1].outcome.as_ref().map(|s| s.forbidden), Ok(3));
     }
 
     #[tokio::test]

@@ -521,9 +521,6 @@ struct Knobs {
     /// the member is in the space again, while this device's last sync still
     /// has how they left it before.
     not_heard_yet: Arc<std::sync::Mutex<Option<RoomId>>>,
-    /// Rooms whose server has not heard that the member is in the space:
-    /// they refuse them.
-    unheard_of: Arc<std::sync::Mutex<BTreeSet<RoomId>>>,
     /// The device's last sync is from before the join.
     behind: Arc<AtomicBool>,
     /// Joins by the join rule tried.
@@ -571,7 +568,6 @@ impl Default for Knobs {
             joins_over_limit: Arc::new(AtomicU32::new(0)),
             undoes_join: Arc::new(std::sync::Mutex::new(None)),
             not_heard_yet: Arc::new(std::sync::Mutex::new(None)),
-            unheard_of: Arc::default(),
             behind: Arc::new(AtomicBool::new(false)),
             joins_tried: Arc::new(AtomicU32::new(0)),
             invites_limited: Arc::new(AtomicU32::new(0)),
@@ -591,11 +587,6 @@ impl Default for Knobs {
 }
 
 impl Knobs {
-    /// These rooms refuse the member, and no others ([`Knobs::unheard_of`]).
-    fn refuse<'a>(&self, rooms: impl IntoIterator<Item = &'a RoomId>) {
-        *self.unheard_of.lock().unwrap() = rooms.into_iter().cloned().collect();
-    }
-
     /// The device loses the network after `n` more history invites.
     fn offline_after(&self, n: u32) {
         self.history_until_offline.store(n, Ordering::SeqCst);
@@ -759,8 +750,7 @@ impl MatrixGateway for Flaky {
             service.kick(&space, &me, None).await?;
         }
         let refuses = self.knobs.not_heard_yet.lock().unwrap().take_if(|r| r == room);
-        let unheard_of = self.knobs.unheard_of.lock().unwrap().contains(room);
-        if refuses.is_some() || unheard_of {
+        if refuses.is_some() {
             return Err(usir_types::UsirError::new(
                 usir_types::ErrorKind::Forbidden,
                 RESTRICTED_JOIN_DENIED,
@@ -1154,10 +1144,7 @@ async fn chat_channels_fall_back_after_24_hours_and_the_rest_wait() {
     assert_eq!(membership_in(&c.owner, c.room("files"), &dave.id).await, None);
     assert_eq!(dave.engine.next_deadline(), None);
 
-    // The sync brings the joins back; the fallback stays marked, also
-    // after a restart in between.
-    let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
+    // The sync brings the joins back; the fallback stays marked.
     dave.settle().await;
     assert!(matches!(
         dave.access(&c, "talk"),
@@ -1168,137 +1155,6 @@ async fn chat_channels_fall_back_after_24_hours_and_the_rest_wait() {
             }
         }
     ));
-}
-
-/// A member who waits for their channels, `localpart`, up to when the chats
-/// are due; with the switches of their device.
-async fn waits_a_day(c: &Community, localpart: &str) -> (Member, Knobs, Timestamp) {
-    let client = c.server.logged_in_client(localpart).await;
-    let (dave, knobs) = c.flaky_admin(client, localpart).await;
-    dave.engine.apply(c.here(), None).await.unwrap();
-    c.owner.invite(&c.space, &dave.id).await.unwrap();
-    dave.settle().await;
-    c.write_status(&[(&dave.id, c.clock.now(), &IN_ORDER)]).await;
-    dave.settle().await;
-    let due = c.clock.now().saturating_add(CHAT_FALLBACK_AFTER);
-    assert_eq!(dave.engine.next_deadline(), Some(due));
-    c.clock.set(due);
-    (dave, knobs, due)
-}
-
-/// Without the network, joining after a day is tried once a minute.
-#[tokio::test]
-async fn the_fallback_waits_for_the_network() {
-    let c = Community::new("approval").await;
-    let (dave, knobs, due) = waits_a_day(&c, "dave").await;
-    let minute = |n: u32| Some(due.saturating_add(RETRY_AFTER * n));
-    // The space cannot be read, then one of the two chats not be joined.
-    knobs.state_unreadable.store(true, Ordering::SeqCst);
-    let before = knobs.joins_tried.load(Ordering::SeqCst);
-    assert_eq!(dave.engine.tick().await.unwrap(), []);
-    assert_eq!(knobs.joins_tried.load(Ordering::SeqCst), before);
-    assert_eq!(dave.engine.next_deadline(), minute(1));
-    knobs.state_unreadable.store(false, Ordering::SeqCst);
-    knobs.joins_to_fail.store(1, Ordering::SeqCst);
-    c.clock.set(minute(1).unwrap());
-    dave.engine.tick().await.unwrap();
-    assert!(matches!(dave.access(&c, "general"), ChannelAccess::Waiting { .. }));
-    assert!(matches!(dave.access(&c, "talk"), ChannelAccess::Joined { .. }));
-    assert_eq!(dave.engine.next_deadline(), minute(2));
-    c.clock.set(minute(2).unwrap());
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
-    dave.engine.tick().await.unwrap();
-    let general = dave.access(&c, "general");
-    let ChannelAccess::Joined { history } = general else {
-        panic!("{general:?}");
-    };
-    assert_ne!(history, HistoryAccess::Full);
-    assert_eq!(dave.engine.next_deadline(), None);
-
-    // The app closes before the next sync. It still knows that the earlier
-    // messages are missing, which no server can tell it.
-    let dave = dave.restart_flaky(&c, &knobs).await;
-    dave.engine.start().await.unwrap();
-    assert_eq!(dave.access(&c, "general"), general);
-}
-
-/// While the phone was off an admin invited the member after all: the
-/// app does not go ahead without the history when it opens.
-#[tokio::test]
-async fn the_fallback_leaves_channels_the_member_was_invited_to() {
-    let c = Community::new("approval").await;
-    let owner = c.owner_app().await;
-    let earlier = one_message_each(&c, &owner, "之前的消息").await;
-    let (dave, ..) = waits_a_day(&c, "dave").await;
-    owner.settle().await;
-    let users = std::slice::from_ref(&dave.id);
-    let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
-    assert_eq!(sent[0].1.invited, IN_ORDER);
-    c.write_status(&[]).await;
-
-    let dave = dave.restart(&c).await;
-    dave.engine.start().await.unwrap();
-    dave.engine.tick().await.unwrap();
-    assert_eq!(c.channels_of(&dave.id).await, [Some(Membership::Invite); 4]);
-    assert_eq!(dave.engine.next_deadline(), None);
-    dave.settle().await;
-    reads_every_channel(&c, &dave, &earlier).await;
-}
-
-/// The admin lost the network halfway: only the channels that the waiting
-/// list still has for the member are joined without the history.
-#[tokio::test]
-async fn the_fallback_joins_only_what_the_waiting_list_still_has() {
-    let c = Community::new("approval").await;
-    let (dave, _, due) = waits_a_day(&c, "dave").await;
-    for key in ["announcements", "files", "general"] {
-        c.owner.invite(c.room(key), &dave.id).await.unwrap();
-    }
-    let joined_at = due.saturating_sub(CHAT_FALLBACK_AFTER);
-    c.write_status(&[(&dave.id, joined_at, &["talk"])]).await;
-    dave.engine.tick().await.unwrap();
-    for (key, expected) in [("general", Membership::Invite), ("talk", Membership::Join)] {
-        let is = membership_in(&c.owner, c.room(key), &dave.id).await;
-        assert_eq!(is, Some(expected), "{key}");
-    }
-    assert_eq!(dave.engine.next_deadline(), None);
-}
-
-/// Reading the space again also shows channels that are new to the phone:
-/// an invitation that had to wait for that is accepted then.
-#[tokio::test]
-async fn the_fallback_accepts_invitations_to_channels_it_learns_of() {
-    let mut c = Community::new("approval").await;
-    let (dave, _, due) = waits_a_day(&c, "dave").await;
-    let news = c.create_channel("news").await;
-    c.service.invite(&news, &dave.id).await.unwrap();
-    dave.settle().await;
-    let mut listed = CHANNELS.to_vec();
-    listed.push(("news", "新闻", "chat", 4));
-    c.service
-        .send_state(&c.space, StateEvent::new(events::CHANNELS, channel_list(&listed)))
-        .await
-        .unwrap();
-    let joined_at = due.saturating_sub(CHAT_FALLBACK_AFTER);
-    c.write_status(&[(&dave.id, joined_at, &IN_ORDER)]).await;
-    dave.engine.tick().await.unwrap();
-    assert_eq!(dave.access(&c, "news"), full());
-    assert_ne!(dave.access(&c, "general"), full());
-}
-
-/// The list shows only the first hundred: a member further back has to go by
-/// what comes in.
-#[tokio::test]
-async fn the_fallback_counts_on_a_list_that_shows_everyone() {
-    let c = Community::new("approval").await;
-    let (dave, ..) = waits_a_day(&c, "dave").await;
-    let mut status = c.service.state(&c.space, events::STATUS, "").await.unwrap().unwrap();
-    status["pending_invites"] = json!([]);
-    status["pending_total"] = json!(101);
-    let event = StateEvent::new(events::STATUS, status);
-    c.service.send_state(&c.space, event).await.unwrap();
-    dave.engine.tick().await.unwrap();
-    assert!(matches!(dave.access(&c, "general"), ChannelAccess::Joined { .. }));
 }
 
 #[tokio::test]
@@ -2499,8 +2355,6 @@ async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     drop(join);
     assert_eq!(bob.view(&c).state, CommunityState::Member);
     assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
-    let minute = c.clock.now().saturating_add(RETRY_AFTER);
-    assert_eq!(bob.engine.next_deadline(), Some(minute));
 
     // The sync with the join lets him into every channel.
     knobs.behind.store(false, Ordering::SeqCst);
@@ -2508,145 +2362,6 @@ async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     for (key, ..) in CHANNELS {
         assert_eq!(bob.access(&c, key), full(), "{key}");
     }
-    assert_eq!(bob.engine.next_deadline(), None);
-}
-
-/// Lets `future` finish, with the clock going on whenever it waits.
-async fn with_time<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T {
-    let mut future = Box::pin(future);
-    loop {
-        if let Some(out) = (&mut future).now_or_never() {
-            return out;
-        }
-        assert!(clock.advance_to_next().is_some(), "stuck without a sleep");
-    }
-}
-
-/// In a community of thousands it takes minutes until its server has heard
-/// of a member on another one.
-#[tokio::test]
-async fn a_member_the_server_has_not_heard_of_asks_again_until_it_has() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    let tried = || knobs.joins_tried.load(Ordering::SeqCst);
-    knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
-    // The space; the first channel for ten seconds, the others once.
-    let round = 21 + 3;
-    assert_eq!(tried(), 1 + round);
-
-    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
-        let next = c.clock.now().saturating_add(Duration::from_secs(minutes * 60));
-        assert_eq!(bob.engine.next_deadline(), Some(next));
-        // Nothing that happens in the community starts it all over, nor
-        // does his own join, which his server has sent along by then.
-        c.write_status(&[]).await;
-        bob.settle().await;
-        c.clock.set(Timestamp::from_millis(next.as_millis() - 1));
-        assert!(bob.engine.tick().await.unwrap().is_empty());
-        let before = tried();
-        c.clock.set(next);
-        let updates = with_time(&c.clock, bob.engine.tick()).await.unwrap();
-        assert!(changed(&updates, &c.space));
-        assert_eq!(tried(), before + round, "after {minutes}");
-        assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
-    }
-
-    // After a restart it asks right away.
-    let bob = bob.restart_flaky(&c, &knobs).await;
-    let before = tried();
-    with_time(&c.clock, bob.engine.start()).await.unwrap();
-    assert_eq!(tried(), before + round);
-    knobs.refuse([]);
-    c.clock.set(bob.engine.next_deadline().unwrap());
-    bob.engine.tick().await.unwrap();
-    for (key, ..) in CHANNELS {
-        assert_eq!(bob.access(&c, key), full(), "{key}");
-    }
-    assert_eq!(bob.engine.next_deadline(), None);
-}
-
-/// Once some of the channels let the member in, the others will soon: the
-/// waits start small again. So they do in the next membership.
-#[tokio::test]
-async fn the_waits_for_channels_start_small_again() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    let round = async |minutes: i64| {
-        let next = bob.engine.next_deadline().expect("another round");
-        assert_eq!(next.as_millis() - c.clock.now().as_millis(), minutes * 60_000);
-        c.clock.set(next);
-        with_time(&c.clock, bob.engine.tick()).await.unwrap();
-    };
-    knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
-    round(1).await;
-    round(2).await;
-    knobs.refuse([c.room("talk")]);
-    round(4).await;
-    assert_eq!(bob.access(&c, "general"), full());
-    assert_eq!(bob.access(&c, "talk"), ChannelAccess::NotJoined);
-    round(1).await;
-    round(2).await;
-
-    bob.engine.leave(&c.space).await.unwrap();
-    assert_eq!(bob.engine.next_deadline(), None);
-    knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
-    round(1).await;
-    round(2).await;
-    // The same on another of their devices.
-    let other = c.server.logged_in_client("bob").await;
-    other.leave(&c.space).await.unwrap();
-    other.join_via(&c.space, &[]).await.unwrap();
-    with_time(&c.clock, bob.settle()).await;
-    round(1).await;
-    round(2).await;
-}
-
-/// The server invites members of other servers to its channels. Their own
-/// servers sign that join, so it works while the channels still refuse them.
-#[tokio::test]
-async fn an_invitation_lets_in_a_member_the_server_has_not_heard_of() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    let tried = || knobs.joins_tried.load(Ordering::SeqCst);
-    knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
-
-    // It cannot be accepted at once, and is not passed over later.
-    knobs.joins_to_fail.store(1, Ordering::SeqCst);
-    c.service.invite(c.room("general"), &bob.id).await.unwrap();
-    bob.settle().await;
-    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
-    let before = tried();
-    c.clock.set(bob.engine.next_deadline().unwrap());
-    with_time(&c.clock, bob.engine.tick()).await.unwrap();
-    assert_eq!(bob.access(&c, "general"), full());
-    assert_eq!(tried(), before + 21 + 2, "the other three");
-
-    let before = tried();
-    for key in ["announcements", "files", "talk"] {
-        c.service.invite(c.room(key), &bob.id).await.unwrap();
-        bob.settle().await;
-        assert_eq!(bob.access(&c, key), full(), "{key}");
-    }
-    assert_eq!(tried(), before);
-    assert_eq!(bob.engine.next_deadline(), None);
-}
-
-#[tokio::test]
-async fn a_dissolved_community_is_not_asked_again() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
-    assert!(bob.engine.next_deadline().is_some());
-    let marker = json!({ "v": 1, "dissolved_ts": c.clock.now().as_millis() });
-    let marker = StateEvent::new(events::DISSOLVED, marker);
-    c.service.send_state(&c.space, marker).await.unwrap();
-    bob.settle().await;
-    assert_eq!(bob.engine.next_deadline(), None);
 }
 
 #[tokio::test]

@@ -277,6 +277,26 @@ pub(crate) fn check_invitee(user: &UserId, identity: Option<&UserIdentityData>) 
     Ok(())
 }
 
+tokio::task_local! {
+    /// This task imports room keys that say nothing about when they were
+    /// used.
+    static IMPORTING: ();
+}
+
+/// Runs `import`, which stores room keys from an old key backup or a file.
+/// They get no time of use from it, as those from the current key backup get
+/// none: matrix-sdk keeps the sender data of a session from a key bundle when
+/// it takes an earlier message index for it, and the crypto store wrapper
+/// would take it for one that came in a bundle just now.
+pub(crate) async fn importing<F: Future>(import: F) -> F::Output {
+    IMPORTING.scope((), import).await
+}
+
+/// Whether this task runs within [`importing`].
+pub(crate) fn is_importing() -> bool {
+    IMPORTING.try_with(|()| ()).is_ok()
+}
+
 /// Ends a history invite's cutoff when dropped, also when the invite fails
 /// or is cancelled.
 pub(crate) struct CutoffGuard {
@@ -507,7 +527,8 @@ mod tests {
     async fn a_history_invite_sees_only_the_expected_identity() {
         let inner = MemoryStore::new().into_crypto_store();
         let rules = Arc::new(KeyRules::default());
-        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, Arc::new(History::new(None)));
+        let history = Arc::new(History::new(None));
+        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, history, Arc::default());
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;
         let erins = show_new_identity(&inner, &erin).await;

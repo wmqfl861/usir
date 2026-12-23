@@ -17,6 +17,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 futures = { workspace = true, features = ["executor"] }
 
 [lints]
