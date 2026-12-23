@@ -664,6 +664,7 @@ impl Member {
             for item in &items {
                 updates.extend(self.engine.handle(item).await.unwrap());
             }
+            self.client.taken(self.client.position()).await.unwrap();
         }
         panic!("the sync never settled");
     }
@@ -1051,6 +1052,12 @@ impl MatrixGateway for Flaky {
     }
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         self.inner.subscribe()
+    }
+    fn position(&self) -> SyncPosition {
+        self.inner.position()
+    }
+    async fn taken(&self, position: SyncPosition) -> usir_types::Result<()> {
+        self.inner.taken(position).await
     }
     async fn create_room(&self, request: CreateRoom) -> usir_types::Result<RoomId> {
         self.inner.create_room(request).await

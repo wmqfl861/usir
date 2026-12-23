@@ -320,6 +320,12 @@ impl MatrixGateway for CutOff {
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         self.inner.subscribe()
     }
+    fn position(&self) -> SyncPosition {
+        self.inner.position()
+    }
+    async fn taken(&self, position: SyncPosition) -> usir_types::Result<()> {
+        self.inner.taken(position).await
+    }
     async fn create_room(&self, request: CreateRoom) -> usir_types::Result<RoomId> {
         self.inner.create_room(request).await
     }
@@ -579,6 +585,8 @@ impl Device {
                 .expect("the provider takes the sync item");
             self.engine.handle(item).await.expect("the engine takes the sync item");
         }
+        let taken = self.matrix.taken(self.matrix.position()).await;
+        taken.expect("the device notes that it is stored");
         let now = self.clock.now().saturating_add(self.ahead);
         if self.engine.next_deadline().is_some_and(|at| at <= now) {
             self.engine.tick().await.expect("the engine's timer");

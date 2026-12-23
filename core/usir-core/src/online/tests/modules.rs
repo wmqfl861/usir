@@ -579,14 +579,17 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     let mut begun = app.next_modules();
     begun.next().await.unwrap();
     app.shows(Connection::Connected).await;
-    let ask = |modules: Modules| async move {
-        modules
-            .chats
-            .start_chat(request_to_user(UserId::new("@nobody:fake.usir.test")))
-            .await
+    let cannot_be_read = async || {
+        let ask = |modules: Modules| async move {
+            modules
+                .chats
+                .start_chat(request_to_user(UserId::new("@nobody:fake.usir.test")))
+                .await
+        };
+        let refused = app.online.with(ask).await.unwrap_err();
+        assert_eq!(refused.code, error::codes::CLOSED);
     };
-    let refused = app.online.with(ask).await.unwrap_err();
-    assert_eq!(refused.code, error::codes::CLOSED);
+    cannot_be_read().await;
     app.modules().await.communities.engine().await;
     let mut items = app.login().device.matrix.subscribe();
     let chat = bob.ask(&app).await;
@@ -596,6 +599,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
         again.unwrap();
         let least = Duration::from_secs(50 * minutes);
         assert!(wait > least && wait < least * 2, "{wait:?}");
+        cannot_be_read().await;
     }
     spot.flip();
     takes(&world, SECOND, begun.next()).await.0.unwrap();
@@ -612,11 +616,13 @@ async fn what_nobody_has_stored_comes_again() {
     world.log_in(&new.account, ALICE).await.unwrap();
     new.shows(Connection::Connected).await;
     new.recover(&recovery).await;
-    let mut chats = Vec::new();
+    let mut asked = Vec::new();
     for email in [BOB, "carol@mail.test"] {
         let mut items = new.login().device.matrix.subscribe();
-        chats.push(App::set_up(&world, email).await.ask(&old).await);
+        let app = App::set_up(&world, email).await;
+        let chat = app.ask(&old).await;
         a_request_comes(&mut items).await;
+        asked.push((app, chat));
     }
 
     // The direct chats go by how long the server keeps their messages.
@@ -635,7 +641,7 @@ async fn what_nobody_has_stored_comes_again() {
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
     new.account.complete_takeover().await.unwrap();
     let shown = new.chats().await;
-    for chat in &chats {
+    for (_, chat) in &asked {
         shown.is(chat, ChatState::Incoming).await;
     }
 }
