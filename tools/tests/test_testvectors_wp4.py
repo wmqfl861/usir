@@ -9,9 +9,9 @@ with HChaCha20 written out here, BIP-39 from the bit string, the known answers o
 BIP-39 reference implementation, a strict JSON reader built on the hooks of the json
 module, a second verifier written from contracts/formats/identity.md, a second link reader
 built on urllib.parse and regular expressions from contracts/formats/links.md, a second
-reader of sealed records written from contracts/formats/sealed-record.md, and a second
-reader of backup files written from contracts/formats/backup.md, with Python's tarfile as
-a third for the tar files.
+reader of sealed records and of the record key written from
+contracts/formats/sealed-record.md, and a second reader of backup files written from
+contracts/formats/backup.md, with Python's tarfile as a third for the tar files.
 """
 
 import base64
@@ -54,6 +54,7 @@ CHECKED_FILES = [
     "identity/own-chain.json",
     "links/links.json",
     "oidc-nonce/reauth.json",
+    "sealed/record-key.json",
     "sealed/sealed.json",
 ]
 SPECS = {
@@ -1507,6 +1508,94 @@ def test_the_sealed_examples_are_the_first_vector() -> None:
 
 
 # ---------------------------------------------------------------------------
+# The record key with its master key ("记录密钥" in contracts/formats/sealed-record.md),
+# read a second way: the shape of both texts from regular expressions.
+
+_RECORD_KEY_TEXT = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
+_MASTER_KEY_TEXT = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]")
+
+
+def _record_and_master_key(fields: dict) -> dict[str, str] | None:
+    """Both keys as a case has them, or None when one is not written as it has to be."""
+    record_key, master_key = fields["record_key"], fields["master_key"]
+    if not _RECORD_KEY_TEXT.fullmatch(record_key) or not _MASTER_KEY_TEXT.fullmatch(master_key):
+        return None
+    return {
+        "record_key_hex": base64.urlsafe_b64decode(record_key + "=").hex(),
+        "master_key_hex": base64.b64decode(master_key + "=").hex(),
+    }
+
+
+def _read_record_key_secret(text: str) -> dict[str, str] | str:
+    """The keys, or the reason code of the first check of the format's table that fails."""
+    secret = _strict_json(text)
+    if not isinstance(secret, dict) or not _within_limits(secret):
+        return "malformed"
+    version = secret.get("v")
+    if _is_integer(version) and version > 1:
+        return "unsupported_version"
+    texts = [secret.get("record_key"), secret.get("master_key")]
+    if len(secret) != 3 or not _is_integer(version) or version != 1 or not all(isinstance(t, str) for t in texts):
+        return "malformed"
+    return _record_and_master_key(secret) or "bad_encoding"
+
+
+def _keys_in(case: dict) -> dict[str, str]:
+    return {name: value for name, value in case.items() if name.endswith("_hex")}
+
+
+def test_record_key_secrets_agree_with_a_second_reader() -> None:
+    results = set()
+    for case in _load("sealed/record-key.json")["secrets"]:
+        got = _read_record_key_secret(case["text"])
+        if isinstance(got, str):
+            assert (got, _keys_in(case)) == (case["result"], {}), case["id"]
+        else:
+            assert (case["result"], _keys_in(case)) == ("valid", got), case["id"]
+        results.add(case["result"])
+    assert results == {"valid", "malformed", "unsupported_version", "bad_encoding"}
+
+
+def test_record_key_messages_agree_with_a_second_reader() -> None:
+    results = set()
+    for case in _load("sealed/record-key.json")["messages"]:
+        content = case["content"]
+        texts = [content.get("record_key"), content.get("master_key")] if isinstance(content, dict) else [None]
+        got = None
+        if all(isinstance(t, str) for t in texts) and content.get("v") is not True and content.get("v") == 1:
+            got = _record_and_master_key(content)
+        assert (case["result"], _keys_in(case)) == ("ignored" if got is None else "valid", got or {}), case["id"]
+        results.add(case["result"])
+    assert results == {"valid", "ignored"}
+
+
+def test_record_keys_are_written_canonically() -> None:
+    cases = _load("sealed/record-key.json")["write"]
+    for case in cases:
+        assert _record_and_master_key(case["message"]) == _keys_in(case), case["id"]
+        assert case["message"]["v"] == 1 and len(case["message"]) == 3, case["id"]
+        assert case["secret"].encode("utf-8") == _canonical_bytes(case["message"]), case["id"]
+    assert len(cases) == 2
+
+
+def test_the_record_key_schemas_agree_with_the_readers() -> None:
+    data = _load("sealed/record-key.json")
+    secret = _schema_validator("formats/record-key-secret.schema.json")
+    for case in data["secrets"]:
+        value = _strict_json(case["text"])
+        if value is not NOT_JSON:
+            assert secret.is_valid(value) == (case["result"] == "valid"), case["id"]
+    message = _schema_validator("events/identity/org.usir.device.record_key.schema.json")
+    for case in data["messages"]:
+        # The schemas of events let later versions through; this reader ignores them.
+        expected = case["result"] == "valid" or case["id"] == "version-2"
+        assert message.is_valid(case["content"]) == expected, case["id"]
+    first = data["write"][0]
+    assert _load_schema("formats/record-key-secret.schema.json")["examples"] == [json.loads(first["secret"])]
+    assert _load_schema("events/identity/org.usir.device.record_key.schema.json")["examples"] == [first["message"]]
+
+
+# ---------------------------------------------------------------------------
 # Backup files (contracts/formats/backup.md), read a second way. A result is the reason
 # code, or what the reader got.
 
@@ -1776,6 +1865,24 @@ def test_the_items_of_backups_agree_with_a_second_reader() -> None:
     for case in _load("backup/body.json")["cases"]:
         items = [(item["name"], _bytes_of(item["content"])) for item in case["items"]]
         assert _read_backup_items(items) == _expected_outcome(case), case["id"]
+
+
+def test_the_record_key_in_the_backups_belongs_to_their_master_key() -> None:
+    master_keys, belongs_to = set(), set()
+    for case in _load("backup/body.json")["cases"]:
+        for item in case["items"]:
+            content = _backup_object(_bytes_of(item["content"])) if item["name"] == "secrets.json" else None
+            secrets = content.get("secrets") if content else None
+            if not isinstance(secrets, dict):
+                continue
+            if isinstance(secrets.get("m.cross_signing.master"), str):
+                private = base64.b64decode(secrets["m.cross_signing.master"] + "=")
+                master_keys.add(_public_key(private).hex())
+            if isinstance(secrets.get("org.usir.record_key"), str):
+                keys = _read_record_key_secret(secrets["org.usir.record_key"])
+                assert isinstance(keys, dict), case["id"]
+                belongs_to.add(keys["master_key_hex"])
+    assert len(master_keys) == 1 and belongs_to == master_keys
 
 
 def test_backup_files_agree_with_a_second_implementation() -> None:

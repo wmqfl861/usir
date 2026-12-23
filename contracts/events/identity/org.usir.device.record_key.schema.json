@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.device.record_key",
-  "description": "Hands the record key to another device of the account: to a new one after this device verified it, because the SDK does not forward custom secrets, and to the others when this device stored it in secret storage. Both sides hold the account's private cross-signing keys and go by its master key, never by device IDs: it is sent only to devices which that identity signed, and taken only when such a device encrypted it. A key identity's device only reads secret storage again. See formats/sealed-record.md.",
+  "description": "Hands the record key to another device of the account: to a new one after this device verified it, because the SDK does not forward custom secrets, and to the others when this device stored it in secret storage. Both sides hold the account's private cross-signing keys and go by its master key, never by device IDs: it is sent only to devices which that identity signed, and taken only when such a device encrypted it and master_key names that identity too. A new device that does not hold the private keys yet keeps it aside until it does. A key identity's device only reads secret storage again. See formats/sealed-record.md.",
   "x-usir": {
     "owner": "wp4",
     "kind": "to-device",
@@ -11,14 +11,20 @@
   "type": "object",
   "required": [
     "v",
+    "master_key",
     "record_key"
   ],
   "properties": {
     "v": {
       "$ref": "../defs.schema.json#/$defs/v"
     },
+    "master_key": {
+      "description": "The account's cross-signing master key that the record key belongs to, standard base64 without padding as in Matrix. A device that holds another one ignores the message: the account reset its cryptographic identity since, or the server delivered it late.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$"
+    },
     "record_key": {
-      "description": "The 32-byte record key, base64url without padding. The same value as the secret org.usir.record_key in secret storage.",
+      "description": "The 32-byte record key, base64url without padding, as in the secret org.usir.record_key (formats/record-key-secret.schema.json).",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     }
@@ -26,6 +32,7 @@
   "examples": [
     {
       "v": 1,
+      "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
       "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
     }
   ]

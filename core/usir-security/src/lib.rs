@@ -28,8 +28,8 @@
 //!   verifications (`oidc-nonce.md`);
 //! - [`links`]: user links, community links, the migration code and the
 //!   hand-back of a third-party login (`links.md`);
-//! - [`sealed`]: the record key and encrypted records, `usir-sealed-v1`
-//!   (`sealed-record.md`);
+//! - [`sealed`] and [`record_key`]: the record key, and encrypted records,
+//!   `usir-sealed-v1` (`sealed-record.md`);
 //! - [`backup`] and [`password`]: backup files, `usir-backup-v1`, and who
 //!   wrote one (`backup.md`).
 //!
@@ -60,6 +60,7 @@ mod own;
 pub mod own_chain;
 pub mod password;
 pub mod provider;
+pub mod record_key;
 pub mod rotation_proof;
 pub mod sealed;
 pub mod seed;

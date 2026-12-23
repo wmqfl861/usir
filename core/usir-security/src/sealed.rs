@@ -48,7 +48,8 @@ const FIELDS: [&str; 5] = ["ciphertext", "format", "kid", "nonce", "v"];
 pub const DM_PEER_CTX: &str = "usir:dm-peer:v1";
 
 /// The account's record key: 32 random bytes, kept in Matrix secret storage
-/// as `org.usir.record_key` and in the device's archive.
+/// and in the device's archive ([`crate::record_key`] has the forms in which
+/// it travels).
 ///
 /// Secret: wiped from memory when dropped, never shown by `Debug`. Not
 /// `Clone`: there is one copy of the key to wipe, which seals and opens by
@@ -77,9 +78,9 @@ impl RecordKey {
         Self(key)
     }
 
-    /// The record key as the secret `org.usir.record_key` holds it: 32 bytes
-    /// of strict unpadded base64url. `None` for anything else.
-    pub fn from_secret(text: &str) -> Option<Self> {
+    /// The record key from its text: 32 bytes of strict unpadded base64url.
+    /// `None` for anything else.
+    pub fn from_text(text: &str) -> Option<Self> {
         // Decoded into memory that is wiped. The engine refuses `=` and set
         // unused bits, so the text is the one spelling of the key, as with
         // `b64::decode`; a longer text does not fit.
@@ -98,8 +99,9 @@ impl RecordKey {
         self.0.clone()
     }
 
-    /// The value of the secret `org.usir.record_key`.
-    pub fn to_secret(&self) -> Zeroizing<String> {
+    /// The record key as text, as secret storage, the message that hands it
+    /// over and a backup file write it.
+    pub fn to_text(&self) -> Zeroizing<String> {
         Zeroizing::new(b64::encode(self.0.as_ref()))
     }
 
@@ -481,20 +483,20 @@ mod tests {
     #[test]
     fn the_secret_is_strict_base64url_of_32_bytes() {
         let key = RecordKey::from_bytes(&[0xfb; 32]);
-        let secret = key.to_secret();
-        assert_eq!(RecordKey::from_secret(&secret).map(|k| k.key_id()), Some(key.key_id()));
-        assert!(RecordKey::from_secret(&format!("{}=", secret.as_str())).is_none());
-        assert!(RecordKey::from_secret(&secret[..42]).is_none());
-        assert!(RecordKey::from_secret(&secret.replace('-', "+")).is_none());
-        assert!(RecordKey::from_secret(&format!("{} ", secret.as_str())).is_none());
+        let secret = key.to_text();
+        assert_eq!(RecordKey::from_text(&secret).map(|k| k.key_id()), Some(key.key_id()));
+        assert!(RecordKey::from_text(&format!("{}=", secret.as_str())).is_none());
+        assert!(RecordKey::from_text(&secret[..42]).is_none());
+        assert!(RecordKey::from_text(&secret.replace('-', "+")).is_none());
+        assert!(RecordKey::from_text(&format!("{} ", secret.as_str())).is_none());
         // 43 characters leave two unused bits in the last one.
         let last = secret.chars().last().unwrap();
         let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let set_bit = alphabet.chars().nth(alphabet.find(last).unwrap() | 1).unwrap();
-        assert!(RecordKey::from_secret(&format!("{}{set_bit}", &secret[..42])).is_none());
-        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 31])).is_none());
-        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 33])).is_none());
-        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 64])).is_none());
+        assert!(RecordKey::from_text(&format!("{}{set_bit}", &secret[..42])).is_none());
+        assert!(RecordKey::from_text(&b64::encode(&[0xfb; 31])).is_none());
+        assert!(RecordKey::from_text(&b64::encode(&[0xfb; 33])).is_none());
+        assert!(RecordKey::from_text(&b64::encode(&[0xfb; 64])).is_none());
         assert_eq!(format!("{key:?}"), "RecordKey(..)");
     }
 

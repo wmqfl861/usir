@@ -522,6 +522,14 @@ class MockPhone {
     ],
   );
 
+  /// Whether [userId] can log in here: this phone has no account, or only
+  /// the messages of that one.
+  bool canSignIn(String userId) => switch (session.value.phase) {
+    SessionPhase.signedOut || SessionPhase.archiveUnavailable => true,
+    SessionPhase.readOnly => session.value.userId == userId,
+    SessionPhase.signedIn || SessionPhase.takeoverPending => false,
+  };
+
   /// Logs in to [userId], as every way of logging in ends. A key identity
   /// comes with its [key], with which the core library fetches the
   /// account's other keys on its own. A regular account that is not new

@@ -103,8 +103,25 @@ impl Core {
                 self.confirmed(&user_id, registration).await;
             }
             IdentityEvent::DevicesChanged { user_id } => self.look_again(&user_id),
+            IdentityEvent::RecordKeyChanged => self.write_records_again(),
             // About this account, not about a peer.
             IdentityEvent::UpdateNeeded => {}
+        }
+    }
+
+    /// This phone seals with another record key from now on, and the peer
+    /// records on the server do not open with it: every one is written again,
+    /// from what this phone registered. One that is on its way may have been
+    /// sealed before.
+    fn write_records_again(&mut self) {
+        let now = self.now();
+        self.record_keys += 1;
+        for (id, chat) in &mut self.chats {
+            if chat.state != ChatState::Incoming {
+                chat.record_due = true;
+                self.unsaved.insert(Kept::Chat(id.clone()));
+                self.tasks.schedule(Task::WriteRecord(id.clone()), now);
+            }
         }
     }
 

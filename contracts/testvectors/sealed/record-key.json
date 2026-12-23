@@ -1,0 +1,419 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "sealed/record-key",
+  "spec": "contracts/formats/sealed-record.md",
+  "description": "The record key with the account's cross-signing master key it belongs to. write: the value of the secret org.usir.record_key and the content of the message org.usir.device.record_key for a pair of keys. secrets: JSON text of the secret, already decrypted, with the reason code of the first check that fails or, when valid, the two keys. Any result but valid means there is no such secret, but one with unsupported_version is not rewritten. messages: contents of the message, valid or ignored. Whether the master key is the one that the device holds comes afterwards and is not part of these cases. Public test values only.",
+  "write": [
+    {
+      "id": "the-examples",
+      "note": "The examples of record-key-secret.schema.json and org.usir.device.record_key.",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7",
+      "secret": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "message": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      }
+    },
+    {
+      "id": "another-pair",
+      "record_key_hex": "7367985d794acb23aa13a97f78b0aa1768a648808de6ebccbeb6277548358877",
+      "master_key_hex": "afba0116e92292fa8f0f8fad9182847b72b23103b8e73a1851e5a33166233d03",
+      "secret": "{\"master_key\":\"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\"record_key\":\"c2eYXXlKyyOqE6l_eLCqF2imSICN5uvMvrYndUg1iHc\",\"v\":1}",
+      "message": {
+        "v": 1,
+        "master_key": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM",
+        "record_key": "c2eYXXlKyyOqE6l_eLCqF2imSICN5uvMvrYndUg1iHc"
+      }
+    }
+  ],
+  "secrets": [
+    {
+      "id": "canonical",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7"
+    },
+    {
+      "id": "not-in-canonical-form",
+      "note": "Written as canonical JSON, read in any form.",
+      "text": "{\n \"v\": 1,\n \"master_key\": \"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\n \"record_key\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"\n}",
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7"
+    },
+    {
+      "id": "escaped-slashes",
+      "note": "Another way to write the same string.",
+      "text": "{\"master_key\":\"\\/wg3ohbk\\/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7"
+    },
+    {
+      "id": "of-another-master-key",
+      "note": "Reads like any other. Whether its master key is the account's is for the device to tell: one that holds another counts this as no record key.",
+      "text": "{\"master_key\":\"r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM\",\"record_key\":\"c2eYXXlKyyOqE6l_eLCqF2imSICN5uvMvrYndUg1iHc\",\"v\":1}",
+      "result": "valid",
+      "record_key_hex": "7367985d794acb23aa13a97f78b0aa1768a648808de6ebccbeb6277548358877",
+      "master_key_hex": "afba0116e92292fa8f0f8fad9182847b72b23103b8e73a1851e5a33166233d03"
+    },
+    {
+      "id": "master-key-off-the-curve",
+      "note": "No point of the curve. The master key is only compared, byte by byte.",
+      "text": "{\"master_key\":\"AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "0200000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "the-bare-record-key",
+      "note": "The value before the master key was added: it counts as none, and is written anew.",
+      "text": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "empty-text",
+      "text": "",
+      "result": "malformed"
+    },
+    {
+      "id": "not-json",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1",
+      "result": "malformed"
+    },
+    {
+      "id": "trailing-text",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}x",
+      "result": "malformed"
+    },
+    {
+      "id": "not-an-object",
+      "text": "[{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}]",
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-record-key",
+      "note": "A parser that keeps the last value would see a valid secret.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"c2eYXXlKyyOqE6l_eLCqF2imSICN5uvMvrYndUg1iHc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-master-key",
+      "note": "The same value twice.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "v-float",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1.0}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-2-float",
+      "note": "No integer of canonical JSON, so no later version.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":2.0}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-out-of-range",
+      "note": "Outside the limits of canonical JSON: no later version.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":9007199254740992}",
+      "result": "malformed"
+    },
+    {
+      "id": "lone-surrogate",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":2,\"note\":\"\\ud800\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-2",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":2}",
+      "result": "unsupported_version"
+    },
+    {
+      "id": "version-2-other-fields",
+      "note": "A later version, whatever it holds.",
+      "text": "{\"keys\":[],\"v\":2}",
+      "result": "unsupported_version"
+    },
+    {
+      "id": "version-0",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":0}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-true",
+      "note": "true is not 1.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":true}",
+      "result": "malformed"
+    },
+    {
+      "id": "version-a-string",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":\"2\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-v",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-master-key",
+      "text": "{\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-record-key",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "extra-field",
+      "text": "{\"kid\":\"x\",\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "master-key-null",
+      "text": "{\"master_key\":null,\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "record-key-an-array",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "extra-field-and-bad-encoding",
+      "note": "The fields come before their encodings.",
+      "text": "{\"kid\":\"x\",\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"\",\"v\":1}",
+      "result": "malformed"
+    },
+    {
+      "id": "record-key-empty",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "record-key-31-bytes",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "record-key-33-bytes",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "record-key-padded",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "record-key-standard-base64",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"c2eYXXlKyyOqE6l/eLCqF2imSICN5uvMvrYndUg1iHc\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "record-key-trailing-bits",
+      "note": "The unused bits of the last character are not zero.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-empty",
+      "text": "{\"master_key\":\"\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-31-bytes",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6Q\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-33-bytes",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6ccg\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-padded",
+      "note": "Matrix writes public keys without padding.",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc=\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-base64url",
+      "text": "{\"master_key\":\"_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    },
+    {
+      "id": "master-key-trailing-bits",
+      "text": "{\"master_key\":\"/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cd\",\"record_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1}",
+      "result": "bad_encoding"
+    }
+  ],
+  "messages": [
+    {
+      "id": "handed-over",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7"
+    },
+    {
+      "id": "more-fields",
+      "note": "Read leniently, as every event.",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "note": "of a later app"
+      },
+      "result": "valid",
+      "record_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "master_key_hex": "ff0837a216e4fc3e2a51f7ea6895c2ce3901f1049148f27105cabd02d54ee9c7"
+    },
+    {
+      "id": "of-another-master-key",
+      "note": "The device compares it with the master key it holds and with the one that signed the sender's device.",
+      "content": {
+        "v": 1,
+        "master_key": "r7oBFukikvqPD4+tkYKEe3KyMQO45zoYUeWjMWYjPQM",
+        "record_key": "c2eYXXlKyyOqE6l_eLCqF2imSICN5uvMvrYndUg1iHc"
+      },
+      "result": "valid",
+      "record_key_hex": "7367985d794acb23aa13a97f78b0aa1768a648808de6ebccbeb6277548358877",
+      "master_key_hex": "afba0116e92292fa8f0f8fad9182847b72b23103b8e73a1851e5a33166233d03"
+    },
+    {
+      "id": "without-the-master-key",
+      "note": "The message before the master key was added.",
+      "content": {
+        "v": 1,
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "without-the-record-key",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "without-v",
+      "content": {
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "version-2",
+      "content": {
+        "v": 2,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "version-true",
+      "content": {
+        "v": true,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "version-a-string",
+      "content": {
+        "v": "1",
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "master-key-null",
+      "content": {
+        "v": 1,
+        "master_key": null,
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "master-key-padded",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc=",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "master-key-base64url",
+      "content": {
+        "v": 1,
+        "master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "record-key-31-bytes",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "record-key-padded",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "record-key-standard-base64",
+      "content": {
+        "v": 1,
+        "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+        "record_key": "c2eYXXlKyyOqE6l/eLCqF2imSICN5uvMvrYndUg1iHc"
+      },
+      "result": "ignored"
+    },
+    {
+      "id": "empty",
+      "content": {},
+      "result": "ignored"
+    },
+    {
+      "id": "not-an-object",
+      "content": [
+        {
+          "v": 1,
+          "master_key": "/wg3ohbk/D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+          "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        }
+      ],
+      "result": "ignored"
+    }
+  ]
+}

@@ -444,6 +444,12 @@ impl CryptoGateway for Keys {
         })
     }
 
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.network.arrives("held_master_key").await;
+        let held = self.device.held_master_key().await?;
+        Ok(held.map(|name| self.network.master_key(&name)))
+    }
+
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         Ok(self.peer(self.device.peer_cross_signing(user).await?))
     }

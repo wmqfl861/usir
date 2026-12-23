@@ -718,8 +718,11 @@ enum SecurityAlert {
   /// go on. If they did not, the phone that has the new identity is not
   /// theirs, and they must not verify this one with it: they look at
   /// [`SecurityApi::devices`], remove those they do not know, check the
-  /// ways to log in to the account, and then start over with
-  /// [`SecurityApi::reset_identity`].
+  /// ways to log in to the account, and then start over: a regular account
+  /// with [`SecurityApi::reset_identity`], a key identity by replacing its
+  /// key ([`SecurityApi::prepare_key_replacement`]). Unless the server is
+  /// not honest, whoever did this to a key identity holds its key, and
+  /// that would open a new identity just as well.
   identityReplaced,
 
   /// This phone started over with a new encryption identity on its own: the
