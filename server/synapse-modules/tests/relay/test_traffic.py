@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from synapse.module_api.errors import SynapseError
 
+from tests import contracts
 from tests.auth.harness import errcode
 from tests.relay.fakes import (
     CLI_PASSWORD,
@@ -113,7 +114,7 @@ class Server:
         request = FakeRequest(
             "GET", constants.HTTP_CLIENT_V1 + "/relay/credentials", access_token=token
         )
-        status, body = resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+        status, body = contracts.dispatch(self.module.ctx.router, Group.CLIENT, request)
         assert status == 200, body
         return body
 

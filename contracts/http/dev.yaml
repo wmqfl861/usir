@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 development login
-  version: 0.2.0
+  version: 0.2.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -46,6 +46,7 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/LoginResult'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART]
   /_usir/client/v1/auth/dev/dm_rules:
     get:
@@ -88,6 +89,7 @@ paths:
               schema: {$ref: '#/components/schemas/DmRules'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DEV_BAD_REQUEST]
 components:
   securitySchemes:

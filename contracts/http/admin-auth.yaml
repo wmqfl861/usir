@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes, configuration and login passphrases
-  version: 0.3.0
+  version: 0.3.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -45,7 +45,8 @@ info:
     POST, PUT, PATCH and DELETE answer 403 M_FORBIDDEN when Sec-Fetch-Site is cross-site
     or Origin is neither the server's public_baseurl nor one of the module's
     admin_origins, and 415 M_NOT_JSON unless POST, PUT, PATCH and a DELETE with a body
-    carry Content-Type application/json.
+    carry Content-Type application/json. Text with U+0000 or half a surrogate pair
+    cannot be stored: 400 M_INVALID_PARAM, as for any other invalid field.
 servers:
   - url: /
 paths:
@@ -97,6 +98,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/NotJson'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_ADMIN_SESSION_INVALID]
@@ -193,6 +195,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/invite_codes/{code}:
@@ -212,6 +215,7 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
@@ -264,6 +268,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/accounts/{user_id}/login_guard:
@@ -304,6 +309,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:
