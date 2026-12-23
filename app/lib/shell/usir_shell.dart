@@ -12,6 +12,7 @@ import '../features/conversation/l10n/conversation_localizations.dart';
 import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
+import '../features/recovery/l10n/recovery_localizations.dart';
 import 'core_scope.dart';
 import 'languages.dart';
 import 'opened_links.dart';
@@ -112,6 +113,7 @@ class UsirFrame extends StatelessWidget {
     AccountLocalizations.delegate,
     KeysLocalizations.delegate,
     BackupLocalizations.delegate,
+    RecoveryLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
     ConversationLocalizations.delegate,

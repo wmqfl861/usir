@@ -1,0 +1,20 @@
+{
+  "@@locale": "en",
+  "recoveryHeading": "Keep a recovery key",
+  "recoveryIntro": "Your messages are encrypted, and only this phone can open them. After you change phones or lose this one, the recovery key lets you carry on with the new one and get back the messages that are still on the server.",
+  "recoveryWarningTitle": "There is no other way",
+  "recoveryWarning": "If you lose this phone and have neither a recovery key nor a backup file, your messages are lost. The server can’t open them, and the people who make this app can’t bring them back either.",
+  "recoveryMakeKey": "Make a recovery key",
+  "recoveryOwnPassword": "Use a password of my own",
+  "recoveryLater": "Later",
+  "recoveryLaterTitle": "Go on without one?",
+  "recoveryLaterText": "You can add one later under “Me”. If you lose the phone before that, your messages are lost.",
+  "recoveryKeyHeading": "Your recovery key",
+  "recoveryKeyIntro": "Write it down or save it in a password manager, somewhere you can reach without this phone. Give it to nobody: whoever has it and gets into your account can read your messages.",
+  "recoveryKeyOnce": "Once you leave this page, you can’t see it again. If it gets lost while you still have this phone, you can make a new one under “Me”.",
+  "recoveryPasswordHeading": "Choose a recovery password",
+  "recoveryPasswordIntro": "You’ll need it when you change phones, so make it one you can remember. If you forget it, nobody can help you. A few unrelated words in a row work well.",
+  "recoveryNotReady": "The encryption of this account is still being set up, which needs the server. You can finish this step once that is done.",
+  "recoveryKeySet": "Recovery key set",
+  "recoveryPasswordSet": "Recovery password set"
+}

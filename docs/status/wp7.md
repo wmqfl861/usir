@@ -21,17 +21,18 @@
   - 密钥身份，在 `app/lib/features/keys/`：三点风险逐条打勾才能生成密钥，抄下 12 个词，填对三个位置的词才能注册；填错了回去再看一遍，下次问别的位置。中途退出的，下次打开时第一页提醒接着做，或者丢掉。用 12 个词登录时边输入边检查；没有账号的词绝不注册，页面写明不要输入钱包的助记词。显示和输入这些词的页面用 `SecretScreen` 挡住截屏。
   - 密钥文件，也在 `app/lib/features/keys/`：不想抄词的，把密钥存成一个加密的文件，密码自己设（至少 12 个字符）或者让 App 生成；存好以后把文件选回来，再输一遍密码打开它，核对过才能注册。登录时选文件、输密码，先显示是哪个账号，用户确认是自己的才登录。文件和密码谁拿到谁就能登录，页面上写明了（#557）。
   - 用 Google 或 Apple 账号注册和登录：手机有登录组件就用组件，没有就在浏览器里登录，两样都没有时请用户换一种方式。去之前先写明服务器留下什么、Google 或 Apple 会知道什么。从浏览器回来的答复可能被看得到它的人换成别人的账号，所以先显示是哪个账号，用户说是自己的才登录；Apple 的答复里没有账号，写明登录以后要看一眼（威胁模型 [wp4-links.md](../threat-models/wp4-links.md) 的 T9）。
+  - 注册之后引导保存恢复密钥，在 `app/lib/features/recovery/`：先写明手机丢了又没有恢复密钥和备份文件时聊天记录找不回来，再让用户选 App 生成的恢复密钥，或者自己想的恢复密码（至少 12 个字符）。恢复密钥要把最后 4 个字符输回来才能继续。可以先跳过，跳过之前再说一次后果。两页也给以后在“我的”里更换时用。密钥身份的 12 个词和密钥文件就是它的恢复办法，不经过这一步。
   - 第一个页面由 `app/lib/shell/session_gate.dart` 按会话的状态决定，会话变了就换，上面开着的页面一起关掉。
-- 页面要用到手机的地方（现在有打开浏览器、挡住截屏、选文件和存文件、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
+- 页面要用到手机的地方（现在有打开浏览器、挡住截屏、复制密码、选文件和存文件、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
 - 发布版的日志里，没有接住的错误只写类型和代码位置，不写错误的文字。
 - 需求追踪表里 WP7 牵头的 14 行都写了测试或计划。
 
 ## 下一步
 
-- 首次启动的其余部分：加密身份的引导，把聊天记录带到新手机的几种办法。
+- 换手机时把聊天记录带过来的几种办法：旧手机当面传，备份文件，从服务器恢复。
 - “我的”页的主要界面。
 - 通用的扫码组件，给 WP8 复用。
-- 当面核对、面对面迁移的六位数字、联系人的警告和更换密钥这几页，等 WP4 按 #601 的安全评审改完签名再写。
+- 当面核对、面对面迁移的六位数字、联系人的警告和更换密钥这几页，扫码组件写好之后写。
 
 ## 已经达到的验收标准
 
@@ -39,6 +40,7 @@
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
 - 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页，两边都跑；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面，先只对着 Mock 核心，等 WP3 和 WP4 实现之后两边都跑。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
+- 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`。备份文件的导出用同一组输入框，写到时补测试。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。
 - 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。真机上的组件和网页随 WP9 的实现再测。
 - 在新设备上登录要输入登录保护口令，不对时不能继续；忘了口令时说明两种办法：`app/test/features/account/code_page_test.dart`。
