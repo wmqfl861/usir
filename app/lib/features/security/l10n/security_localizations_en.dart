@@ -663,4 +663,8 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityAlertRecovery =>
       'No recovery key: if this phone is lost, so are your messages';
+
+  @override
+  String get securityAppLockTextAndroid =>
+      'Each time you open the app, unlock it with your fingerprint, face or screen lock. On Android 12 and earlier, this also turns off screenshots.';
 }

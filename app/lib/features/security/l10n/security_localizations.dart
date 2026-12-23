@@ -1106,6 +1106,12 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'没有恢复密钥，手机丢了就找不回记录'**
   String get securityAlertRecovery;
+
+  /// Below securityAppLock on Android: what it does. Before version 13 Android has one switch for screenshots and the list of recent apps.
+  ///
+  /// In zh, this message translates to:
+  /// **'每次打开 App，先用指纹、面容或者锁屏密码解锁。安卓 12 和更早的手机，开了它就不能截屏。'**
+  String get securityAppLockTextAndroid;
 }
 
 class _SecurityLocalizationsDelegate

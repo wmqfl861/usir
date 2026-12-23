@@ -136,6 +136,15 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysDropText => '账号没有注册成功的话，已经抄下的词也就没有用了。';
 
   @override
+  String keysHereText(String server) {
+    return '账号在 $server 上。直接用这把密钥登录，不用输入 12 个词。';
+  }
+
+  @override
+  String get keysHereDropText =>
+      '账号已经注册了，这台手机可能是唯一有这把密钥的。没有 12 个词，也没有密钥文件或者备份文件的话，丢掉以后这个账号就找不回来了。';
+
+  @override
   String get keysUnreadableTitle => '手机里有一把读不出来的密钥';
 
   @override
@@ -207,17 +216,17 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysErrorInviteInvalid => '这个邀请码用不了：写错了，过期了，或者已经用完。请向运营者再要一个。';
 
   @override
-  String get keysErrorWaiting => '手机里还有一个没有注册完的密钥身份。请回到第一页，接着做，或者丢掉它。';
+  String get keysErrorWaiting => '手机上还有一把密钥等着处理。请先回到第一页，接着用它，或者丢掉它，然后再试一次。';
 
   @override
-  String get keysArchiveTitle => '账号的密钥还在这台手机上';
+  String get keysHereTitle => '账号的密钥还在这台手机上';
 
   @override
   String get keysArchiveText =>
       '直接用它登录，账号还是原来的。登录以后，手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。';
 
   @override
-  String get keysArchiveLogIn => '用手机上的密钥登录';
+  String get keysHereLogIn => '用手机上的密钥登录';
 
   @override
   String get keysArchiveStartOver =>
@@ -228,8 +237,7 @@ class KeysLocalizationsZh extends KeysLocalizations {
       '这个账号换过密钥，手机上的这一把已经作废，要用换密钥时做的新备份登录。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。';
 
   @override
-  String get keysErrorStoredUnreadable =>
-      '手机上的密钥也坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。';
+  String get keysErrorStoredUnreadable => '手机上的密钥坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。';
 
   @override
   String get keysBackupFile => '存成密钥文件';

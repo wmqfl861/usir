@@ -171,4 +171,8 @@ class CommonLocalizationsEn extends CommonLocalizations {
   @override
   String get commonNoSettings =>
       'The settings did not open. Look for U社 in the phone’s settings.';
+
+  @override
+  String get commonErrorFileNotWritten =>
+      'The file was not saved. Try again, or save it somewhere else.';
 }

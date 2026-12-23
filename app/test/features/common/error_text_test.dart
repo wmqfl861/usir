@@ -19,12 +19,14 @@ UsirError _error(
   retryAfterMs: retryAfterMs == null ? null : BigInt.from(retryAfterMs),
 );
 
-const _archiveCodes = [
+/// What says more than its kind.
+const _codes = [
   CoreErrorCodes.archiveKeyMissing,
   CoreErrorCodes.archiveUnreadable,
   CoreErrorCodes.archiveTooNew,
   CoreErrorCodes.archiveStorageFull,
   CoreErrorCodes.archiveBusy,
+  CoreErrorCodes.fileNotWritten,
 ];
 
 void main() {
@@ -38,7 +40,7 @@ void main() {
             context,
             _error(ErrorKind.network, code: CoreErrorCodes.timeout),
           ),
-          for (final code in _archiveCodes)
+          for (final code in _codes)
             code: errorText(context, _error(ErrorKind.internal, code: code)),
         };
       });

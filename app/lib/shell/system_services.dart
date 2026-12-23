@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/auth.dart';
 import '../core_api/generated/api/error.dart';
+import '../features/common/common.dart';
 import 'code_camera.dart';
 import 'opened_links.dart';
 import 'voice.dart';
@@ -134,14 +135,17 @@ abstract interface class SystemServices {
   /// Writes [bytes] to a new file in the app's cache, for the core library
   /// to read, and gives its path. The page deletes it as one from [newFile].
   /// Fails with a [UsirError] when there is no room
-  /// (`USIR_ARCHIVE_STORAGE_FULL`).
+  /// (`USIR_ARCHIVE_STORAGE_FULL`) and when it could not be written
+  /// ([SystemErrorCodes.fileNotWritten]).
   Future<String> writeFile(Uint8List bytes);
 
   /// Lets the user choose in the system's dialog where to keep a copy of
   /// the file at [path], as [name] unless they change that. True once all of
   /// it is written and the file is closed; false when they closed the
-  /// dialog. Fails with a [UsirError] when it could not be written, and then
-  /// deletes what there is of it.
+  /// dialog. Fails with a [UsirError] when there is no room
+  /// (`USIR_ARCHIVE_STORAGE_FULL`) and when it could not be written
+  /// ([SystemErrorCodes.fileNotWritten]), and then deletes what there is of
+  /// it.
   Future<bool> keepFile(String path, {required String name});
 
   /// Turns on the camera on the back of the phone to look for QR codes, for
@@ -285,6 +289,10 @@ abstract final class SystemErrorCodes {
   /// The phone cannot read the file, for example because it is only in
   /// cloud storage and there is no network.
   static const fileUnreadable = 'USIR_APP_FILE_UNREADABLE';
+
+  /// The phone could not write the file, though there is room for it: the
+  /// memory card is gone, for example, or the cloud storage does not answer.
+  static const fileNotWritten = CoreErrorCodes.fileNotWritten;
 
   /// Another app has the microphone, a call for example.
   static const microphoneBusy = 'USIR_APP_MICROPHONE_BUSY';

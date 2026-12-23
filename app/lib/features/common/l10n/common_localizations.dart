@@ -311,6 +311,12 @@ abstract class CommonLocalizations {
   /// In zh, this message translates to:
   /// **'打不开手机的设置，请自己到设置里找到 U社。'**
   String get commonNoSettings;
+
+  /// The phone could not write a file, though there is room for it: a copy that the user wants to keep somewhere, for example on a memory card.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件没有存成。再试一次，或者换个地方存。'**
+  String get commonErrorFileNotWritten;
 }
 
 class _CommonLocalizationsDelegate
