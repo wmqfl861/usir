@@ -13,6 +13,7 @@ message content.
 - ``plan``: the target state of every room, computed without I/O.
 - ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
+- ``merges``: what was decided stays in effect when an event comes that follows older ones.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
 - ``joins``: how many members a community takes and how many communities an account is in.
