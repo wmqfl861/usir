@@ -14,7 +14,9 @@ use usir_dm::events::{POLICY, RECEIPT};
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{DeviceTarget, MatrixGateway, SyncItem, ToDeviceEvent};
-use usir_types::{Clock, ConversationId, DeviceKey, ErrorKind, MasterKey, MessageId, Timestamp, UserId, UsirError};
+use usir_types::{
+    Clock, ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Timestamp, UserId, UsirError,
+};
 
 use crate::network::{Call, Fault};
 use crate::peers::key_phone;
@@ -221,29 +223,27 @@ fn a_message_that_was_noted_waits_for_a_look_at_the_devices_of_now() {
     let status = world.outgoing(&bob, &chat, &id);
     assert_eq!(status, through_server(OutgoingState::Delivered));
 
-    // Carol's new phone is found before his, and meanwhile something else
-    // has Alice's phone take up his message.
+    // Carol's new phone is found before his, whose message the server sends
+    // twice.
     let carol = world.phone("carol");
     let other = world.chat(&alice, &carol);
-    let backups = [&bob, &carol].map(|phone| phone.disk.copy());
-    let [bob, carol] = [bob, carol]
-        .into_iter()
-        .zip(backups)
-        .map(|(phone, backup)| {
-            let phone = world.replace_phone(phone, backup, &[]);
-            world.sync(&phone);
-            phone
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .ok()
-        .unwrap();
+    let [bob, carol] = [bob, carol].map(|phone| {
+        let backup = phone.disk.copy();
+        let phone = world.replace_phone(phone, backup, &[]);
+        world.sync(&phone);
+        phone
+    });
     let id = world.send(&bob, &chat, "A better one").unwrap();
     world.send(&carol, &other, "Hello").unwrap();
     let gate = alice.network.hold(Call::Devices);
     world.sync(&alice);
     assert_eq!(world.messages(&alice, &other), said(&[("carol", "Hello")]));
-    world.confirm(&alice, &bob.user);
+    let (client, room) = (alice.client(), room_of(&chat));
+    let noted = world.kept(&alice, "later/").pop().unwrap();
+    let event = EventId::new(noted.rsplit_once('/').unwrap().1);
+    let event = world.call(async move { client.event(&room, &event).await.unwrap() });
+    alice.network.make_up(&SyncItem::Timeline(event));
+    world.run();
     assert_eq!(world.messages(&alice, &chat).len(), 2);
     gate.open();
     world.run();
