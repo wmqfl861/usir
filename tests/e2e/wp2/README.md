@@ -71,7 +71,8 @@ python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重�
 | --- | --- |
 | `ops-5000.jsonl` | `scale.py ops --members 5000 --keep`，同一个社群每个版本量一次；“改为申请后审核”不能撤回，`--keep` 跳过它，另外量了一次 |
 | `startup-5000.jsonl` | hs1 启动时日志里的全量对账：社群数、全部社群的耗时、最慢的一个（就是这个社群） |
-| `remote-5000.jsonl` | 另一台服务器的成员加入这个社群和退出，`each` 是每个频道的加入请求。做法和 `scale.py remote` 一样。`results/2026-12-23/` 里的同名文件是后来的成员再量几次：`invitations, not crossing joins` 是邀请和加入互相等以后（发现 13） |
+| `remote-5000.jsonl` | 另一台服务器的成员加入这个社群和退出，`each` 是每个频道的加入请求。做法和 `scale.py remote` 一样。`results/2026-12-23/` 里的同名文件是后来的成员再量几次：`invitations, not crossing joins` 是邀请和加入互相等以后（发现 13），`invitations, waiting until they are in the room` 是接受邀请的人等邀请成了房间的一部分再加入以后（发现 18） |
+| `remove-channel-5000.jsonl`（在 `results/2026-12-23/`） | 从这个社群里去掉一个频道，紧接着拉黑一个人（发现 16）。`everyone taken out first` 是原来的做法，`silent at once, deleted with everyone in it` 是现在的。`message_elsewhere_ms` 是等删除的时候在别的频道里发一条消息的中位数和最大值 |
 | `newchannel-31st.jsonl` | 在这个社群里再新建频道，从 hs1 自己记的时间整理：`each_500_s` 是每满 500 人的秒数 |
 | `latency-5000.jsonl` | 这个社群的频道里和 3 人的频道里发消息的耗时 |
 
