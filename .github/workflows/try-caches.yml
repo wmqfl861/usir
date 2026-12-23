@@ -5,19 +5,38 @@ on:
   push:
     branches: [claude/wp0-try-caches-1798065197]
 permissions:
-  actions: read
+  contents: read
 jobs:
-  look:
+  prune:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        key:
+          - core-test-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - core-lint-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - core-android-aarch64-linux-android-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - core-android-x86_64-linux-android-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - app-analyze-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - app-test-f7c51f97080c7c192ab812d74637efcadc48507b85fe9a2815307cdd6e2a35f3
+          - mobile-android-fe91f172b048370c5e44b5ed1d5c9ffee7362137022908dfb1b816a2d35b6ae8
     steps:
-      - name: usage
-        run: gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage"
-      - name: caches
+      - uses: actions/checkout@v6
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ matrix.key }}
+          fail-on-cache-miss: true
+      - name: sizes
         run: |
-          for page in 1 2 3 4; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page&sort=last_accessed_at&direction=desc" \
-              --jq '.actions_caches[]|[(.size_in_bytes/1048576|floor),.last_accessed_at[0:19],.created_at[0:19],.ref,.key]|@tsv'
-          done
+          packed() { echo "$1: $(du -sm core/target | cut -f1) MB, packed $(( $(tar -cf - core/target | zstd -T0 -3 -c | wc -c) / 1048576 )) MB, crates $(du -sm ~/.cargo/registry/cache | cut -f1) MB, index $(du -sm ~/.cargo/registry/index | cut -f1) MB, index packed $(( $(tar -cf - -C ~ .cargo/registry/index | zstd -T0 -3 -c | wc -c) / 1048576 )) MB"; }
+          packed before
+          find core/target -maxdepth 6 -path '*/deps/*' -type f ! -name '*.*' -printf '%s\n' | awk '{s+=$1; n++} END {print "programs:", n, int(s/1048576), "MB"}'
+          python3 tools/ci/prune_cargo_target.py
+          packed after
+          du -sm core/target/*/* core/target/*/*/build core/target/*/*/deps core/target/*/build core/target/*/deps 2>/dev/null | sort -rn | head -12
+          du -sm core/target/*/build/* core/target/*/*/build/* 2>/dev/null | sort -rn | head -8
