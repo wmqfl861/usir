@@ -125,6 +125,11 @@ pub const SETTING_KINDS: &[SettingKind] = &[
         prefix: "device.",
         carried: false,
     },
+    // The defaults of the direct chats (WP5).
+    SettingKind {
+        prefix: "dm.",
+        carried: true,
+    },
     SettingKind {
         prefix: "privacy.",
         carried: true,
