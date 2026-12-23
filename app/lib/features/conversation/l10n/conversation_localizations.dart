@@ -114,7 +114,7 @@ abstract class ConversationLocalizations {
   /// A line below the history that somebody else handed over, or whose keys came from a backup.
   ///
   /// In zh, this message translates to:
-  /// **'以上是这部手机来到这里之前的消息，App 核实不了是谁写的。'**
+  /// **'以上是这台手机来到这里之前的消息，App 核实不了是谁写的。'**
   String get conversationHandedOver;
 
   /// Above the first message of a conversation.
@@ -864,7 +864,7 @@ abstract class ConversationLocalizations {
   /// In place of the field for writing while the account can only be read on this phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机现在只能查看，不能发送。'**
+  /// **'这台手机现在只能查看，不能发送。'**
   String get conversationReadOnly;
 
   /// In place of the field for writing.

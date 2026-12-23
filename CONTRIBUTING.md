@@ -83,7 +83,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试。Android 上还让系统各做一次云备份和换机迁移，核对带不走 App 的文件（`tests/e2e/wp9/android_backup.sh`），打开测量 App 量一遍（`app/integration_test/measure_test.dart`），让核心库连七台证书有好有坏的 HTTPS 服务器（`tests/e2e/wp9/android_https.sh`），并核对发布包里有联网的权限和核心库按名字找的类（`app/android/check_release.sh`）；最后另编一个给测试者用的测量 App（附件 `measuring-app`，只有 arm64，签名是临时的）。主干上失败时建一条 issue |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
 | server-release | 合并到主干，且加了一版服务器或放进了签好的清单；另外每天一次 | 把那一版的代码包放进 GitHub 的 Release，建一条 issue 等签名，过了一天还没有签就每天在那里提醒；签好的那一版去掉“预发布”。失败时建一条 issue。项目方还没有密钥时什么也不做。之后怎样签，见 [tools/release/README.md](tools/release/README.md) |
-| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么；这种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
+| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么。锁文件里的 npm 包和 Dart 包、`requirements*.txt` 里和 Synapse、Sygnal 两个镜像里的 Python 包，用 `tools/ci/advisories.py` 查 GitHub 的公告库，每个锁文件或镜像各建一条。后面这两种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
@@ -111,7 +111,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 每项技术验证写一份报告放在 `docs/verification/`，文件名以验证项的两位编号开头，例如 `08-local-archive.md`。报告写明做法、数据、结论和复现命令。结论只有两种：通过，或者改用需求文档写明的备选方案。
 - 第一阶段的验证原型可以放在 `core/spikes/wp<编号>/` 下直接调用 SDK，G1 时删除或并入正式模块。
 - 自研协议在实现的同时写公开文档，放在 `docs/protocol/`，文件名以 `wp<编号>-` 开头。
-- WP1、WP4、WP5 在第一阶段各写一份威胁模型，WP6 随后补一份社群的，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
+- WP1、WP4、WP5 在第一阶段各写一份威胁模型，WP6 随后补一份社群的，WP10 在第四阶段补网页后台、治理、目录和官网的，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
 - `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己牵头的行的测试一栏，G1 和 G3 各核对一次。格式、范围的取值和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](docs/trace/README.md)。
 
 ## 安全、隐私和凭据

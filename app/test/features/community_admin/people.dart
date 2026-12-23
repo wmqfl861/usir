@@ -48,6 +48,7 @@ WaitingMember waitingFor(
 /// The community [hiking] with the channels that every community has and one
 /// more, for the user as its owner or one of its admins.
 CommunityView managed({
+  String server = elsewhere,
   CommunityRole role = CommunityRole.admin,
   JoinMode joinMode = JoinMode.approval,
   int applications = 0,
@@ -56,6 +57,7 @@ CommunityView managed({
 }) {
   final view = communityIn(
     const CommunityState.member(),
+    server: server,
     role: role,
     joinMode: joinMode,
     applications: applications,

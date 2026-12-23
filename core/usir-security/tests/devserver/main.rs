@@ -14,7 +14,10 @@
 //! - the mnemonic alone gives a new phone the account, its cross-signing keys
 //!   and its record key back;
 //! - the record key reaches another device of the account, encrypted, and only
-//!   one that the account's identity signed.
+//!   one that the account's identity signed;
+//! - an account comes back from the server alone, with its recovery key, its
+//!   recovery password or its mnemonic ([`from_server`]);
+//! - an account moves to another phone face to face ([`moving`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -22,6 +25,10 @@
 //! point the tests at other servers. Every test uses new accounts, because the
 //! servers keep their data. Key identities register over C3 directly until
 //! WP3's `ServerApi` has the calls.
+
+mod chat;
+mod from_server;
+mod moving;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,7 +39,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::provider::DeviceIdentity;
-use usir_testkit::archive::MemoryArchive;
+use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::crypto::{OwnCrossSigning, RecoveryOutcome, RecoverySecret};
@@ -41,7 +48,7 @@ use usir_types::identity::{
     ScannedIdentity, Unsealed,
 };
 use usir_types::matrix::SyncItem;
-use usir_types::{Clock, CryptoGateway, DeviceId, MatrixGateway, RoomId, UserId};
+use usir_types::{Clock, CryptoGateway, DeviceId, MatrixGateway, Rng, RoomId, UserId};
 
 /// How long one step may take: federation between the two servers takes a
 /// few seconds.
@@ -254,29 +261,29 @@ impl World {
     /// A device of nobody yet: no account, no key identity.
     async fn phone(&self, server: &DevServer) -> Phone {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
+        let dir = |what: &str| self.dir.path().join(format!("{what}{n}"));
         let mut store_key = [0u8; 32];
-        let mut seed = [0u8; 8];
         getrandom::fill(&mut store_key).expect("random bytes");
-        getrandom::fill(&mut seed).expect("random bytes");
-        let store_dir = self.dir.path().join(format!("device{n}"));
-        let config = MatrixConfig::new(server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
+        let config = MatrixConfig::new(server.homeserver_url(), dir("device")).with_clock(Arc::new(DevClock));
         let matrix = Arc::new(MatrixClient::new(config, &store_key).await.expect("open the client"));
-        let identity = DeviceIdentity::new(
-            matrix.clone(),
-            matrix.clone(),
-            Arc::new(MemorySecretStore::new()),
-            Arc::new(MemoryArchive::new()),
-            Arc::new(DevClock),
-            // Seeded from the system: the servers keep every key identity
-            // that was registered.
-            Arc::new(SeededRng::new(u64::from_le_bytes(seed))),
-        );
+
+        let (secrets, rng) = (Arc::new(MemorySecretStore::new()), rng());
+        let config = ArchiveConfig {
+            dir: dir("archive"),
+            key_name: "archive".to_owned(),
+        };
+        let archive = SqlArchive::open(&config, &*secrets, &*rng).await;
+        let archive = Arc::new(archive.expect("a new archive"));
+        let clock = Arc::new(DevClock);
+        let identity = DeviceIdentity::new(matrix.clone(), matrix.clone(), secrets, archive.clone(), clock, rng);
         Phone {
             server: server.clone(),
             matrix,
-            identity,
+            archive,
+            identity: Arc::new(identity),
         }
     }
+
     /// A new account with an identity of the server's making, logged in.
     async fn regular(&self, server: &DevServer) -> Phone {
         let login = server
@@ -294,15 +301,18 @@ impl World {
 
     /// Another device of the account that `phone` is logged in to.
     async fn another_device(&self, phone: &Phone) -> Phone {
-        let user = phone.id();
+        self.device_of(&phone.server, &phone.id()).await
+    }
+
+    /// Another device of the account `user`, which is on `server`.
+    async fn device_of(&self, server: &DevServer, user: &UserId) -> Phone {
         let localpart = user.as_str().trim_start_matches('@').split(':').next();
-        let login = phone
-            .server
+        let login = server
             .login_as(localpart.expect("a local part"))
             .await
             .expect("development login");
-        assert_eq!(login.user_id, user);
-        let device = self.phone(&phone.server).await;
+        assert_eq!(login.user_id, *user);
+        let device = self.phone(server).await;
         let session = device
             .matrix
             .login_with_token(&login.login_token, &login.device_id)
@@ -361,11 +371,20 @@ async fn auth(server: &DevServer, path: &str, body: &Value) -> Value {
     panic!("{path}: refused {ATTEMPTS} times");
 }
 
-/// One device: the real client and the provider on it.
+/// Seeded from the system: the servers keep every key identity that was
+/// registered.
+fn rng() -> Arc<dyn Rng> {
+    let mut seed = [0u8; 8];
+    getrandom::fill(&mut seed).expect("random bytes");
+    Arc::new(SeededRng::new(u64::from_le_bytes(seed)))
+}
+
+/// One device: the real client, a real archive and the provider on them.
 struct Phone {
     server: DevServer,
     matrix: Arc<MatrixClient>,
-    identity: DeviceIdentity,
+    archive: Arc<SqlArchive>,
+    identity: Arc<DeviceIdentity>,
 }
 
 impl Phone {

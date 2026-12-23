@@ -23,7 +23,8 @@ asks where the authors publish:
   newer release of our branch counts; the list of what is wrong with ours is linked. Most
   of it is about HTTP and QUIC, and we only copy bytes with it.
 
-The system packages inside the images are not covered.
+The system packages inside the images are not covered. The Python packages in them are
+advisories.py's, like the lock files.
 
 .github/workflows/advisories.yml runs this every day. An advisory or a release that an
 issue with the label names already, open or closed, does not open another one.
@@ -37,6 +38,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
@@ -78,6 +80,8 @@ HAPROXY_RELEASES = "https://www.haproxy.org/download/{branch}/src/releases.json"
 
 PIN_RE = re.compile(r"^\s*(?:image:|FROM)\s.*?([a-z0-9][a-z0-9./-]*):([\w.-]+)@sha256:[0-9a-f]{64}\b", re.MULTILINE)
 MIRROR_RE = re.compile(r"^(?:docker\.io/(?:library/)?|mirror\.gcr\.io/library/)")
+# The files that pin images.
+PINNING = (":(glob)**/*compose*.yaml", ":(glob)**/*Dockerfile*", ".github/workflows")
 
 # 1.167.1, v2.11.0-beta.2, 1.113.0rc1. "4.6.2r5" is coturn's fifth build of 4.6.2.
 _NUMBER = r"v?\.?(\d+(?:\.\d+)+)(-?(?:rc|alpha|beta)\.?\d+)?"
@@ -147,13 +151,16 @@ def pins(files: Iterable[tuple[str, str]]) -> list[Pin]:
     return [Pin(image, number, tuple(paths)) for (image, number), paths in sorted(found.items())]
 
 
-def repository_pins(root: Path = REPO_ROOT) -> list[Pin]:
+def tracked(root: Path, *patterns: str) -> list[tuple[str, str]]:
+    """Path and text of the repository's files that match."""
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--", ":(glob)**/*compose*.yaml", ":(glob)**/*Dockerfile*", ".github/workflows"],
-        cwd=root, check=True, capture_output=True, text=True,
-    ).stdout  # fmt: skip
-    names = [name for name in listed.split("\0") if name]
-    return pins((name, (root / name).read_text(encoding="utf-8")) for name in names)
+        ["git", "ls-files", "-z", "--", *patterns], cwd=root, check=True, capture_output=True, text=True
+    ).stdout
+    return [(name, (root / name).read_text(encoding="utf-8")) for name in listed.split("\0") if name]
+
+
+def repository_pins(root: Path = REPO_ROOT) -> list[Pin]:
+    return pins(tracked(root, *PINNING))
 
 
 @dataclass(frozen=True)
@@ -286,13 +293,24 @@ def check(pin: Pin, get: Get) -> Result:
     return result
 
 
+def gh_api(*arguments: str) -> Any:
+    for pause in (5, 30, 0):
+        done = subprocess.run(["gh", "api", *arguments], capture_output=True, text=True)
+        if done.returncode == 0:
+            return json.loads(done.stdout)
+        time.sleep(pause)
+    raise UpstreamError(f"gh api {arguments[-1]}: {done.stderr.strip()[:300]}")
+
+
+def fetch_all(what: str) -> list[Any]:
+    """Every page of a list of GitHub's API."""
+    return [item for page in gh_api("--paginate", "--slurp", what) for item in page]
+
+
 def fetch(what: str) -> Any:
     """An answer of GitHub's API, or of another server when it is a whole address."""
     if not what.startswith("https://"):
-        done = subprocess.run(["gh", "api", what], capture_output=True, text=True)
-        if done.returncode != 0:
-            raise UpstreamError(f"gh api {what}: {done.stderr.strip()[:300]}")
-        return json.loads(done.stdout)
+        return gh_api(what)
     try:
         with urllib.request.urlopen(what, timeout=30) as answer:  # noqa: S310 - https only, see above
             return json.load(answer)
@@ -330,28 +348,47 @@ def issue(result: Result, run_url: str) -> tuple[str, str]:
     return title, "\n".join(lines)
 
 
-def labels(pin: Pin, owners: owners_mod.Owners) -> list[str]:
+def labels(files: Iterable[str]) -> list[str]:
     """The on-call, and who owns the files that pin the program."""
-    return [LABEL, *sorted({ON_CALL, *(owners.responsible_for(path) for path in pin.files)})]
+    owners = owners_mod.load_owners(REPO_ROOT / owners_mod.OWNERS_FILE)
+    responsible = {owners.responsible_for(path) for path in files} - {owners_mod.SHARED}
+    return [LABEL, *sorted({ON_CALL, *responsible})]
+
+
+def issue_bodies(repo: str, get_all: Get) -> list[str]:
+    """What the issues with the label say, the closed ones too."""
+    return [item["body"] or "" for item in get_all(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=100")]
 
 
 Create = Callable[[str, str, list[str]], None]
 
 
-def report(results: list[Result], repo: str, run_url: str, get: Get, create: Create) -> None:
+def opener(repo: str | None, create: bool) -> Create:
+    """Opens an issue, or only prints it."""
+
+    def opened(title: str, body: str, names: list[str]) -> None:
+        if not create:
+            print(f"--- would open an issue: {title} ({', '.join(names)})\n{body}\n")
+            return
+        command = ["gh", "api", f"repos/{repo}/issues", "--jq", ".html_url", "-f", f"title={title}"]
+        command += ["-f", f"body={body}", *(part for name in names for part in ("-f", f"labels[]={name}"))]
+        subprocess.run(command, check=True)
+
+    return opened
+
+
+def report(results: list[Result], repo: str, run_url: str, get_all: Get, create: Create) -> None:
     """Open an issue for every program with a finding that no issue names yet."""
     if not any(result.findings for result in results):
         return
-    earlier = get(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=100")
-    named = "\n".join(item["body"] or "" for item in earlier)
-    owners = owners_mod.load_owners(REPO_ROOT / owners_mod.OWNERS_FILE)
+    named = "\n".join(issue_bodies(repo, get_all))
     for result in results:
         if not result.findings:
             continue
         if all(f"]({finding.url})" in named for finding in result.findings):
             print(f"{result.program}: an issue names all of it already")
             continue
-        create(*issue(result, run_url), labels(result.pin, owners))
+        create(*issue(result, run_url), labels(result.pin.files))
 
 
 def print_result(result: Result) -> None:
@@ -366,7 +403,7 @@ def print_result(result: Result) -> None:
         print("  no security update that we lack")
 
 
-def main(argv: list[str] | None = None, get: Get = fetch) -> int:
+def main(argv: list[str] | None = None, get: Get = fetch, get_all: Get = fetch_all) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("check", help="ask the authors what they have published")
@@ -398,16 +435,8 @@ def main(argv: list[str] | None = None, get: Get = fetch) -> int:
         results.append(result)
         print_result(result)
 
-    def create(title: str, body: str, names: list[str]) -> None:
-        if not args.create:
-            print(f"--- would open an issue: {title} ({', '.join(names)})\n{body}\n")
-            return
-        command = ["gh", "api", f"repos/{args.repo}/issues", "--jq", ".html_url", "-f", f"title={title}"]
-        command += ["-f", f"body={body}", *(part for name in names for part in ("-f", f"labels[]={name}"))]
-        subprocess.run(command, check=True)
-
     if args.repo:
-        report(results, args.repo, os.environ.get("RUN_URL", "没有"), get, create)
+        report(results, args.repo, os.environ.get("RUN_URL", "没有"), get_all, opener(args.repo, args.create))
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     return 1 if errors else 0

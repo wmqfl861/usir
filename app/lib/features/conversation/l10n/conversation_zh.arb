@@ -8,7 +8,7 @@
   "@conversationNewMessages": {
     "description": "The line above the first message the user has not read."
   },
-  "conversationHandedOver": "以上是这部手机来到这里之前的消息，App 核实不了是谁写的。",
+  "conversationHandedOver": "以上是这台手机来到这里之前的消息，App 核实不了是谁写的。",
   "@conversationHandedOver": {
     "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
   },
@@ -630,7 +630,7 @@
   "@conversationNotInChannel": {
     "description": "In place of the field for writing."
   },
-  "conversationReadOnly": "这部手机现在只能查看，不能发送。",
+  "conversationReadOnly": "这台手机现在只能查看，不能发送。",
   "@conversationReadOnly": {
     "description": "In place of the field for writing while the account can only be read on this phone."
   },

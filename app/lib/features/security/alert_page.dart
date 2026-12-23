@@ -17,6 +17,7 @@ import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
 import '../moving/bring_over_page.dart';
+import '../recovery/recovery_page.dart';
 import 'intruder_page.dart';
 import 'l10n/security_localizations.dart';
 import 'log_out_page.dart';
@@ -43,6 +44,10 @@ class AlertPage extends StatelessWidget {
     SecurityAlert.updateNeeded => StepPage(
       heading: alertTitle(context, alert),
       intro: alertText(context, alert),
+    ),
+    SecurityAlert.recoveryMissing => const ChangeRecoveryPage(
+      has: RecoveryState.missing,
+      isReminder: true,
     ),
   };
 }

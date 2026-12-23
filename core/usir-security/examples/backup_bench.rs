@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How long a large backup takes, and how much memory:
-//! `docs/verification/09-migration-and-recovery.md`.
+//! How long a large backup takes, and how much memory, as a file and from
+//! phone to phone: `docs/verification/09-migration-and-recovery.md`.
 //!
 //! Each step is a run of its own, so that the peak memory is that of the
 //! step:
@@ -12,9 +12,18 @@
 //! cargo run --release -p usir-security --example backup_bench -- import DIR
 //! ```
 //!
-//! The archives are real ones on the disk, and only the server is not: the
-//! keys of an account take no more room in a large backup than in a small
-//! one.
+//! and each phone is one as well. The new one prints the link of its QR code,
+//! which the old one gets while the new one is still running:
+//!
+//! ```sh
+//! cargo run --release -p usir-security --example backup_bench -- receive DIR
+//! cargo run --release -p usir-security --example backup_bench -- send DIR LINK
+//! ```
+//!
+//! The archives are real ones on the disk, and so is the connection between
+//! the phones, over an interface of this machine with a private address. Only
+//! the server is not: the keys of an account take no more room in a large
+//! backup than in a small one.
 
 #![allow(clippy::disallowed_methods, reason = "it measures real time")]
 
@@ -25,16 +34,20 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use futures::executor::block_on;
+use futures::StreamExt as _;
 use serde_json::json;
+use usir_p2p::local::{LanConnector, LanTimeouts};
 use usir_security::backup::body::{BackupReader, BackupWriter, Entry};
 use usir_security::backup::export::Export;
 use usir_security::backup::file::{HEADER_BYTES, Header};
 use usir_security::backup::import::{Check, Import};
+use usir_security::links::{Link, Site};
+use usir_security::migration::{Migration, NewPhone, OldPhone, Rest, State};
 use usir_security::password::{KdfParams, Password};
 use usir_security::provider::DeviceIdentity;
 use usir_store::{ArchiveConfig, SqlArchive};
-use usir_testkit::clock::ManualClock;
+use usir_testkit::block_on;
+use usir_testkit::devlogin::DevClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::archive::{
@@ -57,6 +70,9 @@ const YEARS: i64 = 3 * 365 * 24 * 3_600_000;
 const PIECE: usize = 256 * 1024;
 const PASSWORD: &str = "a password for the benchmark";
 const FILE: &str = "backup.usir";
+const SERVER: &str = "hs1.usir.test";
+/// The account of both phones: a test vector of BIP39.
+const MNEMONIC: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -66,7 +82,9 @@ fn main() {
         ["fill", dir, messages, bytes] => block_on(fill(dir.as_ref(), number(messages), number(bytes))),
         ["export", dir] => block_on(export(dir.as_ref())),
         ["import", dir] => block_on(import(dir.as_ref())),
-        _ => panic!("fill DIR MESSAGES BYTES | export DIR | import DIR"),
+        ["receive", dir] => block_on(receive(dir.as_ref())),
+        ["send", dir, link] => block_on(send(dir.as_ref(), link)),
+        _ => panic!("fill DIR MESSAGES BYTES | export DIR | import DIR | receive DIR | send DIR LINK"),
     }
 }
 
@@ -152,14 +170,14 @@ async fn fill(dir: &Path, messages: usize, bytes: usize) {
 
 /// The identity of a phone with `archive`, and its client.
 fn phone(archive: &Arc<SqlArchive>) -> (FakeMatrix, FakeMatrixClient, DeviceIdentity) {
-    let server = FakeMatrix::new("hs1.usir.test");
+    let server = FakeMatrix::new(SERVER);
     let client = server.client();
     let identity = DeviceIdentity::new(
         Arc::new(client.clone()),
         Arc::new(client.clone()),
         Arc::new(MemorySecretStore::default()),
         archive.clone(),
-        Arc::new(ManualClock::new(Timestamp::from_millis(START + YEARS))),
+        Arc::new(DevClock),
         Arc::new(SeededRng::new(3)),
     );
     (server, client, identity)
@@ -174,7 +192,7 @@ async fn log_in(server: &FakeMatrix, client: &FakeMatrixClient, user: &UserId) {
 async fn export(dir: &Path) {
     let archive = open(&dir.join("old")).await;
     let (server, client, identity) = phone(&archive);
-    let own = identity.create_key_identity("hs1.usir.test", MnemonicLanguage::English);
+    let own = identity.create_key_identity(SERVER, MnemonicLanguage::English);
     let user = own.await.expect("a key identity").identity.user_id;
     log_in(&server, &client, &user).await;
     println!("打开存档: {}", peak_memory());
@@ -279,6 +297,89 @@ async fn import(dir: &Path) {
     let imported = import.end().await.expect("what is in it");
     println!("导入: {:.0} 秒，{}", begin.elapsed().as_secs_f64(), peak_memory());
     println!("{imported:?}");
+}
+
+/// A phone of the account `MNEMONIC`, with the `archive` that it opened.
+async fn phone_of_two(archive: &Arc<SqlArchive>) -> Arc<DeviceIdentity> {
+    let (server, client, identity) = phone(archive);
+    let own = identity.restore_key_identity(MNEMONIC, SERVER);
+    let user = own.await.expect("the key identity").user_id;
+    log_in(&server, &client, &user).await;
+    println!("打开存档: {}", peak_memory());
+    Arc::new(identity)
+}
+
+fn connector() -> Arc<LanConnector> {
+    let mut seed = [0; 8];
+    getrandom::fill(&mut seed).expect("random numbers");
+    let rng = Arc::new(SeededRng::new(u64::from_le_bytes(seed)));
+    Arc::new(LanConnector::new(Arc::new(DevClock), rng, LanTimeouts::default()))
+}
+
+async fn receive(dir: &Path) {
+    let archive = open(&dir.join("moved")).await;
+    let new = NewPhone {
+        connector: connector(),
+        identity: phone_of_two(&archive).await,
+        direct_chats: Arc::new(NoChats),
+        site: Site::OFFICIAL,
+    };
+    follow(new.receive(), "接收").await;
+}
+
+async fn send(dir: &Path, link: &str) {
+    let Ok(Link::Migration(code)) = Site::OFFICIAL.parse(link) else {
+        panic!("not the link of a QR code for moving");
+    };
+    let archive = open(&dir.join("old")).await;
+    let old = OldPhone {
+        connector: connector(),
+        identity: phone_of_two(&archive).await,
+        rest: Arc::new(NothingElse),
+    };
+    follow(old.send(code), "发送").await;
+}
+
+/// Everything else on the old phone.
+struct NothingElse;
+
+#[async_trait]
+impl Rest for NothingElse {
+    async fn stop(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn go_on(&self) {}
+}
+
+async fn follow(migration: Migration, what: &str) {
+    let mut states = migration.states();
+    let mut begin = Instant::now();
+    let mut size = None;
+    while let Some(state) = states.next().await {
+        match state {
+            State::ShowCode { link, .. } => println!("{}", *link),
+            State::Transferring { done, .. } => {
+                if size.is_none() {
+                    begin = Instant::now();
+                }
+                size = Some(done);
+            }
+            State::Done { imported } => {
+                let seconds = begin.elapsed().as_secs_f64();
+                let size = size.expect("it began") as f64;
+                println!(
+                    "{what} {:.2} GB: {seconds:.0} 秒，每秒 {:.0} MB，{}",
+                    size / 1e9,
+                    size / 1e6 / seconds,
+                    peak_memory()
+                );
+                println!("{imported:?}");
+            }
+            State::Failed { error } => panic!("{error}"),
+            State::Connecting | State::ShowDigits { .. } | State::EnterDigits => {}
+        }
+    }
 }
 
 fn after_header(dir: &Path) -> File {

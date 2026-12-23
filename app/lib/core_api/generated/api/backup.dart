@@ -335,8 +335,8 @@ class BackupInfo {
 /// password nor the account it names proves that: whoever writes a file
 /// chooses both. Only the keys in it do, which nobody else has.
 enum BackupOrigin {
-  /// The user: it holds the keys of the account that is logged in.
-  /// Everything can be imported.
+  /// The user: it holds the keys of the account that is logged in, which a
+  /// suspended one still is. Everything can be imported.
   own,
 
   /// It holds a key that this key identity has replaced. The user may have
@@ -411,7 +411,7 @@ sealed class MigrationState with _$MigrationState {
   const MigrationState._();
 
   /// The new phone shows this QR code for the old one to scan. A new one
-  /// comes before this one expires, and after an attempt that failed.
+  /// comes when this one expires, and after somebody else used it up.
   const factory MigrationState.showQrCode({
     /// The QR code.
     required MigrationQrCode code,

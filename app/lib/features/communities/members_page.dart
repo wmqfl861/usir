@@ -12,40 +12,28 @@ import 'member_parts.dart';
 
 /// Everybody in a community: the owner and the admins, the members, and
 /// those who are invited, with a way to find one among thousands.
-class MembersPage extends StatefulWidget {
+class MembersPage extends StatelessWidget {
   const MembersPage({super.key, required this.communityId});
 
   /// The community.
   final String communityId;
 
   @override
-  State<MembersPage> createState() => _MembersPageState();
-}
-
-class _MembersPageState extends State<MembersPage> {
-  final _find = TextEditingController();
-
-  @override
-  void dispose() {
-    _find.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => PageOfCommunity(
-    communityId: widget.communityId,
+    communityId: communityId,
     membersOnly: true,
     builder: (context, community) => UsirPage.custom(
       title: CommunitiesLocalizations.of(context).communitiesMembers,
       body: MembersValue(
-        communityId: widget.communityId,
-        builder: (context, members) => ListenableBuilder(
-          listenable: _find,
-          builder: (context, _) => ContentWidth(
+        communityId: communityId,
+        builder: (context, members) => MemberFinder(
+          // Only the owner and the admins have the account IDs.
+          byAccount: community.role != CommunityRole.member,
+          builder: (context, field, fits) => ContentWidth(
             child: Column(
               children: [
-                _field(context, community),
-                Expanded(child: _list(context, community, members)),
+                field,
+                Expanded(child: _list(context, community, members.where(fits))),
               ],
             ),
           ),
@@ -54,46 +42,18 @@ class _MembersPageState extends State<MembersPage> {
     ),
   );
 
-  Widget _field(BuildContext context, CommunityView community) {
-    final texts = CommunitiesLocalizations.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
-      child: TextField(
-        key: const Key('members.find'),
-        controller: _find,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          hintText: community.role == CommunityRole.member
-              ? texts.communitiesFindMember
-              : texts.communitiesFindMemberOrId,
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _find.text.isEmpty
-              ? null
-              : IconButton(
-                  key: const Key('members.clear'),
-                  tooltip: texts.communitiesFindClear,
-                  icon: const Icon(Icons.close),
-                  onPressed: _find.clear,
-                ),
-        ),
-      ),
-    );
-  }
-
   Widget _list(
     BuildContext context,
     CommunityView community,
-    List<MemberEntry> members,
+    Iterable<MemberEntry> members,
   ) {
     final texts = CommunitiesLocalizations.of(context);
-    final words = _find.text.trim().toLowerCase();
     final (team, others, invited) = (
       <MemberEntry>[],
       <MemberEntry>[],
       <MemberEntry>[],
     );
     for (final member in members) {
-      if (!_fits(member, words)) continue;
       final group = member.invited
           ? invited
           : member.role == CommunityRole.member
@@ -128,13 +88,6 @@ class _MembersPageState extends State<MembersPage> {
     );
   }
 
-  /// Whether [member] is one that the user may look for with [words]. Only
-  /// the owner and the admins have the account IDs.
-  bool _fits(MemberEntry member, String words) =>
-      words.isEmpty ||
-      (member.displayName?.toLowerCase().contains(words) ?? false) ||
-      (member.userId?.contains(words) ?? false);
-
   List<Widget> _group(
     String heading,
     List<MemberEntry> members, {
@@ -154,7 +107,7 @@ class _MembersPageState extends State<MembersPage> {
                 onTap: () => openPage<void>(
                   context,
                   MemberPage(
-                    communityId: widget.communityId,
+                    communityId: communityId,
                     memberId: member.handle,
                     name: member.displayName,
                   ),

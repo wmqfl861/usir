@@ -16,7 +16,7 @@
   "@communitiesEmptyHint": {
     "description": "Below communitiesEmpty: how to join a community."
   },
-  "communitiesReadOnly": "这部手机现在只能查看，不能加入社群，也不能发送。",
+  "communitiesReadOnly": "这台手机现在只能查看，不能加入社群，也不能发送。",
   "@communitiesReadOnly": {
     "description": "A line at the top of a page while the account can be read but not used, for example after a login on another phone."
   },
@@ -318,7 +318,7 @@
   "@communitiesBlockedText": {
     "description": "Follows the reason why the user is out of a community that a server blocked."
   },
-  "communitiesKept": "以前收到的内容还在这部手机上。",
+  "communitiesKept": "以前收到的内容还在这台手机上。",
   "@communitiesKept": {
     "description": "On the page of a community that the user is no longer in."
   },
@@ -650,11 +650,11 @@
       }
     }
   },
-  "communitiesLeaveOpenText": "以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。",
+  "communitiesLeaveOpenText": "以前收到的内容留在这台手机上，以后的消息不再收到。你随时可以再加入。",
   "@communitiesLeaveOpenText": {
     "description": "Explains communitiesLeaveTitle for an open community."
   },
-  "communitiesLeaveText": "以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。",
+  "communitiesLeaveText": "以前收到的内容留在这台手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。",
   "@communitiesLeaveText": {
     "description": "Explains communitiesLeaveTitle for a community that is not open."
   },
@@ -780,7 +780,7 @@
   "@communitiesFilesOlderFailed": {
     "description": "Below the group files, when older ones did not arrive; a tap tries again."
   },
-  "communitiesFilesHandedOver": "下面的文件在这部手机来到这里之前就有了，App 核实不了是谁上传的。",
+  "communitiesFilesHandedOver": "下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。",
   "@communitiesFilesHandedOver": {
     "description": "A line between the group files. The first file below it was handed over by an admin or came with the key backup."
   },

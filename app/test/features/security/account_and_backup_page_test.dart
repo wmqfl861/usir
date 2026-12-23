@@ -112,8 +112,11 @@ void main() {
   });
 
   testWidgets('says what is set, and what is not', (tester) async {
-    final phone = MockPhone.regular();
+    final phone = MockPhone.regular()
+      ..updateSecurity(alerts: [SecurityAlert.recoveryMissing]);
     await showOn(tester, phone, page());
+    // The page says it once, and not as something that happened.
+    expect(find.text('安全提醒'), findsNothing);
     expect(find.text('me@example.org'), findsOneWidget);
     expect(_valueOf(tester, 'account.guard'), '没有设');
     expect(_valueOf(tester, 'account.recovery'), '没有设');

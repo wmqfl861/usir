@@ -338,10 +338,7 @@ def addresses(name: str) -> list[str]:
         "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
         "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
-        # Among what is passed on there are pages, for a login in a browser: they run no
-        # script and are of another origin than the back end.
-        "@matrix path /_matrix/*",
-        "header @matrix >Content-Security-Policy"
+        "header @sandboxed >Content-Security-Policy"
         " \"sandbox; default-src 'none'; frame-ancestors 'none'\"",
         "header_up X-Usir-Client-Address {remote_host}",
         "header_up -X-Usir-Client-Address",
@@ -424,6 +421,15 @@ def test_nothing_else_of_synapse_is_passed_on() -> None:
     refused = CADDY_LINES.index("handle @internal {")
     assert CADDY_LINES[start + 1] == "handle {"
     assert CADDY_LINES[start + 2 : start + 4] == CADDY_LINES[refused + 1 : refused + 3]
+
+
+def test_no_page_but_the_back_end_runs_a_script() -> None:
+    # Among what is passed on are pages, for a login in a browser, and the files of others:
+    # what is opened as a page has the same address as the back end, but not its origin.
+    sandboxed = addresses("sandboxed")
+    passed_on = [*addresses("federation"), *addresses("client_address"), *addresses("served")]
+    free = [path for path in passed_on if not any(fnmatch(path, rule) for rule in sandboxed)]
+    assert free == [CONSOLE, f"{CONSOLE}/*"]
 
 
 def test_both_ingress_proxies_have_the_same_rules() -> None:

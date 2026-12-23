@@ -25477,8 +25477,9 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
 
   /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
   /// [`SecurityAlert::EarlierMessagesLost`] and
-  /// [`SecurityAlert::IdentityRebuilt`] go away with it; the others stay
-  /// until what they are about is settled.
+  /// [`SecurityAlert::IdentityRebuilt`] go away with it, and
+  /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
+  /// what they are about is settled.
   Future<void> dismissAlert({required SecurityAlert alert}) => RustLib
       .instance
       .api

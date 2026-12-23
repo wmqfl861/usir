@@ -126,7 +126,7 @@ void main() {
   ) async {
     final communities = _communities([_here]);
     await pumpPage(tester, signedIn(communities), _page);
-    expect(find.textContaining('这部手机过一会儿会接着发'), findsOneWidget);
+    expect(find.textContaining('这台手机过一会儿会接着发'), findsOneWidget);
     expect(keyStarting('complete.'), findsNothing);
   });
 
@@ -135,7 +135,7 @@ void main() {
     communities.inside.stopInvitesAt = ('routes', offline);
     await pumpPage(tester, signedIn(communities), _page);
     await _complete(tester, _completeNoor);
-    expect(_in(noor, find.textContaining('这部手机过一会儿会接着发')), findsOneWidget);
+    expect(_in(noor, find.textContaining('这台手机过一会儿会接着发')), findsOneWidget);
     expect(_in(noor, keyStarting('invite.')), findsNothing);
     expect(_completeNoor, findsNothing);
   });
@@ -147,7 +147,7 @@ void main() {
     final community = communities.inside;
     await pumpPage(tester, signedIn(communities), _page);
     expect(
-      _in(songci, find.textContaining('对方的加密身份变了，所以这部手机停了下来')),
+      _in(songci, find.textContaining('对方的加密身份变了，所以这台手机停了下来')),
       findsOneWidget,
     );
     await tapOn(tester, _completeSongci);

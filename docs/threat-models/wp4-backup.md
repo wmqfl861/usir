@@ -1,7 +1,7 @@
 # WP4 威胁模型：备份文件
 
 - 负责方：wp4
-- 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，认出是谁写的也用同一张表，连接、旧手机上的六位数字和逐步的做法随迁移协议补。
+- 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，导入的规则也一样；两台手机怎样互相认出来、旧手机上的六位数字和逐步的做法见 [wp4-migration.md](../protocol/wp4-migration.md)，它们的威胁在 [wp4-links.md](wp4-links.md) 的 T4 到 T7、T20 到 T23。
 - 依据：C7 的 [backup.md](../../contracts/formats/backup.md)、[identity.md](../../contracts/formats/identity.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的存档和各模块的导入（`core/usir-types/src/archive.rs`）；审核线程 2026-12-22 的两次评审：对草稿的（重要 2 条、一般 5 条、建议 12 条），连同它只照文字另写的一套读写程序和两个测试；对第二版的（2 处）。
 - 日期：2026-12-23
 
@@ -55,12 +55,12 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 | T8 | 联系人或者频道里的人发一条读不回来的消息，以后导出的备份整份都打不开（评审重要 2，有测试演示） | E | 一行读不出来只丢那一行，最后告诉用户有几条；写的一方每写一行先照读的办法读一遍，读不出来的不写，导出完就告诉用户，那时旧手机还在。收消息时也限制嵌套的层数：私聊 16 层（WP5），频道由 WP3 和 WP6 定 | `line-128-deep`、`line-not-utf-8`、`line-with-two-keys`、`value-not-an-object`；Rust `a_line_that_cannot_be_read_back_is_not_written` |
 | T9 | 正文写得不合规矩，让两个读取程序得出不同的内容，或者把文件写到不该写的地方：绝对路径、`..`、链接、重名、补零里藏内容、大小写成负数 | E | tar 只有一种写法：读的一方照名字和大小把头重写一遍，逐字节比较；名字的字符有限；认识的几项按固定的顺序各出现一次；读出来的内容只进存档，不按名字写文件。清单、种子和密钥按严格的规范 JSON 读 | `tar.json` 的 `refuse` 57 条；`body.json` 的 `manifest-twice`、`secrets-before-identity`、`archive-number-*`、`manifest-duplicate-key`；Python `test_the_tar_files_of_backups_agree_with_a_second_reader_and_tarfile` |
 | T10 | 用很大的一项或者很多不认识的名字占满内存 | E | 不压缩，读出来的不会比文件大；认识的一项最多 8 MiB，看到大小就拒绝；不认识的边读边丢，名字最多记 100 个 | `item-of-8-mib`、`item-over-8-mib`、`unknown-item-over-8-mib`；Rust `the_size_of_an_item_is_checked_before_its_content`、`changed_bodies_are_read_or_refused`（4000 份随机改过的正文，不崩溃） |
-| T11 | 拿着解了锁的手机导出一份，自己定密码 | F | 设了 App 锁的先过 App 锁，没有设的用手机自己的解锁验证，再选密码；另存密钥文件、查看或者准备新的密钥同样（C1 `security.rs` 的“The app lock”列出了全部） | 界面由 WP7 测 |
+| T11 | 拿着解了锁的手机导出一份，自己定密码 | F | 设了 App 锁的先过 App 锁，没有设的用手机自己的解锁验证，再选密码；另存密钥文件、查看或者准备新的密钥同样（C1 `security.rs` 的“The app lock”列出了全部） | App `app/test/features/backup/export_backup_page_test.dart`：nobody else can export the account |
 | T12 | 用户拿别人给的文件登录，登进的是别人的账号，以后写的话对方都看得到 | E | 登录之前显示是哪个账号，写明别人给的文件不要用来登录；登录以后服务器答的账号要和清单里的一样 | `app/test/features/keys/key_file_test.dart`（“shows whose account it is first”）；账号的比较随 C1 的登录补 |
 | T13 | 从文件看出是谁的、什么时候导出的：密钥文件常常放在网盘和邮箱里 | J | 文件头里没有账号 ID 和时间，默认的文件名里也没有；看得到的只有大小，密钥文件只有几 KB，看得出它是密钥文件 | 文件头的写法由 `seal` 的 4 条逐字节定住；默认的文件名：`app/test/features/keys/key_file_test.dart`（“is a backup once it has been read back”） |
 | T14 | 更新的 App 写的文件，旧 App 当成坏文件，用户就把它删了；或者悄悄漏掉读不懂的部分 | — | `newer_format` 和 `unsupported_version` 单独报，请用户更新 App；不认识的项、种类和秘密跳过，导入之后告诉用户更新了再导入一次，重复导入不会重复 | `version-10`、`version-2`、`unknown-items`、`unknown-kinds`、`unknown-secret` |
 | T15 | 自己的旧备份里有还没送达的消息，换了手机自己发出去，对方收到半年前的话，或者后来删掉的话 | — | 从备份文件来的待发消息停在“待发送”，用户点了才发；面对面迁移是现状，照旧自动发（WP5，第三阶段） | 从哪里来的如实告诉私聊引擎：Rust `the_direct_chats_take_their_own_rows`；停下来等用户随 WP5 的私聊引擎补 |
-| T16 | 只读打开别人给的文件时联网：取里面写的图片地址、做链接预览，对方就知道是谁、什么时候打开的 | E | 只读存档不联网，装在另一个存档里，账号的种子和密钥都不留 | 分开存放：Rust `a_backup_of_somebody_else_is_only_read`；不联网随 WP3 的只读打开和界面补：打开和列表归 WP7，会话的页面归 WP8 |
+| T16 | 只读打开别人给的文件时联网：取里面写的图片地址、做链接预览，对方就知道是谁、什么时候打开的 | E | 只读存档不联网，装在另一个存档里，账号的种子和密钥都不留 | 分开存放：Rust `a_backup_of_somebody_else_is_only_read`；界面打开、列出和阅读存档的代码里没有能联网的东西，每一页写明它是存档、证明不了什么：App `app/test/checks/source_rules_test.dart`、`app/test/features/backup/archive_page_test.dart`；核心库不联网随 WP3 的只读打开补 |
 | T17 | 备份里的声明被当成签好留着的那一份再发布，绑回早就不用的主公钥 | D、E | 只取它的 `ts`，而且要由文件里种子的密钥签名、链相同；原样再发布的只有本机存档里的那一份，那条记录登记成不带走 | `declaration-not-an-object`；Rust `the_next_declaration_is_later_than_the_one_in_the_backup`（别的链的不算） |
 | T18 | 自己的旧备份里，私聊的登记比服务器上的对方记录旧，导入之后又把消息加密给对方早就换掉的主公钥 | —，拿着对方旧密钥的人 | 会话的 `data` 和各模块的记录不直接写进存档，交给私聊引擎：比较登记的时间和对方记录的 `updated_ts`，新的算数（第二版评审） | 都从引擎那里过，一行也没有直接写进去：Rust `the_direct_chats_take_their_own_rows`；新旧的比较随 WP5 的私聊引擎补 |
 | T19 | 本人的旧备份让正在用的手机退回旧的加密身份：三把私钥被人拿走，用户重置了加密身份；服务器重新拿出重置之前的那一套，再放一台用旧私钥签好的设备进来，用户为了找回聊天记录导入自己的旧文件，手机就用回旧的那一套，什么也看不出来，之后的消息那台设备读得到（审核线程对 #603 的评审，重要 1，在真的 Synapse 上跑出来过） | A 加拿到旧私钥的人 | 这台手机认过自己的加密身份的，文件里的三把必须就是它认过的那一套，不管服务器给出什么；认过哪一套由 C2 自己记，不问服务器。还没有认过的新手机是 R2 | C2 的 `import_private_keys`（WP3 的 #603）；Rust `a_backup_from_before_a_reset` |

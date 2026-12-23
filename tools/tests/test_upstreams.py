@@ -343,7 +343,7 @@ def test_one_author_out_of_reach_does_not_keep_the_others_from_being_asked(
         return [] if "/issues?" in what else json.loads(json.dumps(SYNAPSE[what]))
 
     # On a branch: the issue is printed, not opened.
-    assert upstreams.main(["check", "--repo", "wmqfl861/usir"], get) == 1
+    assert upstreams.main(["check", "--repo", "wmqfl861/usir"], get, get) == 1
     out, err = capsys.readouterr()
     assert "--- would open an issue: 上游的安全更新：Synapse 1.167.1（现在用 1.167.0） (security-update, wp0, wp1)" in out
     assert err.splitlines() == [

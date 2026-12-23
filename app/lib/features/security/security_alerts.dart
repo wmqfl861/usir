@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
+import '../recovery/l10n/recovery_localizations.dart';
 import 'l10n/security_localizations.dart';
 
 /// What has happened, in a line.
@@ -18,6 +19,7 @@ String alertTitle(BuildContext context, SecurityAlert alert) {
     SecurityAlert.keyHistoryMissing => texts.securityAlertHistory,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadable,
     SecurityAlert.updateNeeded => texts.securityAlertUpdate,
+    SecurityAlert.recoveryMissing => texts.securityAlertRecovery,
   };
 }
 
@@ -33,16 +35,21 @@ String alertText(BuildContext context, SecurityAlert alert) {
     SecurityAlert.keyHistoryMissing => texts.securityAlertHistoryText,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadableText,
     SecurityAlert.updateNeeded => texts.securityAlertUpdateText,
+    SecurityAlert.recoveryMissing => RecoveryLocalizations.of(
+      context,
+    ).recoveryIntro,
   };
 }
 
-/// Danger when somebody else has the account in hand, a hint when only the
-/// convenience of the user is at stake.
+/// Danger when somebody else has the account in hand, a hint when nothing has
+/// to be done at once.
 Tone alertTone(SecurityAlert alert) => switch (alert) {
   SecurityAlert.keyLeaked || SecurityAlert.identityReplaced => Tone.danger,
   SecurityAlert.identityRebuilt ||
   SecurityAlert.oldKeyUsed ||
   SecurityAlert.keyHistoryMissing ||
   SecurityAlert.keyUnreadable => Tone.warning,
-  SecurityAlert.earlierMessagesLost || SecurityAlert.updateNeeded => Tone.info,
+  SecurityAlert.earlierMessagesLost ||
+  SecurityAlert.updateNeeded ||
+  SecurityAlert.recoveryMissing => Tone.info,
 };

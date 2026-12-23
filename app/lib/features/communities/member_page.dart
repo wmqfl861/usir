@@ -11,6 +11,7 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
+import '../community_admin/member_actions.dart';
 import '../messages/chat_actions.dart';
 import '../messages/chat_texts.dart';
 import '../messages/compose_request_page.dart';
@@ -24,7 +25,7 @@ import 'nickname_page.dart';
 
 /// What the user sees of a member of a community, and what they can do: ask
 /// for a private chat, or block them. Only the owner and the admins see the
-/// account here.
+/// account here, and what they can do to the member in the community.
 class MemberPage extends StatefulWidget {
   const MemberPage({
     super.key,
@@ -59,6 +60,12 @@ class _MemberPageState extends State<MemberPage> {
   void dispose() {
     _block.dispose();
     super.dispose();
+  }
+
+  void _onOut(String said) {
+    if (!mounted) return;
+    toast(context, said);
+    closePageOf<void>(context);
   }
 
   @override
@@ -137,6 +144,13 @@ class _MemberPageState extends State<MemberPage> {
                         name: member.displayName,
                       ),
                     ),
+            ),
+          if (member.actions.isNotEmpty)
+            MemberActions(
+              community: community,
+              member: member,
+              readOnly: readOnly,
+              onOut: _onOut,
             ),
           Section(
             children: [

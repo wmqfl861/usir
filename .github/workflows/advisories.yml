@@ -9,9 +9,11 @@
 #   servers  security updates of the programs that a server runs next to our own code:
 #            Synapse, PostgreSQL, Caddy, HAProxy, coturn, Valkey, Sygnal
 #            (tools/ci/upstreams.py).
+#   packages advisories about the npm and Dart packages in the lock files and the Python
+#            packages in the images of Synapse and Sygnal (tools/ci/advisories.py).
 #
 # A finding opens an issue for the integration on-call and the owner, and no second
-# one: rust while the first is open, servers also after it was closed.
+# one: rust while the first is open, servers and packages also after it was closed.
 #
 # Every deny.toml of the repository has a step here
 # (tools/tests/test_ci_workflow.py).
@@ -89,11 +91,38 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then create=(--create); else create=(); fi
           python3 tools/ci/upstreams.py check --repo "$GITHUB_REPOSITORY" "${create[@]}"
 
+  packages:
+    name: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml==6.0.5
+      # The images say which packages are in them.
+      - run: tools/dev/ci-docker-mirror.sh
+      # Fails when something could not be asked about, not when there is an advisory.
+      - name: ask GitHub's advisory database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # On a branch it only prints the issues.
+          if [ "$GITHUB_REF" = refs/heads/main ]; then create=(--create); else create=(); fi
+          python3 tools/ci/advisories.py check --repo "$GITHUB_REPOSITORY" "${create[@]}"
+
   report:
     name: report
-    needs: [rust, servers]
+    needs: [rust, servers, packages]
     # A job that ran into its time limit ends as cancelled, not failed.
-    if: ${{ !cancelled() && (needs.rust.result != 'success' || needs.servers.result != 'success') }}
+    if: >-
+      ${{ !cancelled() && (needs.rust.result != 'success' || needs.servers.result != 'success'
+      || needs.packages.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -105,6 +134,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUST: ${{ needs.rust.result }}
           SERVERS: ${{ needs.servers.result }}
+          PACKAGES: ${{ needs.packages.result }}
           CORE: ${{ needs.rust.outputs.core }}
           DIRECTORY: ${{ needs.rust.outputs.directory }}
         run: |
@@ -130,4 +160,7 @@ jobs:
           fi
           if [ "$SERVERS" != success ]; then
             report '服务器组件的安全更新没有查完' '有一个组件的上游没有问到，或者回答读不懂（见运行记录里的 error），请集成值守看一下。'
+          fi
+          if [ "$PACKAGES" != success ]; then
+            report '依赖包的安全公告没有查完' '有一个锁文件或镜像没有查成（见运行记录里的 error），请集成值守看一下。'
           fi

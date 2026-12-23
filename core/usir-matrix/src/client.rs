@@ -35,8 +35,8 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName,
-    OwnedUserId, RoomId as MatrixRoomId,
+    DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId,
+    OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomId as MatrixRoomId,
 };
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
@@ -76,7 +76,7 @@ use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Waiting};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::pause::{self, RotationPause};
-use crate::recovery::{self, Recovery};
+use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
 use crate::room_keys;
 use crate::senders::{Timeline, stored_identity};
@@ -1945,6 +1945,41 @@ impl CryptoGateway for MatrixClient {
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
         self.recovery()?.last_held_master_key().await
+    }
+
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        let user = self.own_user()?;
+        let machine = self.base.olm_machine().await;
+        let machine = machine
+            .as_ref()
+            .ok_or_else(|| UsirError::internal("sign: no crypto machine"))?;
+        // While this device holds the private master key, that one signs as
+        // well, which nobody asked for here.
+        let signatures = machine.sign(message).await.map_err(|e| store_error("sign", e))?;
+        let key_id = DeviceKeyId::from_parts(DeviceKeyAlgorithm::Ed25519, machine.device_id());
+        signatures
+            .get_signature(&user, &key_id)
+            .map(|signature| signature.to_bytes())
+            .ok_or_else(|| UsirError::internal("sign: no signature of this device"))
+    }
+
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        let user = self.own_user()?;
+        let encryption = self.client.encryption();
+        // One query for the identity and all devices of the account; those
+        // the server leaves out are gone from the store after it.
+        encryption
+            .request_user_identity(&user)
+            .await
+            .map_err(|e| sdk("query own devices", e))?;
+        let device: OwnedDeviceId = device.as_str().into();
+        let device = encryption
+            .get_device(&user, &device)
+            .await
+            .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
+        Ok(device
+            .and_then(|device| device.ed25519_key())
+            .map(|key| *key.as_bytes()))
     }
 
     async fn message_keys(

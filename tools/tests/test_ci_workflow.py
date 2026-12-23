@@ -262,9 +262,10 @@ def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> Non
     assert len(set(versions.values())) == 1, versions
 
 
-def test_the_daily_check_asks_for_updates_of_the_server_and_opens_issues_only_on_main(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("job", "tool"), [("servers", "upstreams"), ("packages", "advisories")])
+def test_the_daily_checks_open_issues_only_on_main(job: str, tool: str, tmp_path: Path) -> None:
     jobs = yaml.safe_load((WORKFLOWS / "advisories.yml").read_text(encoding="utf-8"))["jobs"]
-    step = jobs["servers"]["steps"][-1]
+    step = jobs[job]["steps"][-1]
     python = tmp_path / "python3"
     python.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
     python.chmod(0o755)
@@ -274,10 +275,11 @@ def test_the_daily_check_asks_for_updates_of_the_server_and_opens_issues_only_on
         command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]]
         return subprocess.run(command, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
-    assert run("refs/heads/main") == "tools/ci/upstreams.py check --repo o/r --create"
-    assert run("refs/heads/claude/wp0-trial") == "tools/ci/upstreams.py check --repo o/r"
-    assert jobs["servers"]["permissions"] == {"contents": "read", "issues": "write"}
-    assert set(jobs["report"]["needs"]) == {"rust", "servers"}
+    assert run("refs/heads/main") == f"tools/ci/{tool}.py check --repo o/r --create"
+    assert run("refs/heads/claude/wp0-trial") == f"tools/ci/{tool}.py check --repo o/r"
+    assert jobs[job]["permissions"] == {"contents": "read", "issues": "write"}
+    assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
+    assert f"needs.{job}.result != 'success'" in jobs["report"]["if"]
 
 
 def test_downloads_are_tried_again_when_the_server_cannot_be_reached() -> None:

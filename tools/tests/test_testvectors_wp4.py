@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
-sealed/, backup/ and oidc-nonce/reauth.json).
+sealed/, backup/, migration/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py, links_ref.py, sealed_ref.py and backup_ref.py
-produce these vectors with PyNaCl and the standard library. The tests here work them out
+tools/testvectors/wp4/identity_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and
+migration_ref.py produce these vectors with PyNaCl and the standard library. The tests here work them out
 another way: HKDF, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
 with HChaCha20 written out here, BIP-39 from the bit string, the known answers of the
 BIP-39 reference implementation, a strict JSON reader built on the hooks of the json
 module, a second verifier written from contracts/formats/identity.md, a second link reader
 built on urllib.parse and regular expressions from contracts/formats/links.md, a second
 reader of sealed records and of the record key written from
-contracts/formats/sealed-record.md, and a second reader of backup files written from
-contracts/formats/backup.md, with Python's tarfile as a third for the tar files.
+contracts/formats/sealed-record.md, a second reader of backup files written from
+contracts/formats/backup.md, with Python's tarfile as a third for the tar files, and a
+second reader of what two phones say face to face from docs/protocol/wp4-migration.md.
 """
 
 import base64
@@ -21,6 +22,7 @@ import io
 import ipaddress
 import json
 import re
+import struct
 import tarfile
 import unicodedata
 import urllib.parse
@@ -53,6 +55,9 @@ CHECKED_FILES = [
     "identity/rotation-proof.json",
     "identity/own-chain.json",
     "links/links.json",
+    "migration/digits.json",
+    "migration/frames.json",
+    "migration/hello.json",
     "oidc-nonce/reauth.json",
     "sealed/record-key.json",
     "sealed/sealed.json",
@@ -61,6 +66,7 @@ SPECS = {
     "backup": "contracts/formats/backup.md",
     "identity": "contracts/formats/identity.md",
     "links": "contracts/formats/links.md",
+    "migration": "docs/protocol/wp4-migration.md",
     "oidc-nonce": "contracts/formats/oidc-nonce.md",
     "sealed": "contracts/formats/sealed-record.md",
 }
@@ -1916,3 +1922,168 @@ def test_backup_files_agree_with_a_second_implementation() -> None:
         items = _untar(body)
         assert isinstance(items, list), case["id"]
         assert _read_backup_items(items) == _expected_outcome(case), case["id"]
+
+
+# ---------------------------------------------------------------------------
+# Two phones face to face (wp4-migration.md)
+
+
+def _check_hello(case: dict, public_key: bytes) -> str:
+    said = _strict_json(case["text"])
+    if not isinstance(said, dict) or not _within_limits(said):
+        return "malformed"
+    if said.get("ctx") != "usir:migration:v1":
+        return "wrong_ctx"
+    if type(said.get("v")) is int and said["v"] > 1:
+        return "unsupported_version"
+    of_device = case["device"] is not None
+    kinds = {"ctx": str, "v": int, "role": str, "user_id": str, "handshake": str, "sig": type(said.get("sig"))}
+    if of_device:
+        kinds["device_id"] = str
+    if of_device and said.get("role") == "old":
+        kinds["commit"] = str
+    if said.keys() != kinds.keys() or any(type(said[name]) is not kind for name, kind in kinds.items()):
+        return "malformed"
+    binary = {name: _unb64url(said[name]) for name in ("handshake", "commit") if name in said}
+    if said["v"] != 1 or said["role"] not in {"old", "new"} or any(len(b or b"") != 32 for b in binary.values()):
+        return "malformed"
+    device = case["device"] or {}
+    for reason, is_right in {
+        "wrong_role": said["role"] == case["role"],
+        "wrong_account": said["user_id"] == case["user_id"],
+        "wrong_handshake": said["handshake"] == case["handshake"],
+        "wrong_device": said.get("device_id") == device.get("is", said.get("device_id"))
+        and (said.get("device_id") != device.get("is_not") or not of_device),
+        "bad_sig_encoding": _sig_encoded(said["sig"]),
+        "bad_signature": _sig_encoded(said["sig"]) and _signature_ok(said, public_key),
+    }.items():
+        if not is_right:
+            return reason
+    return "valid"
+
+
+def test_hellos_agree_with_a_second_reader() -> None:
+    data = _load("migration/hello.json")
+    keys = {key["id"]: key for key in data["keys"]}
+    for key in keys.values():
+        private_key = _key(key["seed"])
+        assert private_key is not None and _key(key["public_key"]) == _public_key(private_key), key["id"]
+    results = set()
+    for case in data["read"]:
+        public_key = _key(case["public_key"])
+        assert public_key is not None
+        result = _check_hello(case, public_key)
+        assert result == case["result"], case["id"]
+        results.add(result)
+        assert case.get("commit") == (json.loads(case["text"]).get("commit") if result == "valid" else None), case["id"]
+    assert results == {
+        "valid",
+        "malformed",
+        "wrong_ctx",
+        "unsupported_version",
+        "wrong_role",
+        "wrong_account",
+        "wrong_handshake",
+        "wrong_device",
+        "bad_sig_encoding",
+        "bad_signature",
+    }
+    # What a phone says is canonical JSON of just these fields, signed.
+    for case in data["made"]:
+        said = _strict_json(case["text"])
+        fields = {name: case[name] for name in ("role", "user_id", "handshake", "device_id", "commit") if name in case}
+        assert said == {"ctx": "usir:migration:v1", "v": 1, **fields, "sig": said["sig"]}, case["id"]
+        assert case["text"] == json.dumps(said, separators=(",", ":"), sort_keys=True), case["id"]
+        private_key = _key(keys[case["key"]]["seed"])
+        assert private_key is not None
+        signature = Ed25519PrivateKey.from_private_bytes(private_key).sign(_signed_bytes(said))
+        assert said["sig"] == _b64url(signature), case["id"]
+    assert {(case["role"], "device_id" in case) for case in data["made"]} == {
+        (role, of_device) for role in ("old", "new") for of_device in (True, False)
+    }
+
+
+def test_digits_agree_with_a_second_count() -> None:
+    data = _load("migration/digits.json")
+    hello = {case["id"]: case for case in _load("migration/hello.json")["made"]}["regular-old"]
+    assert data["cases"][0]["commit"] == hello["commit"]
+    assert data["cases"][0]["handshake"] == hello["handshake"]
+    for case in data["cases"]:
+        handshake, old, new = (_unb64url(case[name]) for name in ("handshake", "old", "new"))
+        assert handshake and old and new and {len(handshake), len(old), len(new)} == {32}
+        bound = hashlib.sha256(b"".join([b"usir:migration-commit:v1", handshake, old]))
+        assert case["commit"] == _b64url(bound.digest()), case["id"]
+        hashed = hashlib.sha256(b"".join([b"usir:migration-digits:v1", handshake, old, new])).hexdigest()
+        assert case["digits"] == str(int(hashed[:16], 16) % 10**6).rjust(6, "0"), case["id"]
+    assert any(case["digits"].startswith("0") for case in data["cases"])
+    for case in data["typed"]:
+        narrow = case["text"].translate({0xFF10 + digit: str(digit) for digit in range(10)})
+        digits = re.sub("[^0-9]", "", narrow)
+        assert case["digits"] == (digits if len(digits) == 6 else None), case["id"]
+
+
+# The frames by their first byte: the name, and what the content has to be.
+_FRAME_OBJECTS = {
+    4: ("start", ["about_bytes"], []),
+    6: ("end", ["left_out"], []),
+    8: ("done", ["conversations", "left_out", "messages", "room_keys", "unsent"], ["needs_update"]),
+}
+
+
+def _read_frame(sent: bytes) -> dict | None:
+    kind, content = sent[:1], sent[1:]
+    match kind:
+        case b"\x01" if len(content) <= 4096:
+            try:
+                return {"type": "hello", "text": content.decode()}
+            except UnicodeDecodeError:
+                return None
+        case b"\x02" if len(content) == 32:
+            return {"type": "nonce", "bytes": content}
+        case b"\x03" if not content:
+            return {"type": "ready"}
+        case b"\x05" if content:
+            return {"type": "data", "bytes": content}
+        case b"\x07" if len(content) == 8:
+            return {"type": "taken", "bytes_taken": struct.unpack(">Q", content)[0]}
+        case b"\x09" if not content:
+            return {"type": "alive"}
+        case b"\x0a" if len(content) <= 64 and content.isascii():
+            known = content in (b"cancelled", b"not_own", b"wrong_digits")
+            return {"type": "stop", "reason": content.decode() if known else "failed"}
+        case b"\x04" | b"\x06" | b"\x08" if len(content) <= 4096:
+            name, counts, flags = _FRAME_OBJECTS[kind[0]]
+            try:
+                fields = _strict_json(content.decode())
+            except UnicodeDecodeError:
+                return None
+            if not isinstance(fields, dict) or not _within_limits(fields):
+                return None
+            is_count = {name: type(fields.get(name)) is int and fields[name] >= 0 for name in counts}
+            if not all(is_count.values()) or any(type(fields.get(name)) is not bool for name in flags):
+                return None
+            return {"type": name, **{name: fields[name] for name in counts + flags}}
+    return None
+
+
+def _written_frame(frame: dict) -> dict:
+    return {**frame, "bytes": _bytes_of(frame["bytes"])} if "bytes" in frame else frame
+
+
+def test_frames_agree_with_a_second_reader() -> None:
+    data = _load("migration/frames.json")
+    names = set()
+    for case in data["frames"]:
+        sent, frame = _bytes_of(case["sent"]), _written_frame(case["frame"])
+        assert _read_frame(sent) == frame, case["id"]
+        assert len(sent) <= 65_519
+        names.add(frame["type"])
+        if sent[0] in _FRAME_OBJECTS:
+            fields = {name: value for name, value in frame.items() if name != "type"}
+            assert sent[1:].decode() == json.dumps(fields, separators=(",", ":"), sort_keys=True), case["id"]
+    assert len(names) == 10
+    assert max(len(_bytes_of(case["sent"])) for case in data["frames"]) == 65_519
+    for case in data["read"]:
+        assert _read_frame(_bytes_of(case["sent"])) == _written_frame(case["frame"]), case["id"]
+    for case in data["refused"]:
+        assert _read_frame(_bytes_of(case["sent"])) is None, case["id"]

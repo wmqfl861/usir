@@ -84,8 +84,9 @@ class _Applications extends StatefulWidget {
 class _ApplicationsState extends State<_Applications> {
   late InviteRuns _runs;
 
-  /// Those that the user turned down on this page.
-  final _rejected = <JoinApplication>{};
+  /// Those that the user turned down on this page, and whether they banned
+  /// the applicant with that.
+  final _rejected = <JoinApplication, bool>{};
 
   String get _communityId => widget.community.communityId;
 
@@ -114,7 +115,7 @@ class _ApplicationsState extends State<_Applications> {
 
   Future<void> _onReject(JoinApplication application) async {
     final texts = CommunityAdminLocalizations.of(context);
-    final rejected = await openPage<bool>(
+    final banned = await openPage<bool>(
       context,
       ReasonPage(
         heading: texts.adminRejectHeading(
@@ -131,12 +132,18 @@ class _ApplicationsState extends State<_Applications> {
             reason: reason,
           ),
         ),
+        further: FurtherAction.ban(
+          context,
+          communityId: _communityId,
+          userId: application.userId,
+          action: texts.adminRejectAndBan,
+        ),
         describe: (context, error) =>
             InviteProblem.of(context, InviteKind.approval, error).text,
       ),
     );
-    if (mounted && (rejected ?? false)) {
-      setState(() => _rejected.add(application));
+    if (banned != null && mounted) {
+      setState(() => _rejected[application] = banned);
     }
   }
 
@@ -220,8 +227,12 @@ class _ApplicationsState extends State<_Applications> {
     final run = _runs[order];
     // Until the applicant is in, or on the way there, the application counts.
     if (run == null || !run.running && !run.entered) {
-      if (_rejected.contains(application)) {
-        return [NoticeCard(text: texts.adminRejected)];
+      if (_rejected[application] case final banned?) {
+        return [
+          NoticeCard(
+            text: banned ? texts.adminRejectedAndBanned : texts.adminRejected,
+          ),
+        ];
       }
       if (!waits) return [NoticeCard(text: texts.adminApplicationGone)];
     }
