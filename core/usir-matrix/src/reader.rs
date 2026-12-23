@@ -458,11 +458,8 @@ impl MatrixReader {
             .map_err(|e| UsirError::internal(format!("open the crypto machine: {e}")))
     }
 
-    /// Whether this device has the room key that `event` is encrypted with.
-    async fn has_key(&self, room: &RoomId, event: &EncryptedFields) -> UsirResult<bool> {
-        let Some(session_id) = &event.content.session_id else {
-            return Ok(false);
-        };
+    /// Whether this device has the room key `session_id` of `room`.
+    async fn has_key(&self, room: &RoomId, session_id: &str) -> UsirResult<bool> {
         let session = self
             .crypto
             .get_inbound_group_session(room, session_id)
@@ -545,7 +542,10 @@ impl EventReader for MatrixReader {
         let raw: Box<RawValue> = self.get(&path, &[], MOST_OF_AN_EVENT).await?;
         let fields: EncryptedFields = serde_json::from_str(raw.get()).map_err(|_| unreadable("rooms"))?;
         let found = if fields.event_type == "m.room.encrypted" {
-            if !self.has_key(&room_id, &fields).await? {
+            // A redacted message does not say which key it had.
+            if let Some(session_id) = &fields.content.session_id
+                && !self.has_key(&room_id, session_id).await?
+            {
                 self.receive_waiting().await?;
             }
             let encrypted: Raw<EncryptedEvent> = Raw::from_json(raw);

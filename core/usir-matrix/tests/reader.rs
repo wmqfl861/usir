@@ -279,6 +279,12 @@ fn asks_for_waiting_keys_and_sends_nothing() {
         ] {
             assert!(sync.contains(part), "{part} is missing: {sync}");
         }
+
+        // No key would help with a message that was redacted.
+        server.has(json!({ "type": "m.room.encrypted", "sender": BOB, "content": {} }));
+        let event = read(&config, &community()).await.expect("the event");
+        assert_eq!(event.encryption, EventEncryption::UnableToDecrypt);
+        assert_eq!(server.requests().len(), 1);
     });
 }
 
