@@ -83,4 +83,23 @@ void main() {
   test('the good server still gets requests after the bad ones', () async {
     expect((await ask(_good)).serverMs, isNotNull);
   });
+
+  test('EXPERIMENT real servers', () async {
+    for (final server in [
+      'https://valid-isrgrootx1.letsencrypt.org',
+      'https://valid-isrgrootx2.letsencrypt.org',
+      'https://letsencrypt.org',
+      'https://matrix.org',
+      'https://www.google.com',
+    ]) {
+      String result;
+      try {
+        result = 'ok, ${(await runSelfcheck(dir: dir, server: server)).serverMs} ms';
+      } on UsirError catch (e) {
+        result = e.message;
+      }
+      // ignore: avoid_print
+      print('USIR_SELFCHECK $server: $result');
+    }
+  });
 }
