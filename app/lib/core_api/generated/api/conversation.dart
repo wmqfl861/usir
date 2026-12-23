@@ -6,8 +6,1268 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'chats.dart';
+import 'community.dart';
+import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+
+import 'task.dart';
+part 'conversation.freezed.dart';
+
+// These functions are ignored because they are not marked as `pub`: `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Conversation>>
-abstract class Conversation implements RustOpaqueInterface {}
+abstract class Conversation implements RustOpaqueInterface {
+  /// Private chats: the user's answer to [`SendState::AsksForServer`], for
+  /// this one message. Allowed, it goes through the server; otherwise it
+  /// waits ([`WaitReason::MyChoice`]), and the user can still allow it
+  /// later. Does nothing for a message that went meanwhile. Allowing fails
+  /// with `USIR_CHAT_WRONG_STATE` when the peer keeps messages off the
+  /// server by now.
+  Future<void> answerServerQuestion({
+    required String messageId,
+    required bool allow,
+  });
+
+  /// Stops an attachment that is coming to this phone. It is
+  /// [`AttachmentState::Remote`] then, and goes on from where it was when
+  /// the user asks for it again. An own one that is on its way out the user
+  /// stops with [`Self::recall`].
+  Future<void> cancelDownload({required String messageId});
+
+  /// Private chats: the user says who of
+  /// [`ConversationState::other_accounts`] the peer is, for
+  /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
+  /// account alone. Only what the server shows speaks for it, so the app
+  /// advises to verify the peer in person first. Fails with
+  /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
+  /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+  Future<void> choosePeer({required String userId});
+
+  /// Deletes a message of a channel for everyone, as the owner or an admin
+  /// ([`MessageAction::Delete`]). Waits for the server; what
+  /// [`Self::recall`] says about who has kept it holds here too.
+  Future<void> delete({required String messageId});
+
+  /// Fetches an attachment, or goes on with one that broke off. Returns at
+  /// once; [`AttachmentInfo::state`] says how it goes, also when the app
+  /// leaves the conversation meanwhile. Does nothing for one that is here
+  /// or on its way.
+  Future<void> download({required String messageId});
+
+  /// The text that the user began here and has not sent.
+  Future<Draft?> draft();
+
+  /// Writes an attachment that is on this phone, decrypted, to the new file
+  /// `path`: where the user wants to keep it, or in the app's cache
+  /// directory to hand it to another app. The app deletes the latter again
+  /// when it starts next. Fails with `USIR_CLIENT_NOT_FOUND` when the
+  /// attachment is not here, and with `USIR_ARCHIVE_STORAGE_FULL`, with
+  /// nothing left at `path`, when the phone has no space for it.
+  Future<void> exportAttachment({
+    required String messageId,
+    required String path,
+  });
+
+  /// How a file would travel if the user sent it now, and how large it may
+  /// be; the app says so before it sends one. In a private chat this looks
+  /// for the peer's phone, which can take a few seconds. A file above the
+  /// limit is not sent: the message ends as [`SendState::Failed`].
+  Future<FileRoute> fileRoute();
+
+  /// Sends the content of a message as a new one, without the quote and
+  /// without a word about where it is from. Returns once the target has
+  /// stored it; an attachment that is not on this phone comes here first,
+  /// which can take a while. Fails as [`Self::send`] does in the target.
+  Future<void> forward({required String messageId, required ForwardTarget to});
+
+  /// The user has seen this message and everything before it. Nobody else
+  /// learns that.
+  Future<void> markRead({required String messageId});
+
+  /// The bytes of an image or a voice message that is on this phone
+  /// ([`AttachmentState::Local`]). Fails with `USIR_CLIENT_NOT_FOUND` when
+  /// it is not, and with `USIR_CLIENT_INVALID_INPUT` for any other file,
+  /// which may be too large for the memory: that one the app exports.
+  Future<Uint8List> media({required String messageId});
+
+  /// Opens a window on the messages. A page has one at a time: to go
+  /// somewhere else it opens another one and disposes of the first.
+  Future<MessageWindow> openWindow({required WindowStart start});
+
+  /// Takes a message of this account back. One that never left this phone
+  /// goes away without a trace. Any other shows as
+  /// [`MessageContent::Recalled`] from now on, and the other phones and the
+  /// servers are told as soon as they can be reached. The app says that this
+  /// binds only the official app: who has seen or kept the message still
+  /// has it.
+  Future<void> recall({required String messageId});
+
+  /// Keeps what the user has begun to write, on this phone only; `None`
+  /// forgets it. Sending does not touch it: the app sets it.
+  Future<void> saveDraft({Draft? draft});
+
+  /// Sends a message and gives its ID; see "Sending" above. When the window
+  /// does not reach the latest message, the app opens one that does. Fails,
+  /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for
+  /// anything that is not as [`NewContent`] says and for a file that cannot
+  /// be read, and with one of the codes above while
+  /// [`ConversationState::no_send`] has a reason other than
+  /// [`NoSendReason::ChatAlert`].
+  Future<String> send({required NewMessage message});
+
+  /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
+  /// now. Does nothing for one that went meanwhile.
+  Future<void> sendNow({required String messageId});
+
+  /// Sets [`MuteState::mentions`]. Fails with `USIR_CLIENT_UNSUPPORTED`
+  /// where there is no such choice.
+  Future<void> setMentionAlerts({required bool enabled});
+
+  /// Turns the notifications off or on: of the private chat, or of the
+  /// whole community that the channel is in.
+  Future<void> setMuted({required bool muted});
+
+  /// What the app shows besides the messages: the current state first,
+  /// then every change.
+  Stream<ConversationState> state();
+
+  /// A small version of an image for the list, at most 800 pixels a side
+  /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
+  /// server or the peer's phone when it is not here yet, whatever
+  /// [`AttachmentInfo::state`] says about the image itself; fails when it
+  /// cannot come now.
+  Future<Uint8List> thumbnail({required String messageId});
+
+  /// How far an attachment is on its way to or from this phone: the current
+  /// progress first, then every update, about ten times a second at most.
+  /// Ends when nothing is on its way (any more), at once if nothing is.
+  /// `done` and `total` count bytes. `stage` is
+  ///
+  /// - `prepare`: storing the user's file and making images smaller;
+  /// - `upload`: leaving this phone;
+  /// - `download`: coming to it.
+  Stream<TaskProgress> transferProgress({required String messageId});
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MessageWindow>>
+abstract class MessageWindow implements RustOpaqueInterface {
+  /// What lies beyond the ends: the current state first, then every
+  /// change. A change that goes with one of [`Self::items`] comes after
+  /// it.
+  Stream<WindowEdges> edges();
+
+  /// Asks the server for the messages that are missing at a
+  /// [`TimelineItem::Gap`], up to 100 of them, the newest first: those
+  /// that the user reaches first when scrolling back. Returns when they
+  /// are here or did not come; the item says which, and stays while
+  /// some are still missing.
+  Future<void> fillGap({required String gapId});
+
+  /// The items: up to 100 around [`Self::place`] first, then every change.
+  Stream<List<TimelineDiff>> items();
+
+  /// Brings up to 100 newer items, as [`Self::load_older`] does at the
+  /// other end.
+  Future<void> loadNewer();
+
+  /// Brings up to 100 older items. Returns when they are here or did not
+  /// come; [`WindowEdges::older`] says which. Does nothing while they are
+  /// on their way and at the end.
+  Future<void> loadOlder();
+
+  /// Where the user starts to read; does not change.
+  WindowPlace place();
+}
+
+/// The file of an image, a voice message or a file.
+class AttachmentInfo {
+  /// Its name, as the sender gave it, without a path, control characters
+  /// and characters that turn the direction of the text.
+  final String? name;
+
+  /// Its size in bytes, as the sender gave it.
+  final BigInt? size;
+
+  /// Its media type, as the sender gave it, such as `application/pdf`.
+  final String? mediaType;
+
+  /// Where it is.
+  final AttachmentState state;
+
+  const AttachmentInfo({
+    this.name,
+    this.size,
+    this.mediaType,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ size.hashCode ^ mediaType.hashCode ^ state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AttachmentInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          size == other.size &&
+          mediaType == other.mediaType &&
+          state == other.state;
+}
+
+@freezed
+sealed class AttachmentState with _$AttachmentState {
+  const AttachmentState._();
+
+  /// Not on this phone. [`Conversation::download`] brings it.
+  const factory AttachmentState.remote() = AttachmentState_Remote;
+
+  /// Coming to this phone or leaving it
+  /// ([`Conversation::transfer_progress`]).
+  const factory AttachmentState.transferring() = AttachmentState_Transferring;
+
+  /// Private chats: broken off, or not begun, because the peer's phone
+  /// cannot be reached. It goes on from where it was by itself.
+  const factory AttachmentState.paused() = AttachmentState_Paused;
+
+  /// On this phone.
+  const factory AttachmentState.local() = AttachmentState_Local;
+
+  /// It did not come. The app offers [`Conversation::download`] again.
+  const factory AttachmentState.failed({
+    /// Why.
+    required UsirError error,
+  }) = AttachmentState_Failed;
+
+  /// Neither on this phone nor anywhere it could come from: the server
+  /// deleted it, or it went from phone to phone and the user removed it
+  /// here.
+  const factory AttachmentState.gone() = AttachmentState_Gone;
+}
+
+/// What the app shows of a conversation besides its messages.
+class ConversationState {
+  /// Why the user cannot send here now; `None` when they can. The app
+  /// shows the reason in place of the input bar.
+  final NoSendReason? noSend;
+
+  /// Messages of others that the user has not read, as far as this phone
+  /// has them: what fills a [`TimelineItem::Gap`] can add to it.
+  final int unread;
+
+  /// How many of those mention the user, by name or together with
+  /// everyone. Always 0 in a private chat.
+  final int unreadMentions;
+
+  /// Its notifications.
+  final MuteState mute;
+
+  /// Whether the user may mention everyone
+  /// ([`MentionTarget::Everyone`]).
+  final bool mayMentionEveryone;
+
+  /// Private chats: the accounts in the room that do not belong there. With
+  /// [`ChatAlert::ExtraAccount`] the app names them and says that they
+  /// cannot read the messages. With [`ChatAlert::PeerChoiceNeeded`] these
+  /// are the accounts that the user chooses the peer from
+  /// ([`Conversation::choose_peer`]).
+  final List<RoomAccount> otherAccounts;
+
+  const ConversationState({
+    this.noSend,
+    required this.unread,
+    required this.unreadMentions,
+    required this.mute,
+    required this.mayMentionEveryone,
+    required this.otherAccounts,
+  });
+
+  @override
+  int get hashCode =>
+      noSend.hashCode ^
+      unread.hashCode ^
+      unreadMentions.hashCode ^
+      mute.hashCode ^
+      mayMentionEveryone.hashCode ^
+      otherAccounts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConversationState &&
+          runtimeType == other.runtimeType &&
+          noSend == other.noSend &&
+          unread == other.unread &&
+          unreadMentions == other.unreadMentions &&
+          mute == other.mute &&
+          mayMentionEveryone == other.mayMentionEveryone &&
+          otherAccounts == other.otherAccounts;
+}
+
+/// A text that the user began and has not sent.
+class Draft {
+  /// The text.
+  final String text;
+
+  /// Whom it mentions and where.
+  final List<Mention> mentions;
+
+  /// The message it answers.
+  final String? replyTo;
+
+  const Draft({required this.text, required this.mentions, this.replyTo});
+
+  @override
+  int get hashCode => text.hashCode ^ mentions.hashCode ^ replyTo.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Draft &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          mentions == other.mentions &&
+          replyTo == other.replyTo;
+}
+
+/// What a file that the user sends now can expect.
+class FileRoute {
+  /// Private chats: how it would travel now; `None` when it would wait for
+  /// the peer's phone. `None` in a channel, whose files all go through the
+  /// server.
+  final MessagePath? path;
+
+  /// The largest file that this way takes, in bytes; `None` for no limit.
+  final BigInt? maxBytes;
+
+  const FileRoute({this.path, this.maxBytes});
+
+  @override
+  int get hashCode => path.hashCode ^ maxBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileRoute &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          maxBytes == other.maxBytes;
+}
+
+@freezed
+sealed class ForwardTarget with _$ForwardTarget {
+  const ForwardTarget._();
+
+  /// A private chat.
+  const factory ForwardTarget.chat({
+    /// The chat (`ChatSummary::chat_id`).
+    required String chatId,
+  }) = ForwardTarget_Chat;
+
+  /// A channel.
+  const factory ForwardTarget.channel({
+    /// The community.
+    required String communityId,
+
+    /// The channel's key.
+    required String key,
+  }) = ForwardTarget_Channel;
+}
+
+@freezed
+sealed class GapState with _$GapState {
+  const GapState._();
+
+  /// Not asked for. The app calls [`MessageWindow::fill_gap`] when the user
+  /// scrolls near the gap.
+  const factory GapState.open() = GapState_Open;
+
+  /// On their way.
+  const factory GapState.loading() = GapState_Loading;
+
+  /// They did not come. As with [`WindowEdge::Failed`] the app asks again
+  /// when the user taps it.
+  const factory GapState.failed({
+    /// Why.
+    required UsirError error,
+  }) = GapState_Failed;
+}
+
+@freezed
+sealed class HistoryStart with _$HistoryStart {
+  const HistoryStart._();
+
+  /// This is the first message.
+  const factory HistoryStart.beginning() = HistoryStart_Beginning;
+
+  /// The server has deleted what is older, and this phone does not have
+  /// it.
+  const factory HistoryStart.deleted() = HistoryStart_Deleted;
+
+  /// The channel shows only what came after the user joined.
+  const factory HistoryStart.joined({
+    /// Why.
+    required SinceJoinedReason reason,
+  }) = HistoryStart_Joined;
+
+  /// The backup file has nothing older.
+  const factory HistoryStart.archive() = HistoryStart_Archive;
+}
+
+/// What happened to the membership of somebody.
+enum MemberChange {
+  /// Joined.
+  joined,
+
+  /// Left.
+  left,
+
+  /// Was removed.
+  removed,
+
+  /// Was banned.
+  banned,
+}
+
+/// Somebody that a text mentions.
+class Mention {
+  /// Where the mention begins in the text, counted in UTF-16 code units,
+  /// as Dart does.
+  final int start;
+
+  /// Where it ends: the position after its last code unit.
+  final int end;
+
+  /// Whom it mentions.
+  final MentionTarget target;
+
+  const Mention({required this.start, required this.end, required this.target});
+
+  @override
+  int get hashCode => start.hashCode ^ end.hashCode ^ target.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Mention &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          end == other.end &&
+          target == other.target;
+}
+
+@freezed
+sealed class MentionTarget with _$MentionTarget {
+  const MentionTarget._();
+
+  /// Everyone in the channel.
+  const factory MentionTarget.everyone() = MentionTarget_Everyone;
+
+  /// The user. In received messages only.
+  const factory MentionTarget.me() = MentionTarget_Me;
+
+  /// A member of the community.
+  const factory MentionTarget.member({
+    /// The member's handle, as in [`MessageSender::member_id`].
+    required String memberId,
+  }) = MentionTarget_Member;
+}
+
+/// Something the user may do with a message.
+enum MessageAction {
+  /// Answer it, quoting it ([`NewMessage::reply_to`]).
+  quote,
+
+  /// Send its content on ([`Conversation::forward`]).
+  forward,
+
+  /// Take the own message back ([`Conversation::recall`]).
+  recall,
+
+  /// Delete it for everyone: the owner and the admins, in a channel
+  /// ([`Conversation::delete`]).
+  delete,
+
+  /// Report it.
+  report,
+
+  /// Send it now: it failed, or came with a backup file
+  /// ([`Conversation::send_now`]).
+  sendNow,
+
+  /// Let this one go through the server although the user turned that off
+  /// ([`Conversation::answer_server_question`]).
+  allowServer,
+}
+
+@freezed
+sealed class MessageContent with _$MessageContent {
+  const MessageContent._();
+
+  /// Text, to be shown as it is: it has no markup.
+  const factory MessageContent.text({
+    /// The text.
+    required String text,
+
+    /// Whom it mentions and where, in the order of the text.
+    required List<Mention> mentions,
+  }) = MessageContent_Text;
+
+  /// An image.
+  const factory MessageContent.image({
+    /// The file.
+    required AttachmentInfo file,
+
+    /// Its width in pixels once turned upright. With `height` the app
+    /// leaves the right space before it has the image. `None` when the
+    /// sender gave none, or one that makes no sense.
+    int? width,
+
+    /// Its height in pixels once turned upright, as `width`.
+    int? height,
+  }) = MessageContent_Image;
+
+  /// A voice message.
+  const factory MessageContent.voice({
+    /// The file.
+    required AttachmentInfo file,
+
+    /// Its length.
+    int? durationMs,
+
+    /// Its loudness over the length, evenly spaced, each from 0 to 100;
+    /// at most 100 values, and none when the sender gave none.
+    required Uint8List waveform,
+  }) = MessageContent_Voice;
+
+  /// Any other file: videos too, and images that are too large to show.
+  const factory MessageContent.file({
+    /// The file.
+    required AttachmentInfo file,
+  }) = MessageContent_File;
+
+  /// It was taken back or deleted. The content is gone, and with it what it
+  /// quoted and whom it mentioned: [`MessageView::quote`] is `None` and
+  /// [`MessageView::mentions_me`] is false.
+  const factory MessageContent.recalled({
+    /// Who did it.
+    required RecalledBy by,
+  }) = MessageContent_Recalled;
+
+  /// This phone cannot read it.
+  const factory MessageContent.unreadable({
+    /// Why.
+    required UnreadableReason reason,
+  }) = MessageContent_Unreadable;
+
+  /// Nobody vouches for who wrote it, so the server could have. The app
+  /// shows a line that says so, without a name or a picture, and the text
+  /// only when the user asks for it. Only in the channels of an encrypted
+  /// community; private chats leave such messages out.
+  const factory MessageContent.unvouched({
+    /// Why.
+    required UnvouchedReason reason,
+
+    /// The text, if it is a text; anything else does not show.
+    String? text,
+  }) = MessageContent_Unvouched;
+
+  /// A kind this version of the app does not know.
+  const factory MessageContent.unknown() = MessageContent_Unknown;
+}
+
+/// Who sent a message.
+class MessageSender {
+  /// In a channel the member's opaque handle in the community's member list
+  /// (`MemberEntry::handle`), also of one who is no longer in it; in a
+  /// private chat an opaque name for each of the two. Never an account ID.
+  final String memberId;
+
+  /// The nickname in the community, or in a private chat the display name.
+  final String? name;
+
+  /// The picture, an `mxc://` URI, for fetching the picture only.
+  final String? avatar;
+
+  /// The role in the community; `None` in a private chat, and for one who
+  /// is no longer in the community.
+  final CommunityRole? role;
+
+  const MessageSender({
+    required this.memberId,
+    this.name,
+    this.avatar,
+    this.role,
+  });
+
+  @override
+  int get hashCode =>
+      memberId.hashCode ^ name.hashCode ^ avatar.hashCode ^ role.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageSender &&
+          runtimeType == other.runtimeType &&
+          memberId == other.memberId &&
+          name == other.name &&
+          avatar == other.avatar &&
+          role == other.role;
+}
+
+/// One message as the app shows it.
+class MessageView {
+  /// Opaque; constant from the moment [`Conversation::send`] gives it.
+  final String messageId;
+
+  /// Who sent it. `None` when nobody vouches for that
+  /// ([`MessageContent::Unvouched`]).
+  final MessageSender? sender;
+
+  /// This account sent it.
+  final bool outgoing;
+
+  /// When it was sent, milliseconds since the Unix epoch: by the clock of
+  /// the sender's server in a channel, by the one of the sender's phone in
+  /// a private chat.
+  final PlatformInt64 sentAtMs;
+
+  /// What it says.
+  final MessageContent content;
+
+  /// The message it answers.
+  final Quote? quote;
+
+  /// Whether it mentions the user, by name or together with everyone.
+  final bool mentionsMe;
+
+  /// Why it is less certain who wrote it; `None` when this phone checked
+  /// that.
+  final UnprovenReason? unproven;
+
+  /// How far a message of this account is; `None` for those of others.
+  final SendState? sending;
+
+  /// Private chats: how it travelled. `None` while it waits on this phone,
+  /// and in channels, whose messages all go through the servers.
+  final MessagePath? path;
+
+  /// What the user may do with it now. Copying a text and opening an
+  /// attachment are always possible and not listed.
+  final List<MessageAction> actions;
+
+  const MessageView({
+    required this.messageId,
+    this.sender,
+    required this.outgoing,
+    required this.sentAtMs,
+    required this.content,
+    this.quote,
+    required this.mentionsMe,
+    this.unproven,
+    this.sending,
+    this.path,
+    required this.actions,
+  });
+
+  @override
+  int get hashCode =>
+      messageId.hashCode ^
+      sender.hashCode ^
+      outgoing.hashCode ^
+      sentAtMs.hashCode ^
+      content.hashCode ^
+      quote.hashCode ^
+      mentionsMe.hashCode ^
+      unproven.hashCode ^
+      sending.hashCode ^
+      path.hashCode ^
+      actions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageView &&
+          runtimeType == other.runtimeType &&
+          messageId == other.messageId &&
+          sender == other.sender &&
+          outgoing == other.outgoing &&
+          sentAtMs == other.sentAtMs &&
+          content == other.content &&
+          quote == other.quote &&
+          mentionsMe == other.mentionsMe &&
+          unproven == other.unproven &&
+          sending == other.sending &&
+          path == other.path &&
+          actions == other.actions;
+}
+
+/// The notifications of a private chat, or of a community: all its channels
+/// share one setting.
+class MuteState {
+  /// Notifications are off.
+  final bool muted;
+
+  /// Whether a message that mentions the user still notifies while
+  /// `muted` is set. `None` where there is no such choice: in private
+  /// chats, and in encrypted communities, whose servers cannot see whom a
+  /// message mentions.
+  final bool? mentions;
+
+  const MuteState({required this.muted, this.mentions});
+
+  @override
+  int get hashCode => muted.hashCode ^ mentions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MuteState &&
+          runtimeType == other.runtimeType &&
+          muted == other.muted &&
+          mentions == other.mentions;
+}
+
+@freezed
+sealed class NewContent with _$NewContent {
+  const NewContent._();
+
+  /// Text.
+  const factory NewContent.text({
+    /// 1 to 10,000 characters (Unicode scalar values), without the white
+    /// space around them, which the core library takes away.
+    required String text,
+
+    /// Whom it mentions, at most 50 members besides everyone, and where
+    /// in the text as it is given here.
+    required List<Mention> mentions,
+  }) = NewContent_Text;
+
+  /// An image.
+  const factory NewContent.image({
+    /// The copy: a JPEG, PNG, WebP or GIF file. The core library cannot
+    /// read any other kind, nor take out where the picture was taken, so
+    /// the app turns such a one, HEIC for example, into a JPEG first.
+    required String path,
+
+    /// Send the original instead of a smaller version. Where the picture
+    /// was taken and with what is taken out either way.
+    required bool original,
+  }) = NewContent_Image;
+
+  /// A voice message.
+  const factory NewContent.voice({
+    /// The copy: AAC in an MP4 container, which phones of both systems
+    /// record and play.
+    required String path,
+
+    /// Its length.
+    required int durationMs,
+
+    /// As in [`MessageContent::Voice`].
+    required Uint8List waveform,
+  }) = NewContent_Voice;
+
+  /// Any other file.
+  const factory NewContent.file({
+    /// The copy.
+    required String path,
+
+    /// The name that the other side sees.
+    required String name,
+  }) = NewContent_File;
+}
+
+/// What [`Conversation::send`] sends.
+class NewMessage {
+  /// What it says.
+  final NewContent content;
+
+  /// The message it answers.
+  final String? replyTo;
+
+  const NewMessage({required this.content, this.replyTo});
+
+  @override
+  int get hashCode => content.hashCode ^ replyTo.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewMessage &&
+          runtimeType == other.runtimeType &&
+          content == other.content &&
+          replyTo == other.replyTo;
+}
+
+@freezed
+sealed class NoSendReason with _$NoSendReason {
+  const NoSendReason._();
+
+  /// A private chat that is not active: its request waits or was
+  /// declined, or the peer left (`ChatSummary::state`).
+  const factory NoSendReason.chatNotActive() = NoSendReason_ChatNotActive;
+
+  /// This account blocked the peer of the private chat.
+  const factory NoSendReason.peerBlocked() = NoSendReason_PeerBlocked;
+
+  /// Nothing goes out in the private chat until the user has dealt with
+  /// this alert. It can come up at any moment, so
+  /// [`Conversation::send`] still takes a message in, and it waits with
+  /// those that waited already ([`WaitReason::PeerIdentity`]).
+  const factory NoSendReason.chatAlert({
+    /// The alert; never [`ChatAlert::ExtraAccount`], which stops
+    /// nothing, and never [`ChatAlert::IdentityUpdating`], which passes
+    /// by itself within a minute.
+    required ChatAlert alert,
+  }) = NoSendReason_ChatAlert;
+
+  /// Only the owner and the admins post in this channel.
+  const factory NoSendReason.adminsOnly() = NoSendReason_AdminsOnly;
+
+  /// Everyone but the owner and the admins is muted.
+  const factory NoSendReason.mutedAll() = NoSendReason_MutedAll;
+
+  /// The user is muted in the community.
+  const factory NoSendReason.muted({
+    /// Until when, milliseconds since the Unix epoch.
+    required PlatformInt64 untilMs,
+  }) = NoSendReason_Muted;
+
+  /// The user is not in the channel: not yet, or not any more. The
+  /// community's view says why (`CommunityView::state`,
+  /// `ChannelView::access`).
+  const factory NoSendReason.notInChannel() = NoSendReason_NotInChannel;
+
+  /// The account can only be read on this phone
+  /// (`SessionPhase::ReadOnly`).
+  const factory NoSendReason.accountReadOnly() = NoSendReason_AccountReadOnly;
+
+  /// The conversation is from a backup file.
+  const factory NoSendReason.archive() = NoSendReason_Archive;
+}
+
+/// The message that another one answers.
+class Quote {
+  /// The quoted message; the app goes to it with
+  /// [`WindowStart::Message`].
+  final String messageId;
+
+  /// What it says as far as this phone knows. `None` when it has never seen
+  /// the message, and when nobody vouches for who wrote it
+  /// ([`MessageContent::Unvouched`]): an answer must not turn what a server
+  /// could have made up into somebody's words.
+  final QuotedMessage? quoted;
+
+  const Quote({required this.messageId, this.quoted});
+
+  @override
+  int get hashCode => messageId.hashCode ^ quoted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Quote &&
+          runtimeType == other.runtimeType &&
+          messageId == other.messageId &&
+          quoted == other.quoted;
+}
+
+/// What the app shows of a quoted message. It changes with the message: once
+/// that is recalled, nothing of it stays here.
+class QuotedMessage {
+  /// The name of its sender, as in [`MessageSender::name`].
+  final String? senderName;
+
+  /// This account sent it.
+  final bool outgoing;
+
+  /// What it is.
+  final PreviewKind kind;
+
+  /// The beginning of the text, or the name of the file; `None` for the
+  /// other kinds.
+  final String? text;
+
+  const QuotedMessage({
+    this.senderName,
+    required this.outgoing,
+    required this.kind,
+    this.text,
+  });
+
+  @override
+  int get hashCode =>
+      senderName.hashCode ^ outgoing.hashCode ^ kind.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QuotedMessage &&
+          runtimeType == other.runtimeType &&
+          senderName == other.senderName &&
+          outgoing == other.outgoing &&
+          kind == other.kind &&
+          text == other.text;
+}
+
+/// Who took a message back.
+enum RecalledBy {
+  /// Its sender.
+  sender,
+
+  /// The owner or an admin of the community.
+  admin,
+
+  /// The operator of a server, for example after a report.
+  operator_,
+}
+
+/// An account in the room of a private chat, as its server gives it.
+class RoomAccount {
+  /// The account.
+  final String userId;
+
+  /// Its display name, if it has one. Anyone can take any name, so the app
+  /// always shows the account too.
+  final String? name;
+
+  const RoomAccount({required this.userId, this.name});
+
+  @override
+  int get hashCode => userId.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomAccount &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          name == other.name;
+}
+
+@freezed
+sealed class SendState with _$SendState {
+  const SendState._();
+
+  /// On its way out.
+  const factory SendState.sending() = SendState_Sending;
+
+  /// It waits on this phone and goes by itself once what it waits for is
+  /// there.
+  const factory SendState.waiting({
+    /// What it waits for.
+    required WaitReason reason,
+  }) = SendState_Waiting;
+
+  /// Private chats: the peer's phone cannot be reached now, the user keeps
+  /// messages off the server, and the peer does not. The app asks whether
+  /// this one may go through the server
+  /// ([`Conversation::answer_server_question`]). It waits meanwhile, and
+  /// goes without the server when the peer comes first.
+  const factory SendState.asksForServer() = SendState_AsksForServer;
+
+  /// It left this phone. In a channel it is on the server, and this is the
+  /// last state; in a private chat the peer's phone has not confirmed it
+  /// yet.
+  const factory SendState.sent() = SendState_Sent;
+
+  /// Private chats: the peer's phone has it. Whether the peer has read it
+  /// nobody learns.
+  const factory SendState.delivered() = SendState_Delivered;
+
+  /// Private chats: the server deleted it at the end of its retention
+  /// period before the peer's phone fetched it. It goes again by itself
+  /// once the peer is back.
+  const factory SendState.notReceived() = SendState_NotReceived;
+
+  /// It did not go, and does not go again before the user says so
+  /// ([`MessageAction::SendNow`]), if that can help at all.
+  const factory SendState.failed({
+    /// Why.
+    required UsirError error,
+  }) = SendState_Failed;
+}
+
+@freezed
+sealed class TimelineDiff with _$TimelineDiff {
+  const TimelineDiff._();
+
+  /// The whole window; the first batch is this alone.
+  const factory TimelineDiff.reset({
+    /// Every item, in order.
+    required List<TimelineItem> items,
+  }) = TimelineDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory TimelineDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new item.
+    required TimelineItem item,
+  }) = TimelineDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory TimelineDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The item as it is now.
+    required TimelineItem item,
+  }) = TimelineDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory TimelineDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = TimelineDiff_Remove;
+}
+
+@freezed
+sealed class TimelineItem with _$TimelineItem {
+  const TimelineItem._();
+
+  /// A message.
+  const factory TimelineItem.message({
+    /// The message.
+    required MessageView message,
+  }) = TimelineItem_Message;
+
+  /// Something that happened in the conversation; the app shows it as a
+  /// line between the messages.
+  const factory TimelineItem.note({
+    /// Opaque; constant for the item.
+    required String id,
+
+    /// When, milliseconds since the Unix epoch.
+    required PlatformInt64 atMs,
+
+    /// What.
+    required TimelineNote note,
+  }) = TimelineItem_Note;
+
+  /// Messages are missing here: they came while the phone was offline, and
+  /// the server has not been asked for them yet. The item goes away once
+  /// the last of them is here. Only in channels.
+  const factory TimelineItem.gap({
+    /// Opaque; constant for the item.
+    required String id,
+
+    /// How far it is.
+    required GapState state,
+  }) = TimelineItem_Gap;
+}
+
+@freezed
+sealed class TimelineNote with _$TimelineNote {
+  const TimelineNote._();
+
+  /// The private chat was accepted: both can write from here on.
+  const factory TimelineNote.chatStarted() = TimelineNote_ChatStarted;
+
+  /// The peer left the private chat.
+  const factory TimelineNote.peerLeft() = TimelineNote_PeerLeft;
+
+  /// The user confirmed a new identity of the peer: what comes after this
+  /// line went to the new one. So did what was still waiting then, although
+  /// it stands above the line, where the time it was written puts it.
+  const factory TimelineNote.peerConfirmed() = TimelineNote_PeerConfirmed;
+
+  /// Somebody joined the community, left it, or was taken out of it. In
+  /// which channel it shows is up to the core library: in one at most.
+  const factory TimelineNote.member({
+    /// The nickname in the community, if this phone knows it.
+    String? name,
+
+    /// What happened.
+    required MemberChange change,
+
+    /// Neither the owner nor an admin nor the member is on record for
+    /// it: the app adds that the operator of the community's server did
+    /// it.
+    required bool byOperator,
+  }) = TimelineNote_Member;
+
+  /// The channel got another name.
+  const factory TimelineNote.channelRenamed({
+    /// The new name.
+    required String name,
+  }) = TimelineNote_ChannelRenamed;
+
+  /// From here on the messages of the channel are end-to-end encrypted.
+  const factory TimelineNote.encrypted() = TimelineNote_Encrypted;
+}
+
+/// Why it is less certain who wrote a message, which the app shows with its
+/// sender, its content and its quote like any other.
+enum UnprovenReason {
+  /// It came with a backup file from before the account changed its keys.
+  /// The app marks the message for good: whoever had the old key could have
+  /// written it into the file.
+  oldBackup,
+
+  /// Its key did not come from the phone that wrote it: an admin handed it
+  /// on with the history when the user joined, or it came from the key
+  /// backup after a change of phones. So this phone cannot check who wrote
+  /// the message. All of the history from before this phone was there is
+  /// like that, and the app says so once, where the messages after it
+  /// begin, not at every one. Only in the channels of encrypted
+  /// communities.
+  handedOver,
+}
+
+/// Why this phone cannot read a message.
+enum UnreadableReason {
+  /// Its key is not here yet. It may still come, and the message then
+  /// opens.
+  keyMissing,
+
+  /// It is damaged, or does not follow the format.
+  damaged,
+}
+
+/// Why nobody vouches for who wrote a message.
+enum UnvouchedReason {
+  /// It came unencrypted.
+  notEncrypted,
+
+  /// It came from a device that the sender's identity does not vouch for,
+  /// or its key came from somewhere else although this phone was there when
+  /// it was sent.
+  unknownDevice,
+}
+
+/// What a message waits for on this phone.
+enum WaitReason {
+  /// The phone is offline, or the user's own server does not answer.
+  network,
+
+  /// Private chats: for the peer's phone, because the user keeps messages
+  /// off the server ("never through the server") and chose to wait
+  /// ([`SendState::AsksForServer`]).
+  myChoice,
+
+  /// Private chats: for the peer's phone, because the peer keeps messages
+  /// off the server. The user cannot make an exception for that.
+  peerChoice,
+
+  /// Private chats: for the peer's phone, because both do.
+  bothChoices,
+
+  /// Private chats: for the peer's phone, which has not told yet whether
+  /// the peer keeps messages off the server.
+  peerChoiceUnknown,
+
+  /// Private chats: for the identity of the peer to be certain. The user
+  /// has to deal with an alert of the chat first
+  /// ([`NoSendReason::ChatAlert`]), or it takes a moment by itself
+  /// ([`ChatAlert::IdentityUpdating`]).
+  peerIdentity,
+
+  /// It came with a backup file, still unsent: for the user, who decides
+  /// whether it goes ([`MessageAction::SendNow`]) or is taken back.
+  fromBackup,
+}
+
+@freezed
+sealed class WindowEdge with _$WindowEdge {
+  const WindowEdge._();
+
+  /// There is more: [`MessageWindow::load_older`] and
+  /// [`MessageWindow::load_newer`] bring it.
+  const factory WindowEdge.more() = WindowEdge_More;
+
+  /// More is on its way.
+  const factory WindowEdge.loading() = WindowEdge_Loading;
+
+  /// It did not come. Nothing is tried again before the app asks, which it
+  /// does when the user taps the line that says so.
+  const factory WindowEdge.failed({
+    /// Why.
+    required UsirError error,
+  }) = WindowEdge_Failed;
+
+  /// There is nothing more to show.
+  const factory WindowEdge.end({
+    /// Why the conversation begins here; `None` at the newer end.
+    HistoryStart? start,
+  }) = WindowEdge_End;
+}
+
+/// What lies beyond the two ends of a [`MessageWindow`].
+class WindowEdges {
+  /// Before the first item.
+  final WindowEdge older;
+
+  /// After the last item. [`WindowEdge::End`] when the window reaches the
+  /// latest message. Otherwise new messages do not show, and the app offers
+  /// to go to the end.
+  final WindowEdge newer;
+
+  const WindowEdges({required this.older, required this.newer});
+
+  @override
+  int get hashCode => older.hashCode ^ newer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WindowEdges &&
+          runtimeType == other.runtimeType &&
+          older == other.older &&
+          newer == other.newer;
+}
+
+/// Where the user starts to read in a [`MessageWindow`].
+class WindowPlace {
+  /// The message to show first: the one that the window was opened at.
+  /// `None`: the end of the conversation.
+  final String? messageId;
+
+  /// The first message that was unread when the window opened, above which
+  /// the app draws the line "new messages". It may lie outside the window.
+  final String? firstUnread;
+
+  const WindowPlace({this.messageId, this.firstUnread});
+
+  @override
+  int get hashCode => messageId.hashCode ^ firstUnread.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WindowPlace &&
+          runtimeType == other.runtimeType &&
+          messageId == other.messageId &&
+          firstUnread == other.firstUnread;
+}
+
+@freezed
+sealed class WindowStart with _$WindowStart {
+  const WindowStart._();
+
+  /// At the latest messages.
+  const factory WindowStart.latest() = WindowStart_Latest;
+
+  /// At the first message the user has not read; at the latest ones when
+  /// there is none.
+  const factory WindowStart.firstUnread() = WindowStart_FirstUnread;
+
+  /// At the first unread message that mentions the user; as
+  /// [`Self::FirstUnread`] when there is none.
+  const factory WindowStart.firstMention() = WindowStart_FirstMention;
+
+  /// Around a message, for example the one that another one quotes.
+  /// Opening fails with `USIR_CLIENT_NOT_FOUND` when it is neither on the
+  /// phone nor on the server.
+  const factory WindowStart.message({
+    /// The message.
+    required String messageId,
+  }) = WindowStart_Message;
+}

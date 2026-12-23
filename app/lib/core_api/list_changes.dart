@@ -9,6 +9,7 @@
 import 'generated/api/chats.dart';
 import 'generated/api/communities.dart';
 import 'generated/api/community.dart';
+import 'generated/api/conversation.dart';
 
 /// Applies a change of `ChatsApi.chatList`.
 void applyChatChange(List<ChatSummary> items, ChatListDiff change) {
@@ -93,6 +94,20 @@ void applyBannedChange(List<BannedAccount> items, BannedListDiff change) {
     case BannedListDiff_Update(:final index, :final item):
       items[index] = item;
     case BannedListDiff_Remove(:final index):
+      items.removeAt(index);
+  }
+}
+
+/// Applies a change of `MessageWindow.items`.
+void applyTimelineChange(List<TimelineItem> items, TimelineDiff change) {
+  switch (change) {
+    case TimelineDiff_Reset(items: final all):
+      _reset(items, all);
+    case TimelineDiff_Insert(:final index, :final item):
+      items.insert(index, item);
+    case TimelineDiff_Update(:final index, :final item):
+      items[index] = item;
+    case TimelineDiff_Remove(:final index):
       items.removeAt(index);
   }
 }

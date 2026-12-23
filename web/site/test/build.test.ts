@@ -5,12 +5,12 @@
 // The account deletion page alone may connect, and only to the server's client API.
 
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite } from "../tools/build.ts";
-import type { SiteConfig } from "../tools/config.ts";
+import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
 import { PAGES } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
@@ -241,6 +241,59 @@ describe("the pages with a script", () => {
       expect(resolve(page.path, has)).toMatchObject({ status: 200, file: page.file });
     }
   });
+});
+
+describe("a build with the app in it", () => {
+  const PACKAGE = Buffer.from("not really a package");
+  const LIST = '{"v":1}';
+  const downloads = (url: string, path: string, file: string | null): Downloads => ({
+    appStore: "https://apps.apple.com/app/id6451234567",
+    googlePlay: "https://play.google.com/store/apps/details?id=org.usir.app",
+    android: {
+      list: LIST,
+      package: path,
+      release: {
+        versionCode: 12,
+        versionName: "1.2.0",
+        url,
+        file,
+        sha256: createHash("sha256").update(PACKAGE).digest("hex"),
+        size: PACKAGE.length,
+        notes: { zh: "修好了几个问题", en: "Several fixes" },
+        ts: 0,
+      },
+    },
+  });
+
+  it("publishes the list as it was signed, and the package beside it", async () => {
+    const other = await mkdtemp(join(tmpdir(), "usir-site-"));
+    const out = join(other, "dist");
+    const path = join(other, "app-release.apk");
+    try {
+      await writeFile(path, PACKAGE);
+      const file = "android/usir-1.2.0.apk";
+      const built = await buildSite(out, NO_APP_YET, {
+        ...DEFAULT_CONFIG,
+        downloads: downloads(`https://usir.example/${file}`, path, file),
+      });
+      expect(built).toEqual([...files, "android/release.json", file].sort());
+      expect(await readFile(join(out, "android/release.json"), "utf8")).toBe(LIST);
+      expect(await readFile(join(out, file))).toEqual(PACKAGE);
+
+      const elsewhere = "https://files.example.net/usir.apk";
+      const without = await buildSite(out, NO_APP_YET, {
+        ...DEFAULT_CONFIG,
+        downloads: downloads(elsewhere, path, null),
+      });
+      expect(without).toEqual([...files, "android/release.json"].sort());
+      const page = await readFile(join(out, "download.html"), "utf8");
+      expect(page).toContain(`href="${elsewhere}"`);
+      expect(inline(page, "script")).toEqual([]);
+      expect(policy(page).has("connect-src")).toBe(false);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("a build for another server", () => {

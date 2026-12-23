@@ -16,8 +16,16 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// scratch directory under `dir`, the app's data directory, and creates a
 /// WebRTC offer. Leaves nothing behind. Takes a few seconds on a phone, on
 /// a worker thread.
-Future<SelfcheckReport> runSelfcheck({required String dir}) =>
-    RustLib.instance.api.crateApiSelfcheckRunSelfcheck(dir: dir);
+///
+/// Makes no network request, unless `server` is given, the URL of a
+/// homeserver: then it also asks that server over HTTPS for the versions of
+/// Matrix it speaks, and fails when the system does not accept the server's
+/// certificate. The error says why.
+Future<SelfcheckReport> runSelfcheck({required String dir, String? server}) =>
+    RustLib.instance.api.crateApiSelfcheckRunSelfcheck(
+      dir: dir,
+      server: server,
+    );
 
 /// What the self-check found, with the time each check took.
 class SelfcheckReport {
@@ -46,6 +54,9 @@ class SelfcheckReport {
   /// Milliseconds for the WebRTC offer.
   final BigInt webrtcMs;
 
+  /// Milliseconds for the request to `server`, if one was given.
+  final BigInt? serverMs;
+
   const SelfcheckReport({
     required this.coreVersion,
     required this.sqlcipherVersion,
@@ -55,6 +66,7 @@ class SelfcheckReport {
     required this.sqlcipherMs,
     required this.matrixMs,
     required this.webrtcMs,
+    this.serverMs,
   });
 
   @override
@@ -66,7 +78,8 @@ class SelfcheckReport {
       webrtcOfferLen.hashCode ^
       sqlcipherMs.hashCode ^
       matrixMs.hashCode ^
-      webrtcMs.hashCode;
+      webrtcMs.hashCode ^
+      serverMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -80,5 +93,6 @@ class SelfcheckReport {
           webrtcOfferLen == other.webrtcOfferLen &&
           sqlcipherMs == other.sqlcipherMs &&
           matrixMs == other.matrixMs &&
-          webrtcMs == other.webrtcMs;
+          webrtcMs == other.webrtcMs &&
+          serverMs == other.serverMs;
 }

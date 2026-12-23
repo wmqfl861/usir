@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // npm run build: the website into dist/. Each page is a single HTML file with the
 // stylesheet and its script inline (tools/pages.ts); the scripts of src/entries/ are
-// bundled with Vite first. What the build is for (the server of the deletion page, and
-// Google's and Apple's client IDs) comes from the environment: tools/config.ts. Node
-// runs this file as it is.
+// bundled with Vite first. What the build is for (the server of the deletion page,
+// Google's and Apple's client IDs, and what the download page offers) comes from the
+// environment: tools/config.ts. Node runs this file as it is.
 //
 //   node tools/build.ts [out-dir]
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import * as constants from "../../shared/constants.ts";
-import { configFromEnv, DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
+import { androidFromEnv, configFromEnv, DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
 import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
+import { LIST_FILE } from "./rules.ts";
 import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
 
 export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -71,21 +72,32 @@ export async function buildSite(
   for (const [file, content] of wellKnownFiles(association)) {
     files.set(file, content);
   }
+  const android = config.downloads?.android;
+  if (android !== undefined) {
+    files.set(LIST_FILE, android.list);
+  }
   await rm(outDir, { recursive: true, force: true });
   for (const [file, content] of files) {
     const path = join(outDir, file);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, "utf8");
   }
-  return [...files.keys()].sort();
+  const built = [...files.keys()];
+  if (android !== undefined && android.release.file !== null) {
+    await copyFile(android.package, join(outDir, android.release.file));
+    built.push(android.release.file);
+  }
+  return built.sort();
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const outDir = resolve(process.argv[2] ?? join(SITE_DIR, "dist"));
-  const files = await buildSite(
-    outDir,
-    associationFromConstants(constants),
-    configFromEnv(process.env),
-  );
+  const config = configFromEnv(process.env);
+  const releaseKey = (constants as Readonly<Record<string, unknown>>).ANDROID_RELEASE_KEY;
+  const android = await androidFromEnv(process.env, releaseKey);
+  if (android !== null) {
+    config.downloads = { ...config.downloads, android };
+  }
+  const files = await buildSite(outDir, associationFromConstants(constants), config);
   console.log(`built ${files.length} files into ${outDir}: ${files.join(", ")}`);
 }
