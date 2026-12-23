@@ -16,7 +16,7 @@ import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -529,6 +529,20 @@ enum CommunityAction {
   leave,
 }
 
+/// Which server does not deal with which: a decision of an operator, who
+/// blocked a server or a community, or does not interoperate with servers of
+/// other software.
+enum CommunityBlock {
+  /// The user's own server blocks this community.
+  communityHere,
+
+  /// The user's own server does not deal with the community's.
+  serverHere,
+
+  /// The community's server does not deal with the user's own.
+  serverThere,
+}
+
 @freezed
 sealed class CommunityChange with _$CommunityChange {
   const CommunityChange._();
@@ -737,6 +751,33 @@ sealed class CommunityHint with _$CommunityHint {
   const factory CommunityHint.serviceDevice() = CommunityHint_ServiceDevice;
 }
 
+/// Who invited the current user to a community.
+class CommunityInviter {
+  /// An opaque handle of the account, which the app does not show: for
+  /// blocking it, with
+  /// [`crate::api::chats::ChatTarget::Member`] and
+  /// [`crate::api::chats::ChatsApi::block_account`]. It goes with the
+  /// invitation, so the app blocks first and declines then.
+  final String handle;
+
+  /// The name the account gives itself, which can be anybody's; `None` if
+  /// none came with the invitation.
+  final String? displayName;
+
+  const CommunityInviter({required this.handle, this.displayName});
+
+  @override
+  int get hashCode => handle.hashCode ^ displayName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunityInviter &&
+          runtimeType == other.runtimeType &&
+          handle == other.handle &&
+          displayName == other.displayName;
+}
+
 /// A part of a community that the owner or an admin changes.
 enum CommunityPart {
   /// The settings: how people join, how long messages are kept, whether
@@ -876,10 +917,21 @@ sealed class CommunityState with _$CommunityState {
     required bool byOperator,
   }) = CommunityState_Banned;
 
+  /// Out, because one of the two servers does not deal with the community
+  /// or with the other server (any more). Nobody in the community removed
+  /// the user; what the phone holds stays. Joining again fails with the
+  /// same reason until the operator changes that.
+  const factory CommunityState.blocked({
+    /// Whose decision, and what about.
+    required CommunityBlock block,
+  }) = CommunityState_Blocked;
+
   /// Dissolved; what the phone holds stays.
   const factory CommunityState.dissolved({
-    /// When, milliseconds since the Unix epoch.
-    required PlatformInt64 atMs,
+    /// When, milliseconds since the Unix epoch; `None` if the phone was
+    /// off for so long that the servers had deleted the community when
+    /// it came on again.
+    PlatformInt64? atMs,
   }) = CommunityState_Dissolved;
 }
 
@@ -910,12 +962,23 @@ class CommunityView {
   /// Its description.
   final String? description;
 
+  /// The link by which others find the community and join or apply, to
+  /// copy and as a QR code. Every member may pass it on. `None` unless the
+  /// user is a member.
+  final String? link;
+
   /// Where the current user is with it.
   final CommunityState state;
 
+  /// Who sent the invitation; `None` unless the user is invited, and if
+  /// the device does not know. An invitation of an account that the user
+  /// blocked does not show.
+  final CommunityInviter? invitedBy;
+
   /// Since when, milliseconds since the Unix epoch: when the user
   /// applied, was invited, left, was turned down, removed or banned, when
-  /// the join was undone, or when the community was dissolved. `None` for
+  /// a server let them join no longer, or when the community was
+  /// dissolved. `None` for
   /// a member, and when the device does not know. While an application
   /// waits the app shows it and offers to withdraw or to apply again: that
   /// it was turned down reaches the applicant on a best-effort basis only.
@@ -964,7 +1027,9 @@ class CommunityView {
     required this.name,
     this.avatar,
     this.description,
+    this.link,
     required this.state,
+    this.invitedBy,
     this.sinceMs,
     this.reason,
     required this.role,
@@ -986,7 +1051,9 @@ class CommunityView {
       name.hashCode ^
       avatar.hashCode ^
       description.hashCode ^
+      link.hashCode ^
       state.hashCode ^
+      invitedBy.hashCode ^
       sinceMs.hashCode ^
       reason.hashCode ^
       role.hashCode ^
@@ -1010,7 +1077,9 @@ class CommunityView {
           name == other.name &&
           avatar == other.avatar &&
           description == other.description &&
+          link == other.link &&
           state == other.state &&
+          invitedBy == other.invitedBy &&
           sinceMs == other.sinceMs &&
           reason == other.reason &&
           role == other.role &&

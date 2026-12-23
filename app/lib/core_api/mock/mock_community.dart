@@ -43,6 +43,17 @@ abstract final class MockCommunityErrors {
     message: "the community's server cannot be reached (mock core)",
   );
 
+  /// A server does not deal with the community or with the other server.
+  static UsirError blocked(CommunityBlock block) => UsirError(
+    kind: ErrorKind.forbidden,
+    code: switch (block) {
+      CommunityBlock.communityHere => UsirErrorCodes.governanceCommunityBlocked,
+      CommunityBlock.serverHere ||
+      CommunityBlock.serverThere => UsirErrorCodes.governanceServerBlocked,
+    },
+    message: 'a server does not deal with the other side (mock core)',
+  );
+
   /// Over a limit of the server, which does not say more; [overLimit] does.
   static const limitExceeded = UsirError(
     kind: ErrorKind.forbidden,
@@ -365,7 +376,7 @@ class MockCommunity with MockOpaque implements Community {
     List<WaitingMember> waiting = const [],
     List<BannedAccount> banned = const [],
     int Function()? clock,
-  }) : _view = MockValue(_withMute(view)),
+  }) : _view = MockValue(_byState(view)),
        _clock = clock ?? _wallClock,
        _applications = MockDiffList(
          applications,
@@ -525,7 +536,7 @@ class MockCommunity with MockOpaque implements Community {
   /// shows or hides the lists that only the owner and admins see.
   CommunityView get current => _view.value;
   set current(CommunityView view) {
-    _view.value = _withMute(view);
+    _view.value = _byState(view);
     _showLists();
     if (current.mute case final mute?) {
       for (final channel in channels.values) {
@@ -1236,7 +1247,10 @@ class MockCommunity with MockOpaque implements Community {
     current = copyView(
       view,
       state: state,
-      sinceMs: _clock,
+      sinceMs: switch (state) {
+        CommunityState_Dissolved(:final atMs) => () => atMs,
+        _ => _clock,
+      },
       channels: [
         for (final c in view.channels)
           copyChannel(c, access: const ChannelAccess.notJoined(), unread: 0),
@@ -1402,10 +1416,12 @@ class MockCommunity with MockOpaque implements Community {
   MuteState get _notifications =>
       current.mute ?? (throw MockCommunityErrors.forbidden);
 
-  /// [view] with the notifications that it has by its kind: none where the
-  /// user is not a member, and a choice about mentions only in an open
-  /// community, where they come through until the user turns them off.
-  static CommunityView _withMute(CommunityView view) {
+  /// [view] with what goes with its state: the notifications and the link
+  /// only for a member, and who sent the invitation only while it stands.
+  /// There is a choice about mentions only in an open community, where they
+  /// come through until the user turns them off.
+  static CommunityView _byState(CommunityView view) {
+    final member = view.state is CommunityState_Member;
     final before = view.mute;
     final open = view.joinMode == JoinMode.open;
     final mute = MuteState(
@@ -1414,9 +1430,17 @@ class MockCommunity with MockOpaque implements Community {
     );
     return copyView(
       view,
-      mute: () => view.state is CommunityState_Member ? mute : null,
+      mute: () => member ? mute : null,
+      link: () => member ? view.link ?? linkOf(view) : null,
+      invitedBy: () =>
+          view.state is CommunityState_Invited ? view.invitedBy : null,
     );
   }
+
+  /// The link of the community of [view], in the shape of
+  /// `contracts/formats/links.md`.
+  static String linkOf(CommunityView view) =>
+      'https://usir.example/c#${view.serverName}/${view.communityId}';
 
   /// An account joins: its entry goes into the member list by role and
   /// nickname, with what the user may do to it. One who was invited keeps
@@ -1758,7 +1782,9 @@ class MockCommunity with MockOpaque implements Community {
     String? name,
     String? Function()? avatar,
     String? Function()? description,
+    String? Function()? link,
     CommunityState? state,
+    CommunityInviter? Function()? invitedBy,
     int? Function()? sinceMs,
     String? Function()? reason,
     CommunityRole? role,
@@ -1777,7 +1803,9 @@ class MockCommunity with MockOpaque implements Community {
     name: name ?? view.name,
     avatar: avatar == null ? view.avatar : avatar(),
     description: description == null ? view.description : description(),
+    link: link == null ? view.link : link(),
     state: state ?? view.state,
+    invitedBy: invitedBy == null ? view.invitedBy : invitedBy(),
     sinceMs: sinceMs == null ? view.sinceMs : sinceMs(),
     reason: reason == null ? view.reason : reason(),
     role: role ?? view.role,
