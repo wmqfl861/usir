@@ -156,7 +156,7 @@ def test_the_directorys_section_names_this_server() -> None:
     done = bash(
         "install.sh",
         ("directory_admin_section",),
-        f"compose() {{ printf '%s\\n' '{line}'; }}\ndirectory_admin_section",
+        f"directory_admin_section '{line}'",
         env={"DOMAIN": "example.org", "DIRECTORY_URL": "https://Directory.example.org:8443/d"},
     )
     import tomllib
@@ -169,5 +169,5 @@ def test_the_directorys_section_names_this_server() -> None:
             "keys": tomllib.loads(line),
         }
     }
-    command = functions("install.sh", "directory_admin_section")
+    command = functions("install.sh", "admin_key_line")
     assert "usir_synapse.governance.assertions /run/usir/directory_assertion_key" in command
