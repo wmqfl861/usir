@@ -637,29 +637,6 @@ impl Device {
         );
     }
 
-    /// Deletes a message. The gateway cannot yet (WP3's channel
-    /// conversations), so this is the plain client API as well.
-    async fn delete(&self, room: &RoomId, message: &EventId) {
-        let token = self.matrix.session().expect("logged in").access_token;
-        let url = format!(
-            "{}/_matrix/client/v3/rooms/{}/redact/{}/delete-{}",
-            self.server.homeserver_url(),
-            encode(room.as_str()),
-            encode(message.as_str()),
-            encode(message.as_str())
-        );
-        let request = self.http.put(url).bearer_auth(token);
-        let request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body("{}");
-        let response = request.send().await.expect("delete a message");
-        assert!(
-            response.status().is_success(),
-            "deleting a message: HTTP {}",
-            response.status()
-        );
-    }
-
     /// Waits until these announcements are pinned, the first one last.
     async fn until_pinned(&self, space: &RoomId, announcements: &[&EventId]) {
         self.until_true("the pinned announcements", async || {
@@ -1329,9 +1306,9 @@ fn the_owner_and_the_admins_manage_a_community() {
         owner.engine.unpin(&space, &saturday).await.expect("unpin");
         near.until_pinned(&space, &[&sunday]).await;
         // What the engine knows a deleted one by, once ten are pinned.
-        owner.delete(&board, &sunday).await;
+        owner.matrix.redact(&board, &sunday).await.expect("delete");
         let deleted = owner.matrix.event(&board, &sunday).await;
-        assert_eq!(deleted.expect("the event stays").content, json!({}));
+        assert_eq!(deleted.expect_err("a deleted message").kind, ErrorKind::NotFound);
 
         // The directory, and the question applicants answer.
         owner
