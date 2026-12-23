@@ -73,6 +73,7 @@ use crate::convert::{self, Senders};
 use crate::error::{http_error, join_error, sdk};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
+use crate::http::{self, Waiting};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
@@ -81,6 +82,14 @@ use crate::room_keys;
 use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
+
+/// How long a request may take, with its answer. That a connection is dead
+/// shows long before (`http`); this is for an answer that comes slowly.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How much longer the first sync of a device may take. It has every room of
+/// the account with its whole state, of a large community that is a lot.
+const FIRST_SYNC_TIMEOUT: Duration = Duration::from_secs(4 * 60);
 
 /// Which devices get the room keys of encrypted messages. A to-device
 /// message goes only to devices that the expected identity signed, with
@@ -205,6 +214,8 @@ pub struct MatrixClient {
     held: HeldIdentities,
     /// New cross-signing keys that the server has not taken yet.
     pending_reset: AsyncMutex<Option<PendingReset>>,
+    /// The sync that waits for the server.
+    waiting: Arc<Waiting>,
 }
 
 impl MatrixClient {
@@ -222,8 +233,10 @@ impl MatrixClient {
         // with every upgrade).
         let mut base = BaseClient::new(stores.config, ThreadingSupport::Disabled, DmRoomDefinition::MatrixSpec);
         base.room_key_recipient_strategy = config.key_recipients.strategy();
+        let waiting = Arc::<Waiting>::default();
         let client = Client::builder()
             .homeserver_url(&config.homeserver_url)
+            .http_client(http::client(Arc::clone(&waiting))?)
             // The answer to a login can name another address, which nobody
             // has checked. The client stays at the one it was given.
             .respect_login_well_known(false)
@@ -234,7 +247,7 @@ impl MatrixClient {
             .with_enable_share_history_on_invite(true)
             // Failures come back at once; the caller retries with its own
             // clock (MatrixGateway).
-            .request_config(RequestConfig::new().disable_retry())
+            .request_config(RequestConfig::new().disable_retry().timeout(REQUEST_TIMEOUT))
             .build()
             .await
             .map_err(|e| UsirError::internal(format!("open the matrix client: {e}")))?;
@@ -258,6 +271,7 @@ impl MatrixClient {
             pause: stores.pause,
             held: HeldIdentities::default(),
             pending_reset: AsyncMutex::new(None),
+            waiting,
         })
     }
 
@@ -1132,6 +1146,7 @@ impl MatrixGateway for MatrixClient {
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
+        let attempt = self.waiting.begin();
         let mut room_list = self.room_list.lock().await;
         let since = self.sync_token().await?;
         let followed: HashSet<OwnedRoomId> = self
@@ -1141,20 +1156,31 @@ impl MatrixGateway for MatrixClient {
             .filter(|room| room.is_state_fully_synced())
             .map(|room| room.room_id().to_owned())
             .collect();
-        let unlisted = if room_list.is_due(self.now()) {
-            self.unlisted_rooms(&followed).await
-        } else {
-            None
+        let compares = room_list.is_due(self.now());
+        let answered = attempt.run(async {
+            let unlisted = if compares {
+                self.unlisted_rooms(&followed).await
+            } else {
+                None
+            };
+            let timeout = match &unlisted {
+                Some(rooms) if !rooms.is_empty() => Duration::ZERO,
+                // The server does not wait before it answers a first sync,
+                // and the SDK does for as long as is said here.
+                _ if since.is_none() => timeout.max(FIRST_SYNC_TIMEOUT),
+                _ => timeout,
+            };
+            let settings = SyncSettings::default().timeout(timeout);
+            (unlisted, self.client.sync_once(settings).await)
+        });
+        let Some((unlisted, response)) = answered.await else {
+            return Err(UsirError::new(
+                ErrorKind::Cancelled,
+                codes::CANCELLED,
+                "the sync was given up",
+            ));
         };
-        let timeout = match &unlisted {
-            Some(rooms) if !rooms.is_empty() => Duration::ZERO,
-            _ => timeout,
-        };
-        let response = self
-            .client
-            .sync_once(SyncSettings::default().timeout(timeout))
-            .await
-            .map_err(|e| sdk("sync", e))?;
+        let response = response.map_err(|e| sdk("sync", e))?;
         let rooms = &response.rooms;
         let joined = rooms.joined.iter().map(|(room, joined)| (room, &joined.timeline));
         let left = rooms.left.iter().map(|(room, left)| (room, &left.timeline));
@@ -1187,6 +1213,10 @@ impl MatrixGateway for MatrixClient {
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
         Ok(items)
+    }
+
+    fn interrupt_sync(&self) {
+        self.waiting.give_up();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {

@@ -1080,7 +1080,17 @@ pub trait MatrixGateway: Send + Sync {
     /// open invites and knocks, and the rooms that others removed or banned
     /// it from, up to the event that did it. It has nothing of the rooms that
     /// the account left itself.
+    ///
+    /// The server gives most of it only once, so whoever starts a sync waits
+    /// for its end: dropping its future loses what it was at. To have one end
+    /// early there is [`Self::interrupt_sync`].
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
+
+    /// Has a [`Self::sync_once`] end that still waits for the server: it
+    /// fails at once with [`ErrorKind::Cancelled`], nothing is lost, and the
+    /// next one asks for the same again. One whose answer has begun to come
+    /// goes on to its end. Does nothing when there is none.
+    fn interrupt_sync(&self) {}
 
     /// The items of every later sync.
     fn subscribe(&self) -> BoxStream<'static, SyncItem>;
