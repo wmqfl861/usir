@@ -57,6 +57,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 每晚的流水线加上 WP10 其余的检查（WP10 的 #428）：`devserver` 多了互通的默认设置（`interop.py`，自己启动和停掉 hs3）和原来手动运行的六组；新的任务 `installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台，约两分钟。`devserver` 多跑约三分钟，时限从 30 分钟放宽到 45 分钟；`installed` 遇到 443 被平台占着的运行器（#120）就跳过这一晚（#435）。WP1 的 #553 起又多了任务 `two-servers`：一键部署的验收，在两台全新的机器上各装一台，两组系统各用一台运行器，约 7 分钟。2026-12-22 夜里第一次带着这些检查定时运行，全部通过；5000 人加入社群的空间从前几晚的 37 到 59 分钟降到 23 分钟，是 WP2 的 #495 和 #511 起了作用，内存没有变。全部套件的说明在 [tests/e2e/README.md](../../tests/e2e/README.md)。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - PostgreSQL 按固态硬盘和短的递归估计（#566，WP2 发现的）：按默认值，Synapse 每存一个成员或权限的变化就把授权链的整张表读一遍，表有几万到几十万行时要几十毫秒。开发环境先把 `random_page_cost` 改成 1.1（#577），WP1 的 #587 在正式部署和开发环境都再加上 `recursive_worktable_factor=1`：300 人、30 个频道的社群里，找授权链的那条查询从每次 17 毫秒降到 1.7 毫秒（[报告 14](../verification/14-selfhost-resources.md)）。
+- 手机编译在 Android 模拟器上连真的 HTTPS 服务器（WP9 的 #619）：核心库连七台证书有好有坏的服务器，再核对两个发布包里有联网的权限、核心库按名字找的类和函数，一共约 50 秒；`core / android` 加了 `usir-platform` 的 clippy，这部分代码只在 Android 上编译。模拟器起不来时，脚本里等启动的循环原来会超过它写的 10 分钟，因为 `adb shell` 自己会卡住，要等到这一步 20 分钟的上限，日志也没有打印；现在每次 `adb shell` 都有时限，10 分钟按时钟算（#TBD，WP9 试 Android 7 的镜像时发现的）。
 - 架构决定记录的编号只用一次（#602）：2026-12-23 WP7 的 #593 和 WP3 的 #560 都用了 0015，各自的 CI 看不到对方，先后合并进了主干。0015 归 #560，因为 C2 的说明、ADR 0010 和 WP4 的分支已经引用它；0016 留给 WP9，WP7 的改成 0017（#600）。现在 `policy` 跑 `tools/ci/adr_numbers.py`，编号重复或者标题行没有跟着改名，后合并的 PR 就通不过；加上 `--index` 还核对索引里的标题、链接和状态，由集成值守更新索引时用。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
@@ -142,7 +143,7 @@ C2 的改动同样不开 issue。和这三个包有关的是 WP3 的本地存档
 
 另有四条不是约定变更的 issue，同样留给各包：
 
-- #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
+- #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的）：WP9 的 #619 做好了，见 [ADR 0016](../adr/0016-android-certificate-checks.md)。
 - #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03），WP1 和 WP9。
 - #430 登记推送：推送网关（WP1 的 #420，[ADR 0012](../adr/0012-push-gateway.md)）之后，`contracts/events/push/pusher-data.schema.json` 要加 UnifiedPush 的 `endpoint`、`auth` 和 `events_only`，App 的配置要带网关的地址、VAPID 公钥和推送服务的名单，WP9。
 - #399 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（0B 提的，#397 缓存 Gradle 依赖时查出来的），WP9。安装包现在没有问题，不急。
@@ -173,7 +174,7 @@ WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue �
 - 宿主服务：`HostServices` 是打开时的一份数据，有数据和缓存目录、是否在前台和网络的种类；之后的变化由界面调用 `UsirApp` 的 `set_foreground` 和 `set_network` 推给核心库。外壳已经接上前后台的切换；网络在 WP9 的平台层接上之前一直是 `unknown`。核心库现在只把它们记下来，WP3 把它们转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 - 测试要对着两种核心：`app/test/scenarios/` 里的场景对着 Mock 核心和本机版的核心库各跑一遍，后者打 `host-core` 标签、用 `loadHostCore()`；`integration_test/smoke_test.dart` 在两个平台的模拟器上再跑一遍接 Mock 核心的。做法见 `CONTRIBUTING.md` 的“App 的界面测试”。
 - 三端编译和打包：见架构决定记录 0006，包括 cargokit 的改动清单（代码里标了 `U社:`，升级时照着重做）、NDK 27.3.13750724、Android 只出 `android-arm64` 和 `android-x64`（构建命令都要带 `--target-platform`），以及升级 Flutter 和 flutter_rust_bridge 时要一起改的文件。mobile-build 在主干上合并后运行，失败时建 issue；PR 改了打包相关的文件时，合并前在自己的分支上手动触发一次。
-- 待办：Android 连 HTTPS 服务器之前，要在原生层初始化证书校验，并把它的 Android 组件加进 Gradle（#74，WP9 和 WP3）。RUSTSEC-2026-0502 的跟进（#6）在“没有解决的问题”里。
+- 当时的待办里，Android 连 HTTPS 服务器之前的初始化（#74）由 WP9 的 #619 做好了：核心库由 Kotlin 加载，证书由系统校验，见 [ADR 0016](../adr/0016-android-certificate-checks.md)。RUSTSEC-2026-0502 的跟进（#6）在“没有解决的问题”里。
 
 ## 已经达到的验收标准
 
@@ -210,7 +211,6 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”）。mobile-build 会自己再排一次，还排不上时建 issue；等不及就在主干上手动触发，平台选 ios。
 - flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
-- Android 上的核心库还连不了 HTTPS 的服务器：reqwest 用的 `rustls-platform-verifier` 要在原生层初始化，见 #74，由 WP9 和 WP3 在第一次连真实服务器之前解决。自检不联网，不受影响。
 
 ## 正在等什么
 
