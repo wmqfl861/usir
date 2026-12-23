@@ -69,6 +69,13 @@ abstract final class MockErrors {
     message: 'not found (mock core)',
   );
 
+  /// No session, or one that can only read.
+  static const noSession = UsirError(
+    kind: ErrorKind.unauthorized,
+    code: 'USIR_CLIENT_NO_SESSION',
+    message: 'no session (mock core)',
+  );
+
   /// The function is not for this account, or not implemented.
   static const unsupported = UsirError(
     kind: ErrorKind.unsupported,

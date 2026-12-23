@@ -2,20 +2,1019 @@
 
 //! [`Conversation`]: The conversation object that private chats and channels share: messages by window, sending text, images, voice and files, quoting, recalling, forwarding, retrying, muting, attachments with download progress; for private chats also the delivery state and the security states.
 //!
-//! Defined and implemented by WP3 做通用部分和频道，WP5 做私聊, which adds the functions with their
-//! mock in `app/lib/core_api/mock/`. Opened with
-//! [`crate::api::chats::ChatsApi::open_conversation`], and for channels from
-//! [`crate::api::community::Community`].
+//! WP3 defines and implements what both kinds share and the channels, WP5
+//! the private chats, with their mock in `app/lib/core_api/mock/`. Opened
+//! with [`crate::api::chats::ChatsApi::open_conversation`], for a channel
+//! with [`crate::api::community::Community::open_channel`], and for what a
+//! backup file holds with
+//! [`crate::api::backup::ReadOnlyArchive::open_conversation`].
+//!
+//! # Messages by window
+//!
+//! A conversation can hold years of messages, so the app never gets all of
+//! them. It opens a [`MessageWindow`]: at the latest messages, at the first
+//! unread one, or around one message. The window streams a stretch of the
+//! conversation, and the app asks for more when the user scrolls towards
+//! one of its ends. For what this brings the window lets go of what lies
+//! furthest at the other end, so it never has more than 300 items, however
+//! far the user scrolls.
+//!
+//! A window that reaches the latest message takes in new ones by itself
+//! while it has room. At 300 items it does not, because it cannot know
+//! whether the user is reading the oldest of them: the newer end then has
+//! more ([`WindowEdge::More`]), and an app that shows the newest item asks
+//! for it.
+//!
+//! What the phone does not have, the core library fetches from the server
+//! as far back as the conversation goes there. That can fail, and then the
+//! user tries again: at the ends of the window ([`WindowEdge::Failed`]),
+//! and in the middle of it, where messages are missing because the phone
+//! was offline for long ([`TimelineItem::Gap`]).
+//!
+//! # Sending
+//!
+//! [`Conversation::send`] gives the new message's ID as soon as the phone
+//! has stored it; it does not wait for the network. The message shows in the
+//! windows at once, goes out by itself, after a restart too, and
+//! [`MessageView::sending`] says how far it is. Its ID stays the same from
+//! then on. Its place in the list may change once, when the server says when
+//! it came in: a batch then has a `Remove` and an `Insert` with the same ID,
+//! and the app moves the message.
+//!
+//! # Attachments
+//!
+//! The phone keeps attachments encrypted, so there is no path to open them
+//! at. The app gets the bytes of an image or a voice message
+//! ([`Conversation::thumbnail`], [`Conversation::media`]), and for another
+//! app, or to save it, a file written where the app says
+//! ([`Conversation::export_attachment`]). The message says whether the
+//! attachment is on the phone ([`AttachmentState`]); how far a transfer is
+//! comes in a stream of its own ([`Conversation::transfer_progress`]), so
+//! that the message does not change with every block.
+//!
+//! # Errors
+//!
+//! Besides those of every module (`USIR_CLIENT_*`):
+//!
+//! - `USIR_CLIENT_NOT_FOUND`: the message is not there (any more);
+//! - `USIR_CLIENT_UNSUPPORTED`: for everything that sends or changes
+//!   something in a conversation of a backup file;
+//! - `USIR_CLIENT_NO_SESSION`: for the same while the account can only be
+//!   read (`SessionPhase::ReadOnly`);
+//! - `M_FORBIDDEN`: the account may not do this in the channel (any more);
+//! - `USIR_CHAT_WRONG_STATE`, `USIR_CHAT_PEER_BLOCKED`: the private chat is
+//!   not one to send in, see [`crate::api::chats`];
+//! - `USIR_ARCHIVE_STORAGE_FULL`: the phone has no space left, and nothing
+//!   was stored or sent.
+//!
+//! What goes wrong with a message that was stored is in its
+//! [`SendState::Failed`], and with an attachment in its
+//! [`AttachmentState::Failed`]; there the server's codes pass through, such
+//! as `USIR_MEDIA_TOO_LARGE` and `USIR_MEDIA_QUOTA_EXCEEDED`.
+//!
+//! The functions with a stream never fail. Their streams end when the core
+//! library closes, unless their documentation says otherwise.
 
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_types::UsirError;
 
+use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
+use crate::api::community::{CommunityRole, SinceJoinedReason};
+use crate::api::task::TaskProgress;
 use crate::core::Core;
+use crate::frb_generated::StreamSink;
+
+/// What the app shows of a conversation besides its messages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversationState {
+    /// Why the user cannot send here now; `None` when they can. The app
+    /// shows the reason in place of the input bar.
+    pub no_send: Option<NoSendReason>,
+    /// Messages of others that the user has not read.
+    pub unread: u32,
+    /// How many of those mention the user, by name or together with
+    /// everyone. Always 0 in a private chat.
+    pub unread_mentions: u32,
+    /// Its notifications.
+    pub mute: MuteState,
+    /// Whether the user may mention everyone
+    /// ([`MentionTarget::Everyone`]).
+    pub may_mention_everyone: bool,
+    /// Private chats: the accounts in the room that do not belong there. With
+    /// [`ChatAlert::ExtraAccount`] the app names them and says that they
+    /// cannot read the messages. With [`ChatAlert::PeerChoiceNeeded`] these
+    /// are the accounts that the user chooses the peer from
+    /// ([`Conversation::choose_peer`]).
+    pub other_accounts: Vec<RoomAccount>,
+}
+
+/// Why the user cannot send in a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoSendReason {
+    /// A private chat that is not active: its request waits or was
+    /// declined, or the peer left (`ChatSummary::state`).
+    ChatNotActive,
+    /// This account blocked the peer of the private chat.
+    PeerBlocked,
+    /// Nothing is sent in the private chat until the user has dealt with
+    /// this alert.
+    ChatAlert {
+        /// The alert; never [`ChatAlert::ExtraAccount`], which stops
+        /// nothing.
+        alert: ChatAlert,
+    },
+    /// Only the owner and the admins post in this channel.
+    AdminsOnly,
+    /// Everyone but the owner and the admins is muted.
+    MutedAll,
+    /// The user is muted in the community.
+    Muted {
+        /// Until when, milliseconds since the Unix epoch.
+        until_ms: i64,
+    },
+    /// The user is not in the channel: not yet, or not any more. The
+    /// community's view says why (`CommunityView::state`,
+    /// `ChannelView::access`).
+    NotInChannel,
+    /// The account can only be read on this phone
+    /// (`SessionPhase::ReadOnly`).
+    AccountReadOnly,
+    /// The conversation is from a backup file.
+    Archive,
+}
+
+/// The notifications of a private chat, or of a community: all its channels
+/// share one setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MuteState {
+    /// Notifications are off.
+    pub muted: bool,
+    /// Whether a message that mentions the user still notifies while
+    /// `muted` is set. `None` where there is no such choice: in private
+    /// chats, and in encrypted communities, whose servers cannot see whom a
+    /// message mentions.
+    pub mentions: Option<bool>,
+}
+
+/// An account in the room of a private chat, as its server gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomAccount {
+    /// The account.
+    pub user_id: String,
+    /// Its display name, if it has one. Anyone can take any name, so the app
+    /// always shows the account too.
+    pub name: Option<String>,
+}
+
+/// Where a [`MessageWindow`] opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowStart {
+    /// At the latest messages.
+    Latest,
+    /// At the first message the user has not read; at the latest ones when
+    /// there is none.
+    FirstUnread,
+    /// At the first unread message that mentions the user; as
+    /// [`Self::FirstUnread`] when there is none.
+    FirstMention,
+    /// Around a message, for example the one that another one quotes.
+    /// Opening fails with `USIR_CLIENT_NOT_FOUND` when it is neither on the
+    /// phone nor on the server.
+    Message {
+        /// The message.
+        message_id: String,
+    },
+}
+
+/// Where the user starts to read in a [`MessageWindow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowPlace {
+    /// The message to show first: the one that the window was opened at.
+    /// `None`: the end of the conversation.
+    pub message_id: Option<String>,
+    /// The first message that was unread when the window opened, above which
+    /// the app draws the line "new messages". It may lie outside the window.
+    pub first_unread: Option<String>,
+}
+
+/// What lies beyond the two ends of a [`MessageWindow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowEdges {
+    /// Before the first item.
+    pub older: WindowEdge,
+    /// After the last item. [`WindowEdge::End`] when the window reaches the
+    /// latest message. Otherwise new messages do not show, and the app offers
+    /// to go to the end.
+    pub newer: WindowEdge,
+}
+
+/// What lies beyond one end of a [`MessageWindow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowEdge {
+    /// There is more: [`MessageWindow::load_older`] and
+    /// [`MessageWindow::load_newer`] bring it.
+    More,
+    /// More is on its way.
+    Loading,
+    /// It did not come. Nothing is tried again before the app asks, which it
+    /// does when the user taps the line that says so.
+    Failed {
+        /// Why.
+        error: UsirError,
+    },
+    /// There is nothing more to show.
+    End {
+        /// Why the conversation begins here; `None` at the newer end.
+        start: Option<HistoryStart>,
+    },
+}
+
+/// Why the messages of a conversation begin where they do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryStart {
+    /// This is the first message.
+    Beginning,
+    /// The server has deleted what is older, and this phone does not have
+    /// it.
+    Deleted,
+    /// The channel shows only what came after the user joined.
+    Joined {
+        /// Why.
+        reason: SinceJoinedReason,
+    },
+    /// The backup file has nothing older.
+    Archive,
+}
+
+/// A change to the items of a [`MessageWindow`]; see the rules of lists in
+/// `crate::api`. The oldest item comes first. Messages are in the order in
+/// which they were sent, so a new one can go in between others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineDiff {
+    /// The whole window; the first batch is this alone.
+    Reset {
+        /// Every item, in order.
+        items: Vec<TimelineItem>,
+    },
+    /// `item` goes in at position `index`.
+    Insert {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The new item.
+        item: TimelineItem,
+    },
+    /// The item at position `index` becomes `item`.
+    Update {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The item as it is now.
+        item: TimelineItem,
+    },
+    /// The item at position `index` goes away.
+    Remove {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+    },
+}
+
+/// One item of a [`MessageWindow`].
+#[expect(clippy::large_enum_variant, reason = "almost every item is a message")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineItem {
+    /// A message.
+    Message {
+        /// The message.
+        message: MessageView,
+    },
+    /// Something that happened in the conversation; the app shows it as a
+    /// line between the messages.
+    Note {
+        /// Opaque; constant for the item.
+        id: String,
+        /// When, milliseconds since the Unix epoch.
+        at_ms: i64,
+        /// What.
+        note: TimelineNote,
+    },
+    /// Messages are missing here: they came while the phone was offline, and
+    /// the server has not been asked for them yet. The item goes away once
+    /// the last of them is here.
+    Gap {
+        /// Opaque; constant for the item.
+        id: String,
+        /// How far it is.
+        state: GapState,
+    },
+}
+
+/// How far the messages of a [`TimelineItem::Gap`] are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GapState {
+    /// Not asked for. The app calls [`MessageWindow::fill_gap`] when the user
+    /// scrolls near the gap.
+    Open,
+    /// On their way.
+    Loading,
+    /// They did not come. As with [`WindowEdge::Failed`] the app asks again
+    /// when the user taps it.
+    Failed {
+        /// Why.
+        error: UsirError,
+    },
+}
+
+/// Something that happened in a conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineNote {
+    /// The private chat was accepted: both can write from here on.
+    ChatStarted,
+    /// The peer left the private chat.
+    PeerLeft,
+    /// The user confirmed a new identity of the peer: what comes after this
+    /// line went to the new one.
+    PeerConfirmed,
+    /// Somebody joined the community, left it, or was taken out of it. In
+    /// which channel it shows is up to the core library: in one at most.
+    Member {
+        /// The nickname in the community, if this phone knows it.
+        name: Option<String>,
+        /// What happened.
+        change: MemberChange,
+        /// Neither the owner nor an admin nor the member is on record for
+        /// it: the app adds that the operator of the community's server did
+        /// it.
+        by_operator: bool,
+    },
+    /// The channel got another name.
+    ChannelRenamed {
+        /// The new name.
+        name: String,
+    },
+    /// From here on the messages of the channel are end-to-end encrypted.
+    Encrypted,
+}
+
+/// What happened to the membership of somebody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberChange {
+    /// Joined.
+    Joined,
+    /// Left.
+    Left,
+    /// Was removed.
+    Removed,
+    /// Was banned.
+    Banned,
+}
+
+/// One message as the app shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageView {
+    /// Opaque; constant from the moment [`Conversation::send`] gives it.
+    pub message_id: String,
+    /// Who sent it. `None` when nobody vouches for that
+    /// ([`MessageContent::Unvouched`]).
+    pub sender: Option<MessageSender>,
+    /// This account sent it.
+    pub outgoing: bool,
+    /// When it was sent, milliseconds since the Unix epoch: by the server's
+    /// clock in a channel, by the sender's in a private chat.
+    pub sent_at_ms: i64,
+    /// What it says.
+    pub content: MessageContent,
+    /// The message it answers.
+    pub quote: Option<Quote>,
+    /// Whether it mentions the user, by name or together with everyone.
+    pub mentions_me: bool,
+    /// It came with a backup file from before the account changed its keys.
+    /// The app marks it for good: whoever had the old key could have written
+    /// it into the file.
+    pub unproven: bool,
+    /// How far a message of this account is; `None` for those of others.
+    pub sending: Option<SendState>,
+    /// Private chats: how it travelled. `None` while it waits on this phone,
+    /// and in channels, whose messages all go through the servers.
+    pub path: Option<MessagePath>,
+    /// What the user may do with it now. Copying a text and opening an
+    /// attachment are always possible and not listed.
+    pub actions: Vec<MessageAction>,
+}
+
+/// Who sent a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageSender {
+    /// In a channel the member's opaque handle in the community's member list
+    /// (`MemberEntry::handle`), also of one who is no longer in it; in a
+    /// private chat an opaque name for each of the two. Never an account ID.
+    pub member_id: String,
+    /// The nickname in the community, or in a private chat the display name.
+    pub name: Option<String>,
+    /// The picture, an `mxc://` URI, for fetching the picture only.
+    pub avatar: Option<String>,
+    /// The role in the community; `None` in a private chat, and for one who
+    /// is no longer in the community.
+    pub role: Option<CommunityRole>,
+}
+
+/// Something the user may do with a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageAction {
+    /// Answer it, quoting it ([`NewMessage::reply_to`]).
+    Quote,
+    /// Send its content on ([`Conversation::forward`]).
+    Forward,
+    /// Take the own message back ([`Conversation::recall`]).
+    Recall,
+    /// Delete it for everyone: the owner and the admins, in a channel
+    /// ([`Conversation::delete`]).
+    Delete,
+    /// Report it.
+    Report,
+    /// Send it now: it failed, or came with a backup file
+    /// ([`Conversation::send_now`]).
+    SendNow,
+    /// Let this one go through the server although the user turned that off
+    /// ([`Conversation::answer_server_question`]).
+    AllowServer,
+}
+
+/// The message that another one answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    /// The quoted message; the app goes to it with
+    /// [`WindowStart::Message`].
+    pub message_id: String,
+    /// What it says as far as this phone knows; `None` when it has never seen
+    /// the message.
+    pub quoted: Option<QuotedMessage>,
+}
+
+/// What the app shows of a quoted message. It changes with the message: once
+/// that is recalled, nothing of it stays here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuotedMessage {
+    /// The name of its sender, as in [`MessageSender::name`].
+    pub sender_name: Option<String>,
+    /// This account sent it.
+    pub outgoing: bool,
+    /// What it is.
+    pub kind: PreviewKind,
+    /// The beginning of the text, or the name of the file; `None` for the
+    /// other kinds.
+    pub text: Option<String>,
+}
+
+/// What a message says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageContent {
+    /// Text, to be shown as it is: it has no markup.
+    Text {
+        /// The text.
+        text: String,
+        /// Whom it mentions and where, in the order of the text.
+        mentions: Vec<Mention>,
+    },
+    /// An image.
+    Image {
+        /// The file.
+        file: AttachmentInfo,
+        /// Its width in pixels once turned upright. With `height` the app
+        /// leaves the right space before it has the image.
+        width: Option<u32>,
+        /// Its height in pixels once turned upright.
+        height: Option<u32>,
+    },
+    /// A voice message.
+    Voice {
+        /// The file.
+        file: AttachmentInfo,
+        /// Its length.
+        duration_ms: Option<u32>,
+        /// Its loudness over the length, evenly spaced, each from 0 to 100;
+        /// at most 100 values, and none when the sender gave none.
+        waveform: Vec<u8>,
+    },
+    /// Any other file, videos too.
+    File {
+        /// The file.
+        file: AttachmentInfo,
+    },
+    /// It was taken back or deleted; the content is gone.
+    Recalled {
+        /// Who did it.
+        by: RecalledBy,
+    },
+    /// This phone cannot read it.
+    Unreadable {
+        /// Why.
+        reason: UnreadableReason,
+    },
+    /// Nobody vouches for who wrote it, so the server could have. The app
+    /// shows a line that says so, without a name or a picture, and the text
+    /// only when the user asks for it. Only in the channels of an encrypted
+    /// community; private chats leave such messages out.
+    Unvouched {
+        /// Why.
+        reason: UnvouchedReason,
+        /// The text, if it is a text; anything else does not show.
+        text: Option<String>,
+    },
+    /// A kind this version of the app does not know.
+    Unknown,
+}
+
+/// Somebody that a text mentions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mention {
+    /// Where the mention begins in the text, counted in UTF-16 code units,
+    /// as Dart does.
+    pub start: u32,
+    /// Where it ends: the position after its last code unit.
+    pub end: u32,
+    /// Whom it mentions.
+    pub target: MentionTarget,
+}
+
+/// Whom a [`Mention`] is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MentionTarget {
+    /// Everyone in the channel.
+    Everyone,
+    /// The user. In received messages only.
+    Me,
+    /// A member of the community.
+    Member {
+        /// The member's handle, as in [`MessageSender::member_id`].
+        member_id: String,
+    },
+}
+
+/// Who took a message back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecalledBy {
+    /// Its sender.
+    Sender,
+    /// The owner or an admin of the community.
+    Admin,
+    /// The operator of a server, for example after a report.
+    Operator,
+}
+
+/// Why this phone cannot read a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnreadableReason {
+    /// Its key is not here yet. It may still come, and the message then
+    /// opens.
+    KeyMissing,
+    /// It is damaged, or does not follow the format.
+    Damaged,
+}
+
+/// Why nobody vouches for who wrote a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnvouchedReason {
+    /// It came unencrypted.
+    NotEncrypted,
+    /// It came from a device that the sender's identity does not vouch for.
+    UnknownDevice,
+}
+
+/// How far a message of this account is. A message that was taken back is
+/// [`MessageContent::Recalled`] and has the state from before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendState {
+    /// On its way out.
+    Sending,
+    /// It waits on this phone and goes by itself once what it waits for is
+    /// there.
+    Waiting {
+        /// What it waits for.
+        reason: WaitReason,
+    },
+    /// Private chats: the peer's phone cannot be reached now, the user keeps
+    /// messages off the server, and the peer does not. The app asks whether
+    /// this one may go through the server
+    /// ([`Conversation::answer_server_question`]). It waits meanwhile, and
+    /// goes without the server when the peer comes first.
+    AsksForServer,
+    /// It left this phone. In a channel it is on the server, and this is the
+    /// last state; in a private chat the peer's phone has not confirmed it
+    /// yet.
+    Sent,
+    /// Private chats: the peer's phone has it. Whether the peer has read it
+    /// nobody learns.
+    Delivered,
+    /// Private chats: the server deleted it at the end of its retention
+    /// period before the peer's phone fetched it. It goes again by itself
+    /// once the peer is back.
+    NotReceived,
+    /// It did not go, and does not go again before the user says so
+    /// ([`MessageAction::SendNow`]), if that can help at all.
+    Failed {
+        /// Why.
+        error: UsirError,
+    },
+}
+
+/// What a message waits for on this phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The phone is offline, or the user's own server does not answer.
+    Network,
+    /// Private chats: for the peer's phone, because the user keeps messages
+    /// off the server ("never through the server") and chose to wait
+    /// ([`SendState::AsksForServer`]).
+    MyChoice,
+    /// Private chats: for the peer's phone, because the peer keeps messages
+    /// off the server. The user cannot make an exception for that.
+    PeerChoice,
+    /// Private chats: for the peer's phone, because both do.
+    BothChoices,
+    /// Private chats: for the peer's phone, which has not told yet whether
+    /// the peer keeps messages off the server.
+    PeerChoiceUnknown,
+    /// Private chats: for the user, who has to deal with an alert of the
+    /// chat first ([`NoSendReason::ChatAlert`]).
+    PeerIdentity,
+    /// It came with a backup file, still unsent: for the user, who decides
+    /// whether it goes ([`MessageAction::SendNow`]) or is taken back.
+    FromBackup,
+}
+
+/// The file of an image, a voice message or a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentInfo {
+    /// Its name, as the sender gave it, without a path.
+    pub name: Option<String>,
+    /// Its size in bytes, as the sender gave it.
+    pub size: Option<u64>,
+    /// Its media type, as the sender gave it, such as `application/pdf`.
+    pub media_type: Option<String>,
+    /// Where it is.
+    pub state: AttachmentState,
+}
+
+/// Where an attachment is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentState {
+    /// Not on this phone. [`Conversation::download`] brings it.
+    Remote,
+    /// Coming to this phone or leaving it
+    /// ([`Conversation::transfer_progress`]).
+    Transferring,
+    /// Private chats: broken off, or not begun, because the peer's phone
+    /// cannot be reached. It goes on from where it was by itself.
+    Paused,
+    /// On this phone.
+    Local,
+    /// It did not come. The app offers [`Conversation::download`] again.
+    Failed {
+        /// Why.
+        error: UsirError,
+    },
+    /// Neither on this phone nor anywhere it could come from: the server
+    /// deleted it, or it went from phone to phone and the user removed it
+    /// here.
+    Gone,
+}
+
+/// What [`Conversation::send`] sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewMessage {
+    /// What it says.
+    pub content: NewContent,
+    /// The message it answers.
+    pub reply_to: Option<String>,
+}
+
+/// The content of a [`NewMessage`].
+///
+/// A file is given by the path of a copy that belongs to the app, for
+/// example in its cache directory. Once [`Conversation::send`] has returned
+/// an ID, that copy belongs to the core library, which stores the content
+/// encrypted and deletes the copy. When it fails, the copy stays the app's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewContent {
+    /// Text.
+    Text {
+        /// 1 to 10,000 characters (Unicode scalar values), without the white
+        /// space around them.
+        text: String,
+        /// Whom it mentions and where.
+        mentions: Vec<Mention>,
+    },
+    /// An image.
+    Image {
+        /// The copy.
+        path: String,
+        /// Send the original instead of a smaller version. Where the picture
+        /// was taken and with what is taken out either way.
+        original: bool,
+    },
+    /// A voice message.
+    Voice {
+        /// The copy: AAC in an MP4 container, which phones of both systems
+        /// record and play.
+        path: String,
+        /// Its length.
+        duration_ms: u32,
+        /// As in [`MessageContent::Voice`].
+        waveform: Vec<u8>,
+    },
+    /// Any other file.
+    File {
+        /// The copy.
+        path: String,
+        /// The name that the other side sees.
+        name: String,
+    },
+}
+
+/// Where [`Conversation::forward`] sends a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForwardTarget {
+    /// A private chat.
+    Chat {
+        /// The chat (`ChatSummary::chat_id`).
+        chat_id: String,
+    },
+    /// A channel.
+    Channel {
+        /// The community.
+        community_id: String,
+        /// The channel's key.
+        key: String,
+    },
+}
+
+/// What a file that the user sends now can expect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRoute {
+    /// Private chats: how it would travel now; `None` when it would wait for
+    /// the peer's phone. `None` in a channel, whose files all go through the
+    /// server.
+    pub path: Option<MessagePath>,
+    /// The largest file that this way takes, in bytes; `None` for no limit.
+    pub max_bytes: Option<u64>,
+}
+
+/// A text that the user began and has not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// The text.
+    pub text: String,
+    /// Whom it mentions and where.
+    pub mentions: Vec<Mention>,
+    /// The message it answers.
+    pub reply_to: Option<String>,
+}
 
 /// See the module documentation.
 #[frb(opaque)]
 pub struct Conversation {
-    #[allow(dead_code, reason = "used once the defining work package adds functions")]
     core: Arc<Core>,
+}
+
+impl Conversation {
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("conversations are not implemented yet")
+    }
+
+    /// What the app shows besides the messages: the current state first,
+    /// then every change.
+    pub fn state(&self, sink: StreamSink<ConversationState>) -> Result<(), UsirError> {
+        // Not reachable before the engines are wired in: no conversation
+        // opens.
+        let _ = sink;
+        Ok(())
+    }
+
+    /// Opens a window on the messages. A page has one at a time: to go
+    /// somewhere else it opens another one and disposes of the first.
+    pub async fn open_window(&self, start: WindowStart) -> Result<MessageWindow, UsirError> {
+        let _ = start;
+        Err(self.not_yet())
+    }
+
+    /// The user has seen this message and everything before it. Nobody else
+    /// learns that.
+    pub async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Sends a message and gives its ID; see "Sending" above. When the window
+    /// does not reach the latest message, the app opens one that does. Fails,
+    /// with nothing stored or sent, with `USIR_CLIENT_INVALID_INPUT` for a text or
+    /// a list out of the bounds that [`NewContent`] gives and for a file that
+    /// cannot be read, and with one of the codes above while
+    /// [`ConversationState::no_send`] has a reason.
+    pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+        let _ = message;
+        Err(self.not_yet())
+    }
+
+    /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
+    /// now. Does nothing for one that went meanwhile.
+    pub async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Takes a message of this account back. One that never left this phone
+    /// goes away without a trace. Any other shows as
+    /// [`MessageContent::Recalled`] from now on, and the other phones and the
+    /// servers are told as soon as they can be reached. The app says that this
+    /// binds only the official app: who has seen or kept the message still
+    /// has it.
+    pub async fn recall(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Deletes a message of a channel for everyone, as the owner or an admin
+    /// ([`MessageAction::Delete`]). Waits for the server; what
+    /// [`Self::recall`] says about who has kept it holds here too.
+    pub async fn delete(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Sends the content of a message as a new one, without the quote and
+    /// without a word about where it is from. Returns once the target has
+    /// stored it; an attachment that is not on this phone comes here first,
+    /// which can take a while. Fails as [`Self::send`] does in the target.
+    pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
+        let _ = (message_id, to);
+        Err(self.not_yet())
+    }
+
+    /// The text that the user began here and has not sent.
+    pub async fn draft(&self) -> Result<Option<Draft>, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Keeps what the user has begun to write, on this phone only; `None`
+    /// forgets it. Sending does not touch it: the app sets it.
+    pub async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
+        let _ = draft;
+        Err(self.not_yet())
+    }
+
+    /// Turns the notifications off or on: of the private chat, or of the
+    /// whole community that the channel is in.
+    pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let _ = muted;
+        Err(self.not_yet())
+    }
+
+    /// Sets [`MuteState::mentions`]. Fails with `USIR_CLIENT_UNSUPPORTED`
+    /// where there is no such choice.
+    pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let _ = enabled;
+        Err(self.not_yet())
+    }
+
+    /// A small version of an image for the list, at most 800 pixels a side
+    /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
+    /// server or the peer's phone when it is not here yet, whatever
+    /// [`AttachmentInfo::state`] says about the image itself; fails when it
+    /// cannot come now.
+    pub async fn thumbnail(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// The bytes of an image or a voice message that is on this phone
+    /// ([`AttachmentState::Local`]). Fails with `USIR_CLIENT_NOT_FOUND` when
+    /// it is not, and with `USIR_CLIENT_INVALID_INPUT` for any other file,
+    /// which may be too large for the memory: that one the app exports.
+    pub async fn media(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Fetches an attachment, or goes on with one that broke off. Returns at
+    /// once; [`AttachmentInfo::state`] says how it goes, also when the app
+    /// leaves the conversation meanwhile. Does nothing for one that is here
+    /// or on its way.
+    pub async fn download(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// How far an attachment is on its way to or from this phone: the current
+    /// progress first, then every update, about ten times a second at most.
+    /// Ends when nothing is on its way (any more), at once if nothing is.
+    /// `done` and `total` count bytes. `stage` is
+    ///
+    /// - `prepare`: storing the user's file and making images smaller;
+    /// - `upload`: leaving this phone;
+    /// - `download`: coming to it.
+    pub fn transfer_progress(&self, message_id: String, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
+        let _ = (message_id, sink);
+        Ok(())
+    }
+
+    /// Stops an attachment that is coming to this phone. It is
+    /// [`AttachmentState::Remote`] then, and goes on from where it was when
+    /// the user asks for it again. An own one that is on its way out the user
+    /// stops with [`Self::recall`].
+    pub async fn cancel_download(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Writes an attachment that is on this phone, decrypted, to the new file
+    /// `path`: where the user wants to keep it, or in the app's cache
+    /// directory to hand it to another app. The app deletes the latter again
+    /// when it starts next. Fails with `USIR_CLIENT_NOT_FOUND` when the
+    /// attachment is not here, and with `USIR_ARCHIVE_STORAGE_FULL`, with
+    /// nothing left at `path`, when the phone has no space for it.
+    pub async fn export_attachment(&self, message_id: String, path: String) -> Result<(), UsirError> {
+        let _ = (message_id, path);
+        Err(self.not_yet())
+    }
+
+    /// How a file would travel if the user sent it now, and how large it may
+    /// be; the app says so before it sends one. In a private chat this looks
+    /// for the peer's phone, which can take a few seconds. A file above the
+    /// limit is not sent: the message ends as [`SendState::Failed`].
+    pub async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Private chats: the user's answer to [`SendState::AsksForServer`], for
+    /// this one message. Allowed, it goes through the server; otherwise it
+    /// waits ([`WaitReason::MyChoice`]), and the user can still allow it
+    /// later. Does nothing for a message that went meanwhile. Allowing fails
+    /// with `USIR_CHAT_WRONG_STATE` when the peer keeps messages off the
+    /// server by now.
+    pub async fn answer_server_question(&self, message_id: String, allow: bool) -> Result<(), UsirError> {
+        let _ = (message_id, allow);
+        Err(self.not_yet())
+    }
+
+    /// Private chats: the user says who of
+    /// [`ConversationState::other_accounts`] the peer is, for
+    /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
+    /// account alone. Only what the server shows speaks for it, so the app
+    /// advises to verify the peer in person first. Fails with
+    /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
+    /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+    pub async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
+        let _ = user_id;
+        Err(self.not_yet())
+    }
+}
+
+/// A stretch of the messages of a conversation; see "Messages by window"
+/// above. The app disposes of it when the page closes.
+#[frb(opaque)]
+pub struct MessageWindow {
+    place: WindowPlace,
+}
+
+impl MessageWindow {
+    /// Where the user starts to read; does not change.
+    #[frb(sync)]
+    pub fn place(&self) -> WindowPlace {
+        self.place.clone()
+    }
+
+    /// The items: up to 100 around [`Self::place`] first, then every change.
+    pub fn items(&self, sink: StreamSink<Vec<TimelineDiff>>) -> Result<(), UsirError> {
+        // Not reachable before the engines are wired in: no window opens.
+        let _ = sink;
+        Ok(())
+    }
+
+    /// What lies beyond the ends: the current state first, then every
+    /// change. A change that goes with one of [`Self::items`] comes after
+    /// it.
+    pub fn edges(&self, sink: StreamSink<WindowEdges>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// Brings up to 100 older items. Returns when they are here or did not
+    /// come; [`WindowEdges::older`] says which. Does nothing while they are
+    /// on their way and at the end.
+    pub async fn load_older(&self) {}
+
+    /// Brings up to 100 newer items, as [`Self::load_older`] does at the
+    /// other end.
+    pub async fn load_newer(&self) {}
+
+    /// Asks the server for the messages that are missing at a
+    /// [`TimelineItem::Gap`], up to 100 of them, the newest first: those
+    /// that the user reaches first when scrolling back. Returns when they
+    /// are here or did not come; the item says which, and stays while
+    /// some are still missing.
+    pub async fn fill_gap(&self, gap_id: String) {
+        let _ = gap_id;
+    }
 }

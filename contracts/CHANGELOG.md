@@ -85,6 +85,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C1 `Conversation` | `core/usir-ffi/src/api/conversation.rs`，初版里只有对象，现在补上签名、说明和 Mock，由 WP8 起草，WP3、WP5 复核和实现。**消息按窗口取**：`open_window(WindowStart)`（最新、第一条未读、第一条 @ 自己的、某一条）给出 `MessageWindow`：`items` 是一段消息的流（`TimelineDiff`，先给整段），`edges` 说两头还有没有、正在取、没取到，`load_older`、`load_newer` 各取最多 100 条，窗口最多 300 条，多出来的从另一头放掉；满了以后新消息不自己进来，新的那一头变成“还有”，由 App 在用户看到末尾时去取。离线太久漏掉的消息是一项 `Gap`，用户滚到时 App 调 `fill_gap`，没取到可以再点。**一条消息**（`MessageView`）：编号从点发送起不变；发送人是成员列表里的句柄和昵称，不给账号 ID；内容分文字（带 @ 的位置，按 UTF-16 计）、图片、语音、文件、已撤回、读不了、没有人担保是谁写的（加密社群里没加密的，或者来自对方身份不担保的设备）和不认识的种类；引用带摘要，原文撤回后摘要也没有了；能做的操作由核心库给出。**发送状态** `SendState`：发送中、等待（六种原因）、要不要经服务器、已发出、已送达、对方未收到、发送失败，已撤回是内容的一种；传送方式另是一个字段。**状态的流** `state`：为什么不能发（`NoSendReason`）、未读和 @、免打扰、能不能 @ 全体、私聊房间里多出来的账号。**操作**：`send`（文字最多 10000 字；文件交出 App 自己的一份副本的路径，之后由核心库删掉）、`send_now`、`recall`、`delete`、`forward`、`draft`、`save_draft`、`mark_read`、`set_muted`、`set_mention_alerts`；附件在手机上是加密的，界面拿字节：`thumbnail`、`media`、`download`、`transfer_progress`、`cancel_download`、`export_attachment`、`file_route`；只有私聊的 `answer_server_question` 和 `choose_peer`。真实的核心库还没有会话可以打开，函数都答 `Unsupported`；Mock 在 `app/lib/core_api/mock/mock_conversation.dart` | WP3、WP5、WP7 | #PR |
 
 ## WP9
 
