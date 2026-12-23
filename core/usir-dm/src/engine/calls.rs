@@ -39,6 +39,23 @@ impl Core {
                 self.refresh(&id).await;
                 self.answers.push(Answer::Unit(reply, result));
             }
+            Command::Send {
+                chat,
+                content,
+                reply_to,
+                reply,
+            } => {
+                // Nobody waits any more when the caller gave up.
+                let _ = reply.send(self.send(&chat, content, reply_to).await);
+            }
+            Command::MarkRead(id, reply) => {
+                let result = self.mark_read(&id).await;
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::SetNeverServer(id, choice, reply) => {
+                let result = self.set_never_server(&id, choice);
+                self.answers.push(Answer::Unit(reply, result));
+            }
             Command::Block {
                 user,
                 name,
@@ -70,7 +87,7 @@ impl Core {
         }
     }
 
-    fn chat(&self, id: &ConversationId) -> Result<&Chat> {
+    pub fn chat(&self, id: &ConversationId) -> Result<&Chat> {
         self.chats
             .get(id)
             .ok_or_else(|| UsirError::not_found("no such direct chat"))
@@ -156,7 +173,8 @@ impl Core {
                             source: start.source,
                             at: now,
                         };
-                        let mut chat = Chat::new(room, peer.clone(), ChatState::Requested, registration, request);
+                        let (state, policy) = (ChatState::Requested, self.new_policy());
+                        let mut chat = Chat::new(room, peer.clone(), state, registration, request, policy);
                         chat.name = start.name;
                         chat.record_due = true;
                         let id = self.add(chat).await;
@@ -213,14 +231,14 @@ impl Core {
 
     /// Joining the room of an accepted request failed, and the engine does
     /// not try again on its own.
-    pub fn not_joined(&mut self, id: &ConversationId, error: UsirError) {
-        if is_not_invited(&error) {
+    pub fn not_joined(&mut self, id: &ConversationId, error: &UsirError) {
+        if is_not_invited(error) {
             // The peer withdrew the request, or the server let the invitation
             // go: there is nothing to accept any more.
             self.leave(id);
         } else {
             self.not_accepted(id);
-            self.answer_accepts(id, Err(error));
+            self.answer_accepts(id, Err(error.clone()));
         }
     }
 
@@ -289,16 +307,18 @@ impl Core {
             return;
         }
         self.unsaved.insert(Kept::Block(user.clone()));
-        // A request of this account waited meanwhile, and nothing that the
-        // server said about the peer was looked into.
+        // A request of this account waited meanwhile, and what the peer said
+        // was not heard, nor what its server said about it.
         for id in self.with_peer(&user) {
             self.resume(&id);
+            self.tell_settings(&id);
+            self.take_up_later(&id);
         }
         self.look_again(&user);
     }
 }
 
-fn peer_blocked() -> UsirError {
+pub(super) fn peer_blocked() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::PEER_BLOCKED,

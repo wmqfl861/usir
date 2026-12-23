@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The engine of direct chats on fake gateways: requests and consent, the
-//! registered peer, and what happens when the network, the disk or the app
-//! fails in between.
+//! registered peer, messages and settings through the server, and what
+//! happens when the network, the disk or the app fails in between.
 
 mod faults;
+mod messages;
+mod moving;
 mod network;
 mod origin;
 mod peers;
 mod random;
 mod requests;
+mod settings;
+mod trust;
 mod world;

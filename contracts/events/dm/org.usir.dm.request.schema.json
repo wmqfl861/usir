@@ -28,6 +28,28 @@
     "source": {
       "$ref": "../defs.schema.json#/$defs/community_ref",
       "description": "The community through which the sender found the receiver."
+    },
+    "policy": {
+      "type": "object",
+      "description": "The sender's transport settings for this DM, as in org.usir.dm.policy: once the receiver has accepted, it can write while the sender is offline. Without them nothing goes through the server until the sender told its settings.",
+      "required": [
+        "never_server",
+        "hide_ip",
+        "clock"
+      ],
+      "properties": {
+        "never_server": {
+          "type": "boolean",
+          "description": "Never use the server for messages of this DM."
+        },
+        "hide_ip": {
+          "type": "boolean",
+          "description": "Hide the IP address: relay only, no direct connection."
+        },
+        "clock": {
+          "$ref": "../defs.schema.json#/$defs/ts_ms"
+        }
+      }
     }
   },
   "examples": [
@@ -38,6 +60,11 @@
       "source": {
         "server_name": "hs1.usir.test",
         "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"
+      },
+      "policy": {
+        "never_server": false,
+        "hide_ip": true,
+        "clock": 1797465600000
       }
     },
     {

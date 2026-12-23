@@ -319,7 +319,7 @@ describe("a report's details", () => {
     expect(server.callsTo("POST", view)).toHaveLength(0);
     server.answer("POST", view, 401, { errcode: "M_MISSING_TOKEN" });
     click(button(F.show));
-    expect(await called(server, "POST", view)).toEqual({ v: 1 });
+    expect(await called(server, "POST", view)).toEqual({ v: 1, report_id: summary().report_id });
     await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1));
   });
 

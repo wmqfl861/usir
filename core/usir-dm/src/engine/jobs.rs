@@ -8,17 +8,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
+use usir_types::error::codes::NOT_FOUND;
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::{DeviceInfo, DeviceTarget, MatrixGateway};
-use usir_types::{DeviceKey, ErrorKind, IdentityProvider, MasterKey, Result, RoomId, UserId, UsirError};
+use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption, MatrixGateway, RoomEvent};
+use usir_types::{
+    DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::StartChat;
 use super::incoming::Waiting;
+use super::messages::Phones;
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
 use crate::chat::{Registration, Standing};
 use crate::codes;
-use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, REQUEST, Request};
+use crate::delivery::{MSG, Post};
+use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, POLICY, PolicyMessage, RECEIPT, REQUEST, Request};
 
 /// A step that ended.
 pub(super) enum Done {
@@ -38,10 +43,13 @@ pub(super) struct Outcome<T> {
 
 /// What a task found or did.
 pub(super) enum Finding {
-    /// `Task::SendRequest`: these devices got the request; none when all
-    /// have it, when the peer has no phone, or when its identity stands
-    /// against it.
-    Request(BTreeSet<DeviceKey>),
+    /// `Task::SendRequest`: these devices got the request, and with it the
+    /// settings of the version `policy`. None did when all have it, when the
+    /// peer has no phone, or when its identity stands against it.
+    Request {
+        sent: BTreeSet<DeviceKey>,
+        policy: Option<Timestamp>,
+    },
     /// `Task::CheckRequest`: the identity of the sender vouches for the
     /// device that sent this request.
     Requester(Box<Waiting>),
@@ -53,6 +61,16 @@ pub(super) enum Finding {
     Record(Registration),
     /// `Task::Leave`: this account is out of the room.
     Left,
+    /// `Task::FindPhones`.
+    Phones(Phones),
+    /// `Task::Post`: the server has this message.
+    Posted { message: MessageId, attempt: u64 },
+    /// `Task::SendReceipt`: this receipt went.
+    Receipt(Value),
+    /// `Task::SendPolicy`: this version of the settings went to this device.
+    Policy(DeviceKey, Timestamp),
+    /// `Task::Fetch`: the event opens now, and says who wrote it.
+    Message(Box<RoomEvent>),
 }
 
 /// The gateways of the network steps.
@@ -113,14 +131,16 @@ impl Remote {
         registered: MasterKey,
         have: BTreeSet<DeviceKey>,
     ) -> Outcome<Finding> {
+        let policy = request.policy.as_ref().map(|policy| policy.clock);
+        let to = |sent: BTreeSet<DeviceKey>| Finding::Request { sent, policy };
         self.checked(&peer, async |check| {
             if Standing::of(check, Some(&registered), false) != Standing::Proceed {
-                return Ok(Finding::Request(BTreeSet::new()));
+                return Ok(to(BTreeSet::new()));
             }
             let mut devices = self.devices_of(&peer, &registered).await?;
             devices.retain(|key, _| !have.contains(key));
             if devices.is_empty() {
-                return Ok(Finding::Request(BTreeSet::new()));
+                return Ok(to(BTreeSet::new()));
             }
             let targets: Vec<_> = devices.values().cloned().collect();
             let report = self
@@ -136,7 +156,7 @@ impl Remote {
                     "no device of the peer took the request",
                 ));
             }
-            Ok(Finding::Request(sent))
+            Ok(to(sent))
         })
         .await
     }
@@ -192,6 +212,95 @@ impl Remote {
             Ok(Finding::Left)
         })
         .await
+    }
+
+    /// The devices of `peer` that its registered identity vouches for.
+    pub async fn find_phones(self, peer: UserId, registered: MasterKey) -> Outcome<Finding> {
+        unchecked(async {
+            let devices = self.devices_of(&peer, &registered).await?;
+            Ok(Finding::Phones(Phones {
+                identity: registered,
+                devices,
+            }))
+        })
+        .await
+    }
+
+    /// Gives a message to the server. The gateway encrypts it for the
+    /// registered peer alone.
+    pub async fn post(self, room: RoomId, post: Post) -> Outcome<Finding> {
+        unchecked(async {
+            self.matrix.send_message(&room, MSG, post.content).await?;
+            Ok(Finding::Posted {
+                message: post.id,
+                attempt: post.attempt,
+            })
+        })
+        .await
+    }
+
+    pub async fn send_receipt(self, phone: DeviceTarget, registered: MasterKey, receipt: Value) -> Outcome<Finding> {
+        unchecked(async {
+            self.tell(&phone, &registered, RECEIPT, receipt.clone()).await?;
+            Ok(Finding::Receipt(receipt))
+        })
+        .await
+    }
+
+    pub async fn send_policy(
+        self,
+        (key, phone): (DeviceKey, DeviceTarget),
+        registered: MasterKey,
+        message: PolicyMessage,
+    ) -> Outcome<Finding> {
+        unchecked(async {
+            self.tell(&phone, &registered, POLICY, message.to_content()).await?;
+            Ok(Finding::Policy(key, message.policy.clock))
+        })
+        .await
+    }
+
+    /// Gets a message of the peer from the server again. Fails, to be tried
+    /// again later, while this phone cannot open it or does not know the
+    /// device that wrote it.
+    pub async fn fetch(self, room: RoomId, event: EventId) -> Outcome<Finding> {
+        unchecked(async {
+            let event = self.matrix.event(&room, &event).await?;
+            let opens = match &event.encryption {
+                EventEncryption::Plain => true,
+                EventEncryption::Decrypted { sender_master_key, .. } => sender_master_key.is_some(),
+                EventEncryption::UnableToDecrypt => false,
+            };
+            if opens {
+                Ok(Finding::Message(Box::new(event)))
+            } else {
+                let kind = ErrorKind::Unavailable;
+                Err(UsirError::new(
+                    kind,
+                    NOT_FOUND,
+                    "the key of the message is not here yet",
+                ))
+            }
+        })
+        .await
+    }
+
+    /// Sends `phone`, a device of the registered peer, an encrypted
+    /// message.
+    async fn tell(&self, phone: &DeviceTarget, registered: &MasterKey, event_type: &str, content: Value) -> Result<()> {
+        let phones = std::slice::from_ref(phone);
+        let report = self
+            .matrix
+            .send_to_device(event_type, phones, registered, content)
+            .await?;
+        if report.failed.is_empty() {
+            return Ok(());
+        }
+        Err(UsirError::new(
+            ErrorKind::NotFound,
+            codes::PEER_UNAVAILABLE,
+            "the peer has another phone now",
+        ))
     }
 
     /// The devices of `user` that the identity with `master_key` vouches

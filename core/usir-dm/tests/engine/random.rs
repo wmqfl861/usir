@@ -1,25 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Property tests: three phones start, answer, end and block chats in any
-//! order while calls fail before or after the server did what they asked,
-//! or hang, phones lose the network, disks are full, and apps end in the
-//! middle of whatever they do.
+//! Property tests: three phones start, answer, end and block chats, write to
+//! each other and change their delivery settings in any order while calls
+//! fail before or after the server did what they asked, or hang, phones lose
+//! the network, disks are full, messages come before their keys or are gone
+//! before they come, users move to new phones, and apps end in the middle of
+//! whatever they do.
 //!
-//! Along the way, no chat is active that the invited user did not accept,
-//! and no request of a blocked account shows. Once everything works again:
+//! Along the way:
+//!
+//! - no chat is active that the invited user did not accept, and no request
+//!   of a blocked account shows;
+//! - no message goes to the server that either side keeps off it, as far as
+//!   the app shows;
+//! - a phone shows only what one of the two wrote, keeps everything its user
+//!   wrote, and says that a message was delivered only when the peer's phone
+//!   keeps it.
+//!
+//! Once everything works again:
 //!
 //! - every call has ended;
 //! - both phones agree on every chat, and with the server on who is in its
 //!   room; a request that shows on one side only is one that its receiver
 //!   blocked;
+//! - both know the settings of the other, and have the same messages in the
+//!   same order, all of them delivered;
 //! - nothing is left to be done: no room to leave, no half of a request
-//!   whose other half is there, and every chat has its key rule and its
-//!   peer record.
+//!   whose other half is there, no message to fetch, and every chat has its
+//!   key rule and its peer record.
 //!
 //! In the second property the server also puts its own identities and
-//! devices in the place of the genuine ones: no request and no key rule goes
-//! by an identity other than the one of the first chat with the account and
-//! those that the user confirmed since.
+//! devices in the place of the genuine ones and writes with them. Nothing
+//! that a phone sends can be read by an identity other than the one of the
+//! first chat with the account and those that the user confirmed since, and
+//! no phone shows what another one wrote.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -28,15 +42,18 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::strategy::Union;
-use usir_dm::engine::{ChatState, ChatView};
-use usir_dm::{Engine, codes, events};
+use serde_json::{Value, json};
+use usir_dm::delivery::{MSG, OutgoingState};
+use usir_dm::engine::{ChatState, ChatView, NEVER_SERVER, StartChat};
+use usir_dm::events::{POLICY, RECEIPT};
+use usir_dm::{Engine, codes};
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::identity::IdentityProvider;
-use usir_types::matrix::{KeyRule, MatrixGateway, Membership, SyncItem};
-use usir_types::{ConversationId, ErrorKind, MasterKey, Result, RoomId, UserId, UsirError};
+use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
+use usir_types::{Archive, ConversationId, ErrorKind, MasterKey, MessageId, Result, RoomId, UserId, UsirError};
 
-use crate::network::{Call, Fault, Gate};
-use crate::world::{Begun, Phone, World, room_of, start_with};
+use crate::network::{Call, Disk, Fault, Gate};
+use crate::world::{Begun, Phone, World, body_of, room_of, start_with};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -50,6 +67,11 @@ enum Op {
     Decline(usize, Index),
     Delete(usize, Index),
     CheckPeer(usize, Index),
+    Send(usize, Index),
+    MarkRead(usize, Index),
+    SetNeverServer(usize, Index, Option<bool>),
+    /// The same for the chats without a choice of their own.
+    SetDefault(usize, bool),
     Block(usize, usize),
     Unblock(usize, usize),
     Sync(usize),
@@ -62,8 +84,19 @@ enum Op {
     Break(usize, Call, Failure),
     /// What hangs goes on.
     Release,
+    /// From now on messages come before their keys, or the keys are there.
+    HoldKeys(usize, bool),
+    /// From now on the server deletes messages before the phone gets them,
+    /// or it does so no longer.
+    Expire(usize, bool),
+    BackUp(usize),
+    /// The user moves to a new phone, with the last backup if there is one
+    /// that has the same chats.
+    NewPhone(usize),
     /// The server shows its own identity and device for the account.
     Swap(usize),
+    /// It writes with them in the chats of the account.
+    Forge(usize),
     /// The user confirms the identity that the phone last found.
     Confirm(usize, usize),
 }
@@ -92,9 +125,11 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::CheckContact,
         Call::CreateRoom,
         Call::Devices,
+        Call::Event,
         Call::Join,
         Call::Kick,
         Call::Leave,
+        Call::SendMessage,
         Call::SendToDevice,
         Call::WriteRecord,
     ]);
@@ -111,6 +146,20 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         (2, chat().prop_map(|(i, chat)| Op::Decline(i, chat)).boxed()),
         (4, chat().prop_map(|(i, chat)| Op::Delete(i, chat)).boxed()),
         (1, chat().prop_map(|(i, chat)| Op::CheckPeer(i, chat)).boxed()),
+        (12, chat().prop_map(|(i, chat)| Op::Send(i, chat)).boxed()),
+        (2, chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)).boxed()),
+        (
+            2,
+            (chat(), prop::option::of(any::<bool>()))
+                .prop_map(|((i, chat), choice)| Op::SetNeverServer(i, chat, choice))
+                .boxed(),
+        ),
+        (
+            1,
+            (phone(), prop::bool::weighted(0.3))
+                .prop_map(|(i, on)| Op::SetDefault(i, on))
+                .boxed(),
+        ),
         (1, pair().prop_map(|(i, j)| Op::Block(i, j)).boxed()),
         (1, pair().prop_map(|(i, j)| Op::Unblock(i, j)).boxed()),
         (8, phone().prop_map(Op::Sync).boxed()),
@@ -142,10 +191,26 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .boxed(),
         ),
         (4, Just(Op::Release).boxed()),
+        (
+            2,
+            (phone(), prop::bool::weighted(0.4))
+                .prop_map(|(i, hold)| Op::HoldKeys(i, hold))
+                .boxed(),
+        ),
+        (
+            2,
+            (phone(), prop::bool::weighted(0.4))
+                .prop_map(|(i, expire)| Op::Expire(i, expire))
+                .boxed(),
+        ),
     ];
     if swaps {
         ops.push((3, phone().prop_map(Op::Swap).boxed()));
+        ops.push((4, phone().prop_map(Op::Forge).boxed()));
         ops.push((3, pair().prop_map(|(i, j)| Op::Confirm(i, j)).boxed()));
+    } else {
+        ops.push((1, phone().prop_map(Op::BackUp).boxed()));
+        ops.push((2, phone().prop_map(Op::NewPhone).boxed()));
     }
     Union::new_weighted(ops)
 }
@@ -155,6 +220,22 @@ struct Impostor {
     user: UserId,
     master_key: MasterKey,
     device: Arc<FakeMatrixClient>,
+}
+
+/// A message of a user.
+struct Sent {
+    by: usize,
+    chat: ConversationId,
+    id: MessageId,
+}
+
+/// The archive of a phone at some time.
+struct Backup {
+    disk: Disk,
+    /// Its chats, with their states, and what else it keeps about chats.
+    chats: Vec<(ConversationId, Value)>,
+    around: Vec<String>,
+    read: BTreeMap<ConversationId, Option<usize>>,
 }
 
 /// The world and what the test knows about it.
@@ -177,6 +258,18 @@ struct Run {
     blocked: BTreeSet<(usize, usize)>,
     /// The incoming requests that each phone has shown.
     incoming: [BTreeSet<ConversationId>; 3],
+    /// How many messages were written. Each says which one it is.
+    written: usize,
+    /// The messages that a phone took from its user, by their text.
+    sent: BTreeMap<String, Sent>,
+    /// What impostors wrote: which one it was.
+    forged: BTreeMap<String, usize>,
+    /// How many messages of the peer each phone had when its user last read
+    /// a chat; `None` when the phone could not keep that.
+    read: [BTreeMap<ConversationId, Option<usize>>; 3],
+    backups: [Option<Backup>; 3],
+    /// Messages that a user lost with a phone.
+    gone: BTreeSet<MessageId>,
     impostors: Vec<Impostor>,
     /// By which identities a phone may take an account: that of their first
     /// chat and those the user confirmed.
@@ -199,6 +292,12 @@ impl Run {
             accepted: BTreeSet::new(),
             blocked: BTreeSet::new(),
             incoming: Default::default(),
+            written: 0,
+            sent: BTreeMap::new(),
+            forged: BTreeMap::new(),
+            read: Default::default(),
+            backups: Default::default(),
+            gone: BTreeSet::new(),
             impostors: Vec::new(),
             trusted: BTreeMap::new(),
         }
@@ -206,6 +305,11 @@ impl Run {
 
     fn user(&self, i: usize) -> UserId {
         self.phones[i].user.clone()
+    }
+
+    /// Which phone is that of `user`.
+    fn place(&self, user: &UserId) -> usize {
+        self.phones.iter().position(|phone| phone.user == *user).unwrap()
     }
 
     /// Begins a call of the app on phone `i`.
@@ -221,10 +325,20 @@ impl Run {
         (!chats.is_empty()).then(|| index.get(&chats).clone())
     }
 
+    /// The same among the active ones.
+    fn pick_active(&self, i: usize, index: Index) -> Option<ChatView> {
+        let mut chats = self.phones[i].chats();
+        chats.retain(|chat| chat.state == ChatState::Active);
+        (!chats.is_empty()).then(|| index.get(&chats).clone())
+    }
+
     fn step(&mut self, op: Op) {
         match op {
             Op::Start(i, j) => {
-                let start = start_with(&self.user(j), "Hello");
+                let start = StartChat {
+                    note_via_server_confirmed: true,
+                    ..start_with(&self.user(j), "Hello")
+                };
                 self.call(i, async move |engine| engine.start_chat(start).await.map(drop));
             }
             Op::Accept(i, index) => {
@@ -250,6 +364,26 @@ impl Run {
                     self.call(i, async move |engine| engine.check_peer(&chat.id).await);
                 }
             }
+            Op::Send(i, index) => {
+                if let Some(chat) = self.pick_active(i, index) {
+                    self.write(i, &chat);
+                }
+            }
+            Op::MarkRead(i, index) => {
+                if let Some(chat) = self.pick_active(i, index) {
+                    let read = self.world.mark_read(&self.phones[i], &chat.id);
+                    let count = read.is_ok().then(|| self.of_peer(i, &chat));
+                    self.read[i].insert(chat.id, count);
+                }
+            }
+            Op::SetNeverServer(i, index, choice) => {
+                if let Some(chat) = self.pick(i, index) {
+                    self.call(i, async move |engine| engine.set_never_server(&chat.id, choice).await);
+                }
+            }
+            // The app says that it cannot be changed.
+            Op::SetDefault(i, _) if self.full[i] => {}
+            Op::SetDefault(i, on) => self.world.set_default(&self.phones[i], NEVER_SERVER, on),
             Op::Block(i, j) => {
                 let user = self.user(j);
                 self.blocked.insert((i, j));
@@ -283,6 +417,11 @@ impl Run {
                 }
             }
             Op::Release => self.release(),
+            Op::HoldKeys(i, true) => self.phones[i].network.hold_keys(),
+            Op::HoldKeys(i, false) => self.phones[i].network.bring_keys(),
+            Op::Expire(i, expire) => self.phones[i].network.expire_messages(expire),
+            Op::BackUp(i) => self.backups[i] = Some(self.back_up(i)),
+            Op::NewPhone(i) => self.replace(i),
             Op::Swap(i) => {
                 let user = self.user(i);
                 let device = Arc::new(self.world.server.replace_identity(&user).unwrap());
@@ -293,7 +432,22 @@ impl Run {
                     device,
                 });
             }
+            Op::Forge(i) => self.forge(i),
             Op::Confirm(i, j) => self.confirm(i, j),
+        }
+    }
+
+    /// The user of phone `i` writes a message in an active chat.
+    fn write(&mut self, i: usize, chat: &ChatView) {
+        self.written += 1;
+        let text = format!("message {}", self.written);
+        match self.world.send(&self.phones[i], &chat.id, &text) {
+            Ok(id) => {
+                let (by, chat) = (i, chat.id.clone());
+                self.sent.insert(text, Sent { by, chat, id });
+            }
+            // It must not show up anywhere.
+            Err(error) => assert!(chat.blocked || self.full[i], "{error}"),
         }
     }
 
@@ -310,6 +464,118 @@ impl Run {
                 // The phone may know the peer no longer.
                 self.trusted.retain(|(phone, _), _| *phone != i);
             }
+        }
+    }
+
+    fn back_up(&mut self, i: usize) -> Backup {
+        let disk = self.phones[i].disk.copy();
+        let (chats, keys) = self.world.call({
+            let disk = self.phones[i].disk.clone();
+            async move {
+                (
+                    disk.conversations().await.unwrap(),
+                    disk.records("dm", "").await.unwrap(),
+                )
+            }
+        });
+        let of_messages = |key: &str| {
+            ["delivery/", "in/", "later/", "out/"]
+                .iter()
+                .any(|kind| key.starts_with(kind))
+        };
+        let mut chats: Vec<_> = chats
+            .into_iter()
+            .map(|chat| (chat.id, chat.data["state"].clone()))
+            .collect();
+        chats.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Backup {
+            disk,
+            chats,
+            around: keys
+                .into_iter()
+                .map(|(key, _)| key)
+                .filter(|key| !of_messages(key))
+                .collect(),
+            read: self.read[i].clone(),
+        }
+    }
+
+    /// The user of phone `i` moves to a new one.
+    fn replace(&mut self, i: usize) {
+        // What the phone could not keep does not move along.
+        self.restart(i);
+        let now = self.back_up(i);
+        let fits = |backup: &Backup| (&backup.chats, &backup.around) == (&now.chats, &now.around);
+        let backup = self.backups[i].take().filter(fits).unwrap_or(now);
+        let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
+        let before = self.kept_messages(i, &ids);
+        let old = self.phones.remove(i);
+        let others: Vec<_> = self.phones.iter().collect();
+        let new = self.world.replace_phone(old, backup.disk, &others);
+        self.phones.insert(i, new);
+        let after = self.kept_messages(i, &ids);
+        self.gone.extend(before.difference(&after).cloned());
+        self.read[i] = backup.read;
+        self.full[i] = false;
+    }
+
+    fn kept_messages(&mut self, i: usize, chats: &[ConversationId]) -> BTreeSet<MessageId> {
+        let phone = &self.phones[i];
+        let kept = chats.iter().flat_map(|id| self.world.archived(phone, id));
+        kept.map(|message| message.id).collect()
+    }
+
+    /// How many messages of the peer phone `i` has.
+    fn of_peer(&mut self, i: usize, chat: &ChatView) -> usize {
+        let messages = self.world.archived(&self.phones[i], &chat.id);
+        messages.iter().filter(|message| message.sender == chat.peer).count()
+    }
+
+    /// The last impostor of account `i` writes to everyone that it has a
+    /// chat with, and says that it got everything and what its settings are.
+    fn forge(&mut self, i: usize) {
+        let user = self.user(i);
+        let Some(which) = self.impostors.iter().rposition(|impostor| impostor.user == user) else {
+            return;
+        };
+        for chat in self.phones[i].chats() {
+            self.written += 1;
+            let text = format!("forged {}", self.written);
+            self.forged.insert(text.clone(), which);
+            let (to, number) = (&self.phones[self.place(&chat.peer)], self.written);
+            let (master_key, phone) = (self.world.master_key(&chat.peer), to.target());
+            let (device, room, peer) = (self.impostors[which].device.clone(), room_of(&chat.id), chat.peer);
+            self.world.call(async move {
+                let rule = KeyRule::Direct {
+                    peer,
+                    master_key: master_key.clone(),
+                };
+                // The server lets it do what the account may do.
+                if device.set_key_rule(&room, rule).await.is_err() {
+                    return;
+                }
+                let far = 1_u64 << 50;
+                let dm = json!({
+                    "v": 1,
+                    "id": format!("0193c6b8-5c00-7000-8000-{number:012}"),
+                    "seq": 1,
+                    "epoch": far,
+                    "clock": 1,
+                });
+                let message = json!({ "msgtype": "m.text", "body": text, "org.usir.dm": dm });
+                let _ = device.send_message(&room, MSG, message).await;
+                let receipt = json!({
+                    "v": 1, "room_id": room, "epoch": far, "acked_seq": 1, "gaps": [], "max_seq": 1,
+                });
+                let policy = json!({
+                    "v": 1, "room_id": room, "never_server": false, "hide_ip": false, "clock": 1_u64 << 41,
+                });
+                for (kind, content) in [(RECEIPT, receipt), (POLICY, policy)] {
+                    let _ = device
+                        .send_to_device(kind, std::slice::from_ref(&phone), &master_key, content)
+                        .await;
+                }
+            });
         }
     }
 
@@ -360,15 +626,80 @@ impl Run {
             let incoming = chats.into_iter().filter(|chat| chat.state == ChatState::Incoming);
             self.incoming[i].extend(incoming.map(|chat| chat.id));
         }
+        for i in 0..PEOPLE.len() {
+            self.check_posts(i);
+            for chat in self.phones[i].chats() {
+                self.check_messages(i, &chat);
+            }
+        }
+    }
+
+    /// Nothing went to the server since the last time that was to stay off
+    /// it.
+    fn check_posts(&self, i: usize) {
+        let phone = &self.phones[i];
+        let let_through: BTreeSet<_> = phone.take_let_through().iter().map(room_of).collect();
+        for room in phone.network.take_posts() {
+            assert!(let_through.contains(&room), "{} posts in {room}", phone.user);
+        }
+    }
+
+    /// What holds of the messages of a chat at any time.
+    fn check_messages(&mut self, i: usize, chat: &ChatView) {
+        let (phone, peer) = (&self.phones[i], self.place(&chat.peer));
+        let messages = self.world.archived(phone, &chat.id);
+        let of_peer = messages.iter().filter(|message| message.sender == chat.peer).count();
+        if let Some(read) = self.read[i].get(&chat.id).copied().unwrap_or(Some(0)) {
+            let unread = self.world.unread(phone, &chat.id) as usize;
+            assert_eq!(unread, of_peer - read, "{} in {}", phone.user, chat.id);
+        }
+        let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
+        let there_at_all = self.phones[peer].view(&chat.id).is_some();
+        let phone = &self.phones[i];
+        let trusted = self.trusted.get(&(i, chat.peer.clone()));
+        let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
+        let mut own = BTreeSet::new();
+        for message in &messages {
+            let text = body_of(message);
+            if let Some(which) = self.forged.get(&text) {
+                let impostor = &self.impostors[*which];
+                assert!(trusts(impostor), "{} shows what an impostor wrote", phone.user);
+                assert_eq!(message.sender, impostor.user);
+                continue;
+            }
+            let sent = self.sent.get(&text).expect("somebody wrote it");
+            assert_eq!((&sent.chat, &sent.id), (&chat.id, &message.id), "{text}");
+            assert_eq!(self.phones[sent.by].user, message.sender, "{text}");
+            if sent.by == i {
+                own.insert(&message.id);
+                let status = self.world.outgoing(phone, &chat.id, &message.id);
+                let kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
+                assert!(
+                    status.state != OutgoingState::Delivered || kept || self.impostors.iter().any(trusts),
+                    "{} takes {text:?} for delivered",
+                    phone.user
+                );
+            }
+        }
+        for sent in self.sent.values().filter(|sent| sent.by == i && sent.chat == chat.id) {
+            let kept = own.contains(&sent.id) || self.gone.contains(&sent.id);
+            assert!(kept, "{} lost a message of its own", phone.user);
+        }
     }
 
     /// What holds at any time however the server lies about identities.
     fn check_identities(&mut self) {
         for (i, phone) in self.phones.iter().enumerate() {
-            for chat in phone.chats() {
-                if let Some(KeyRule::Direct { peer, master_key }) = phone.network.key_rule(&room_of(&chat.id)) {
-                    let first = || [master_key.clone()].into();
-                    let trusted = self.trusted.entry((i, peer)).or_insert_with(first);
+            // An account that only asked has no hold on the user yet.
+            let chats = phone.chats().into_iter();
+            for chat in chats.filter(|chat| chat.state != ChatState::Incoming) {
+                let Some(registered) = self.world.registered(phone, &chat.id) else {
+                    continue;
+                };
+                let first = || [registered.clone()].into();
+                let trusted = self.trusted.entry((i, chat.peer.clone())).or_insert_with(first);
+                assert!(trusted.contains(&registered), "{} belongs to an impostor", chat.id);
+                if let Some(KeyRule::Direct { master_key, .. }) = phone.network.key_rule(&room_of(&chat.id)) {
                     assert!(
                         trusted.contains(&master_key),
                         "the keys of {} go to an impostor",
@@ -383,16 +714,31 @@ impl Run {
                 .world
                 .call(async move { device.sync_once(Duration::ZERO).await.unwrap() });
             for item in items {
-                let SyncItem::ToDevice(event) = item else {
-                    continue;
+                let (what, sender) = match item {
+                    SyncItem::ToDevice(event) => (event.event_type, event.sender),
+                    SyncItem::Timeline(event) => {
+                        let reads = matches!(event.encryption, EventEncryption::Decrypted { .. });
+                        let own = event.content["body"]
+                            .as_str()
+                            .is_some_and(|text| self.forged.contains_key(text));
+                        if !reads || own {
+                            continue;
+                        }
+                        (event.event_type, event.sender)
+                    }
+                    _ => continue,
                 };
-                assert_eq!(event.event_type, events::REQUEST);
-                let from = self.phones.iter().position(|phone| phone.user == event.sender).unwrap();
-                let trusted = &self.trusted[&(from, impostor.user.clone())];
+                if sender == impostor.user {
+                    // Whom an account trusts as its own devices is not up to
+                    // the engine.
+                    continue;
+                }
+                let from = self.phones.iter().position(|phone| phone.user == sender).unwrap();
+                let trusted = self.trusted.get(&(from, impostor.user.clone()));
                 assert!(
-                    trusted.contains(&impostor.master_key),
-                    "a request of {} went to an impostor",
-                    event.sender
+                    trusted.is_some_and(|trusted| trusted.contains(&impostor.master_key)),
+                    "an impostor of {} reads {what} of {sender}",
+                    impostor.user
                 );
             }
         }
@@ -406,6 +752,8 @@ impl Run {
             let phone = &self.phones[i];
             phone.disk.set_full(false);
             phone.network.clear_faults();
+            phone.network.bring_keys();
+            phone.network.expire_messages(false);
             self.world.set_online(phone, true);
         }
         self.rest();
@@ -423,6 +771,43 @@ impl Run {
             }
         }
         self.rest();
+        self.check_settings();
+        for i in 0..PEOPLE.len() {
+            self.world.set_default(&self.phones[i], NEVER_SERVER, false);
+            for chat in self.phones[i].chats() {
+                self.world.set_never_server(&self.phones[i], &chat.id, None).unwrap();
+            }
+        }
+        // What the server deleted goes again once the other one is heard of.
+        for _ in 0..2 {
+            for i in 0..PEOPLE.len() {
+                let chats = self.phones[i].chats();
+                for chat in chats.iter().filter(|chat| chat.state == ChatState::Active) {
+                    self.write(i, chat);
+                }
+            }
+            self.rest();
+            self.rest();
+        }
+    }
+
+    /// Both sides of every chat know what the other one's settings are.
+    fn check_settings(&self) {
+        for phone in &self.phones {
+            for chat in phone.chats() {
+                let of_peer = self.phones[self.place(&chat.peer)].view(&chat.id);
+                if let Some(of_peer) = of_peer.filter(|of_peer| of_peer.state == ChatState::Active) {
+                    let on = of_peer.settings.never_server_on;
+                    assert_eq!(
+                        chat.settings.peer_never_server,
+                        Some(on),
+                        "{} of {}",
+                        phone.user,
+                        chat.id
+                    );
+                }
+            }
+        }
     }
 
     /// Longer than anything waits.
@@ -483,9 +868,11 @@ impl Run {
                 // No request comes for a room that the requester's phone
                 // did not keep.
                 let (kind, rest) = key.split_once('/').unwrap();
-                let room = rest.split_once("/@").map_or(rest, |(room, _)| room);
+                let rest = rest.strip_prefix("dm/").unwrap_or(rest);
+                let room = rest.split_once('/').map_or(rest, |(room, _)| room);
                 let id = ConversationId::new(format!("dm/{room}"));
                 let expected = match kind {
+                    "delivery" | "in" | "out" => chats.iter().any(|chat| chat.id == id),
                     "invite" => !self.asked.contains_key(&id) || self.lost.contains(&id),
                     // A copy that came once the request was answered or
                     // withdrawn, or the invitation came while its sender was
@@ -503,8 +890,35 @@ impl Run {
         }
     }
 
+    /// Both sides of an active chat have all its messages, except those that
+    /// went with a phone.
+    fn check_talk(&mut self, i: usize, chat: &ChatView) {
+        let sides = [i, self.place(&chat.peer)].map(|i| {
+            let mut messages = self.world.archived(&self.phones[i], &chat.id);
+            messages.retain(|message| !self.gone.contains(&message.id));
+            messages.iter().map(body_of).collect::<Vec<_>>()
+        });
+        assert_eq!(sides[0], sides[1], "{}", chat.id);
+        let count = self
+            .sent
+            .values()
+            .filter(|sent| sent.chat == chat.id && !self.gone.contains(&sent.id));
+        assert_eq!(sides[0].len(), count.count(), "{}", chat.id);
+        let own = self
+            .sent
+            .iter()
+            .filter(|(_, sent)| sent.by == i && sent.chat == chat.id);
+        for (text, sent) in own.filter(|(_, sent)| !self.gone.contains(&sent.id)) {
+            let status = self.world.outgoing(&self.phones[i], &chat.id, &sent.id);
+            assert_eq!(status.state, OutgoingState::Delivered, "{text}");
+        }
+    }
+
     /// The chat has what belongs to its state.
     fn check_chat(&mut self, i: usize, chat: &ChatView) {
+        if chat.state == ChatState::Active {
+            self.check_talk(i, chat);
+        }
         let phone = &self.phones[i];
         assert_eq!(chat.alerts, [], "{}", chat.id);
         let (invite, join, leave) = (Membership::Invite, Membership::Join, Membership::Leave);

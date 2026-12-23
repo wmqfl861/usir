@@ -8,7 +8,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HEADERS, HTML_TYPE, headersOf, JSON_TYPE, NOT_FOUND, resolve } from "../tools/rules.ts";
+import {
+  HEADERS,
+  HTML_TYPE,
+  headersOf,
+  JSON_TYPE,
+  NOT_FOUND,
+  PACKAGE_TYPE,
+  resolve,
+} from "../tools/rules.ts";
 import { createSiteServer } from "../tools/serve.ts";
 
 const FILES = [
@@ -24,6 +32,8 @@ const FILES = [
   "en/delete-account.html",
   ".well-known/assetlinks.json",
   ".well-known/apple-app-site-association",
+  "android/release.json",
+  "android/usir-1.2.0.apk",
 ];
 const has = (file: string) => FILES.includes(file);
 
@@ -47,7 +57,27 @@ describe("resolve", () => {
     }
   });
 
+  it("serves the version list as JSON and the package as one", () => {
+    expect(resolve("/android/release.json", has)).toEqual({
+      status: 200,
+      file: "android/release.json",
+      type: JSON_TYPE,
+    });
+    expect(resolve("/android/usir-1.2.0.apk", has)).toEqual({
+      status: 200,
+      file: "android/usir-1.2.0.apk",
+      type: PACKAGE_TYPE,
+    });
+  });
+
   it.each([
+    "/android",
+    "/android/",
+    "/android/release",
+    "/android/usir-1.1.0.apk",
+    "/android/../android/usir-1.2.0.apk",
+    "/android/usir-..apk",
+    "/en/android/release.json",
     "/u/",
     "/u.html",
     "/U",
@@ -73,8 +103,18 @@ describe("resolve", () => {
 });
 
 describe("headersOf", () => {
-  it.each(FILES.filter((f) => !/oidc|delete-account/.test(f)))("%s: the common headers", (file) => {
-    expect(headersOf({ status: 200, file, type: HTML_TYPE })).toEqual(HEADERS);
+  it.each(FILES.filter((f) => !/oidc|delete-account|release\.json/.test(f)))(
+    "%s: the common headers",
+    (file) => {
+      expect(headersOf({ status: 200, file, type: HTML_TYPE })).toEqual(HEADERS);
+    },
+  );
+
+  it("the version list is asked for anew each time", () => {
+    expect(headersOf(resolve("/android/release.json", has))).toEqual({
+      ...HEADERS,
+      "Cache-Control": "no-cache",
+    });
   });
 
   it.each(["/oidc", "/delete-account", "/en/delete-account"])(

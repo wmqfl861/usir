@@ -4,7 +4,7 @@
 //! test syncs, lets time pass, and breaks what it wants broken.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,20 +14,25 @@ use futures::future::RemoteHandle;
 use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use usir_dm::Engine;
+use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{Block, ChatChange, ChatState, ChatView, Deps, StartChat};
 use usir_dm::events::{self, Request};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, SeededRng};
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
-use usir_types::matrix::{DeviceTarget, MatrixGateway, Session};
-use usir_types::{Archive, Clock, ConversationId, CryptoGateway, MasterKey, NetworkState, Result, RoomId, UserId};
+use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
+use usir_types::{
+    Archive, Clock, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result, RoomId,
+    UserId,
+};
 
-use crate::network::{Disk, Network};
+use crate::network::{Disk, LoggedOut, Network};
 
 /// The server and everything outside the phones.
 pub struct World {
@@ -37,6 +42,7 @@ pub struct World {
     pub identities: FakeIdentityNetwork,
     /// What opens the secret storage of each account.
     recovery: BTreeMap<UserId, RecoverySecret>,
+    logged_out: LoggedOut,
     phones: u64,
 }
 
@@ -64,6 +70,39 @@ struct App {
 struct Shown {
     changes: BoxStream<'static, ChatChange>,
     chats: BTreeMap<ConversationId, ChatView>,
+    /// The chats that let messages go through the server at some time.
+    let_through: BTreeSet<ConversationId>,
+}
+
+impl Shown {
+    fn take_in(&mut self, change: ChatChange) {
+        match change {
+            ChatChange::Reset(chats) => {
+                self.chats.clear();
+                chats.into_iter().for_each(|chat| drop(self.put(chat)));
+            }
+            ChatChange::Put(chat) => {
+                let before = self.put(chat.clone());
+                assert_ne!(before, Some(chat), "a change that changes nothing");
+            }
+            ChatChange::Removed(id) => {
+                assert!(self.chats.remove(&id).is_some(), "{id} was not there");
+            }
+        }
+    }
+
+    fn put(&mut self, chat: ChatView) -> Option<ChatView> {
+        if lets_through(&chat) {
+            self.let_through.insert(chat.id.clone());
+        }
+        self.chats.insert(chat.id.clone(), chat)
+    }
+}
+
+/// Whether both sides of a chat let messages go through the server, as far
+/// as the app shows.
+fn lets_through(chat: &ChatView) -> bool {
+    !chat.settings.never_server_on && chat.settings.peer_never_server == Some(false)
 }
 
 /// A call that is under way.
@@ -85,6 +124,7 @@ impl World {
             clock,
             identities: FakeIdentityNetwork::new(),
             recovery: BTreeMap::new(),
+            logged_out: LoggedOut::default(),
             phones: 0,
         }
     }
@@ -182,6 +222,30 @@ impl World {
         self.phone_with(client, true, old.disk)
     }
 
+    /// The user of `old` gets a new phone and `backup` on it, and the server
+    /// logs the old one out. The phones of `others` hear of it in their next
+    /// sync.
+    pub fn replace_phone(&mut self, mut old: Phone, backup: Disk, others: &[&Phone]) -> Phone {
+        let client = self.second_device(&old.client);
+        self.close(&mut old);
+        let new = self.phone_with(client, true, Arc::new(backup));
+        self.log_out(&old.client);
+        for other in others {
+            other.identity.devices_changed(&old.user);
+        }
+        self.run();
+        new
+    }
+
+    /// `device` is logged out: from now on the server does not know it.
+    pub fn log_out(&mut self, device: &Arc<FakeMatrixClient>) {
+        let session = device.session().unwrap();
+        self.logged_out.lock().unwrap().insert(DeviceTarget {
+            user_id: session.user_id,
+            device_id: session.device_id,
+        });
+    }
+
     fn phone_with(&mut self, client: Arc<FakeMatrixClient>, record_key: bool, disk: Arc<Disk>) -> Phone {
         self.phones += 1;
         let session = client.session().unwrap();
@@ -197,7 +261,7 @@ impl World {
         let mut phone = Phone {
             user: session.user_id.clone(),
             session,
-            network: Arc::new(Network::new(client.clone(), identity.clone())),
+            network: Arc::new(Network::new(client.clone(), identity.clone(), self.logged_out.clone())),
             client,
             identity,
             disk,
@@ -245,11 +309,13 @@ impl World {
             clock: Arc::new(self.clock.clone()),
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),
+            delivery: DeliveryConfig::default(),
         })
         .unwrap();
         let chats = RefCell::new(Shown {
             changes: engine.chats(),
             chats: BTreeMap::new(),
+            let_through: BTreeSet::new(),
         });
         let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
         phone.app = Some(App {
@@ -268,6 +334,16 @@ impl World {
         self.open(phone);
     }
 
+    /// A sync gives the Matrix client of `phone` what is there, but the app
+    /// ends before the engine takes it in.
+    pub fn lose_sync(&mut self, phone: &mut Phone) {
+        self.close(phone);
+        let client = phone.client.clone();
+        let items = self.call(async move { client.sync_once(Duration::ZERO).await.unwrap() });
+        phone.network.synced(&items);
+        self.open(phone);
+    }
+
     /// The app ends right now.
     pub fn close(&mut self, phone: &mut Phone) {
         phone.app = None;
@@ -278,20 +354,27 @@ impl World {
             Arc::new(client)
         });
         // The identity provider keeps what it remembers on the disk.
-        let network = Network::new(phone.client.clone(), phone.identity.clone());
-        network.set_online(phone.network.is_online());
+        let network = Network::after(&phone.network, phone.client.clone(), phone.identity.clone());
         phone.network = Arc::new(network);
     }
 
     /// One sync of `phone`, unless it is offline or the app is closed.
-    /// Whether it brought news.
+    /// Whether it brought news, or had the phone ask the server for more.
     pub fn sync(&mut self, phone: &Phone) -> bool {
         if phone.app.is_none() || !phone.network.is_online() {
             return false;
         }
-        let client = phone.client.clone();
-        let items = self.call(async move { client.sync_once(Duration::ZERO).await.unwrap() });
-        !items.is_empty()
+        let (client, network) = (phone.client.clone(), phone.network.clone());
+        // The device takes in what a sync says before the app hears of it.
+        let items = self.call(async move {
+            let items = client.sync_once(Duration::ZERO).await.unwrap();
+            network.synced(&items);
+            items
+        });
+        let calls = phone.network.calls();
+        phone.engine().synced();
+        self.run();
+        !items.is_empty() || phone.network.calls() != calls
     }
 
     /// The phones sync until none has news.
@@ -347,6 +430,21 @@ impl World {
     pub fn check_peer(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.check_peer(&chat).await })
+    }
+
+    pub fn send(&mut self, phone: &Phone, chat: &ConversationId, body: &str) -> Result<MessageId> {
+        let call = phone.sending(chat, body);
+        self.call(call)
+    }
+
+    pub fn mark_read(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.mark_read(&chat).await })
+    }
+
+    pub fn set_never_server(&mut self, phone: &Phone, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.set_never_server(&chat, choice).await })
     }
 
     pub fn block(&mut self, phone: &Phone, user: &UserId) -> Result<()> {
@@ -427,11 +525,18 @@ impl World {
             room_id: room.clone(),
             note: Some(note.to_owned()),
             source: None,
+            policy: None,
         };
-        self.send_to_devices(from, to, request.to_content());
+        self.send_to_devices(from, to, events::REQUEST, request.to_content());
     }
 
-    pub fn send_to_devices(&mut self, from: &Arc<FakeMatrixClient>, to: &UserId, content: Value) {
+    pub fn send_to_devices(
+        &mut self,
+        from: &Arc<FakeMatrixClient>,
+        to: &UserId,
+        event_type: &'static str,
+        content: Value,
+    ) {
         let signed_by = self.master_key(to);
         let (from, to) = (from.clone(), to.clone());
         self.call(async move {
@@ -443,8 +548,26 @@ impl World {
                     device_id: device.device_id,
                 })
                 .collect();
-            let sent = from.send_to_device(events::REQUEST, &targets, &signed_by, content);
+            let sent = from.send_to_device(event_type, &targets, &signed_by, content);
             sent.await.unwrap();
+        });
+    }
+
+    /// `from` writes into the room of `chat`, for `to`.
+    pub fn write(
+        &mut self,
+        from: &Arc<FakeMatrixClient>,
+        chat: &ConversationId,
+        to: &UserId,
+        event_type: &'static str,
+        content: Value,
+    ) {
+        let master_key = self.master_key(to);
+        let (from, room, peer) = (from.clone(), room_of(chat), to.clone());
+        self.call(async move {
+            let rule = KeyRule::Direct { peer, master_key };
+            from.set_key_rule(&room, rule).await.unwrap();
+            from.send_message(&room, event_type, content).await.unwrap()
         });
     }
 
@@ -454,6 +577,25 @@ impl World {
         self.call(async move {
             let anyone = server.logged_in_client("anyone").await;
             anyone.peer_cross_signing(&user).await.unwrap().master_key.unwrap()
+        })
+    }
+
+    /// The master key that `phone` registered the peer of `chat` with, once
+    /// the archive has the chat.
+    pub fn registered(&mut self, phone: &Phone, chat: &ConversationId) -> Option<MasterKey> {
+        let (disk, chat) = (phone.disk.clone(), chat.clone());
+        let record = self.call(async move { disk.conversation(&chat).await.unwrap() })?;
+        Some(serde_json::from_value(record.data["registration"]["master_key"].clone()).unwrap())
+    }
+
+    /// The key of the device that `client` is.
+    pub fn device_key(&mut self, client: &Arc<FakeMatrixClient>) -> DeviceKey {
+        let client = client.clone();
+        self.call(async move {
+            let session = client.session().unwrap();
+            let listed = client.devices(&session.user_id).await.unwrap();
+            let own = listed.into_iter().find(|d| d.device_id == session.device_id);
+            own.unwrap().key.unwrap()
         })
     }
 
@@ -468,6 +610,48 @@ impl World {
                 other => panic!("the record does not open: {other:?}"),
             }
         })
+    }
+
+    // --- The archive -------------------------------------------------------
+
+    /// The messages of `chat` as `phone` keeps them, in order; none when it
+    /// keeps no such chat.
+    pub fn archived(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<MessageRecord> {
+        let (disk, chat) = (phone.disk.clone(), chat.clone());
+        self.call(async move {
+            if disk.conversation(&chat).await.unwrap().is_none() {
+                return Vec::new();
+            }
+            let latest = Window::Latest { limit: usize::MAX };
+            disk.messages(&chat, latest).await.unwrap()
+        })
+    }
+
+    /// Who wrote what in `chat`, in order, as `phone` keeps it.
+    pub fn messages(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<(String, String)> {
+        let messages = self.archived(phone, chat).into_iter();
+        messages
+            .map(|message| (message.sender.localpart().unwrap().to_owned(), body_of(&message)))
+            .collect()
+    }
+
+    /// How far a message of `phone` is.
+    pub fn outgoing(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> OutgoingStatus {
+        let (disk, key) = (phone.disk.clone(), Delivery::outgoing_key(chat, message));
+        let record = self.call(async move { disk.record("dm", &key).await.unwrap() });
+        serde_json::from_slice(&record.expect("the message was sent")).unwrap()
+    }
+
+    pub fn unread(&mut self, phone: &Phone, chat: &ConversationId) -> u32 {
+        let (disk, chat) = (phone.disk.clone(), chat.clone());
+        self.call(async move { disk.unread(&chat).await.unwrap() })
+    }
+
+    /// The user turns a default delivery setting on or off.
+    pub fn set_default(&mut self, phone: &Phone, key: &str, on: bool) {
+        let (disk, key) = (phone.disk.clone(), key.to_owned());
+        let value = Some(json!(on));
+        self.call(async move { disk.commit(vec![Mutation::SetSetting { key, value }]).await.unwrap() });
     }
 
     /// The records of the engine in the archive of `phone` under `prefix`.
@@ -487,6 +671,14 @@ impl Phone {
         self.client.clone()
     }
 
+    /// The device that it is.
+    pub fn target(&self) -> DeviceTarget {
+        DeviceTarget {
+            user_id: self.user.clone(),
+            device_id: self.session.device_id.clone(),
+        }
+    }
+
     pub fn starting(&self, start: StartChat) -> impl Future<Output = Result<ConversationId>> + 'static {
         let engine = self.engine();
         async move { engine.start_chat(start).await }
@@ -497,24 +689,27 @@ impl Phone {
         async move { engine.accept(&chat).await }
     }
 
+    pub fn sending(&self, chat: &ConversationId, body: &str) -> impl Future<Output = Result<MessageId>> + 'static {
+        let (engine, chat, content) = (self.engine(), chat.clone(), text(body));
+        async move { engine.send(&chat, content, None).await }
+    }
+
     /// The chats as the app shows them.
     pub fn chats(&self) -> Vec<ChatView> {
         let mut shown = self.app.as_ref().expect("the app is open").chats.borrow_mut();
         while let Some(Some(change)) = shown.changes.next().now_or_never() {
-            match change {
-                ChatChange::Reset(chats) => {
-                    shown.chats = chats.into_iter().map(|chat| (chat.id.clone(), chat)).collect();
-                }
-                ChatChange::Put(chat) => {
-                    let before = shown.chats.insert(chat.id.clone(), chat.clone());
-                    assert_ne!(before, Some(chat), "a change that changes nothing");
-                }
-                ChatChange::Removed(id) => {
-                    assert!(shown.chats.remove(&id).is_some(), "{id} was not there");
-                }
-            }
+            shown.take_in(change);
         }
         shown.chats.values().cloned().collect()
+    }
+
+    /// The chats that let messages go through the server at some time since
+    /// the last call.
+    pub fn take_let_through(&self) -> BTreeSet<ConversationId> {
+        let chats = self.chats();
+        let now = chats.into_iter().filter(lets_through).map(|chat| chat.id);
+        let mut shown = self.app.as_ref().expect("the app is open").chats.borrow_mut();
+        std::mem::replace(&mut shown.let_through, now.collect())
     }
 
     pub fn view(&self, chat: &ConversationId) -> Option<ChatView> {
@@ -545,7 +740,52 @@ pub fn start_with(peer: &UserId, note: &str) -> StartChat {
     }
 }
 
+/// The content of a text message.
+pub fn text(body: &str) -> Map<String, Value> {
+    let Value::Object(content) = json!({ "msgtype": "m.text", "body": body }) else {
+        unreachable!("an object");
+    };
+    content
+}
+
+/// The text of a message.
+pub fn body_of(message: &MessageRecord) -> String {
+    message.content["body"].as_str().expect("a text message").to_owned()
+}
+
 /// The room of a direct chat.
 pub fn room_of(chat: &ConversationId) -> RoomId {
     RoomId::new(chat.as_str().strip_prefix("dm/").expect("a direct chat"))
+}
+
+// --- Messages ---------------------------------------------------------------
+
+/// Alice and Bob in a chat.
+pub fn talking() -> (World, Phone, Phone, ConversationId) {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    (world, alice, bob, chat)
+}
+
+/// Who wrote what, as [`World::messages`] gives it.
+pub fn said(messages: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(who, what): &(&str, &str)| ((*who).to_owned(), (*what).to_owned());
+    messages.iter().map(owned).collect()
+}
+
+/// How far a message is that went through the server.
+pub fn through_server(state: OutgoingState) -> OutgoingStatus {
+    OutgoingStatus {
+        state,
+        paths: [Path::Server].into(),
+    }
+}
+
+/// How far a message is that went nowhere yet.
+pub fn waiting() -> OutgoingStatus {
+    OutgoingStatus {
+        state: OutgoingState::Pending,
+        paths: [].into(),
+    }
 }

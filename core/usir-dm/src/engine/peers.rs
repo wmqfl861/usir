@@ -115,6 +115,7 @@ impl Core {
         }
         let now = self.now();
         self.tasks.schedule(Task::CheckPeer(peer.clone()), now);
+        self.tasks.schedule(Task::FindPhones(peer.clone()), now);
         for id in self.with_peer(peer) {
             if self.chats[&id].state == ChatState::Requested {
                 self.tasks.schedule(Task::SendRequest(id), now);
@@ -225,6 +226,10 @@ impl Core {
     /// The user confirmed the peer's identity: every chat with it goes by
     /// that identity from now on, also one that starts later.
     async fn confirmed(&mut self, user: &UserId, registration: Registration) {
+        if self.registered(user).map(|known| &known.master_key) != Some(&registration.master_key) {
+            // This identity may vouch for them.
+            self.strangers.remove(user);
+        }
         for id in self.with_peer(user) {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;

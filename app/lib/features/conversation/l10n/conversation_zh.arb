@@ -1,0 +1,551 @@
+{
+  "@@locale": "zh",
+  "conversationToday": "今天",
+  "@conversationToday": {
+    "description": "The line above the first message of today."
+  },
+  "conversationNewMessages": "以下是新消息",
+  "@conversationNewMessages": {
+    "description": "The line above the first message the user has not read."
+  },
+  "conversationHandedOver": "以上是这部手机来到这里之前的消息，App 核实不了是谁写的。",
+  "@conversationHandedOver": {
+    "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
+  },
+  "conversationBeginning": "会话从这里开始",
+  "@conversationBeginning": {
+    "description": "Above the first message of a conversation."
+  },
+  "conversationHistoryDeleted": "更早的消息过了保留期，服务器上已经没有了",
+  "@conversationHistoryDeleted": {
+    "description": "Above the oldest message that is left."
+  },
+  "conversationHistoryOff": "群主没有开放加入之前的消息",
+  "@conversationHistoryOff": {
+    "description": "Above the first message that a new member of a channel sees."
+  },
+  "conversationHistoryWithoutKeys": "你加入时没有拿到更早消息的密钥，只能看到加入之后的",
+  "@conversationHistoryWithoutKeys": {
+    "description": "Above the first message that a new member of a channel sees."
+  },
+  "conversationArchiveStart": "备份文件里没有更早的消息了",
+  "@conversationArchiveStart": {
+    "description": "Above the first message of a conversation in a backup file."
+  },
+  "conversationOlderFailed": "没有取到更早的消息，点这里再试",
+  "@conversationOlderFailed": {
+    "description": "Above the oldest message that is loaded; a tap tries again."
+  },
+  "conversationNewerFailed": "没有取到后面的消息，点这里再试",
+  "@conversationNewerFailed": {
+    "description": "Below the newest message that is loaded; a tap tries again."
+  },
+  "conversationGap": "这里还有一段消息没有取来",
+  "@conversationGap": {
+    "description": "A line where messages are missing that came while the phone was offline."
+  },
+  "conversationGapFailed": "这里有一段消息没有取到，点这里再试",
+  "@conversationGapFailed": {
+    "description": "A line where messages are missing after fetching them failed; a tap tries again."
+  },
+  "conversationChatStarted": "私聊已经建立，可以互相发消息了",
+  "@conversationChatStarted": {
+    "description": "A line in a private chat: the request was accepted."
+  },
+  "conversationPeerLeft": "对方退出了这段私聊",
+  "@conversationPeerLeft": {
+    "description": "A line in a private chat."
+  },
+  "conversationPeerConfirmed": "你确认了对方的新身份，之后的消息都发给新的身份",
+  "@conversationPeerConfirmed": {
+    "description": "A line in a private chat."
+  },
+  "conversationMemberJoined": "{name} 加入了社群",
+  "@conversationMemberJoined": {
+    "description": "A line in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationMemberLeft": "{name} 退出了社群",
+  "@conversationMemberLeft": {
+    "description": "A line in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationMemberRemoved": "{name} 被移出社群",
+  "@conversationMemberRemoved": {
+    "description": "A line in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationMemberBanned": "{name} 被移出社群并拉黑",
+  "@conversationMemberBanned": {
+    "description": "A line in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationByOperator": "{what}，由服务器运营者执行",
+  "@conversationByOperator": {
+    "description": "Added to a change of the members that neither the owner, an admin nor the member caused.",
+    "placeholders": {
+      "what": {
+        "type": "String",
+        "example": "周予安 被移出社群"
+      }
+    }
+  },
+  "conversationSomebody": "一名成员",
+  "@conversationSomebody": {
+    "description": "Stands for the name of a member that this phone does not know, at the start of a sentence."
+  },
+  "conversationChannelRenamed": "频道改名为“{name}”",
+  "@conversationChannelRenamed": {
+    "description": "A line in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "活动安排"
+      }
+    }
+  },
+  "conversationEncrypted": "从这里开始，消息端到端加密",
+  "@conversationEncrypted": {
+    "description": "A line in a channel."
+  },
+  "conversationRecalledOwn": "你撤回了一条消息",
+  "@conversationRecalledOwn": {
+    "description": "A line in place of a message."
+  },
+  "conversationRecalledPeer": "对方撤回了一条消息",
+  "@conversationRecalledPeer": {
+    "description": "A line in place of a message, in a private chat."
+  },
+  "conversationRecalledBy": "{name} 撤回了一条消息",
+  "@conversationRecalledBy": {
+    "description": "A line in place of a message, in a channel.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationDeletedByAdmin": "管理员删除了一条消息",
+  "@conversationDeletedByAdmin": {
+    "description": "A line in place of a message, in a channel."
+  },
+  "conversationDeletedOwn": "管理员删除了你的一条消息",
+  "@conversationDeletedOwn": {
+    "description": "A line in place of a message, in a channel."
+  },
+  "conversationDeletedByOperator": "服务器运营者删除了一条消息",
+  "@conversationDeletedByOperator": {
+    "description": "A line in place of a message."
+  },
+  "conversationKeyMissing": "这条消息的密钥还没有到，到了会自动显示",
+  "@conversationKeyMissing": {
+    "description": "In place of a message that this phone cannot read yet."
+  },
+  "conversationDamaged": "这条消息损坏了，读不出来",
+  "@conversationDamaged": {
+    "description": "In place of a message."
+  },
+  "conversationUnknown": "这种消息要更新 App 之后才能看",
+  "@conversationUnknown": {
+    "description": "In place of a message of a kind that this version of the app does not know."
+  },
+  "conversationNotEncrypted": "有一条没有加密的消息，不能确定是谁写的",
+  "@conversationNotEncrypted": {
+    "description": "A line in place of a message."
+  },
+  "conversationUnknownDevice": "有一条消息来自没有经过核实的设备，不能确定是谁写的",
+  "@conversationUnknownDevice": {
+    "description": "A line in place of a message."
+  },
+  "conversationShowAnyway": "显示内容",
+  "@conversationShowAnyway": {
+    "description": "Button that shows the text of a message although nobody can say who wrote it."
+  },
+  "conversationMaybeMadeUp": "内容可能是伪造的，不要当真",
+  "@conversationMaybeMadeUp": {
+    "description": "Above the text of a message of which nobody can say who wrote it."
+  },
+  "conversationOldBackup": "来自更换密钥之前的备份，核实不了是谁写的",
+  "@conversationOldBackup": {
+    "description": "Below a message."
+  },
+  "conversationNameless": "没有名字的成员",
+  "@conversationNameless": {
+    "description": "Stands for the name of the sender of a message that has none."
+  },
+  "conversationOwner": "群主",
+  "@conversationOwner": {
+    "description": "Beside the name of the owner of the community."
+  },
+  "conversationAdmin": "管理员",
+  "@conversationAdmin": {
+    "description": "Beside the name of an admin of the community."
+  },
+  "conversationWholeText": "查看全文",
+  "@conversationWholeText": {
+    "description": "Button below the beginning of a very long message."
+  },
+  "conversationWholeTextTitle": "消息全文",
+  "@conversationWholeTextTitle": {
+    "description": "Title of the page with the whole text of a very long message."
+  },
+  "conversationImage": "[图片]",
+  "@conversationImage": {
+    "description": "A message that is an image, on one line."
+  },
+  "conversationVoice": "[语音]",
+  "@conversationVoice": {
+    "description": "A message that is a voice message, on one line."
+  },
+  "conversationVideo": "[视频]",
+  "@conversationVideo": {
+    "description": "A message that is a video, on one line."
+  },
+  "conversationFile": "[文件] {name}",
+  "@conversationFile": {
+    "description": "A message that is a file, on one line.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "装备清单.xlsx"
+      }
+    }
+  },
+  "conversationUnknownKind": "[更新 App 之后才能看]",
+  "@conversationUnknownKind": {
+    "description": "A message of a kind that this version of the app does not know, on one line."
+  },
+  "conversationRecalled": "[已撤回]",
+  "@conversationRecalled": {
+    "description": "A quoted message that was recalled or deleted."
+  },
+  "conversationQuoteMissing": "看不到原来的消息",
+  "@conversationQuoteMissing": {
+    "description": "In an answer, in place of the message that it quotes."
+  },
+  "conversationDirect": "直连",
+  "@conversationDirect": {
+    "description": "How a message travelled: straight from phone to phone."
+  },
+  "conversationRelayed": "经中继",
+  "@conversationRelayed": {
+    "description": "How a message travelled: through relays that keep nothing."
+  },
+  "conversationViaServer": "经服务器",
+  "@conversationViaServer": {
+    "description": "How a message travelled: through the servers, which keep it encrypted."
+  },
+  "conversationWaiting": "待发送",
+  "@conversationWaiting": {
+    "description": "How far a message is: it waits on this phone."
+  },
+  "conversationSending": "发送中",
+  "@conversationSending": {
+    "description": "How far a message is."
+  },
+  "conversationSent": "已发出",
+  "@conversationSent": {
+    "description": "How far a message is: it left this phone."
+  },
+  "conversationDelivered": "已送达",
+  "@conversationDelivered": {
+    "description": "How far a message is: the other phone has it."
+  },
+  "conversationAsks": "等你确认",
+  "@conversationAsks": {
+    "description": "How far a message is: the app asks whether it may go through the server."
+  },
+  "conversationNotReceived": "对方未收到",
+  "@conversationNotReceived": {
+    "description": "How far a message is: the server deleted it before the other phone fetched it."
+  },
+  "conversationFailed": "发送失败",
+  "@conversationFailed": {
+    "description": "How far a message is."
+  },
+  "conversationWaitsForNetwork": "连不上服务器，连上以后自动发出。",
+  "@conversationWaitsForNetwork": {
+    "description": "Below a message that waits."
+  },
+  "conversationWaitsByMyChoice": "对方现在连不上，这一条留在手机上等。对方打开 App 以后自动发出。",
+  "@conversationWaitsByMyChoice": {
+    "description": "Below a message that waits: the user said no to the server."
+  },
+  "conversationWaitsByPeerChoice": "对方现在连不上，而且选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。",
+  "@conversationWaitsByPeerChoice": {
+    "description": "Below a message that waits."
+  },
+  "conversationWaitsByBothChoices": "对方现在连不上，你们都选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。",
+  "@conversationWaitsByBothChoices": {
+    "description": "Below a message that waits."
+  },
+  "conversationWaitsForPeerChoice": "对方现在连不上，还不知道对方是不是选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。",
+  "@conversationWaitsForPeerChoice": {
+    "description": "Below a message that waits."
+  },
+  "conversationWaitsForIdentity": "对方的身份还没有确认。确认以后自动发出。",
+  "@conversationWaitsForIdentity": {
+    "description": "Below a message that waits."
+  },
+  "conversationWaitsFromBackup": "这条消息是从备份里来的，当时还没有发出。",
+  "@conversationWaitsFromBackup": {
+    "description": "Below a message that waits for the user, with a button that sends it."
+  },
+  "conversationAsksText": "对方现在连不上。允许这一条经服务器转交吗？服务器只存密文，看不到内容。",
+  "@conversationAsksText": {
+    "description": "Below a message: the question whether it may go through the server although the user chose never to use it."
+  },
+  "conversationAllow": "允许这一条",
+  "@conversationAllow": {
+    "description": "Button that lets one message go through the server."
+  },
+  "conversationKeepWaiting": "继续等",
+  "@conversationKeepWaiting": {
+    "description": "Button that keeps one message on the phone until the other phone can be reached."
+  },
+  "conversationSendNow": "发送",
+  "@conversationSendNow": {
+    "description": "Button that sends a message that waits."
+  },
+  "conversationNotReceivedText": "服务器的保留期过了，对方还没有来取，服务器已经把它删掉。对方打开 App 以后会自动再发一次。",
+  "@conversationNotReceivedText": {
+    "description": "Below a message."
+  },
+  "conversationImageLabel": "图片",
+  "@conversationImageLabel": {
+    "description": "What screen readers say for an image."
+  },
+  "conversationImageFailed": "没有取到图片，点这里再试",
+  "@conversationImageFailed": {
+    "description": "In place of an image."
+  },
+  "conversationImageGone": "图片已经不在了",
+  "@conversationImageGone": {
+    "description": "In place of an image that nobody has any more."
+  },
+  "conversationVoiceLabel": "语音，{length}",
+  "@conversationVoiceLabel": {
+    "description": "What screen readers say for a voice message.",
+    "placeholders": {
+      "length": {
+        "type": "String",
+        "example": "0:12"
+      }
+    }
+  },
+  "conversationFileNameless": "没有名字的文件",
+  "@conversationFileNameless": {
+    "description": "Stands for the name of a file that has none."
+  },
+  "conversationDownload": "下载",
+  "@conversationDownload": {
+    "description": "Button that fetches a file."
+  },
+  "conversationStopDownload": "停止下载",
+  "@conversationStopDownload": {
+    "description": "Button that stops fetching a file."
+  },
+  "conversationPreparing": "正在处理",
+  "@conversationPreparing": {
+    "description": "A file that the user sends is stored and made smaller."
+  },
+  "conversationProgress": "{done}，共 {total}",
+  "@conversationProgress": {
+    "description": "How much of a file has come or gone.",
+    "placeholders": {
+      "done": {
+        "type": "String",
+        "example": "1.2 MB"
+      },
+      "total": {
+        "type": "String",
+        "example": "8 MB"
+      }
+    }
+  },
+  "conversationPaused": "已暂停，对方打开 App 以后自动继续",
+  "@conversationPaused": {
+    "description": "Below the name of a file."
+  },
+  "conversationDownloadFailed": "没有下载成功",
+  "@conversationDownloadFailed": {
+    "description": "Below the name of a file."
+  },
+  "conversationFileGone": "文件已经不在了",
+  "@conversationFileGone": {
+    "description": "Below the name of a file that nobody has any more."
+  },
+  "conversationField": "发消息",
+  "@conversationField": {
+    "description": "Hint in the field for writing."
+  },
+  "conversationSend": "发送",
+  "@conversationSend": {
+    "description": "Button that sends what the user wrote."
+  },
+  "conversationEmoji": "表情",
+  "@conversationEmoji": {
+    "description": "Button that shows the emoji instead of the keyboard."
+  },
+  "conversationKeyboard": "键盘",
+  "@conversationKeyboard": {
+    "description": "Button that shows the keyboard instead of the emoji."
+  },
+  "conversationBackspace": "退格",
+  "@conversationBackspace": {
+    "description": "Button that deletes the character before the cursor."
+  },
+  "conversationTooLong": "最多 {max} 个字，现在多了 {over} 个。",
+  "@conversationTooLong": {
+    "description": "Above the field for writing, when the text is too long to send.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "10000"
+      },
+      "over": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "conversationReplyTo": "回复 {name}",
+  "@conversationReplyTo": {
+    "description": "Above the field for writing: whose message the user answers.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "conversationReplyToPeer": "回复对方",
+  "@conversationReplyToPeer": {
+    "description": "Above the field for writing, in a private chat: the user answers a message of the other one."
+  },
+  "conversationReplyToSelf": "回复自己",
+  "@conversationReplyToSelf": {
+    "description": "Above the field for writing: the user answers an own message."
+  },
+  "conversationReplyCancel": "不引用",
+  "@conversationReplyCancel": {
+    "description": "Button that stops answering a message; what the user wrote stays."
+  },
+  "conversationMe": "我",
+  "@conversationMe": {
+    "description": "In place of the user’s own name, above a quoted message."
+  },
+  "conversationPeer": "对方",
+  "@conversationPeer": {
+    "description": "In place of the name of the other one in a private chat, above a quoted message."
+  },
+  "conversationCopy": "复制",
+  "@conversationCopy": {
+    "description": "Entry of the menu of a message."
+  },
+  "conversationQuote": "引用",
+  "@conversationQuote": {
+    "description": "Entry of the menu of a message: answer it."
+  },
+  "conversationRecall": "撤回",
+  "@conversationRecall": {
+    "description": "Entry of the menu of an own message, and the button that confirms it."
+  },
+  "conversationRecallTitle": "撤回这条消息？",
+  "@conversationRecallTitle": {
+    "description": "Asks for confirmation."
+  },
+  "conversationRecallText": "官方 App 会把它从大家的手机上去掉。看过的人可能已经记住或者保存了。",
+  "@conversationRecallText": {
+    "description": "Below conversationRecallTitle."
+  },
+  "conversationDelete": "删除",
+  "@conversationDelete": {
+    "description": "Entry of the menu of a message for the owner and admins, and the button that confirms it."
+  },
+  "conversationDeleteTitle": "为所有人删除这条消息？",
+  "@conversationDeleteTitle": {
+    "description": "Asks for confirmation."
+  },
+  "conversationMenu": "消息的操作",
+  "@conversationMenu": {
+    "description": "What screen readers say that a long press on a message shows."
+  },
+  "conversationToEnd": "回到最新消息",
+  "@conversationToEnd": {
+    "description": "Button at the end of the list."
+  },
+  "conversationToEndUnread": "{count} 条未读，回到最新消息",
+  "@conversationToEndUnread": {
+    "description": "What screen readers say for the button at the end of the list, which counts what the user has not read.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationToMention": "去看提到你的消息",
+  "@conversationToMention": {
+    "description": "Button beside the list, while somebody mentioned the user."
+  },
+  "conversationMessageGone": "找不到这条消息了",
+  "@conversationMessageGone": {
+    "description": "Shown for a moment after a tap on a quote."
+  },
+  "conversationAdminsOnly": "只有群主和管理员能在这个频道发言",
+  "@conversationAdminsOnly": {
+    "description": "In place of the field for writing."
+  },
+  "conversationMutedAll": "已经全员禁言，只有群主和管理员能发言",
+  "@conversationMutedAll": {
+    "description": "In place of the field for writing."
+  },
+  "conversationMuted": "你被禁言了，{time} 之后可以发言",
+  "@conversationMuted": {
+    "description": "In place of the field for writing.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      }
+    }
+  },
+  "conversationNotInChannel": "你不在这个频道里，不能发言",
+  "@conversationNotInChannel": {
+    "description": "In place of the field for writing."
+  },
+  "conversationReadOnly": "这部手机现在只能查看，不能发送。",
+  "@conversationReadOnly": {
+    "description": "In place of the field for writing while the account can only be read on this phone."
+  },
+  "conversationArchive": "这是备份文件里的会话，只能查看。",
+  "@conversationArchive": {
+    "description": "In place of the field for writing."
+  },
+  "conversationClosed": "现在不能在这里发消息。",
+  "@conversationClosed": {
+    "description": "In place of the field for writing."
+  }
+}

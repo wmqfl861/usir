@@ -4943,6 +4943,7 @@ dependencies = [
  "usir-core",
  "usir-matrix",
  "usir-p2p",
+ "usir-platform",
  "usir-store",
  "usir-types",
 ]
@@ -4994,6 +4995,15 @@ dependencies = [
  "usir-types",
  "webrtc",
  "zeroize",
+]
+
+[[package]]
+name = "usir-platform"
+version = "0.0.0"
+dependencies = [
+ "jni",
+ "rustls-platform-verifier",
+ "usir-types",
 ]
 
 [[package]]

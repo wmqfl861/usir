@@ -27,7 +27,8 @@ announcement gets no details and is dropped. So is a report that does not concer
 this server: a community created here, or a private chat with an account here. The
 evidence is checked again against this server's copy (``evidence.check_evidence``,
 without a reporter: the reporting server checked that), the message keys serve only
-that check, and the report is kept with origin ``inbound``, once.
+that check, and the report is kept with origin ``inbound``, once, with the files its
+content names as far as they are here (``kept``).
 
 Logs carry report IDs, the kinds of recipient and counts: never server names, tokens,
 accounts or content.
@@ -931,6 +932,7 @@ class Inbound:
         )
         if not await self._reports.store.insert_inbound(report):
             return None
+        await self._reports.keep_files(report, checked)
         here = sum(
             1
             for c in checked

@@ -4,13 +4,13 @@
 //! and leaving them.
 
 use serde::{Deserialize, Serialize};
-use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem};
-use usir_types::{ConversationId, RoomId, UserId, UsirError};
+use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
+use usir_types::{ConversationId, ErrorKind, RoomId, UserId, UsirError};
 
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatState, has_extra};
-use crate::events::REQUEST;
+use crate::chat::{Change, Chat, ChatState, has_extra, has_left};
+use crate::events::{POLICY, RECEIPT, REQUEST};
 
 /// A room this account still has to leave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,23 @@ pub(super) struct Leaving {
 }
 
 impl Core {
+    /// Whether the engine has something to do with an item. Most are the
+    /// messages of communities.
+    pub fn concerns(&self, item: &SyncItem) -> bool {
+        match item {
+            SyncItem::Timeline(event) | SyncItem::State(event) => {
+                let room = &event.room_id;
+                self.invites.contains_key(room) || self.knows(room)
+            }
+            SyncItem::ToDevice(event) => matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY),
+            SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
+            SyncItem::Knocked { .. }
+            | SyncItem::Gap { .. }
+            | SyncItem::Gone { .. }
+            | SyncItem::RoomAccountData { .. } => false,
+        }
+    }
+
     pub async fn on_item(&mut self, item: SyncItem) {
         match item {
             SyncItem::Invited {
@@ -38,7 +55,9 @@ impl Core {
             SyncItem::Timeline(event) | SyncItem::State(event) if event.event_type == "m.room.member" => {
                 self.on_member(&event).await;
             }
+            SyncItem::Timeline(event) => self.on_message(&event).await,
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
+            SyncItem::ToDevice(event) => self.on_note(event),
             SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
                 self.refresh(&Chat::id_of(&room_id)).await;
             }
@@ -53,8 +72,6 @@ impl Core {
             | SyncItem::Gap { .. }
             | SyncItem::Gone { .. }
             | SyncItem::State(_)
-            | SyncItem::Timeline(_)
-            | SyncItem::ToDevice(_)
             | SyncItem::RoomAccountData { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. }) => {}
         }
@@ -115,14 +132,74 @@ impl Core {
         id
     }
 
-    /// Brings a chat up to date with the members of its room. The gateway
-    /// has them from the last sync; an event only says that they changed.
+    /// The members of `room`, as the gateway has them from the last sync. A
+    /// room that this device does not know says nothing before the next one.
+    async fn members_of(&mut self, room: &RoomId) -> Option<Vec<Member>> {
+        match self.deps.matrix.members(room).await {
+            Ok(members) => Some(members),
+            Err(error) => {
+                if error.kind == ErrorKind::NotFound {
+                    self.unknown_rooms.insert(room.clone());
+                }
+                None
+            }
+        }
+    }
+
+    /// Finds out whether this device knows a room that comes from the
+    /// archive.
+    pub async fn look_for(&mut self, room: &RoomId) {
+        if let Some(members) = self.members_of(room).await {
+            self.take_members(room, members);
+        }
+    }
+
+    /// A sync is over, and what it brought has been taken in.
+    pub async fn on_synced(&mut self) {
+        self.place_rooms().await;
+        self.look_for_strangers();
+    }
+
+    /// A sync is over. The first one of a device brings every room that the
+    /// account is in or invited to. So the account is out of a room that is
+    /// still unknown: it left, or was not invited any more, while its user
+    /// moved to this phone.
+    async fn place_rooms(&mut self) {
+        for room in std::mem::take(&mut self.unknown_rooms) {
+            let members = match self.deps.matrix.members(&room).await {
+                Ok(members) => members,
+                Err(error) if error.kind == ErrorKind::NotFound => vec![Member {
+                    user_id: self.me.clone(),
+                    membership: Membership::Leave,
+                    display_name: None,
+                }],
+                Err(_) => {
+                    self.unknown_rooms.insert(room);
+                    continue;
+                }
+            };
+            self.take_members(&room, members);
+            if self.leaving.contains_key(&room) {
+                self.tasks.schedule(Task::Leave(room), self.now());
+            }
+        }
+    }
+
+    /// Brings a chat up to date with the members of its room; an event only
+    /// says that they changed.
     pub async fn refresh(&mut self, id: &ConversationId) {
+        if let Some(room) = self.chats.get(id).map(|chat| chat.room_id.clone()) {
+            self.look_for(&room).await;
+        }
+    }
+
+    fn take_members(&mut self, room: &RoomId, members: Vec<Member>) {
+        if has_left(&self.me, &members) {
+            self.forget_invite(room);
+            self.forget_set_aside(room);
+        }
+        let id = &Chat::id_of(room);
         let Some(chat) = self.chats.get(id) else {
-            return;
-        };
-        // A room this device does not know yet says nothing.
-        let Ok(members) = self.deps.matrix.members(&chat.room_id).await else {
             return;
         };
         let change = chat.change(&self.me, &members);
@@ -154,11 +231,11 @@ impl Core {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        if chat.state == ChatState::Incoming {
+        let before = std::mem::replace(&mut chat.state, ChatState::Active);
+        if before == ChatState::Incoming {
             chat.record_due = true;
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
         }
-        chat.state = ChatState::Active;
         chat.request = None;
         chat.requested.clear();
         chat.last_activity = now;
@@ -167,15 +244,23 @@ impl Core {
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.rules_due.insert(id.clone());
         self.answered(&peer);
+        if before != ChatState::Requested {
+            // The request brought those of the account that asked.
+            self.tell_settings(id);
+        }
+        self.open_line(id);
+        self.take_up_later(id);
     }
 
     /// The peer declined or left. The chat stays in the list, and this
     /// account in the room, until the user deletes it.
-    fn over(&mut self, id: &ConversationId, state: ChatState) {
+    pub fn over(&mut self, id: &ConversationId, state: ChatState) {
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
             self.unsaved.insert(Kept::Chat(id.clone()));
+            // This phone does not look for the peer's any more.
+            self.take_up_later(id);
         }
     }
 
@@ -243,9 +328,18 @@ impl Core {
     pub fn remove(&mut self, id: &ConversationId) -> Option<Chat> {
         let chat = self.chats.remove(id)?;
         self.rules_due.remove(id);
-        self.tasks.cancel(&Task::SendRequest(id.clone()));
-        self.tasks.cancel(&Task::WriteRecord(id.clone()));
-        self.tasks.cancel(&Task::Accept(id.clone()));
+        self.lines.remove(id);
+        self.writes.remove(id);
+        for (id, event) in keys_where(&self.later, |later| later.chat == *id) {
+            self.forget_later(&id, &event);
+        }
+        for task in [
+            Task::SendRequest(id.clone()),
+            Task::WriteRecord(id.clone()),
+            Task::Accept(id.clone()),
+        ] {
+            self.tasks.cancel(&task);
+        }
         self.answer_accepts(id, Err(UsirError::not_found("the direct chat is gone")));
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.remember(&chat);
