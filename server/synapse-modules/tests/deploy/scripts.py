@@ -11,9 +11,11 @@ from pathlib import Path
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 BASH = shutil.which("bash")
-#: What load_official_settings and load_push_settings of install.sh leave when none of
-#: their options is given.
+#: What load_update_settings, load_official_settings and load_push_settings of install.sh
+#: leave when none of their options is given.
 NO_OFFICIAL_SETTINGS = {
+    "OPERATOR_EMAIL": "",
+    "UPDATE_CHECK": "yes",
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
     "SMS_URL": "",
@@ -22,6 +24,10 @@ NO_OFFICIAL_SETTINGS = {
     "DIRECTORY_ADMIN": "no",
     "PUSH_DOMAIN": "",
 }
+
+
+#: The constants of install.sh that write_server_yaml uses.
+YAML_CONSTANTS = ("REPOSITORY", "DEFAULT_REF", "RELEASE_FILE")
 
 
 def functions(script: str, *names: str) -> str:
@@ -58,6 +64,7 @@ CONSTANTS = {
     ),
     "logout-all.sh": ("RESTORE_MARK",),
     "install.sh": (
+        *YAML_CONSTANTS,
         "RESTORE_MARK",
         "RESTORED_SETTINGS",
         "INVITE_DAYS",
@@ -129,6 +136,8 @@ SETTINGS = (
     "pick",
     "domain_name",
     "plain",
+    "email_address",
+    "load_update_settings",
     "https_url",
     "sms_url",
     "client_ids",
@@ -166,8 +175,9 @@ POSTGRES_UID=70 here={DEPLOY}
 """
 
 
-def configure(home: Path, *options: str) -> subprocess.CompletedProcess[str]:
-    """One run of install.sh with these options, as far as its settings go."""
+def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.CompletedProcess[str]:
+    """One run of install.sh with these options, as far as its settings go. Its options for
+    the mail server are not among them: ``smtp_host`` is what they leave."""
     parts = ("config", "data/postgres", "data/synapse", "secrets/synapse", "secrets/push")
     for part in parts:  # prepare_home, which only root can run
         (home / part).mkdir(parents=True, exist_ok=True)
@@ -175,7 +185,8 @@ def configure(home: Path, *options: str) -> subprocess.CompletedProcess[str]:
     return bash(
         "install.sh",
         SETTINGS,
-        f"{_OTHER_SETTINGS}\nparse_args {quoted}\nload_official_settings\nload_push_settings\n"
+        f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}'\nparse_args {quoted}\n"
+        "load_update_settings\nload_official_settings\nload_push_settings\n"
         "ensure_secrets\nwrite_server_yaml\nwrite_push_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
         env={"HOME_DIR": str(home)},

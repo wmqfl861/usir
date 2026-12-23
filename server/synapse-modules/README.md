@@ -240,6 +240,23 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 每个命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
 
+### 有没有新版本（`updates.py`）
+
+项目方不知道谁装了服务器，所以服务器自己查（[ADR 0019](../../docs/adr/0019-newer-versions.md)）。配置了 `auth.updates` 时，模块每天从 `url` 读一次主干上的 `usir_synapse/release.json`，和自己包里的那一份比；请求不带服务器的任何信息，读不到就 6 小时后再试。
+
+- 缺安全更新（最新的 `security` 比自己的 `release` 大）时，每天记一条警告；配置了 `auth.updates.email` 和邮件服务器的，每个安全更新给它发一封信，没有发出去的第二天再发。
+- `GET /_usir/admin/v1/updates` 告诉后台自己是哪一版、最后一次查到是什么时候、有没有更新的（约定在 `admin-auth.yaml`）。
+- 上一次的结果存在 `usir_auth_meta` 里，重启以后不重新查，也不重发信。
+
+```yaml
+      auth:
+        updates:
+          url: https://raw.githubusercontent.com/wmqfl861/usir/main/server/synapse-modules/usir_synapse/release.json
+          email: operator@example.org   # 可以不写
+```
+
+换了部署里固定的组件，或者修好了漏洞，就在同一个 PR 里加一版，做法见 [RELEASES.md](../deploy/RELEASES.md)。
+
 ## 通话中继（`usir_synapse/relay/`）
 
 `GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令，到期时间只在分配时核对（凭据过期后，已经在转发的会话照样刷新、转发下去），模块碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留到它那天和最后一次有流量的那天之后 3 天），按账号统计流量用它。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。

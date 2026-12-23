@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Sending the email codes over SMTP: login codes and second-verification codes.
+"""Sending email over SMTP: login codes, second-verification codes, and the notice of a
+security update to the server's operator (updates.py).
 
 The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
 Synapse logs every recipient address (``Sending email to ...``), and addresses must
@@ -141,7 +142,7 @@ def _template(name: str, language: str) -> tuple[str, string.Template]:
 
 _TEMPLATES = {
     (name, language): _template(name, language)
-    for name in ("code_email", "reauth_email")
+    for name in ("code_email", "reauth_email", "update_email")
     for language in LANGUAGES
 }
 #: What a second-verification code confirms, by purpose (reauth.py), in each language.
@@ -177,6 +178,12 @@ def reauth_mail(to: str, code: str, *, purpose: str, minutes: int, server_name: 
     actions = REAUTH_ACTIONS[purpose]
     values = {lang: {**common, "action": actions[lang]} for lang in LANGUAGES}
     return _mail(to, "reauth_email", values)
+
+
+def update_mail(to: str, *, server_name: str) -> Mail:
+    """The email that tells the operator of a security update."""
+    values = {"server_name": server_name}
+    return _mail(to, "update_email", dict.fromkeys(LANGUAGES, values))
 
 
 # -- SMTP ------------------------------------------------------------------------------

@@ -262,6 +262,22 @@ def test_no_process_updates_the_user_directory(baseline: Server) -> None:
     assert (status, body["results"]) == (200, [])
 
 
+def test_no_words_are_kept_for_a_search_on_the_server(baseline: Server) -> None:
+    """Synapse's index keeps a redacted message until it is purged (issue 654)."""
+    token = dev_login(baseline, "searcher")
+    room = community(baseline, token, channels=1)[1]
+    status, _, body = Sender(baseline, token).text(room)
+    assert status == 200, body
+    assert query(baseline, "SELECT COUNT(*) FROM event_search") == 0
+    status, _, body = baseline.request(
+        "POST",
+        "/_matrix/client/v3/search",
+        {"search_categories": {"room_events": {"search_term": "hi"}}},
+        token=token,
+    )
+    assert status == 400, body
+
+
 def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> None:
     token = dev_login(baseline, "baseline-config")
     status, _, body = baseline.request("GET", "/_usir/client/v1/probe/config", token=token)

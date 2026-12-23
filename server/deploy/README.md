@@ -72,6 +72,8 @@ sudo bash install.sh --domain hs1.example.org
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
+| `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件（见“怎样知道有新版本”）。要有 `--smtp-host`。给空的值（`""`）就去掉 |
+| `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架。给空的值（`""`）就去掉 |
 | `--google-client-ids IDS` 等 | 用 Google 账号、Apple 账号和手机号注册，在后台管理目录，推送网关：官方服务器和自己构建 App 的人用的，见“官方服务器” |
 | `--ref REF` | 不在仓库里运行时下载的版本：分支、标签或提交 |
@@ -192,17 +194,18 @@ usir-admin login-guard remove @someone:example.org --note "当面核实"
 - 只在本机的服务：入口代理的健康检查、PostgreSQL、Synapse、中继的统计和命令行、推送网关，在本机的其他地址上都连不上。数据库在 127.0.0.1 上也要密码，密码不对就登录不了。
 - 推送网关（装了的话）：它的域名证书有效，除了收通知的路径都是 404，它认得设置过的每种 App、不认得别的。用的是没有消息编号的通知，网关认得也不会发给任何手机。
 - 不保留 IP：先经入口代理发一批请求，每个转发用的头里都写着编造的客户端地址（`203.0.113.7`、`2001:db8::7`，文档专用的地址段）；然后看数据库和各容器的日志：Synapse 记下的客户端地址（`user_ips`、`devices`、`ui_auth_sessions_ips`）只有本机的，Synapse 自己的邮箱和手机号表是空的，登录、中继和私聊的表里没有地址、明文邮箱和手机号，日志里没有本机以外的地址、邮箱和手机号，编造的地址哪里都没有。找到的只报数目和位置，不打印内容。
+- 有没有新版本：和 GitHub 上最新的编号比（见“怎样知道有新版本”）。有新版本、查不到或者关掉了，都只提示一行“注意”。
 - 设置过的外部服务：Google 和 Apple 的签名公钥、社群目录、推送网关要发往的谷歌、苹果和各个推送服务，各问一次；Synapse 经域名能不能连到自己的推送网关。连不上只提示一行“注意”，不算没通过：不是这台服务器的问题，对方恢复以后就好。短信网关不查，因为要真的发一条短信才查得出，请用自己的号码注册一次试试。推送的密钥对不对也查不出，要真的往手机发一条才知道。
 
 还没有证书时先等它，最多一分四十秒。Let's Encrypt 没有签发的，说出它的回答和要看什么（见“装不上时怎么办”）。
 
-除了这些外部服务，自检只连本机的地址，不能代替从外网的检查。装好后用手机连一次，或者在另一台机器上访问 `https://<服务器名>/_matrix/client/versions`，可以确认防火墙和 DNS 都对。
+除了 GitHub 和这些外部服务，自检只连本机的地址，不能代替从外网的检查。装好后用手机连一次，或者在另一台机器上访问 `https://<服务器名>/_matrix/client/versions`，可以确认防火墙和 DNS 都对。
 
 ### 目录
 
 | 位置 | 内容 |
 | --- | --- |
-| `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥 |
+| `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥，本机的用户都读得到 |
 | `/opt/usir/compose.yaml` | 五个容器的编排（`db`、`synapse`、`ingress`、`turn`、`turn-stats`，装了推送网关的还有 `push`），在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志、入口代理和数据库登录规则（`pg_hba.conf`）的配置。每次运行都会重写，要改请改安装选项 |
 | `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，设置过的话还有邮件服务器的密码、短信网关的令牌和给目录签断言的密钥，以及带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）；`secrets/push/` 是推送网关的密钥。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”）。用 `--new-secrets` 换过密钥的，还有以前的签名公钥 `old_signing_keys` 和旧的备份密钥 `backup_key.old-<时间>` |
@@ -228,6 +231,23 @@ sudo bash install.sh --home /opt/usir --ref <升级前的提交> \
 ```
 
 升级前的版本还不会从备份恢复（它还没有 `--restore`）、读不了这个版本做的备份（两个版本的备份格式不一样，`bin/backup` 里的 `FORMAT`），或者装的不是一个确定的提交时，打印的命令不带 `--ref`：恢复的是升级前的数据，用的是这个版本。备份的密钥另外存了、服务器上已经删掉时，`--backup-key` 给出另外存的那份。在仓库里运行 `install.sh` 时 `--ref` 不起作用，要先切到升级前的提交。改名留下的 `/opt/usir.failed-…` 确认不要了再删。
+
+### 怎样知道有新版本
+
+我们不知道谁装了服务器，没有办法通知你，所以服务器自己查：每天从 GitHub 读一次最新版本的编号，和装着的比。请求里没有这台服务器的任何信息，GitHub 只看得到来问的 IP 地址，和安装时一样。查到了不会自己升级，只提示：
+
+- 用 `--operator-email` 留了邮箱的，每个安全更新收到一封邮件；
+- 自检里有一行；
+- 缺安全更新时，日志里每天有一条警告。
+
+所以请设置邮件服务器，留一个常看的邮箱。安全更新请当天就装：修复一公开，怎样攻击也就公开了，别的服务器和路过的人都能拿没有升级的服务器来试。每个版本改了什么，见 [RELEASES.md](RELEASES.md)。
+
+```sh
+sudo bash install.sh --operator-email you@example.org   # 有安全更新时给我发邮件
+sudo bash install.sh --update-check no                  # 不查，以后自己留意
+```
+
+服务器连不上 `raw.githubusercontent.com` 时，自检会说查不到，这时也要自己留意。做法和理由见 [ADR 0019](../../docs/adr/0019-newer-versions.md)。
 
 ### 备份
 

@@ -19,8 +19,9 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/deactivate``: deactivation with a credential of it (deactivate.py)
 - ``GET``, ``PUT``, ``DELETE /auth/login_guard``: the login passphrase of an email or
   phone account, which a login with a code then needs too (login_guard.py)
-- under /_usir/admin/v1: the back end's session, invite codes and tunables, and the
-  removal of a login passphrase its owner forgot (admin.py)
+- under /_usir/admin/v1: the back end's session, invite codes and tunables, the removal
+  of a login passphrase its owner forgot (admin.py), and whether there is a newer version
+  of the server (updates.py)
 
 It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``).
@@ -83,6 +84,7 @@ from usir_synapse.auth.sms import (
     parse_sms_config,
 )
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
+from usir_synapse.auth.updates import Updates, UpdatesConfig, parse_updates_config
 from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CHALLENGE_REQUIRED,
@@ -155,6 +157,7 @@ _CONFIG_KEYS = frozenset(
         "admin_link_key_path",
         "email",
         "sms",
+        "updates",
         *oidc.PROVIDERS,
     }
 )
@@ -179,6 +182,8 @@ class AuthConfig:
     sms: SmsConfig | None = None
     #: Google and Apple, those configured (oidc.py).
     providers: tuple[oidc.ProviderConfig, ...] = ()
+    #: Where to look for a newer version of the server (updates.py).
+    updates: UpdatesConfig | None = None
 
 
 def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
@@ -207,6 +212,9 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
         raise ValueError(
             f"auth.{providers[0].name} needs identity_key: account IDs are kept as keyed hashes"
         )
+    updates = parse_updates_config(raw["updates"]) if raw.get("updates") is not None else None
+    if updates is not None and updates.email is not None and email is None:
+        raise ValueError("auth.updates.email needs auth.email: the mail server to send it with")
     return AuthConfig(
         login_token_lifetime_ms=lifetime,
         identity_key=identity_key,
@@ -214,6 +222,7 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
         email=email,
         sms=sms,
         providers=providers,
+        updates=updates,
     )
 
 
@@ -266,11 +275,7 @@ class AuthService:
             self.sms = make_sender(config.sms, SynapseHttpSender(api))
         self.sms_budget = SmsBudget(api, ctx.clock_ms)
         for provider in config.providers:
-            if provider.jwks_uri.startswith("http://") and not _is_dev_server(api.server_name):
-                raise ValueError(
-                    f"auth.{provider.name}.jwks_uri must be https:// (http:// only on"
-                    " development servers)"
-                )
+            self._require_https(f"{provider.name}.jwks_uri", provider.jwks_uri)
         self.oidc = oidc.OidcVerifier(
             {provider.name: provider for provider in config.providers},
             TimedHttpSender(api, timeout_ms=oidc.FETCH_TIMEOUT_MS, max_bytes=oidc.MAX_JWKS_BYTES),
@@ -308,6 +313,9 @@ class AuthService:
         self.reauth = ReauthFlow(self)
         self.deactivation = Deactivation(self, self.reauth.store)
         self.rotations = Rotations(self)
+        if config.updates is not None:
+            self._require_https("updates.url", config.updates.url)
+        self.updates = Updates(api, ctx.clock_ms, config.updates, lambda: self.mailer)
 
     # -- set-up --------------------------------------------------------------
 
@@ -336,11 +344,18 @@ class AuthService:
         self.login_guard.setup()
         self.deactivation.setup()
         self.rotations.setup()
+        self.updates.setup(router, ctx.tasks)
         self.logins.register_callbacks()
         ctx.api.register_account_validity_callbacks(on_user_login=self.on_user_login)
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
+
+    def _require_https(self, option: str, url: str) -> None:
+        if url.startswith("http://") and not _is_dev_server(self.ctx.api.server_name):
+            raise ValueError(
+                f"auth.{option} must be https:// (http:// only on development servers)"
+            )
 
     def _define_tunables(self) -> None:
         define = self.ctx.tunables.define
