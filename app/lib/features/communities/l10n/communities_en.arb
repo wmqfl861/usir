@@ -27,7 +27,7 @@
   "communitiesNewRetention": "How long are chat messages kept?",
   "communitiesNewRetentionDefault": "The server's default applies for now; you can change it later.",
   "communitiesCreated": "Community created",
-  "communitiesCreateUnsure": "It may have been created all the same. Look on the Communities page before you try again.",
+  "communitiesCreateUnsure": "It may have been created all the same. If you change nothing and try again, there will not be a second one.",
   "communitiesMuted": "Muted",
   "communitiesOwnerLine": "Owner",
   "communitiesAdminLine": "Admin",

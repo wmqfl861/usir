@@ -623,6 +623,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationQuote => '引用';
 
   @override
+  String get conversationForward => '转发';
+
+  @override
   String get conversationRecall => '撤回';
 
   @override

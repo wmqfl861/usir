@@ -6,10 +6,12 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../conversation/attachments.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/file_names.dart';
 import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/message_files.dart';
+import '../conversation/message_menu.dart';
 import '../conversation/message_texts.dart';
 import 'community_texts.dart';
 import 'l10n/communities_localizations.dart';
@@ -27,6 +29,9 @@ enum FileCommand {
 
   /// Keep a copy outside of the app.
   save,
+
+  /// Send it on to a private chat or a channel.
+  forward,
 
   /// Upload it once more, which failed.
   uploadAgain,
@@ -52,6 +57,7 @@ enum FileCommand {
       download => shared.conversationDownload,
       stopDownload => shared.conversationStopDownload,
       save => texts.communitiesFilesSave,
+      forward => shared.conversationForward,
       uploadAgain => CommonLocalizations.of(context).commonRetry,
       stopUpload => texts.communitiesFilesStopUpload,
       forgetUpload => texts.communitiesFilesForget,
@@ -68,6 +74,7 @@ enum FileCommand {
     download => Icons.download,
     stopDownload || stopUpload => Icons.close,
     save => Icons.save_outlined,
+    forward => Icons.shortcut,
     uploadAgain => Icons.refresh,
     forgetUpload => Icons.playlist_remove,
     person => Icons.person_outline,
@@ -78,18 +85,9 @@ enum FileCommand {
   /// its own beside it.
   bool get isNext => switch (this) {
     download || stopDownload || save || uploadAgain || stopUpload => true,
-    look || forgetUpload || person || delete => false,
+    look || forward || forgetUpload || person || delete => false,
   };
 }
-
-/// The file of [content]; `null` for one that this phone cannot tell
-/// anything about.
-AttachmentInfo? attachmentOf(MessageContent content) => switch (content) {
-  MessageContent_File(:final file) ||
-  MessageContent_Image(:final file) ||
-  MessageContent_Voice(:final file) => file,
-  _ => null,
-};
 
 /// What shows in place of the name when the app cannot tell what the file of
 /// [content] is.
@@ -141,6 +139,7 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
     if (file.content is MessageContent_Image &&
         attachment?.state is! AttachmentState_Gone)
       FileCommand.look,
+    if (mayForward(file)) FileCommand.forward,
     // Nobody knows who sent what nobody vouches for.
     if (people &&
         !file.outgoing &&

@@ -105,7 +105,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesCreated => '社群建好了';
 
   @override
-  String get communitiesCreateUnsure => '社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。';
+  String get communitiesCreateUnsure => '社群也可能已经建好了。什么都不改，再试一次，不会多建一个。';
 
   @override
   String get communitiesMuted => '免打扰';

@@ -47,6 +47,7 @@ class ConversationView extends StatelessWidget {
     this.onSender,
     this.whom,
     this.offersEveryone = false,
+    this.onForward,
     this.describe = errorText,
     this.notices,
     this.above,
@@ -83,6 +84,10 @@ class ConversationView extends StatelessWidget {
   /// Whether those who may mention everyone have a tick for it, as where all
   /// messages are announcements.
   final bool offersEveryone;
+
+  /// Lets the user send a message on to somewhere else; `null` where there is
+  /// no way to do that.
+  final Forward? onForward;
 
   /// What to tell the user about an error.
   final DescribeError describe;
@@ -219,6 +224,18 @@ class _OpenedState extends State<_Opened>
       _input.currentState?.focus();
     };
   }
+
+  @override
+  void Function(BuildContext context, MessageView message)? get onForward =>
+      switch ((widget.view.onForward, _window)) {
+        (final forward?, final window?) => (context, message) => forward(
+          context,
+          message: message,
+          messages: window,
+          host: this,
+        ),
+        _ => null,
+      };
 
   @override
   void initState() {
@@ -385,6 +402,7 @@ class _OpenedState extends State<_Opened>
     final choice = await chooseForMessage(
       context,
       message,
+      forwards: onForward != null,
       more: widget.view.commands?.call(context, message) ?? const [],
     );
     if (!mounted || choice == null) return;
@@ -397,6 +415,8 @@ class _OpenedState extends State<_Opened>
       case MessageChoice.quote:
         _composer.answer(message);
         _input.currentState?.focus();
+      case MessageChoice.forward:
+        onForward?.call(context, message);
       case MessageChoice.sendNow:
         sendNow(message);
       case MessageChoice.allowServer:

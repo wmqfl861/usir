@@ -862,6 +862,10 @@
   "@conversationQuote": {
     "description": "Entry of the menu of a message: answer it."
   },
+  "conversationForward": "转发",
+  "@conversationForward": {
+    "description": "What the user can do with a message: send its content on to another private chat or channel. Also the title of the page where they choose where to, and the button that sends it."
+  },
   "conversationRecall": "撤回",
   "@conversationRecall": {
     "description": "Entry of the menu of an own message, and the button that confirms it."
