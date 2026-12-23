@@ -1,0 +1,14 @@
+{
+  "@@locale": "en",
+  "securityLockedTitle": "U社 is locked",
+  "securityLockedText": "Open it with your fingerprint, your face or the screen lock of this phone.",
+  "securityUnlock": "Unlock",
+  "securityUnlockReason": "Unlock U社",
+  "securityLockUseless": "This phone has no screen lock, so the app lock does nothing at the moment.",
+  "securityAppLock": "App lock",
+  "securityAppLockText": "Each time you open the app, unlock it with your fingerprint, face or screen lock.",
+  "securityAppLockOn": "Turn on the app lock",
+  "securityAppLockOff": "Turn off the app lock",
+  "securityNoScreenLockTitle": "Set up a screen lock first",
+  "securityNoScreenLockText": "The app lock uses the screen lock of this phone, and it has none yet. Set one up in the settings of the phone, then come back and turn on the app lock."
+}

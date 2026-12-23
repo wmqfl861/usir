@@ -51,6 +51,8 @@ Future<(MockUsirApp, FakeSystem)> _open(WidgetTester tester) async {
         ),
       ),
     );
+    // The app shows its pages once it knows that it is not locked.
+    await tester.pump();
     await tapOn(tester, key('first'));
   });
   return (core, systemOf(tester));
