@@ -504,7 +504,12 @@ function ReportEntry({
       {details.comment !== undefined && details.comment !== "" && (
         <p class="comment">{D.comment(details.comment)}</p>
       )}
-      <EvidenceList evidence={details.evidence} api={api} onSessionEnded={onSessionEnded} />
+      <EvidenceList
+        evidence={details.evidence}
+        api={api}
+        onSessionEnded={onSessionEnded}
+        reportId={null}
+      />
       {report.note !== undefined && report.note !== "" && <p class="note">{D.note(report.note)}</p>}
       {acting === null ? (
         <p class="actions">

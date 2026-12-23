@@ -327,6 +327,7 @@ function ReportDetails({
         open={shown !== null}
         api={api}
         onSessionEnded={onSessionEnded}
+        reportId={report.report_id}
       />
       {report.evidence_viewed_ts !== undefined && (
         <p class="meta">{R.viewed(formatTime(report.evidence_viewed_ts))}</p>

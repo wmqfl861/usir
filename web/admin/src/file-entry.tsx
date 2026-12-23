@@ -2,6 +2,9 @@
 // One file, on the files page and in the evidence of a report: looking at it,
 // quarantining it, lifting the quarantine and deleting it (admin-governance.yaml).
 //
+// With a report the module gives the file as it was when the report came in, if it kept it
+// then; the page says so, and says it when it did not.
+//
 // The bytes come only when the operator asks for them, and the module records each look.
 // They stay in this page's memory until the operator closes the file. What the page knows
 // as a picture, sound or video it shows as that; anything else can only be saved, because
@@ -32,6 +35,9 @@ interface FileProps {
   api: AdminApi;
   onSessionEnded: () => void;
   target: MediaTarget;
+  /** The report whose evidence names the file; null for one of the directory, for which
+   * this server keeps nothing. Left out on the files page. */
+  reportId?: string | null | undefined;
 }
 
 function pathOf(target: MediaTarget): string {
@@ -44,10 +50,49 @@ type Look =
   | { state: "not_held" }
   /** Not the bytes that the message was sent with. */
   | { state: "other" }
-  | { state: "open"; url: string; size: number; medium: Medium | null; fetched: boolean };
+  | { state: "open"; url: string; size: number; medium: Medium | null; note: Note | null };
+
+/** What the operator has to know about where a file comes from. */
+interface Note {
+  text: string;
+  /** It may be another file than the one the message was sent with. */
+  doubtful: boolean;
+}
+
+/**
+ * Another server can hand out another file under the same address at any time. One that was
+ * kept is what people on this server got before the report came in, and the page has
+ * compared an encrypted one with the hash in the message; of any other nothing is known.
+ */
+function noteOn(
+  keptFor: string | null,
+  reportId: FileProps["reportId"],
+  { checked, fetched }: { checked: boolean; fetched: boolean },
+): Note | null {
+  if (keptFor !== null && keptFor === reportId) {
+    return { text: F.kept, doubtful: false };
+  }
+  const doubtful = !checked && (fetched || reportId !== undefined);
+  let text = "";
+  if (keptFor !== null) {
+    text = F.keptForOther(keptFor);
+  } else if (typeof reportId === "string") {
+    text = F.notKept;
+  }
+  if (doubtful) {
+    text += F.unchecked;
+  }
+  return text === "" ? null : { text, doubtful };
+}
 
 /** The file itself, once the operator asks; ``keys`` is null for one sent as it is. */
-function FileContent({ api, onSessionEnded, target, keys }: FileProps & { keys: FileKeys | null }) {
+function FileContent({
+  api,
+  onSessionEnded,
+  target,
+  reportId,
+  keys,
+}: FileProps & { keys: FileKeys | null }) {
   const [look, setLook] = useState<Look | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded, mediaNotice);
   const asked = useRef<AbortController | null>(null);
@@ -74,9 +119,13 @@ function FileContent({ api, onSessionEnded, target, keys }: FileProps & { keys: 
     clear();
     setLook({ state: "loading" });
     try {
-      const body = fetch ? { v: 1, fetch: true } : { v: 1 };
+      const body = {
+        v: 1,
+        ...(typeof reportId === "string" ? { report_id: reportId } : {}),
+        ...(fetch ? { fetch: true } : {}),
+      };
       const stored = await api.file(`${pathOf(target)}/view`, body, asking.signal);
-      const bytes = keys === null ? stored : await decryptFile(stored, keys);
+      const bytes = keys === null ? stored.bytes : await decryptFile(stored.bytes, keys);
       if (asking.signal.aborted) {
         return;
       }
@@ -93,7 +142,7 @@ function FileContent({ api, onSessionEnded, target, keys }: FileProps & { keys: 
         url: url.current,
         size: bytes.length,
         medium,
-        fetched: fetch && keys === null,
+        note: noteOn(stored.keptFor, reportId, { checked: keys !== null, fetched: fetch }),
       });
     } catch (error) {
       if (asking.signal.aborted) {
@@ -169,7 +218,9 @@ function Opened({
       )}
       {broken && <p>{F.broken}</p>}
       {medium === null && <p>{encrypted ? F.unknown : F.unknownOrEncrypted}</p>}
-      {look.fetched && <p class="confirm">{F.fetched(target.serverName)}</p>}
+      {look.note !== null && (
+        <p class={look.note.doubtful ? "confirm" : "hint"}>{look.note.text}</p>
+      )}
       <p>
         <a href={url} download={name}>
           {F.save(name)}
@@ -191,6 +242,7 @@ export function FileActions({
   api,
   onSessionEnded,
   target,
+  reportId,
   keys,
   quarantined,
 }: FileProps & { keys: Attachment["keys"]; quarantined: boolean | null }) {
@@ -237,7 +289,13 @@ export function FileActions({
   return (
     <>
       {!deleted && keys !== "incomplete" && (
-        <FileContent api={api} onSessionEnded={onSessionEnded} target={target} keys={keys} />
+        <FileContent
+          api={api}
+          onSessionEnded={onSessionEnded}
+          target={target}
+          reportId={reportId}
+          keys={keys}
+        />
       )}
       {!deleted && keys === "incomplete" && <p>{F.incomplete}</p>}
       {state === true && done === null && <p class="flag">{M.quarantinedFlag}</p>}
