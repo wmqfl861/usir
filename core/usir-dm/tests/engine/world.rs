@@ -27,16 +27,16 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
-use usir_testkit::transport::{FakeP2p, LinkConditions};
+use usir_testkit::transport::{FAKE_SDP, FakeP2p, LinkConditions, LoopbackLink};
 use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
-use usir_types::signaling::{SignalBody, SignalingConfig};
+use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
-    Archive, Clock, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result, RoomId,
-    Signaling, UserId,
+    Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result,
+    RoomId, Signaling, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network};
@@ -401,6 +401,13 @@ impl World {
         phone.network = Arc::new(network);
     }
 
+    /// The channels that `phone` has now.
+    pub fn channels(&self, phone: &Phone) -> Vec<LoopbackLink> {
+        let mut links = self.p2p.links_of(&phone.target());
+        links.retain(|link| link.is_open() && link.conditions().loss < 1.0);
+        links
+    }
+
     /// Nothing arrives on the channels of `phone` any more.
     fn cut_off(&mut self, phone: &Phone) {
         for link in self.p2p.links_of(&phone.target()) {
@@ -478,9 +485,14 @@ impl World {
         self.run();
     }
 
-    /// The phone goes over to another network.
-    pub fn move_to_wifi(&mut self, phone: &Phone) {
-        phone.connectivity.set(NetworkState::Wifi);
+    /// The phone goes over to another network, unless it has none.
+    pub fn change_network(&mut self, phone: &Phone) {
+        let other = match phone.connectivity.current() {
+            NetworkState::Offline => return,
+            NetworkState::Wifi => NetworkState::Cellular,
+            _ => NetworkState::Wifi,
+        };
+        phone.connectivity.set(other);
         self.run();
     }
 
@@ -816,6 +828,28 @@ impl Phone {
     pub fn state(&self, chat: &ConversationId) -> Option<ChatState> {
         self.view(chat).map(|view| view.state)
     }
+}
+
+/// An offer as any client can send it. Those with other numbers are for other
+/// sessions.
+pub fn raw_offer(world: &World, number: u64) -> SignalBody {
+    let (now, rng) = (world.clock.now(), SeededRng::new(number));
+    SignalBody::Offer(SessionDescription {
+        session_id: SessionId::generate(now, &rng),
+        sdp: FAKE_SDP.to_owned(),
+        nonce: HandshakeNonce::generate(&rng),
+        relay_only: false,
+    })
+}
+
+/// The answer of any client to an offer with this content.
+pub fn raw_answer(offer: &Value) -> SignalBody {
+    SignalBody::Answer(SessionDescription {
+        session_id: SessionId::new(offer["session_id"].as_str().unwrap()),
+        sdp: FAKE_SDP.to_owned(),
+        nonce: HandshakeNonce::generate(&SeededRng::new(1)),
+        relay_only: false,
+    })
 }
 
 /// A request to `peer` with nothing more in it.

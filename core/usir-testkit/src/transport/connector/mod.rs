@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -393,6 +394,7 @@ impl ConnectorInner {
                 },
                 relay_only,
                 answered,
+                expired: false,
                 // Set from the offer's expiry once it is sent.
                 answer_deadline: Timestamp::from_millis(i64::MAX),
                 deadline: now.saturating_add(lifetime),
@@ -400,6 +402,7 @@ impl ConnectorInner {
                 outcome: None,
             }),
             changed: Notify::new(),
+            silent: AtomicBool::new(false),
         });
         lock(&self.attempts).insert(session_id, attempt.clone());
         self.network.register(&attempt);
@@ -506,6 +509,14 @@ impl Connector for FakeConnector {
         }
         Ok(attempt)
     }
+
+    fn forget(&self, room_id: &RoomId) {
+        for attempt in lock(&self.inner.attempts).values() {
+            if attempt.room_id == *room_id {
+                attempt.silent.store(true, Ordering::SeqCst);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -529,9 +540,9 @@ type Planned = Result<Channel>;
 enum AnswerOutcome {
     /// The first answer, in time: go on.
     Accepted,
-    /// The attempt ended unanswered: tell the peer.
+    /// The first answer to an offer that expired unanswered: tell the peer.
     TooLate,
-    /// Another answer after the first.
+    /// Another answer, or one to an attempt that this side cancelled.
     Ignored,
 }
 
@@ -548,12 +559,16 @@ struct AttemptShared {
     signaling: Arc<dyn Signaling>,
     state: Mutex<AttemptState>,
     changed: Notify,
+    /// Not another word to the peer.
+    silent: AtomicBool,
 }
 
 struct AttemptState {
     timings: ConnectTimings,
     relay_only: bool,
     answered: bool,
+    /// The offer expired unanswered, and no answer came since.
+    expired: bool,
     /// An answer later than this is too late: the offer expired.
     answer_deadline: Timestamp,
     /// The attempt fails if the channel is not up by then.
@@ -565,6 +580,10 @@ struct AttemptState {
 
 fn timeout(what: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, common_codes::TIMEOUT, what.to_owned())
+}
+
+fn cancelled() -> UsirError {
+    UsirError::new(ErrorKind::Cancelled, common_codes::CANCELLED, "cancelled")
 }
 
 impl AttemptState {
@@ -584,6 +603,7 @@ impl AttemptState {
                 channel.transport
             }));
         } else if !self.answered && now > self.answer_deadline {
+            self.expired = true;
             self.outcome = Some(Err(timeout("the offer expired without an answer")));
         } else if now >= self.deadline {
             self.outcome = Some(Err(timeout("the channel did not come up in time")));
@@ -628,6 +648,9 @@ impl AttemptShared {
     /// Sends `body` to the peer; fails when the peer's device does not get
     /// it.
     async fn send(&self, body: SignalBody) -> Result<Signal> {
+        if self.silent.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
         let peer = std::slice::from_ref(&self.peer);
         let sent = self.signaling.send(peer, &self.master_key, &self.room_id, body).await?;
         if sent.report.failed.contains(&self.peer) {
@@ -641,10 +664,10 @@ impl AttemptShared {
             let now = self.clock.now();
             let mut state = self.lock();
             state.settle(now);
-            if state.answered {
-                AnswerOutcome::Ignored
-            } else if state.outcome.is_some() {
+            if std::mem::take(&mut state.expired) {
                 AnswerOutcome::TooLate
+            } else if state.answered || state.outcome.is_some() {
+                AnswerOutcome::Ignored
             } else {
                 state.answered = true;
                 state.timings.answered = Some(now);
@@ -738,11 +761,7 @@ impl ConnectAttempt for AttemptShared {
         let cancelled = {
             let mut state = self.lock();
             state.settle(now);
-            state.fail(UsirError::new(
-                ErrorKind::Cancelled,
-                common_codes::CANCELLED,
-                "cancelled",
-            ))
+            state.fail(cancelled())
         };
         self.changed.notify_waiters();
         if cancelled {

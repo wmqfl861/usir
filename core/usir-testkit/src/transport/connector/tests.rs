@@ -9,7 +9,7 @@ use usir_types::{DeviceId, UserId};
 use super::*;
 use crate::clock::ManualClock;
 use crate::platform::SeededRng;
-use crate::signaling::{FakeSignaling, FakeSignalingNetwork, fake_device_key, fake_master_key};
+use crate::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, fake_device_key, fake_master_key};
 
 fn target(user: &str, device: &str) -> DeviceTarget {
     DeviceTarget {
@@ -267,6 +267,62 @@ async fn a_late_answer_is_refused_with_a_bye() {
             .iter()
             .all(|r| r.from != s.alice.device || !matches!(r.signal.body, SignalBody::Candidates(_)))
     );
+}
+
+/// Unlike one that expired, an offer that Alice took back herself, and one
+/// of a chat that is over.
+#[tokio::test]
+async fn an_answer_to_an_offer_that_does_not_count_any_more_gets_nothing() {
+    for blocks in [false, true] {
+        let mut s = setup();
+        s.signaling.set_delay(Duration::from_secs(6));
+        let offering = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
+        s.clock.advance(Duration::from_secs(6));
+        let offer = s.bob.next_offer().await;
+        if blocks {
+            s.alice.connector.forget(&room());
+        } else {
+            offering.cancel(ByeReason::CANCELLED).await;
+        }
+        s.bob
+            .connector
+            .accept(&offer, &fake_master_key(&offer.sender), false)
+            .await
+            .unwrap();
+        s.clock.advance(Duration::from_secs(6));
+        assert!(soon(offering.answered()).await.is_err());
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let sent = s.signaling.sent().into_iter().filter(|r| r.from == s.alice.device);
+        // The offer, and the bye of the one that Alice took back.
+        assert_eq!(sent.count(), if blocks { 1 } else { 2 });
+    }
+}
+
+#[tokio::test]
+async fn once_the_chat_is_over_an_attempt_says_nothing_more() {
+    let mut s = setup();
+    let offering = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
+    let elsewhere = ConnectRequest {
+        room_id: RoomId::new("!other:hs1.usir.test"),
+        ..request(&s.bob.device, false)
+    };
+    let other = s.alice.connector.connect(elsewhere).await.unwrap();
+    s.alice.connector.forget(&room());
+    offering.cancel(ByeReason::CANCELLED).await;
+    other.cancel(ByeReason::CANCELLED).await;
+    let bye = |r: &SentRecord| matches!(r.signal.body, SignalBody::Bye(_)).then(|| r.signal.room_id.clone());
+    let byes: Vec<_> = s.signaling.sent().iter().filter_map(bye).collect();
+    assert_eq!(byes, [RoomId::new("!other:hs1.usir.test")]);
+
+    // The chat begins anew.
+    for _ in 0..2 {
+        s.bob.next_offer().await;
+    }
+    let (offering, _answering) = connect(&mut s, false, false).await;
+    s.clock.advance(Duration::from_secs(1));
+    soon(offering.connected()).await.expect("the channel comes up");
 }
 
 #[tokio::test]

@@ -139,9 +139,19 @@ impl LoopbackLink {
         self.shared.lock().conditions = conditions;
     }
 
+    /// The conditions as they are now.
+    pub fn conditions(&self) -> LinkConditions {
+        self.shared.lock().conditions
+    }
+
     /// The path both ends report from now on.
     pub fn set_connection_kind(&self, kind: ConnectionKind) {
         self.shared.lock().kind = kind;
+    }
+
+    /// The path both ends report now.
+    pub fn connection_kind(&self) -> ConnectionKind {
+        self.shared.lock().kind
     }
 
     /// The largest frame both ends accept from now on; [`MAX_FRAME_LEN`]

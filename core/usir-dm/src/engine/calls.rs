@@ -38,7 +38,9 @@ impl Core {
                 // Nothing says when an account that is too many has left.
                 self.refresh(&id).await;
                 self.show_chat(&id);
-                self.answers.push(Answer::Unit(reply, result));
+                // Not with the others: the user may read the messages also
+                // when nothing can be saved.
+                let _ = reply.send(result);
             }
             Command::Close(id) => self.hide_chat(&id),
             Command::Send {
@@ -290,6 +292,9 @@ impl Core {
         };
         self.blocks.insert(user.clone(), block);
         self.unsaved.insert(Kept::Block(user.clone()));
+        for id in self.with_peer(&user) {
+            self.part(&id);
+        }
         // Its requests that do not show yet never will.
         for room in keys_where(&self.invites, |invite| invite.inviter == user) {
             self.forget_invite(&room);

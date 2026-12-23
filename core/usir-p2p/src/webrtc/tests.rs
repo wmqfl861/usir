@@ -9,12 +9,13 @@ use std::future::Future;
 use std::net::Ipv4Addr;
 use std::pin::pin;
 
-use futures::future::{Either, select};
+use futures::future::{Either, join, select};
+use tokio::sync::Notify;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::platform::SeededRng;
 use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, fake_master_key};
 use usir_types::error::codes as common_codes;
-use usir_types::signaling::{Candidates, SignalingConfig};
+use usir_types::signaling::{Bye, Candidates, SignalingConfig};
 use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{ConnectionKind, DeviceId, UserId};
 use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType};
@@ -106,12 +107,22 @@ impl Phone {
         seed: u64,
         servers: Vec<IceServer>,
     ) -> Self {
+        Self::with_source(network, clock, device, seed, Arc::new(StaticIceServers(servers)))
+    }
+
+    fn with_source(
+        network: &FakeSignalingNetwork,
+        clock: &Arc<ManualClock>,
+        device: DeviceTarget,
+        seed: u64,
+        servers: Arc<dyn IceServerSource>,
+    ) -> Self {
         let signaling: FakeSignaling = network.device(device.clone());
         let inbox = signaling.subscribe();
         let connector = WebRtcConnector::with_settings(
             device.clone(),
             Arc::new(signaling),
-            Arc::new(StaticIceServers(servers)),
+            servers,
             clock.clone(),
             Arc::new(SeededRng::new(seed)),
             loopback_settings(),
@@ -342,6 +353,132 @@ async fn cancelling_tells_the_peer() {
         .filter(|body| matches!(body, SignalBody::Bye(_)))
         .count();
     assert_eq!(byes, 1);
+}
+
+/// The user blocked the peer of a chat, or one of the two left it. The chat
+/// in another room goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_answer_in_a_chat_that_is_over_gets_nothing() {
+    let mut pair = pair();
+    let elsewhere = ConnectRequest {
+        room_id: RoomId::new("!other:hs1.usir.test"),
+        ..request(&pair.bob.device, false)
+    };
+    let mut offers = Vec::new();
+    for request in [request(&pair.bob.device, false), elsewhere] {
+        let calling = pair.alice.connector.connect(request).await.unwrap();
+        offers.push((calling, pair.bob.next_offer().await));
+    }
+    pair.clock.advance(Duration::from_secs(11));
+    for (calling, _) in &offers {
+        let expired = error_of(within(5, calling.answered()).await);
+        assert_eq!(expired.code, common_codes::TIMEOUT);
+    }
+    pair.alice.connector.forget(&room());
+
+    let mut late = Vec::new();
+    for (_, offer) in &offers {
+        let registered = fake_master_key(&offer.sender);
+        late.push(pair.bob.connector.accept(offer, &registered, false).await.unwrap());
+    }
+    // The answer that came last has its bye, so alice's phone took both.
+    let left = error_of(within(10, late[1].connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    let sent = sent_by(&pair.network, &pair.alice.device, &late[0].session_id());
+    assert_eq!(sent.len(), 1, "nothing but the offer: {sent:?}");
+    late[0].cancel(ByeReason::CANCELLED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_says_nothing_more_once_the_chat_is_over() {
+    let mut pair = pair();
+    // Before the answer.
+    let request = || request(&pair.bob.device, false);
+    let unanswered = pair.alice.connector.connect(request()).await.unwrap();
+    pair.alice.connector.forget(&room());
+    unanswered.cancel(ByeReason::CANCELLED).await;
+    // And after it: the first candidate does not go.
+    let calling = pair.alice.connector.connect(request()).await.unwrap();
+    pair.alice.connector.forget(&room());
+    pair.bob.next_offer().await;
+    let offer = pair.bob.next_offer().await;
+    let answering = pair
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
+    let ended = error_of(within(10, calling.connected()).await);
+    assert_eq!(ended.code, common_codes::CANCELLED);
+    let sent = pair.network.sent();
+    let sent: Vec<_> = sent.iter().filter(|record| record.from == pair.alice.device).collect();
+    assert_eq!(sent.len(), 2, "nothing but the two offers: {sent:?}");
+    answering.cancel(ByeReason::CANCELLED).await;
+
+    // The chat begins anew.
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.connected()).await.expect("alice's channel");
+    within(10, answering.connected()).await.expect("bob's channel");
+}
+
+/// Tells that somebody asks, and answers once the test lets it: there are no
+/// servers.
+#[derive(Default)]
+struct SlowServers {
+    asked: Notify,
+    answer: Notify,
+}
+
+#[async_trait]
+impl IceServerSource for SlowServers {
+    async fn ice_servers(&self) -> Result<Vec<IceServer>> {
+        self.asked.notify_one();
+        self.answer.notified().await;
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_that_is_not_through_sends_nothing_once_the_chat_is_over() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice = Phone::new(&network, &clock, target("alice", "PHONE"), 1);
+    let servers = Arc::new(SlowServers::default());
+    let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, servers.clone());
+    alice.connector.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+
+    // The one that wants a relay fails for lack of one, and says nothing
+    // about that either.
+    for (relay_only, code) in [(false, common_codes::CANCELLED), (true, codes::CONNECT_FAILED)] {
+        let over = async {
+            servers.asked.notified().await;
+            bob.connector.forget(&room());
+            servers.answer.notify_one();
+        };
+        let accepting = bob.connector.accept(&offer, &registered, relay_only);
+        let (accepted, ()) = within(10, join(accepting, over)).await;
+        assert_eq!(error_of(accepted).code, code);
+    }
+    let over = async {
+        servers.asked.notified().await;
+        bob.connector.forget(&room());
+        servers.answer.notify_one();
+    };
+    let calling = bob.connector.connect(request(&alice.device, false));
+    let (called, ()) = within(10, join(calling, over)).await;
+    assert_eq!(error_of(called).code, common_codes::CANCELLED);
+    let from_bob = || network.sent().iter().filter(|record| record.from == bob.device).count();
+    assert_eq!(from_bob(), 0);
+
+    // The user wants the chat after all, and the offer still stands.
+    servers.answer.notify_one();
+    let answering = within(10, bob.connector.accept(&offer, &registered, false))
+        .await
+        .unwrap();
+    assert_ne!(from_bob(), 0);
+    answering.cancel(ByeReason::CANCELLED).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -255,6 +255,7 @@ impl Core {
     /// The peer declined or left. The chat stays in the list, and this
     /// account in the room, until the user deletes it.
     pub fn over(&mut self, id: &ConversationId, state: ChatState) {
+        self.part(id);
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
@@ -326,8 +327,8 @@ impl Core {
 
     /// Takes a chat out of the list.
     pub fn remove(&mut self, id: &ConversationId) -> Option<Chat> {
+        self.part(id);
         let chat = self.chats.remove(id)?;
-        self.hang_up(id);
         self.connections.remove(id);
         self.rules_due.remove(id);
         self.lines.remove(id);

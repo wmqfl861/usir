@@ -218,7 +218,9 @@ impl Core {
         };
         self.meet(id, &goal.phone.0);
         if !self.connections[id].does_for(&goal) {
-            self.hang_up(id);
+            // Without a word, which may tell the address that is to be
+            // hidden from now on. The next attempt follows.
+            self.part(id);
         }
         let connection = &self.connections[id];
         let answers = |offer: &Offer| connection.link.yields(offer.signal.signal.expires, now);
@@ -303,6 +305,16 @@ impl Core {
             let current = connection.current.take();
             self.end(current, ByeReason::CANCELLED);
         }
+    }
+
+    /// This phone gives up the attempt or the channel of a chat, and no
+    /// attempt that there was says another word to the peer: the user has
+    /// nothing more to do with it, or another attempt is due.
+    pub fn part(&mut self, id: &ConversationId) {
+        if let Some(chat) = self.chats.get(id) {
+            self.deps.connector.forget(&chat.room_id);
+        }
+        self.hang_up(id);
     }
 
     /// Ends an attempt or a channel that the link does without.

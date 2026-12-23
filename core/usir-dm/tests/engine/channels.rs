@@ -11,15 +11,14 @@ use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, OpenChat};
 use usir_dm::frame::{self, Body};
 use usir_p2p::MatrixSignaling;
-use usir_testkit::platform::SeededRng;
-use usir_testkit::transport::{FAKE_SDP, FakeConnector, FakeP2pConfig, FakeRoute};
+use usir_testkit::transport::{FakeConnector, FakeP2pConfig, FakeRoute};
 use usir_types::matrix::{MatrixGateway, SyncItem, ToDeviceEvent};
-use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
+use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
-use usir_types::{Clock, ConversationId, Transport, UsirError};
+use usir_types::{ConversationId, Transport, UsirError};
 
 use crate::network::{Call, Fault};
-use crate::world::{NOTICED, Phone, World, room_of, said, talking, through_server, waiting};
+use crate::world::{NOTICED, Phone, World, raw_answer, raw_offer, room_of, said, talking, through_server, waiting};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -46,8 +45,7 @@ fn connected() -> (World, Phone, Phone, ConversationId, OpenChat) {
 }
 
 fn is_connected(world: &World, phone: &Phone) -> bool {
-    let links = world.p2p.links_of(&phone.target());
-    links.iter().any(|link| link.is_open())
+    !world.channels(phone).is_empty()
 }
 
 /// Forgets what the phones sent so far.
@@ -89,17 +87,6 @@ fn offers_in(world: &mut World, phone: &Phone, time: Duration) -> Vec<u64> {
         world.pass(SECOND);
     }
     offers
-}
-
-/// An offer as any client can send it.
-fn offer(world: &World, relay_only: bool) -> SignalBody {
-    let (now, rng) = (world.clock.now(), SeededRng::new(7));
-    SignalBody::Offer(SessionDescription {
-        session_id: SessionId::generate(now, &rng),
-        sdp: FAKE_SDP.to_owned(),
-        nonce: HandshakeNonce::generate(&rng),
-        relay_only,
-    })
 }
 
 /// The end of a channel that a test has in place of an app.
@@ -456,7 +443,7 @@ fn a_new_network_brings_a_new_channel_at_once() {
         let (mut world, alice, bob, chat, _shown) = connected();
         // Also when the chat is only on the peer's screen.
         let phone = if moves_alice { &alice } else { &bob };
-        world.move_to_wifi(phone);
+        world.change_network(phone);
         assert!(!is_connected(&world, &alice));
         world.sync_all(&[&alice, &bob]);
         assert!(is_connected(&world, &alice));
@@ -478,7 +465,7 @@ fn a_new_network_brings_a_new_offer_at_once() {
     world.pass(SECOND);
     clear(&[&alice]);
     // The peer cannot reach the phone where the last one says.
-    world.move_to_wifi(&alice);
+    world.change_network(&alice);
     assert_eq!(signals(&alice), ["bye", "offer"]);
     world.pass(SECOND);
     assert_eq!(world.outgoing(&alice, &chat, &id), waiting());
@@ -623,7 +610,7 @@ fn no_address_shows(phones: &[&Phone]) {
             }
         }
     }
-    assert!(candidates > 1, "both sides sent some");
+    assert!(candidates >= phones.len(), "each side sent some");
 }
 
 #[test]
@@ -666,6 +653,26 @@ fn an_attempt_gives_way_as_well() {
             over(Path::Relayed, OutgoingState::Delivered)
         );
     }
+}
+
+#[test]
+fn an_answer_that_is_on_its_way_brings_no_address_after_it() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let _shown = world.show(&alice, &chat);
+    clear(&[&alice]);
+    let gate = bob.network.hold(Call::SendToDevice);
+    world.sync(&bob);
+    assert_eq!(signals(&bob), ["answer"]);
+    world.set_default(&bob, HIDE_IP, true);
+    gate.open();
+    world.run();
+    world.sync_all(&[&alice, &bob]);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Relayed, OutgoingState::Delivered)
+    );
+    no_address_shows(&[&bob]);
 }
 
 #[test]
@@ -869,7 +876,7 @@ fn before_the_user_accepts_the_phone_answers_nothing() {
     world.show_app(&bob, true);
     clear(&[&bob]);
     bob.network.take_calls();
-    let offer = offer(&world, false);
+    let offer = raw_offer(&world, 1);
     world.signal(&alice, &bob, &chat, offer);
     world.signal(&alice, &bob, &chat, SignalBody::Watch);
     world.sync(&bob);
@@ -886,7 +893,7 @@ fn a_blocked_peer_gets_no_answer() {
     let (mut world, alice, bob, chat) = apps_open();
     world.block(&bob, &alice.user).unwrap();
     bob.network.take_calls();
-    let offer = offer(&world, false);
+    let offer = raw_offer(&world, 1);
     world.signal(&alice, &bob, &chat, offer);
     world.signal(&alice, &bob, &chat, SignalBody::Watch);
     world.sync(&bob);
@@ -894,6 +901,57 @@ fn a_blocked_peer_gets_no_answer() {
     world.unblock(&bob, &alice.user).unwrap();
     assert!(signals(&bob).is_empty());
     let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+}
+
+/// An answer that comes after the offer expired gets a goodbye, but not from
+/// a phone that has nothing more to do with the peer.
+#[test]
+fn a_late_answer_gets_no_word_once_the_chat_is_over() {
+    let none = |_: &mut World, _: &Phone, _: &Phone, _: &ConversationId| {};
+    let blocks = |world: &mut World, alice: &Phone, bob: &Phone, _: &ConversationId| {
+        world.block(alice, &bob.user).unwrap();
+    };
+    let leaves = |world: &mut World, alice: &Phone, _: &Phone, chat: &ConversationId| {
+        world.delete(alice, chat).unwrap();
+    };
+    let is_left = |world: &mut World, _: &Phone, bob: &Phone, chat: &ConversationId| {
+        world.delete(bob, chat).unwrap();
+    };
+    let cases: [(fn(&mut World, &Phone, &Phone, &ConversationId), &[&str]); 4] =
+        [(none, &["bye"]), (blocks, &[]), (leaves, &[]), (is_left, &[])];
+    for (case, (ends, answer)) in cases.into_iter().enumerate() {
+        let (mut world, alice, bob, chat) = talking();
+        clear(&[&alice]);
+        world.show_app(&alice, true);
+        drop(world.show(&alice, &chat));
+        let (kind, offer) = sent_signals(&alice).remove(0);
+        assert_eq!(kind, "offer");
+        world.pass(SECOND * 15);
+        ends(&mut world, &alice, &bob, &chat);
+        world.sync(&alice);
+        clear(&[&alice]);
+        world.signal(&bob, &alice, &chat, raw_answer(&offer));
+        world.sync(&alice);
+        assert_eq!(signals(&alice), answer, "case {case}");
+    }
+}
+
+#[test]
+fn an_attempt_ends_without_a_word_when_the_user_blocks_the_peer() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let _shown = world.show(&alice, &chat);
+    assert_eq!(signals(&alice), ["offer"]);
+    world.block(&alice, &bob.user).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(signals(&bob), ["answer", "candidates"]);
+    world.sync_all(&[&alice, &bob]);
+    assert!(signals(&alice).is_empty());
+    assert!(!is_connected(&world, &alice));
+    // The two meet again once she changes her mind.
+    world.unblock(&alice, &bob.user).unwrap();
+    world.pass(MINUTE);
     world.sync_all(&[&alice, &bob]);
     assert!(is_connected(&world, &alice));
 }
@@ -907,7 +965,7 @@ fn the_offer_of_a_peer_that_has_just_accepted_is_answered() {
     world.show_app(&bob, true);
     clear(&[&alice]);
     // It can come before the news that he did.
-    let early = offer(&world, false);
+    let early = raw_offer(&world, 1);
     world.signal(&bob, &alice, &chat, early);
     world.sync(&alice);
     assert_eq!(alice.state(&chat), Some(ChatState::Requested));
@@ -929,13 +987,13 @@ fn a_signal_about_another_chat_counts_for_nothing() {
     let with_carol = world.chat(&alice, &carol);
     clear(&[&alice]);
     // Carol knows the room of Alice and Bob from somewhere.
-    let offer = offer(&world, false);
+    let offer = raw_offer(&world, 1);
     world.signal(&carol, &alice, &chat, offer);
     world.signal(&carol, &alice, &chat, SignalBody::Watch);
     world.sync(&alice);
     assert!(signals(&alice).is_empty());
     // Bob's phone does not know the one of Alice and Carol.
-    let offer = self::offer(&world, false);
+    let offer = raw_offer(&world, 2);
     world.signal(&alice, &bob, &with_carol, offer);
     world.signal(&alice, &bob, &with_carol, SignalBody::Watch);
     world.sync(&bob);
