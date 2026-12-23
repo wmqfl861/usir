@@ -296,7 +296,8 @@ def main() -> None:
     )
     check("topic" not in push.headers, "请求里没有能对出同一个房间的 Topic")
     check(push.headers.get("ttl") == str(TTL_S), f"推送服务留 3 天（{push.headers.get('ttl')} 秒）")
-    passed("消息的两个编号加密送到手机，推送服务看不到，手机不在线时留 3 天")
+    check(push.headers.get("urgency") == "high", f"标成紧急，手机睡着也马上送（{push.headers.get('urgency')}）")
+    passed("消息的两个编号加密送到手机，推送服务看不到，手机不在线时留 3 天，推送标成紧急")
 
     claims = verify_vapid(push.headers.get("authorization", ""))
     check(claims["aud"] == f"http://{SERVICE}:{PORT}", "签名只对这家推送服务有效")
