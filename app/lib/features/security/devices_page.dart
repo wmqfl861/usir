@@ -135,6 +135,8 @@ class _DevicesPageState extends State<DevicesPage> {
     return [
       if (device.takingOver)
         texts.securityDeviceTakingOver
+      else if (device.lastSeenAtMs == null)
+        texts.securityDeviceNotSeen
       else
         texts.securityDeviceSeen(lastOnline(context, device)),
       if (!device.verified) texts.securityDeviceUnverified,

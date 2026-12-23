@@ -205,7 +205,7 @@ void main() {
       final core = await start(tester, SessionReason.archiveDamaged);
       expect(key('archive.logIn'), findsNothing);
       await tapOn(tester, key('archive.startOver'));
-      expect(find.textContaining('助记词或者密钥文件'), findsOneWidget);
+      expect(find.textContaining('12 个词或者密钥文件'), findsOneWidget);
       await tapOn(tester, find.text('取消'));
       expect(core.session.value.phase, SessionPhase.archiveUnavailable);
       await tapOn(tester, key('archive.startOver'));

@@ -23,8 +23,11 @@ use usir_types::{Clock, ConnectionKind, ErrorKind, MasterKey, Result, Rng, RoomI
 use webrtc::peer_connection::RTCPeerConnectionState;
 
 use super::channel::{RawChannel, watch};
-use super::peer::{Peer, PeerEvent, fingerprint, hiding_related_address, remote_candidate_allowed};
-use super::{MAX_REMOTE_CANDIDATES, SESSION_MEMORY, Sessions, connect_failed, lock, unreachable};
+use super::peer::{Peer, PeerEvent, fingerprint, has_relay, hiding_related_address, remote_candidate_allowed};
+use super::{
+    IceServerSource, MAX_REMOTE_CANDIDATES, SESSION_MEMORY, Servers, Sessions, connect_failed, lock, unreachable,
+    with_relay,
+};
 use crate::session::{self, Binding, Endpoint};
 
 #[cfg(test)]
@@ -70,6 +73,19 @@ struct State {
     outcome: Option<Result<Arc<dyn Transport>>>,
 }
 
+/// What the task of an attempt works with.
+pub(super) struct Running {
+    pub(super) peer: Arc<Peer>,
+    pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
+    pub(super) inputs: mpsc::UnboundedReceiver<SignalBody>,
+    /// The STUN and TURN servers, once they are known.
+    pub(super) servers: Servers,
+    /// Where they come from.
+    pub(super) source: Arc<dyn IceServerSource>,
+    pub(super) rng: Arc<dyn Rng>,
+    pub(super) loopback: bool,
+}
+
 /// What the side that offered keeps until the answer comes.
 pub(super) struct Offered {
     /// The offer, applied only once the answer is there.
@@ -83,20 +99,25 @@ pub(super) struct Offered {
     pub(super) answer_deadline: Timestamp,
     /// How long the session is remembered after the offer expired.
     pub(super) expired_memory: Duration,
-    pub(super) loopback: bool,
 }
 
-/// What an attempt needs once both descriptions are applied.
-pub(super) struct Running {
-    pub(super) peer: Arc<Peer>,
-    pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
-    pub(super) inputs: mpsc::UnboundedReceiver<SignalBody>,
+/// What the side that answered has to apply once it knows the servers.
+pub(super) struct Answered {
+    /// The answer that went out.
+    pub(super) sdp: String,
     /// Either side asked for relays only.
     pub(super) relay_only: bool,
     pub(super) binding: Binding,
+}
+
+/// What both sides know once the offer is answered.
+struct Agreed {
+    relay_only: bool,
+    binding: Binding,
+    /// A relay is among the servers.
+    relay: bool,
     /// Candidates of the peer that came before its answer.
-    pub(super) early: Vec<Candidates>,
-    pub(super) loopback: bool,
+    early: Vec<Candidates>,
 }
 
 fn timeout(what: &str) -> UsirError {
@@ -386,21 +407,14 @@ impl ConnectAttempt for Attempt {
 
 /// The task of the side that offered: waits for the answer until the offer
 /// expires, then applies both descriptions and connects.
-pub(super) async fn offer(
-    attempt: Arc<Attempt>,
-    peer: Arc<Peer>,
-    events: mpsc::UnboundedReceiver<PeerEvent>,
-    mut inputs: mpsc::UnboundedReceiver<SignalBody>,
-    offered: Offered,
-    rng: Arc<dyn Rng>,
-) {
+pub(super) async fn offered(attempt: Arc<Attempt>, mut running: Running, offered: Offered) {
     let mut early = Vec::new();
     let answer = loop {
         // Too late only after the expiry, as for every other signal.
         let wake = offered.answer_deadline.saturating_add(Duration::from_millis(1));
         let received = {
             let sleep = pin!(sleep_until(&*attempt.clock, wake));
-            match select(pin!(inputs.recv()), sleep).await {
+            match select(pin!(running.inputs.recv()), sleep).await {
                 Either::Left((input, _)) => Some(input),
                 Either::Right(_) => None,
             }
@@ -408,7 +422,7 @@ pub(super) async fn offer(
         let Some(input) = received else {
             let err = timeout("the offer expired without an answer");
             attempt.fail(err, None, Some(offered.expired_memory)).await;
-            return attempt.refuse_late_answer(&mut inputs).await;
+            return attempt.refuse_late_answer(&mut running.inputs).await;
         };
         match input {
             Some(SignalBody::Answer(answer)) => break answer,
@@ -425,7 +439,19 @@ pub(super) async fn offer(
         let err = connect_failed("the answer has no usable certificate fingerprint");
         return attempt.fail(err, Some(ByeReason::UNSUPPORTED), None).await;
     };
-    if let Err(err) = peer.start(&offered.sdp, &answer.sdp, relay_only).await {
+    let mut servers = (&mut running.servers).await;
+    if relay_only {
+        servers = match with_relay(servers) {
+            Ok(servers) => servers,
+            Err(err) => return attempt.fail(err, Some(ByeReason::FAILED), None).await,
+        };
+    }
+    let relay = has_relay(&servers);
+    let started = running
+        .peer
+        .start_offered(&offered.sdp, &answer.sdp, servers, relay_only)
+        .await;
+    if let Err(err) = started {
         return attempt.fail(err, Some(ByeReason::UNSUPPORTED), None).await;
     }
     let binding = Binding::WebRtc {
@@ -440,16 +466,35 @@ pub(super) async fn offer(
         offer_nonce: offered.nonce,
         answer_nonce: answer.nonce,
     };
-    let running = Running {
-        peer,
-        events,
-        inputs,
+    let agreed = Agreed {
         relay_only,
         binding,
+        relay,
         early,
-        loopback: offered.loopback,
     };
-    connect(attempt, running, rng).await;
+    connect(attempt, running, agreed).await;
+}
+
+/// The task of the side that answered: applies its answer once it knows the
+/// servers, and connects.
+pub(super) async fn answered(attempt: Arc<Attempt>, mut running: Running, answered: Answered) {
+    let Answered {
+        sdp,
+        relay_only,
+        binding,
+    } = answered;
+    let servers = (&mut running.servers).await;
+    let relay = has_relay(&servers);
+    if let Err(err) = running.peer.start_answered(&sdp, servers, relay_only).await {
+        return attempt.fail(err, Some(ByeReason::FAILED), None).await;
+    }
+    let agreed = Agreed {
+        relay_only,
+        binding,
+        relay,
+        early: Vec::new(),
+    };
+    connect(attempt, running, agreed).await;
 }
 
 /// The local candidates still to send, in batches: one is sent while the
@@ -497,19 +542,25 @@ enum Step {
 
 /// Exchanges candidates until the data channel is open and the handshake
 /// done, or the attempt fails.
-pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Arc<dyn Rng>) {
+async fn connect(attempt: Arc<Attempt>, mut running: Running, agreed: Agreed) {
+    let Agreed {
+        relay_only,
+        binding,
+        relay,
+        early,
+    } = agreed;
     let role = match attempt.role {
         Role::Offerer => session::Role::Initiator,
         Role::Answerer => session::Role::Responder,
     };
-    let assumed = if running.relay_only {
+    let assumed = if relay_only {
         ConnectionKind::Relayed
     } else {
         ConnectionKind::Direct
     };
     let raw = Arc::new(RawChannel::new(running.peer.clone(), assumed));
     let up = {
-        let (raw, peer, binding) = (raw.clone(), running.peer.clone(), running.binding.clone());
+        let (raw, peer, rng) = (raw.clone(), running.peer.clone(), running.rng.clone());
         async move {
             if !raw.opened().await {
                 return Err(connect_failed("the data channel closed before it opened"));
@@ -522,12 +573,13 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
     };
     let mut up = pin!(up);
     let mut remote = 0usize;
-    for candidates in std::mem::take(&mut running.early) {
-        if let Err((err, bye)) = add_remote(&running, &candidates, &mut remote).await {
+    for candidates in early {
+        if let Err((err, bye)) = add_remote(&running.peer, running.loopback, &candidates, &mut remote).await {
             return attempt.fail(err, bye, None).await;
         }
     }
     let mut outgoing = Outgoing::default();
+    let mut relay_is_silent = relay;
     let mut sending: Option<BoxFuture<'static, Result<SentSignal>>> = None;
     loop {
         if attempt.is_over() {
@@ -550,7 +602,7 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
             Step::Up(Ok(secure)) => {
                 let transport: Arc<dyn Transport> = Arc::new(secure);
                 if attempt.succeed(transport.clone()) {
-                    tokio::spawn(watch(Arc::downgrade(&raw), running.events));
+                    tokio::spawn(watch(Arc::downgrade(&raw), running.events, running.source));
                 } else {
                     transport.close().await;
                 }
@@ -559,7 +611,8 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
             // The channel is closed: the peer sees it and fails too.
             Step::Up(Err(err)) => return attempt.fail(err, None, None).await,
             Step::Event(Some(PeerEvent::Candidate { line, relay })) => {
-                if !running.relay_only {
+                relay_is_silent &= !relay;
+                if !relay_only {
                     outgoing.push(line);
                 } else if relay {
                     outgoing.push(hiding_related_address(&line));
@@ -567,9 +620,12 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
             }
             Step::Event(Some(PeerEvent::GatheringComplete)) => {
                 attempt.mark_gathered();
+                if relay_is_silent {
+                    running.source.did_not_work();
+                }
                 outgoing.complete = true;
                 if outgoing.total == 0 {
-                    let err = connect_failed(if running.relay_only {
+                    let err = connect_failed(if relay_only {
                         "no relay candidate could be gathered"
                     } else {
                         "no candidate could be gathered"
@@ -587,7 +643,7 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
                 return attempt.fail(err, Some(ByeReason::FAILED), None).await;
             }
             Step::Input(Some(SignalBody::Candidates(candidates))) => {
-                if let Err((err, bye)) = add_remote(&running, &candidates, &mut remote).await {
+                if let Err((err, bye)) = add_remote(&running.peer, running.loopback, &candidates, &mut remote).await {
                     return attempt.fail(err, bye, None).await;
                 }
             }
@@ -612,7 +668,8 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
 /// [`MAX_REMOTE_CANDIDATES`] in all. Fails once the peer said it has no more
 /// and none of them could be used.
 async fn add_remote(
-    running: &Running,
+    peer: &Peer,
+    loopback: bool,
     candidates: &Candidates,
     added: &mut usize,
 ) -> std::result::Result<(), (UsirError, Option<ByeReason>)> {
@@ -620,7 +677,7 @@ async fn add_remote(
         if *added >= MAX_REMOTE_CANDIDATES {
             break;
         }
-        if remote_candidate_allowed(line, running.loopback) && running.peer.add_remote_candidate(line).await {
+        if remote_candidate_allowed(line, loopback) && peer.add_remote_candidate(line).await {
             *added += 1;
         }
     }

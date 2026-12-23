@@ -28,11 +28,13 @@
 //! Multicast DNS is off, so host candidates carry plain addresses and no
 //! phone ever sends multicast for a connection.
 //!
-//! STUN and TURN servers come from an [`IceServerSource`] for each attempt:
-//! the relay of the account's own server (C3 `getRelayCredentials`), whose
-//! credentials expire. webrtc-rs 0.21.4 does TURN over UDP and over TCP
-//! (`turn:…?transport=tcp`, also on port 443) but not over TLS; it skips
-//! `turns:` addresses.
+//! STUN and TURN servers come from an [`IceServerSource`] for each attempt,
+//! in the app from the relay of the account's own server ([`OwnRelay`]). They
+//! are asked for while the offer or the answer is on its way, so nothing
+//! waits for them that would not wait for the peer; only an attempt that may
+//! use relays only has them before it says anything. webrtc-rs 0.21.4 does
+//! TURN over UDP and over TCP (`turn:…?transport=tcp`, also on port 443) but
+//! not over TLS; it skips `turns:` addresses.
 //!
 //! Every connector reads its signaling in a background task and runs each
 //! attempt in another, so it needs a tokio runtime; webrtc-rs uses the same
@@ -41,6 +43,7 @@
 mod attempt;
 mod channel;
 mod peer;
+mod relay;
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +55,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -62,8 +66,9 @@ use usir_types::signaling::{
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector, codes};
 use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, UsirError};
 
-use self::attempt::{Attempt, Offered, Role, Running};
-use self::peer::{Peer, fingerprint};
+use self::attempt::{Answered, Attempt, Offered, Role, Running};
+use self::peer::{Peer, PeerEvent, fingerprint};
+pub use self::relay::OwnRelay;
 use crate::session::{Binding, Endpoint, Fingerprint};
 
 /// How long an attempt may take from its start until the channel is up,
@@ -112,6 +117,11 @@ pub trait IceServerSource: Send + Sync {
     /// uses host candidates only, and one that may use relays only fails at
     /// once with `USIR_P2P_CONNECT_FAILED`.
     async fn ice_servers(&self) -> Result<Vec<IceServer>>;
+
+    /// A relay among them did not work: it gave no candidate, or a channel
+    /// through it broke. A source that keeps what it found out looks again
+    /// before the next attempt.
+    fn did_not_work(&self) {}
 }
 
 /// A fixed list of servers, for tests and the development environment.
@@ -319,15 +329,18 @@ impl Inner {
         }
     }
 
-    /// The STUN and TURN servers for an attempt. Without a TURN server an
-    /// attempt that may use relays only cannot work.
-    async fn servers(&self, relay_only: bool) -> Result<Vec<IceServer>> {
-        let servers = self.ice_servers.ice_servers().await.unwrap_or_default();
-        let servers = peer::usable_servers(servers);
-        if relay_only && !peer::has_relay(&servers) {
-            return Err(connect_failed("no relay is available"));
+    /// The STUN and TURN servers for an attempt. The peer need not wait for
+    /// them, except for an attempt that may use relays only: without a TURN
+    /// server it cannot work.
+    async fn servers(&self, relay_only: bool) -> Result<Servers> {
+        let source = self.ice_servers.clone();
+        let servers = async move { peer::usable_servers(source.ice_servers().await.unwrap_or_default()) };
+        if relay_only {
+            let servers = with_relay(servers.await)?;
+            return Ok(Box::pin(std::future::ready(servers)));
         }
-        Ok(servers)
+        let servers = tokio::spawn(servers);
+        Ok(Box::pin(async move { servers.await.unwrap_or_default() }))
     }
 
     fn register(&self, attempt: &Arc<Attempt>) -> bool {
@@ -388,10 +401,11 @@ impl Inner {
         relay_only: bool,
     ) -> Result<()> {
         let servers = self.servers(relay_only).await?;
-        let (peer, events) = Peer::new(&self.settings, servers, relay_only).await?;
+        let (peer, events) = Peer::new(&self.settings, relay_only).await?;
         match self.send_offer(attempt, &peer, relay_only).await {
             Ok(offered) => {
-                let task = attempt::offer(attempt.clone(), peer.clone(), events, inputs, offered, self.rng.clone());
+                let running = self.running(peer.clone(), events, inputs, servers);
+                let task = attempt::offered(attempt.clone(), running, offered);
                 attempt.start(peer, task);
                 Ok(())
             }
@@ -420,8 +434,26 @@ impl Inner {
             relay_only,
             answer_deadline: sent.signal.expires,
             expired_memory: SESSION_MEMORY,
-            loopback: self.settings.loopback,
         })
+    }
+
+    /// What the task of an attempt works with.
+    fn running(
+        &self,
+        peer: Arc<Peer>,
+        events: mpsc::UnboundedReceiver<PeerEvent>,
+        inputs: mpsc::UnboundedReceiver<SignalBody>,
+        servers: Servers,
+    ) -> Running {
+        Running {
+            peer,
+            events,
+            inputs,
+            servers,
+            source: self.ice_servers.clone(),
+            rng: self.rng.clone(),
+            loopback: self.settings.loopback,
+        }
     }
 
     /// Answers `offer`, which `attempt` is about, and starts the attempt.
@@ -438,8 +470,8 @@ impl Inner {
         };
         let failed = |err| (err, Some(ByeReason::FAILED));
         let servers = self.servers(relay_only).await.map_err(failed)?;
-        let (peer, events) = Peer::new(&self.settings, servers, relay_only).await.map_err(failed)?;
-        let (own, nonce) = match self.send_answer(attempt, &peer, offer, relay_only).await {
+        let (peer, events) = Peer::new(&self.settings, relay_only).await.map_err(failed)?;
+        let (sdp, own, nonce) = match self.send_answer(attempt, &peer, offer, relay_only).await {
             Ok(sent) => sent,
             Err(refused) => {
                 peer.close().await;
@@ -459,27 +491,24 @@ impl Inner {
             offer_nonce: offer.nonce.clone(),
             answer_nonce: nonce,
         };
-        let running = Running {
-            peer: peer.clone(),
-            events,
-            inputs,
+        let answered = Answered {
+            sdp,
             relay_only,
             binding,
-            early: Vec::new(),
-            loopback: self.settings.loopback,
         };
-        attempt.start(peer, attempt::connect(attempt.clone(), running, self.rng.clone()));
+        let running = self.running(peer.clone(), events, inputs, servers);
+        attempt.start(peer, attempt::answered(attempt.clone(), running, answered));
         Ok(())
     }
 
-    /// Sends the answer; returns the fingerprint and the nonce in it.
+    /// Sends the answer; returns it with the fingerprint and the nonce in it.
     async fn send_answer(
         &self,
         attempt: &Attempt,
         peer: &Peer,
         offer: &SessionDescription,
         relay_only: bool,
-    ) -> std::result::Result<(Fingerprint, HandshakeNonce), Refused> {
+    ) -> std::result::Result<(String, Fingerprint, HandshakeNonce), Refused> {
         let unsupported = |err| (err, Some(ByeReason::UNSUPPORTED));
         let sdp = peer.answer(&offer.sdp).await.map_err(unsupported)?;
         let Some(own) = fingerprint(&sdp) else {
@@ -489,12 +518,24 @@ impl Inner {
         let nonce = HandshakeNonce::generate(&*self.rng);
         let body = SignalBody::Answer(SessionDescription {
             session_id: attempt.session_id.clone(),
-            sdp,
+            sdp: sdp.clone(),
             nonce: nonce.clone(),
             relay_only,
         });
         attempt.send(body).await.map_err(|err| (err, None))?;
-        Ok((own, nonce))
+        Ok((sdp, own, nonce))
+    }
+}
+
+/// The STUN and TURN servers of an attempt, on their way.
+type Servers = BoxFuture<'static, Vec<IceServer>>;
+
+/// `servers` if a relay is among them.
+fn with_relay(servers: Vec<IceServer>) -> Result<Vec<IceServer>> {
+    if peer::has_relay(&servers) {
+        Ok(servers)
+    } else {
+        Err(connect_failed("no relay is available"))
     }
 }
 

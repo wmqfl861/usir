@@ -64,9 +64,14 @@ class ReleaseError(Exception):
 # ---- What the repository says --------------------------------------------------------
 
 
+def constants_at(root: Path, commit: str) -> list[dict[str, Any]]:
+    """The constants as this commit has them, with what decides each (contracts/constants.yaml)."""
+    return yaml.safe_load(package.read(root, commit, CONSTANTS))["constants"]
+
+
 def trusted_keys(root: Path, commit: str) -> list[bytes]:
     """The pair that a server of this commit starts from, or nothing before there is one."""
-    for constant in yaml.safe_load(package.read(root, commit, CONSTANTS))["constants"]:
+    for constant in constants_at(root, commit):
         if constant["name"] == "server_release_keys":
             return [ref.b64url_decode(key) for key in constant["value"]]
     return []
@@ -182,6 +187,8 @@ def check(root: Path, release: int, tip: str, change: str | None = None) -> str:
         f"release {release}, {about['date']}, {kind}, commit {commit}",
         "the package on GitHub is what this commit packs to, and install.sh is its own",
     ]
+    if undecided := [constant["name"] for constant in constants_at(root, commit) if constant.get("placeholder")]:
+        lines.append(f"not decided yet, still placeholders in {CONSTANTS}: {', '.join(undecided)}")
     if earlier:
         before, now = (dict(package.listed(root, of)) for of in (earlier["commit"], commit))
         named = [name for name, wanted in now.items() if wanted]

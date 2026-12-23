@@ -63,10 +63,11 @@ use usir_types::matrix::{
     Membership, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
     ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
+use usir_types::push::Pusher;
 use usir_types::room_creation;
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomCreation, RoomId, SecretBytes,
-    Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Pushers, Result, RoomCreation, RoomId,
+    SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::convert::{self, Senders};
@@ -75,6 +76,7 @@ use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::pause::{self, RotationPause};
+use crate::pushers;
 use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
 use crate::room_keys;
@@ -2125,6 +2127,24 @@ impl CryptoGateway for MatrixClient {
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
         let synced = self.sync_token().await?.is_some();
         self.recovery()?.finish_rotation(recovery, synced).await
+    }
+}
+
+#[async_trait]
+impl Pushers for MatrixClient {
+    async fn pushers(&self) -> Result<Vec<Pusher>> {
+        self.own_user()?;
+        pushers::list(&self.client).await
+    }
+
+    async fn set_pusher(&self, pusher: &Pusher) -> Result<()> {
+        self.own_user()?;
+        pushers::set(&self.client, pusher).await
+    }
+
+    async fn remove_pusher(&self, app_id: &str, pushkey: &str) -> Result<()> {
+        self.own_user()?;
+        pushers::remove(&self.client, app_id, pushkey).await
     }
 }
 

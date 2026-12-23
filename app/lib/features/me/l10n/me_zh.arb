@@ -116,7 +116,7 @@
   "@meCodeNotReady": {
     "description": "In place of the QR code while the account has no encryption identity yet"
   },
-  "meCodeNotHeld": "这部手机上还没有这个账号的加密密钥，所以现在没有二维码。",
+  "meCodeNotHeld": "这台手机上还没有这个账号的加密密钥，所以现在没有二维码。",
   "@meCodeNotHeld": {
     "description": "In place of the QR code while this phone does not hold the encryption identity of the account"
   },

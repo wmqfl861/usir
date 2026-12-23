@@ -19,7 +19,9 @@ serde_json.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 usir-testkit = { workspace = true, features = ["devlogin"] }
-# The real signaling, and in tests/devserver the real channels.
+# The real signaling, and in tests/devserver the real channels, which ask
+# the server for its relay through usir-core.
+usir-core.workspace = true
 usir-p2p.workspace = true
 proptest.workspace = true
 # tests/devserver: the first adversarial test on the real client, and the

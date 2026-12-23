@@ -17,8 +17,8 @@ use usir_types::{ConnectionKind, Result, Transport, UsirError};
 use webrtc::data_channel::DataChannelEvent;
 use webrtc::peer_connection::RTCPeerConnectionState;
 
-use super::lock;
 use super::peer::{Peer, PeerEvent};
+use super::{IceServerSource, lock};
 use crate::session::MAX_MESSAGE_LEN;
 
 /// The data channel of one peer connection. Carries binary messages of 1 to
@@ -152,15 +152,23 @@ impl Transport for RawChannel {
 }
 
 /// Closes the channel once its peer connection failed (ICE lost the path)
-/// or closed. Ends with the connection's events, when the connection is
-/// gone.
-pub(super) async fn watch(channel: Weak<RawChannel>, mut events: mpsc::UnboundedReceiver<PeerEvent>) {
+/// or closed, and tells `source` when a path through a relay was lost. Ends
+/// with the connection's events, when the connection is gone.
+pub(super) async fn watch(
+    channel: Weak<RawChannel>,
+    mut events: mpsc::UnboundedReceiver<PeerEvent>,
+    source: Arc<dyn IceServerSource>,
+) {
     while let Some(event) = events.recv().await {
-        if let PeerEvent::State(RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed) = event {
-            if let Some(channel) = channel.upgrade() {
-                channel.close().await;
+        let PeerEvent::State(state @ (RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed)) = event else {
+            continue;
+        };
+        if let Some(channel) = channel.upgrade() {
+            if state == RTCPeerConnectionState::Failed && channel.connection_kind() == ConnectionKind::Relayed {
+                source.did_not_work();
             }
-            return;
+            channel.close().await;
         }
+        return;
     }
 }

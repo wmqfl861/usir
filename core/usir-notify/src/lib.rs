@@ -18,6 +18,9 @@
 //!
 //! What a notification shows of a message, and the unread count on the app's
 //! icon, come with the login and the archive that they need (WP3).
+//!
+//! [`push`] is for the app: it registers the phone with the account's
+//! homeserver, so that signals come in the first place.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -25,5 +28,7 @@ mod entry;
 #[cfg(not(target_os = "android"))]
 mod ios;
 mod notice;
+pub mod push;
+pub mod webpush;
 
 pub use notice::{AppData, Notice, Outcome, RoomAccess, notice};

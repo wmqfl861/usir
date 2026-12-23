@@ -3,7 +3,7 @@
 
 /** Global constants of U社 (placeholders until the official values are decided). */
 
-/** Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". */
+/** Namespace prefix of custom Matrix event types, auth types and profile fields, used as "<namespace>.<name>". A placeholder. */
 export const NAMESPACE = "org.usir";
 
 /** Root path of every U社 HTTP API served by the server modules. */
@@ -18,17 +18,26 @@ export const HTTP_ADMIN_V1 = "/_usir/admin/v1";
 /** Path prefix of the v1 public API (no auth, rate limited by source address). */
 export const HTTP_PUBLIC_V1 = "/_usir/public/v1";
 
-/** Domain of the official website, used in user and community links (placeholder). */
+/** Domain of the official website, used in user and community links. A placeholder. */
 export const WEBSITE_DOMAIN = "usir.example";
 
-/** Matrix server name of the official homeserver (placeholder, immutable after launch). */
+/** Matrix server name of the official homeserver (immutable after launch). A placeholder. */
 export const OFFICIAL_SERVER_NAME = "usir.example";
 
 /** Custom URL scheme registered by the app for in-app links, as in "usir://". */
 export const LINK_SCHEME = "usir";
 
-/** Android application id and iOS bundle identifier of the app (placeholder). */
+/** Android application id and iOS bundle identifier of the app. A placeholder. */
 export const APP_ID = "org.usir.app";
+
+/** Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder. */
+export const PUSH_GATEWAY_URL = "https://push.usir.example/_matrix/push/v1/notify";
+
+/** VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder. */
+export const PUSH_VAPID_PUBLIC_KEY = "BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY";
+
+/** Hosts of the web push services that the push gateway sends to; it drops what is for any other (install.sh --push-endpoints). */
+export const PUSH_SERVICES: readonly string[] = ["updates.push.services.mozilla.com", "fcm.googleapis.com", "ntfy.sh", "up.conversations.im"];
 
 /** Parent domain of development homeservers, under the reserved .test TLD; usir_synapse_dev refuses to load on any other server name. */
 export const DEV_DOMAIN = "usir.test";
