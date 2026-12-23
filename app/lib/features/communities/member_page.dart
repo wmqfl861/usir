@@ -27,6 +27,7 @@ class MemberPage extends StatefulWidget {
     super.key,
     required this.communityId,
     required this.memberId,
+    this.name,
   });
 
   /// The community.
@@ -34,6 +35,10 @@ class MemberPage extends StatefulWidget {
 
   /// The member's handle in its list, as in [MemberEntry.handle].
   final String memberId;
+
+  /// The nickname that the user knows them by, for when they are no longer in
+  /// the community.
+  final String? name;
 
   @override
   State<MemberPage> createState() => _MemberPageState();
@@ -68,16 +73,9 @@ class _MemberPageState extends State<MemberPage> {
             final member = members
                 .where((member) => member.handle == widget.memberId)
                 .firstOrNull;
-            if (member == null) {
-              return UsirPage.custom(
-                title: texts.communitiesMember,
-                body: PagePlaceholder(
-                  icon: Icons.person_off_outlined,
-                  title: texts.communitiesMemberGone,
-                ),
-              );
-            }
-            return _page(context, community, member, readOnly: readOnly);
+            return member == null
+                ? _gonePage(context, readOnly: readOnly)
+                : _page(context, community, member, readOnly: readOnly);
           },
         );
       },
@@ -95,7 +93,7 @@ class _MemberPageState extends State<MemberPage> {
     final role = roleText(context, member.role);
     return UsirPage(
       title: texts.communitiesMember,
-      banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
+      banner: _banner(context, readOnly: readOnly),
       children: [
         ProfileHeader(
           avatar: MemberAvatar(member: member, size: ProfileHeader.avatarSize),
@@ -137,11 +135,39 @@ class _MemberPageState extends State<MemberPage> {
                       ),
                     ),
             ),
-          _blocking(context, member, readOnly: readOnly),
+          _blocking(context, member.displayName, readOnly: readOnly),
         ],
       ],
     );
   }
+
+  /// Somebody who left, or was removed, after they wrote something: the user
+  /// can still keep them away.
+  Widget _gonePage(BuildContext context, {required bool readOnly}) {
+    final texts = CommunitiesLocalizations.of(context);
+    return UsirPage(
+      title: texts.communitiesMember,
+      banner: _banner(context, readOnly: readOnly),
+      children: [
+        ProfileHeader(
+          avatar: Avatar(
+            id: widget.memberId,
+            name: widget.name,
+            size: ProfileHeader.avatarSize,
+          ),
+          name: memberName(context, widget.name),
+        ),
+        NoticeCard(text: texts.communitiesMemberGone),
+        _blocking(context, widget.name, readOnly: readOnly),
+      ],
+    );
+  }
+
+  Widget? _banner(BuildContext context, {required bool readOnly}) => readOnly
+      ? StatusBanner(
+          text: CommunitiesLocalizations.of(context).communitiesReadOnly,
+        )
+      : null;
 
   Widget _nickname(
     BuildContext context,
@@ -153,7 +179,7 @@ class _MemberPageState extends State<MemberPage> {
 
   Widget _blocking(
     BuildContext context,
-    MemberEntry member, {
+    String? name, {
     required bool readOnly,
   }) => Column(
     spacing: Gaps.m,
@@ -170,7 +196,7 @@ class _MemberPageState extends State<MemberPage> {
                     context,
                     _block,
                     _target,
-                    name: memberName(context, member.displayName),
+                    name: memberName(context, name),
                   ),
           ),
         ],

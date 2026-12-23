@@ -114,8 +114,11 @@ void main() {
   pageGolden(
     'member_gone',
     core: demoCore,
-    page: () =>
-        MemberPage(communityId: DemoCommunity.film.id, memberId: 'gone'),
+    page: () => MemberPage(
+      communityId: DemoCommunity.film.id,
+      memberId: 'gone',
+      name: '阿周',
+    ),
   );
 
   testWidgets('lists the owner and the admins, the members, then the invited', (
@@ -313,6 +316,22 @@ void main() {
       await settle(tester);
       expect(find.text('已经不在这个社群里'), findsOneWidget);
       expect(key('member.chat'), findsNothing);
+    });
+
+    testWidgets('who left can still be blocked', (tester) async {
+      final chatting = chats();
+      final blocked = <List<BlockedAccount>>[];
+      addTearDown(chatting.blockedAccounts().listen(blocked.add).cancel);
+      await pumpPage(
+        tester,
+        signedIn(communities(members: []), chats: chatting),
+        const MemberPage(communityId: hiking, memberId: 'cleo', name: 'Cleo'),
+      );
+      expect(find.text('Cleo'), findsOneWidget);
+      await tapOn(tester, key('member.block'));
+      expect(find.text('拉黑Cleo？'), findsOneWidget);
+      await tapOn(tester, agree);
+      expect(blocked.last.single.name, 'Cleo');
     });
 
     testWidgets('can only be looked at while the account is read only', (

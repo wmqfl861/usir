@@ -156,6 +156,7 @@ class _MembersPageState extends State<MembersPage> {
                   MemberPage(
                     communityId: widget.communityId,
                     memberId: member.handle,
+                    name: member.displayName,
                   ),
                 ),
               );

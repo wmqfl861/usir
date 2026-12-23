@@ -207,7 +207,11 @@ class _Channel extends StatelessWidget {
       onSender: _member
           ? (context, sender) => openPage<void>(
               context,
-              MemberPage(communityId: id, memberId: sender.memberId),
+              MemberPage(
+                communityId: id,
+                memberId: sender.memberId,
+                name: sender.name,
+              ),
             )
           : null,
       // A phone that was in the channel before still has its messages.
