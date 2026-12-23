@@ -255,7 +255,8 @@ pub enum CommunityState {
     Applied,
     /// Applied and turned down by the owner or an admin; may apply again.
     Rejected,
-    /// Left on their own.
+    /// Left on their own, or withdrew the application. Also once an
+    /// invitation to come back ended.
     Left,
     /// Joined, and right after that a server undid it, for a limit that
     /// neither the owner nor an admin has a hand in. The server of the
@@ -492,6 +493,13 @@ pub struct CommunitySettings {
 }
 
 /// What the app shows of one community.
+///
+/// Of a community that the user is invited to or applied to, and was never
+/// in, the server name, the name, the picture, the description and the
+/// settings are what came along with that. Nobody signed it: the servers it
+/// passed through, among them that of whoever sent the invitation, can have
+/// made it up. The app says so where the user decides about an invitation.
+/// Once the user is in, the community itself says what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommunityView {
     /// The community; opaque, stable.
@@ -966,7 +974,8 @@ impl Community {
         UsirError::unsupported("communities are not implemented yet")
     }
 
-    /// The view: the current one first, then every change. Never fails.
+    /// The view: the current one first, then every change. Never fails. A
+    /// community that goes off the list shows as left, and nothing follows.
     pub fn view(&self, sink: StreamSink<CommunityView>) -> Result<(), UsirError> {
         // Not reachable before the engine is wired in: no community opens.
         let _ = sink;

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What stands on the download page, /download and /en/download: where to get the app, as
+// far as it can be had (tools/config.ts). The page has no script, and its links to the
+// stores load nothing until someone follows them.
+
+import type { Downloads } from "./config.ts";
+import { type Html, html } from "./html.ts";
+import type { AndroidRelease } from "./release.ts";
+import { LIST_FILE } from "./rules.ts";
+
+interface Words {
+  title: string;
+  notReleased: string;
+  appStore: string;
+  /** Beside the App Store: where the app is not. */
+  appStoreNote: string;
+  noIphone: string;
+  noAndroid: string;
+  package: (size: string) => string;
+  googlePlay: string;
+  /** Which of the two to take, when there are both. */
+  both: string;
+  version: (name: string, date: string) => Html;
+  notes: string;
+  steps: readonly string[];
+  check: string;
+  hash: string;
+  list: Html;
+}
+
+const WORDS: Readonly<Record<"zh" | "en", Words>> = {
+  zh: {
+    title: "下载 U社",
+    notReleased:
+      "U社 还没有正式发布。发布以后，这里会有 Android 安装包、带签名的版本清单和应用商店的链接。",
+    appStore: "在 App Store 里打开",
+    appStoreNote: "中国大陆的 App Store 里没有 U社，下载要用其他国家或地区的 Apple 账号。",
+    noIphone: "iPhone 版还没有发布。",
+    noAndroid: "Android 版还没有发布。",
+    package: (size) => `下载安装包（${size}）`,
+    googlePlay: "在 Google Play 里打开",
+    both: "手机上能用 Google Play 的，从那里安装，消息提醒更及时；不能用的，下载安装包。",
+    version: (name, date) => html`安装包的版本是 ${name}，${date}发布。`,
+    notes: "这一版改了什么",
+    steps: [
+      "第一次安装时，手机会问是否允许浏览器安装应用，允许以后才能装。",
+      "以后有新版本，App 里会提示，核对过签名才安装，不用再到这里来。",
+      "鸿蒙 NEXT 的华为手机不能安装安卓应用，用不了这个安装包。",
+    ],
+    check: "核对安装包",
+    hash: "App 更新时自己会核对。第一次安装想核对的，算一下下载的文件的 SHA-256，要和这里一样：",
+    list: html`App 用的是<a href="/${LIST_FILE}">带签名的版本清单</a>。`,
+  },
+  en: {
+    title: "Get U社",
+    notReleased:
+      "U社 has not been released yet. Once it is, this page will have the Android package, the signed list of versions and links to the app stores.",
+    appStore: "Open in the App Store",
+    appStoreNote:
+      "U社 is not in the App Store of mainland China; downloading it takes an Apple account of another country or region.",
+    noIphone: "There is no version for iPhone yet.",
+    noAndroid: "There is no version for Android yet.",
+    package: (size) => `Download the package (${size})`,
+    googlePlay: "Open in Google Play",
+    both: "If your phone has Google Play, install U社 from there: notifications arrive sooner. If it does not, download the package.",
+    version: (name, date) => html`The package is version ${name}, published on ${date}.`,
+    notes: "What is new in this version",
+    steps: [
+      "The first time, the phone asks whether your browser may install apps; it installs U社 once you allow that.",
+      "U社 tells you about new versions itself, and checks their signature before it installs them. You need not come back here.",
+      "Huawei phones with HarmonyOS NEXT cannot install Android apps, this package included.",
+    ],
+    check: "Check the package",
+    hash: "U社 checks its updates itself. To check the package before you install it for the first time, compute the SHA-256 of the file. It must be the same as this:",
+    list: html`U社 goes by the <a href="/${LIST_FILE}">signed list of versions</a>.`,
+  },
+};
+
+export function downloadTitle(language: "zh" | "en"): string {
+  return WORDS[language].title;
+}
+
+/** In megabytes, as phones count them. */
+function megabytes(bytes: number): string {
+  return `${Math.max(bytes / 1_000_000, 0.1).toFixed(1)} MB`;
+}
+
+/** The day it was published, in UTC. */
+function day(language: "zh" | "en", ts: number): string {
+  const locale = language === "zh" ? "zh-CN" : "en-GB";
+  return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(ts);
+}
+
+/** The notes are plain text: one paragraph, or a list when they have several lines. */
+function notesOf(text: string): Html {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-*•]\s+/, "").trim())
+    .filter((line) => line !== "");
+  return lines.length === 1
+    ? html`<p>${lines[0]}</p>`
+    : html`<ul>
+${lines.map((line) => html`<li>${line}</li>\n`)}</ul>`;
+}
+
+function button(href: string, text: string): Html {
+  return html`<a class="button" href="${href}">${text}</a>`;
+}
+
+function iphone(words: Words, { appStore }: Downloads): Html {
+  if (appStore === undefined) {
+    return html`<p>${words.noIphone}</p>`;
+  }
+  return html`<p class="actions">${button(appStore, words.appStore)}</p>
+<p>${words.appStoreNote}</p>`;
+}
+
+function androidPackage(language: "zh" | "en", release: AndroidRelease, both: boolean): Html {
+  const words = WORDS[language];
+  return html`<p>${words.version(release.versionName, day(language, release.ts))}</p>
+${both ? html`<p>${words.both}</p>\n` : ""}<ul>
+${words.steps.map((step) => html`<li>${step}</li>\n`)}</ul>
+<h3>${words.notes}</h3>
+${notesOf(release.notes[language])}
+<h3>${words.check}</h3>
+<p>${words.hash}</p>
+<p class="subject">${release.sha256}</p>
+<p>${words.list}</p>`;
+}
+
+function android(language: "zh" | "en", { googlePlay, android }: Downloads): Html {
+  const words = WORDS[language];
+  if (googlePlay === undefined && android === undefined) {
+    return html`<p>${words.noAndroid}</p>`;
+  }
+  const store = googlePlay === undefined ? "" : button(googlePlay, words.googlePlay);
+  if (android === undefined) {
+    return html`<p class="actions">${store}</p>`;
+  }
+  const { release } = android;
+  const file = button(release.url, words.package(megabytes(release.size)));
+  return html`<p class="actions">${file}${store}</p>
+${androidPackage(language, release, googlePlay !== undefined)}`;
+}
+
+export function downloadContent(language: "zh" | "en", downloads: Downloads): Html {
+  const words = WORDS[language];
+  const title = html`<h1>${words.title}</h1>`;
+  if (Object.keys(downloads).length === 0) {
+    return html`${title}
+<p>${words.notReleased}</p>`;
+  }
+  return html`${title}
+<h2 id="iphone">iPhone</h2>
+${iphone(words, downloads)}
+<h2 id="android">Android</h2>
+${android(language, downloads)}`;
+}

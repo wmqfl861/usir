@@ -111,7 +111,7 @@ void main() {
     expect(
       await core.openLink(
         link: demoUserLink(DemoPerson.ada),
-        entry: LinkEntry.scan,
+        entry: const LinkEntry.scan(),
       ),
       LinkTarget.user(
         userId: DemoPerson.ada.id,
@@ -122,7 +122,7 @@ void main() {
     expect(
       await core.openLink(
         link: demoCommunityLink(DemoCommunity.film),
-        entry: LinkEntry.scan,
+        entry: const LinkEntry.scan(),
       ),
       LinkTarget.community(
         communityId: DemoCommunity.film.id,

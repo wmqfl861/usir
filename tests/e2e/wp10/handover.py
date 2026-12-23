@@ -13,8 +13,11 @@ one-time login links; neither is printed, nor is a message key. Every account is
 bob of hs2 has a community that is not listed; alice of hs1 is in its chat channel and
 reports it, with three encrypted messages of bob's, each with its key, and a plain one:
 hs2's backend gets the report and its evidence, checked again by hs2 against its own
-copy, and never sees alice's account. carol of hs2 harasses alice in a private chat:
-hs2's backend gets that report too. Not forwarded, hs2 gets neither. A forged
+copy, and never sees alice's account. carol of hs2 harasses alice in a private chat, with
+a message and a picture: hs2's backend gets that report too. carol then deletes the
+picture's message, and hs2 gives the picture to nobody any more; both operators still see
+it, as each server kept what it held with its own report. Not forwarded, hs2 gets
+neither report. A forged
 announcement in hs1's name is dropped: hs1 knows no such report. bob's second community
 is listed: alice's reports of it go into the directory's queue too, forwarded or not,
 fetched back from hs1, and a forged announcement to the directory is dropped as well.
@@ -54,17 +57,22 @@ from devenv import (
     arrives,
     community,
     compose,
+    confirm_file,
+    download,
     join,
     login,
     logs,
+    look_kept,
     megolm_session,
     need,
     psql,
     put_state,
     q,
+    redact,
     req,
     send,
     send_encrypted,
+    upload_for_chat,
     wait_healthy,
 )
 
@@ -309,14 +317,31 @@ dm_room = res["room_id"]
 st, res = join(HS2, carol, dm_room, ONE)
 need("carol joins", st, res)
 threat = send(HS2, carol, dm_room, f"你给我等着 {tag}")
-need("carol's message reaches hs1", 200 if arrives(HS1, alice, dm_room, threat) else 0, {})
+photo = secrets.token_bytes(50_000)
+photo_uri, claim = upload_for_chat(HS2, carol, photo)
+photo_session = megolm_session(
+    dm_room, [{"msgtype": "m.image", "body": "dot.png", "file": {"url": photo_uri}}]
+)
+keys += photo_session["message_keys"]
+photo_event = send_encrypted(HS2, carol, dm_room, photo_session, 0)
+confirm_file(HS2, carol, claim, dm_room, photo_event)
+need(
+    "carol's messages reach hs1",
+    200 if all(arrives(HS1, alice, dm_room, e) for e in (threat, photo_event)) else 0,
+    {},
+)
+need("alice loads the picture", 200 if download(HS1, alice, photo_uri) == photo else 0, {})
 dm_target = {"kind": "dm", "room_id": dm_room, "user_id": carol_id}
+cited = {"event_id": photo_event, "message_key": photo_session["message_keys"][0]}
 st, res = report(
     {
         "v": 1,
         "target": dm_target,
         "reason": "harassment",
-        "evidence": [{"type": "room", "room_id": dm_room, "event_ids": [threat]}],
+        "evidence": [
+            {"type": "room", "room_id": dm_room, "event_ids": [threat]},
+            {"type": "megolm", "room_id": dm_room, "events": [cited]},
+        ],
     },
     alice,
 )
@@ -324,13 +349,22 @@ dm_report = res.get("report_id", "")
 check("alice's report of carol is taken", st == 200, got(st, res))
 dm_copy = handed_to_hs2(dm_report) or {}
 check(
-    "carol's server has it, her message checked there",
+    "carol's server has it, her messages checked there",
     dm_copy.get("target") == dm_target
     and [(e.get("status"), e.get("verified_by")) for e in dm_copy.get("evidence", [])]
-    == [("verified", TWO)]
+    == [("verified", TWO)] * 2
     and alice_id not in json.dumps(dm_copy),
     "",
 )
+redact(HS2, carol, dm_room, photo_event)
+until("hs2 deletes the picture", lambda: download(HS2, carol, photo_uri) == 404)
+for base, name, own_report in ((HS2, "hs2", dm_copy.get("report_id")), (HS1, "hs1", dm_report)):
+    answer = look_kept(base, cookies[base], photo_uri, report_id=own_report)
+    check(
+        f"carol deletes the picture: {name}'s operator still sees it, kept with {name}'s report",
+        answer == (photo, own_report),
+        answer if answer[0] != photo else answer[1],
+    )
 
 # AC7: a listed community's reports also go into the directory's queue, forwarded or
 # not; the directory fetches them back from hs1.

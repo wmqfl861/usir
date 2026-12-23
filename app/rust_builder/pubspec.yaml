@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Flutter plugin that compiles the core library (core/usir-ffi) with cargokit
-# whenever Gradle or Xcode build the app. Owned by WP9 (OWNERS.yaml). The
-# changes to the copied cargokit are listed in docs/adr/0006.
+# whenever Gradle or Xcode build the app, and on Android loads it with the
+# application context. Owned by WP9 (OWNERS.yaml). The changes to the copied
+# cargokit are listed in docs/adr/0006.
 name: usir_rust_builder
 description: Builds the U社 core library into the app with cargokit.
 version: 0.0.0
@@ -20,6 +21,8 @@ flutter:
   plugin:
     platforms:
       android:
+        package: org.usir.core
+        pluginClass: CoreLibraryPlugin
         ffiPlugin: true
       ios:
         ffiPlugin: true

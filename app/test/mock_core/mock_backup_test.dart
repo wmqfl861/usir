@@ -26,6 +26,10 @@ Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
 );
 
 final _throwsNotOwn = _throwsUsir('USIR_BACKUP_NOT_OWN', ErrorKind.forbidden);
+final _throwsInvalid = _throwsUsir(
+  'USIR_CLIENT_INVALID_INPUT',
+  ErrorKind.invalidInput,
+);
 
 /// Exports the account of [phone] to [_path].
 Future<MockPhone> _exported(MockPhone phone) async {
@@ -137,13 +141,21 @@ void main() {
     final files = (await _exported(MockPhone.keyIdentity(key: 1))).files;
     final phone = MockPhone.keyIdentity(key: 1, files: files);
     final core = MockUsirApp(phone: phone);
-    expect((await _open(core)).info().origin, BackupOrigin.own);
+    // The file says how the key was replaced before.
+    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
+    final own = await _open(core);
+    expect(own.info().origin, BackupOrigin.own);
+    await (await own.importIntoAccount(acceptDamaged: false)).wait();
+    expect(phone.security.value.alerts, isEmpty);
+
     // It replaced the key since: only messages, and unproven.
+    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
     phone.serverKeys[phone.session.value.userId]!.add(2);
     phone.key = 2;
     final file = await _open(core);
     expect(file.info().origin, BackupOrigin.beforeKeyReplacement);
     await (await file.importIntoAccount(acceptDamaged: false)).wait();
+    expect(phone.security.value.alerts, [SecurityAlert.keyHistoryMissing]);
   });
 
   test('a damaged file is imported when the user accepts that', () async {
@@ -280,32 +292,31 @@ void main() {
     final old = core.backupApi.migrations.single
       ..showNextQrCode()
       ..connect(digits: '042137');
-    await migration.confirmNumbers(same: true);
-    await expectLater(
-      migration.confirmNumbers(same: true),
-      _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
-    );
+    // Spaces do not count, and what cannot be the digits is no try.
+    for (final typed in const ['', '04213', '0421377', 'abcdef']) {
+      await expectLater(migration.enterNumbers(digits: typed), _throwsInvalid);
+    }
+    expect(await migration.enterNumbers(digits: '042138'), isFalse);
+    expect(await migration.enterNumbers(digits: ' 042 137 '), isTrue);
+    await expectLater(migration.enterNumbers(digits: '042137'), _throwsInvalid);
     old
       ..report(TaskProgress(done: BigInt.two, stage: 'messages'))
       ..finish();
     await ended;
-    final [first, second, connecting, compare, _, moving, done] = states;
+    final [first, second, connecting, enter, _, moving, done] = states;
     String content(MigrationState state) =>
         (state as MigrationState_ShowQrCode).code.content;
     expect(content(first), isNot(content(second)));
     // The code holds a secret: printing the state does not show it.
     expect('$first', isNot(contains(content(first))));
     expect(connecting, const MigrationState.connecting());
-    expect(
-      compare,
-      const MigrationState.compareNumbers(digits: '042137', ask: true),
-    );
+    expect(enter, const MigrationState.enterNumbers());
     expect(moving, isA<MigrationState_Transferring>());
     expect(done, const MigrationState.done(report: mockTransferReport));
     expect(core.phone.security.value.encryption, EncryptionState.ready);
   });
 
-  test('different numbers or a dropped object move nothing', () async {
+  test('wrong digits or a dropped object move nothing', () async {
     final core = MockUsirApp(
       phone: MockPhone.regular(
         phase: SessionPhase.takeoverPending,
@@ -314,7 +325,10 @@ void main() {
     );
     final refused = await core.backup().receiveFromOldPhone();
     core.backupApi.migrations.last.connect(digits: '042137');
-    await refused.confirmNumbers(same: false);
+    for (final typed in const ['042138', '000000', '731240']) {
+      expect(await refused.enterNumbers(digits: typed), isFalse);
+    }
+    await expectLater(refused.enterNumbers(digits: '042137'), _throwsInvalid);
     expect(
       await refused.states().last,
       const MigrationState.failed(error: MockBackupErrors.migrationRefused),
@@ -330,10 +344,7 @@ void main() {
 
     // Only a phone that is taking its account over receives one.
     final signedIn = MockUsirApp(phone: MockPhone.regular());
-    await expectLater(
-      signedIn.backup().receiveFromOldPhone(),
-      _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
-    );
+    await expectLater(signedIn.backup().receiveFromOldPhone(), _throwsInvalid);
   });
 
   test('the old phone sends to the phone whose code it scanned', () async {
@@ -347,21 +358,18 @@ void main() {
       _throwsUsir('USIR_BACKUP_MIGRATION_OTHER_PHONE', ErrorKind.conflict),
     );
     expect(
-      await core.openLink(link: link, entry: LinkEntry.migrationScan),
+      await core.openLink(link: link, entry: const LinkEntry.migrationScan()),
       const LinkTarget.migration(deviceId: 'NEW'),
     );
     final migration = await core.backup().sendToNewPhone(link: link);
     final states = migration.states().toList();
     core.backupApi.migrations.single.connect(digits: '042137');
-    // The new phone asks, this one only shows them.
-    await expectLater(
-      migration.confirmNumbers(same: true),
-      _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
-    );
+    // The new phone asks for them, this one only shows them.
+    await expectLater(migration.enterNumbers(digits: '042137'), _throwsInvalid);
     await migration.cancel();
     expect((await states).skip(1), const [
       MigrationState.connecting(),
-      MigrationState.compareNumbers(digits: '042137', ask: false),
+      MigrationState.showNumbers(digits: '042137'),
       MigrationState.failed(error: MockErrors.cancelled),
     ]);
   });

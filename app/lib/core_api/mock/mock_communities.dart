@@ -212,13 +212,17 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       state: const CommunityState.member(),
       sinceMs: () => null,
       reason: () => null,
-      channels: [
-        for (final c in view.channels)
-          MockCommunity.copyChannel(
-            c,
-            access: const ChannelAccess.joined(history: HistoryAccess.full()),
-          ),
-      ],
+      channels: view.channels.isEmpty
+          ? _defaultChannels(communityId, joined: true)
+          : [
+              for (final c in view.channels)
+                MockCommunity.copyChannel(
+                  c,
+                  access: const ChannelAccess.joined(
+                    history: HistoryAccess.full(),
+                  ),
+                ),
+            ],
       actions: MockCommunity.actionsFor(
         view.role,
         view.joinMode ?? JoinMode.open,
@@ -285,8 +289,11 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         if (!view.actions.contains(CommunityAction.leave)) {
           throw MockCommunityErrors.forbidden;
         }
-      case CommunityState_Applied() || CommunityState_Invited():
+      case CommunityState_Applied():
         break;
+      case CommunityState_Invited():
+        endInvitation(communityId);
+        return;
       case CommunityState_Left() ||
           CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
@@ -315,6 +322,45 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     community!.out(CommunityState.joinUndone(limit: limit, max: max));
   }
 
+  /// Somebody invites the account to community [id], one of [previews] or
+  /// one it is out of.
+  void receiveInvitation(String id) {
+    final community = _communities[id];
+    if (community == null) {
+      final preview = previews[id];
+      if (preview == null) throw StateError('no community $id');
+      _follow(_found(preview, const CommunityState.invited()));
+      return;
+    }
+    final view = community.current;
+    if (view.state is CommunityState_Member ||
+        view.state is CommunityState_Dissolved) {
+      throw StateError('nobody can be invited to $id now');
+    }
+    community.current = MockCommunity.copyView(
+      view,
+      state: const CommunityState.invited(),
+      sinceMs: () => null,
+      reason: () => null,
+    );
+  }
+
+  /// The invitation to community [id] ends: declined, also on another
+  /// device, or taken back. A community that the account was never in, whose
+  /// channels it therefore does not know, goes off the list.
+  void endInvitation(String id) {
+    final community = _communities[id];
+    if (community?.current.state is! CommunityState_Invited) {
+      throw StateError('not invited to $id');
+    }
+    if (community!.current.channels.isEmpty) {
+      community.onViewChanged = null;
+      _communities.remove(id);
+      _list.removeAt(_list.indexWhere((v) => v.communityId == id));
+    }
+    community.out(const CommunityState.left());
+  }
+
   /// Follows [community] in the list from now on.
   void _follow(MockCommunity community) {
     _communities[community.id] = community;
@@ -341,10 +387,11 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     return name != 0 ? name < 0 : a.communityId.compareTo(b.communityId) < 0;
   }
 
-  /// A community from its preview, after joining or applying. Joining
-  /// shows the server's three channels at once, joined with their history;
-  /// an applicant knows no channels, as the preview has none. A test that
-  /// wants the waiting states of an encrypted community sets the view.
+  /// A community from its preview, after joining, applying or being
+  /// invited. Joining shows the server's three channels at once, joined with
+  /// their history; anyone else knows no channels, as the preview has none,
+  /// and nothing says when the invitation went out. A test that wants the
+  /// waiting states of an encrypted community sets the view.
   MockCommunity _found(CommunityPreview preview, CommunityState state) {
     final member = state is CommunityState_Member;
     return MockCommunity(
@@ -354,7 +401,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         name: preview.name,
         avatar: preview.avatar,
         state: state,
-        sinceMs: member ? null : _clock(),
+        sinceMs: state is CommunityState_Applied ? _clock() : null,
         role: CommunityRole.member,
         joinMode: preview.joinMode,
         settings: MockCommunity.copySettings(

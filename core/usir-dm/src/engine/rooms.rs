@@ -50,6 +50,8 @@ impl Core {
             }
             SyncItem::Invited { inviter: None, .. }
             | SyncItem::Knocked { .. }
+            | SyncItem::Gap { .. }
+            | SyncItem::Gone { .. }
             | SyncItem::State(_)
             | SyncItem::Timeline(_)
             | SyncItem::ToDevice(_)

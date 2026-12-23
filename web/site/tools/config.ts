@@ -11,11 +11,19 @@
 //   USIR_SITE_APPLE_CLIENT_ID    Apple's Services ID; without it, no Apple button
 //   USIR_SITE_APPLE_AUTHORIZE    Apple's sign-in page (default: AUTHORIZE.apple)
 //
-// Every address is https, or http on this machine for the development environment.
+// Every address is https, or http on this machine for the development environment. What
+// the download page offers comes from here too; without it, the page says that there is
+// nothing yet:
+//
+//   USIR_SITE_APP_STORE_ID       the app's number in Apple's App Store
+//   USIR_SITE_GOOGLE_PLAY        "yes" once the app is on Google Play
+//   USIR_SITE_ANDROID_RELEASE    a file: the signed list of versions (tools/release.ts)
+//   USIR_SITE_ANDROID_PACKAGE    a file: the package that the list names
 
-import { OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
+import { APP_ID, OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
 import { isServerName } from "../src/links.ts";
 import type { Provider, ProviderConfig } from "../src/reauth.ts";
+import { type AndroidFiles, readAndroidFiles } from "./release.ts";
 
 export interface SiteConfig {
   serverName: string;
@@ -23,6 +31,16 @@ export interface SiteConfig {
   api: string;
   google?: ProviderConfig;
   apple?: ProviderConfig;
+  /** What the download page offers; nothing yet without it. */
+  downloads?: Downloads;
+}
+
+export interface Downloads {
+  /** The app's page in the App Store. */
+  appStore?: string;
+  /** The app's page on Google Play. */
+  googlePlay?: string;
+  android?: AndroidFiles;
 }
 
 /** The providers' sign-in pages (their OpenID Connect authorization endpoints). */
@@ -37,6 +55,7 @@ export class ConfigError extends Error {
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const CLIENT_ID = /^[A-Za-z0-9._-]{1,200}$/;
+const APP_STORE_ID = /^[1-9][0-9]{5,14}$/;
 
 function webUrl(name: string, text: string): URL {
   let url: URL;
@@ -71,6 +90,10 @@ export function configFromEnv(env: Readonly<Record<string, string | undefined>>)
     throw new ConfigError("USIR_SITE_API is an origin, with no path");
   }
   const config: SiteConfig = { serverName, api: api.origin };
+  const downloads = storesFromEnv(env);
+  if (Object.keys(downloads).length > 0) {
+    config.downloads = downloads;
+  }
   for (const provider of ["google", "apple"] as const) {
     const prefix = `USIR_SITE_${provider.toUpperCase()}`;
     const clientId = read(env, `${prefix}_CLIENT_ID`);
@@ -88,6 +111,46 @@ export function configFromEnv(env: Readonly<Record<string, string | undefined>>)
     config[provider] = { clientId, authorize: url.toString() };
   }
   return config;
+}
+
+function storesFromEnv(env: Readonly<Record<string, string | undefined>>): Downloads {
+  const downloads: Downloads = {};
+  const appStoreId = read(env, "USIR_SITE_APP_STORE_ID");
+  if (appStoreId !== null) {
+    if (!APP_STORE_ID.test(appStoreId)) {
+      throw new ConfigError("USIR_SITE_APP_STORE_ID is not a number of the App Store");
+    }
+    downloads.appStore = `https://apps.apple.com/app/id${appStoreId}`;
+  }
+  const googlePlay = read(env, "USIR_SITE_GOOGLE_PLAY");
+  if (googlePlay !== null) {
+    if (googlePlay !== "yes") {
+      throw new ConfigError('USIR_SITE_GOOGLE_PLAY is "yes" or not set');
+    }
+    downloads.googlePlay = `https://play.google.com/store/apps/details?id=${APP_ID}`;
+  }
+  return downloads;
+}
+
+/** The version list and the package, checked with the release key; null without them. */
+export async function androidFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  releaseKey: unknown,
+): Promise<AndroidFiles | null> {
+  const list = read(env, "USIR_SITE_ANDROID_RELEASE");
+  const file = read(env, "USIR_SITE_ANDROID_PACKAGE");
+  if (list === null && file === null) {
+    return null;
+  }
+  if (list === null || file === null) {
+    throw new ConfigError(
+      "USIR_SITE_ANDROID_RELEASE and USIR_SITE_ANDROID_PACKAGE go together: the list and its package",
+    );
+  }
+  if (typeof releaseKey !== "string") {
+    throw new ConfigError("contracts/constants.yaml has no android_release_key to check the list");
+  }
+  return readAndroidFiles(list, file, releaseKey);
 }
 
 /** The official website, before any value is set. */

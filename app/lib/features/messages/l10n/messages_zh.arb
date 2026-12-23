@@ -11,5 +11,577 @@
   "messagesEmpty": "还没有私聊",
   "@messagesEmpty": {
     "description": "Shown on the Messages page while there are no private chats."
+  },
+  "messagesEmptyHint": "用对方的链接或账号 ID 发起私聊，也可以从社群的成员列表里发起。",
+  "@messagesEmptyHint": {
+    "description": "Below messagesEmpty: how to start a private chat."
+  },
+  "messagesStart": "发起私聊",
+  "@messagesStart": {
+    "description": "Button that opens the page for starting a private chat, and the title of that page."
+  },
+  "messagesReadOnly": "这部手机现在只能查看，不能发送。",
+  "@messagesReadOnly": {
+    "description": "A line at the top of a page while the account can be read but not used, for example after a login on another phone."
+  },
+  "messagesNameless": "没有名字的账号",
+  "@messagesNameless": {
+    "description": "Stands for the name of somebody whose name and account ID the app does not know."
+  },
+  "messagesMuted": "免打扰",
+  "@messagesMuted": {
+    "description": "What screen readers say for the sign of a chat whose notifications are off."
+  },
+  "messagesUnread": "{count} 条未读",
+  "@messagesUnread": {
+    "description": "What screen readers say for the number of unread messages of a chat.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "messagesDirect": "直连",
+  "@messagesDirect": {
+    "description": "How a message travelled: straight from phone to phone. A word before the latest message of a chat."
+  },
+  "messagesRelayed": "经中继",
+  "@messagesRelayed": {
+    "description": "How a message travelled: through relays that keep nothing. A word before the latest message of a chat."
+  },
+  "messagesViaServer": "经服务器",
+  "@messagesViaServer": {
+    "description": "How a message travelled: through the servers, which keep it encrypted. A word before the latest message of a chat."
+  },
+  "messagesWaiting": "待发送",
+  "@messagesWaiting": {
+    "description": "The latest message of a chat waits on this phone until it can be sent. A word before the message."
+  },
+  "messagesOwn": "我：{text}",
+  "@messagesOwn": {
+    "description": "The latest message of a chat, sent by the user.",
+    "placeholders": {
+      "text": {
+        "type": "String",
+        "example": "好的"
+      }
+    }
+  },
+  "messagesImage": "[图片]",
+  "@messagesImage": {
+    "description": "The latest message of a chat is an image."
+  },
+  "messagesVoice": "[语音]",
+  "@messagesVoice": {
+    "description": "The latest message of a chat is a voice message."
+  },
+  "messagesVideo": "[视频]",
+  "@messagesVideo": {
+    "description": "The latest message of a chat is a video."
+  },
+  "messagesFile": "[文件] {name}",
+  "@messagesFile": {
+    "description": "The latest message of a chat is a file.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "装备清单.xlsx"
+      }
+    }
+  },
+  "messagesRecalledOwn": "你撤回了一条消息",
+  "@messagesRecalledOwn": {
+    "description": "The latest message of a chat was recalled by the user."
+  },
+  "messagesRecalledPeer": "对方撤回了一条消息",
+  "@messagesRecalledPeer": {
+    "description": "The latest message of a chat was recalled by the peer."
+  },
+  "messagesUnknownKind": "[更新 App 之后才能看]",
+  "@messagesUnknownKind": {
+    "description": "The latest message of a chat is of a kind that this version of the app does not know."
+  },
+  "messagesRequested": "请求已发出，等对方接受",
+  "@messagesRequested": {
+    "description": "State of a private chat in the list: the user's request has no answer yet."
+  },
+  "messagesDeclined": "对方没有接受请求",
+  "@messagesDeclined": {
+    "description": "State of a private chat in the list: the peer declined the request."
+  },
+  "messagesPeerLeft": "对方已退出",
+  "@messagesPeerLeft": {
+    "description": "State of a private chat in the list: the peer left it. A tag."
+  },
+  "messagesBlocked": "已拉黑",
+  "@messagesBlocked": {
+    "description": "State of a private chat in the list: the user blocked the peer. A tag."
+  },
+  "messagesExtraAccount": "多出了一个别的账号",
+  "@messagesExtraAccount": {
+    "description": "Short alert of a private chat: its room has a third account."
+  },
+  "messagesExtraAccountText": "只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。",
+  "@messagesExtraAccountText": {
+    "description": "Explains messagesExtraAccount on the page of the chat."
+  },
+  "messagesIdentityChanged": "对方的身份变了，确认之前不能发送",
+  "@messagesIdentityChanged": {
+    "description": "Short alert of a private chat: the peer's encryption identity changed."
+  },
+  "messagesIdentityChangedText": "对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。",
+  "@messagesIdentityChangedText": {
+    "description": "Explains messagesIdentityChanged on the page of the chat."
+  },
+  "messagesIdentityUpdating": "对方正在更新，暂时不能发送",
+  "@messagesIdentityUpdating": {
+    "description": "Short alert of a private chat: the peer is changing its identity key right now."
+  },
+  "messagesIdentityUpdatingText": "对方正在更换身份密钥，一般几秒钟就好。这期间什么都不会发给对方，好了会自己恢复，不用你做什么。",
+  "@messagesIdentityUpdatingText": {
+    "description": "Explains messagesIdentityUpdating on the page of the chat."
+  },
+  "messagesIdentityRefused": "对方的身份没有通过核对，不能发送",
+  "@messagesIdentityRefused": {
+    "description": "Short alert of a private chat: the peer's identity fails its check."
+  },
+  "messagesIdentityRefusedText": "可能有人在冒充对方，比如用对方已经换掉的密钥。请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。",
+  "@messagesIdentityRefusedText": {
+    "description": "Explains messagesIdentityRefused on the page of the chat."
+  },
+  "messagesPeerChoice": "需要确认对方，确认之前不能发送",
+  "@messagesPeerChoice": {
+    "description": "Short alert of a private chat restored from the server: the phone does not know which account is the peer."
+  },
+  "messagesPeerChoiceText": "这段私聊是从服务器恢复的，里面不止一个别的账号，手机分不出哪个是对方。你选定之前，什么都不会发出去。",
+  "@messagesPeerChoiceText": {
+    "description": "Explains messagesPeerChoice on the page of the chat."
+  },
+  "messagesPeerUnconfirmed": "对方没有经过本机确认，不能发送",
+  "@messagesPeerUnconfirmed": {
+    "description": "Short alert of a private chat restored from the server: the user has not confirmed the peer on this phone."
+  },
+  "messagesPeerUnconfirmedText": "这段私聊是从服务器恢复的，对方是谁，手机只能听服务器的。最好当面扫对方手机上的二维码核对，也可以自己确认。在这之前，什么都不会发出去。",
+  "@messagesPeerUnconfirmedText": {
+    "description": "Explains messagesPeerUnconfirmed on the page of the chat."
+  },
+  "messagesNotices": "通知",
+  "@messagesNotices": {
+    "description": "Row above the private chats that opens what waits for the user, and the title of that page."
+  },
+  "messagesNoticeCount": "{count} 条通知",
+  "@messagesNoticeCount": {
+    "description": "What screen readers say for the number of notices.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "messagesNoNotices": "没有通知",
+  "@messagesNoNotices": {
+    "description": "Shown on the page of notices when there are none."
+  },
+  "messagesNoNoticesHint": "私聊请求、入群申请、举报、身份变化和运营者的公告会出现在这里。",
+  "@messagesNoNoticesHint": {
+    "description": "Below messagesNoNotices."
+  },
+  "messagesNoticeRequest": "私聊请求",
+  "@messagesNoticeRequest": {
+    "description": "Kind of notice: somebody asks for a private chat."
+  },
+  "messagesNoticeApplication": "入群申请",
+  "@messagesNoticeApplication": {
+    "description": "Kind of notice: somebody applied to join a community that the user manages."
+  },
+  "messagesNoticeReport": "新的举报",
+  "@messagesNoticeReport": {
+    "description": "Kind of notice: a member of a community that the user manages reported something."
+  },
+  "messagesNoticeIdentity": "对方的身份变了",
+  "@messagesNoticeIdentity": {
+    "description": "Kind of notice: the encryption identity of a contact changed."
+  },
+  "messagesNoticeAnnouncement": "服务器公告",
+  "@messagesNoticeAnnouncement": {
+    "description": "Kind of notice: the operator of the user's server announced something."
+  },
+  "messagesNoticeAbout": "{what}：{whom}",
+  "@messagesNoticeAbout": {
+    "description": "A notice on one line: what kind it is, then the person or community it is about. Also a person and the note of their request for a private chat.",
+    "placeholders": {
+      "what": {
+        "type": "String",
+        "example": "私聊请求"
+      },
+      "whom": {
+        "type": "String",
+        "example": "Ada"
+      }
+    }
+  },
+  "messagesRequestTitle": "私聊请求",
+  "@messagesRequestTitle": {
+    "description": "Title of the page of an incoming request for a private chat."
+  },
+  "messagesRequestSource": "来自社群“{name}”的成员列表",
+  "@messagesRequestSource": {
+    "description": "Where the two found each other, on the page of a request.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "messagesRequestSourceUnknown": "来自一个社群的成员列表",
+  "@messagesRequestSourceUnknown": {
+    "description": "As messagesRequestSource, when the app does not know the community's name."
+  },
+  "messagesNote": "附言",
+  "@messagesNote": {
+    "description": "Heading above the text that came with a request."
+  },
+  "messagesNoNote": "对方没有写附言。",
+  "@messagesNoNote": {
+    "description": "Stands for the note of a request without one."
+  },
+  "messagesIpTitle": "接受以后，对方可能看到你的 IP 地址",
+  "@messagesIpTitle": {
+    "description": "Title of the hint on the page of an incoming request, while the switch below it is off."
+  },
+  "messagesIpText": "两部手机直接相连时，双方看得到彼此的 IP 地址。",
+  "@messagesIpText": {
+    "description": "Explains messagesIpTitle."
+  },
+  "messagesIpHiddenTitle": "对方看不到你的 IP 地址",
+  "@messagesIpHiddenTitle": {
+    "description": "Title of the hint on the page of an incoming request, while the switch below it is on."
+  },
+  "messagesIpHiddenText": "你们的消息改经中继转发，中继不保存消息。",
+  "@messagesIpHiddenText": {
+    "description": "Explains messagesIpHiddenTitle."
+  },
+  "messagesHideIpForPeer": "对这个人隐藏 IP",
+  "@messagesHideIpForPeer": {
+    "description": "Switch on the page of an incoming request."
+  },
+  "messagesHideIpForPeerText": "以后可以在私聊信息里改。",
+  "@messagesHideIpForPeerText": {
+    "description": "Below messagesHideIpForPeer."
+  },
+  "messagesNoRelay": "你的服务器没有中继，不能隐藏 IP。",
+  "@messagesNoRelay": {
+    "description": "Why the switch for hiding the IP address is off."
+  },
+  "messagesAccept": "接受",
+  "@messagesAccept": {
+    "description": "Button that accepts a request for a private chat."
+  },
+  "messagesDecline": "拒绝",
+  "@messagesDecline": {
+    "description": "Button that declines a request for a private chat."
+  },
+  "messagesDeclinedToast": "已拒绝",
+  "@messagesDeclinedToast": {
+    "description": "Shown for a moment after the user declined a request."
+  },
+  "messagesRequestGone": "这个请求已经不在了",
+  "@messagesRequestGone": {
+    "description": "Shown on the page of a request that is not there any more."
+  },
+  "messagesRequestGoneText": "对方可能撤回了请求。",
+  "@messagesRequestGoneText": {
+    "description": "Below messagesRequestGone."
+  },
+  "messagesStartField": "对方的链接或账号 ID",
+  "@messagesStartField": {
+    "description": "Label of the field on the page for starting a private chat."
+  },
+  "messagesStartHelper": "对方可以在“我的”页里复制自己的链接。账号 ID 的样子是 @名字:服务器。",
+  "@messagesStartHelper": {
+    "description": "Explains messagesStartField."
+  },
+  "messagesStartPaste": "粘贴",
+  "@messagesStartPaste": {
+    "description": "Button that puts the text of the clipboard into the field."
+  },
+  "messagesStartUnknown": "认不出这个链接或账号 ID，请核对一遍。",
+  "@messagesStartUnknown": {
+    "description": "Error: what the user typed is neither a user link nor an account ID."
+  },
+  "messagesStartMalformed": "这个链接不完整或者有错，请对方重新复制一次。",
+  "@messagesStartMalformed": {
+    "description": "Error: what the user entered looks like a link of this app but is broken."
+  },
+  "messagesStartCommunity": "这是社群的链接，不是一个人的。请到“社群”页打开它。",
+  "@messagesStartCommunity": {
+    "description": "Error: the user gave the link of a community where that of a person was asked for."
+  },
+  "messagesStartSelf": "这是你自己的账号。",
+  "@messagesStartSelf": {
+    "description": "Error: the user gave their own link or account ID."
+  },
+  "messagesComposeTitle": "发送私聊请求",
+  "@messagesComposeTitle": {
+    "description": "Title of the page on which the user writes a request for a private chat."
+  },
+  "messagesComposeText": "对方接受以后，你们才能互相发消息。",
+  "@messagesComposeText": {
+    "description": "At the top of the page of a new request."
+  },
+  "messagesNoteField": "附言，可以不写",
+  "@messagesNoteField": {
+    "description": "Label of the field for the note of a request."
+  },
+  "messagesNoteHelper": "只能写文字，不能带文件，链接也点不开。附言会加密，经服务器转交。",
+  "@messagesNoteHelper": {
+    "description": "Explains messagesNoteField."
+  },
+  "messagesNoteTooLong": "最多 {max} 个字，现在多了 {over} 个。",
+  "@messagesNoteTooLong": {
+    "description": "Error: the note of a request is too long.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "500"
+      },
+      "over": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "messagesSendRequest": "发送请求",
+  "@messagesSendRequest": {
+    "description": "Button that sends a request for a private chat."
+  },
+  "messagesAlreadyChatting": "你们已经有一段私聊，没有再发请求。",
+  "@messagesAlreadyChatting": {
+    "description": "Shown for a moment when the user started a chat with somebody they already have one with."
+  },
+  "messagesNoteServerTitle": "附言要经服务器转交",
+  "@messagesNoteServerTitle": {
+    "description": "Title of the question before a note is sent while “never through the server” is on."
+  },
+  "messagesNoteServerText": "你开着“绝不使用服务器”，可是附言要在对方接受之前送到，只能加密后经服务器转交。服务器看不到内容。不想这样，就去掉附言，只发请求。",
+  "@messagesNoteServerText": {
+    "description": "Explains messagesNoteServerTitle."
+  },
+  "messagesNoteServerConfirm": "带附言发送",
+  "@messagesNoteServerConfirm": {
+    "description": "Button that confirms messagesNoteServerTitle."
+  },
+  "messagesErrorBlocked": "你拉黑了对方，先取消拉黑才能私聊。",
+  "@messagesErrorBlocked": {
+    "description": "Error: a private chat with somebody whom the user blocked."
+  },
+  "messagesErrorUnavailable": "找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。",
+  "@messagesErrorUnavailable": {
+    "description": "Error: the peer does not exist or cannot be written to yet; the two look the same."
+  },
+  "messagesErrorIdentityChanged": "对方的身份变了，要先确认是本人。什么都没有发出去。",
+  "@messagesErrorIdentityChanged": {
+    "description": "Error: the peer's identity changed since the user last accepted it."
+  },
+  "messagesErrorIdentityUpdating": "对方正在更换身份密钥，一般几秒钟就好。请 {wait}后再试。",
+  "@messagesErrorIdentityUpdating": {
+    "description": "Error: the peer is changing its identity key right now. The placeholder is one of the commonWait texts.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "example": "1 分钟"
+      }
+    }
+  },
+  "messagesErrorIdentityRefused": "没有核对出对方的身份：对方的服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。",
+  "@messagesErrorIdentityRefused": {
+    "description": "Error: the peer's identity fails its check, or its server shows no proof for its key."
+  },
+  "messagesErrorRequestLimit": "今天发出的私聊请求已经到了上限，请 {wait}后再试。",
+  "@messagesErrorRequestLimit": {
+    "description": "Error: too many requests for private chats today. The placeholder is one of the commonWait texts.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "example": "5 小时"
+      }
+    }
+  },
+  "messagesErrorState": "这段私聊刚刚有了变化，请返回再看一眼。",
+  "@messagesErrorState": {
+    "description": "Error: the chat is no longer in the state that the action needs."
+  },
+  "messagesErrorGone": "这段私聊已经不在了。",
+  "@messagesErrorGone": {
+    "description": "Error: the chat was deleted or withdrawn."
+  },
+  "messagesInfo": "私聊信息",
+  "@messagesInfo": {
+    "description": "Button on the page of a chat, and the title of the page that it opens."
+  },
+  "messagesGone": "这段私聊已经删除",
+  "@messagesGone": {
+    "description": "Shown on the page of a chat that is not there any more."
+  },
+  "messagesRequestedPanel": "请求已发出。对方接受以后，你们才能互相发消息。",
+  "@messagesRequestedPanel": {
+    "description": "At the bottom of the page of a chat whose request has no answer yet."
+  },
+  "messagesDeclinedPanel": "对方没有接受请求。",
+  "@messagesDeclinedPanel": {
+    "description": "At the bottom of the page of a chat whose request was declined."
+  },
+  "messagesPeerLeftPanel": "对方退出了这段私聊，你发的消息对方收不到。记录还在这部手机上。",
+  "@messagesPeerLeftPanel": {
+    "description": "At the bottom of the page of a chat that the peer left."
+  },
+  "messagesBlockedPanel": "你拉黑了对方，收不到对方的消息，也不能发送。",
+  "@messagesBlockedPanel": {
+    "description": "At the bottom of the page of a chat whose peer the user blocked."
+  },
+  "messagesRequestAgain": "再发一次请求",
+  "@messagesRequestAgain": {
+    "description": "Button for a chat whose request was declined or whose peer left."
+  },
+  "messagesAccountId": "账号 ID",
+  "@messagesAccountId": {
+    "description": "Row with the account ID of the peer, which a tap copies."
+  },
+  "messagesDelivery": "消息怎么送达",
+  "@messagesDelivery": {
+    "description": "Heading above the delivery settings of a chat."
+  },
+  "messagesNeverServer": "绝不使用服务器",
+  "@messagesNeverServer": {
+    "description": "Setting of a private chat."
+  },
+  "messagesNeverServerText": "消息不在任何服务器上保存；对方不在线时，每条消息都先问你。登录、建立连接和“叫对方上线”的提醒仍然经过服务器；直连打不通或者开了“隐藏 IP”时，消息经不保存内容的中继转发。",
+  "@messagesNeverServerText": {
+    "description": "Explains messagesNeverServer: exactly what does and what does not go through servers."
+  },
+  "messagesHideIp": "隐藏 IP",
+  "@messagesHideIp": {
+    "description": "Setting of a private chat."
+  },
+  "messagesHideIpText": "消息改经中继转发，对方看不到你的 IP 地址。中继只转发，不保存。",
+  "@messagesHideIpText": {
+    "description": "Explains messagesHideIp."
+  },
+  "messagesHideIpStuck": "你的服务器现在没有中继，所以和对方建立不了连接。消息会经服务器送达，开着“绝不使用服务器”时就留在手机上等。",
+  "@messagesHideIpStuck": {
+    "description": "Warning: hiding the IP address is on while the server has no relay."
+  },
+  "messagesFollowsOn": "跟随默认：开",
+  "@messagesFollowsOn": {
+    "description": "Value of a setting of a chat that follows the default for all chats, which is on."
+  },
+  "messagesFollowsOff": "跟随默认：关",
+  "@messagesFollowsOff": {
+    "description": "Value of a setting of a chat that follows the default for all chats, which is off."
+  },
+  "messagesOn": "开",
+  "@messagesOn": {
+    "description": "Value of a setting of a chat, and a choice for it."
+  },
+  "messagesOff": "关",
+  "@messagesOff": {
+    "description": "Value of a setting of a chat, and a choice for it."
+  },
+  "messagesFollow": "跟随默认设置",
+  "@messagesFollow": {
+    "description": "Choice for a setting of a chat: the default for all chats applies."
+  },
+  "messagesFollowText": "在“我的”页里改默认设置，这段私聊跟着变。",
+  "@messagesFollowText": {
+    "description": "Explains messagesFollow."
+  },
+  "messagesBlock": "拉黑对方",
+  "@messagesBlock": {
+    "description": "Button that blocks the peer of a chat."
+  },
+  "messagesBlockTitle": "拉黑{name}？",
+  "@messagesBlockTitle": {
+    "description": "Title of the question before somebody is blocked.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      }
+    }
+  },
+  "messagesBlockText": "对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。",
+  "@messagesBlockText": {
+    "description": "Explains messagesBlockTitle."
+  },
+  "messagesBlockConfirm": "拉黑",
+  "@messagesBlockConfirm": {
+    "description": "Button that confirms messagesBlockTitle."
+  },
+  "messagesBlockedToast": "已拉黑",
+  "@messagesBlockedToast": {
+    "description": "Shown for a moment after somebody was blocked."
+  },
+  "messagesUnblock": "取消拉黑",
+  "@messagesUnblock": {
+    "description": "Button that unblocks somebody."
+  },
+  "messagesUnblockedToast": "已取消拉黑",
+  "@messagesUnblockedToast": {
+    "description": "Shown for a moment after somebody was unblocked."
+  },
+  "messagesDelete": "删除私聊",
+  "@messagesDelete": {
+    "description": "Button that deletes a chat, and the title of the question before it."
+  },
+  "messagesDeleteText": "聊天记录会从这部手机上删掉，找不回来。对方会看到你退出了。",
+  "@messagesDeleteText": {
+    "description": "What deleting an active chat does."
+  },
+  "messagesDeleteLeftText": "聊天记录会从这部手机上删掉，找不回来。",
+  "@messagesDeleteLeftText": {
+    "description": "What deleting a chat does that the peer has left already."
+  },
+  "messagesDeleteKept": "手机和以后的备份里仍留着对方的账号 ID 和身份密钥，不留消息。这样，以后有人冒充这个账号，手机认得出来。",
+  "@messagesDeleteKept": {
+    "description": "What stays on the phone after a chat was deleted; follows one of the other texts about deleting."
+  },
+  "messagesDeleteConfirm": "删除",
+  "@messagesDeleteConfirm": {
+    "description": "Button that confirms deleting a chat."
+  },
+  "messagesDeletedToast": "已删除",
+  "@messagesDeletedToast": {
+    "description": "Shown for a moment after a chat was deleted."
+  },
+  "messagesWithdraw": "撤回请求",
+  "@messagesWithdraw": {
+    "description": "Button that withdraws a request that has no answer yet, and the title of the question before it."
+  },
+  "messagesWithdrawText": "对方不会再看到这个请求，附言也从这部手机上删掉。",
+  "@messagesWithdrawText": {
+    "description": "What withdrawing a request does."
+  },
+  "messagesWithdrawConfirm": "撤回",
+  "@messagesWithdrawConfirm": {
+    "description": "Button that confirms messagesWithdraw."
+  },
+  "messagesWithdrawnToast": "已撤回请求",
+  "@messagesWithdrawnToast": {
+    "description": "Shown for a moment after a request was withdrawn."
+  },
+  "messagesBlockedTitle": "拉黑名单",
+  "@messagesBlockedTitle": {
+    "description": "Title of the page with the accounts that the user blocked."
+  },
+  "messagesBlockedEmpty": "没有拉黑任何人",
+  "@messagesBlockedEmpty": {
+    "description": "Shown on the page of blocked accounts when there are none."
+  },
+  "messagesBlockedFromMembers": "来自社群的成员列表",
+  "@messagesBlockedFromMembers": {
+    "description": "Stands for the account ID of a blocked account that the user knows only from a member list."
   }
 }

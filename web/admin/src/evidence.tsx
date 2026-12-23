@@ -36,6 +36,8 @@ interface EvidenceProps {
   /** This server's admin API, which gives the files; also for reports of the directory. */
   api: AdminApi;
   onSessionEnded: () => void;
+  /** The report, when this server keeps the files with it; null for one of the directory. */
+  reportId: string | null;
 }
 
 /**
@@ -90,6 +92,7 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
           <p>{F.inMessage(files.length)}</p>
           <p class="hint">
             {F.inMessageHint}
+            {props.reportId !== null && F.keptHint}
             {files.some((file) => file.part === "thumbnail") && F.thumbnailHint}
           </p>
           <ul>

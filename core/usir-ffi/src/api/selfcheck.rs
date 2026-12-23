@@ -28,12 +28,19 @@ pub struct SelfcheckReport {
     pub matrix_ms: u64,
     /// Milliseconds for the WebRTC offer.
     pub webrtc_ms: u64,
+    /// Milliseconds for the request to `server`, if one was given.
+    pub server_ms: Option<u64>,
 }
 
 /// Opens an SQLCipher archive and the SDK's stores with random keys in a
 /// scratch directory under `dir`, the app's data directory, and creates a
 /// WebRTC offer. Leaves nothing behind. Takes a few seconds on a phone, on
 /// a worker thread.
-pub fn run_selfcheck(dir: String) -> Result<SelfcheckReport, UsirError> {
-    crate::selfcheck::run_selfcheck(Path::new(&dir))
+///
+/// Makes no network request, unless `server` is given, the URL of a
+/// homeserver: then it also asks that server over HTTPS for the versions of
+/// Matrix it speaks, and fails when the system does not accept the server's
+/// certificate. The error says why.
+pub fn run_selfcheck(dir: String, server: Option<String>) -> Result<SelfcheckReport, UsirError> {
+    crate::selfcheck::run_selfcheck(Path::new(&dir), server.as_deref())
 }

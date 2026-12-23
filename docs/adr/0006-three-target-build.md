@@ -1,6 +1,6 @@
 # 0006 三端编译：aws-lc、一份 SQLCipher、各平台的 libcrypto，以及 App 的打包
 
-- 状态：已采纳
+- 状态：已采纳（“影响”里 Android 校验证书的做法改由 [0016](0016-android-certificate-checks.md) 决定）
 - 日期：2026-12-16
 - 提出方：wp0
 - 影响的工作包：wp3、wp4、wp5、wp7、wp9

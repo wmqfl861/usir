@@ -5,7 +5,8 @@
 #   lint     rustfmt and clippy, including the methods core/clippy.toml forbids
 #   test     cargo test, including both conformance suites against the fakes
 #   deps     cargo-deny (core/deny.toml) and the rules of tools/ci/core_deps.py
-#   android  usir-ffi and its dependencies for both Android ABIs of the app
+#   android  usir-ffi and its dependencies for both Android ABIs of the app,
+#            and clippy for the code that only Android compiles
 #
 # The tests against the development server are in integration.yml.
 #
@@ -176,6 +177,9 @@ jobs:
           cargo build -p usir-ffi --target "${{ matrix.target }}" --locked
           echo "- ${{ matrix.target }}: built in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           ls -l "target/${{ matrix.target }}/debug/libusir_ffi.so"
+      - name: clippy for the Android code
+        working-directory: core
+        run: cargo clippy -p usir-platform --target "${{ matrix.target }}" --locked -- -D warnings
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: tools/ci/prune-cargo-target.sh

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.5.0
+  version: 0.6.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -83,6 +83,14 @@ paths:
         the report has been resolved for the tunable governance.report_retention_days (90
         by default; checked hourly); the report then shows the evidence without content,
         also after it is reopened.
+        The files that the content names (pictures, voice messages and other files, their
+        thumbnails too) are kept with it for as long, whatever becomes of the messages,
+        as far as this server held them when the report came in; viewMedia gives them.
+        How much that may take up is the tunable governance.report_files_bytes (1 GiB by
+        default, 0 keeps none), for each account that reports and for each server that
+        hands reports over: when a new report needs the room, files of that account's or
+        server's resolved reports go first, those resolved the longest ago; a file that
+        still does not fit is not kept.
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
@@ -404,7 +412,10 @@ paths:
         changes nothing. A file this server does not hold, one never uploaded here or
         another server's that nobody here fetched, answers 404, so another server's file
         can only be quarantined once this server keeps a copy. Copies other servers keep
-        are not affected.
+        are not affected. Synapse goes by the content: every other file on this server
+        with the very same content is quarantined too, and so is one that comes later. An
+        encrypted file is encrypted with a key of its own each time it is sent, so no
+        other file has its content.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
@@ -420,8 +431,9 @@ paths:
       operationId: unquarantineMedia
       summary: Lift the quarantine of a file
       description: >
-        This server serves the file again. Lifting the quarantine of a file that has none
-        changes nothing; a file this server does not hold answers 404.
+        This server serves the file again, and the others with the very same content
+        (quarantineMedia). Lifting the quarantine of a file that has none changes nothing;
+        a file this server does not hold answers 404.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
@@ -446,8 +458,17 @@ paths:
         (decryptReportEvidence). The backend's page checks the bytes against the SHA-256
         in the message and decrypts them.
 
-        When this server holds no copy of another server's file, the answer is 404
-        USIR_GOVERNANCE_MEDIA_NOT_HELD. With fetch true this server then asks the file's
+        With report_id the file comes as it was kept for that report when it came in
+        (decryptReportEvidence), if it was. Otherwise it comes as this server holds it
+        now, and once this server holds it no more, as it was kept for the latest report
+        that has it. The header Usir-Kept-For-Report names the report a file was kept for;
+        without it the file is the one of now. That matters for another server's file that
+        is not encrypted: that server can hand out another one under the same address at
+        any time, so only one kept for the report is known to be what this server had when
+        the report came in.
+
+        When this server holds no copy of another server's file and kept none, the answer is
+        404 USIR_GOVERNANCE_MEDIA_NOT_HELD. With fetch true this server then asks the file's
         server for it, as it does when a user here opens the message, and keeps the copy.
         That server learns that this server asked, and it may hand out another file than
         the one that was reported: with an encrypted file the SHA-256 shows that, with an
@@ -472,9 +493,16 @@ paths:
                 fetch:
                   type: boolean
                   description: Ask the file's server when this server holds no copy. false when left out.
+                report_id:
+                  description: The report whose evidence names the file.
+                  $ref: 'public-governance.yaml#/components/schemas/ReportId'
       responses:
         '200':
           description: The file.
+          headers:
+            Usir-Kept-For-Report:
+              description: The report the file was kept for; absent when it is the file as it is now.
+              schema: {$ref: 'public-governance.yaml#/components/schemas/ReportId'}
           content:
             application/octet-stream:
               schema: {type: string, format: binary}
@@ -497,10 +525,12 @@ paths:
       summary: Delete a file of this server; irreversible
       description: >
         WP2's media package then releases the file's claim and gives the quota back
-        (the media_deleted notification of the shared part). Other servers' files cannot
-        be deleted here (USIR_GOVERNANCE_NOT_LOCAL): quarantine them instead. Copies that
-        other servers keep are not affected; a file this server no longer holds answers
-        404.
+        (the media_deleted notification of the shared part). What was kept of the file for
+        reports (decryptReportEvidence) is deleted with it, also when that is all that is
+        left of it. Other servers' files cannot be deleted here
+        (USIR_GOVERNANCE_NOT_LOCAL): quarantine them instead. Copies that other servers
+        keep are not affected, nor are other files with the same content; a file this
+        server no longer holds answers 404.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
