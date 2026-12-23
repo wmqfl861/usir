@@ -1287,8 +1287,17 @@ fn what_came_through_the_server_gets_its_receipt_there() {
     // It went, so the next one is not for the server again.
     let (_, step) = send(&mut alice, "three", at(5), &rng);
     let by_channel = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("ALICEPHONE")).unwrap();
-    assert!(bob.on_msg(by_channel, Path::Direct, at(6)).actions.is_empty());
+    assert!(bob.on_msg(by_channel.clone(), Path::Direct, at(6)).actions.is_empty());
     assert_eq!(to_device_acks(&bob.set_server_use(ServerUse::Everything)).len(), 1);
+
+    // Nor when it went on a channel.
+    bob.set_server_use(ServerUse::Nothing);
+    bob.on_msg(by_server, Path::Server, at(7));
+    bob.channel_opened(Path::Direct);
+    assert_eq!(acks(&bob.on_msg(by_channel.clone(), Path::Direct, at(8))).len(), 1);
+    bob.channel_closed();
+    bob.on_msg(by_channel, Path::Direct, at(9));
+    assert!(bob.set_server_use(ServerUse::Receipts).actions.is_empty());
 }
 
 #[test]

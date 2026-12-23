@@ -257,6 +257,27 @@ fn an_exception_that_the_user_takes_back_in_time_counts_for_nothing() {
 }
 
 #[test]
+fn nobody_has_to_wait_for_the_peer_with_a_message_that_may_go() {
+    let (mut world, alice, bob, chat) = chosen([true, false]);
+    world.set_online(&alice, false);
+    for body in ["1", "2"] {
+        let id = world.send(&alice, &chat, body).unwrap();
+        world.allow(&alice, &chat, &id, true).unwrap();
+    }
+    clear(&[&alice]);
+    let gate = alice.network.hold(Call::SendMessage);
+    world.set_online(&alice, true);
+    world.pass(SECOND * 2);
+    assert_eq!(world.progress(&alice, &chat), [LEAVING, LEAVING]);
+    gate.open();
+    world.run();
+    assert_eq!(world.progress(&alice, &chat), [SENT, SENT]);
+    assert!(!signals(&alice).contains(&"watch".to_owned()), "his app may stay closed");
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "1"), ("alice", "2")]));
+}
+
+#[test]
 fn an_answer_is_about_a_message_of_this_side() {
     let (mut world, alice, bob, chat) = chosen([true, false]);
     world.show_app(&bob, true);
