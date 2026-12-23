@@ -4,7 +4,9 @@ package org.usir.app
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -15,8 +17,16 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
-/** The files in `shared/` of the cache directory, for the app that the user hands one to. */
-class SharedFiles : FileProvider()
+/**
+ * The files in two places of the cache directory, `res/xml/shared_files.xml`, each for the app that
+ * the user hands it to.
+ */
+class SharedFiles : FileProvider() {
+    companion object {
+        fun addressOf(file: File, context: Context): Uri =
+            FileProvider.getUriForFile(context, "${context.packageName}.shared", file)
+    }
+}
 
 /** What the phone does for the app's pages; the Dart half is app/lib/platform/phone.dart. */
 internal class PhoneChannel(private val activity: Activity, messenger: BinaryMessenger) :
@@ -55,7 +65,7 @@ internal class PhoneChannel(private val activity: Activity, messenger: BinaryMes
     }
 
     private fun share(file: File) {
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.shared", file)
+        val uri = SharedFiles.addressOf(file, activity)
         val send = Intent(Intent.ACTION_SEND)
             .setType("application/octet-stream")
             .putExtra(Intent.EXTRA_STREAM, uri)

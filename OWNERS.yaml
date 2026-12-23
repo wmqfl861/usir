@@ -484,6 +484,12 @@ paths:
   - pattern: app/integration_test/system_test.dart
     owner: wp9
     note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑
+  - pattern: app/integration_test/system_ios_test.dart
+    owner: wp9
+    note: iOS 模拟器上能试的那几样；由 tests/e2e/wp9/ios_system.sh 跑
+  - pattern: app/integration_test/system.dart
+    owner: wp9
+    note: 上面两个测试共用的一份
   - pattern: app/test/platform/
     owner: wp9
     note: app/lib/platform/ 的测试

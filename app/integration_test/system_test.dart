@@ -2,9 +2,9 @@
 
 // What the phone does for the app's pages, on the phone's own system: links
 // that open the app, the browser, the list of recent apps, screenshots, the
-// screen lock, files, pictures and the network. tests/e2e/wp9/android_system.sh
-// runs it and does what a user does. It waits for the lines that this test
-// prints,
+// screen lock, files, pictures, the camera, voice messages and the network.
+// tests/e2e/wp9/android_system.sh runs it and does what a user does. It waits
+// for the lines that this test prints,
 //
 //   USIR_STEP <number> <what the user does>
 //
@@ -23,7 +23,11 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
+import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
+import 'package:usir_app/shell/voice.dart';
+
+import 'system.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -168,6 +172,24 @@ void main() {
     }
   });
 
+  testWidgets('a picture for the photos', (tester) async {
+    final path = await system.newFile();
+    File(path).writeAsBytesSync(await greenPicture());
+    final saved = system.savePicture(path, name: 'U社 test.png');
+    await user('allow-photos');
+    expect(await saved, isTrue);
+    // It is another one, not the same again. Its ending does not fit.
+    expect(await system.savePicture(path, name: 'U社 test'), isTrue);
+    await user('see-photos');
+
+    File(path).writeAsStringSync('no picture');
+    await expectLater(
+      system.savePicture(path, name: 'U社 test.png'),
+      _throwsCode('USIR_APP_FILE_UNREADABLE'),
+    );
+    await system.deleteFile(path);
+  });
+
   testWidgets('files', (tester) async {
     final random = Random();
     final contents = Uint8List.fromList(
@@ -199,6 +221,73 @@ void main() {
     await user('choose-file');
     await tooLarge;
     expect(File(copy).existsSync(), isFalse);
+  });
+
+  testWidgets('a file in another app', (tester) async {
+    final path = await system.newFile();
+    File(path).writeAsStringSync('What the file says');
+    // Whoever sent it could have the user install it.
+    expect(await system.openFile(path, name: 'U社.apk'), isFalse);
+    expect(File(path).existsSync(), isTrue);
+
+    expect(await system.openFile(path, name: 'U社 test.txt'), isTrue);
+    await user('read-file');
+  });
+
+  testWidgets('a code in front of the camera', (tester) async {
+    final camera = system.openCamera();
+    var seen = Completer<String>();
+    final codes = camera.codes.listen((text) {
+      if (!seen.isCompleted) seen.complete(text);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox.expand(child: camera.picture),
+      ),
+    );
+    expect(camera.state.value, CameraState.starting);
+    await user('allow-camera');
+    expect(await seen.future, 'usir://u#code');
+    expect(camera.state.value, CameraState.running);
+
+    // Others can use the camera while the app is away.
+    await user('leave-camera');
+    seen = Completer();
+    expect(await seen.future, 'usir://u#code');
+
+    camera.close();
+    await codes.cancel();
+    await user('see-camera-off');
+  });
+
+  testWidgets('voice messages', (tester) async {
+    var access = system.askForMicrophone();
+    await user('refuse');
+    expect(await access, MicrophoneAccess.notAllowed);
+    access = system.askForMicrophone();
+    await user('allow-microphone');
+    expect(await access, MicrophoneAccess.allowed);
+    expect(await system.askForMicrophone(), MicrophoneAccess.allowed);
+    await recordAndPlay(system);
+
+    final path = await system.newFile();
+    await recordUntil(system, path, () => user('leave-app'));
+    final player = system.openVoice(File(path).readAsBytesSync());
+    await until(player.state, (state) => state == VoicePlayerState.ended);
+    await recordUntil(system, path, () => user('take-a-call'));
+    await expectLater(
+      system.recordVoice(to: path),
+      _throwsCode(SystemErrorCodes.microphoneBusy),
+    );
+    expect(File(path).existsSync(), isFalse);
+    player.play();
+    await wait(1000);
+    expect(player.state.value, isNot(VoicePlayerState.playing));
+    await user('end-the-call');
+    player.play();
+    await until(player.state, (state) => state == VoicePlayerState.playing);
+    player.close();
   });
 
   testWidgets('the clipboard', (tester) async {

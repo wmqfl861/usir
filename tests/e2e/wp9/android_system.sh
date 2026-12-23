@@ -10,6 +10,11 @@
 # and does what a user does each time the test prints a step: opens links,
 # types the PIN, chooses files and a picture, looks at the screen. At the end
 # the emulator has no PIN and no picture and is in its networks again.
+#
+# The emulator's camera has to look at the code of pictures.py:
+#
+#   tests/e2e/wp9/pictures.py code >code.png
+#   EMULATOR_POSTER=code.png tools/ci/android-emulator.sh start
 
 set -euo pipefail
 
@@ -23,6 +28,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$root/tests/e2e/wp9/emulator.sh"
 pin=2580
+caller=5550100
 # Android 11 looks at new files only under this name of the place.
 pictures=/storage/emulated/0/Pictures
 # What the dialogs show of one: when it was taken, or its name, on Android 11
@@ -31,8 +37,9 @@ a_picture='photo taken on .*|usir-test\.[a-z]*(, .*)?'
 test=
 
 cleanup() {
+  emulator gsm cancel $caller >/dev/null 2>&1 || true
   networks enable >/dev/null 2>&1 || true
-  shell "locksettings clear --old $pin; rm -f $pictures/usir-test.*" >/dev/null 2>&1 || true
+  shell "locksettings clear --old $pin; rm -f $pictures/usir-test.*; rm -rf $pictures/U社" >/dev/null 2>&1 || true
   if [ -n "$test" ]; then kill "$test" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
@@ -146,6 +153,25 @@ lists_picture() {
 stays_on() { grep -q 'SCREEN_BRIGHT_WAKE_LOCK.*WindowManager' <<<"$(shell 'dumpsys power')"; }
 goes_off() { ! stays_on; }
 
+# Whether no app has the camera: the system lists those that have it.
+camera_is_off() {
+  local users
+  users="$(shell 'dumpsys media.camera')"
+  grep -q 'Active Camera Clients' <<<"$users" && ! grep -q '(Camera ID: ' <<<"$users"
+}
+
+shows() { grep -qF "$1" <<<"$(screen_text)"; }
+
+# What the phone knows of the pictures that the app has added to the photos: a
+# line for each of them.
+photos() {
+  shell 'content query --uri content://media/external/images/media --projection _display_name:mime_type:_size' |
+    grep -E '_display_name=U社 test( \([0-9]\))?\.png, mime_type=image/png, _size=[1-9]' || true
+}
+
+is_ringing() { grep -q 'mCallState=1' <<<"$(shell 'dumpsys telephony.registry')"; }
+is_not_ringing() { ! is_ringing; }
+
 do_step() {
   case "$1" in
     open-links)
@@ -217,6 +243,51 @@ do_step() {
     choose-picture) choose "$a_picture" ;;
     add-picture) put_picture blue usir-test.bmp ;;
     choose-two-pictures) choose_two_pictures ;;
+    allow-photos)
+      # From Android 10 on the system does not ask.
+      if [ "$api" -lt 29 ]; then choose allow; fi
+      ;;
+    see-photos)
+      photos
+      [ "$(photos | wc -l)" -eq 2 ] || fail "the photos: $(shell 'content query --uri content://media/external/images/media')"
+      ;;
+    read-file)
+      until_true 30 not_in_front "$package/" || fail 'no other app'
+      # The system asks where more than one app can open it.
+      if in_front ResolverActivity; then
+        tap 'html viewer'
+        tap 'just once'
+        until_true 30 not_in_front ResolverActivity || fail 'the system still asks'
+      fi
+      echo "the other app: $(front)"
+      until_true 30 shows 'What the file says' || fail 'the other app does not show the file'
+      ;;
+    allow-camera)
+      # The names of the button on Android 8, 11 and 15.
+      choose 'allow|while using the app'
+      ;;
+    leave-camera)
+      ! camera_is_off || fail 'the camera is off'
+      shell 'input keyevent HOME'
+      until_true 20 camera_is_off || fail 'the app still has the camera'
+      ;;
+    refuse) choose "deny|don.{1,3}t allow" ;;
+    allow-microphone) choose 'allow|while using the app' ;;
+    leave-app)
+      shell 'input keyevent HOME'
+      until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+      sleep 1
+      ;;
+    take-a-call)
+      emulator gsm call $caller
+      until_true 20 is_ringing || fail 'the phone does not ring'
+      sleep 1
+      ;;
+    end-the-call)
+      emulator gsm cancel $caller
+      until_true 20 is_not_ringing || fail 'the phone still rings'
+      ;;
+    see-camera-off) until_true 20 camera_is_off || fail 'the app still has the camera' ;;
     leave-network) networks disable ;;
     come-back) networks enable ;;
     *) fail 'the test wants what this script does not know' ;;

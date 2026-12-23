@@ -23,7 +23,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import kotlin.concurrent.thread
 
 /**
  * The system's dialogs in which the user chooses a file or pictures and says where to keep a
@@ -119,16 +118,7 @@ internal class FileDialogs(private val activity: Activity) {
             waiting.result.success(waiting.closed)
             return true
         }
-        thread {
-            val outcome = runCatching { waiting.copy(chosen) }
-            activity.runOnUiThread {
-                outcome.fold(waiting.result::success) {
-                    val code = (it as? FileFailure)?.code ?: NOT_WRITTEN
-                    // What it says can have the name of the file.
-                    waiting.result.error(code, (it.cause ?: it).javaClass.name, null)
-                }
-            }
-        }
+        waiting.result.answer(activity) { waiting.copy(chosen) }
         return true
     }
 
@@ -199,7 +189,7 @@ internal class FileDialogs(private val activity: Activity) {
                     makeReadable(copy)
                     copies += mapOf("path" to copy.path, "bytes" to copy.length())
                 } catch (e: FileFailure) {
-                    if (e.code != UNREADABLE) throw e
+                    if (e.code != FileFailure.UNREADABLE) throw e
                 }
             }
         } catch (e: Exception) {
@@ -223,7 +213,7 @@ internal class FileDialogs(private val activity: Activity) {
         val signature = String(start, Charsets.ISO_8859_1)
         if (formats.any(signature::startsWith) || signature.startsWith("WEBP", 8)) return
         // Android can do that from 9 on.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw FileFailure(UNREADABLE)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw FileFailure(FileFailure.UNREADABLE)
         val jpeg = ByteArrayOutputStream()
         reading {
             val source = ImageDecoder.createSource(picture)
@@ -306,30 +296,9 @@ internal class FileDialogs(private val activity: Activity) {
         }
     }
 
-    /** The app that has the file is another one, and it can fail in any way. */
-    private fun <T> reading(read: () -> T): T =
-        try {
-            read()
-        } catch (e: Exception) {
-            throw FileFailure(UNREADABLE, e)
-        }
-
-    private fun writing(write: () -> Unit) =
-        try {
-            write()
-        } catch (e: IOException) {
-            val full = (e.cause as? ErrnoException)?.errno in setOf(OsConstants.ENOSPC, OsConstants.EDQUOT)
-            throw FileFailure(if (full) "USIR_ARCHIVE_STORAGE_FULL" else NOT_WRITTEN, e)
-        }
-
-    /** A failure with its code for Dart (`SystemErrorCodes`). */
-    private class FileFailure(val code: String, cause: Exception? = null) : IOException(code, cause)
-
     private companion object {
         const val REQUEST = 0x0502
         const val PIECE = 1 shl 16
-        const val NOT_WRITTEN = "USIR_APP_FILE_NOT_WRITTEN"
-        const val UNREADABLE = "USIR_APP_FILE_UNREADABLE"
 
         /** How JPEG, PNG and GIF files begin. */
         val formats = listOf("\u00ff\u00d8\u00ff", "\u0089PNG", "GIF8")
