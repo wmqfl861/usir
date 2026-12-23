@@ -3,15 +3,23 @@
 //! Channels between the phones: when there is one, what goes over it, and
 //! what becomes of the messages while there is none.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{HIDE_IP, NEVER_SERVER, OpenChat};
-use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::ConversationId;
+use usir_dm::engine::{ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, OpenChat};
+use usir_dm::frame::{self, Body};
+use usir_p2p::MatrixSignaling;
+use usir_testkit::platform::SeededRng;
+use usir_testkit::transport::{FAKE_SDP, FakeConnector, FakeP2pConfig, FakeRoute};
+use usir_types::matrix::{MatrixGateway, SyncItem, ToDeviceEvent};
+use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
+use usir_types::transport::{ConnectRequest, Connector};
+use usir_types::{Clock, ConversationId, Transport, UsirError};
 
-use crate::world::{NOTICED, Phone, World, said, talking, through_server, waiting};
+use crate::network::{Call, Fault};
+use crate::world::{NOTICED, Phone, World, room_of, said, talking, through_server, waiting};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -81,6 +89,62 @@ fn offers_in(world: &mut World, phone: &Phone, time: Duration) -> Vec<u64> {
         world.pass(SECOND);
     }
     offers
+}
+
+/// An offer as any client can send it.
+fn offer(world: &World, relay_only: bool) -> SignalBody {
+    let (now, rng) = (world.clock.now(), SeededRng::new(7));
+    SignalBody::Offer(SessionDescription {
+        session_id: SessionId::generate(now, &rng),
+        sdp: FAKE_SDP.to_owned(),
+        nonce: HandshakeNonce::generate(&rng),
+        relay_only,
+    })
+}
+
+/// The end of a channel that a test has in place of an app.
+struct RawEnd {
+    transport: Arc<dyn Transport>,
+    _connector: FakeConnector,
+}
+
+impl RawEnd {
+    /// `phone` sets up a channel to the app of `peer`. Its own app is closed.
+    fn new(world: &mut World, phone: &mut Phone, peer: &Phone, chat: &ConversationId) -> Self {
+        world.close(phone);
+        let (client, clock) = (phone.client(), Arc::new(world.clock.clone()));
+        let signaling = MatrixSignaling::new(client.clone(), clock, SignalingConfig::default());
+        let connector = world.p2p.connector(phone.target(), Arc::new(signaling));
+        let request = ConnectRequest {
+            room_id: room_of(chat),
+            peer: peer.target(),
+            master_key: world.master_key(&peer.user),
+            relay_only: false,
+        };
+        let connects = connector.clone();
+        let attempt = world.call(async move { connects.connect(request).await.unwrap() });
+        for _ in 0..2 {
+            world.sync(peer);
+            let client = client.clone();
+            world.call(async move { client.sync_once(Duration::ZERO).await.unwrap() });
+        }
+        world.sync(peer);
+        Self {
+            transport: world.call(async move { attempt.connected().await.unwrap() }),
+            _connector: connector,
+        }
+    }
+
+    fn send(&self, world: &mut World, frame: Vec<u8>) {
+        let transport = self.transport.clone();
+        world.call(async move { transport.send(frame).await.unwrap() });
+    }
+
+    fn recv(&self, world: &mut World) -> Body {
+        let transport = self.transport.clone();
+        let frame = world.call(async move { transport.recv().await.unwrap() });
+        frame::decode(&frame.expect("the channel is up")).unwrap()
+    }
 }
 
 // --- When there is a channel ------------------------------------------------
@@ -406,6 +470,108 @@ fn a_new_network_brings_a_new_channel_at_once() {
 }
 
 #[test]
+fn a_new_network_brings_a_new_offer_at_once() {
+    let (mut world, alice, _bob, chat) = talking();
+    world.show_app(&alice, true);
+    let _shown = world.show(&alice, &chat);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.pass(SECOND);
+    clear(&[&alice]);
+    // The peer cannot reach the phone where the last one says.
+    world.move_to_wifi(&alice);
+    assert_eq!(signals(&alice), ["bye", "offer"]);
+    world.pass(SECOND);
+    assert_eq!(world.outgoing(&alice, &chat, &id), waiting());
+    world.pass(SECOND);
+    assert_eq!(world.outgoing(&alice, &chat, &id), through_server(OutgoingState::Sent));
+}
+
+#[test]
+fn without_a_network_the_phone_does_not_try() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    world.set_online(&alice, false);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.pass(HOUR);
+    assert!(signals(&alice).is_empty());
+    assert_eq!(world.outgoing(&alice, &chat, &id).state, OutgoingState::Pending);
+    alice.network.take_posts();
+    world.set_online(&alice, true);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+    assert!(alice.network.take_posts().is_empty(), "the channel is faster");
+}
+
+#[test]
+fn an_app_that_opens_again_need_not_wait_until_its_old_channel_breaks() {
+    let (mut world, alice, mut bob, chat, _shown) = connected();
+    world.close(&mut bob);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.open(&mut bob);
+    let _bobs = world.show(&bob, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Delivered)
+    );
+}
+
+#[test]
+fn an_app_that_quits_tells_the_peer() {
+    let (mut world, alice, mut bob, chat, _shown) = connected();
+    world.quit(&mut bob);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(world.outgoing(&alice, &chat, &id), through_server(OutgoingState::Sent));
+}
+
+#[test]
+fn an_attempt_ends_on_both_sides_when_the_app_of_one_closes() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let config = FakeP2pConfig {
+        direct_time: SECOND * 2,
+        ..FakeP2pConfig::default()
+    };
+    world.p2p.set_config(config);
+    let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    world.show_app(&alice, false);
+    world.sync_all(&[&alice, &bob]);
+    let id = world.send(&bob, &chat, "Hello").unwrap();
+    assert_eq!(
+        world.outgoing(&bob, &chat, &id),
+        through_server(OutgoingState::Sent),
+        "it does not wait"
+    );
+    world.pass(SECOND * 2);
+    assert!(!is_connected(&world, &alice));
+}
+
+#[test]
+fn chats_that_are_not_on_the_screen_take_turns() {
+    let mut world = World::new();
+    let alice = world.phone("alice");
+    let mut chats = Vec::new();
+    for n in 0..10 {
+        let peer = world.phone(&format!("peer{n}"));
+        chats.push(world.chat(&alice, &peer));
+    }
+    chats.sort();
+    world.set_default(&alice, NEVER_SERVER, true);
+    for chat in &chats {
+        world.send(&alice, chat, "Hello").unwrap();
+    }
+    clear(&[&alice]);
+    let offers = |phone: &Phone| signals(phone).into_iter().filter(|kind| kind == "offer").count();
+    world.show_app(&alice, true);
+    assert_eq!(offers(&alice), 8);
+    let _shown = world.show(&alice, &chats[9]);
+    assert_eq!(offers(&alice), 1, "it does not wait for its turn");
+    world.pass(SECOND * 2);
+    assert_eq!(offers(&alice), 1);
+}
+
+#[test]
 fn there_is_no_channel_after_the_user_left_the_chat_or_blocked_the_peer() {
     for blocks in [true, false] {
         let (mut world, alice, bob, chat, _shown) = connected();
@@ -475,6 +641,49 @@ fn a_direct_channel_gives_way_to_relays_when_one_side_hides_its_address() {
             over(Path::Relayed, OutgoingState::Delivered)
         );
     }
+}
+
+#[test]
+fn an_attempt_gives_way_as_well() {
+    for hides_alice in [true, false] {
+        let (mut world, alice, bob, chat) = apps_open();
+        let config = FakeP2pConfig {
+            direct_time: SECOND * 2,
+            ..FakeP2pConfig::default()
+        };
+        world.p2p.set_config(config);
+        let _shown = world.show(&alice, &chat);
+        world.sync_all(&[&alice, &bob]);
+        let hides = if hides_alice { &alice } else { &bob };
+        world.set_default(hides, HIDE_IP, true);
+        clear(&[&alice, &bob]);
+        world.sync_all(&[&alice, &bob]);
+        world.pass(SECOND * 2);
+        world.sync_all(&[&alice, &bob]);
+        let id = world.send(&alice, &chat, "Hello").unwrap();
+        assert_eq!(
+            world.outgoing(&alice, &chat, &id),
+            over(Path::Relayed, OutgoingState::Delivered)
+        );
+    }
+}
+
+#[test]
+fn a_channel_through_relays_stays_when_the_peer_tells_that_it_wants_them() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let down = Fault::Refused(UsirError::network("down"));
+    bob.network.fault(Call::SendToDevice, down);
+    world.set_default(&bob, HIDE_IP, true);
+    let _shown = world.show(&alice, &chat);
+    clear(&[&alice, &bob]);
+    world.sync_all(&[&alice, &bob]);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Relayed, OutgoingState::Delivered)
+    );
+    no_address_shows(&[&alice, &bob]);
+    assert_eq!(world.p2p.sessions().len(), 1);
 }
 
 #[test]
@@ -593,4 +802,310 @@ fn phones_that_do_not_reach_each_other_do_not_keep_asking() {
     assert_eq!(times("watch"), [1]);
     let offers = [0, 10, 40, 100, 220, 460, 940, 1420, 1900, 2380, 2860, 3340];
     assert_eq!(times("offer"), offers, "one more once it says that it is there");
+}
+
+#[test]
+fn the_phone_says_each_time_that_its_app_opens_until_the_two_meet() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_default(&alice, NEVER_SERVER, true);
+    world.sync_all(&[&alice, &bob]);
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    clear(&[&bob]);
+    for _ in 0..3 {
+        world.show_app(&bob, true);
+        assert_eq!(signals(&bob), ["online"]);
+        world.pass(MINUTE);
+        world.show_app(&bob, false);
+        assert!(signals(&bob).is_empty());
+    }
+    world.show_app(&alice, true);
+    world.show_app(&bob, true);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+    world.show_app(&bob, false);
+    clear(&[&bob]);
+    world.show_app(&bob, true);
+    assert!(signals(&bob).is_empty());
+}
+
+#[test]
+fn a_watch_goes_from_the_phone_of_now_to_the_phone_of_now() {
+    for replaces_alice in [true, false] {
+        let (mut world, mut alice, mut bob, chat) = talking();
+        world.set_default(&alice, NEVER_SERVER, true);
+        world.sync_all(&[&alice, &bob]);
+        let id = world.send(&alice, &chat, "Hello").unwrap();
+        world.sync(&bob);
+        clear(&[&alice]);
+        if replaces_alice {
+            let backup = alice.disk.copy();
+            alice = world.replace_phone(alice, backup, &[&bob]);
+            world.sync(&alice);
+        } else {
+            let backup = bob.disk.copy();
+            bob = world.replace_phone(bob, backup, &[&alice]);
+        }
+        assert_eq!(signals(&alice), ["watch"]);
+        world.sync_all(&[&alice, &bob]);
+        world.show_app(&alice, true);
+        world.show_app(&bob, true);
+        world.sync_all(&[&alice, &bob]);
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+        assert_eq!(
+            world.outgoing(&alice, &chat, &id),
+            over(Path::Direct, OutgoingState::Delivered)
+        );
+    }
+}
+
+// --- Whom a phone answers ----------------------------------------------------
+
+#[test]
+fn before_the_user_accepts_the_phone_answers_nothing() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    world.show_app(&bob, true);
+    clear(&[&bob]);
+    bob.network.take_calls();
+    let offer = offer(&world, false);
+    world.signal(&alice, &bob, &chat, offer);
+    world.signal(&alice, &bob, &chat, SignalBody::Watch);
+    world.sync(&bob);
+    assert_eq!(bob.network.take_calls(), [], "nor does it ask for anything");
+    // They do not count later either.
+    world.accept(&bob, &chat).unwrap();
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    assert!(signals(&bob).is_empty());
+}
+
+#[test]
+fn a_blocked_peer_gets_no_answer() {
+    let (mut world, alice, bob, chat) = apps_open();
+    world.block(&bob, &alice.user).unwrap();
+    bob.network.take_calls();
+    let offer = offer(&world, false);
+    world.signal(&alice, &bob, &chat, offer);
+    world.signal(&alice, &bob, &chat, SignalBody::Watch);
+    world.sync(&bob);
+    assert_eq!(bob.network.take_calls(), []);
+    world.unblock(&bob, &alice.user).unwrap();
+    assert!(signals(&bob).is_empty());
+    let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+}
+
+#[test]
+fn the_offer_of_a_peer_that_has_just_accepted_is_answered() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    world.show_app(&alice, true);
+    world.show_app(&bob, true);
+    clear(&[&alice]);
+    // It can come before the news that he did.
+    let early = offer(&world, false);
+    world.signal(&bob, &alice, &chat, early);
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+    assert!(signals(&alice).is_empty());
+    world.accept(&bob, &chat).unwrap();
+    world.sync(&alice);
+    assert_eq!(signals(&alice), ["answer", "candidates"]);
+
+    // That one was not from his app.
+    let _shown = world.show(&bob, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+}
+
+#[test]
+fn a_signal_about_another_chat_counts_for_nothing() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let carol = world.phone("carol");
+    let with_carol = world.chat(&alice, &carol);
+    clear(&[&alice]);
+    // Carol knows the room of Alice and Bob from somewhere.
+    let offer = offer(&world, false);
+    world.signal(&carol, &alice, &chat, offer);
+    world.signal(&carol, &alice, &chat, SignalBody::Watch);
+    world.sync(&alice);
+    assert!(signals(&alice).is_empty());
+    // Bob's phone does not know the one of Alice and Carol.
+    let offer = self::offer(&world, false);
+    world.signal(&alice, &bob, &with_carol, offer);
+    world.signal(&alice, &bob, &with_carol, SignalBody::Watch);
+    world.sync(&bob);
+    assert!(signals(&bob).is_empty());
+}
+
+#[test]
+fn a_new_phone_is_answered_once_the_server_lists_it() {
+    for listed in [true, false] {
+        let (mut world, alice, bob, chat) = apps_open();
+        let backup = bob.disk.copy();
+        let bob = world.replace_phone(bob, backup, &[]);
+        world.sync(&bob);
+        world.show_app(&bob, true);
+        clear(&[&alice, &bob]);
+        let device = world.device_key(&bob.client());
+        alice.network.list_late(device.clone(), if listed { 2 } else { 9 });
+        let _shown = world.show(&bob, &chat);
+        let [(kind, content)] = &bob.network.take_to_devices()[..] else {
+            panic!("an offer alone");
+        };
+        alice.network.make_up(&SyncItem::ToDevice(ToDeviceEvent {
+            sender: bob.user.clone(),
+            sender_device: Some(bob.target().device_id),
+            sender_key: Some(device),
+            sender_master_key: None,
+            event_type: kind.clone(),
+            content: content.clone(),
+        }));
+        world.run();
+        assert!(signals(&alice).is_empty());
+        for _ in 0..3 {
+            world.pass(SECOND);
+            alice.engine().synced();
+            alice.network.synced(&[]);
+            world.run();
+        }
+        assert_eq!(!signals(&alice).is_empty(), listed);
+    }
+}
+
+#[test]
+fn a_chat_follows_the_peer_to_another_phone() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    let bobs_other = world.second_phone(&bob);
+    alice.identity.devices_changed(&bob.user);
+    world.sync_all(&[&alice, &bobs_other]);
+    assert!(is_connected(&world, &bob), "a phone that does nothing changes nothing");
+    world.show_app(&bobs_other, true);
+    let _bobs = world.show(&bobs_other, &chat);
+    world.sync_all(&[&alice, &bobs_other]);
+    assert!(is_connected(&world, &bobs_other));
+    assert!(!is_connected(&world, &bob));
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(world.messages(&bobs_other, &chat), said(&[("alice", "Hello")]));
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Delivered)
+    );
+}
+
+#[test]
+fn a_new_identity_of_the_peer_ends_the_channel_until_the_user_confirms_it() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    world.reset_identity(&bob.client());
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+    assert!(!is_connected(&world, &alice));
+    clear(&[&alice, &bob]);
+    let _bobs = world.show(&bob, &chat);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.sync_all(&[&alice, &bob]);
+    world.pass(MINUTE);
+    world.sync_all(&[&alice, &bob]);
+    assert!(signals(&alice).is_empty());
+    assert_eq!(world.outgoing(&alice, &chat, &id), waiting());
+
+    world.confirm(&alice, &bob.user);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+}
+
+// --- What the frames say -----------------------------------------------------
+
+#[test]
+fn a_greeting_comes_first_and_what_makes_no_sense_is_skipped() {
+    let (mut world, alice, mut bob, chat) = apps_open();
+    world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    let end = RawEnd::new(&mut world, &mut bob, &alice, &chat);
+    let Body::Hello(hello) = end.recv(&mut world) else {
+        panic!("no greeting");
+    };
+    assert_eq!(hello.protocol_version, frame::PROTOCOL_VERSION);
+    let session = world.p2p.sessions().pop().unwrap();
+    assert_eq!(hello.session_id, session.as_str());
+    let policy = hello.policy.unwrap();
+    assert!(policy.never_server && !policy.hide_ip);
+    assert_eq!(hello.relay_file_limit, 0);
+    assert!(hello.summary.is_some());
+
+    for frame in [Vec::new(), b"nonsense".to_vec(), vec![0xFF; 40]] {
+        end.send(&mut world, frame);
+    }
+    end.send(&mut world, frame::encode(Body::Ping(frame::Ping { nonce: 7 })));
+    assert_eq!(end.recv(&mut world), Body::Pong(frame::Pong { nonce: 7 }));
+    assert!(end.transport.is_open());
+
+    // The peer goes. Without a word it would take a while to notice.
+    let reason = "cancelled".to_owned();
+    end.send(&mut world, frame::encode(Body::Bye(frame::Bye { reason })));
+    assert!(!end.transport.is_open());
+}
+
+#[test]
+fn many_messages_of_both_sides_arrive_once_and_in_order() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    let mut all = Vec::new();
+    for n in 0..40 {
+        for (phone, name) in [(&alice, "alice"), (&bob, "bob")] {
+            let body = format!("{n} of {name}");
+            world.send(phone, &chat, &body).unwrap();
+            all.push((name.to_owned(), body));
+        }
+    }
+    for phone in [&alice, &bob] {
+        assert_eq!(world.messages(phone, &chat), all);
+        assert_eq!(world.unread(phone, &chat), 40);
+    }
+    let longest = "x".repeat(39 * 1024);
+    let id = world.send(&alice, &chat, &longest).unwrap();
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Delivered)
+    );
+}
+
+#[test]
+fn a_receipt_goes_only_once_the_message_is_saved() {
+    let (mut world, alice, bob, chat, _shown) = connected();
+    bob.disk.set_full(true);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Sent)
+    );
+    bob.disk.set_full(false);
+    world.pass(MINUTE);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Delivered)
+    );
+}
+
+#[test]
+fn the_settings_of_a_peer_that_never_told_them_come_with_the_greeting() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    let down = Fault::Refused(UsirError::network("down"));
+    bob.network.fault(Call::SendToDevice, down);
+    world.accept(&bob, &chat).unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.view(&chat).unwrap().settings.peer_never_server, None);
+    world.show_app(&alice, true);
+    world.show_app(&bob, true);
+    let _shown = world.show(&alice, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+    assert_eq!(alice.view(&chat).unwrap().settings.peer_never_server, Some(false));
 }

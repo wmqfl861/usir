@@ -263,14 +263,20 @@ impl Link {
         }
     }
 
-    /// This phone gives up what there is, for a reason of its own. With a
-    /// channel it knows that the peer is there, and may set up the next one
-    /// at once.
-    pub fn hang_up(&mut self) {
+    /// This phone gives up what there is, for a reason of its own. That says
+    /// nothing against the peer, so the next offer may go at once. Returns
+    /// whether the peer was there.
+    pub fn hang_up(&mut self) -> bool {
         match std::mem::replace(&mut self.way, Way::Nothing) {
-            Way::Nothing => {}
-            Way::Attempt { .. } => self.away = true,
-            Way::Channel { .. } => self.tried = None,
+            Way::Nothing => false,
+            Way::Attempt { answered, .. } => {
+                self.tried = None;
+                answered
+            }
+            Way::Channel { .. } => {
+                self.tried = None;
+                true
+            }
         }
     }
 
@@ -476,21 +482,28 @@ mod tests {
     }
 
     #[test]
-    fn giving_up_a_channel_leaves_the_next_one_free_and_an_attempt_does_not() {
+    fn what_this_phone_gives_up_it_may_begin_again_at_once() {
         let mut link = link(true);
-        link.hang_up();
-        assert!(link.may_offer(at(0)), "there was nothing");
         link.offers(1, at(0));
-        link.hang_up();
-        assert_eq!(link.number(), None);
-        assert_eq!(link.next_offer(), Some(at(30)));
+        link.over(1, at(10));
+        assert!(!link.hang_up());
+        assert_eq!(link.next_offer(), Some(at(30)), "there was nothing");
         link.offers(2, at(30));
-        assert!(!waits(&mut link, at(30)), "messages do not wait again");
-        link.up(2);
-        link.hang_up();
+        assert!(!link.hang_up(), "the peer did not answer");
+        assert_eq!(link.number(), None);
         assert!(link.may_offer(at(31)));
         link.offers(3, at(31));
-        assert!(waits(&mut link, at(31)), "the peer was there");
+        assert!(!waits(&mut link, at(31)), "that was no news of the peer");
+        link.answered(3);
+        assert!(link.hang_up());
+        link.answers(4, at(32));
+        assert!(link.hang_up());
+        assert!(link.may_offer(at(33)));
+        link.offers(5, at(33));
+        assert!(waits(&mut link, at(33)), "the last offer was its own");
+        link.up(5);
+        assert!(link.hang_up());
+        assert!(link.may_offer(at(34)));
     }
 
     #[test]

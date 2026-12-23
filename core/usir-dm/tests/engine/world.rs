@@ -33,10 +33,10 @@ use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
-use usir_types::signaling::SignalingConfig;
+use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result, RoomId,
-    UserId,
+    Signaling, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network};
@@ -76,7 +76,7 @@ pub struct Phone {
 struct App {
     engine: Engine,
     /// Dropped, it takes the engine with it wherever it is.
-    _runner: RemoteHandle<Result<()>>,
+    runner: RemoteHandle<Result<()>>,
     chats: RefCell<Shown>,
 }
 
@@ -258,6 +258,13 @@ impl World {
         new
     }
 
+    /// Another phone of the user of `first`, with what that one has in the
+    /// archive. The account has both.
+    pub fn second_phone(&mut self, first: &Phone) -> Phone {
+        let client = self.second_device(&first.client);
+        self.phone_with(client, true, Arc::new(first.disk.copy()))
+    }
+
     /// `device` is logged out: from now on the server does not know it.
     pub fn log_out(&mut self, device: &Arc<FakeMatrixClient>) {
         let session = device.session().unwrap();
@@ -347,11 +354,7 @@ impl World {
             let_through: BTreeSet::new(),
         });
         let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
-        phone.app = Some(App {
-            engine,
-            _runner: runner,
-            chats,
-        });
+        phone.app = Some(App { engine, runner, chats });
         self.run();
     }
 
@@ -371,6 +374,15 @@ impl World {
         let items = self.call(async move { client.sync_once(Duration::ZERO).await.unwrap() });
         phone.network.synced(&items);
         self.open(phone);
+    }
+
+    /// The app quits: its engine ends as it wants to.
+    pub fn quit(&mut self, phone: &mut Phone) {
+        let App { engine, runner, chats } = phone.app.take().expect("the app is open");
+        drop((engine, chats));
+        self.pass(Duration::from_secs(2));
+        assert!(runner.now_or_never().is_some(), "the engine is over");
+        self.close(phone);
     }
 
     /// The app ends right now. The other ends of its channels notice only
@@ -626,6 +638,16 @@ impl World {
             let sent = from.send_to_device(event_type, &targets, &signed_by, content);
             sent.await.unwrap();
         });
+    }
+
+    /// The device of `from` sends a signal about `chat` to that of `to`,
+    /// whatever its engine makes of the chat.
+    pub fn signal(&mut self, from: &Phone, to: &Phone, chat: &ConversationId, body: SignalBody) {
+        let signed_by = self.master_key(&to.user);
+        let clock = Arc::new(self.clock.clone());
+        let signaling = MatrixSignaling::new(from.client(), clock, SignalingConfig::default());
+        let (to, room) = (to.target(), room_of(chat));
+        self.call(async move { signaling.send(&[to], &signed_by, &room, body).await.unwrap() });
     }
 
     /// `from` writes into the room of `chat`, for `to`.

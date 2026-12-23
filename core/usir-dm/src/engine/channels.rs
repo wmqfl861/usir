@@ -52,7 +52,7 @@ pub(super) struct Connection {
     current: Option<Current>,
     /// The last offer of that phone, which has no answer yet.
     offer: Option<Offer>,
-    /// This phone closed a channel that one of the two had a use for, and
+    /// This phone gave up a channel that one of the two had a use for, and
     /// owes the next one.
     resume: bool,
 }
@@ -147,8 +147,13 @@ impl Connection {
     /// the addresses if it has to.
     fn does_for(&self, goal: &Goal) -> bool {
         self.current.as_ref().is_none_or(|current| {
-            let hides = current.goal.relay_only || !goal.relay_only;
-            hides && current.goal.phone == goal.phone && current.goal.signed_by == goal.signed_by
+            let hides = match &current.stage {
+                // Also when only the peer wanted that.
+                Stage::Channel(channel) => channel.path == Path::Relayed,
+                _ => current.goal.relay_only,
+            };
+            let same = current.goal.phone == goal.phone && current.goal.signed_by == goal.signed_by;
+            same && (hides || !goal.relay_only)
         })
     }
 }
@@ -294,8 +299,7 @@ impl Core {
     /// This phone gives up the attempt or the channel of a chat.
     pub fn hang_up(&mut self, id: &ConversationId) {
         if let Some(connection) = self.connections.get_mut(id) {
-            connection.resume |= connection.link.is_up();
-            connection.link.hang_up();
+            connection.resume |= connection.link.hang_up();
             let current = connection.current.take();
             self.end(current, ByeReason::CANCELLED);
         }
@@ -501,10 +505,7 @@ impl Core {
     pub fn align_channel(&mut self, id: &ConversationId) {
         let known = self.lines[id].channel().is_some();
         let channel = self.connections.get_mut(id).and_then(Connection::channel);
-        let new = channel.and_then(|channel| {
-            let was = std::mem::replace(&mut channel.in_use, true);
-            Some((was, channel.path))
-        });
+        let new = channel.map(|channel| (std::mem::replace(&mut channel.in_use, true), channel.path));
         match new {
             Some((true, _)) => {}
             Some((false, path)) => self.deliver(id, |line, _| line.channel_opened(path)),
