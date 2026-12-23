@@ -1,0 +1,47 @@
+{
+  "@@locale": "zh",
+  "securityLockedTitle": "U社 已锁定",
+  "@securityLockedTitle": {
+    "description": "What the app shows in place of everything else while it is locked."
+  },
+  "securityLockedText": "用这部手机的指纹、面容或者锁屏密码打开。",
+  "@securityLockedText": {
+    "description": "Below securityLockedTitle: how the user gets in."
+  },
+  "securityUnlock": "解锁",
+  "@securityUnlock": {
+    "description": "Button that opens the dialog of the system for unlocking."
+  },
+  "securityUnlockReason": "解锁 U社",
+  "@securityUnlockReason": {
+    "description": "What the dialog of the system says, when the user unlocks the app."
+  },
+  "securityLockUseless": "这部手机没有设锁屏密码，App 锁现在不起作用。",
+  "@securityLockUseless": {
+    "description": "Shown for a moment when the app lock is on and the phone has no screen lock any more."
+  },
+  "securityAppLock": "App 锁",
+  "@securityAppLock": {
+    "description": "Switch in the settings: the app asks for what unlocks the phone."
+  },
+  "securityAppLockText": "每次打开 App，先用指纹、面容或者锁屏密码解锁。",
+  "@securityAppLockText": {
+    "description": "Below securityAppLock: what it does."
+  },
+  "securityAppLockOn": "打开 App 锁",
+  "@securityAppLockOn": {
+    "description": "What the dialog of the system says, when the user turns the app lock on."
+  },
+  "securityAppLockOff": "关掉 App 锁",
+  "@securityAppLockOff": {
+    "description": "What the dialog of the system says, when the user turns the app lock off."
+  },
+  "securityNoScreenLockTitle": "先给手机设一个锁屏密码",
+  "@securityNoScreenLockTitle": {
+    "description": "Title of the dialog when the user turns the app lock on and the phone has no screen lock."
+  },
+  "securityNoScreenLockText": "App 锁用的就是手机自己的锁屏密码、指纹或者面容，这部手机还没有设。请在手机的设置里设好，再来打开 App 锁。",
+  "@securityNoScreenLockText": {
+    "description": "Below securityNoScreenLockTitle."
+  }
+}

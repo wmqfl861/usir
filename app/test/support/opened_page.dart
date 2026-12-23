@@ -34,6 +34,8 @@ Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
           ),
         ),
       );
+      // The app shows its pages once it knows that it is not locked.
+      await tester.pump();
       await tester.tap(find.text('below'));
       await settle(tester);
     });

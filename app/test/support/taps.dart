@@ -32,6 +32,26 @@ Future<void> typeInto(WidgetTester tester, Finder target, String text) async {
   await settle(tester);
 }
 
+/// Leaves the app for another one.
+void leaveApp(WidgetTester tester) => _goThrough(tester, const [
+  AppLifecycleState.inactive,
+  AppLifecycleState.hidden,
+  AppLifecycleState.paused,
+]);
+
+/// Comes back to the app after [leaveApp].
+Future<void> comeBack(WidgetTester tester) async {
+  _goThrough(tester, const [
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]);
+  await settle(tester);
+}
+
+void _goThrough(WidgetTester tester, List<AppLifecycleState> states) =>
+    states.forEach(tester.binding.handleAppLifecycleStateChanged);
+
 Future<void> _bringIntoView(WidgetTester tester, Finder target) async {
   if (target.hitTestable().evaluate().isNotEmpty) return;
   // A long page builds its end only once it comes near.
