@@ -118,10 +118,11 @@ use state::Core;
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
 
 /// The setting "never through the server" of the direct chats that have no
-/// choice of their own, a boolean.
-pub const NEVER_SERVER: &str = "dm.never_server";
+/// choice of their own, a boolean. It is `false` until the user sets it, and
+/// is part of the backups like every setting.
+pub const NEVER_SERVER: &str = "privacy.never_use_server";
 /// The same for "hide IP".
-pub const HIDE_IP: &str = "dm.hide_ip";
+pub const HIDE_IP: &str = "privacy.hide_ip";
 
 /// What the engine works with.
 #[derive(Clone)]
