@@ -19,7 +19,7 @@ import 'set_recovery_page.dart';
 /// Gives the account new encryption keys, for when nothing brings over the
 /// ones that it has, or somebody else may have them: says what that does,
 /// has the user set up a new recovery key or password with it, and says what
-/// is left to do afterwards.
+/// is left to do afterwards. Closes with true once it is done.
 class ResetIdentityPage extends StatefulWidget {
   const ResetIdentityPage({super.key});
 
@@ -170,7 +170,7 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
         UsirButton(
           key: const Key('reset.done'),
           label: CommonLocalizations.of(context).commonDone,
-          onPressed: () => closePage(context),
+          onPressed: () => closePage(context, true),
         ),
       ],
       children: [

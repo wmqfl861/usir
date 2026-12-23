@@ -17,6 +17,7 @@ import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/keys/key_file_check_page.dart';
 import 'package:usir_app/features/keys/key_words_check_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/recovery/reset_identity_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
@@ -139,18 +140,12 @@ void main() {
     testWidgets('that the user made have to come to this phone', (
       tester,
     ) async {
-      for (final isKeyIdentity in [false, true]) {
-        await _open(tester, _core(alert, isKeyIdentity: isKeyIdentity), alert);
-        await tapOn(tester, key('alert.me'));
-        expect(find.textContaining('从设置它的那台手机上传过来'), findsOneWidget);
-        // Only a regular account has a recovery key.
-        expect(
-          find.textContaining('那一次设的恢复密钥'),
-          isKeyIdentity ? findsNothing : findsOneWidget,
-        );
-        await tapOn(tester, key('dialog.ok'));
-        expect(find.byType(AlertPage), findsOneWidget);
-      }
+      await _open(tester, _core(alert), alert);
+      await tapOn(tester, key('alert.me'));
+      expect(find.byType(BringOverPage), findsOneWidget);
+      // The page about it is over then.
+      await goBack(tester);
+      expect(belowPage, findsOneWidget);
     });
 
     testWidgets('of somebody else begin with their phone', (tester) async {

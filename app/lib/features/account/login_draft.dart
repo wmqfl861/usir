@@ -3,6 +3,20 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core_api/generated/api/auth.dart';
+import '../backup/opened_backup.dart';
+
+/// What a login ended with.
+class LoggedIn {
+  const LoggedIn(this.outcome, {this.backup});
+
+  /// Whether the account is new.
+  final LoginOutcome outcome;
+
+  /// The backup file that the user has logged in with, if there are messages
+  /// in it, too. Whoever needs it after the call that gives them this holds
+  /// it.
+  final OpenedBackup? backup;
+}
 
 /// What the pages of one login share.
 class LoginDraft {
@@ -18,7 +32,7 @@ class LoginDraft {
     : inviteCode = null,
       onLoggedIn = _ignore;
 
-  static void _ignore(LoginOutcome outcome) {}
+  static void _ignore(LoggedIn result) {}
 
   /// The server that the user chose, or that the account is on.
   final ServerInfo server;
@@ -29,7 +43,7 @@ class LoginDraft {
 
   /// Takes what a login ended with. The page that logged in may be gone by
   /// then: the app closes the pages when the session changes.
-  final ValueChanged<LoginOutcome> onLoggedIn;
+  final ValueChanged<LoggedIn> onLoggedIn;
 
   /// Whether this is [LoginDraft.again].
   bool get isAgain => inviteCode == null;

@@ -157,18 +157,21 @@ void main() {
       });
       // There is nothing to stop before the core library has begun.
       expect(action.canStop, isFalse);
+      expect(action.isUnderWay, isFalse);
       await action.stop();
       expect(action.running, isTrue);
       begun.complete();
       await pumpEventQueue();
 
       expect(action.canStop, isTrue);
+      expect(action.isUnderWay, isTrue);
       final stopping = action.stop();
       expect(action.canStop, isFalse);
       await stopping;
       expect(await running, isFalse);
       expect(task.cancelRequested, isTrue);
       expect(action.error, isNull);
+      expect(action.isUnderWay, isFalse);
     });
 
     test('keeps why it failed', () async {

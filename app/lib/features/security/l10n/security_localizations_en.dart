@@ -446,7 +446,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityNewPhoneYouText =>
-      'Then go on with it there. There is nothing to do here.';
+      'Then go on with it there. It tells you if there is anything to do here.';
 
   @override
   String get securityNewPhoneNotYou => 'Is it not you?';
@@ -556,19 +556,6 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityAlertReplacedMe => 'It was me';
-
-  @override
-  String get securityAlertReplacedMeTitle =>
-      'Bring over the new encryption keys';
-
-  @override
-  String securityAlertReplacedMeText(String kind) {
-    String _temp0 = intl.Intl.selectLogic(kind, {
-      'key': 'Transfer them from the phone you did it on. Then this phone can send and get encrypted messages again.',
-      'other': 'Transfer them from the phone you did it on, or enter the recovery key that you set up that time. Then this phone can send and get encrypted messages again.',
-    });
-    return '$_temp0';
-  }
 
   @override
   String get securityAlertRebuilt => 'The app set up encryption anew';

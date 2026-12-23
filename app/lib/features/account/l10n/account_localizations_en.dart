@@ -353,26 +353,6 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'That was the login of another account, and nothing changed on this phone. Log in to the account you had here.';
 
   @override
-  String get accountTakeoverHeading => 'Your account is on another phone';
-
-  @override
-  String get accountTakeoverIntro =>
-      'An account is used on one phone at a time. Once you start using it here, the other phone is logged out, and the messages on it can’t be brought over any more.';
-
-  @override
-  String get accountTakeoverGo => 'Start without the messages';
-
-  @override
-  String get accountTakeoverGoTitle => 'Start without the messages?';
-
-  @override
-  String get accountTakeoverGoText =>
-      'The other phone is logged out at once. The messages on it stay there, to read and to export, but they can’t come straight to this phone any more.';
-
-  @override
-  String get accountTakeoverStop => 'Cancel the login';
-
-  @override
   String get accountArchiveHeading => 'Can’t open the messages on this phone';
 
   @override
@@ -694,4 +674,8 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String get accountNoticeKeyReplacement =>
       'The key is half replaced. Encrypted messages have to wait';
+
+  @override
+  String get accountNoticeNotHeld =>
+      'This phone can’t read encrypted messages yet';
 }

@@ -10,9 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/me/me_page.dart';
+import 'package:usir_app/features/moving/verification_request_page.dart';
+import 'package:usir_app/features/security/devices_page.dart';
 import 'package:usir_app/features/security/new_phone_page.dart';
 import 'package:usir_app/shell/session_gate.dart';
 import 'package:usir_app/shell/system_services.dart';
@@ -24,7 +27,15 @@ import '../support/taps.dart';
 
 const _other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
 
+/// What it asks this phone for.
+const _request = VerificationRequest(
+  requestId: 'request',
+  deviceId: 'NEW',
+  deviceName: 'Galaxy S26',
+);
+
 final _strip = key('newPhone.strip');
+final _asked = key('newPhone.request');
 
 MockUsirApp _core() =>
     MockUsirApp(phone: MockPhone.regular()..showNewPhone(_other));
@@ -122,6 +133,86 @@ void main() {
     core.session.value = session;
     await settle(tester);
     expect(_strip, findsOneWidget);
+  });
+
+  group('when the other phone waits for this one', () {
+    testWidgets('leads to where the user says that it is them', (tester) async {
+      final core = _core();
+      await _start(tester, core);
+      core.securityApi.verificationRequested(_request);
+      await settle(tester);
+      expect(find.text('有一台手机在等你确认'), findsOneWidget);
+      expect(_strip, findsNothing);
+      await tapOn(tester, _asked);
+      expect(find.byType(VerificationRequestPage), findsOneWidget);
+      expect(_asked, findsNothing);
+      expect(_strip, findsNothing);
+
+      // Whoever leaves it can come back.
+      await goBack(tester);
+      await tapOn(tester, _asked);
+      await tapOn(tester, key('request.me'));
+      // Nothing is in the way of what the user compares.
+      expect(_strip, findsNothing);
+      await tapOn(tester, key('verify.same'));
+      core.securityApi.verifications.single.confirmOnOther();
+      await settle(tester);
+      await tapOn(tester, key('verify.done'));
+      expect(find.byType(VerificationRequestPage), findsNothing);
+      expect(find.byType(NewPhonePage), findsNothing);
+      expect(_strip, findsOneWidget);
+    });
+
+    testWidgets('leads on when it is not them', (tester) async {
+      final core = _core();
+      await _start(tester, core);
+      core.securityApi.verificationRequested(_request);
+      await settle(tester);
+      await tapOn(tester, _asked);
+      await tapOn(tester, key('request.notMe'));
+      expect(find.byType(NewPhonePage), findsOneWidget);
+      expect(_strip, findsNothing);
+      await goBack(tester);
+      expect(_strip, findsOneWidget);
+    });
+
+    testWidgets('says so above the page about it, too', (tester) async {
+      final core = _core();
+      await _start(tester, core);
+      await tapOn(tester, _strip);
+      core.securityApi.verificationRequested(_request);
+      await settle(tester);
+      await tapOn(tester, _asked);
+      await tapOn(tester, key('request.notMe'));
+      // It is the page from before.
+      expect(find.byType(NewPhonePage), findsOneWidget);
+      await goBack(tester);
+      expect(find.byType(NewPhonePage), findsNothing);
+      expect(_strip, findsOneWidget);
+    });
+
+    testWidgets('asks who it is that does not take the account over', (
+      tester,
+    ) async {
+      final core = _core()..phone.showNewPhone(null);
+      core.securityApi.verificationRequested(_request);
+      await _start(tester, core);
+      await tapOn(tester, _asked);
+      await tapOn(tester, key('request.notMe'));
+      expect(find.byType(DevicesPage), findsOneWidget);
+      expect(_asked, findsNothing);
+    });
+
+    testWidgets('makes room again when it gives up', (tester) async {
+      final core = _core();
+      core.securityApi.verificationRequested(_request);
+      await _start(tester, core);
+      expect(_asked, findsOneWidget);
+      core.securityApi.verificationWithdrawn('request');
+      await settle(tester);
+      expect(_asked, findsNothing);
+      expect(_strip, findsOneWidget);
+    });
   });
 
   testWidgets('leaves the page as it is when it comes and goes', (

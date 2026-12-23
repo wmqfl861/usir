@@ -20,6 +20,7 @@ import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/backup/open_file_page.dart';
 import 'package:usir_app/features/keys/key_file_log_in_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/fake_system.dart';
@@ -153,7 +154,7 @@ void main() {
     // It stays open as long as its page, and leaves nothing behind.
     expect(system.files, hasLength(1));
     final page = tester.widget<BackupFilePage>(find.byType(BackupFilePage));
-    final file = page.file as MockBackupFile;
+    final file = page.backup.file as MockBackupFile;
     await goBack(tester);
     expect(file.isDisposed, isFalse);
     // The password is typed anew.
@@ -398,6 +399,15 @@ void main() {
     expect(find.byType(KeyFileAccountPage), findsOneWidget);
     await tapOn(tester, key('keyFile.logIn'));
     expect(core.session.value.userId, _keyAccount);
+    // The messages in it are still to come.
+    expect(find.byType(BringOverPage), findsOneWidget);
+    expect(systemOf(tester).files, hasLength(1));
+    expect(find.textContaining('2026年6月20日 09:05'), findsOneWidget);
+    await tapOn(tester, key('moving.fileHere'));
+    await tapOn(tester, key('backup.import'));
+    await tapOn(tester, key('backup.done'));
+    expect(find.textContaining('带过来了'), findsOneWidget);
+    await tapOn(tester, key('moving.start'));
     expect(find.byType(HomeTabs), findsOneWidget);
     expect(systemOf(tester).files, isEmpty);
   });

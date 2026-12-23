@@ -504,9 +504,9 @@
   "@securityNewPhoneYou": {
     "description": "Title: what to do for a user who is logging in there themselves"
   },
-  "securityNewPhoneYouText": "去那台手机上接着做就行，这里什么都不用点。",
+  "securityNewPhoneYouText": "去那台手机上接着做就行。要在这里做什么，它会告诉你。",
   "@securityNewPhoneYouText": {
-    "description": "What to do then"
+    "description": "Below securityNewPhoneYou: the user goes on with the new phone"
   },
   "securityNewPhoneNotYou": "不是你？",
   "@securityNewPhoneNotYou": {
@@ -622,19 +622,6 @@
   "securityAlertReplacedMe": "是我自己设置的",
   "@securityAlertReplacedMe": {
     "description": "Button: the user did it"
-  },
-  "securityAlertReplacedMeTitle": "把新的加密密钥带过来",
-  "@securityAlertReplacedMeTitle": {
-    "description": "After securityAlertReplacedMe"
-  },
-  "securityAlertReplacedMeText": "{kind, select, key{从设置它的那台手机上传过来，这台手机就能接着收发加密的消息。} other{从设置它的那台手机上传过来，或者输入那一次设的恢复密钥，这台手机就能接着收发加密的消息。}}",
-  "@securityAlertReplacedMeText": {
-    "description": "Below securityAlertReplacedMeTitle. A key identity has no recovery key",
-    "placeholders": {
-      "kind": {
-        "type": "String"
-      }
-    }
   },
   "securityAlertRebuilt": "App 重新设置过加密",
   "@securityAlertRebuilt": {

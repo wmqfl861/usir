@@ -8,11 +8,17 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'l10n/backup_localizations.dart';
 
-/// How far [task] has come with writing or reading a file. A page shows this
-/// in place of its own content while the task runs, which is lost when the
-/// user leaves: they stay here or stop it.
+/// How far [task] has come with writing or reading a file, or with getting
+/// back what the server has. A page shows this in place of its own content
+/// while the task runs, which is lost when the user leaves: they stay here or
+/// stop it.
 class TransferPage extends StatelessWidget {
-  const TransferPage({super.key, required this.heading, required this.task});
+  const TransferPage({
+    super.key,
+    required this.heading,
+    required this.task,
+    this.countsBytes = true,
+  });
 
   /// What is going on.
   final String heading;
@@ -20,6 +26,10 @@ class TransferPage extends StatelessWidget {
   /// The task, which runs. Whoever shows this page builds it anew with every
   /// change of the task.
   final UserTask task;
+
+  /// Whether the task counts bytes, which the user sees; anything else only
+  /// moves the line.
+  final bool countsBytes;
 
   @override
   Widget build(BuildContext context) {
@@ -47,10 +57,11 @@ class TransferPage extends StatelessWidget {
             },
             value: task.part,
             detail: switch (task.progress) {
-              TaskProgress(:final done, :final total?) => texts.backupProgress(
-                byteSize(context, done.toInt()),
-                byteSize(context, total.toInt()),
-              ),
+              TaskProgress(:final done, :final total?) when countsBytes =>
+                texts.backupProgress(
+                  byteSize(context, done.toInt()),
+                  byteSize(context, total.toInt()),
+                ),
               _ => null,
             },
           ),
