@@ -13,6 +13,9 @@
 //!
 //! - no chat is active that the invited user did not accept, and no request
 //!   of a blocked account shows;
+//! - a request names a community only if both accounts are in it. One that
+//!   says so does not show while the user wants no such requests, and nothing
+//!   but such a request of a member is declined before the user saw it;
 //! - no message goes to the server that either side keeps off it, as far as
 //!   the app shows, but one that its writer made an exception for while only
 //!   its own side does;
@@ -64,7 +67,9 @@ use proptest::sample::Index;
 use proptest::strategy::Union;
 use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus};
-use usir_dm::engine::{ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat, WaitsFor};
+use usir_dm::engine::{
+    COMMUNITY_REQUESTS, ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat, WaitsFor,
+};
 use usir_dm::events::{POLICY, RECALL, RECEIPT};
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
@@ -75,21 +80,25 @@ use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::{
-    Archive, ConnectionKind, ConversationId, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId, Signaling,
-    UserId, UsirError,
+    Archive, CommunityRef, ConnectionKind, ConversationId, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId,
+    Signaling, UserId, UsirError,
 };
 
+use crate::communities::Service;
 use crate::network::{Call, Disk, Fault, Gate};
 use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with, status_of};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
+/// How many of them, from the first on, are in the community.
+const MEMBERS: usize = 2;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Something that happens. A phone is its place in [`PEOPLE`], a chat one of
 /// those that the phone shows.
 #[derive(Clone, Debug)]
 enum Op {
-    Start(usize, usize),
+    /// Start a chat, maybe through the community.
+    Start(usize, usize, bool),
     /// Accept, with "hide IP" for the chat or without.
     Accept(usize, Index, bool),
     Decline(usize, Index),
@@ -113,6 +122,8 @@ enum Op {
     /// The same for the chats without a choice of their own.
     SetDefault(usize, bool),
     HideIp(usize, bool),
+    /// Whether the user wants requests through communities.
+    FromCommunities(usize, bool),
     Block(usize, usize),
     Unblock(usize, usize),
     Sync(usize),
@@ -175,6 +186,7 @@ fn pair() -> impl Strategy<Value = (usize, usize)> {
 fn op(swaps: bool) -> impl Strategy<Value = Op> {
     let call = prop::sample::select(vec![
         Call::CheckContact,
+        Call::CompleteMembers,
         Call::CreateRoom,
         Call::Devices,
         Call::Event,
@@ -196,7 +208,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     let route = prop::sample::select(vec![FakeRoute::Open, FakeRoute::RelayOnly, FakeRoute::Blocked]);
     let chat = || (phone(), any::<Index>());
     let mut ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
-        (8, pair().prop_map(|(i, j)| Op::Start(i, j)).boxed()),
+        (
+            8,
+            (pair(), prop::bool::weighted(0.4))
+                .prop_map(|((i, j), through)| Op::Start(i, j, through))
+                .boxed(),
+        ),
         (
             8,
             (chat(), prop::bool::weighted(0.2))
@@ -255,6 +272,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         (
             1,
             (phone(), any::<bool>()).prop_map(|(i, on)| Op::HideIp(i, on)).boxed(),
+        ),
+        (
+            3,
+            (phone(), prop::bool::weighted(0.4))
+                .prop_map(|(i, on)| Op::FromCommunities(i, on))
+                .boxed(),
         ),
         (
             1,
@@ -371,6 +394,7 @@ struct Copy {
 struct Run {
     world: World,
     phones: Vec<Phone>,
+    community: CommunityRef,
     /// The chat on the screen of each phone.
     open: [Option<OpenChat>; 3],
     /// The one that its app follows the messages of.
@@ -385,6 +409,10 @@ struct Run {
     calls: Vec<Begun<Result<()>>>,
     /// Who sent the request of a chat.
     asked: BTreeMap<ConversationId, usize>,
+    /// The requests that name the community.
+    through: BTreeSet<ConversationId>,
+    /// Whether each user ever wanted no such requests.
+    unwanted: [bool; 3],
     /// Rooms that the phone knew nothing of after a restart, because a full
     /// disk had kept it from saving anything about them.
     lost: BTreeSet<ConversationId>,
@@ -449,12 +477,15 @@ impl Run {
     fn new(shown: bool) -> Self {
         let mut world = World::new();
         let phones: Vec<_> = PEOPLE.iter().map(|name| world.phone(name)).collect();
+        let members: Vec<_> = phones[..MEMBERS].iter().collect();
+        let community = Service::new(&mut world).community(&mut world, &members);
         for phone in &phones {
             world.show_app(phone, shown);
         }
         Self {
             world,
             phones,
+            community,
             open: Default::default(),
             followed: Default::default(),
             shown: [shown; 3],
@@ -464,6 +495,8 @@ impl Run {
             gates: Vec::new(),
             calls: Vec::new(),
             asked: BTreeMap::new(),
+            through: BTreeSet::new(),
+            unwanted: [false; 3],
             lost: BTreeSet::new(),
             accepted: BTreeSet::new(),
             blocked: BTreeSet::new(),
@@ -534,8 +567,9 @@ impl Run {
 
     fn step(&mut self, op: Op) {
         match op {
-            Op::Start(i, j) => {
+            Op::Start(i, j, through) => {
                 let start = StartChat {
+                    source: through.then(|| self.community.clone()),
                     note_via_server_confirmed: true,
                     ..start_with(&self.user(j), "Hello")
                 };
@@ -617,9 +651,13 @@ impl Run {
                 }
             }
             // The app says that it cannot be changed.
-            Op::SetDefault(i, _) | Op::HideIp(i, _) if self.full[i] => {}
+            Op::SetDefault(i, _) | Op::HideIp(i, _) | Op::FromCommunities(i, _) if self.full[i] => {}
             Op::SetDefault(i, on) => self.world.set_default(&self.phones[i], NEVER_SERVER, on),
             Op::HideIp(i, on) => self.world.set_default(&self.phones[i], HIDE_IP, on),
+            Op::FromCommunities(i, on) => {
+                self.unwanted[i] |= !on;
+                self.world.set_default(&self.phones[i], COMMUNITY_REQUESTS, on);
+            }
             Op::Block(i, j) => {
                 let user = self.user(j);
                 self.blocked.insert((i, j));
@@ -973,6 +1011,7 @@ impl Run {
 
     /// What holds at any time.
     fn check(&mut self) {
+        self.check_requests();
         for (i, phone) in self.phones.iter().enumerate() {
             let chats = phone.chats();
             for chat in &chats {
@@ -1003,6 +1042,49 @@ impl Run {
             self.check_unsaid(i);
         }
         self.check_traceless();
+    }
+
+    /// What the users see of requests through the community, and what the
+    /// phones answer by themselves.
+    fn check_requests(&mut self) {
+        for chat in self.phones.iter().flat_map(Phone::chats) {
+            let names = chat.request.is_some_and(|request| request.source.is_some());
+            if chat.state == ChatState::Requested && names {
+                self.through.insert(chat.id);
+            }
+        }
+        for i in 0..PEOPLE.len() {
+            let wanted = self.setting(i, COMMUNITY_REQUESTS).unwrap_or(true);
+            for chat in self.phones[i].chats() {
+                let peer = self.place(&chat.peer);
+                let through = self.through.contains(&chat.id);
+                let are_members = i.max(peer) < MEMBERS;
+                match chat.state {
+                    ChatState::Incoming => {
+                        let named = chat.request.expect("the request").source;
+                        let expected = (through && are_members).then(|| self.community.clone());
+                        assert_eq!(named, expected, "{}", chat.id);
+                        let new = !self.incoming[i].contains(&chat.id);
+                        assert!(!(new && through) || wanted, "{} is not to show", chat.id);
+                    }
+                    ChatState::Declined if !self.incoming[peer].contains(&chat.id) => {
+                        assert!(
+                            through && are_members && self.unwanted[peer],
+                            "nobody declined {}",
+                            chat.id
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// What phone `i` has for a setting.
+    fn setting(&mut self, i: usize, key: &'static str) -> Option<bool> {
+        let disk = self.phones[i].disk.clone();
+        let setting = self.world.call(async move { disk.setting(key).await.unwrap() });
+        setting.map(|value| value == true)
     }
 
     /// Nothing went to the server since the last time that was to stay off
@@ -1058,11 +1140,7 @@ impl Run {
 
     /// Every chat of a phone goes by its own choice or by the default.
     fn check_choices(&mut self, i: usize) {
-        let [never_server, hide_ip] = [NEVER_SERVER, HIDE_IP].map(|key| {
-            let disk = self.phones[i].disk.clone();
-            let setting = self.world.call(async move { disk.setting(key).await.unwrap() });
-            setting.is_some_and(|value| value == true)
-        });
+        let [never_server, hide_ip] = [NEVER_SERVER, HIDE_IP].map(|key| self.setting(i, key) == Some(true));
         for chat in self.phones[i].chats() {
             let settings = &chat.settings;
             let on = [settings.never_server_on, settings.hide_ip_on];
@@ -1337,6 +1415,8 @@ impl Run {
             phone.network.expire_messages(false);
             self.expires[i] = false;
             self.world.set_online(phone, true);
+            // Those that wait for an answer show now.
+            self.world.set_default(phone, COMMUNITY_REQUESTS, true);
         }
         self.rest();
         for i in 0..PEOPLE.len() {

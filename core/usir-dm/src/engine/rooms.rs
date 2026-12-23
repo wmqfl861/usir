@@ -3,6 +3,7 @@
 //! The rooms of the chats: what the server says about them, their key rules,
 //! and leaving them.
 
+use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
 use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
 use usir_types::{ConversationId, ErrorKind, RoomId, UserId, UsirError};
@@ -166,10 +167,12 @@ impl Core {
         }
     }
 
-    /// A sync is over, and what it brought has been taken in.
-    pub async fn on_synced(&mut self) {
+    /// A sync is over, and what it brought has been taken in. `saved` waits
+    /// until the archive has it.
+    pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.place_rooms().await;
         self.look_for_strangers();
+        self.synced.push(saved);
     }
 
     /// A sync is over. The first one of a device brings every room that the

@@ -55,8 +55,8 @@ pub struct ChatRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// The community through whose member list the requester found the
-    /// other account. On an incoming request this is only what the requester
-    /// says.
+    /// other account. On an incoming request only when this phone made sure
+    /// that both are in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CommunityRef>,
     /// When this phone sent or got it.

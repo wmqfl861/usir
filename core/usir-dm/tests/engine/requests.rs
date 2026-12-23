@@ -62,7 +62,8 @@ fn a_request_is_accepted() {
     assert_eq!(sent.request.as_ref(), Some(&request));
     assert_eq!(sent.alerts, []);
 
-    // Bob sees what Alice says of herself, and not the name she gave him.
+    // Bob sees what Alice says of herself, but not the name she gave him,
+    // nor a community that he is not in.
     world.pass(HOUR);
     world.sync_all(&[&alice, &bob]);
     let received = bob.view(&chat).unwrap();
@@ -70,6 +71,7 @@ fn a_request_is_accepted() {
     assert_eq!(received.peer, alice.user);
     assert_eq!(received.name, None);
     let request = ChatRequest {
+        source: None,
         at: world.clock.now(),
         ..request
     };

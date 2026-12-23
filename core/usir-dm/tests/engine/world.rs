@@ -19,12 +19,12 @@ use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
-use usir_dm::Engine;
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
     Block, ChatChange, ChatState, ChatView, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
 };
 use usir_dm::events::{self, Request};
+use usir_dm::{Engine, Runner};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
@@ -80,8 +80,9 @@ pub struct Phone {
 
 struct App {
     engine: Engine,
-    /// Dropped, it takes the engine with it wherever it is.
-    runner: RemoteHandle<Result<()>>,
+    /// Dropped, it takes the engine with it wherever it is. `None` until it
+    /// runs.
+    runner: Option<RemoteHandle<Result<()>>>,
     chats: RefCell<Shown>,
 }
 
@@ -405,6 +406,13 @@ impl World {
 
     /// The app is about to begin.
     pub fn begin_app(&mut self, phone: &mut Phone) {
+        let runner = self.prepare_app(phone);
+        self.run_app(phone, runner);
+    }
+
+    /// The app has its engine, which does not run before
+    /// [`Self::run_app`].
+    pub fn prepare_app(&mut self, phone: &mut Phone) -> Runner {
         let clock = Arc::new(self.clock.clone());
         let config = SignalingConfig::default();
         let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
@@ -431,8 +439,17 @@ impl World {
             chats: BTreeMap::new(),
             let_through: BTreeMap::new(),
         });
+        phone.app = Some(App {
+            engine,
+            runner: None,
+            chats,
+        });
+        runner
+    }
+
+    pub fn run_app(&mut self, phone: &mut Phone, runner: Runner) {
         let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
-        phone.app = Some(App { engine, runner, chats });
+        phone.app.as_mut().expect("the app is there").runner = Some(runner);
     }
 
     /// The app ends right now, in the middle of whatever it does, and opens
@@ -458,7 +475,8 @@ impl World {
         let App { engine, runner, chats } = phone.app.take().expect("the app is open");
         drop((engine, chats));
         self.pass(Duration::from_secs(2));
-        assert!(runner.now_or_never().is_some(), "the engine is over");
+        let ended = runner.expect("the engine runs").now_or_never();
+        assert!(ended.is_some(), "the engine is over");
         self.close(phone);
     }
 
@@ -531,7 +549,7 @@ impl World {
             items
         });
         let calls = phone.network.calls();
-        phone.engine().synced();
+        drop(phone.engine().synced());
         self.run();
         !items.is_empty() || phone.network.calls() != calls
     }
@@ -946,9 +964,9 @@ impl World {
     }
 
     /// The user turns a default delivery setting on or off.
-    pub fn set_default(&mut self, phone: &Phone, key: &str, on: bool) {
+    pub fn set_default(&mut self, phone: &Phone, key: &str, value: impl Into<Value>) {
         let (disk, key) = (phone.disk.clone(), key.to_owned());
-        let value = Some(json!(on));
+        let value = Some(value.into());
         self.call(async move { disk.commit(vec![Mutation::SetSetting { key, value }]).await.unwrap() });
     }
 
