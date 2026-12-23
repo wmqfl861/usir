@@ -6,6 +6,13 @@ import 'tokens.dart';
 
 /// The text sizes. Letter spacing is off: Material's widens Chinese text.
 const _textTheme = TextTheme(
+  // The name of the app on its first page.
+  displaySmall: TextStyle(
+    fontSize: 40,
+    height: 48 / 40,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0,
+  ),
   // The heading of a page that asks for one thing.
   headlineSmall: TextStyle(
     fontSize: 24,

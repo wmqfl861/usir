@@ -11,7 +11,7 @@ use serde_json::json;
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
-use usir_types::{ConversationId, MessageId, Result, Timestamp, UserId};
+use usir_types::{ConversationId, MessageId, Result, SecretStore as _, Timestamp, UserId};
 
 /// The place of an archive: its directory, and the phone's key storage.
 pub struct TestArchive {
@@ -27,6 +27,14 @@ impl TestArchive {
             dir: tempfile::tempdir().expect("temporary directory"),
             keys: MemorySecretStore::default(),
         }
+    }
+
+    /// Another place, with the same key in the key storage.
+    pub async fn with_key_of(other: &Self) -> Self {
+        let place = Self::new();
+        let key = other.keys.get(Self::KEY).await.expect("read").expect("a key");
+        place.keys.put(Self::KEY, key).await.expect("store");
+        place
     }
 
     pub async fn open(&self) -> Result<SqlArchive> {

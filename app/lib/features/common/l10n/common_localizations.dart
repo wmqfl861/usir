@@ -293,6 +293,12 @@ abstract class CommonLocalizations {
   /// In zh, this message translates to:
   /// **'聊天记录正在被占用，这次没有保存。请再试一次。'**
   String get commonErrorArchiveBusy;
+
+  /// Title of the dialog with the address of a web page that this phone cannot open.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上没有能打开网页的 App，请用别的设备打开这个地址'**
+  String get commonNoBrowser;
 }
 
 class _CommonLocalizationsDelegate

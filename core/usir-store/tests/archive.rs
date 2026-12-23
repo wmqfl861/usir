@@ -51,12 +51,12 @@ fn reopening_shows_everything_again() {
                     count: 2,
                 },
                 Mutation::SetSetting {
-                    key: "theme".into(),
-                    value: Some("dark".into()),
+                    key: "privacy.never_use_server".into(),
+                    value: Some(true.into()),
                 },
                 Mutation::SetRecord {
                     module: "dm".into(),
-                    key: "peer".into(),
+                    key: "known/!r".into(),
                     value: Some(vec![0, 255]),
                 },
             ])
@@ -72,8 +72,9 @@ fn reopening_shows_everything_again() {
             [message("c", "m1", 1, "first"), message("c", "m2", 2, "second")]
         );
         assert_eq!(archive.unread(&c).await.unwrap(), 2);
-        assert_eq!(archive.setting("theme").await.unwrap(), Some("dark".into()));
-        assert_eq!(archive.record("dm", "peer").await.unwrap(), Some(vec![0, 255]));
+        let setting = archive.setting("privacy.never_use_server").await.unwrap();
+        assert_eq!(setting, Some(true.into()));
+        assert_eq!(archive.record("dm", "known/!r").await.unwrap(), Some(vec![0, 255]));
     });
 }
 
@@ -88,8 +89,8 @@ fn the_files_are_encrypted() {
                 Mutation::PutConversation(conversation("geheim-conversation", 1)),
                 Mutation::InsertMessage(message("geheim-conversation", "geheim-id", 1, "geheim-body")),
                 Mutation::SetRecord {
-                    module: "geheim-module".into(),
-                    key: "geheim-key".into(),
+                    module: "dm".into(),
+                    key: "known/geheim-key".into(),
                     value: Some(b"geheim-value".to_vec()),
                 },
             ])
