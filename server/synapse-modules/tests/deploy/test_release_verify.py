@@ -13,8 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.deploy.scripts import ROOT, bash
+from tests.deploy.scripts import constants as sh_constants
+from usir_synapse.common import constants as module_constants
 
 VECTORS = json.loads(
     (ROOT / "contracts" / "testvectors" / "server-release" / "manifest.json").read_text(
@@ -127,3 +130,16 @@ def test_from_forces_a_signed_install_even_without_keys_here() -> None:
 
 def test_ref_installs_an_unsigned_version() -> None:
     assert _route("--ref abc123", ("key",)) == "ref abc123"
+
+
+def test_release_keys_match_across_installsh_yaml_and_the_module() -> None:
+    """install.sh's RELEASE_KEYS, contracts/constants.yaml's server_release_keys, and the
+    module's SERVER_RELEASE_KEYS carry the same public keys (ADR 0022, item 7). All empty
+    until the project makes them; this catches adding the keys to one place only."""
+    line = sh_constants("install.sh", "RELEASE_KEYS")
+    inside = line[line.index("(") + 1 : line.rindex(")")].strip()
+    from_sh = [key.strip("\"'") for key in inside.split()] if inside else []
+    cfg = yaml.safe_load((ROOT / "contracts" / "constants.yaml").read_text(encoding="utf-8"))
+    from_yaml = list(cfg.get("server_release_keys") or [])
+    from_module = list(getattr(module_constants, "SERVER_RELEASE_KEYS", ()) or [])
+    assert from_sh == from_yaml == from_module
