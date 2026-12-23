@@ -6,9 +6,10 @@
 //! up no channels.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -20,7 +21,9 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::Engine;
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{Block, ChatChange, ChatState, ChatView, Deps, LinkConfig, OpenChat, StartChat};
+use usir_dm::engine::{
+    Block, ChatChange, ChatState, ChatView, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
+};
 use usir_dm::events::{self, Request};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::clock::ManualClock;
@@ -70,6 +73,8 @@ pub struct Phone {
     connectivity: Arc<ManualConnectivity>,
     lifecycle: Arc<ManualLifecycle>,
     rng: Arc<SeededRng>,
+    /// Whether the account's server has a relay.
+    relay: Arc<AtomicBool>,
     app: Option<App>,
 }
 
@@ -84,8 +89,8 @@ struct App {
 struct Shown {
     changes: BoxStream<'static, ChatChange>,
     chats: BTreeMap<ConversationId, ChatView>,
-    /// The chats that let messages go through the server at some time.
-    let_through: BTreeSet<ConversationId>,
+    /// The most that each chat let through the server at some time.
+    let_through: BTreeMap<ConversationId, Lets>,
 }
 
 impl Shown {
@@ -106,17 +111,65 @@ impl Shown {
     }
 
     fn put(&mut self, chat: ChatView) -> Option<ChatView> {
-        if lets_through(&chat) {
-            self.let_through.insert(chat.id.clone());
-        }
+        let most = self.let_through.entry(chat.id.clone()).or_default();
+        *most = Lets::of(&chat).max(*most);
         self.chats.insert(chat.id.clone(), chat)
     }
 }
 
-/// Whether both sides of a chat let messages go through the server, as far
-/// as the app shows.
-fn lets_through(chat: &ChatView) -> bool {
-    !chat.settings.never_server_on && chat.settings.peer_never_server == Some(false)
+/// What of a chat may go through the server, as far as the app shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lets {
+    #[default]
+    Nothing,
+    /// Only this side keeps its messages off the server, and the user can
+    /// make exceptions.
+    Exceptions,
+    Everything,
+}
+
+impl Lets {
+    pub fn of(chat: &ChatView) -> Self {
+        let settings = &chat.settings;
+        match (settings.never_server_on, settings.peer_never_server) {
+            (_, None | Some(true)) => Self::Nothing,
+            (true, Some(false)) => Self::Exceptions,
+            (false, Some(false)) => Self::Everything,
+        }
+    }
+}
+
+/// The messages of a chat as the app follows them ([`Engine::progress`]).
+pub struct Following {
+    changes: BoxStream<'static, Vec<MessageProgress>>,
+    last: Option<Vec<MessageProgress>>,
+    over: bool,
+}
+
+impl Following {
+    /// What it says by now.
+    pub fn messages(&mut self) -> &[MessageProgress] {
+        while !self.over
+            && let Some(change) = self.changes.next().now_or_never()
+        {
+            assert!(change != self.last || change.is_none(), "a change that changes nothing");
+            match change {
+                Some(_) => self.last = change,
+                None => self.over = true,
+            }
+        }
+        self.last.as_deref().unwrap_or_default()
+    }
+
+    /// The same without the names of the messages.
+    pub fn now(&mut self) -> Vec<Progress> {
+        self.messages().iter().map(|message| message.progress.clone()).collect()
+    }
+
+    pub fn is_over(&mut self) -> bool {
+        self.messages();
+        self.over
+    }
 }
 
 /// A call that is under way.
@@ -310,6 +363,7 @@ impl World {
             connectivity: Arc::new(ManualConnectivity::new(NetworkState::Other)),
             lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
+            relay: Arc::new(AtomicBool::new(true)),
             app: None,
         };
         self.open(&mut phone);
@@ -363,6 +417,10 @@ impl World {
             connectivity: phone.connectivity.clone(),
             lifecycle: phone.lifecycle.clone(),
             connector: Arc::new(self.p2p.connector(phone.target(), signaling.clone())),
+            has_relay: {
+                let relay = phone.relay.clone();
+                Arc::new(move || relay.load(Ordering::SeqCst))
+            },
             signaling,
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
@@ -371,7 +429,7 @@ impl World {
         let chats = RefCell::new(Shown {
             changes: engine.chats(),
             chats: BTreeMap::new(),
-            let_through: BTreeSet::new(),
+            let_through: BTreeMap::new(),
         });
         let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
         phone.app = Some(App { engine, runner, chats });
@@ -422,9 +480,14 @@ impl World {
 
     /// The channels that `phone` has now.
     pub fn channels(&self, phone: &Phone) -> Vec<LoopbackLink> {
-        let mut links = self.p2p.links_of(&phone.target());
-        links.retain(|link| link.is_open() && link.conditions().loss < 1.0);
-        links
+        let links = self.p2p.links_of(&phone.target());
+        links.into_iter().filter(works).collect()
+    }
+
+    /// Those between two phones.
+    pub fn channels_between(&self, a: &Phone, b: &Phone) -> Vec<LoopbackLink> {
+        let links = self.p2p.links_between(&a.target(), &b.target());
+        links.into_iter().filter(works).collect()
     }
 
     /// Nothing arrives on the channels of `phone` any more.
@@ -555,6 +618,33 @@ impl World {
         self.call(call)
     }
 
+    /// The app follows how far the messages of a chat are.
+    pub fn follow(&mut self, phone: &Phone, chat: &ConversationId) -> Following {
+        let changes = phone.engine().progress(chat);
+        self.run();
+        Following {
+            changes,
+            last: None,
+            over: false,
+        }
+    }
+
+    /// How far the messages of `phone` are that the peer has not confirmed.
+    pub fn progress(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<Progress> {
+        self.follow(phone, chat).now()
+    }
+
+    /// The user says whether a message may go through the server.
+    pub fn allow(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId, allow: bool) -> Result<()> {
+        let (engine, chat, message) = (phone.engine(), chat.clone(), message.clone());
+        self.call(async move { engine.answer_server_question(&chat, &message, allow).await })
+    }
+
+    pub fn send_now(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        let (engine, chat, message) = (phone.engine(), chat.clone(), message.clone());
+        self.call(async move { engine.send_now(&chat, &message).await })
+    }
+
     pub fn mark_read(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.mark_read(&chat).await })
@@ -563,6 +653,23 @@ impl World {
     pub fn set_never_server(&mut self, phone: &Phone, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.set_never_server(&chat, choice).await })
+    }
+
+    pub fn set_hide_ip(&mut self, phone: &Phone, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.set_hide_ip(&chat, choice).await })
+    }
+
+    /// The user accepts and hides the address of `phone` from the peer.
+    pub fn accept_hidden(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.accept(&chat, true).await })
+    }
+
+    /// Whether the server of `phone` has a relay. It has at first.
+    pub fn set_relay(&mut self, phone: &Phone, has: bool) {
+        phone.relay.store(has, Ordering::SeqCst);
+        self.p2p.set_relay(&phone.target(), has);
     }
 
     pub fn block(&mut self, phone: &Phone, user: &UserId) -> Result<()> {
@@ -820,7 +927,7 @@ impl Phone {
 
     pub fn accepting(&self, chat: &ConversationId) -> impl Future<Output = Result<()>> + 'static {
         let (engine, chat) = (self.engine(), chat.clone());
-        async move { engine.accept(&chat).await }
+        async move { engine.accept(&chat, false).await }
     }
 
     pub fn sending(&self, chat: &ConversationId, body: &str) -> impl Future<Output = Result<MessageId>> + 'static {
@@ -837,13 +944,18 @@ impl Phone {
         shown.chats.values().cloned().collect()
     }
 
-    /// The chats that let messages go through the server at some time since
-    /// the last call.
-    pub fn take_let_through(&self) -> BTreeSet<ConversationId> {
+    /// The most that each chat let through the server at some time since the
+    /// last call.
+    pub fn take_let_through(&self) -> BTreeMap<ConversationId, Lets> {
         let chats = self.chats();
-        let now = chats.into_iter().filter(lets_through).map(|chat| chat.id);
+        let now = chats.iter().map(|chat| (chat.id.clone(), Lets::of(chat)));
         let mut shown = self.app.as_ref().expect("the app is open").chats.borrow_mut();
         std::mem::replace(&mut shown.let_through, now.collect())
+    }
+
+    /// Whether the account's server has a relay.
+    pub fn has_relay(&self) -> bool {
+        self.relay.load(Ordering::SeqCst)
     }
 
     pub fn view(&self, chat: &ConversationId) -> Option<ChatView> {
@@ -853,6 +965,11 @@ impl Phone {
     pub fn state(&self, chat: &ConversationId) -> Option<ChatState> {
         self.view(chat).map(|view| view.state)
     }
+}
+
+/// Whether something gets through on a channel.
+fn works(link: &LoopbackLink) -> bool {
+    link.is_open() && link.conditions().loss < 1.0
 }
 
 /// An offer as any client can send it. Those with other numbers are for other

@@ -43,12 +43,17 @@
 //!   this app.
 //! - `USIR_BACKUP_WRONG_PASSWORD` (`InvalidInput`): the password is wrong.
 //!   A file whose first bytes were changed looks the same.
-//! - `USIR_BACKUP_DAMAGED` (`InvalidInput`): the file is not complete or was
-//!   changed.
+//! - `USIR_BACKUP_DAMAGED` (`InvalidInput`): the file is not complete, it
+//!   was changed, or from some point on it is not as this app writes them.
+//!   What comes before that point is good.
 //! - `USIR_BACKUP_MALFORMED` (`InvalidInput`): the password fits, and the
-//!   file holds something that no version of this app writes.
+//!   file does not begin as this app writes them: nothing in it can be used.
 //! - `USIR_BACKUP_NEWER_FORMAT` (`Unsupported`): a newer version of the app
 //!   wrote it. The app asks the user to update.
+//! - `USIR_BACKUP_NO_MEMORY` (`Unavailable`): this phone does not have the
+//!   memory right now that a password takes, on opening a file as well as on
+//!   writing one. The app asks the user to close other apps and to try
+//!   again.
 //! - `USIR_BACKUP_NOT_OWN` (`Forbidden`): the file cannot be imported here,
 //!   only read ([`BackupOrigin::Unknown`]).
 //! - `USIR_BACKUP_NO_KEY` (`NotFound`): the file holds no key of a key
@@ -243,13 +248,19 @@ impl BackupFile {
     }
 
     /// Imports the file into the account that is logged in. What this phone
-    /// has already stays as it is; the file adds what is missing.
+    /// has already stays as it is; the file adds what is missing. So it is
+    /// with contacts: whom the user confirmed or verified on this phone
+    /// stays that way, and what they decided on the old one is added. A
+    /// contact that turns out to have changed since then asks for
+    /// confirmation as usual.
     ///
     /// The app first shows the account and the date, says what
     /// [`BackupInfo::origin`] lets in, and asks. It adds that only files the
     /// user exported themselves belong here, and that one whose password
     /// somebody told them can only be read. Fails with
-    /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`].
+    /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`], and the task ends
+    /// with it when the origin is no longer the one that [`Self::info`] gave,
+    /// for example because the key was replaced in between.
     ///
     /// The task reads the file through before it imports anything. When it
     /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks

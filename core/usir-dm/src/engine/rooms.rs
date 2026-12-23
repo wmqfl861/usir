@@ -118,8 +118,14 @@ impl Core {
     }
 
     /// Takes in a new chat and what follows from it.
-    pub async fn add(&mut self, chat: Chat) -> ConversationId {
+    pub async fn add(&mut self, mut chat: Chat) -> ConversationId {
         let (id, peer) = (chat.id(), chat.peer.clone());
+        // Whether to hide the address is a choice about the peer.
+        let others = self.with_peer(&peer);
+        if let Some(choice) = others.iter().find_map(|other| self.chats[other].hide_ip) {
+            chat.hide_ip = Some(choice);
+            chat.policy.hide_ip = choice;
+        }
         self.chats.insert(id.clone(), chat);
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.recall(&peer).await;

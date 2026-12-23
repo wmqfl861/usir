@@ -49,8 +49,9 @@ PUSH_UID=992
 # relay's statistics (6390) and the relay's command line (5766).
 TCP_PORTS="80 443 3478 2080 5432 8008 6390 5766"
 UDP_PORTS="3478"
-# And the push gateway's, on 127.0.0.1, where there is one.
+# And the push gateway's and the community directory's, on 127.0.0.1, where there is one.
 PUSH_PORT=5000
+DIRECTORY_PORT=8090
 # coturn's traffic reports, the one channel pattern both users of the relay's
 # statistics may use (usir_synapse.relay.traffic.TRAFFIC_PATTERN).
 TRAFFIC_PATTERN='turn/realm/*/user/*/allocation/*/traffic'
@@ -101,7 +102,9 @@ usage() {
   --sms-url URL           发短信验证码用的短信网关的地址。给了就开放手机号注册
   --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
   --sms-signature NAME    短信开头【】里的签名，默认 U社
-  --directory-admin yes|no  这台服务器的后台也管理 --directory-url 的目录，默认 no
+  --directory-domain NAME 社群目录的域名，比如 directory.example.org，也要解析到这台服务器。给了就在这台服务器
+                          上装目录，由它的后台管理，不用再给 --directory-url。别的服务器用 --directory-url 连它
+  --directory-admin yes|no  目录不在这台服务器上时，这里的后台也管理 --directory-url 的目录，默认 no
   --push-domain NAME      推送网关的域名，比如 push.example.org，也要解析到这台服务器。给了就装推送网关
   --push-app-id ID        推送网关给哪个 App 推送，默认 org.usir.app
   --push-fcm-key-file F   谷歌推送的密钥：Firebase 项目的服务账号，下载的 JSON 文件
@@ -112,8 +115,8 @@ usage() {
                           默认是几家公开的，给空的值就用默认的
   --push-contact EMAIL    推送服务找推送网关的运营者用的邮箱，默认 postmaster@<服务器名>
 
---directory-url、--google-client-ids、--apple-client-ids、--sms-url、--push-domain 和推送的两个密钥文件，
-给空的值（""）就去掉以前设置的。
+--directory-url、--directory-domain、--google-client-ids、--apple-client-ids、--sms-url、--push-domain
+和推送的两个密钥文件，给空的值（""）就去掉以前设置的。
 EOF
 }
 
@@ -182,9 +185,10 @@ parse_args() {
     case $1 in
       --domain | --tls | --public-ip | --invites | --smtp-host | --smtp-port | --smtp-security | \
         --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
-        --sms-signature | --directory-url | --directory-admin | --push-domain | --push-app-id | \
-        --push-fcm-key-file | --push-apns-key-file | --push-apns-key-id | --push-apns-team-id | \
-        --push-endpoints | --push-contact | --operator-email | --update-check)
+        --sms-signature | --directory-url | --directory-domain | --directory-admin | \
+        --push-domain | --push-app-id | --push-fcm-key-file | --push-apns-key-file | \
+        --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
+        --operator-email | --update-check)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -358,6 +362,7 @@ load_settings() {
   load_update_settings
   load_official_settings
   load_push_settings
+  load_directory_settings
 }
 
 email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
@@ -401,8 +406,8 @@ sms_signature() {
   plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
 }
 
-# Accounts of Google and Apple, codes by SMS and the community directory. An
-# empty value given now removes what was set before.
+# Accounts of Google and Apple and codes by SMS. An empty value given now removes what
+# was set before.
 load_official_settings() {
   GOOGLE_CLIENT_IDS=$(pick --google-client-ids USIR_GOOGLE_CLIENT_IDS)
   APPLE_CLIENT_IDS=$(pick --apple-client-ids USIR_APPLE_CLIENT_IDS)
@@ -425,17 +430,6 @@ load_official_settings() {
   fi
   if [ -n "$SMS_TOKEN_FILE" ] && [ ! -s "$SMS_TOKEN_FILE" ]; then
     die "读不到 --sms-token-file：$SMS_TOKEN_FILE" 2
-  fi
-
-  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
-  DIRECTORY_URL=${DIRECTORY_URL%/}
-  DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
-  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
-    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
-  case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
-  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
-    [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
-    DIRECTORY_ADMIN=no
   fi
 }
 
@@ -529,6 +523,35 @@ load_push_settings() {
       die "苹果推送的密钥要和 --push-apns-key-id、--push-apns-team-id 一起给，都是 10 个大写字母和数字" 2
   elif [ -n "${ARG[--push-apns-key-id]:-}${ARG[--push-apns-team-id]:-}" ]; then
     die "--push-apns-key-id 和 --push-apns-team-id 要和 --push-apns-key-file 一起给" 2
+  fi
+}
+
+# The community directory: one elsewhere (DIRECTORY_URL), or the one on this server
+# (DIRECTORY_DOMAIN, docs/adr/0024-official-directory.md), whose URL follows from its name
+# and which this server's backend manages. An empty value given now removes what was set
+# before.
+load_directory_settings() {
+  DIRECTORY_DOMAIN=$(pick --directory-domain USIR_DIRECTORY_DOMAIN)
+  DIRECTORY_DOMAIN=${DIRECTORY_DOMAIN,,}
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    domain_name "$DIRECTORY_DOMAIN" && [ "$DIRECTORY_DOMAIN" != "$DOMAIN" ] &&
+      [ "$DIRECTORY_DOMAIN" != "$PUSH_DOMAIN" ] ||
+      die "--directory-domain 要是一个域名，和服务器名、推送网关的域名都不同，比如 directory.$DOMAIN：$DIRECTORY_DOMAIN" 2
+    [ -z "${ARG[--directory-url]:-}${ARG[--directory-admin]:-}" ] ||
+      die "目录装在这台服务器上时（--directory-domain $DIRECTORY_DOMAIN），不能再给 --directory-url 和 --directory-admin。改用别处的目录，先给 --directory-domain \"\"" 2
+    DIRECTORY_URL=https://$DIRECTORY_DOMAIN
+    DIRECTORY_ADMIN=yes
+    return 0
+  fi
+  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
+  DIRECTORY_URL=${DIRECTORY_URL%/}
+  DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
+  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
+    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
+  case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
+  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
+    [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
+    DIRECTORY_ADMIN=no
   fi
 }
 
@@ -671,7 +694,7 @@ check_dns() {
 # that traffic to it arrives at; it differs behind 1:1 NAT, as on many clouds,
 # and then coturn must be told the public one (external-ip).
 find_addresses() {
-  local resolved
+  local resolved name
   resolved=$(dns_ipv4s "$DOMAIN")
   if [ -z "$PUBLIC_IP" ]; then
     PUBLIC_IP=$(printf '%s\n' "$resolved" | head -n 1)
@@ -684,12 +707,12 @@ find_addresses() {
     PUBLIC_IP=${PUBLIC_IP:-127.0.0.1}
   fi
   check_dns "$DOMAIN" "$resolved"
-  if [ -n "$PUSH_DOMAIN" ]; then
-    resolved=$(dns_ipv4s "$PUSH_DOMAIN")
+  for name in ${PUSH_DOMAIN:+"$PUSH_DOMAIN"} ${DIRECTORY_DOMAIN:+"$DIRECTORY_DOMAIN"}; do
+    resolved=$(dns_ipv4s "$name")
     [ -n "$resolved" ] || [ "$TLS" != acme ] ||
-      die "推送网关的域名 $PUSH_DOMAIN 还没有 A 记录。先把它也解析到 $PUBLIC_IP，等几分钟再运行"
-    check_dns "$PUSH_DOMAIN" "$resolved"
-  fi
+      die "域名 $name 还没有 A 记录。先把它也解析到 $PUBLIC_IP，等几分钟再运行"
+    check_dns "$name" "$resolved"
+  done
   NAT=0
   if [[ $PUBLIC_IP == 127.* ]] || grep -qx "$PUBLIC_IP" <<<"$(local_ipv4s)"; then
     RELAY_IP=$PUBLIC_IP
@@ -729,6 +752,10 @@ check_ports() {
     [ -z "$("${ours[@]}" --filter label=com.docker.compose.service=push)" ]; then
     tcp+=" $PUSH_PORT"
   fi
+  if [ -n "$DIRECTORY_DOMAIN" ] &&
+    [ -z "$("${ours[@]}" --filter label=com.docker.compose.service=directory)" ]; then
+    tcp+=" $DIRECTORY_PORT"
+  fi
   [ -n "$tcp" ] || return 0
   if ! command -v ss >/dev/null; then
     warn "没有 ss 命令，跳过端口检查"
@@ -749,6 +776,9 @@ prepare_home() {
   install -d -m 0700 -o "$POSTGRES_UID" -g "$POSTGRES_UID" "$HOME_DIR/data/postgres"
   if [ -n "$PUSH_DOMAIN" ]; then
     install -d -m 0700 -o "$PUSH_UID" -g "$PUSH_UID" "$HOME_DIR/secrets/push"
+  fi
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    install -d -m 0700 -o "$POSTGRES_UID" -g "$POSTGRES_UID" "$HOME_DIR/data/directory-db"
   fi
 }
 
@@ -830,7 +860,8 @@ ensure_secrets() {
   fi
   # Signs what the backend shows the directory's admin API (WP10's governance).
   # The directory's configuration names its public half: kept when the option
-  # goes away and comes back. With a new one it has to be put there (summary).
+  # goes away and comes back. A new one goes into the configuration of the directory on
+  # this server by itself (write_directory_config), into another's by hand (summary).
   if [ "$DIRECTORY_ADMIN" = yes ]; then
     renewable_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
   fi
@@ -941,11 +972,13 @@ backup_before_upgrade() {
   UPGRADE_BACKUP=$dir/$name
   UPGRADE_FROM=$installed
   # The version installed so far can restore this backup, made by this version,
-  # if it put backup.sh into bin/ and reads the same format (FORMAT in backup.sh).
-  local format
-  format=$(grep -m 1 '^FORMAT=' "$here/backup.sh" || true)
+  # if it put backup.sh into bin/ and reads the same format (in backup.sh: FORMAT,
+  # FORMAT_DIRECTORY for a server with the community directory).
+  local format line=FORMAT
+  if [ -n "$(stored USIR_DIRECTORY_DOMAIN)" ]; then line=FORMAT_DIRECTORY; fi
+  format=$(grep -m 1 "^$line=" "$here/backup.sh" || true)
   if [ -x "$HOME_DIR/bin/backup" ] && [ -n "$format" ] &&
-    [ "$(grep -m 1 '^FORMAT=' "$HOME_DIR/bin/backup" || true)" = "$format" ]; then
+    [ "$(grep -m 1 "^$line=" "$HOME_DIR/bin/backup" || true)" = "$format" ]; then
     UPGRADE_CAN_RESTORE=1
   fi
   say "升级前的备份：$UPGRADE_BACKUP"
@@ -980,10 +1013,10 @@ RESTORED=""
 RESTORE_MARK=.restore-unfinished
 # What a restore takes from the backup's .env: what write_env writes, but the
 # old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here,
-# and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
-# builds and writes anew: until write_env, a docker compose run by hand in the
-# home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+# and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_REVISION),
+# which this run builds and writes anew: until write_env, a docker compose run by hand
+# in the home finds no image to start, rather than one the backup names.
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1028,7 +1061,7 @@ refuse_half_done_restore() {
 
 # The backup's files, checked and unpacked by backup.sh (also: MANIFEST and
 # .env name the same server, its signing key is there, odd owners and modes
-# are tamed), moved into place. The database stays in .restore until
+# are tamed), moved into place. The databases stay in .restore until
 # restore_database. The backup's server name is the server's for good (it is
 # part of every account ID). Of .env only RESTORED_SETTINGS come along, in the
 # form write_env writes them, in a new file: nothing else a backup's .env says
@@ -1088,9 +1121,9 @@ unpack_backup() {
 # can make one of its own, in one transaction: a failure leaves it empty.
 # after-restore.sql then prepares it for the devices that come back, or with
 # --logout-all logout-all.sql makes each of them log in again first. A dump has
-# no planner statistics, so ANALYZE runs once afterwards. The mark goes last:
-# should this stop in between, the rerun starts over, which is safe as long as
-# Synapse has not run.
+# no planner statistics, so ANALYZE runs once afterwards. The community
+# directory's database comes back the same way. The mark goes last: should this stop
+# in between, the rerun starts over, which is safe as long as Synapse has not run.
 restore_database() {
   say "恢复数据库"
   compose up -d --wait --wait-timeout 300 db >/dev/null ||
@@ -1110,9 +1143,28 @@ restore_database() {
   fi
   compose exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet >/dev/null ||
     warn "恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
+  restore_directory
   rm -rf "$RESTORE_DIR"
   rm -f "$HOME_DIR/$RESTORE_MARK"
   RESTORE_DIR=""
+}
+
+# The community directory's, where the backup has one and this server is to have one.
+restore_directory() {
+  [ -f "$RESTORE_DIR/directory.dump" ] || return 0
+  if [ -z "$DIRECTORY_DOMAIN" ]; then
+    warn "备份里社群目录的数据没有恢复，因为这台服务器上不装目录（--directory-domain \"\"）"
+    return 0
+  fi
+  say "恢复社群目录的数据库"
+  compose up -d --wait --wait-timeout 300 directory-db >/dev/null ||
+    die "目录的数据库没有启动：cd $HOME_DIR && docker compose logs directory-db"
+  if ! compose exec -T directory-db pg_restore -U postgres -d directory --exit-on-error \
+    --single-transaction <"$RESTORE_DIR/directory.dump"; then
+    die "目录的数据库没有恢复（见上面 pg_restore 的输出）。用同样的选项再运行一次会从头再来"
+  fi
+  compose exec -T directory-db vacuumdb -U postgres -d directory --analyze-only --quiet >/dev/null ||
+    warn "目录恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
 }
 
 copy_files() {
@@ -1376,6 +1428,62 @@ EOF
   mv "$file.new" "$file"
 }
 
+# admin_key_line: the directory's configuration names the key that signs the assertions
+# of this server's backend by its public half, no secret: this line in [admin.keys].
+admin_key_line() {
+  # -W: runpy warns that the package has already loaded the module it is to run.
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user "$SYNAPSE_UID:$SYNAPSE_UID" \
+    -v "$HOME_DIR/secrets/synapse/directory_assertion_key:/run/usir/directory_assertion_key:ro" \
+    --entrypoint python "$IMAGE" -I -W ignore::RuntimeWarning:runpy \
+    -m usir_synapse.governance.assertions /run/usir/directory_assertion_key ||
+    warn "断言的密钥读不出来：$HOME_DIR/secrets/synapse/directory_assertion_key"
+}
+
+# directory_admin_section KEY_LINE: what the configuration of the directory says about
+# this server, so that the directory takes the assertions of its backend.
+directory_admin_section() {
+  local host=${DIRECTORY_URL#https://}
+  host=${host%%[:/]*}
+  printf '%s\n' "[admin]" "issuer = \"$DOMAIN\"" "audience = \"${host,,}\"" \
+    "origins = [\"https://$DOMAIN\"]" "[admin.keys]" "$1"
+}
+
+# The community directory's site for the ingress proxy, its configuration and what its
+# database needs. Without a directory here the site is empty, as for the push gateway.
+write_directory_config() {
+  local config=$HOME_DIR/config key
+  local site=$config/directory.caddy file=$config/directory.toml
+  if [ -z "$DIRECTORY_DOMAIN" ]; then
+    echo "# No community directory on this server (install.sh --directory-domain)." >"$site.new"
+    mv "$site.new" "$site"
+    rm -f "$file" "$config/directory-pg_hba.conf" "$config/directory-init.sql"
+    return
+  fi
+  key=$(admin_key_line)
+  [ -n "$key" ] || die "没有装上目录：它的配置里要有断言的密钥的公钥，原因见上面"
+  install -m 0644 "$here/ingress/directory.caddy" "$site"
+  install -m 0644 "$here/directory/pg_hba.conf" "$config/directory-pg_hba.conf"
+  install -m 0644 "$here/directory/init.sql" "$config/directory-init.sql"
+  {
+    cat "$here/directory/directory.toml"
+    cat <<EOF
+
+# ---- This server (install.sh) ----
+# What the directory asks of the server on this machine does not have to go out to the
+# internet and back. host.docker.internal is this machine (compose.yaml).
+[fetch.own_server]
+name = "$DOMAIN"
+via = "host.docker.internal"
+
+# The backend of this server manages the directory.
+$(directory_admin_section "$key")
+EOF
+  } >"$file.new"
+  chmod 0644 "$file.new"
+  mv "$file.new" "$file"
+}
+
 write_turn_config() {
   local file=$HOME_DIR/secrets/turnserver.conf
   {
@@ -1419,7 +1527,10 @@ write_stats_config() {
 }
 
 write_env() {
-  local file=$HOME_DIR/.env
+  local file=$HOME_DIR/.env profiles=${PUSH_DOMAIN:+,push}${DIRECTORY_DOMAIN:+,directory}
+  local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN
+  # With a directory on this server both follow from its name, and go with it.
+  if [ -n "$DIRECTORY_DOMAIN" ]; then directory_url="" directory_admin=no; fi
   {
     echo "# Written by install.sh on every run and read again by the next one;"
     echo "# docker compose reads it too. No secret is in here."
@@ -1440,8 +1551,10 @@ write_env() {
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
     printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
-    printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_URL"
-    printf "USIR_DIRECTORY_ADMIN='%s'\n" "$DIRECTORY_ADMIN"
+    printf "USIR_DIRECTORY_URL='%s'\n" "$directory_url"
+    printf "USIR_DIRECTORY_ADMIN='%s'\n" "$directory_admin"
+    printf "USIR_DIRECTORY_DOMAIN='%s'\n" "$DIRECTORY_DOMAIN"
+    printf "USIR_DIRECTORY_IMAGE='%s'\n" "$DIRECTORY_IMAGE"
     printf "USIR_PUSH_DOMAIN='%s'\n" "$PUSH_DOMAIN"
     printf "USIR_PUSH_APP_ID='%s'\n" "$PUSH_APP_ID"
     printf "USIR_PUSH_ENDPOINTS='%s'\n" "$PUSH_ENDPOINTS"
@@ -1450,7 +1563,7 @@ write_env() {
     printf "USIR_PUSH_APNS_TEAM_ID='%s'\n" "$PUSH_APNS_TEAM_ID"
     printf "USIR_PUSH_VAPID_KEY='%s'\n" "$PUSH_VAPID_KEY"
     # The services of compose.yaml that not every server has.
-    printf "COMPOSE_PROFILES='%s'\n" "${PUSH_DOMAIN:+push}"
+    printf "COMPOSE_PROFILES='%s'\n" "${profiles#,}"
     echo "USIR_EVIDENCE_KEY='1'"
     echo "USIR_BACKUP_KEY='1'"
   } >"$file.new"
@@ -1484,7 +1597,8 @@ source_revision() {
   local git=(git -c "safe.directory=$root" -C "$root") revision
   if command -v git >/dev/null && "${git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
     revision=$("${git[@]}" rev-parse HEAD)
-    if [ -n "$("${git[@]}" status --porcelain -- server/deploy server/synapse-modules/usir_synapse web/admin web/shared)" ]; then
+    if [ -n "$("${git[@]}" status --porcelain -- server/deploy server/synapse-modules/usir_synapse \
+      server/directory core/usir-types web/admin web/shared)" ]; then
       revision+=-modified
     fi
     echo "$revision"
@@ -1496,27 +1610,32 @@ source_revision() {
 # What most often keeps an image from being pulled or built.
 NO_DOWNLOAD="说的是下载不了（比如 timeout、Too Many Requests）的话，看 README.md 的“装不上时怎么办”，再运行一次"
 
+# BUILD_PROXY: behind a proxy that re-terminates TLS, USIR_BUILD_CA names the proxy's CA
+# bundle. A build that downloads packages then runs on the host's network with this
+# shell's proxy settings, and npm and cargo trust the bundle (the build secret build_ca,
+# which stays out of the image).
+BUILD_PROXY=()
+
+set_build_proxy() {
+  local name
+  [ -n "${USIR_BUILD_CA:-}" ] || return 0
+  [ -f "$USIR_BUILD_CA" ] || die "USIR_BUILD_CA 指的文件不存在：$USIR_BUILD_CA"
+  BUILD_PROXY=(--network host --secret "id=build_ca,src=$USIR_BUILD_CA")
+  for name in HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
+    if [ -n "${!name:-}" ]; then
+      BUILD_PROXY+=(--build-arg "$name=${!name}")
+    fi
+  done
+}
+
 # The pages of the backend: web/admin/Dockerfile builds them with Node from the
 # npm lockfile into /dist of a small image, whose files are copied to $1. The
 # image is removed again; Docker's build cache keeps the next build short.
-# Behind a proxy that re-terminates TLS, USIR_BUILD_CA names the proxy's CA
-# bundle: the build then runs on the host's network with this shell's proxy
-# settings, and npm trusts the bundle (the build secret build_ca, which stays
-# out of the image).
 build_admin_ui() {
-  local dest=$1 image=usir-admin-ui:build-$$ container name
-  local -a options=(--quiet -f "$root/web/admin/Dockerfile" -t "$image")
-  if [ -n "${USIR_BUILD_CA:-}" ]; then
-    [ -f "$USIR_BUILD_CA" ] || die "USIR_BUILD_CA 指的文件不存在：$USIR_BUILD_CA"
-    options+=(--network host --secret "id=build_ca,src=$USIR_BUILD_CA")
-    for name in HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
-      if [ -n "${!name:-}" ]; then
-        options+=(--build-arg "$name=${!name}")
-      fi
-    done
-  fi
+  local dest=$1 image=usir-admin-ui:build-$$ container
   say "构建后台的网页"
-  docker build "${options[@]}" "$root/web" >/dev/null || die "后台网页的构建失败，原因见上面。$NO_DOWNLOAD"
+  docker build --quiet "${BUILD_PROXY[@]}" -f "$root/web/admin/Dockerfile" -t "$image" \
+    "$root/web" >/dev/null || die "后台网页的构建失败，原因见上面。$NO_DOWNLOAD"
   container=$(docker create "$image") || die "后台网页的镜像打不开"
   if ! docker cp "$container:/dist" "$dest" >/dev/null; then
     docker rm "$container" >/dev/null || true
@@ -1547,6 +1666,28 @@ build_image() {
   rm -rf "$context"
 }
 
+# directory_revision: twelve digits that change with anything the directory's image is
+# built from, which is what its Dockerfile.dockerignore lets through.
+directory_revision() {
+  local own=server/directory shared=core/usir-types/src
+  (cd "$root" && find "$own"/{Dockerfile,Dockerfile.dockerignore,rust-toolchain.toml} \
+    "$own"/{Cargo.toml,Cargo.lock,migrations,src} "$shared"/{error_codes,constants}.rs \
+    -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c 1-12)
+}
+
+# The community directory, compiled here. It takes minutes, so the image of the same
+# source is used again: most versions of the server do not change the directory.
+DIRECTORY_IMAGE=""
+
+build_directory_image() {
+  [ -n "$DIRECTORY_DOMAIN" ] || return 0
+  DIRECTORY_IMAGE=usir-directory:$(directory_revision)
+  if docker image inspect "$DIRECTORY_IMAGE" >/dev/null 2>&1; then return 0; fi
+  say "编译社群目录，镜像是 $DIRECTORY_IMAGE。第一次要几分钟"
+  docker build --quiet "${BUILD_PROXY[@]}" -f "$root/server/directory/Dockerfile" \
+    -t "$DIRECTORY_IMAGE" "$root" >/dev/null || die "社群目录的镜像构建失败，原因见上面。$NO_DOWNLOAD"
+}
+
 compose() {
   docker compose --project-directory "$HOME_DIR" -f "$HOME_DIR/compose.yaml" "$@"
 }
@@ -1573,16 +1714,22 @@ pull_images() {
 
 start() {
   OLD_IMAGES=$(container_images)
-  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计，443 端口的分流${PUSH_DOMAIN:+，推送网关}）"
+  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计，443 端口的分流${PUSH_DOMAIN:+，推送网关}${DIRECTORY_DOMAIN:+，社群目录和它的数据库}）"
+  # `up` leaves a service alone whose profile is off, and its network.
   if [ -z "$PUSH_DOMAIN" ]; then
-    # `up` leaves a service alone whose profile is off, and its network.
     compose --profile push rm --stop --force push >/dev/null 2>&1 || true
     docker network rm usir_push >/dev/null 2>&1 || true
+  fi
+  if [ -z "$DIRECTORY_DOMAIN" ]; then
+    # data/directory-db stays, for when the option comes back.
+    compose --profile directory rm --stop --force directory directory-db >/dev/null 2>&1 || true
+    docker network rm usir_directory >/dev/null 2>&1 || true
+    docker volume rm usir_directory-socket >/dev/null 2>&1 || true
   fi
   if ! compose up -d --force-recreate --remove-orphans --wait --wait-timeout 300; then
     compose ps || true
     rollback_hint
-    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、port443、turn、turn-stats${PUSH_DOMAIN:+、push}）"
+    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、port443、turn、turn-stats${PUSH_DOMAIN:+、push}${DIRECTORY_DOMAIN:+、directory、directory-db}）"
   fi
 }
 
@@ -1595,6 +1742,7 @@ remove_old_images() {
   now=$(container_images)
   {
     docker image ls --format '{{.Repository}}:{{.Tag}}' usir-synapse
+    docker image ls --format '{{.Repository}}:{{.Tag}}' usir-directory
     echo "$OLD_IMAGES"
   } | while read -r image; do
     if [ -n "$image" ] && ! grep -Fqx -- "$image" <<<"$now"; then
@@ -1624,22 +1772,6 @@ issue_first_access() {
   # error is left out: nobody could tell there which link is meant.
   FIRST_LINK=$("$HOME_DIR/bin/usir-admin" link --name install --minutes "$LINK_MINUTES" 2>/dev/null) ||
     warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
-}
-
-# What the configuration of the directory says about this server, so that the
-# directory takes the assertions of its backend: their key's public half, no secret.
-directory_admin_section() {
-  local host=${DIRECTORY_URL#https://} line
-  host=${host%%[:/]*}
-  # -W: runpy warns that the package has already loaded the module it is to run.
-  if ! line=$(compose exec -T -u "$SYNAPSE_UID:$SYNAPSE_UID" synapse \
-    python -I -W ignore::RuntimeWarning:runpy \
-    -m usir_synapse.governance.assertions /run/usir/directory_assertion_key); then
-    warn "断言的密钥读不出来：$HOME_DIR/secrets/synapse/directory_assertion_key"
-    return 0
-  fi
-  printf '    %s\n' "[admin]" "issuer = \"$DOMAIN\"" "audience = \"${host,,}\"" \
-    "origins = [\"https://$DOMAIN\"]" "[admin.keys]" "$line"
 }
 
 # What the app's configuration says about the push gateway. No secret.
@@ -1681,12 +1813,14 @@ summary() {
     if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then token=带着令牌; fi
     echo "  手机验证码：经 $SMS_URL 发送，$token"
   fi
-  if [ -n "$DIRECTORY_URL" ]; then
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    echo "  社群目录：$DIRECTORY_URL，装在这台服务器上，由它的后台管理。别的服务器用 --directory-url $DIRECTORY_URL 连它"
+  elif [ -n "$DIRECTORY_URL" ]; then
     echo "  社群目录：$DIRECTORY_URL"
-  fi
-  if [ "$DIRECTORY_ADMIN" = yes ]; then
-    echo "  这台服务器的后台管理这个目录。目录的配置里要有："
-    directory_admin_section
+    if [ "$DIRECTORY_ADMIN" = yes ]; then
+      echo "  这台服务器的后台管理这个目录。目录的配置里要有："
+      directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
+    fi
   fi
   if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
@@ -1750,7 +1884,9 @@ new_secrets_summary() {
   if [ -n "$provider" ]; then
     echo "  这些是别家给的，要在那里作废，再把新的交给 install.sh：${provider#、}"
   fi
-  if [ "$DIRECTORY_ADMIN" = yes ]; then
+  if [ -n "$DIRECTORY_DOMAIN" ]; then
+    echo "  给目录签断言的密钥也换了，这台服务器上的目录已经只认新的"
+  elif [ "$DIRECTORY_ADMIN" = yes ]; then
     echo "  给目录签断言的密钥也换了：把上面的 [admin] 一节放进目录的配置，后台才能接着管理目录"
   fi
   if [ "$LOGOUT_ALL" = 0 ]; then
@@ -1790,11 +1926,14 @@ main() {
   backup_before_upgrade
   ensure_secrets
   copy_files
+  set_build_proxy
   build_image
+  build_directory_image
   write_server_yaml
   write_turn_config
   write_stats_config
   write_push_config
+  write_directory_config
   write_env
   write_admin_command
   if [ -n "$RESTORE_FILE" ]; then

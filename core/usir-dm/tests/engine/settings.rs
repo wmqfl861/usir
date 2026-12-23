@@ -41,6 +41,7 @@ fn either_side_alone_keeps_the_messages_of_both_off_the_server() {
         let own = ChatSettings {
             never_server: Some(true),
             never_server_on: true,
+            hide_ip: None,
             hide_ip_on: false,
             peer_never_server: Some(false),
         };
@@ -48,6 +49,7 @@ fn either_side_alone_keeps_the_messages_of_both_off_the_server() {
         let other = ChatSettings {
             never_server: None,
             never_server_on: false,
+            hide_ip: None,
             hide_ip_on: false,
             peer_never_server: Some(true),
         };
@@ -87,6 +89,7 @@ fn a_default_holds_for_the_chats_without_a_choice_of_their_own() {
     let of = |choice, on| ChatSettings {
         never_server: choice,
         never_server_on: on,
+        hide_ip: None,
         hide_ip_on: true,
         peer_never_server: Some(false),
     };

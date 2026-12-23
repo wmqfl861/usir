@@ -3,8 +3,11 @@
 #
 # Acceptance of the one-click install: two fresh Ubuntu machines, each installed
 # with the one command of server/deploy/README.md, federate with each other, and
-# from outside only what should be open can be reached. Then one of the servers
-# moves to a third fresh machine from its backup.
+# from outside only what should be open can be reached. The first is the official
+# server, with the community directory on it (docs/adr/0024-official-directory.md),
+# which the second uses as well. Then the second server moves to a third fresh
+# machine from its backup, and the first comes back from one on its own machine and
+# goes on without its directory, and with it again.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
@@ -34,7 +37,8 @@
 # second. install.sh supports debian:12, debian:13, ubuntu:22.04 and ubuntu:24.04.
 # --keep: leave everything running at the end, for a look at it; the next run clears it.
 #
-# Needs Docker with privileged containers, about 15 GB of disk and 10 minutes. Behind
+# Needs Docker with privileged containers, about 20 GB of disk and 15 minutes, of which
+# compiling the directory takes the first machine a few. Behind
 # a proxy that re-terminates TLS, USIR_BUILD_CA names its CA bundle, as for
 # install.sh. It prints no secret. Exit status 0 when all of it held.
 
@@ -57,7 +61,7 @@ done
 
 name=usir-two-servers
 subnet=44.128.7.0/24
-hs1=hs1.usir.test hs2=hs2.usir.test
+hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test
 # What README.md of server/deploy gives as the least, for the second and the third
 # machine: one core and 2 GB of memory. No swap.
 least=(--cpus 1 --memory 2g --memory-swap 2g)
@@ -108,7 +112,8 @@ diagnose() {
     docker exec "$machine" sh -c '
       cd /opt/usir 2>/dev/null || exit 0
       docker compose ps
-      docker compose logs --no-color --no-log-prefix --tail 30 synapse ingress port443 turn' >&2 || true
+      docker compose logs --no-color --no-log-prefix --tail 30 synapse ingress port443 turn
+      docker compose logs --no-color --no-log-prefix --tail 30 directory directory-db' >&2 || true
   done
 }
 
@@ -189,16 +194,18 @@ CMD ["/sbin/init"]
 EOF
 }
 
-# start_machine MACHINE SYSTEM DOMAIN ADDRESS [LIMITS...]
+# start_machine MACHINE SYSTEM "NAME..." ADDRESS [LIMITS...]
 start_machine() {
-  local machine=$name-$1
+  local machine=$name-$1 host
+  local -a names=()
+  for host in $3; do names+=(--network-alias "$host"); done
   # A cgroup namespace of its own: systemd manages it, and the machine's limits hold for
   # its containers too. Docker's own files are on volumes: its overlay filesystem does
   # not work on another one.
   docker run -d --name "$machine" --label "$name=machine" --hostname "$1" \
     --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock "${@:5}" \
     -v /var/lib/docker -v /var/lib/containerd \
-    --network "$name" --ip "$4" --network-alias "$3" "$name:${2//[:\/]/-}" >/dev/null
+    --network "$name" --ip "$4" "${names[@]}" "$name:${2//[:\/]/-}" >/dev/null
   local state=""
   for _ in $(seq 60); do
     state=$(docker exec "$machine" systemctl is-system-running 2>/dev/null || true)
@@ -262,7 +269,7 @@ outside() {
   docker run --rm -i --label "$name=outside" --network "$name" --ip "${2:-44.128.7.21}" \
     -e PYTHONDONTWRITEBYTECODE=1 -v "$here:/e2e:ro" -v "$work/root.crt:/root.crt:ro" \
     -v "$work/out:/out:ro" --entrypoint python "$synapse_image" \
-    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" \
+    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" "$directory" \
     <"$work/state.json" >"$work/state.new" || fail "从外面做的这一步没有通过：$1（见上面）"
   mv "$work/state.new" "$work/state.json"
 }
@@ -274,6 +281,8 @@ check_again() {
   for machine in "$@"; do
     docker exec "$name-$machine" /opt/usir/bin/selfcheck >"$work/out/$machine-again.txt" 2>&1 ||
       fail "用过以后 $machine 的自检没有通过"
+    if [ "$machine" = m1 ]; then log="目录找得到这台服务器上架的社群"; else log="连得上社群目录"; fi
+    grep -qx "通过  $log" "$work/out/$machine-again.txt" || fail "$machine 的自检没有说$log"
     grep -q '^通过  版本：.*，是最新的$' "$work/out/$machine-again.txt" ||
       fail "$machine 的自检没有说这是不是最新的版本"
     # Its kind only: the statement and the values in it can be anyone's.
@@ -299,6 +308,18 @@ check_again() {
   printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错和请求写坏时，日志里只有错误的种类；内存够用"
 }
 
+# directory_gone MACHINE: without the option nothing of it is left but its data.
+directory_gone() {
+  docker exec "$name-$1" sh -c '
+    left=$(docker ps -aq --filter label=com.docker.compose.service=directory
+      docker ps -aq --filter label=com.docker.compose.service=directory-db
+      docker network ls -q --filter name=usir_directory
+      docker volume ls -q --filter name=usir_directory
+      ls /opt/usir/config | grep "^directory" | grep -vx directory.caddy)
+    [ -z "$left" ] && [ -n "$(ls /opt/usir/data/directory-db)" ]' ||
+    fail "$1 上还有目录的容器、网络或者配置，或者它的数据没有留下"
+}
+
 # A version that closes a hole comes out: the self-check tells the operator.
 check_newer() {
   local log=$work/out/$1-newer.txt
@@ -319,13 +340,13 @@ say "准备：两台全新的机器（${systems[*]}），GitHub 和 Let's Encryp
 docker network create --subnet "$subnet" "$name" >/dev/null
 for system in $(printf '%s\n' "${systems[@]}" | sort -u); do build_machine "$system"; done
 start_internet
-start_machine m1 "${systems[0]}" "$hs1" 44.128.7.11
+start_machine m1 "${systems[0]}" "$hs1 $directory" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
 
-say "两台各运行一条命令：sudo bash install.sh --domain <域名>"
-run_install m1 --domain "$hs1" &
+say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录，第二台用它"
+run_install m1 --domain "$hs1" --directory-domain "$directory" &
 first=$!
-run_install m2 --domain "$hs2" &
+run_install m2 --domain "$hs2" --directory-url "https://$directory" &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
@@ -349,5 +370,20 @@ docker cp -q "$work/backup_key" "$name-m3:/root/"
 run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 没有恢复"
 outside moved
 check_again m1 m3
+
+say "在原来的机器上从备份恢复 $hs1 和它的社群目录，再去掉目录，再装回来"
+docker exec "$name-m1" sh -c '
+  /opt/usir/bin/backup && cd /opt/usir && docker compose down && mv /opt/usir /root/before &&
+  mv /root/before/backups/usir-backup-*.tar.age /root/' >"$work/out/backup.txt" 2>&1 ||
+  fail "$hs1 的备份没有做成"
+backup=$(docker exec "$name-m1" sh -c 'ls /root/usir-backup-*.tar.age')
+run_install m1 --restore "$backup" --backup-key /root/before/secrets/backup_key || fail "$hs1 没有恢复"
+outside listed
+run_install m1 --directory-domain "" || fail "$hs1 的社群目录没有去掉"
+directory_gone m1
+outside unlisted
+run_install m1 --directory-domain "$directory" || fail "$hs1 的社群目录没有装回来"
+outside listed
+check_again m1
 check_newer m1
 say "全部通过"

@@ -1107,9 +1107,10 @@ sealed class TimelineNote with _$TimelineNote {
 /// Why it is less certain who wrote a message, which the app shows with its
 /// sender, its content and its quote like any other.
 enum UnprovenReason {
-  /// It came with a backup file from before the account changed its keys.
-  /// The app marks the message for good: whoever had the old key could have
-  /// written it into the file.
+  /// It came with a backup file from before the account changed its keys:
+  /// whoever had the old key could have written it into the file. The
+  /// message stays marked, unless it reaches this phone once more by
+  /// itself.
   oldBackup,
 
   /// Its key did not come from the phone that wrote it: an admin handed it

@@ -12,19 +12,26 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
     joins from his; he gets a file of hers, and what one sends through the relay of her
     server reaches the other through the relay of his, by each of the addresses that a
     relay has: UDP, TCP, and TCP on the port of the web server. Neither relay forwards
-    to addresses inside. From outside there is nothing but the web server and the relay:
-    no other TCP port is open, and no way of writing the path gets to Synapse's admin
-    API or to what the module answers the ingress proxy only. At the end it asks each
-    server for more than one address may, and claims to be another one;
+    to addresses inside. The community directory on the first server finds what either of
+    the two lists, for the people of both; the backend of the first takes a community of
+    the second out of it and puts it back, and that of the second may not. From outside
+    there is nothing but the web server and the relay: no other TCP port is open, and no
+    way of writing the path gets to Synapse's admin API or to what the module answers the
+    ingress proxy only. At the end it asks each server and the directory for more than
+    one address may, and claims to be another one;
 ``other``  a phone on another address, right after that, is not held up;
 ``away``   the second server is gone, and Alice writes to Bob;
 ``moved``  the second server is back on another machine and address, from its backup:
     Bob's device is still logged in, he gets what Alice wrote meanwhile, and they go on
-    writing in both rooms.
+    writing in both rooms;
+``listed``  the first server is back from its backup, or has its directory again: the
+    directory knows what it knew, what the backend noted included;
+``unlisted``  the first server has no directory any more: its name answers nothing, and
+    nobody finds a community.
 
-Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 <state >next-state``; the
-state holds access tokens. What passed goes to standard error, without tokens, codes
-or addresses.
+Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY <state
+>next-state``; the state holds access tokens. What passed goes to standard error, without
+tokens, codes or addresses.
 """
 
 from __future__ import annotations
@@ -100,9 +107,24 @@ CREATE_PERMISSION, SEND, DATA_INDICATION = 0x0008, 0x0016, 0x0017
 XOR_PEER_ADDRESS, DATA = 0x0012, 0x0013
 #: The addresses of a relay, in the order that a phone tries them.
 WAYS = ("turn:{}:3478?transport=udp", "turn:{}:3478?transport=tcp", "turn:{}:443?transport=tcp")
-#: What anyone may ask for, as often as the limit for one address allows: 20 times at
-#: once, then every two seconds.
-CHALLENGE = ("POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"})
+#: What the operator writes to a community in the directory.
+NOTE = "下架过一次，已经恢复"
+
+
+@dataclass(frozen=True)
+class Open:
+    """What anyone may ask for, and how often at once one address may."""
+
+    method: str
+    path: str
+    body: Any
+    at_once: int
+
+
+#: And after that every two seconds.
+CHALLENGE = Open("POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}, 20)
+#: The directory's; and after that ten times a second.
+CATEGORIES = Open("GET", "/v1/categories", None, 600)
 
 
 def check(condition: bool, message: str) -> None:
@@ -229,6 +251,8 @@ class Phone:
 
 
 SERVERS: dict[str, Server] = {}
+#: The community directory on the first server, under a name of its own.
+DIRECTORY: list[Server] = []
 
 
 def secret_text(text: str) -> dict[str, Any]:
@@ -370,23 +394,90 @@ def relays(alice: Phone, bob: Phone, ways: tuple[int, int]) -> None:
         end.link.close()
 
 
+# -- the community directory ---------------------------------------------------------------
+
+
+def finds(phone: Phone, spaces: set[str], what: str) -> None:
+    """Waits until a search on the phone's own server finds these communities only."""
+    deadline = time.monotonic() + WAIT_S
+    while True:
+        # Without words it finds every community listed.
+        answer = phone.ok("POST", "/_usir/client/v1/directory/search", {"v": 1})
+        found = {item["space_id"] for item in answer["items"]}
+        if found == spaces:
+            return
+        check(
+            time.monotonic() < deadline,
+            f"{what}：{phone.server} 的人搜索到 {len(found)} 个社群，不是那 {len(spaces)} 个",
+        )
+        time.sleep(1)
+
+
+def manage(method: str, path: str, cookie: str, body: Any = None) -> Answer:
+    """The directory's admin API, as the first server's backend uses it in the browser:
+    with what the module signed for its session, from the origin of its page."""
+    server = next(iter(SERVERS.values()))
+    asked = "/_usir/admin/v1/directory_assertion"
+    signed = server.ask("POST", asked, {"v": 1}, Cookie=cookie)
+    check(signed.status == 200, f"{server.name} 的后台拿不到给目录看的凭证：{signed.status}")
+    where, origin = signed.json["directory_url"], f"https://{server.name}"
+    check(where == f"https://{DIRECTORY[0].name}", f"后台以为目录在 {where}")
+    bearer = f"Bearer {signed.json['assertion']}"
+    answer = DIRECTORY[0].ask(method, path, body, Authorization=bearer, Origin=origin)
+    allowed = answer.headers.get("Access-Control-Allow-Origin")
+    check(allowed == origin, "目录不让后台的网页用它的管理接口")
+    return answer
+
+
+def list_community(owner: Phone, space: str) -> None:
+    listing = {"v": 1, "listed": True, "category": "games", "tags": ["检查"], "lang": "zh-Hans"}
+    path = f"/_matrix/client/v3/rooms/{q(space)}/state/org.usir.community.listing/"
+    owner.ok("PUT", path, listing)
+
+
+def directory(alice: Phone, bob: Phone, spaces: tuple[str, str], cookies: list[str]) -> None:
+    """Both list a community. The directory gets the one on its own machine by another way
+    than the other (``fetch.own_server``), and each server asks it on its own."""
+    for owner, space in ((alice, spaces[0]), (bob, spaces[1])):
+        list_community(owner, space)
+    for phone in (alice, bob):
+        finds(phone, set(spaces), "两台服务器上架的社群")
+    path = f"/admin/v1/listings/{q(bob.server)}/{q(spaces[1])}"
+    taken = manage("PATCH", path, cookies[0], {"v": 1, "listed": False, "note": NOTE})
+    check(taken.status == 200, f"后台下架不了另一台服务器的社群：{taken.status}")
+    for phone in (alice, bob):
+        finds(phone, {spaces[0]}, "下架一个以后")
+    back = manage("PATCH", path, cookies[0], {"v": 1, "listed": True})
+    check(back.status == 200, f"后台恢复不了下架的社群：{back.status}")
+    for phone in (alice, bob):
+        finds(phone, set(spaces), "恢复下架的社群以后")
+    method, path = "POST", "/_usir/admin/v1/directory_assertion"
+    other = SERVERS[bob.server].ask(method, path, {"v": 1}, Cookie=cookies[1])
+    check(other.status == 404, f"另一台服务器的后台也管理目录：{other.status}")
+
+
 # -- from outside -----------------------------------------------------------------------
 
 
-def used_up(server: Server) -> None:
+def statuses(server: Server, what: Open, times: int, **headers: str) -> set[int]:
+    """Of so many requests in a short time, sixteen at once."""
+
+    def ask(_: int) -> int:
+        return server.ask(what.method, what.path, what.body, patient=False, **headers).status
+
+    with ThreadPoolExecutor(16) as pool:
+        return set(pool.map(ask, range(times)))
+
+
+def used_up(server: Server, what: Open) -> None:
     """Asks for more than one address may, and claims to be another one: in the headers,
     and in front of the connection, as the program on port 443 tells the ingress proxy."""
-    method, path, body = CHALLENGE
-    statuses = {200}
-    for _ in range(60):
-        if 429 in statuses:
-            break
-        statuses.add(server.ask(method, path, body, patient=False).status)
-    check(statuses == {200, 429}, f"{server.name} 不限制一个地址问多少次：{statuses}")
+    seen = statuses(server, what, 2 * what.at_once)
+    check(seen == {200, 429}, f"{server.name} 不限制一个地址问多少次：{seen}")
     claimed = "44.128.7.99"
     for name in ("X_Usir_Client_Address", "X_Forwarded_For", "X_Real_IP"):
-        status = server.ask(method, path, body, patient=False, **{name: claimed}).status
-        check(status == 429, f"{server.name} 相信客户端在 {name} 里自称的地址")
+        seen = statuses(server, what, CHALLENGE.at_once, **{name: claimed})
+        check(429 in seen, f"{server.name} 相信客户端在 {name} 里自称的地址")
     addresses = socket.inet_aton(claimed) + socket.inet_aton(socket.gethostbyname(server.name))
     for claim in (
         f"PROXY TCP4 {claimed} {claimed} 50000 443\r\n".encode(),
@@ -414,12 +505,13 @@ def open_ports(host: str) -> set[int]:
         return {port for port, yes in zip(ports, pool.map(is_open, ports), strict=True) if yes}
 
 
-def closed(server: Server) -> None:
+def closed(server: Server, *more: tuple[str, str]) -> None:
     # Synapse itself answers both with 200, without a login; the second also with "//"
     # and "%5F" in front.
     for prefix, rest in (
         ("_synapse", "admin/v1/server_version"),
         ("_usir", "internal/v1/federation_check"),
+        *more,
     ):
         for spelling in SPELLINGS:
             path = spelling.format(prefix, rest, prefix.removeprefix("_"))
@@ -430,8 +522,6 @@ def closed(server: Server) -> None:
         plain.status == 308 and plain.headers["Location"].startswith(f"https://{server.name}/"),
         f"{server.name} 的 80 端口答的不是转到 HTTPS：{plain.status}",
     )
-    found = open_ports(server.name)
-    check(found == OPEN_TCP_PORTS, f"{server.name} 从外面连得到的 TCP 端口是 {sorted(found)}")
 
 
 # -- the steps -------------------------------------------------------------------------
@@ -439,10 +529,11 @@ def closed(server: Server) -> None:
 
 def step_first(state: dict[str, Any]) -> None:
     hs1, hs2 = SERVERS.values()
-    phones = []
+    phones, cookies = [], []
     for server, machine in ((hs1, "m1"), (hs2, "m2")):
         codes, link = printed(machine)
         cookie = backend(server, codes, link)
+        cookies.append(cookie)
         check(refused_registration(server, None), f"{server.name} 没有邀请码也能注册")
         phones.append(newcomer(server, codes[0]))
         check(refused_registration(server, codes[0]), f"{server.name} 用过的邀请码又能注册")
@@ -502,6 +593,15 @@ def step_first(state: dict[str, Any]) -> None:
     check(bob.raw("GET", path).body == data, "从自己的服务器取到的另一台上的文件不一样")
     passed("另一台服务器上的人预览、加入社群，双方在频道里收发消息，取得到对方的文件")
 
+    body = {"v": 1, "name": "另一台服务器", "join_mode": "open"}
+    other_space = bob.ok("POST", "/_usir/client/v1/communities", body)["space_id"]
+    spaces = (space, other_space)
+    directory(alice, bob, spaces, cookies)
+    passed(
+        "两台服务器都能把社群上架到第一台上的目录，两边的人都搜索得到；第一台的后台"
+        "下架、恢复另一台的社群，另一台的后台管不了目录"
+    )
+
     for way in range(len(WAYS)):
         relays(alice, bob, (way, (way + 1) % len(WAYS)))
     passed(
@@ -511,10 +611,18 @@ def step_first(state: dict[str, Any]) -> None:
 
     for server in (hs1, hs2):
         closed(server)
-    passed("从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin")
+        found = open_ports(server.name)
+        check(found == OPEN_TCP_PORTS, f"{server.name} 从外面连得到的 TCP 端口是 {sorted(found)}")
+    # On the directory's name neither its own health check nor what the server there has.
+    closed(DIRECTORY[0], ("v1/..", "health"), ("_matrix", "client/versions"))
+    passed(
+        "从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin，目录的域名上只有目录"
+    )
     for server in (hs1, hs2):
-        used_up(server)
+        used_up(server, CHALLENGE)
+    used_up(DIRECTORY[0], CATEGORIES)
     state.update(alice=asdict(alice), bob=asdict(bob), dm=dm, channel=channel)
+    state.update(spaces=spaces, cookie=cookies[0])
 
 
 def first_channel(owner: Phone, space: str) -> str:
@@ -535,11 +643,12 @@ def first_channel(owner: Phone, space: str) -> str:
 
 
 def step_other(_: dict[str, Any]) -> None:
-    method, path, body = CHALLENGE
-    for server in SERVERS.values():
-        for _ in range(10):  # the address that used up its share would get one or two
-            status = server.ask(method, path, body, patient=False).status
-            check(status == 200, f"{server.name} 把两个地址算成了一个：{status}")
+    # The address that used up its share would get one or two, or a few dozen from the
+    # directory, which comes first for that.
+    asked = [(DIRECTORY[0], CATEGORIES), *((server, CHALLENGE) for server in SERVERS.values())]
+    for server, what in asked:
+        seen = statuses(server, what, what.at_once // 2)
+        check(seen == {200}, f"{server.name} 把两个地址算成了一个：{seen}")
     passed("一个地址问得太多被拒绝，自称别的地址也没有用；同时另一个地址不受影响")
 
 
@@ -561,14 +670,48 @@ def step_moved(state: dict[str, Any]) -> None:
     passed("搬家以后设备还登录着，这段时间里对方发的消息收得到，私聊和社群里照常收发")
 
 
+def step_listed(state: dict[str, Any]) -> None:
+    alice, bob = Phone(**state["alice"]), Phone(**state["bob"])
+    for phone in (alice, bob):
+        finds(phone, set(state["spaces"]), "目录回来以后")
+    page = manage("GET", "/admin/v1/listings", state["cookie"])
+    check(page.status == 200, f"后台看不了目录里的社群：{page.status}")
+    notes = {item["space_id"]: item.get("note") for item in page.json["items"]}
+    check(notes.get(state["spaces"][1]) == NOTE, "目录不记得后台给社群写的备注")
+    passed("目录回来以后两边的人都搜索得到上架的社群，后台写的备注还在")
+
+
+def step_unlisted(state: dict[str, Any]) -> None:
+    alice, bob = Phone(**state["alice"]), Phone(**state["bob"])
+    for phone in (alice, bob):
+        bearer, path = f"Bearer {phone.token}", "/_usir/client/v1/directory/search"
+        status = SERVERS[phone.server].ask("POST", path, {"v": 1}, Authorization=bearer).status
+        check(status == 503, f"没有目录以后，{phone.server} 上搜索的应答是 {status}")
+    try:
+        status = DIRECTORY[0].ask(CATEGORIES.method, CATEGORIES.path).status
+    except OSError:  # no certificate for this name: no such site
+        passed("去掉目录以后它的域名没有应答，两台服务器上都搜索不了社群")
+        return
+    check(False, f"去掉目录以后它的域名还有应答：{status}")
+
+
 def main() -> None:
-    steps = {"first": step_first, "other": step_other, "away": step_away, "moved": step_moved}
+    steps = {
+        "first": step_first,
+        "other": step_other,
+        "away": step_away,
+        "moved": step_moved,
+        "listed": step_listed,
+        "unlisted": step_unlisted,
+    }
     parser = argparse.ArgumentParser(description="the outside of two_servers.sh")
     parser.add_argument("step", choices=steps)
     parser.add_argument("--ca", type=Path, required=True)
     parser.add_argument("servers", nargs=2)
+    parser.add_argument("directory")
     args = parser.parse_args()
     SERVERS.update({name: Server(name, args.ca) for name in args.servers})
+    DIRECTORY.append(Server(args.directory, args.ca))
     state = json.loads(sys.stdin.read() or "{}")
     steps[args.step](state)
     print(json.dumps(state))

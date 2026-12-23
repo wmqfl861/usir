@@ -5,6 +5,7 @@
 //! happens when the network, the disk or the app fails in between.
 
 mod channels;
+mod choices;
 mod faults;
 mod gaps;
 mod messages;
