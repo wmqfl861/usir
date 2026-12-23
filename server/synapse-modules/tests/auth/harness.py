@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from synapse.module_api.errors import SynapseError
 
+from tests import contracts
 from tests.auth.oidc_provider import FakeProvider, JwksSender
 from usir_synapse import UsirModule
 from usir_synapse.auth import oidc
@@ -209,7 +210,7 @@ class Server:
             access_token=token,
             client_address=address,
         )
-        return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+        return contracts.dispatch(self.module.ctx.router, Group.CLIENT, request)
 
     def admin_request(
         self,
@@ -236,7 +237,7 @@ class Server:
             client_address=address,
         )
         try:
-            status, answer = resolve(self.module.ctx.router.dispatch(Group.ADMIN, request))  # type: ignore[arg-type]
+            status, answer = contracts.dispatch(self.module.ctx.router, Group.ADMIN, request)
         except SynapseError as e:
             answer = e.error_dict(None)
             answer["errcode"] = errcode(e)
@@ -279,7 +280,7 @@ class Server:
             client_address=ADDRESS,
         )
         try:
-            return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[no-any-return]
+            return contracts.dispatch(self.module.ctx.router, Group.CLIENT, request)
         except SynapseError as e:
             return e.code, {"errcode": errcode(e), "msg": getattr(e, "msg", "")}
 
