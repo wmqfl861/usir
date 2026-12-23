@@ -634,6 +634,377 @@
   "@adminUnbannedElsewhere": {
     "description": "On an account that went off the list while the page was open."
   },
+  "adminSettings": "社群设置",
+  "@adminSettings": {
+    "description": "Heading of the settings on the page adminManage. Only the owner sees them."
+  },
+  "adminSaved": "已保存",
+  "@adminSaved": {
+    "description": "Shown for a moment after a setting of the community was saved."
+  },
+  "adminProfile": "名称和简介",
+  "@adminProfile": {
+    "description": "Row on the page adminManage, and title of the page that it opens."
+  },
+  "adminProfileText": "名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。",
+  "@adminProfileText": {
+    "description": "On the page adminProfile."
+  },
+  "adminModeOneWay": "改成后两种，就会开始端到端加密，以后不能再改回自由加入。",
+  "@adminModeOneWay": {
+    "description": "Below the three ways to join, in a community that anyone can join."
+  },
+  "adminModeStays": "社群已经端到端加密，不能再改成自由加入。",
+  "@adminModeStays": {
+    "description": "Below the two ways to join that are left in an encrypted community."
+  },
+  "adminModeSure": "加入方式改成“{mode}”？",
+  "@adminModeSure": {
+    "description": "Asks the owner before a change that has consequences.",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "申请后审核"
+      }
+    }
+  },
+  "adminModeEncrypts": "每个频道都会开始端到端加密，以后关不掉。以前的消息没有加密，服务器仍然看得到。",
+  "@adminModeEncrypts": {
+    "description": "Below adminModeSure: what comes of the change."
+  },
+  "adminModeUnlists": "社群同时从社群目录里下架，别人搜不到了。",
+  "@adminModeUnlists": {
+    "description": "Below adminModeSure: what comes of the change."
+  },
+  "adminModeApplications": "还有 {count} 份申请没有审核，改了以后就不能审核了。想让谁进来，先去审核。",
+  "@adminModeApplications": {
+    "description": "Below adminModeSure: what comes of the change.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminModeChange": "更改",
+  "@adminModeChange": {
+    "description": "Button: goes through with the change that adminModeSure is about."
+  },
+  "adminQuestion": "入群问题",
+  "@adminQuestion": {
+    "description": "Row on the page adminManage, and title of the page that it opens."
+  },
+  "adminQuestionNone": "没有设置",
+  "@adminQuestionNone": {
+    "description": "On the row adminQuestion while there is no question."
+  },
+  "adminQuestionText": "申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。",
+  "@adminQuestionText": {
+    "description": "On the page adminQuestion."
+  },
+  "adminQuestionField": "问题（不写就不问）",
+  "@adminQuestionField": {
+    "description": "Label of the field on the page adminQuestion."
+  },
+  "adminRetentionText": "到期的聊天消息从服务器上删掉，里面的图片、语音和文件也一样。成员手机上已经收到的还在。群公告和群文件一直留到群主删除。",
+  "@adminRetentionText": {
+    "description": "Above the choice how long chat messages are kept."
+  },
+  "adminRetentionSure": "聊天消息只保留 {days, plural, other{{days} 天}}？",
+  "@adminRetentionSure": {
+    "description": "Asks the owner before chat messages are kept for a shorter time.",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "30",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminRetentionSureText": "比这更早的聊天消息很快就从服务器上删掉，以后改长了也找不回来。",
+  "@adminRetentionSureText": {
+    "description": "Below adminRetentionSure."
+  },
+  "adminRetentionShorter": "改短",
+  "@adminRetentionShorter": {
+    "description": "Button: goes through with what adminRetentionSure is about."
+  },
+  "adminRetentionUnknown": "还不知道你的服务器允许保留多久。连上服务器以后，这里才有别的选项。",
+  "@adminRetentionUnknown": {
+    "description": "Below the choice how long chat messages are kept, while the app does not know what the server allows."
+  },
+  "adminHistoryText": "{mode, select, open{只限还没有到期的。群公告和群文件始终看得到。关掉以前发出的消息，服务器仍然允许新成员读取，只是 U社 不显示。} other{只限还没有到期的。群公告和群文件始终看得到。}}",
+  "@adminHistoryText": {
+    "description": "Explains the switch whether new members see earlier chat messages. The mode is how people join: open, approval or invite.",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "open"
+      }
+    }
+  },
+  "adminUploads": "成员可以上传群文件",
+  "@adminUploads": {
+    "description": "A switch on the page adminManage."
+  },
+  "adminUploadsText": "关掉以后，只有群主和管理员能上传。",
+  "@adminUploadsText": {
+    "description": "Explains adminUploads."
+  },
+  "adminChannels": "频道",
+  "@adminChannels": {
+    "description": "Row on the page adminManage, and title of the page that it opens."
+  },
+  "adminChannelsRowText": "增加、改名、排序和删除",
+  "@adminChannelsRowText": {
+    "description": "Explains adminChannels in the row."
+  },
+  "adminChannelsText": "点一个频道可以改名或者删除。按住右边的把手拖动，可以改顺序，所有成员看到的顺序都一样。",
+  "@adminChannelsText": {
+    "description": "Above the channels on the page adminChannels."
+  },
+  "adminChannelHandle": "拖动来改顺序",
+  "@adminChannelHandle": {
+    "description": "What screen readers say for the handle of a channel on the page adminChannels."
+  },
+  "adminChannelAdd": "增加频道",
+  "@adminChannelAdd": {
+    "description": "Button on the page adminChannels, and title of the page that it opens."
+  },
+  "adminChannelAddText": "所有成员会自动加入。频道的名称不加密。",
+  "@adminChannelAddText": {
+    "description": "On the page adminChannelAdd."
+  },
+  "adminChannelAddNow": "增加",
+  "@adminChannelAddNow": {
+    "description": "Button: adds the channel on the page adminChannelAdd."
+  },
+  "adminChannelAdded": "频道加好了",
+  "@adminChannelAdded": {
+    "description": "Shown for a moment after a channel was added."
+  },
+  "adminLimitChannels": "已经有 {max} 个频道，到了服务器的上限。",
+  "@adminLimitChannels": {
+    "description": "Below adminChannelAdd when there can be no more channels, or the error after trying to add one.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "30",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminChannel": "频道设置",
+  "@adminChannel": {
+    "description": "Title of the page on which the owner renames or deletes one channel."
+  },
+  "adminChannelField": "频道名称",
+  "@adminChannelField": {
+    "description": "Label of the field for the name of a channel."
+  },
+  "adminChannelStays": "{kind, select, announcement{群公告频道不能删除，可以改名和移动。} other{群文件不能删除，可以改名和移动。}}",
+  "@adminChannelStays": {
+    "description": "On the page adminChannel, for the two channels that every community has. The kind is announcement or files.",
+    "placeholders": {
+      "kind": {
+        "type": "String",
+        "example": "announcement"
+      }
+    }
+  },
+  "adminChannelDelete": "删除频道",
+  "@adminChannelDelete": {
+    "description": "Button on the page adminChannel."
+  },
+  "adminChannelDeleteSure": "删除频道“{name}”？",
+  "@adminChannelDeleteSure": {
+    "description": "Asks the owner before a channel is deleted.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "路线讨论"
+      }
+    }
+  },
+  "adminChannelDeleteText": "里面的消息一起从服务器上删掉，找不回来，所有成员也都看不到了。",
+  "@adminChannelDeleteText": {
+    "description": "Below adminChannelDeleteSure."
+  },
+  "adminChannelDeleteNow": "删除",
+  "@adminChannelDeleteNow": {
+    "description": "Button: deletes the channel that adminChannelDeleteSure is about."
+  },
+  "adminChannelDeleted": "频道已经删除",
+  "@adminChannelDeleted": {
+    "description": "Shown for a moment after a channel was deleted."
+  },
+  "adminChannelGone": "这个频道已经没有了",
+  "@adminChannelGone": {
+    "description": "In place of the page adminChannel after the channel was deleted elsewhere."
+  },
+  "adminListing": "社群目录",
+  "@adminListing": {
+    "description": "Row on the page adminManage, and title of the page that it opens: whether people find the community in the directory."
+  },
+  "adminListingOn": "已上架",
+  "@adminListingOn": {
+    "description": "On the row adminListing while the community is in the directory."
+  },
+  "adminListingOff": "没有上架",
+  "@adminListingOff": {
+    "description": "On the row adminListing while the community is not in the directory."
+  },
+  "adminListingText": "上架以后，任何人都能在“社群”页搜到它，看得到名称、简介、兴趣分类和标签。这些都不加密。",
+  "@adminListingText": {
+    "description": "On the page adminListing."
+  },
+  "adminListingSlow": "目录过一会儿才更新。有的内容要先由目录的运营者审核。",
+  "@adminListingSlow": {
+    "description": "Below what the community says in the directory, on the page adminListing."
+  },
+  "adminListingCategory": "兴趣分类",
+  "@adminListingCategory": {
+    "description": "Heading of the interests on the page adminListing. The owner chooses one."
+  },
+  "adminListingCategoryNone": "现在取不到兴趣分类。连上网以后，这里会自己出现。",
+  "@adminListingCategoryNone": {
+    "description": "Below adminListingCategory while the app does not have them."
+  },
+  "adminListingTags": "标签（1 到 5 个）",
+  "@adminListingTags": {
+    "description": "Heading of the tags on the page adminListing."
+  },
+  "adminListingTagField": "加一个标签",
+  "@adminListingTagField": {
+    "description": "Hint in the field for another tag."
+  },
+  "adminListingTagAdd": "加上",
+  "@adminListingTagAdd": {
+    "description": "Button at the end of the field for another tag."
+  },
+  "adminListingTagOff": "去掉这个标签",
+  "@adminListingTagOff": {
+    "description": "What the cross on a tag does."
+  },
+  "adminListingTagTwice": "这个标签已经有了",
+  "@adminListingTagTwice": {
+    "description": "Error below the field for another tag."
+  },
+  "adminListingLang": "主要用的语言",
+  "@adminListingLang": {
+    "description": "Row on the page adminListing: which language the community speaks."
+  },
+  "adminLanguage": "{tag, select, zhHans{中文（简体）} zhHant{中文（繁体）} en{英语} ja{日语} ko{韩语} es{西班牙语} fr{法语} de{德语} pt{葡萄牙语} ru{俄语} ar{阿拉伯语} vi{越南语} th{泰语} id{印尼语} other{{tag}}}",
+  "@adminLanguage": {
+    "description": "A language of a community in the directory. Of one that is not among these the tag shows.",
+    "placeholders": {
+      "tag": {
+        "type": "String",
+        "example": "zhHans"
+      }
+    }
+  },
+  "adminList": "上架",
+  "@adminList": {
+    "description": "Button on the page adminListing: puts the community into the directory."
+  },
+  "adminListed": "已上架，过一会儿就搜得到",
+  "@adminListed": {
+    "description": "Shown for a moment after the community was put into the directory."
+  },
+  "adminUnlist": "下架",
+  "@adminUnlist": {
+    "description": "Button on the page adminListing, and the one that confirms it."
+  },
+  "adminUnlistSure": "从社群目录里下架？",
+  "@adminUnlistSure": {
+    "description": "Asks the owner before the community leaves the directory."
+  },
+  "adminUnlistText": "别人搜不到了。有链接或者二维码的人还能找到它。",
+  "@adminUnlistText": {
+    "description": "Below adminUnlistSure."
+  },
+  "adminUnlisted": "已下架",
+  "@adminUnlisted": {
+    "description": "Shown for a moment after the community left the directory."
+  },
+  "adminTransfer": "转让社群",
+  "@adminTransfer": {
+    "description": "Row on the page adminManage, and title of the page that it opens."
+  },
+  "adminTransferRowText": "让别的成员当群主",
+  "@adminTransferRowText": {
+    "description": "Explains adminTransfer in the row."
+  },
+  "adminTransferText": "转让以后你是普通成员，不能再管理，也不能自己拿回来，只有新群主能再转让给你。",
+  "@adminTransferText": {
+    "description": "On the page adminTransfer, and in the dialog adminTransferSure."
+  },
+  "adminTransferWho": "点一名成员来转让。只能转让给账号也在 {server} 的成员，因为社群跟着群主的账号走。",
+  "@adminTransferWho": {
+    "description": "Below adminTransferText. The server is that of the community.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "adminTransferNone": "没有可以转让的成员",
+  "@adminTransferNone": {
+    "description": "On the page adminTransfer when no member can become the owner."
+  },
+  "adminTransferNoneText": "只能转让给账号也在 {server} 的成员，因为社群跟着群主的账号走。",
+  "@adminTransferNoneText": {
+    "description": "Below adminTransferNone. The server is that of the community.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "adminTransferSure": "转让给“{name}”？",
+  "@adminTransferSure": {
+    "description": "Asks the owner before the community is handed over.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminTransferNow": "转让",
+  "@adminTransferNow": {
+    "description": "Button: goes through with what adminTransferSure is about."
+  },
+  "adminTransferred": "“{name}”现在是群主",
+  "@adminTransferred": {
+    "description": "Shown for a moment after the community was handed over.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminDissolve": "解散社群",
+  "@adminDissolve": {
+    "description": "Row on the page adminManage, title of the page that it opens, and the button on that page."
+  },
+  "adminDissolveOver": "解散以后不能恢复",
+  "@adminDissolveOver": {
+    "description": "On the page adminDissolve."
+  },
+  "adminDissolveText": "所有成员都会退出，频道都会关闭，服务器上的消息和群文件都会删掉。上架了的话，也从社群目录里下架。成员手机上已经收到的还在。",
+  "@adminDissolveText": {
+    "description": "Below adminDissolveOver."
+  },
+  "adminDissolveKnow": "我知道解散以后不能恢复",
+  "@adminDissolveKnow": {
+    "description": "Next to a tick on the page adminDissolve, without which the button does nothing."
+  },
   "adminUnconfirmed": "改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。",
   "@adminUnconfirmed": {
     "description": "Below something that the owner or an admin has just changed, when there was no answer within 20 seconds."

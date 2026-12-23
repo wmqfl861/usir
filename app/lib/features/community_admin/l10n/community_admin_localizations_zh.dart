@@ -488,6 +488,298 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminUnbannedElsewhere => '已经不在名单里了，可能是别的管理员解除的。';
 
   @override
+  String get adminSettings => '社群设置';
+
+  @override
+  String get adminSaved => '已保存';
+
+  @override
+  String get adminProfile => '名称和简介';
+
+  @override
+  String get adminProfileText => '名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。';
+
+  @override
+  String get adminModeOneWay => '改成后两种，就会开始端到端加密，以后不能再改回自由加入。';
+
+  @override
+  String get adminModeStays => '社群已经端到端加密，不能再改成自由加入。';
+
+  @override
+  String adminModeSure(String mode) {
+    return '加入方式改成“$mode”？';
+  }
+
+  @override
+  String get adminModeEncrypts => '每个频道都会开始端到端加密，以后关不掉。以前的消息没有加密，服务器仍然看得到。';
+
+  @override
+  String get adminModeUnlists => '社群同时从社群目录里下架，别人搜不到了。';
+
+  @override
+  String adminModeApplications(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '还有 $countString 份申请没有审核，改了以后就不能审核了。想让谁进来，先去审核。';
+  }
+
+  @override
+  String get adminModeChange => '更改';
+
+  @override
+  String get adminQuestion => '入群问题';
+
+  @override
+  String get adminQuestionNone => '没有设置';
+
+  @override
+  String get adminQuestionText => '申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。';
+
+  @override
+  String get adminQuestionField => '问题（不写就不问）';
+
+  @override
+  String get adminRetentionText =>
+      '到期的聊天消息从服务器上删掉，里面的图片、语音和文件也一样。成员手机上已经收到的还在。群公告和群文件一直留到群主删除。';
+
+  @override
+  String adminRetentionSure(int days) {
+    final intl.NumberFormat daysNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String daysString = daysNumberFormat.format(days);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$daysString 天',
+    );
+    return '聊天消息只保留 $_temp0？';
+  }
+
+  @override
+  String get adminRetentionSureText => '比这更早的聊天消息很快就从服务器上删掉，以后改长了也找不回来。';
+
+  @override
+  String get adminRetentionShorter => '改短';
+
+  @override
+  String get adminRetentionUnknown => '还不知道你的服务器允许保留多久。连上服务器以后，这里才有别的选项。';
+
+  @override
+  String adminHistoryText(String mode) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'open': '只限还没有到期的。群公告和群文件始终看得到。关掉以前发出的消息，服务器仍然允许新成员读取，只是 U社 不显示。',
+      'other': '只限还没有到期的。群公告和群文件始终看得到。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminUploads => '成员可以上传群文件';
+
+  @override
+  String get adminUploadsText => '关掉以后，只有群主和管理员能上传。';
+
+  @override
+  String get adminChannels => '频道';
+
+  @override
+  String get adminChannelsRowText => '增加、改名、排序和删除';
+
+  @override
+  String get adminChannelsText => '点一个频道可以改名或者删除。按住右边的把手拖动，可以改顺序，所有成员看到的顺序都一样。';
+
+  @override
+  String get adminChannelHandle => '拖动来改顺序';
+
+  @override
+  String get adminChannelAdd => '增加频道';
+
+  @override
+  String get adminChannelAddText => '所有成员会自动加入。频道的名称不加密。';
+
+  @override
+  String get adminChannelAddNow => '增加';
+
+  @override
+  String get adminChannelAdded => '频道加好了';
+
+  @override
+  String adminLimitChannels(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '已经有 $maxString 个频道，到了服务器的上限。';
+  }
+
+  @override
+  String get adminChannel => '频道设置';
+
+  @override
+  String get adminChannelField => '频道名称';
+
+  @override
+  String adminChannelStays(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'announcement': '群公告频道不能删除，可以改名和移动。',
+      'other': '群文件不能删除，可以改名和移动。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminChannelDelete => '删除频道';
+
+  @override
+  String adminChannelDeleteSure(String name) {
+    return '删除频道“$name”？';
+  }
+
+  @override
+  String get adminChannelDeleteText => '里面的消息一起从服务器上删掉，找不回来，所有成员也都看不到了。';
+
+  @override
+  String get adminChannelDeleteNow => '删除';
+
+  @override
+  String get adminChannelDeleted => '频道已经删除';
+
+  @override
+  String get adminChannelGone => '这个频道已经没有了';
+
+  @override
+  String get adminListing => '社群目录';
+
+  @override
+  String get adminListingOn => '已上架';
+
+  @override
+  String get adminListingOff => '没有上架';
+
+  @override
+  String get adminListingText => '上架以后，任何人都能在“社群”页搜到它，看得到名称、简介、兴趣分类和标签。这些都不加密。';
+
+  @override
+  String get adminListingSlow => '目录过一会儿才更新。有的内容要先由目录的运营者审核。';
+
+  @override
+  String get adminListingCategory => '兴趣分类';
+
+  @override
+  String get adminListingCategoryNone => '现在取不到兴趣分类。连上网以后，这里会自己出现。';
+
+  @override
+  String get adminListingTags => '标签（1 到 5 个）';
+
+  @override
+  String get adminListingTagField => '加一个标签';
+
+  @override
+  String get adminListingTagAdd => '加上';
+
+  @override
+  String get adminListingTagOff => '去掉这个标签';
+
+  @override
+  String get adminListingTagTwice => '这个标签已经有了';
+
+  @override
+  String get adminListingLang => '主要用的语言';
+
+  @override
+  String adminLanguage(String tag) {
+    String _temp0 = intl.Intl.selectLogic(tag, {
+      'zhHans': '中文（简体）',
+      'zhHant': '中文（繁体）',
+      'en': '英语',
+      'ja': '日语',
+      'ko': '韩语',
+      'es': '西班牙语',
+      'fr': '法语',
+      'de': '德语',
+      'pt': '葡萄牙语',
+      'ru': '俄语',
+      'ar': '阿拉伯语',
+      'vi': '越南语',
+      'th': '泰语',
+      'id': '印尼语',
+      'other': '$tag',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminList => '上架';
+
+  @override
+  String get adminListed => '已上架，过一会儿就搜得到';
+
+  @override
+  String get adminUnlist => '下架';
+
+  @override
+  String get adminUnlistSure => '从社群目录里下架？';
+
+  @override
+  String get adminUnlistText => '别人搜不到了。有链接或者二维码的人还能找到它。';
+
+  @override
+  String get adminUnlisted => '已下架';
+
+  @override
+  String get adminTransfer => '转让社群';
+
+  @override
+  String get adminTransferRowText => '让别的成员当群主';
+
+  @override
+  String get adminTransferText => '转让以后你是普通成员，不能再管理，也不能自己拿回来，只有新群主能再转让给你。';
+
+  @override
+  String adminTransferWho(String server) {
+    return '点一名成员来转让。只能转让给账号也在 $server 的成员，因为社群跟着群主的账号走。';
+  }
+
+  @override
+  String get adminTransferNone => '没有可以转让的成员';
+
+  @override
+  String adminTransferNoneText(String server) {
+    return '只能转让给账号也在 $server 的成员，因为社群跟着群主的账号走。';
+  }
+
+  @override
+  String adminTransferSure(String name) {
+    return '转让给“$name”？';
+  }
+
+  @override
+  String get adminTransferNow => '转让';
+
+  @override
+  String adminTransferred(String name) {
+    return '“$name”现在是群主';
+  }
+
+  @override
+  String get adminDissolve => '解散社群';
+
+  @override
+  String get adminDissolveOver => '解散以后不能恢复';
+
+  @override
+  String get adminDissolveText =>
+      '所有成员都会退出，频道都会关闭，服务器上的消息和群文件都会删掉。上架了的话，也从社群目录里下架。成员手机上已经收到的还在。';
+
+  @override
+  String get adminDissolveKnow => '我知道解散以后不能恢复';
+
+  @override
   String get adminUnconfirmed =>
       '改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。';
 
