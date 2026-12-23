@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The self-check of an app build (G0 item 6): SQLCipher, the SDK's stores
-//! and WebRTC, each opened and used once on the device, and on request one
-//! HTTPS request to a homeserver. Leaves nothing behind.
+//! The self-check of an app build (G0 item 6): SQLCipher, the SDK's stores,
+//! WebRTC and the phone's secret store, each used once on the device, and on
+//! request one HTTPS request to a homeserver. Leaves nothing behind.
 
 use std::fs;
 use std::path::Path;
 
 use usir_core::{OsRng, SystemClock, install_tls_provider};
-use usir_types::{Clock, Result, Rng, Timestamp, UsirError};
+use usir_types::{Clock, Result, Rng, SecretBytes, SecretStore, Timestamp, UsirError};
 
 pub use crate::api::selfcheck::SelfcheckReport;
 
@@ -53,6 +53,14 @@ fn run(scratch: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
         ((matrix, matrix_ms), (p2p, millis_since(&clock, start)))
     });
     let (matrix, p2p) = (matrix?, p2p?);
+    let secrets_ms = match secret_store() {
+        Some(store) => {
+            let start = clock.now();
+            runtime.block_on(check_secrets(&*store))?;
+            Some(millis_since(&clock, start))
+        }
+        None => None,
+    };
     let server_ms = match server {
         Some(url) => {
             let start = clock.now();
@@ -71,8 +79,39 @@ fn run(scratch: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
         sqlcipher_ms,
         matrix_ms,
         webrtc_ms,
+        secrets_ms,
         server_ms,
     })
+}
+
+/// The store the app keeps its keys in. A computer has none of its own.
+fn secret_store() -> Option<std::sync::Arc<dyn SecretStore>> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return Some(usir_platform::secret_store());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    None
+}
+
+/// Stores a secret as long as the archive's key, replaces it and deletes it,
+/// and reads what is there after each step.
+async fn check_secrets(store: &dyn SecretStore) -> Result<()> {
+    const NAME: &str = "selfcheck";
+    let expect = async |step: &str, secret: Option<&SecretBytes>| {
+        if store.get(NAME).await?.as_ref() == secret {
+            return Ok(());
+        }
+        Err(UsirError::internal(format!("selfcheck secrets: wrong after {step}")))
+    };
+    let mut bytes = [0u8; 48];
+    for step in ["storing", "replacing"] {
+        OsRng.fill_bytes(&mut bytes);
+        let secret = SecretBytes::new(bytes.to_vec());
+        store.put(NAME, secret.clone()).await?;
+        expect(step, Some(&secret)).await?;
+    }
+    store.delete(NAME).await?;
+    expect("deleting", None).await?;
+    store.delete(NAME).await
 }
 
 fn millis_since(clock: &SystemClock, start: Timestamp) -> u64 {
@@ -93,6 +132,8 @@ fn io(step: &str, err: std::io::Error) -> UsirError {
 
 #[cfg(test)]
 mod tests {
+    use usir_testkit::platform::MemorySecretStore;
+
     use super::*;
 
     #[test]
@@ -103,7 +144,15 @@ mod tests {
         assert!(!report.sqlcipher_version.is_empty());
         assert!(!report.matrix_device_key.is_empty());
         assert!(report.webrtc_offer_len > 0);
+        assert_eq!(report.secrets_ms, None);
         assert_eq!(report.server_ms, None);
         assert!(!dir.path().join("usir-selfcheck").exists());
+    }
+
+    #[test]
+    fn the_check_of_the_secrets_leaves_none() {
+        let store = MemorySecretStore::new();
+        futures::executor::block_on(check_secrets(&store)).unwrap();
+        assert!(store.names().is_empty());
     }
 }

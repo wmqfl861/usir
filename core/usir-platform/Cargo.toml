@@ -12,8 +12,15 @@ publish.workspace = true
 usir-types.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+async-trait.workspace = true
 jni.workspace = true
 rustls-platform-verifier.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+async-trait.workspace = true
+security-framework.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true

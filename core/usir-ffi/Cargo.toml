@@ -38,6 +38,7 @@ rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"]
 [dev-dependencies]
 futures.workspace = true
 tempfile.workspace = true
+usir-testkit.workspace = true
 
 [lints]
 workspace = true

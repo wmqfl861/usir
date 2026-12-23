@@ -3,6 +3,7 @@
 package org.usir.core
 
 import android.content.Context
+import java.io.File
 
 /**
  * The core library, `libusir_ffi.so`, in this process.
@@ -23,6 +24,13 @@ object CoreLibrary {
         setUp(context.applicationContext)
         loaded = true
     }
+
+    /**
+     * The directory of the library's data, which exists on return. Of the
+     * app's directories this is the one that Android itself keeps out of every
+     * backup; the manifest leaves out the others too.
+     */
+    fun dataDirectory(context: Context): File = File(context.noBackupFilesDir, "core").apply { mkdirs() }
 
     /** `core/usir-platform/src/android.rs`. */
     @JvmStatic
