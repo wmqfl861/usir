@@ -160,6 +160,10 @@
   "@messagesNoticeReport": {
     "description": "Kind of notice: a member of a community that the user manages reported something."
   },
+  "messagesNoticeReportUnanswered": "举报没有回音",
+  "@messagesNoticeReportUnanswered": {
+    "description": "Kind of notice: for a week no phone of the owner or an admin of a community has confirmed that it has the user's report."
+  },
   "messagesNoticeIdentity": "对方的身份变了",
   "@messagesNoticeIdentity": {
     "description": "Kind of notice: the encryption identity of a contact changed."

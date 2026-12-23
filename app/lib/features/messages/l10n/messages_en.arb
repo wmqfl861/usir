@@ -34,6 +34,7 @@
   "messagesNoticeRequest": "Chat request",
   "messagesNoticeApplication": "Application to join",
   "messagesNoticeReport": "New report",
+  "messagesNoticeReportUnanswered": "No answer to your report",
   "messagesNoticeIdentity": "Identity changed",
   "messagesNoticeAnnouncement": "Server announcement",
   "messagesNoticeAbout": "{what}: {whom}",

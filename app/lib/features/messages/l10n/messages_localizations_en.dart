@@ -147,6 +147,9 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesNoticeReport => 'New report';
 
   @override
+  String get messagesNoticeReportUnanswered => 'No answer to your report';
+
+  @override
   String get messagesNoticeIdentity => 'Identity changed';
 
   @override

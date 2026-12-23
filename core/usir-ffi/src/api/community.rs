@@ -14,9 +14,9 @@
 //! completing the channel invitations of the reconciler's waiting list,
 //! managing the community and the user's nickname in it; and each channel's
 //! conversation, with which the community shares its notifications. The
-//! group files and the pinned announcements are here so that the app can
-//! draw them. The community's picture, that of the user in it, and reports
-//! come later.
+//! group files, the pinned announcements, the reports and the pictures of
+//! the community and of the user in it are here so that the app can draw
+//! them.
 //!
 //! The member list gives every member an opaque handle and shows account
 //! IDs only to the owner and admins, so that the list does not hand out
@@ -50,8 +50,22 @@
 //! - `USIR_COMMUNITY_INVALID_STATE`: anything else a server refused.
 //!
 //! The notices of [`crate::api::app::UsirApp`] about a community,
-//! `NoticeKind::JoinRequest` and `NoticeKind::Report`, have its
-//! `community_id` as their `subject_id`.
+//! `NoticeKind::JoinRequest`, `NoticeKind::Report` and
+//! `NoticeKind::ReportUnanswered`, have its `community_id` as their
+//! `subject_id`.
+//!
+//! # Pictures
+//!
+//! The community's picture ([`CommunityChange::Picture`]) and the user's own
+//! in it ([`Community::set_avatar`]) come from an image file, which the app
+//! has cut to a square; its path is as in [`crate::api::backup`]. The core
+//! library scales the picture down, drops everything else that the file
+//! says, such as where it was taken, and uploads it. Neither is encrypted:
+//! whoever sees the community sees them.
+//! Both count towards the community's file space ([`FileSpace`]). Besides
+//! the errors above they fail with `USIR_COMMUNITY_PICTURE_UNSUPPORTED`
+//! (`InvalidInput`) for a file that the core library cannot read as a
+//! picture, and with `USIR_MEDIA_QUOTA_EXCEEDED` when there is no room.
 //!
 //! # Group files and pinned announcements
 //!
@@ -71,6 +85,33 @@
 //! take in this community) or `account` (all files of the account), and
 //! `limit_bytes` is how much there is. `USIR_MEDIA_TOO_LARGE` is a file over
 //! the size that the server takes (`Conversation::file_route` tells before).
+//!
+//! # Reports to the owner and admins
+//!
+//! A member reports another one, or one message of theirs, to the owner and
+//! the admins ([`Community::report`]). The app first shows who will get it
+//! ([`Community::report_recipients`]) and says that they see who reports.
+//! Whoever is reported is not among them, not even as the owner. Where
+//! nobody is left, or the community itself is the trouble, the operators of
+//! servers take a report ([`crate::api::reports::ReportsApi`]).
+//!
+//! The report goes from phone to phone, end-to-end encrypted: no server can
+//! read it. It names the message and has nothing of it, because the
+//! recipients see the channels themselves. The phone first makes sure who
+//! each of them is, as under "Who gets the earlier messages" below, also in
+//! an open community, and sends nothing to somebody it cannot be sure of
+//! (`ReportDelivery::HeldBack`); the others get it all the same.
+//!
+//! The phone sends it again after an hour, after six and then every day, to
+//! everyone whom it is for, so that it also reaches somebody who changed
+//! phones in between. It stops once the app of one of them has confirmed
+//! that it has the report, and after a week.
+//!
+//! The owner and the admins find the reports in
+//! [`Community::received_reports`], each on their own phone: that one of
+//! them has dealt with it does not show with the others. A report goes off
+//! the list 30 days after it was dealt with, and all of them do once the
+//! user is neither the owner nor an admin any more.
 //!
 //! Errors besides those of every module (`USIR_CLIENT_*`): `M_FORBIDDEN`
 //! (`Forbidden`) when the account may not do this in the community, by its
@@ -131,6 +172,7 @@ use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
 use crate::api::conversation::{Conversation, MessageView, MuteState};
+use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
@@ -226,10 +268,11 @@ pub enum CommunityAction {
     UploadFile,
     /// Post in chat channels.
     PostInChat,
-    /// Set one's nickname in this community ([`Community::set_nickname`]),
-    /// and later one's picture.
+    /// Set one's nickname and picture in this community
+    /// ([`Community::set_nickname`], [`Community::set_avatar`]).
     SetCommunityProfile,
-    /// Report a member or a message to the owner and admins.
+    /// Report a member or a message to the owner and admins
+    /// ([`Community::report`]).
     Report,
     /// Leave the community.
     Leave,
@@ -602,6 +645,10 @@ pub struct CommunityView {
     /// members see instead of the name in the user's global profile; `None`
     /// without one, and until the device knows.
     pub nickname: Option<String>,
+    /// The picture the current user set for this community, an `mxc://` URI,
+    /// which its members see instead of the one in the user's global
+    /// profile; `None` without one, and until the device knows.
+    pub own_avatar: Option<String>,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
     /// The other settings; `None` until they are known.
@@ -800,6 +847,11 @@ pub enum CommunityChange {
     Description {
         /// At most 1000 characters; `None` takes it away.
         description: Option<String>,
+    },
+    /// The picture; see "Pictures" in the module documentation.
+    Picture {
+        /// The image file; `None` takes the picture away.
+        path: Option<String>,
     },
     /// How people join. From [`JoinMode::Open`] to another every channel
     /// becomes end-to-end encrypted, and there is no way back to open, which
@@ -1302,6 +1354,96 @@ impl Community {
     /// see [`CommunityAction::SetCommunityProfile`].
     pub async fn set_nickname(&self, nickname: Option<String>) -> Result<(), UsirError> {
         let _ = nickname;
+        Err(self.not_yet())
+    }
+
+    /// Gives the user a picture in this community, from the image file
+    /// `path`, or takes it away for `None`: they then show with the picture
+    /// of their global profile again. See "Pictures" above; otherwise as
+    /// [`Self::set_nickname`].
+    pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
+        let _ = path;
+        Err(self.not_yet())
+    }
+
+    /// Who gets a report of `target`: the owner and the admins, the owner
+    /// first, without the user and whoever is reported. Empty when nobody is
+    /// left. For the members ([`CommunityAction::Report`]); anyone else gets
+    /// `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` when the member or
+    /// the message is not there.
+    pub async fn report_recipients(&self, target: ReportTarget) -> Result<Vec<ReportPerson>, UsirError> {
+        let _ = target;
+        Err(self.not_yet())
+    }
+
+    /// Reports a member or a message to the owner and admins, with a
+    /// comment of at most 1000 characters.
+    ///
+    /// Returns once the phone has the report and has tried to send it to
+    /// each of them, with how far it got: without a network it still
+    /// succeeds, and the report goes out later. It then is in
+    /// [`Self::sent_reports`].
+    ///
+    /// For the members ([`CommunityAction::Report`]). Fails, with nothing
+    /// kept or sent, with `USIR_CLIENT_INVALID_INPUT` for a comment that is
+    /// too long and for the user or a message of theirs, with
+    /// `USIR_CLIENT_NOT_FOUND` when the member or the message is not there,
+    /// with `USIR_COMMUNITY_REPORT_NO_RECIPIENT` (`Conflict`) when
+    /// [`Self::report_recipients`] is empty, and with
+    /// `USIR_COMMUNITY_TOO_MANY_REPORTS` (`RateLimited`) after 20 reports in
+    /// this community within a day.
+    pub async fn report(
+        &self,
+        target: ReportTarget,
+        reason: ReportReason,
+        comment: Option<String>,
+    ) -> Result<SentReport, UsirError> {
+        let _ = (target, reason, comment);
+        Err(self.not_yet())
+    }
+
+    /// The reports that the user sent to the owner and admins, the latest
+    /// first: those there are now, then all of them again after every
+    /// change. Never fails. One goes off the list 30 days after it was sent,
+    /// and with [`Self::dismiss_report`].
+    pub fn sent_reports(&self, sink: StreamSink<Vec<SentReport>>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// Takes a report off [`Self::sent_reports`], for example once the user
+    /// has seen that nobody confirmed it. The phone sends it no more; who has
+    /// it keeps it. Does nothing for one that is not in the list.
+    pub async fn dismiss_report(&self, report_id: String) -> Result<(), UsirError> {
+        let _ = report_id;
+        Err(self.not_yet())
+    }
+
+    /// The user is sure that the encryption identity of a recipient is the
+    /// person's own, after a report was held back from them with
+    /// `USIR_COMMUNITY_IDENTITY_CHANGED` or
+    /// `USIR_COMMUNITY_IDENTITY_NO_RECORD`. `handle` is
+    /// [`ReportPerson::handle`]. What was held back goes out to them right
+    /// away. Fails as [`Self::confirm_identity`] does.
+    pub async fn confirm_recipient(&self, handle: String) -> Result<(), UsirError> {
+        let _ = handle;
+        Err(self.not_yet())
+    }
+
+    /// The reports that the user got as the owner or an admin: the whole
+    /// list first, then every change. Never fails: empty for anyone else.
+    /// While one of them is not dealt with, there is a notice as well
+    /// (`NoticeKind::Report`).
+    pub fn received_reports(&self, sink: StreamSink<Vec<ReceivedReportListDiff>>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// The user has dealt with a report that came in, or has not after all.
+    /// Only this phone knows. Fails with `USIR_CLIENT_NOT_FOUND` for one
+    /// that is not in the list (any more).
+    pub async fn set_report_done(&self, report_id: String, done: bool) -> Result<(), UsirError> {
+        let _ = (report_id, done);
         Err(self.not_yet())
     }
 

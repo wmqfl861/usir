@@ -303,6 +303,12 @@ abstract class MessagesLocalizations {
   /// **'新的举报'**
   String get messagesNoticeReport;
 
+  /// Kind of notice: for a week no phone of the owner or an admin of a community has confirmed that it has the user's report.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报没有回音'**
+  String get messagesNoticeReportUnanswered;
+
   /// Kind of notice: the encryption identity of a contact changed.
   ///
   /// In zh, this message translates to:

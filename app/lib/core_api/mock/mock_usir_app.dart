@@ -12,6 +12,7 @@ import '../generated/api/diagnostics.dart';
 import '../generated/api/directory.dart';
 import '../generated/api/error.dart';
 import '../generated/api/push.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import 'mock_auth.dart';
@@ -21,6 +22,7 @@ import 'mock_communities.dart';
 import 'mock_diagnostics.dart';
 import 'mock_directory.dart';
 import 'mock_push.dart';
+import 'mock_reports.dart';
 import 'mock_security.dart';
 import 'mock_settings.dart';
 import 'mock_support.dart';
@@ -63,6 +65,7 @@ class MockUsirApp with MockOpaque implements UsirApp {
     MockChatsApi? chats,
     MockCommunitiesApi? communities,
     MockDirectoryApi? directory,
+    MockReportsApi? reports,
     MockSettingsApi? settings,
     MockSecurityApi? security,
     MockBackupApi? backup,
@@ -84,6 +87,7 @@ class MockUsirApp with MockOpaque implements UsirApp {
        chatsApi = chats ?? MockChatsApi(),
        communitiesApi = communities ?? MockCommunitiesApi(),
        directoryApi = directory ?? MockDirectoryApi(),
+       reportsApi = reports ?? MockReportsApi(),
        settingsApi = settings ?? MockSettingsApi(),
        securityApi = security ?? MockSecurityApi(),
        backupApi = backup ?? MockBackupApi(),
@@ -103,6 +107,10 @@ class MockUsirApp with MockOpaque implements UsirApp {
       ..phone = this.phone
       ..onTrusted = chatsApi.trustPeer;
     backupApi.phone = this.phone;
+    reportsApi
+      ..communities = communitiesApi
+      ..directory = directoryApi
+      ..chats = chatsApi;
   }
 
   /// The version the mock core reports.
@@ -146,6 +154,7 @@ class MockUsirApp with MockOpaque implements UsirApp {
   final MockChatsApi chatsApi;
   final MockCommunitiesApi communitiesApi;
   final MockDirectoryApi directoryApi;
+  final MockReportsApi reportsApi;
   final MockSettingsApi settingsApi;
   final MockSecurityApi securityApi;
   final MockBackupApi backupApi;
@@ -251,6 +260,9 @@ class MockUsirApp with MockOpaque implements UsirApp {
 
   @override
   DirectoryApi directory() => directoryApi;
+
+  @override
+  ReportsApi reports() => reportsApi;
 
   @override
   SettingsApi settings() => settingsApi;

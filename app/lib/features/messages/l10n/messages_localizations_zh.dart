@@ -128,6 +128,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoticeReport => '新的举报';
 
   @override
+  String get messagesNoticeReportUnanswered => '举报没有回音';
+
+  @override
   String get messagesNoticeIdentity => '对方的身份变了';
 
   @override

@@ -6,8 +6,10 @@ import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/task.dart';
 import 'mock_conversation.dart';
+import 'mock_reports.dart';
 import 'mock_support.dart';
 import 'mock_task.dart';
 
@@ -84,6 +86,13 @@ abstract final class MockCommunityErrors {
     kind: ErrorKind.invalidInput,
     code: 'M_TOO_LARGE',
     message: 'the daily budget of system files is spent (mock core)',
+  );
+
+  /// The file is no picture that the core library knows.
+  static const pictureUnsupported = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_COMMUNITY_PICTURE_UNSUPPORTED',
+    message: 'the file is no picture (mock core)',
   );
 
   /// As many announcements are pinned as there can be.
@@ -425,6 +434,9 @@ class MockInviteTask with MockOpaque implements InviteTask {
 /// there before the app opens it, or open it and let messages come in.
 /// [olderFiles], [fileSpaceLimit] and [setOtherFiles] say the rest about the
 /// files, and [pinned] is what the owner and admins pinned.
+///
+/// The reports to the owner and admins are in [reports], with what tests do
+/// with them.
 class MockCommunity with MockOpaque implements Community {
   MockCommunity(
     CommunityView view, {
@@ -513,9 +525,9 @@ class MockCommunity with MockOpaque implements Community {
   /// full.
   UsirError? approvalError;
 
-  /// What the check of who an account is ends with in an encrypted
-  /// community, by account; for those not in here it passes.
-  /// [MockCommunityErrors.identityChanged] and
+  /// What the check of who an account is ends with, by account, before it is
+  /// invited into an encrypted community and before a report goes to it; for
+  /// those not in here it passes. [MockCommunityErrors.identityChanged] and
   /// [MockCommunityErrors.identityNoRecord] go once the app confirms the
   /// identity, any other one when the test takes it out.
   final Map<String, UsirError> identityProblems = {};
@@ -536,10 +548,14 @@ class MockCommunity with MockOpaque implements Community {
   /// The tasks started so far, the latest last.
   final List<MockInviteTask> inviteTasks = [];
 
-  /// What a server refuses the next changes, removals, bans and nicknames
-  /// with, for example [MockCommunityErrors.limitExceeded]; `null` takes
-  /// them.
+  /// What a server refuses the next changes, removals, bans, nicknames and
+  /// pictures with, for example [MockCommunityErrors.limitExceeded]; `null`
+  /// takes them.
   UsirError? changeError;
+
+  /// The files that are no pictures for [setAvatar] and for a
+  /// [CommunityChange_Picture].
+  final Set<String> unsupportedPictures = {};
 
   /// Whether the community's server confirms changes. While it does not,
   /// they give [ChangeEffect.unconfirmed] and wait in [unconfirmed].
@@ -548,6 +564,14 @@ class MockCommunity with MockOpaque implements Community {
   /// The changes the community's server has not confirmed, the oldest
   /// first.
   final List<CommunityChange> unconfirmed = [];
+
+  /// The reports to the owner and admins: those that the user sent, and
+  /// those that the user got.
+  late final reports = MockCommunityReports(
+    this,
+    clock: _clock,
+    asksAbout: _ask,
+  );
 
   /// Ends once the tasks started so far have.
   Future<void> _lastTask = Future.value();
@@ -604,6 +628,11 @@ class MockCommunity with MockOpaque implements Community {
   /// the global profile.
   String? _globalName;
 
+  /// The picture of the global profile, which the member list has while the
+  /// user has none in the community.
+  String? _globalAvatar;
+  int _lastPicture = 0;
+
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
   /// The community.
@@ -622,6 +651,7 @@ class MockCommunity with MockOpaque implements Community {
     }
     // The server may have created the channel only now.
     if (_listed.isNotEmpty) _showMessages();
+    reports.refresh();
     onViewChanged?.call(this);
   }
 
@@ -830,6 +860,7 @@ class MockCommunity with MockOpaque implements Community {
     if (error != null) throw error;
     identityProblems.remove(userId);
     _confirmed.add(userId);
+    reports.sendHeldBack(userId);
   }
 
   @override
@@ -971,6 +1002,65 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   @override
+  Future<void> setAvatar({String? path}) async {
+    _need(CommunityAction.setCommunityProfile);
+    final picture = _picture(path);
+    if (changeError case final error?) throw error;
+    final entry = _entry(userId);
+    if (current.ownAvatar == null) _globalAvatar = entry?.avatar;
+    current = copyView(current, ownAvatar: () => picture);
+    if (entry == null) return;
+    updateMember(copyMember(entry, avatar: () => picture ?? _globalAvatar));
+  }
+
+  /// The address of the picture in the file [path] once it is uploaded.
+  String? _picture(String? path) {
+    if (path == null) return null;
+    if (unsupportedPictures.contains(path)) {
+      throw MockCommunityErrors.pictureUnsupported;
+    }
+    return 'mxc://${current.serverName}/mock-picture-${++_lastPicture}';
+  }
+
+  // Reports to the owner and admins.
+
+  @override
+  Future<List<ReportPerson>> reportRecipients({
+    required ReportTarget target,
+  }) async => reports.recipientsOf(target);
+
+  @override
+  Future<SentReport> report({
+    required ReportTarget target,
+    required ReportReason reason,
+    String? comment,
+  }) async => reports.send(target, reason, comment);
+
+  @override
+  Stream<List<SentReport>> sentReports() => reports.sentStream();
+
+  @override
+  Future<void> dismissReport({required String reportId}) async =>
+      reports.dismiss(reportId);
+
+  @override
+  Future<void> confirmRecipient({required String handle}) async {
+    final user = memberOrGone(handle)?.userId;
+    if (user == null) throw MockErrors.notFound;
+    await confirmIdentity(userId: user);
+  }
+
+  @override
+  Stream<List<ReceivedReportListDiff>> receivedReports() =>
+      reports.receivedStream();
+
+  @override
+  Future<void> setReportDone({
+    required String reportId,
+    required bool done,
+  }) async => reports.setDone(reportId, done: done);
+
+  @override
   Future<void> removeMember({required String userId, String? reason}) async {
     _needOn(MemberAction.remove, userId);
     _checkReason(reason);
@@ -1016,7 +1106,9 @@ class MockCommunity with MockOpaque implements Community {
   /// is out of bounds or that no server takes.
   void _check(CommunityChange change) {
     switch (change) {
-      case CommunityChange_Name() || CommunityChange_Description():
+      case CommunityChange_Name() ||
+          CommunityChange_Description() ||
+          CommunityChange_Picture():
         _need(CommunityAction.editProfile);
       case CommunityChange_JoinMode():
         _need(CommunityAction.changeJoinMode);
@@ -1079,6 +1171,9 @@ class MockCommunity with MockOpaque implements Community {
     };
     if (!fits) throw MockErrors.invalidInput;
     switch (change) {
+      case CommunityChange_Picture(:final path)
+          when unsupportedPictures.contains(path):
+        throw MockCommunityErrors.pictureUnsupported;
       case CommunityChange_JoinMode(:final joinMode):
         if (_encrypted && joinMode == JoinMode.open) {
           throw MockCommunityErrors.unsupportedChange;
@@ -1156,6 +1251,8 @@ class MockCommunity with MockOpaque implements Community {
     CommunityChange_Name(:final name) => current.name == name.trim(),
     CommunityChange_Description(:final description) =>
       (current.description ?? '') == (description ?? '').trim(),
+    CommunityChange_Picture(:final path) =>
+      path == null && current.avatar == null,
     CommunityChange_JoinMode(:final joinMode) => current.joinMode == joinMode,
     CommunityChange_Retention(:final days) => _settings.retentionDays == days,
     CommunityChange_HistoryVisible(:final visible) =>
@@ -1192,10 +1289,13 @@ class MockCommunity with MockOpaque implements Community {
     CommunityChange_Dissolve() => false,
   };
 
-  /// What the community's server may reject; `null` for the name and the
-  /// description, which are in effect with the account's own server.
+  /// What the community's server may reject; `null` for the name, the
+  /// description and the picture, which are in effect with the account's own
+  /// server.
   static CommunityPart? _partOf(CommunityChange change) => switch (change) {
-    CommunityChange_Name() || CommunityChange_Description() => null,
+    CommunityChange_Name() ||
+    CommunityChange_Description() ||
+    CommunityChange_Picture() => null,
     CommunityChange_JoinMode() ||
     CommunityChange_Retention() ||
     CommunityChange_HistoryVisible() ||
@@ -1238,6 +1338,9 @@ class MockCommunity with MockOpaque implements Community {
       case CommunityChange_Description(:final description):
         final text = description?.trim() ?? '';
         current = copyView(view, description: () => text.isEmpty ? null : text);
+      case CommunityChange_Picture(:final path):
+        final picture = _picture(path);
+        current = copyView(view, avatar: () => picture);
       case CommunityChange_JoinMode(:final joinMode):
         final listing = settings.listing;
         _update(
@@ -1540,7 +1643,7 @@ class MockCommunity with MockOpaque implements Community {
     _list(ChannelKind.files);
     final usage = [
       for (final MapEntry(key: handle, value: bytes) in _fileBytes().entries)
-        if (_whoHas(handle) case final entry? when bytes > 0)
+        if (memberOrGone(handle) case final entry? when bytes > 0)
           MemberFileUsage(
             handle: handle,
             userId: entry.userId!,
@@ -1678,17 +1781,26 @@ class MockCommunity with MockOpaque implements Community {
     }
     final here = userId.substring(userId.indexOf(':'));
     return bytes..removeWhere(
-      (handle, _) => !(_whoHas(handle)?.userId?.endsWith(here) ?? false),
+      (handle, _) => !(memberOrGone(handle)?.userId?.endsWith(here) ?? false),
     );
   }
 
   String? get _ownHandle => _entry(userId)?.handle;
 
   /// The member with [handle], also of those who left.
-  MemberEntry? _whoHas(String handle) {
+  MemberEntry? memberOrGone(String handle) {
     final index = _members.indexWhere((m) => m.handle == handle);
     return index < 0 ? _gone[handle] : _members.items[index];
   }
+
+  /// The handle of the account [user], also of one that left.
+  String? handleOf(String user) =>
+      (_entry(user) ?? _gone.values.where((m) => m.userId == user).lastOrNull)
+          ?.handle;
+
+  /// The message that [message] names, if its channel has it here.
+  MessageView? messageIn(ChannelMessage message) =>
+      channels[message.channel]?.message(message.messageId);
 
   @override
   Future<void> setMuted({required bool muted}) async {
@@ -1776,6 +1888,7 @@ class MockCommunity with MockOpaque implements Community {
       from: known == null ? null : index,
       before: _memberBefore,
     );
+    reports.refresh();
     return entry.handle;
   }
 
@@ -1785,6 +1898,7 @@ class MockCommunity with MockOpaque implements Community {
     final index = _members.indexWhere((m) => m.handle == entry.handle);
     if (index < 0) throw MockErrors.notFound;
     _members.place(entry, from: index, before: _memberBefore);
+    reports.refresh();
   }
 
   /// The member with [handle] leaves the community.
@@ -1799,6 +1913,7 @@ class MockCommunity with MockOpaque implements Community {
     final entry = _members.items[index];
     _gone[entry.handle] = entry;
     _members.removeAt(index);
+    reports.refresh();
   }
 
   /// An application arrives, after the older ones.
@@ -2061,6 +2176,7 @@ class MockCommunity with MockOpaque implements Community {
   static MemberEntry copyMember(
     MemberEntry member, {
     String? Function()? displayName,
+    String? Function()? avatar,
     CommunityRole? role,
     int? Function()? mutedUntilMs,
     List<MemberAction>? actions,
@@ -2070,7 +2186,7 @@ class MockCommunity with MockOpaque implements Community {
     isMe: member.isMe,
     invited: member.invited,
     displayName: displayName == null ? member.displayName : displayName(),
-    avatar: member.avatar,
+    avatar: avatar == null ? member.avatar : avatar(),
     role: role ?? member.role,
     mutedUntilMs: mutedUntilMs == null ? member.mutedUntilMs : mutedUntilMs(),
     actions: actions ?? member.actions,
@@ -2089,6 +2205,7 @@ class MockCommunity with MockOpaque implements Community {
     String? Function()? reason,
     CommunityRole? role,
     String? Function()? nickname,
+    String? Function()? ownAvatar,
     JoinMode? joinMode,
     CommunitySettings? settings,
     List<ChannelView>? channels,
@@ -2110,6 +2227,7 @@ class MockCommunity with MockOpaque implements Community {
     reason: reason == null ? view.reason : reason(),
     role: role ?? view.role,
     nickname: nickname == null ? view.nickname : nickname(),
+    ownAvatar: ownAvatar == null ? view.ownAvatar : ownAvatar(),
     joinMode: joinMode ?? view.joinMode,
     settings: settings ?? view.settings,
     channels: channels ?? view.channels,

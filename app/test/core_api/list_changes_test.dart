@@ -6,6 +6,7 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/list_changes.dart';
 
 /// Checks [apply] with the four changes that the list's own type makes.
@@ -27,10 +28,10 @@ void _checks<T, D>(
   expect(items, [a, c, b]);
   apply(items, insert(3, a));
   expect(items, [a, c, b, a]);
-  apply(items, update(0, b));
-  expect(items, [b, c, b, a]);
-  apply(items, remove(2));
-  expect(items, [b, c, a]);
+  apply(items, update(1, b));
+  expect(items, [a, b, b, a]);
+  apply(items, remove(3));
+  expect(items, [a, b, b]);
   // The core's own list stays as it is.
   expect(given, [a, b]);
 });
@@ -131,5 +132,27 @@ void main() {
     insert: (index, item) => GroupFileListDiff.insert(index: index, item: item),
     update: (index, item) => GroupFileListDiff.update(index: index, item: item),
     remove: (index) => GroupFileListDiff.remove(index: index),
+  );
+  _checks(
+    'received reports',
+    applyReceivedReportChange,
+    samples: [
+      for (final id in ['a', 'b', 'c'])
+        ReceivedReport(
+          reportId: id,
+          reporter: const ReportPerson(handle: 'h'),
+          unconfirmed: false,
+          reason: ReportReason.spam,
+          sentAtMs: 0,
+          receivedAtMs: 0,
+          done: false,
+        ),
+    ],
+    reset: (items) => ReceivedReportListDiff.reset(items: items),
+    insert: (index, item) =>
+        ReceivedReportListDiff.insert(index: index, item: item),
+    update: (index, item) =>
+        ReceivedReportListDiff.update(index: index, item: item),
+    remove: (index) => ReceivedReportListDiff.remove(index: index),
   );
 }
