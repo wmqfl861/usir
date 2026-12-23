@@ -100,6 +100,12 @@ class _CodeScannerState extends State<CodeScanner> {
     final camera = _camera = _system!.openCamera();
     _codes = camera.codes.listen(_onSeen);
     _looking = true;
+    // As after a break: another page may have covered this one while it worked
+    // on the code.
+    if (_given != null) {
+      _givenBefore = true;
+      _forgetLater();
+    }
   }
 
   void _close() {
