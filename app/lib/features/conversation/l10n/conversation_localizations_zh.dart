@@ -412,4 +412,100 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationClosed => '现在不能在这里发消息。';
+
+  @override
+  String get conversationScrollTest => '长列表测试';
+
+  @override
+  String conversationScrollTestText(String count, int minutes) {
+    return 'App 会自己滚动一段有 $count 条消息的会话，量出每一帧要多久。大约 $minutes 分钟。消息都是编造的。';
+  }
+
+  @override
+  String get conversationScrollTestBefore =>
+      '开始之前，请把手机自动锁屏的时间调到 5 分钟以上，并且关掉省电模式。滚动的时候不要切到别的 App。';
+
+  @override
+  String get conversationScrollTestDebug => '这是调试用的版本，比正式的版本慢很多，量出来的数不能算。';
+
+  @override
+  String get conversationScrollTestStart => '开始';
+
+  @override
+  String get conversationScrollTestStop => '停止';
+
+  @override
+  String get conversationScrollTestAgain => '再测一次';
+
+  @override
+  String get conversationScrollTestCopy => '复制结果';
+
+  @override
+  String get conversationScrollTestPassed => '通过';
+
+  @override
+  String conversationScrollTestPassedText(String share, String limit) {
+    return '超时的帧占 $share，没有超过 $limit。';
+  }
+
+  @override
+  String get conversationScrollTestFailed => '没有通过';
+
+  @override
+  String conversationScrollTestFailedText(String share, String limit) {
+    return '超时的帧占 $share，超过了 $limit。';
+  }
+
+  @override
+  String get conversationScrollTestUnfinished => '没有测完';
+
+  @override
+  String get conversationScrollTestUnfinishedText => '中途停下了，所以没有结果。';
+
+  @override
+  String get conversationScrollTestFrames => '帧数';
+
+  @override
+  String conversationScrollTestLate(String milliseconds) {
+    return '超过 $milliseconds 毫秒的帧';
+  }
+
+  @override
+  String get conversationScrollTestPrepare => '准备一帧';
+
+  @override
+  String get conversationScrollTestDraw => '画出一帧';
+
+  @override
+  String conversationScrollTestSpread(String median, String p99, String worst) {
+    return '一半在 $median 毫秒以内，99% 在 $p99 毫秒以内，最长 $worst 毫秒';
+  }
+
+  @override
+  String get conversationScrollTestScreen => '屏幕刷新率';
+
+  @override
+  String conversationScrollTestHertz(int rate) {
+    return '$rate Hz';
+  }
+
+  @override
+  String get conversationScrollTestTime => '用时';
+
+  @override
+  String conversationScrollTestSeconds(int seconds) {
+    return '$seconds 秒';
+  }
+
+  @override
+  String get conversationScrollTestMemory => '占用的内存';
+
+  @override
+  String conversationScrollTestMemoryText(
+    String before,
+    String most,
+    String after,
+  ) {
+    return '开始 $before，最高 $most，结束 $after';
+  }
 }
