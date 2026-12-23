@@ -262,6 +262,16 @@ check_tools() {
   fi
 }
 
+check_release() {
+  local missing
+  missing=$(first_missing pytest playwright cryptography nacl)
+  if [ -n "$missing" ]; then
+    skip release "pip install -r tools/release/requirements.txt (no module $missing)"
+    return
+  fi
+  step "signing page" python3 -m pytest -q -p no:cacheprovider tools/release
+}
+
 if ! py_has yaml; then
   echo "tools/check.sh needs PyYAML: pip install -r tools/requirements.txt" >&2
   exit 2

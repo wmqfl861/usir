@@ -40,6 +40,14 @@ def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> 
     assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
 
+def test_the_signing_page_has_its_own_pipeline() -> None:
+    config = load_config()
+    assert select(config, ["tools/release/sign.html"]) == ["tools", "release"]
+    assert select(config, [".github/workflows/release.yml"]) == ["tools", "release"]
+    assert "release" in select(config, ["contracts/testvectors/server-release/manifest.json"])
+    assert "release" not in select(config, ["tools/ci/owners.py", "contracts/testvectors/links/links.json"])
+
+
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
@@ -54,6 +62,7 @@ def test_the_directory_has_its_own_pipeline() -> None:
         "server",
         "directory",
         "core",
+        "release",
     ]
 
 
