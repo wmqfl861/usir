@@ -2,11 +2,13 @@
 
 //! Key identities, from what the app calls to the session that it hears of.
 
+use usir_core::backup_files;
+use usir_security::backup::body::{BackupSecrets, Front};
 use usir_security::backup::codes as backup_codes;
 use usir_security::stored_key::codes as key_codes;
-use usir_types::UsirError;
 use usir_types::error_codes::USIR_AUTH_KEY_NOT_REGISTERED;
 use usir_types::identity::codes as identity_codes;
+use usir_types::{UserId, UsirError};
 
 use super::*;
 use crate::api::auth::MnemonicLanguage;
@@ -194,6 +196,31 @@ async fn a_key_file_logs_in() {
     assert_eq!(file.info(), of_another);
     new.auth.log_out(true).await.unwrap();
     assert_eq!(file.info(), of_another);
+}
+
+#[tokio::test]
+async fn only_a_key_logs_in() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let path = phone.file("backup.usir");
+    let of_a_mail_account = Front {
+        user_id: UserId::new("@ualice:fake.usir.test"),
+        created: world.clock.now(),
+        identity: None,
+        secrets: BackupSecrets::default(),
+    };
+    let rng = Arc::new(SeededRng::new(1));
+    let written = backup_files::write_front(path.clone().into(), of_a_mail_account, PASSWORD, rng);
+    written.await.unwrap();
+    let backup = phone.backup();
+    let file = backup.open_backup(path.clone(), PASSWORD.to_owned()).await.unwrap();
+    assert!(!file.info().can_log_in && !file.info().key_file);
+    assert_eq!(code(file.log_in().await), backup_codes::NO_KEY);
+
+    // Whose a file is that is opened now, nobody can tell yet.
+    phone.log_in(&world, "alice@mail.test").await;
+    let refused = backup.open_backup(path, PASSWORD.to_owned()).await;
+    assert_eq!(refused.err().unwrap().kind, ErrorKind::Unsupported);
 }
 
 #[tokio::test]

@@ -5,8 +5,8 @@
 //! real puzzles, real signatures, codes from the mail inbox and from the
 //! stand-in for text messages, identity tokens from those for Google and
 //! Apple, Matrix devices that log in with the result, and communities on this
-//! server and on the second one. And the account on a phone ([`account`]) with
-//! that server.
+//! server and on the second one. And the account on a phone ([`account`]) and
+//! signing up and in with a key identity ([`keys`]) with that server.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -15,6 +15,7 @@
 //! accounts, because the servers keep their data.
 
 mod account;
+mod keys;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};

@@ -40,13 +40,13 @@ impl Servers for SynapseHarness {
 }
 
 /// A phone: its data stays in a directory while the app is closed.
-struct Phone {
-    dir: TempDir,
+pub(super) struct Phone {
+    pub(super) dir: TempDir,
     server: Arc<SynapseHarness>,
 }
 
 impl Phone {
-    fn new(server: &Arc<SynapseHarness>) -> Self {
+    pub(super) fn new(server: &Arc<SynapseHarness>) -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
             server: server.clone(),
@@ -54,7 +54,7 @@ impl Phone {
     }
 
     /// The app starts.
-    async fn open(&self) -> Account {
+    pub(super) async fn open(&self) -> Account {
         loop {
             let parts = Parts {
                 data_dir: self.dir.path().to_owned(),
@@ -78,17 +78,17 @@ impl Phone {
     }
 
     /// How many archives and devices are on the phone.
-    fn places(&self) -> (usize, usize) {
+    pub(super) fn places(&self) -> (usize, usize) {
         let count = |kind: &str| std::fs::read_dir(self.dir.path().join(kind)).map_or(0, Iterator::count);
         (count("archive"), count("matrix"))
     }
 }
 
-fn stands(state: &State) -> (Phase, Option<Reason>) {
+pub(super) fn stands(state: &State) -> (Phase, Option<Reason>) {
     (state.phase, state.reason)
 }
 
-async fn take_note(account: &Account) {
+pub(super) async fn take_note(account: &Account) {
     let note = Mutation::SetSetting {
         key: NOTE.to_owned(),
         value: Some(json!("hello")),
@@ -96,12 +96,12 @@ async fn take_note(account: &Account) {
     account.state().archive.unwrap().commit(vec![note]).await.unwrap();
 }
 
-async fn has_note(account: &Account) -> bool {
+pub(super) async fn has_note(account: &Account) -> bool {
     account.state().archive.unwrap().setting(NOTE).await.unwrap() == Some(json!("hello"))
 }
 
 /// Waits for what the server and the phone do in the background.
-async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
+pub(super) async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
     for _ in 0..200 {
         if so().await {
             return;
@@ -112,7 +112,7 @@ async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
 }
 
 /// The devices that the server lists for the account.
-async fn devices_of(state: &State) -> Vec<String> {
+pub(super) async fn devices_of(state: &State) -> Vec<String> {
     let devices = state.login.as_ref().unwrap().device.matrix.logged_in_devices();
     let devices = devices.await.unwrap().into_iter();
     devices.map(|device| device.device_id.into_string()).collect()
