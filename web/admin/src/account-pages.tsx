@@ -273,7 +273,7 @@ function AccountEntry({
           onSubmit={(note) => run("PUT", `${path}/suspension`, withNote(note))}
           onCancel={() => setAction(null)}
         >
-          <p class="hint">{A.suspendHint}</p>
+          <Hints of={A.suspendHints} />
         </NoteForm>
       )}
       {action === "note" && (
@@ -306,11 +306,7 @@ function AccountEntry({
           onSubmit={removeGuard}
           onCancel={() => setAction(null)}
         >
-          {A.guardHints.map((hint) => (
-            <p class="hint" key={hint}>
-              {hint}
-            </p>
-          ))}
+          <Hints of={A.guardHints} />
         </NoteForm>
       )}
       {action === null && account.state === "active" && (
@@ -342,5 +338,17 @@ function AccountEntry({
       )}
       {account.state === "deactivated" && <p class="hint">{A.final}</p>}
     </article>
+  );
+}
+
+function Hints({ of }: { of: readonly string[] }) {
+  return (
+    <>
+      {of.map((hint) => (
+        <p class="hint" key={hint}>
+          {hint}
+        </p>
+      ))}
+    </>
   );
 }

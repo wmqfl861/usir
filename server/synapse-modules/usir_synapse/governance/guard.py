@@ -82,7 +82,9 @@ class ServerGuard:
         and never part of the room's state here. Other state events of the blocked
         server pass, so that this server still sees its users leave, be banned or lose
         power, and its view of the room's state does not drift from everyone else's."""
-        if self._policy.allowed(server_of(event.sender)):
+        server = server_of(event.sender)
+        await self._policy.ready(server)
+        if self._policy.allowed(server):
             return NOT_SPAM
         if event.is_state() and not (
             event.type == MEMBER and event.content.get("membership") in ENTERING

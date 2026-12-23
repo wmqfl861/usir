@@ -70,6 +70,7 @@
 | T22 | 用错的链接一直试：猜中一个，或者让运营者自己也登录不了 | W | 令牌带 HMAC-SHA-256，猜不出来；只有错的才计数，对的从不被挡 | `auth/test_admin.py::test_tampered_links_fail`、`test_only_refusals_are_rate_limited` |
 | T23 | 两个运营者同时处理同一件事，后一个盖掉前一个 | 失误 | 处理过的举报、改过状态的社群答“已经有人处理”，页面照实说，再读一次 | `report-pages.test.tsx`“says when another operator got there first”、`directory-pages.test.tsx`“say when another operator got there first” |
 | T24 | 改一个数值，就让服务器删掉以前的内容，或者跳过申诉期：拿到会话的人做的，或者运营者打错了一个数字 | O，失误 | 把保存期改短，7 天以后才生效，比会话长得多；在那以前仍按原来的，概况页和设置页都写着，点一下就能收回。申诉期最短 7 天。只给测试用的数值（一天有多长），后台不列出，也不收。写在服务器上的配置里的不受这些限制 | `common/test_tunables.py::test_a_lower_value_that_deletes_something_waits_a_week`、`test_another_lower_value_waits_from_when_it_was_set`；`retention/test_retention.py::test_a_shorter_range_deletes_nothing_for_a_week`；`governance/test_accounts.py::test_nobody_sets_the_appeal_period_below_a_week`；`auth/test_admin.py::test_what_only_tests_change_is_neither_listed_nor_changed`；`overview-page.test.tsx`“names what will soon be kept for less time, while it can still be taken back” |
+| T25 | 运营者以为暂停了骚扰别人的账号，受害的人就安全了，其实已有的私聊没有断 | 失误 | 暂停的表单上写明：已有的私聊里消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发；该请受骚扰的人在 App 里拉黑它。自建服务器的说明里也写了。为什么断不了见 [wp10-governance](wp10-governance.md) 的 R9 | `account-pages.test.tsx`“suspends with a note; the answer replaces the entry” |
 
 ## 接受的剩余风险
 
@@ -80,7 +81,7 @@
 - R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
 - R6 浏览器自己的图片、视频解码可能有漏洞。解码放在浏览器里，是因为它本来就关在沙箱里，模块的进程没有这一层（[0007](../adr/0007-admin-console.md) 的“理由”）。运营者的浏览器要保持最新。
 - R7 不用我们的入口代理、自己搭代理的部署方，要自己照着放行名单和沙盒的规则配（T5）。安装脚本装出来的都有。
-- R8 网页在服务器上构建，用到约一百个 npm 包。锁文件保证装的是我们见过的那一份，挡不住我们在更新依赖时没看出来的坏版本（D）。更新依赖时逐个看改了什么。锁住的版本后来被查出漏洞，现在也没有人知道，见“后续工作”。
+- R8 网页在服务器上构建，用到约一百个 npm 包。锁文件保证装的是我们见过的那一份，挡不住我们在更新依赖时没看出来的坏版本（D）。更新依赖时逐个看改了什么。锁住的版本后来被查出漏洞，每天的流水线会查到，开一个 issue（`.github/workflows/advisories.yml`）；还没有公告的漏洞谁也查不到。
 - R9 备注由运营者自己写，治理日志又一直保留：写进去的姓名、号码删不掉。写备注的地方和部署说明都提醒不要写。
 - R10 有的内容本来就不该被任何人看到，运营者处理举报时却要看。是否看、怎么保护看的人，由运营者自己安排；页面不自动显示任何内容，这是能做到的。
 - R11 后台从互联网上任何地方都连得到，没有按来源地址限制，守住它的是 T1、T2 和 T22。运营者的地址固定时，可以自己在前面的防火墙或者代理上再限制 `/admin/` 和 `/_usir/admin/`。
@@ -90,5 +91,4 @@
 - WP1：只结束后台会话的命令和接口（`usir-admin logout-operators`），概况页加一个按钮。做好以后改 T13 和 R2。
 - 关闭社群改成先冻结：马上停下来，几天以后才解散，这几天里能撤销。做好以后改 T7 和 R2。
 - 签名的升级命令（[0022](../adr/0022-signed-server-releases.md)）合并以后，后台里提示的升级命令跟着换。
-- 每天查漏洞公告的流水线（`.github/workflows/advisories.yml`）只查 Rust 的依赖和服务器的各个组件，不查网页的 npm 包，也不查 Synapse 镜像里的 Python 包，提给集成值守（wp0）加上。2026-12-23 手工查过一遍：npm 的三份锁文件里没有已知的漏洞；镜像里 82 个 Python 包，有公告的三个，出问题的那一部分这里都用不到。
 - 登录和退出现在只在 Synapse 的日志里，不在治理日志里。几个人共用时可以加一个“正在登录的”列表，等有人需要再做。

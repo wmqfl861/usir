@@ -84,7 +84,8 @@ def test_a_report_shows_the_check_results_without_content(world: World) -> None:
     assert report["target"] == community()
     assert report["reason"] == "harassment" and report["state"] == "open"
     assert report["listed"] is True
-    assert report["evidence_count"] == 2 and report["verified_count"] == 2
+    assert report["evidence_count"] == 2
+    assert (report["verified_count"], report["verified_here_count"]) == (2, 2)
     assert [e["event_id"] for e in report["evidence"]] == ["$a3", "$a4"]
     for evidence in report["evidence"]:
         assert evidence["status"] == "verified" and evidence["sender"] == CAROL
@@ -264,6 +265,7 @@ def test_the_list_is_newest_first_in_pages(world: World) -> None:
         "state",
         "evidence_count",
         "verified_count",
+        "verified_here_count",
         "listed",
     }
 
@@ -363,6 +365,85 @@ def test_a_report_without_content_forgets_the_reporter_too(world: World) -> None
     assert [(r.content, r.reporter) for r in purge(world, *reports)] == [(None, ALICE)] * 2
     world.api.clock.advance(90 * DAY_MS + 1)
     assert [r.reporter for r in purge(world, *reports)] == [None, None]
+
+
+def test_nothing_of_a_private_chats_report_leads_to_who_reported(world: World) -> None:
+    """The room has two members, so its number names the reporter, and so do the numbers of
+    its events and when they were sent: they lead to the room."""
+    report_id = submit(
+        world,
+        report_body(
+            dm(DM_BOB, BOB),
+            room(DM_BOB, "$bob", "$gone"),
+            direct(
+                ("reported", 1_700_000_000_123, "滚"),
+                ("reporter", 1_700_000_000_456, "别来了"),
+            ),
+            comment="天天骂我",
+        ),
+    )
+    assert all(word in world.dump() for word in (ALICE, DM_BOB, "$bob", "1700000000123"))
+    before = get(world, report_id)
+    resolve_report(world, report_id, "action_taken", "暂停了账号")
+    world.api.clock.advance(90 * DAY_MS + 1)
+    purge(world, report_id)
+
+    left = world.dump()
+    sent = str(world.api.events["$bob"]["origin_server_ts"])
+    for word in (ALICE, DM_BOB, "$bob", "$gone", sent, "1700000000123", "1700000000456"):
+        assert word not in left
+    shown = get(world, report_id)
+    assert shown["target"] == {"kind": "dm", "user_id": BOB}
+    assert shown["evidence"] == [
+        {"type": "room", "status": "verified", "verified_by": HERE},
+        {"type": "room", "status": "not_found", "verified_by": HERE},
+        {"type": "direct", "status": "unverified", "from": "reported"},
+        {"type": "direct", "status": "unverified", "from": "reporter"},
+    ]
+    for same in ("reason", "created_ts", "evidence_count", "verified_count", "handed_over"):
+        assert shown[same] == before[same]
+    assert shown["resolution"]["note"] == "暂停了账号"
+    _, answer = world.admin("GET", "/reports")
+    assert [r["target"] for r in answer["items"]] == [{"kind": "dm", "user_id": BOB}]
+    _, answer = world.admin("POST", f"/reports/{report_id}/decrypt")
+    assert answer["evidence"] == shown["evidence"]
+    # Reopened and resolved again, there is nothing more to forget and nothing comes back.
+    world.admin("DELETE", f"/reports/{report_id}/resolution")
+    assert get(world, report_id)["target"] == {"kind": "dm", "user_id": BOB}
+    resolve_report(world, report_id, "no_action")
+    world.api.clock.advance(90 * DAY_MS + 1)
+    purge(world, report_id)
+    assert get(world, report_id)["evidence"] == shown["evidence"]
+
+
+def test_reports_forgotten_by_an_earlier_version_are_taken_again(world: World) -> None:
+    """It deleted the content, the reporter and the comment, and left the room."""
+    report_id = submit(world, report_body(dm(DM_BOB, BOB), room(DM_BOB, "$bob")))
+    resolve_report(world, report_id, "no_action")
+    world.api.clock.advance(90 * DAY_MS + 1)
+    world.api.db.query(
+        "UPDATE usir_governance_reports SET content = NULL, reporter = NULL, comment = NULL"
+    )
+    assert DM_BOB in world.dump()
+    purge(world, report_id)
+    assert DM_BOB not in world.dump() and "$bob" not in world.dump()
+
+
+def test_more_reports_than_one_round_takes_are_all_forgotten(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("usir_synapse.governance.reports.FORGET_BATCH", 2)
+    ids = [submit(world, report_body(community(), comment=str(n))) for n in range(5)]
+    for report_id in ids[1:]:
+        resolve_report(world, report_id, "no_action")
+    world.api.clock.advance(90 * DAY_MS + 1)
+    with caplog.at_level(logging.INFO, logger="usir_synapse.governance.reports"):
+        left = purge(world, *ids)
+        purge(world)
+    assert [r.reporter for r in left] == [ALICE, None, None, None, None]
+    assert [r.message for r in caplog.records if "deleted" in r.message] == [
+        "deleted the content and the reporter of 4 resolved reports"
+    ]
 
 
 def test_the_retention_task_runs_hourly(world: World) -> None:

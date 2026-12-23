@@ -14,9 +14,10 @@ lower-case names only (``server_name`` in contracts/events/defs.schema.json), so
 server and its users have one name each. Once inside, nobody could mute or report such a
 user, and by changing the capitals one server could pass for many.
 
-Decisions come from memory, so the hot paths (every federated event) never wait:
-the block list is loaded at start and re-read every minute (the first version runs in
-one process, like the tunables), and probe answers are kept a day when they show the
+Decisions come from memory, so the hot paths (every federated event) never wait. The
+block list is loaded at start and re-read every minute (the first version runs in one
+process, like the tunables); only until it has been read for the first time does Synapse
+wait for it (``ready``). Probe answers are kept a day when they show the
 module and an hour otherwise, like the directory does. A server that has not been
 probed yet counts as allowed until its answer arrives. Several are asked at once, and only
 so many wait for their turn; any more are asked when they come up again. What this can and
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 from usir_synapse.common.migrations import DatabaseRunner
 from usir_synapse.governance.lanes import Lanes
+from usir_synapse.governance.turns import FirstRead
 
 if TYPE_CHECKING:
     from usir_synapse.common.tasks import Tasks
@@ -138,11 +140,17 @@ class BlockedServers:
         self._suffixes: tuple[str, ...] = ()
         #: Counts changes, so that a load which began before one does not undo it.
         self._changes = 0
+        self._first = FirstRead(self.load)
+
+    async def ready(self) -> None:
+        """Returns once the list has been read, see ``FirstRead``."""
+        await self._first.wait()
 
     def replace(self, entries: Iterable[str]) -> None:
         valid = [e for e in entries if valid_entry(e)]
         self._exact = frozenset(e for e in valid if not e.startswith("*."))
         self._suffixes = tuple(sorted(e[1:] for e in valid if e.startswith("*.")))
+        self._first.done = True
 
     def has_entries(self) -> bool:
         return bool(self._exact or self._suffixes)
@@ -157,6 +165,7 @@ class BlockedServers:
 
     async def load(self) -> None:
         if self._db is None:
+            self._first.done = True
             return
         changes = self._changes
         rows = await self.list()
@@ -333,6 +342,12 @@ class ServerPolicy:
         off a probe: for names that nobody has proved, which anyone can make up."""
         return self._known(server_name) is False
 
+    async def ready(self, server_name: str) -> None:
+        """Returns once the block list has been read, which the answer about any other
+        server goes by. For what Synapse asks: it does not wait for the module to start."""
+        if server_name != self.server_name:
+            await self.blocked.ready()
+
     def allowed(self, server_name: str) -> bool:
         """From memory, never waits. An unprobed server is allowed and probed in the
         background."""
@@ -347,6 +362,7 @@ class ServerPolicy:
         """Like ``allowed`` but probes first when there is no fresh answer; for what a
         person waits for anyway: joins and invites, previews and new private chats.
         Unreachable counts as allowed: what was asked for then fails on its own."""
+        await self.ready(server_name)
         known = self._known(server_name)
         if known is None:
             known = await self.probe.probe(server_name)

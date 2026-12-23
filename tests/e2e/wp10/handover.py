@@ -296,7 +296,8 @@ evidence = [
 ]
 check(
     "hs2 checked the evidence itself, the encrypted messages with the handed-over keys",
-    evidence == [(e, "verified", TWO) for e in [*encrypted, plain]],
+    evidence == [(e, "verified", TWO) for e in [*encrypted, plain]]
+    and copy.get("verified_here_count") == copy.get("verified_count") == 4,
     evidence,
 )
 st, res = admin(HS2, "POST", f"/reports/{copy.get('report_id', 'r_x')}/decrypt")

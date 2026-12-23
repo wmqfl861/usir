@@ -111,25 +111,29 @@ export const REPORT_TEXT = {
   communityOn: (server: string) => `社群建在 ${server}`,
   reportedUser: (user: string) => `被举报的账号：${user}`,
   listed: "举报时社群在目录里",
-  counts: (all: number, verified: number) => `证据 ${all} 条，其中核对属实 ${verified} 条`,
+  listedSaid: (server: string) => `${server} 说举报时社群在目录里`,
+  counts: (all: number, here: number) => `证据 ${all} 条，其中本服务器核对属实 ${here} 条`,
+  countsSaid: (said: number, server: string) => `，另有 ${said} 条只是 ${server} 说核对属实`,
   noEvidence: "没有附证据",
   details: "查看详情",
   hideDetails: "收起",
   reporter: (user: string) => `举报人：${user}`,
   reporterGone: "举报人和举报人的说明已经过了保留期，删掉了。",
+  roomGone: "过了保留期，是哪一个私聊也不再留着：从它看得出是谁举报的。",
   sourceId: (id: string) => `对方服务器上的编号：${id}`,
   handedOver: "转交给",
   notHandedOver: "没有转交。",
   showContent: "查看证据内容",
   contentHint:
-    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容、举报人和举报人的说明，在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
+    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容、举报人和举报人的说明，还有是哪一个私聊，在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
   showNow: "查看",
   noContent:
     "没有可以显示的内容：可能证据都没有核对属实、内容已经过了保留期，或者服务器没有配证据密钥。",
   viewed: (time: string) => `上次查看证据内容：${time}`,
   outcome: "处理结果",
   resolvedAt: (time: string) => `${time} 处理`,
-  resolveHint: "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。",
+  resolveHint:
+    "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。备注一直留着，里面不要写举报人是谁。",
   changeResolution: "改处理结果",
 } as const;
 
@@ -152,8 +156,10 @@ export const ACCOUNT_TEXT = {
   unsuspend: "恢复",
   editNote: "改备注",
   deactivate: "停用",
-  suspendHint:
-    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，别的都做不了。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+  suspendHints: [
+    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，不能再发言、加入、邀请、发起私聊和上传文件。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+    "暂停不切断它已有的私聊：那些消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
+  ],
   deactivateHint:
     "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们。",
   confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
@@ -838,7 +844,10 @@ export const COMMON_TEXT = {
   note: (note: string) => `备注：${note}`,
   comment: (text: string) => `举报人的说明：${text}`,
   evidence: (n: number) => `证据 ${n} 条`,
-  evidenceBy: (by: string) => `由 ${by} 核对`,
+  checkedHere: "本服务器核对的",
+  said: (server: string, result: string) => `${server} 说：${result}`,
+  notCheckedHere: "本服务器没有核对过",
+  directoryCannotCheck: "目录核对不了",
   noEvidence: "没有附证据。",
   fromReported: "被举报人发的",
   fromReporter: "举报人发的",
@@ -862,7 +871,8 @@ export const DIRECTORY_TEXT = {
   reviewReason: (word: string) => `命中关键词：${word}`,
   lastError: (word: string) => `原因：${word}`,
   approved: "当前内容已经审核通过",
-  members: (n: number) => `${n} 名成员`,
+  /** The community's own server states it; the directory has nothing to check it by. */
+  members: (n: number) => `自报 ${n} 名成员`,
   since: (time: string) => `${time} 起`,
   submitted: (time: string) => `提交于 ${time}`,
   received: (from: string, time: string) => `${time} 收到，来自 ${from}`,

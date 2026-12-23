@@ -59,6 +59,7 @@ from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
 from usir_synapse.governance.guard import CREATE, MEMBER, NOT_SPAM, server_of
 from usir_synapse.governance.texts import to_store
+from usir_synapse.governance.turns import FirstRead
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -158,6 +159,15 @@ class BlockedCommunities:
         self._children: dict[str, str] = {}
         #: Counts changes, so that a load which began before one does not undo it.
         self._changes = 0
+        self._first = FirstRead(self.load)
+
+    async def ready(self) -> None:
+        """Returns once the list has been read, see ``FirstRead``."""
+        await self._first.wait()
+
+    @property
+    def is_read(self) -> bool:
+        return self._first.done
 
     def has_entries(self) -> bool:
         return bool(self._spaces)
@@ -172,6 +182,7 @@ class BlockedCommunities:
     async def blocks_now(self, room_id: str) -> bool:
         """Also from what the room says of itself and from WP2's room classes; for
         joins, invites and the sweep, which can wait for the room's state."""
+        await self.ready()
         if not self._spaces:
             return False
         if self.blocks(room_id):
@@ -214,6 +225,7 @@ class BlockedCommunities:
 
     async def load(self) -> None:
         if self._db is None:
+            self._first.done = True
             return
         changes = self._changes
         spaces = frozenset(
@@ -228,6 +240,7 @@ class BlockedCommunities:
                 children.setdefault(room_id, space_id)
         if changes == self._changes:
             self._children = children
+            self._first.done = True
 
     async def _children_of(self, space_id: str) -> list[str]:
         try:
@@ -373,6 +386,7 @@ class CommunityGuard:
         return REFUSED if await self._blocked.blocks_now(room_id) else NOT_SPAM
 
     async def federated_user_may_invite(self, event: Any) -> Any:
+        await self._blocked.ready()
         if not self._blocked.has_entries():
             return NOT_SPAM
         if self._blocked.invite_names_blocked_space(event):
@@ -384,7 +398,7 @@ class CommunityGuard:
 
     async def on_new_event(self, event: Any, *args: Any) -> None:
         """A local account joined a room it may not have been checked for beforehand."""
-        if not self._blocked.has_entries():
+        if self._blocked.is_read and not self._blocked.has_entries():
             return
         if event.type != MEMBER or event.content.get("membership") != "join":
             return
