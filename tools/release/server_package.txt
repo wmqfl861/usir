@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# What install.sh installs from, and so what is in the package of a release. A line is a
+# file, or a directory with all that is in it; ! leaves out. The last line that fits counts.
+#
+# server_package.py reads this from the commit that it packs. So a change here is a change
+# of the next release only: those that are signed stay what they are.
+
+LICENSE
+
+server/deploy/
+# Without the development environment, but for the configuration that both start from.
+!server/deploy/dev/
+server/deploy/dev/synapse/baseline.yaml
+server/synapse-modules/usir_synapse/
+
+# The community directory (install.sh --directory-domain), and the constants that are
+# compiled into it.
+server/directory/
+!server/directory/config/
+!server/directory/tests/
+core/usir-types/src/constants.rs
+core/usir-types/src/error_codes.rs
+
+# The pages of the back end, and the website (install.sh --site-domain).
+web/admin/
+!web/admin/test/
+web/shared/
+web/site/
+!web/site/test/
