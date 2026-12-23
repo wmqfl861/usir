@@ -33,8 +33,9 @@ never keeps users' IP addresses. So far:
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``suspended``: refuses what Synapse would still let a suspended account do: remove
   others from rooms, lift bans, upload files.
-- ``communities``: closing a community created on this server through the admin API,
-  carried out by WP2's reconciler (``hooks.close_community``).
+- ``communities``: closing a community created on this server through the admin API: it is
+  frozen first, which can be taken back, and dissolved some days later. WP2's reconciler
+  carries it out (``hooks.freeze_community``, ``unfreeze_community``, ``close_community``).
 - ``media``: looking at and quarantining files, this server's and its copies of other
   servers', and deleting this server's, through the admin API (``hooks.media_deleted``
   tells WP2); ``files`` reads them from Synapse's media repository.
@@ -96,7 +97,10 @@ from usir_synapse.governance.blocked_communities import (
 )
 from usir_synapse.governance.callers import Callers
 from usir_synapse.governance.causes import leave
+from usir_synapse.governance.communities import TASK as CLOSURES_TASK
+from usir_synapse.governance.communities import TASK_INTERVAL_MS as CLOSURES_INTERVAL_MS
 from usir_synapse.governance.communities import CommunitiesAdmin
+from usir_synapse.governance.communities import define_tunables as define_community_tunables
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.files import Files
@@ -268,6 +272,7 @@ class Governance:
         )
         define_usage_tunables(ctx.tunables)
         define_account_tunables(ctx.tunables)
+        define_community_tunables(ctx.tunables)
         define_report_tunables(ctx.tunables)
         define_kept_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
@@ -304,7 +309,9 @@ class Governance:
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.suspended = SuspendedAccounts(ctx.api)
-        self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
+        self.communities_admin = CommunitiesAdmin(
+            ctx.api, ctx.rooms, ctx.hooks, ctx.tunables, self.log, ctx.clock_ms
+        )
         files = Files(ctx.api)
         self.kept = KeptFiles(ctx.api, files, ctx.tunables)
         self.media_admin = MediaAdmin(
@@ -514,6 +521,7 @@ class Governance:
                 REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content
             )
             self.ctx.tasks.every(HANDOVER_TASK, HANDOVER_INTERVAL_MS, self.handovers.run)
+            self.ctx.tasks.every(CLOSURES_TASK, CLOSURES_INTERVAL_MS, self.communities_admin.run)
             # Announcements a restart interrupted go on now, with new tokens.
             self.handovers.kick()
 

@@ -181,10 +181,12 @@ This is what you can do:
 | About | On the page | What |
 | --- | --- | --- |
 | An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
-| A community created on your server | Communities | Close it: its channels are deleted with their messages and files. This cannot be undone |
+| A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
+
+The overview page of the console lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page of communities, then look up in the governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page of files.
 
 Suspending an account that harasses somebody does not stop it in the private chats it already has: those messages go straight from phone to phone, past your server, and a modified app can ignore the suspension. Ask the person to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 
@@ -254,6 +256,23 @@ Do not download the installer again to upgrade. The one that set up the server s
 The same command changes options: write them after it. If there is a newer version, it is installed as well.
 
 When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+
+::: server-release
+### A server that cannot reach GitHub {#without-github}
+
+On a computer that can, download two files into one directory and keep their names:
+
+- the signed manifest, `https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/signed-release.json`: the number of the release is its `release`;
+- the package, `https://github.com/wmqfl861/usir/releases/download/server-v<number>/usir-server-<number>.tar.gz`.
+
+Copy the directory to the server and point `--from` at it:
+
+```sh
+sudo usir-admin upgrade --from /root/usir-release
+```
+
+The signature and the package are checked all the same, and nothing is installed if they are wrong, so it does not matter through whose hands the files went. The first installation can do this, too: [check the script first](#verify), then add `--from` to its command. Nothing else comes from GitHub. The images are still downloaded from Docker Hub and npm, which the server has to reach.
+:::
 
 ### Hearing of new versions {#updates}
 

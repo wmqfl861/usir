@@ -38,8 +38,6 @@ everything of that server out, block the server. Logs carry no rooms or accounts
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
@@ -56,9 +54,15 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER, actor, invalid, note_of
 from usir_synapse.governance.causes import leave
-from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
+from usir_synapse.governance.communities import (
+    NAME,
+    SPACE_TYPE,
+    decode_cursor,
+    encode_cursor,
+    name_of,
+    valid_room_id,
+)
 from usir_synapse.governance.guard import CREATE, MEMBER, NOT_SPAM, server_of
-from usir_synapse.governance.texts import to_store
 from usir_synapse.governance.turns import FirstRead
 
 if TYPE_CHECKING:
@@ -75,11 +79,7 @@ SPACE_CHILD = "m.space.child"
 SPACE_PARENT = "m.space.parent"
 #: WP2's channel marker, contracts/events/community/org.usir.channel.schema.json.
 CHANNEL_MARKER = "org.usir.channel"
-NAME = "m.room.name"
-#: ``BlockedCommunity.name`` in admin-governance.yaml.
-NAME_MAX = 64
 PAGE_SIZE = 50
-CURSOR_MAX = 400
 REFUSED = callback_rejection(USIR_GOVERNANCE_COMMUNITY_BLOCKED)
 JOINS_TASK = "governance_community_join_checks"
 
@@ -346,24 +346,6 @@ def _delete_txn(txn: Any, space_id: str) -> bool:
     return bool(txn.rowcount)
 
 
-def encode_cursor(row: BlockedCommunity) -> str:
-    raw = f"{row.blocked_ts}|{row.space_id}".encode()
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def decode_cursor(cursor: str) -> tuple[int, str]:
-    if len(cursor) > CURSOR_MAX:
-        raise invalid("cursor")
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8")
-    except (binascii.Error, ValueError):
-        raise invalid("cursor") from None
-    blocked_ts, _, space_id = raw.partition("|")
-    if not blocked_ts.isdigit() or not blocked_ts.isascii() or not valid_room_id(space_id):
-        raise invalid("cursor")
-    return int(blocked_ts), space_id
-
-
 # ---- Synapse's callbacks --------------------------------------------------------------
 
 
@@ -424,14 +406,6 @@ class CommunityGuard:
 # ---- The admin API ---------------------------------------------------------------------
 
 
-def name_of(event: Any) -> str | None:
-    content = getattr(event, "content", None)
-    name = content.get("name") if isinstance(content, Mapping) else None
-    if not isinstance(name, str) or not name.strip():
-        return None
-    return to_store(name[:NAME_MAX])
-
-
 class BlockedCommunitiesAdmin:
     """``GET /blocked_communities``, ``PUT`` and ``DELETE /blocked_communities/{space_id}``."""
 
@@ -471,7 +445,8 @@ class BlockedCommunitiesAdmin:
         rows = await self._blocked.page(after, PAGE_SIZE + 1)
         answer: dict[str, Any] = {"v": 1, "items": [row.body() for row in rows[:PAGE_SIZE]]}
         if len(rows) > PAGE_SIZE:
-            answer["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])
+            last = rows[PAGE_SIZE - 1]
+            answer["next_cursor"] = encode_cursor(last.blocked_ts, last.space_id)
         return 200, answer
 
     async def put(self, call: Call) -> tuple[int, dict[str, Any]]:

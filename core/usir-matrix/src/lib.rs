@@ -108,6 +108,7 @@ mod history;
 mod http;
 mod key_rules;
 mod pause;
+mod push_rules;
 mod pushers;
 mod reader;
 mod recovery;

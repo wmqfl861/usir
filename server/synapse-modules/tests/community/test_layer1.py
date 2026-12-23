@@ -183,6 +183,37 @@ def test_the_owner_cannot_leave_but_members_can(community: tuple[Server, str]) -
     resolve(server.api.update_room_membership(alice, alice, space_id, "leave"))
 
 
+def test_a_frozen_community_takes_no_change_but_its_end(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    admin = member_join(server, space_id, "admin")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [admin]})
+    now = server.api.clock.now_ms
+    frozen, released = ev.Frozen(now + 7 * ev.DAY_MS).content(), ev.NOT_FROZEN.content()
+    # Only the service account freezes a community, on behalf of the operator, or ends that.
+    for someone in (OWNER, admin):
+        error = refused(server, someone, space_id, ev.FROZEN, frozen)
+        assert (error.code, error.errcode) == (403, "USIR_COMMUNITY_INVALID_STATE")
+    resolve(server.module.ctx.hooks.freeze_community(space_id, now + 7 * ev.DAY_MS))
+    # Before the reconciler has taken anybody's rights: the space says so already.
+    changes: list[tuple[str, str, dict, str]] = [
+        (OWNER, ev.FROZEN, released, "USIR_COMMUNITY_INVALID_STATE"),
+        (OWNER, ev.ROLES, {"v": 1, "admins": []}, "USIR_COMMUNITY_UNSUPPORTED_CHANGE"),
+        (
+            OWNER,
+            ev.SETTINGS,
+            settings(server, space_id, owner=admin),
+            "USIR_COMMUNITY_UNSUPPORTED_CHANGE",
+        ),
+        (admin, ev.MUTE_ALL, {"v": 1, "enabled": True}, "USIR_COMMUNITY_UNSUPPORTED_CHANGE"),
+        (admin, ev.DISSOLVED, {"v": 1, "dissolved_ts": now}, "USIR_COMMUNITY_INVALID_STATE"),
+    ]
+    for sender, event_type, content, errcode in changes:
+        assert refused(server, sender, space_id, event_type, content).errcode == errcode
+    server.settle()
+    assert server.api.room(space_id).content(ev.ROLES) == {"v": 1, "admins": [admin]}
+    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": now})
+
+
 def test_channel_invitations_only_for_people_the_space_has(community: tuple[Server, str]) -> None:
     server, space_id = community
     general = channels(server, space_id)["general"]

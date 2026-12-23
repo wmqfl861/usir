@@ -50,6 +50,7 @@ mod origin;
 mod outside;
 mod pins;
 mod profile;
+mod reports;
 mod server;
 
 const SERVER: &str = "hs1.usir.test";
@@ -854,6 +855,16 @@ struct Knobs {
     names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// Requests for account data.
     account_data_read: Arc<AtomicU32>,
+    /// Accounts that no to-device message of this device reaches: what the
+    /// sending fails with.
+    unreachable: Arc<std::sync::Mutex<BTreeMap<UserId, UsirError>>>,
+    /// Devices that no to-device message of this device reaches, while it
+    /// reaches others of the account.
+    unreachable_devices: Arc<std::sync::Mutex<BTreeSet<DeviceId>>>,
+    /// The server does not answer when asked for a message.
+    messages_unreadable: Arc<AtomicBool>,
+    /// The to-device messages that this device sent, by type and account.
+    to_device: Arc<std::sync::Mutex<Vec<(String, UserId)>>>,
 }
 
 impl Default for Knobs {
@@ -890,6 +901,10 @@ impl Default for Knobs {
             own: Arc::default(),
             names_set: Arc::default(),
             account_data_read: Arc::default(),
+            unreachable: Arc::default(),
+            unreachable_devices: Arc::default(),
+            messages_unreadable: Arc::default(),
+            to_device: Arc::default(),
         }
     }
 }
@@ -1081,6 +1096,9 @@ impl MatrixGateway for Flaky {
         Ok(())
     }
     async fn event(&self, room: &RoomId, event: &EventId) -> usir_types::Result<RoomEvent> {
+        if self.knobs.messages_unreadable.load(Ordering::SeqCst) {
+            return Err(UsirError::network("event: no network"));
+        }
         self.inner.event(room, event).await
     }
     async fn join(&self, room: &RoomId) -> usir_types::Result<()> {
@@ -1211,7 +1229,27 @@ impl MatrixGateway for Flaky {
         signed_by: &MasterKey,
         content: Value,
     ) -> usir_types::Result<ToDeviceReport> {
-        self.inner.send_to_device(event_type, targets, signed_by, content).await
+        let account = targets.first().expect("somebody to send to").user_id.clone();
+        // Other work goes on while it is under way.
+        tokio::task::yield_now().await;
+        if let Some(error) = self.knobs.unreachable.lock().unwrap().get(&account) {
+            return Err(error.clone());
+        }
+        let (failed, reached): (Vec<_>, Vec<_>) = {
+            let unreachable = self.knobs.unreachable_devices.lock().unwrap();
+            let targets = targets.iter().cloned();
+            targets.partition(|target| unreachable.contains(&target.device_id))
+        };
+        if !reached.is_empty() {
+            let sent = (event_type.to_owned(), account);
+            self.knobs.to_device.lock().unwrap().push(sent);
+        }
+        let mut sent = self
+            .inner
+            .send_to_device(event_type, &reached, signed_by, content)
+            .await?;
+        sent.failed.extend(failed);
+        Ok(sent)
     }
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Option<Value>> {
         self.knobs.account_data_read.fetch_add(1, Ordering::SeqCst);
@@ -1703,6 +1741,42 @@ async fn waits_a_day(c: &Community, localpart: &str) -> (Member, Knobs, Timestam
     assert_eq!(dave.engine.next_deadline(), Some(due));
     c.clock.set(due);
     (dave, knobs, due)
+}
+
+/// A phone that starts without the network reads its communities once it has
+/// one, also when nothing happens in them.
+#[tokio::test]
+async fn a_start_without_the_network_is_made_up_for() {
+    let c = Community::new("open").await;
+    let mut phones = Vec::new();
+    for name in ["bob", "eve"] {
+        let member = c.member(name).await;
+        member.engine.join(c.here()).await.unwrap();
+        c.reconcile_join(&member.id);
+        member.settle().await;
+        phones.push(member);
+    }
+    // The archive has the members of the last change of the community.
+    phones[0].settle().await;
+    let members = |phone: &Member| phone.engine.members(&c.space).unwrap().len();
+    let all = members(&phones[1]);
+    assert_eq!(members(&phones[0]), all);
+    let knobs = Knobs::default();
+    knobs.state_unreadable.store(true, Ordering::SeqCst);
+    let bob = phones[0].restart_flaky(&c, &knobs).await;
+    bob.engine.start().await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(members(&bob), all - 1);
+        let next = c.clock.now() + RETRY_AFTER;
+        assert_eq!(bob.engine.next_deadline(), Some(next));
+        c.clock.set(next);
+        bob.engine.tick().await.unwrap();
+    }
+    knobs.state_unreadable.store(false, Ordering::SeqCst);
+    c.clock.advance(RETRY_AFTER);
+    bob.engine.tick().await.unwrap();
+    assert_eq!(members(&bob), all);
+    assert_eq!(bob.engine.next_deadline(), None);
 }
 
 /// Without the network, joining after a day is tried once a minute.

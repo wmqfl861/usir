@@ -148,6 +148,32 @@ abstract interface class SystemServices {
   /// it.
   Future<bool> keepFile(String path, {required String name});
 
+  /// Adds a copy of the picture at [path] to the user's photos, as [name]
+  /// where the system shows names. iOS, and Android before 10, ask the user
+  /// first whether the app may do that.
+  ///
+  /// False when they do not let it. They can change that in the settings of
+  /// the phone ([openAppSettings]), and [keepFile] works without. Fails with
+  /// a [UsirError] when it could not be added, and then nothing of it is
+  /// there; with [SystemErrorCodes.fileUnreadable] when it is no picture that
+  /// the phone knows.
+  Future<bool> savePicture(String path, {required String name});
+
+  /// Opens the file at [path], from [newFile], in the app that the user has
+  /// for files of its kind, which sees it as [name]: what comes after the last
+  /// dot says what kind that is. iOS shows it over this app if it can, and the
+  /// user hands it on from there.
+  ///
+  /// True once that is open. The file is not at [path] any more then: the
+  /// other app can read it for as long as it likes, and what is left when the
+  /// app starts is deleted then. False when nothing on this phone opens it, and
+  /// always for an Android app: the user would install it as if it came from
+  /// this one, and it is whoever sent the file that made it. The file is where
+  /// it was then, and the page can offer [keepFile] for it.
+  ///
+  /// Fails with a [UsirError] when the file cannot be read.
+  Future<bool> openFile(String path, {required String name});
+
   /// Turns on the camera on the back of the phone to look for QR codes, for
   /// `CodeScanner`. Asks the user whether the app may use it if they have
   /// not said so yet; the camera says how that went ([CodeCamera.state]).
@@ -364,6 +390,13 @@ class NoSystemServices implements SystemServices {
   @override
   Future<bool> keepFile(String path, {required String name}) async =>
       throw _noDialogs;
+
+  @override
+  Future<bool> savePicture(String path, {required String name}) async =>
+      throw _noDialogs;
+
+  @override
+  Future<bool> openFile(String path, {required String name}) async => false;
 
   @override
   CodeCamera openCamera() => const NoCamera();

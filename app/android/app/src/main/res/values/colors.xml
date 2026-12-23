@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- UsirColors.light.page in app/lib/design/tokens.dart. -->
+    <color name="page">#F4F5F7</color>
+    <!-- Behind the phone's buttons on the start screen. They are always white
+         before Android 8.1; see values-v27/. -->
+    <color name="buttons">#000000</color>
+</resources>

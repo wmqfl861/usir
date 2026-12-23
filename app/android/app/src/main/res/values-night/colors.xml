@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- UsirColors.dark.page in app/lib/design/tokens.dart. -->
+    <color name="page">#131416</color>
+    <color name="buttons">@color/page</color>
+</resources>

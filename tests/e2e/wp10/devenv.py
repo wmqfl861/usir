@@ -378,6 +378,19 @@ def end_appeal_period(server, user):
     )
 
 
+def end_closure(server, space):
+    """As if the days were over in which a community that hs1 or hs2 closed can be given back:
+    three at least, so a check has to write this on the server too. The server looks once a
+    minute."""
+    psql(
+        f"{server}-db",
+        "synapse",
+        "synapse",
+        "UPDATE usir_governance_closures SET dissolves_ts = closed_ts"  # noqa: S608
+        f" WHERE space_id = '{space}'",
+    )
+
+
 def logs(service, since):
     """The service's log since a time (RFC 3339 or a duration such as 5m)."""
     return compose("logs", "--no-color", "--since", since, service)

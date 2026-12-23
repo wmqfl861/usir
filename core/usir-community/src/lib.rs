@@ -15,8 +15,9 @@
 //! follows the account's communities, joins and applies, accepts the
 //! invitations the rules allow, checks who somebody is before it approves
 //! or invites them with the history of each channel, goes on with the
-//! invitations it started, and keeps the views current. [`codes`] are the
-//! errors that only this crate gives.
+//! invitations it started, and keeps the views current. It also carries the
+//! members' reports to the owner and the admins. [`codes`] are the errors
+//! that only this crate gives.
 //!
 //! Verification 05 (`docs/verification/05-encrypted-history-sharing.md`)
 //! measured the history sharing these rules rely on.
@@ -33,8 +34,11 @@ pub mod retry;
 pub mod roles;
 pub mod view;
 
-pub use engine::{Change, DirectContacts, Effect, Engine, FileUsage, Parts, Registered, Update};
-pub use events::{ChannelKind, ChannelSpec, FileUploaders, Settings, Status};
+pub use engine::{
+    Change, DirectContacts, Effect, Engine, FileUsage, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget,
+    SentReport, SentReportState, Update,
+};
+pub use events::{ChannelKind, ChannelSpec, FileUploaders, Report, ReportReason, ReportedMessage, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 pub use roles::{Action, MemberAction, Role};

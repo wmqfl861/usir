@@ -40,10 +40,10 @@ G1 之前要拿到的结论：主方案（模块按房间类别清除；App 先�
 
 **文件**（`usir_synapse/media`，接口见 `contracts/http/client-community.yaml`）：
 
-1. App 用 Matrix 的 `POST /_matrix/media/v1/create` 预留地址，再 `POST /_usir/client/v1/media/declare` 声明：地址、类别、社群和频道、大小。计划的五个类别对应到接口里的 `kind` 和 `channel_key`：频道消息、群文件和群公告是社群里对应频道的文件，私聊和头像各是一类，社群头像算社群的空间、不到期。模块核对这是本账号预留、还没有内容的地址，声明者能在这个频道发言，再查四项上限：单个文件 `media.max_file_bytes`（100 MB）、这个社群在本服务器上的空间 `media.community_bytes`（2 GB）、这名成员在这个社群里的占用 `media.member_bytes`（500 MB）、这个账号的总量 `media.account_bytes`（5 GB）。后两个数值需求文档写的是待定，现在的是暂定值，可调。
+1. App 用 Matrix 的 `POST /_matrix/media/v1/create` 预留地址，再 `POST /_usir/client/v1/media/declare` 声明：地址、类别、社群和频道、大小。计划的五个类别对应到接口里的 `kind` 和 `channel_key`：频道消息、群文件和群公告是社群里对应频道的文件，私聊和头像各是一类；社群的头像，以及成员只在这个社群里用的头像（后来加的 `kind: member`），算社群的空间、不到期。模块核对这是本账号预留、还没有内容的地址，声明者能在这个频道发言（成员的头像只要在社群里），再查四项上限：单个文件 `media.max_file_bytes`（100 MB）、这个社群在本服务器上的空间 `media.community_bytes`（2 GB）、这名成员在这个社群里的占用 `media.member_bytes`（500 MB）、这个账号的总量 `media.account_bytes`（5 GB）。后两个数值需求文档写的是待定，现在的是暂定值，可调。
 2. App 按 Matrix 的接口上传。模块在 Synapse 的两个上传回调里核对：大小与声明不符的拒绝并删除（Synapse 对被拒的上传一律回 400 `M_UNKNOWN`，所以 App 上传前自己核对大小）。
 3. 消息发出后 App 调用 `POST /_usir/client/v1/media/confirm` 告诉模块事件编号。声明后 `media.claim_ttl_s`（24 小时）内没有确认的，文件删除，额度归还。
-4. 到期（`media/expiry.py`，每 `media.expiry_interval_s` 检查一次，默认 10 分钟）：聊天频道里的文件在“上传时间加频道在本服务器的保留期”时删除，和清除消息用同一条规则；私聊的文件在 `retention.dm_days` 后删除；群文件、群公告、头像和资料里的文件不到期。
+4. 到期（`media/expiry.py`，每 `media.expiry_interval_s` 检查一次，默认 10 分钟）：聊天频道里的文件在“上传时间加频道在本服务器的保留期”时删除，和清除消息用同一条规则；私聊的文件在 `retention.dm_days` 后删除；群文件、群公告和各种头像不到期。账号注销以后，它资料里的头像和在各个社群里单独用的头像当成没有确认的，一天之内删掉。
 5. 没有声明的上传归入“系统”类别：单个不超过 `media.system_max_file_bytes`（20 MB），每个账号每天不超过 `media.system_daily_bytes`（1 GB），上传 `media.system_days`（30 天）后删除。超出的被拒绝。这三个数值由验证 05（WP6）的实测确定。
 6. 额度按文件实际存放的服务器统计：每台服务器只记自己的账号上传的文件，社群在别的服务器上时也按社群记。`GET /_usir/client/v1/media/usage` 返回账号和社群的占用。释放和按声明列出（`release`、`list`，以及给后台的 `GET /_usir/admin/v1/communities/{space_id}/media`）已经实现，属于第三阶段的验收标准 11。
 

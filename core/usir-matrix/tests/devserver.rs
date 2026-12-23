@@ -50,6 +50,7 @@ use usir_testkit::matrix::conformance::{
 use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoveryOutcome, RecoverySecret};
 use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, SyncItem, TimelineGap, codes};
+use usir_types::push::PushRuleKind;
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
     UsirError, canonical_json,
@@ -376,6 +377,20 @@ impl MatrixHarness for SynapseHarness {
             .put_json(&path, &token, &body)
             .await
             .expect("set the name of the profile");
+    }
+
+    async fn switch_push_rule_off(&self, account: &TestAccount, kind: PushRuleKind, id: &str) {
+        let token = account.matrix.session().expect("session").access_token;
+        let kind = match kind {
+            PushRuleKind::Override => "override",
+            PushRuleKind::Room => "room",
+            PushRuleKind::Underride => "underride",
+        };
+        let path = format!("/_matrix/client/v3/pushrules/global/{kind}/{}/enabled", encode(id));
+        self.server
+            .put_json(&path, &token, &json!({ "enabled": false }))
+            .await
+            .expect("switch the push rule off");
     }
 
     async fn write_secret(

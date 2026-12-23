@@ -2,7 +2,7 @@
 
 - 负责方：wp10
 - 范围：举报社群和私聊里的骚扰（提交、核对、转交、保存），暂停和停用账号，关闭社群，屏蔽服务器和别的服务器上的社群，每个账号的用量上限。运营者怎样看、怎样处理见 [wp10-console](wp10-console.md)，目录怎样收举报见 [wp10-directory](wp10-directory.md)。注册的限制归 [wp1-login](wp1-login.md)，私聊的规则归 [wp1-dm](wp1-dm.md)；举报成员和消息、送给群主和管理员的那一种在社群里进行，归 [wp6-community](wp6-community.md)
-- 依据：需求 R10-02 到 R10-07；[ADR 0003](../adr/0003-report-evidence-decryption.md)、[0004](../adr/0004-server-blocking.md)、[0005](../adr/0005-usage-limits.md)；`contracts/http/client-governance.yaml`、`public-governance.yaml`、`admin-governance.yaml`
+- 依据：需求 R10-02 到 R10-07；[ADR 0002](../adr/0002-community-space-is-the-source-of-truth.md) 的第 11 条、[0003](../adr/0003-report-evidence-decryption.md)、[0004](../adr/0004-server-blocking.md)、[0005](../adr/0005-usage-limits.md)；`contracts/http/client-governance.yaml`、`public-governance.yaml`、`admin-governance.yaml`
 - 日期：2026-12-23
 
 ## 要保护的资产
@@ -73,7 +73,8 @@
 | T13 | 被暂停的账号接着害人 | M | App 改东西用的每一个接口，Synapse 的和模块的，都列在一份测试里，写明暂停以后怎样，并且在真的 Synapse 上逐个问一遍；升级 Synapse 或者给模块加了接口，没有写进去的，测试就不通过。拒绝的有发消息、改房间和资料、建房间和社群、加入、邀请、上传、举报、要中继的凭据；Synapse 没有管的（把别人移出去、上传文件、删别人的文件）由模块拒绝。还能做的是登录、读、离开、撤回自己的消息和文件，还有只关系到它自己的设置 | `governance/test_synapse_suspended.py::test_the_tables_have_every_request`、`test_what_is_refused`、`test_what_goes_on_and_what_works_again_afterwards`；`governance/test_suspended.py::test_a_suspended_account_changes_nobody_elses_membership`；`media/test_media.py::test_a_suspended_owner_deletes_only_files_of_their_own`；`governance/test_usage.py::test_suspended_accounts_are_refused_everything_that_is_checked` |
 | T14 | 封停错了人，收不回来 | F，失误 | 先暂停，随时可以解除；申诉期过了才能停用，默认 30 天，最短只能设成 7 天。期限在暂停时就定下，之后改设置不会缩短它 | `governance/test_accounts.py::test_lifting_a_suspension_restores_the_account`、`test_deactivation_waits_for_the_end_of_the_appeal_period`、`test_the_appeal_period_is_fixed_when_the_suspension_begins`、`test_nobody_sets_the_appeal_period_below_a_week` |
 | T15 | 停用把别的东西一起弄坏：没有群主的社群，没有服务账号的服务器 | 失误 | 还有社群的账号不能停用；服务账号不能暂停；中断了的停用会接着做完 | `governance/test_accounts.py::test_an_account_that_owns_communities_is_not_deactivated`、`test_the_service_account_cannot_be_suspended`、`test_an_interrupted_deactivation_is_finished` |
-| T16 | 关错社群：关的是别的服务器的，或者根本不是社群 | 失误 | 只能关本服务器建的社群，别的只能屏蔽 | `governance/test_communities.py::test_a_community_of_another_server_can_only_be_blocked`、`test_rooms_that_are_not_a_community_are_not_found` |
+| T16 | 关错社群：本来不该关的，别的服务器的，或者根本不是社群 | F，失误 | 只能关本服务器建的社群，别的只能屏蔽。关闭以后先冻结几天，默认 7 天，最短只能设成 3 天；这几天里能撤销，权限、加入规则、成员、消息和设置都和关闭以前一样。过了才解散，那以后收不回来 | `governance/test_communities.py::test_a_community_of_another_server_can_only_be_blocked`、`test_rooms_that_are_not_a_community_are_not_found`、`test_the_community_is_given_back`、`test_the_operators_always_have_some_days_to_take_it_back`；`community/test_frozen.py::test_taking_the_closing_back_restores_every_right` |
+| T24 | 关闭了的社群，趁还没有解散接着用：继续发、拉人、删别人的消息和文件，别的服务器上的管理员不理会 | R、S | 冻结当场生效：除了退出、删除自己的消息和群主的解散，每件事都只有服务账号做得到，各台服务器都照房间的权限检查，不只靠本服务器的模块。别的服务器上的管理员写来的设置改回，撤销以后也不生效。服务器中途停了或者出过错，一分钟之内补上。目录当场下架 | `community/test_frozen.py::test_nobody_can_do_anything_in_a_frozen_community`、`test_what_another_servers_admin_writes_meanwhile_is_undone`、`test_a_restart_finds_the_community_frozen`；`governance/test_communities.py::test_what_an_operator_decided_is_done_as_soon_as_it_can_be`；`media/test_media.py::test_nobody_deletes_the_files_of_others_from_a_frozen_community`；`directory/test_submitter.py::test_a_community_that_is_being_closed_leaves_the_directory_until_that_is_taken_back` |
 
 ### 屏蔽
 
@@ -107,6 +108,7 @@
 - R11 隔离一个文件，按内容管住本服务器上现有的和以后上传的同一份。改动过一个字节的、别的服务器上的、以后从别处再取来的，都不在内。
 - R12 私聊请求和叫人上线的次数记在内存里，服务器重启就从头数。
 - R13 手里有大量地址的人能占满收举报的位置（一共 1000 条在等），这时别的服务器送来的要等：送的一方从 30 秒起加倍重试，直到 1 小时到期。举报人自己的服务器上那一份不受影响。
+- R14 社群冻结的几天里，成员还看得到以前的内容，也能删掉自己发的；消息和文件要到解散以后才删。不能再让人看到的文件，运营者另外隔离它；要留作证据的先举报，消息和本服务器上有的文件当时就留下一份（T4）。
 
 ## 后续工作
 

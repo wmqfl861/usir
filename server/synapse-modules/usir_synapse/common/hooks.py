@@ -7,10 +7,15 @@ set-up and fire them when the event happens.
 - ``before_deactivate(user_id)``: every handler runs before an account is deactivated
   (``auth``); a handler refuses by raising ``UsirError``, e.g. WP2 while the account
   still owns communities (``USIR_AUTH_OWNS_COMMUNITIES``).
-- ``close_community(space_id)``: WP10 closes a community; WP2's reconciler marks it
+- ``freeze_community(space_id, dissolves_ts)``: WP10 closes a community, which starts with
+  some days in which nobody can do anything in it, WP2's; the operator can take it back
+  until then. Returns once the community is marked, an error in that reaches the caller.
+- ``unfreeze_community(space_id)``: the operator took it back: all is as it was before.
+- ``close_community(space_id)``: the days are over; WP2's reconciler marks the community
   dissolved, has the directory delist it, stops rebuilding it, takes the members out of
   the space and deletes the rooms later. Returns once it is marked, because the rest takes
-  minutes in a big community; an error in marking it reaches the caller.
+  minutes in a big community; an error in marking it reaches the caller. None of the three
+  does anything about a community that is dissolved, or not of this server.
 - ``community_dissolved(space_id)``: a community was dissolved by its owner or closed. For
   one of another server, ``retention`` says so in every purge round while this server's
   copy of the space is there: handlers must not mind hearing it again.
@@ -78,6 +83,8 @@ class Notification(_Point):
 class Hooks:
     def __init__(self) -> None:
         self.before_deactivate = Hook("before_deactivate")
+        self.freeze_community = Hook("freeze_community")
+        self.unfreeze_community = Hook("unfreeze_community")
         self.close_community = Hook("close_community")
         self.admin_action = Hook("admin_action")
         self.community_dissolved = Notification("community_dissolved")

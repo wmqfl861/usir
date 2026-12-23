@@ -217,6 +217,8 @@ def test_all_hook_points_exist() -> None:
     hooks = Hooks()
     for name in (
         "before_deactivate",
+        "freeze_community",
+        "unfreeze_community",
         "close_community",
         "community_dissolved",
         "listing_changed",

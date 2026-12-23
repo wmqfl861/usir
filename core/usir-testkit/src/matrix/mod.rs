@@ -5,8 +5,8 @@
 //!
 //! [`FakeMatrix`] is one server with many accounts and devices; each
 //! [`FakeMatrixClient`] is one device and implements [`MatrixGateway`],
-//! [`CryptoGateway`] and [`Pushers`]. Encryption is simulated with
-//! Megolm sessions that carry no cryptography: each device sends with a
+//! [`CryptoGateway`], [`Pushers`] and [`PushRules`](usir_types::PushRules).
+//! Encryption is simulated with Megolm sessions that carry no cryptography: each device sends with a
 //! session of its own in each room, which reaches the devices that would
 //! get the room key (like the real client configured to send keys only to
 //! devices their owner cross-signed) from the message index of the first
@@ -102,8 +102,8 @@
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
 //! gap), key bundles that arrive after joining, push (the server keeps the
-//! registrations for it and sends nothing). The first sync of a new
-//! device gives the invites and knocks of its account, the state of its rooms
+//! registrations and the rules for it and sends nothing). The first sync of a
+//! new device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
 //!
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
@@ -114,9 +114,11 @@ pub mod conformance;
 mod devices;
 mod logins;
 mod secrets;
+mod signals;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
+pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
@@ -142,11 +144,11 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    Membership, NUDGE, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
     TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
     rooms_left, target_account,
 };
-use usir_types::push::Pusher;
+use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
@@ -291,6 +293,8 @@ struct Server {
     takeovers: BTreeMap<UserId, logins::PendingTakeover>,
     network: logins::Network,
     rooms: BTreeMap<RoomId, Room>,
+    /// Since when, and how often since then, an account has nudged another.
+    nudges: BTreeMap<(UserId, UserId), (Timestamp, usize)>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
     /// Unused credentials of second verifications, with the account and
@@ -331,6 +335,8 @@ struct Account {
     name: Option<String>,
     /// The registrations for push, each with the device that made it.
     pushers: Vec<(DeviceId, Pusher)>,
+    /// The push rules of the app, and whether each is on.
+    push_rules: Vec<(PushRule, bool)>,
 }
 
 impl Account {
@@ -595,7 +601,7 @@ impl Room {
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
         let (event_type, content, encryption) = match &stored.megolm {
-            None if self.encrypted && stored.state_key.is_none() && stored.event_type != REDACTION => (
+            None if self.encrypted && stored.state_key.is_none() && !is_never_encrypted(&stored.event_type) => (
                 "m.room.encrypted".to_owned(),
                 json!({ "algorithm": MEGOLM }),
                 EventEncryption::UnableToDecrypt,
@@ -702,6 +708,11 @@ impl Room {
             *seen = (*seen).max(ts);
         }
     }
+}
+
+/// Whether messages of this type go in the clear in an encrypted room, too.
+fn is_never_encrypted(event_type: &str) -> bool {
+    matches!(event_type, REDACTION | NUDGE)
 }
 
 /// Whether `event` is the member event of `user`.
@@ -1948,6 +1959,7 @@ impl FakeMatrix {
                 takeovers: BTreeMap::new(),
                 network: logins::Network::default(),
                 rooms: BTreeMap::new(),
+                nudges: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
                 master_keys: HashMap::new(),
@@ -3065,6 +3077,12 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(())
     }
 
+    async fn nudge(&self, room: &RoomId) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.nudge(room, &me)
+    }
+
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
@@ -3699,6 +3717,11 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .set_global_name(&account.user_id, Some(name))
             .expect("the account exists");
+    }
+
+    async fn switch_push_rule_off(&self, account: &conformance::TestAccount, kind: PushRuleKind, id: &str) {
+        let found = self.server.switch_push_rule_off(&account.user_id, kind, id);
+        assert!(found, "the account has the push rule");
     }
 
     async fn write_secret(

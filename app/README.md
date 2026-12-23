@@ -48,12 +48,14 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
   - 自己排的一块里，文字和按钮穿插着的，外面套一层 `ReadInOrder`，不然全部文字连成一段，念在按钮前面。几行字说的是同一样东西的，反过来用 `MergeSemantics` 合成一段。
   - 要用户对照或者抄写的编号和密钥，一个一个字符念：`SectionRow` 加上 `isCode: true`，别处用 `TextSpan(spellOut: true)`。
 - **别人起的名字**：设备、账号和社群的名字没有人核实过，可以带换行、改变文字方向的字符和看不见的字符，冒充页面上的另一行字。显示之前过一遍 `nameLine`（`lib/features/common/names.dart`），它只留一行看得见的字，太长的截短。
+- **App 的图标**：画在 `lib/design/app_mark.dart` 里，页面上用 `AppMark(size: …)`。两个平台工程里的图片由 `flutter test --update-goldens test/design/app_icon_test.dart` 画出来，不手改；安卓的几个矢量图和两边启动画面的底色是手写的，同一个测试核对它们和图标、`UsirColors.page` 一致。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。
 - **措辞**：先写出了什么事、有什么后果，再写怎么办。整个 App 里同一件事只有一种说法：
   - 中文写“这台手机”“另一台手机”，不写“部”；写“12 个词”，“助记词”只在第一次介绍它和说到钱包时出现；写“名字”，不写“昵称”。“恢复密钥”“恢复密码”“密钥文件”“备份文件”“登录保护口令”“更换密钥”“重新设置加密”是各不相同的东西，每次都写全。
   - 英文写 log in、log out，只有苹果自己的 “Sign in with Apple” 例外；不用缩写，写 cannot、do not、it is；拼写用英式的（cancelled、licence）。
   - 让用户去别的页面，就写出那一页的名字，加上引号：在“我的”里打开“账号与备份”。
   - 标题和按钮要短，标题换行以后第二行不要只剩一个词。改完看一遍重画的截图，英文多半比中文长。
+- **启动画面**：点开 App 以后，手机自己的启动画面一直留到有内容可看，最多 2 秒，中间不闪空白页。`PageLoading` 已经照顾到；启动时别的空页面，外面套一层 `KeepStartScreen`（`lib/design/start_screen.dart`）。
 - **时间**：现在几点用 `clock.now()`，不用 `DateTime.now()`，测试才能让它停住。
 - **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、打开时念不念得出标题，还有对比度；再放到最小的手机（320 × 568）上，字号调到最大（苹果手机的“更大的辅助功能字体”，3.1 倍），中英文各从头滚到尾，看有没有溢出。还只放得下两倍字号（安卓最大的）的页面列在 `page_goldens.dart` 的 `_roomForAndroidOnly`，改好一页就从里面去掉。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。一页念出来是什么、按什么顺序，用 `readAloud(tester)` 查（`test/support/read_aloud.dart`）。
 

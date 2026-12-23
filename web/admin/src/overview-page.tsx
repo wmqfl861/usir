@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page: what waits on this server (open reports, suspended accounts), what it
-// blocks, which listed communities the directory has not got, what will soon be kept for
-// less time, how registering is set, and its version. The counts are those of each list's
-// first page; each links to its page. A list that cannot be read says so and leaves the
-// others.
+// blocks, which listed communities the directory has not got, which communities are being
+// closed, what will soon be kept for less time, how registering is set, and its version.
+// The counts are those of each list's first page; each links to its page. A list that
+// cannot be read says so and leaves the others.
 
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
+import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
+import type { ClosingCommunity, Listed } from "./governance.ts";
 import { hrefOf, type PagePath } from "./routes.ts";
 import {
   adminNotice,
   COMMON_TEXT as C,
+  CLOSING_TEXT,
   formatTime,
   METHOD_LABELS,
   OVERVIEW_TEXT as O,
@@ -77,6 +80,7 @@ export function OverviewPage({
   onNavigate,
 }: OverviewPageProps) {
   const [counts, setCounts] = useState<Read<FirstPage>[]>(COUNTS.map(() => null));
+  const [closing, setClosing] = useState<Read<Listed<ClosingCommunity>>>(null);
   const [config, setConfig] = useState<Read<Config>>(null);
   const [round, setRound] = useState(0);
   // The notice is not shown: a list that cannot be read says so where its count goes.
@@ -85,36 +89,29 @@ export function OverviewPage({
 
   useEffect(() => {
     let cancelled = false;
-    setCounts(COUNTS.map(() => null));
-    setConfig(null);
-    COUNTS.forEach(({ path }, at) => {
-      api.call<FirstPage>("GET", path).then(
-        (page) => {
+    const get = <T,>(path: string, set: (read: Read<T>) => void) => {
+      set(null);
+      api.call<T>("GET", path).then(
+        (value) => {
           if (!cancelled) {
-            setCounts((current) => current.map((read, i) => (i === at ? { value: page } : read)));
+            set({ value });
           }
         },
         (error: unknown) => {
           if (!cancelled) {
-            setCounts((current) => current.map((read, i) => (i === at ? { failed: true } : read)));
+            set({ failed: true });
             fail(error);
           }
         },
       );
+    };
+    COUNTS.forEach(({ path }, at) => {
+      get<FirstPage>(path, (now) =>
+        setCounts((current) => current.map((read, i) => (i === at ? now : read))),
+      );
     });
-    api.call<Config>("GET", "/config").then(
-      (answer) => {
-        if (!cancelled) {
-          setConfig({ value: answer });
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setConfig({ failed: true });
-          fail(error);
-        }
-      },
-    );
+    get(CLOSING_PATH, setClosing);
+    get("/config", setConfig);
     return () => {
       cancelled = true;
     };
@@ -154,6 +151,7 @@ export function OverviewPage({
           );
         })}
       </ul>
+      <ClosingNotice read={closing} open={go("communities", CLOSING_TEXT.open)} />
       {config !== null && "value" in config && (
         <Waiting config={config.value} open={go("retention", O.waitingOpen)} />
       )}

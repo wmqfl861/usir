@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The communities page against a stand-in admin API and directory: closing only with the
-// space ID typed again, blocking, the list of blocked communities, and delisting in the
-// directory only where this backend manages it.
+// space ID typed again, and what is being closed; blocking, the list of blocked communities,
+// and delisting in the directory only where this backend manages it.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import { CommunitiesPage } from "../src/community-pages.tsx";
 import { DirectoryApi } from "../src/directory.ts";
-import type { BlockedCommunity } from "../src/governance.ts";
+import type { BlockedCommunity, ClosingCommunity } from "../src/governance.ts";
 import {
   COMMON_TEXT as C,
   DIRECTORY_TEXT,
@@ -25,6 +25,7 @@ const OTHER = `!${"o".repeat(43)}`;
 const SPACE_PATH = encodeURIComponent(SPACE);
 const BLOCKED = `GET ${API}/blocked_communities`;
 const LISTED = `GET ${API}/listed_communities?problems=true`;
+const CLOSING = `GET ${API}/closing_communities`;
 const NOW = 1_765_000_000_000;
 
 let root: HTMLElement;
@@ -73,7 +74,9 @@ function blocked(overrides: Overrides<BlockedCommunity> = {}): BlockedCommunity 
   });
 }
 
+/** The list of blocked communities; none is being closed. */
 function listing(server: FakeServer, items: BlockedCommunity[], next?: string) {
+  server.answer("GET", `${API}/closing_communities`, 200, { v: 1, items: [] });
   server.answer(
     "GET",
     `${API}/blocked_communities`,
@@ -101,7 +104,11 @@ function panel(): HTMLElement {
 
 /** The entries of the list of blocked communities. */
 function listed(): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>("section:not(.listed) ul.entries article.entry")];
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      "section:not(.listed, .closing) ul.entries article.entry",
+    ),
+  ];
 }
 
 describe("closing and blocking a community", () => {
@@ -116,13 +123,20 @@ describe("closing and blocking a community", () => {
       await page.shows(T.badSpaceId);
     }
     expect(root.querySelectorAll("section")[0]?.querySelector("article.entry")).toBeNull();
-    expect(asked(server)).toEqual([BLOCKED, LISTED]);
+    expect(asked(server)).toEqual([BLOCKED, CLOSING, LISTED]);
   });
 
   it("closes a community of this server only once the space ID is typed again", async () => {
     const server = new FakeServer();
+    const community: ClosingCommunity = {
+      space_id: SPACE,
+      name: "转卖群",
+      note: "长期发布违法内容",
+      closed_ts: NOW,
+      dissolves_ts: NOW + 7 * 86_400_000,
+    };
     listing(server, []);
-    server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 200, { v: 1 });
+    server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 200, { v: 1, community });
     show(server);
     await page.shows(C.empty);
     pick();
@@ -138,6 +152,7 @@ describe("closing and blocking a community", () => {
     expect(confirm.disabled).toBe(true);
     expect(server.callsTo("POST", `${API}/communities/${SPACE_PATH}/closure`)).toEqual([]);
 
+    server.answer("GET", `${API}/closing_communities`, 200, { v: 1, items: [community] });
     page.type(panel().querySelector("input.confirm-input"), SPACE);
     page.type(panel().querySelector("textarea"), "长期发布违法内容");
     page.submit(panel().querySelector("form"));
@@ -146,8 +161,21 @@ describe("closing and blocking a community", () => {
       v: 1,
       note: "长期发布违法内容",
     });
-    await page.shows(T.closed);
+    await page.shows(T.closed(formatTime(community.dissolves_ts)));
     expect(page.buttons(panel())).toEqual([]);
+    // It is frozen, and can be given back from the list below.
+    await vi.waitFor(() =>
+      expect(root.querySelector(".closing article.entry")?.textContent).toContain("转卖群"),
+    );
+    server.answer("DELETE", `${API}/communities/${SPACE_PATH}/closure`, 200, { v: 1 });
+    const entry = root.querySelector(".closing article.entry") as HTMLElement;
+    page.click(page.button(T.reopen, entry));
+    page.click(page.button(T.reopen, entry));
+    await vi.waitFor(() => expect(root.querySelector(".closing article.entry")).toBeNull());
+    // Then the form no longer says that it is closed, and can close it again.
+    expect(root.textContent).not.toContain(T.closed(formatTime(community.dissolves_ts)));
+    pick();
+    expect(page.buttons(panel())).toEqual([T.close, T.block]);
   });
 
   it("says to block a community of another server, and to close one of this server", async () => {
@@ -190,6 +218,13 @@ describe("closing and blocking a community", () => {
     page.type(panel().querySelector("input.confirm-input"), SPACE);
     page.submit(panel().querySelector("form"));
     await page.shows(T.notFound);
+
+    // Its owner was faster.
+    server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 410, {
+      errcode: "USIR_COMMUNITY_DISSOLVED",
+    });
+    page.submit(panel().querySelector("form"));
+    await page.shows(T.dissolved);
   });
 
   it("blocks a community of another server and puts it first in the list", async () => {
@@ -284,7 +319,7 @@ describe("the blocked communities", () => {
     show(server);
     await page.shows("转卖群");
     expect(page.buttons()).not.toContain(T.delistToo);
-    expect(asked(server)).toEqual([BLOCKED, LISTED]);
+    expect(asked(server)).toEqual([BLOCKED, CLOSING, LISTED]);
   });
 
   it("are delisted in the directory with a note, on the official server", async () => {
