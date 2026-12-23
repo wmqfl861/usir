@@ -13,8 +13,11 @@ import '../common/common.dart';
 import '../messages/l10n/messages_localizations.dart';
 import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
+import '../security/delete_account_page.dart';
 import '../security/devices_page.dart';
 import '../security/l10n/security_localizations.dart';
+import '../security/log_out_page.dart';
+import '../security/remove_account_page.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -34,6 +37,7 @@ class MePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
     final accountTexts = AccountLocalizations.of(context);
+    final securityTexts = SecurityLocalizations.of(context);
     return ReadOnlyValue(
       builder: (context, readOnly) => UsirPage(
         title: texts.meTitle,
@@ -57,7 +61,7 @@ class MePage extends StatelessWidget {
                 SectionRow(
                   key: const Key('me.devices'),
                   leading: const Icon(Icons.devices_outlined),
-                  title: SecurityLocalizations.of(context).securityDevices,
+                  title: securityTexts.securityDevices,
                   onTap: () => openPage<void>(context, const DevicesPage()),
                 ),
             ],
@@ -138,6 +142,34 @@ class MePage extends StatelessWidget {
                 title: texts.meAbout,
                 onTap: () => openPage<void>(context, const AboutPage()),
               ),
+            ],
+          ),
+          Section(
+            children: [
+              // Deleting the account takes a login. The website does it, too.
+              if (readOnly)
+                SectionRow(
+                  key: const Key('me.remove'),
+                  leading: const Icon(Icons.delete_outline),
+                  title: securityTexts.securityRemoveAccount,
+                  onTap: () =>
+                      openPage<void>(context, const RemoveAccountPage()),
+                )
+              else ...[
+                SectionRow(
+                  key: const Key('me.logOut'),
+                  leading: const Icon(Icons.logout),
+                  title: securityTexts.securityLogOut,
+                  onTap: () => openPage<void>(context, const LogOutPage()),
+                ),
+                SectionRow(
+                  key: const Key('me.delete'),
+                  leading: const Icon(Icons.person_off_outlined),
+                  title: securityTexts.securityDelete,
+                  onTap: () =>
+                      openPage<void>(context, const DeleteAccountPage()),
+                ),
+              ],
             ],
           ),
         ],
