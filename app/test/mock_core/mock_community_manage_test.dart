@@ -324,7 +324,7 @@ void main() {
     }
     await expectLater(
       community.change(change: const CommunityChange.addChannel(name: '再一个')),
-      _isOverTheLimit,
+      throwsA(MockCommunityErrors.overLimit('channels', 30)),
     );
     expect({for (final c in community.current.channels) c.key}, hasLength(30));
   });
@@ -387,7 +387,7 @@ void main() {
     for (final days in [6, 366]) {
       await expectLater(
         community.change(change: CommunityChange.retention(days: days)),
-        _isOverTheLimit,
+        throwsA(MockCommunityErrors.overLimit('retention_days', 365)),
       );
     }
     expect(community.current, same(before));

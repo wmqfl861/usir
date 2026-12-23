@@ -58,6 +58,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.ratelimit import Limit, RateLimitedError
 from usir_synapse.common.service import HttpSender
 from usir_synapse.common.signing import b64url
+from usir_synapse.governance import federation as fed
 from usir_synapse.governance.admin import check_version, invalid
 from usir_synapse.governance.communities import valid_room_id
 from usir_synapse.governance.evidence import (
@@ -119,6 +120,10 @@ INBOUND_QUEUE_MAX = 100
 INBOUND_RETRY_MS = 60_000
 ANNOUNCE_TIMEOUT_MS = 10_000
 FETCH_TIMEOUT_MS = 20_000
+#: The most we read of a report handed over to us; the directory caps its copy the same.
+FETCH_MAX_BYTES = 6 * 1024 * 1024
+#: The most we read of a receiveReport acknowledgement, which is ``{"v": 1}``.
+ANNOUNCE_MAX_BYTES = fed.SMALL_ANSWER_BYTES
 #: Reports whose tokens and message keys are in memory; past this the oldest go.
 MAX_PENDING = 10_000
 DUE_BATCH = 100
@@ -197,7 +202,7 @@ class PeerError(Exception):
 
 class Federation(Protocol):
     async def post_json(
-        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
     ) -> Any: ...
 
 
@@ -211,17 +216,16 @@ class SynapseFederation:
         self._api = api
 
     async def post_json(
-        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
     ) -> Any:
         try:
-            client = self._api._hs.get_federation_http_client()
-            return await client.post_json(
-                destination, path, data=body, timeout=timeout_ms, ignore_backoff=True
+            return await fed.post(
+                self._api, destination, path, body, timeout_ms=timeout_ms, max_bytes=max_bytes
             )
         except HttpResponseException as e:
             raise PeerError(e.code) from None
         except Exception:
-            # RequestSendFailed and the like: no answer.
+            # RequestSendFailed (an answer over max_bytes among them) and the like: no answer.
             raise PeerError(None) from None
 
 
@@ -593,7 +597,9 @@ class Handovers:
         federation, server = self.federation, h.server_name
 
         async def send(body: dict[str, Any]) -> Any:
-            return await federation.post_json(server, ANNOUNCE_PATH, body, ANNOUNCE_TIMEOUT_MS)
+            return await federation.post_json(
+                server, ANNOUNCE_PATH, body, ANNOUNCE_TIMEOUT_MS, ANNOUNCE_MAX_BYTES
+            )
 
         return send
 
@@ -891,6 +897,7 @@ class Inbound:
                 pickup_path(report_id),
                 {"v": 1, "pickup_token": token},
                 FETCH_TIMEOUT_MS,
+                FETCH_MAX_BYTES,
             )
         except PeerError as e:
             logger.info(

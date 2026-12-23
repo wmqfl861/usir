@@ -8,8 +8,9 @@ the two development servers, the 5000-member community of report 04 included.
 Days are compressed to one second (``retention.day_ms``) and the round runs every five
 seconds, so the first round after the restart purges everything older than 90 seconds
 in chat channels and 3 seconds in other rooms: for the big community, every join of
-its 5000 members lies before the cut. The rounds' numbers come from the module's own
-log line. Every measurement is printed as one JSON line and appended to ``--out``.
+its 5000 members lies before the cut. That round asks Synapse about every room, the later
+ones only about those where something came due. The rounds' numbers come from the module's
+own log line. Every measurement is printed as one JSON line and appended to ``--out``.
 """
 
 from __future__ import annotations
@@ -27,9 +28,10 @@ COMPRESSED = {"retention.day_ms": 1000, "retention.interval_s": 5}
 ROUND_RE = re.compile(
     r"purge round over (?P<rooms>\d+) rooms took (?P<took_ms>\d+) ms, the slowest"
     r" (?P<slowest_ms>\d+) ms, (?P<heavy>\d+) rooms of a second or more (?P<heavy_ms>\d+) ms"
-    r" together: (?P<purged>\d+) purged, (?P<empty>\d+) with nothing to purge, (?P<kept>\d+)"
-    r" kept, (?P<deleted>\d+) copies deleted, (?P<failed>\d+) failed; (?P<refused>\d+)"
-    r" expired events"
+    r" together: (?P<purged>\d+) purged, (?P<empty>\d+) with nothing to purge,"
+    r" (?P<quiet>\d+) with nothing due, (?P<kept>\d+) kept, (?P<deleted>\d+) copies deleted,"
+    r" (?P<failed>\d+) failed; (?P<stripped>\d+) messages that no purge gets to lost their"
+    r" content; (?P<refused>\d+) expired events"
 )
 OUT: Path | None = None
 
