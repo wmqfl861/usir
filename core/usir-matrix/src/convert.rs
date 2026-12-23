@@ -22,9 +22,7 @@ use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde_json::Value;
-use usir_types::matrix::{
-    EventEncryption, Membership, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type,
-};
+use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
 use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
 
 use crate::history::Gap;
@@ -135,21 +133,6 @@ pub(crate) fn sync_items(
             .map(SyncItem::ToDevice),
     );
     items
-}
-
-/// The rooms that somebody left as `items` show, or may have left in what
-/// they leave out.
-pub(crate) fn rooms_left(items: &[SyncItem]) -> HashSet<&RoomId> {
-    let left = |event: &RoomEvent| {
-        let membership = event.content["membership"].as_str().and_then(Membership::parse);
-        event.event_type == "m.room.member" && matches!(membership, Some(Membership::Leave | Membership::Ban))
-    };
-    let rooms = items.iter().filter_map(|item| match item {
-        SyncItem::Gap { room_id, .. } => Some(room_id),
-        SyncItem::State(event) | SyncItem::Timeline(event) if left(event) => Some(&event.room_id),
-        _ => None,
-    });
-    rooms.collect()
 }
 
 /// What the sync left out of a room before `timeline`, up to the token `to`,
@@ -704,6 +687,56 @@ mod tests {
         assert_eq!(got.origin_server_ts, Timestamp::from_millis(1_767_225_600_000));
         assert_eq!(got.content, json!({ "v": 1 }));
         assert_eq!(got.encryption, EventEncryption::Plain);
+    }
+
+    #[test]
+    fn state_events_say_what_they_replaced() {
+        let room = owned_room_id!("!room:hs1.usir.test");
+        let replaces = |unsigned: Value| {
+            let mut event = sent("$event", "m.room.member", Some("@alice:hs1.usir.test"));
+            event["unsigned"] = unsigned;
+            let event = TimelineEvent::from_plaintext(raw(event));
+            let got = room_event(&room, &event, &Senders::default());
+            got.expect("readable").replaces
+        };
+        let before = |content: Option<Value>| {
+            let event_id = EventId::new("$before");
+            Some(ReplacedState { event_id, content })
+        };
+        let content = json!({ "membership": "invite" });
+        assert_eq!(
+            replaces(json!({ "replaces_state": "$before", "prev_content": content })),
+            before(Some(content.clone()))
+        );
+        assert_eq!(replaces(json!({ "replaces_state": "$before" })), before(None));
+        assert_eq!(replaces(json!({ "prev_content": content })), None, "the first one");
+    }
+
+    /// Only the server can say what the state of a room is. A member writes
+    /// what they like into an encrypted message, and the SDK passes it on.
+    #[test]
+    fn encrypted_messages_are_no_state_events() {
+        let room = owned_room_id!("!room:hs1.usir.test");
+        let mut event = sent("$event", "m.room.member", Some("@bob:hs1.usir.test"));
+        event["content"] = json!({ "membership": "leave" });
+        event["unsigned"] = json!({ "replaces_state": "$before", "prev_content": { "membership": "join" } });
+        let decrypted = TimelineEvent::from_decrypted(
+            DecryptedRoomEvent {
+                event: raw(event.clone()),
+                encryption_info: Arc::new(olm_info()),
+                unsigned_encryption_info: None,
+            },
+            None,
+        );
+        let info = UnableToDecryptInfo {
+            session_id: None,
+            reason: UnableToDecryptReason::MissingMegolmSession { withheld_code: None },
+        };
+        for event in [decrypted, TimelineEvent::from_utd(raw(event), info)] {
+            let got = room_event(&room, &event, &Senders::default()).expect("readable");
+            assert_ne!(got.encryption, EventEncryption::Plain);
+            assert_eq!((got.state_key, got.replaces), (None, None));
+        }
     }
 
     #[test]

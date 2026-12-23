@@ -757,6 +757,24 @@ impl Outsiders {
     }
 }
 
+/// The rooms that somebody left as `items` of a sync show, or may have left
+/// in what they leave out, for the implementations of [`MatrixGateway`]: the
+/// next message in such a room, and in each channel of a community whose
+/// space it is, needs a new room key. Whoever left may have got the current
+/// one in a key bundle, from another member than the one who sends with it.
+pub fn rooms_left(items: &[SyncItem]) -> BTreeSet<&RoomId> {
+    let left = |event: &RoomEvent| {
+        let membership = event.content["membership"].as_str().and_then(Membership::parse);
+        event.event_type == "m.room.member" && matches!(membership, Some(Membership::Leave | Membership::Ban))
+    };
+    let rooms = items.iter().filter_map(|item| match item {
+        SyncItem::Gap { room_id, .. } => Some(room_id),
+        SyncItem::State(event) | SyncItem::Timeline(event) if left(event) => Some(&event.room_id),
+        _ => None,
+    });
+    rooms.collect()
+}
+
 /// Whether `duration` has passed from `since` to `now`. A time that is still
 /// to come has passed as well: the clock was set back.
 fn has_passed(duration: Duration, since: Timestamp, now: Timestamp) -> bool {
@@ -1309,6 +1327,44 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn syncs_show_which_rooms_somebody_left() {
+        let member = |room: &str, membership: &str| RoomEvent {
+            room_id: RoomId::new(room),
+            event_id: EventId::new("$event"),
+            sender: UserId::new("@a:s"),
+            event_type: "m.room.member".to_owned(),
+            state_key: Some("@a:s".to_owned()),
+            origin_server_ts: Timestamp::from_millis(1),
+            content: json!({ "membership": membership }),
+            encryption: EventEncryption::Plain,
+            replaces: None,
+        };
+        let topic = RoomEvent {
+            event_type: "m.room.topic".to_owned(),
+            ..member("!topic", "leave")
+        };
+        let gap = SyncItem::Gap {
+            room_id: RoomId::new("!gap"),
+            gap: TimelineGap::new("gap"),
+        };
+        let items = [
+            SyncItem::Timeline(member("!join", "join")),
+            SyncItem::Timeline(member("!invite", "invite")),
+            SyncItem::Timeline(topic),
+            SyncItem::Knocked {
+                room_id: RoomId::new("!knocked"),
+            },
+            SyncItem::Timeline(member("!left", "leave")),
+            SyncItem::State(member("!banned", "ban")),
+            SyncItem::Timeline(member("!left", "join")),
+            gap,
+        ];
+        let left = ["!banned", "!gap", "!left"].map(RoomId::new);
+        assert_eq!(rooms_left(&items), left.iter().collect());
+        assert_eq!(rooms_left(&items[..4]), BTreeSet::new());
     }
 
     #[test]

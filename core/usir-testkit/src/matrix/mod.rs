@@ -36,19 +36,26 @@
 //! Key recipient rules ([`KeyRule`]) hold as in the real client: a message
 //! in an encrypted room is readable only on the devices its sender's rule
 //! allows, a direct chat passes on only the events of both sides, and a
-//! sync ends with the [`KeyRuleAlert`]s of the sender's rules.
+//! sync ends with the [`KeyRuleAlert`]s of the sender's rules. The lists of
+//! members that they go by are always complete here: what the real client
+//! learns with a sync, or by asking the server once more, counts at once.
+//!
+//! Rooms have version [`PROVABLE_VERSION`], and their IDs are the hashes of
+//! their creation events. When the clock stands still, a room is created a
+//! millisecond after the one with the same creator and content before it.
 //!
 //! Join rules (`public`, `invite`, `knock`, `restricted`,
 //! `knock_restricted`) hold for joins and knocks, and power levels for kicks
-//! and bans: as `m.room.power_levels` sets them, or without it 100 for the
-//! creators and 0 for everyone else, 50 needed to kick or ban.
+//! and bans: as `m.room.power_levels` sets them, or without it 0 for
+//! everyone, 50 needed to kick or ban; the creators are above all levels.
 //!
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
-//! its own, keep the room keys from a member, replace an account's
-//! cross-signing identity and devices, change or delete account data, take no
-//! gap any more. It deletes a room without a word, as a server does when a
-//! community is dissolved ([`FakeMatrix::delete_room`]). It also delivers
+//! its own, tell another story about the creation of a room, keep the room
+//! keys from a member, replace an account's cross-signing identity and
+//! devices, change or delete account data, take no gap any more. It deletes a
+//! room without a word, as a server does when a community is dissolved
+//! ([`FakeMatrix::delete_room`]). It also delivers
 //! unencrypted to-device messages
 //! ([`FakeMatrix::send_plain_to_device`]), as from an account without
 //! device keys; clients take them only for the types in
@@ -114,12 +121,13 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, ToDeviceReport,
-    check_encryptable, codes as matrix_codes, is_plain_to_device_type, target_account,
+    Outsiders, ReplacedState, RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceEvent,
+    ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type, rooms_left, target_account,
 };
+use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId,
-    SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomCreation,
+    RoomId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -185,6 +193,10 @@ fn room_not_encrypted() -> UsirError {
         matrix_codes::ROOM_NOT_ENCRYPTED,
         "the server shows no encryption for a room that must be encrypted",
     )
+}
+
+fn outside_community(message: impl Into<String>) -> UsirError {
+    UsirError::new(ErrorKind::Conflict, matrix_codes::OUTSIDE_COMMUNITY, message)
 }
 
 fn peer_key_changed() -> UsirError {
@@ -314,6 +326,8 @@ struct Device {
 }
 
 struct Room {
+    /// The time of its creation event, which its ID covers.
+    created: Timestamp,
     encrypted: bool,
     /// Created as a direct chat: invites carry `is_direct`.
     direct: bool,
@@ -342,6 +356,8 @@ struct StoredEvent {
     state_key: Option<String>,
     content: Value,
     origin_server_ts: Timestamp,
+    /// For a state event: the position of the one it took the place of.
+    replaces: Option<usize>,
     /// For an encrypted message: where its room key comes from.
     megolm: Option<Megolm>,
 }
@@ -387,9 +403,10 @@ struct KeyBundle {
 }
 
 impl Room {
-    fn new(encrypted: bool, direct: bool, members: BTreeMap<UserId, Membership>) -> Self {
+    fn new(created: Timestamp, direct: bool, members: BTreeMap<UserId, Membership>) -> Self {
         Self {
-            encrypted,
+            created,
+            encrypted: false,
             direct,
             members,
             state: BTreeMap::new(),
@@ -545,6 +562,13 @@ impl Room {
             origin_server_ts: stored.origin_server_ts,
             content,
             encryption,
+            replaces: stored.replaces.map(|position| {
+                let replaced = &self.timeline[position];
+                ReplacedState {
+                    event_id: replaced.event_id.clone(),
+                    content: Some(replaced.content.clone()),
+                }
+            }),
         }
     }
 
@@ -827,17 +851,18 @@ impl Server {
         (rule, allow)
     }
 
-    /// The power level of `user` in `room`: as `m.room.power_levels` says,
-    /// or without it 100 for the creators and 0 for everyone else.
+    /// The power level of `user` in `room`: above all for the creators, and
+    /// for the others as `m.room.power_levels` says, 0 without it.
     fn power_level(&self, room: &RoomId, user: &UserId) -> i64 {
-        match self.state_content(room, "m.room.power_levels", "") {
-            Some(levels) => levels["users"][user.as_str()]
-                .as_i64()
-                .or_else(|| levels["users_default"].as_i64())
-                .unwrap_or(0),
-            None if self.creators(room).contains(user) => 100,
-            None => 0,
+        if self.creators(room).contains(user) {
+            return i64::MAX;
         }
+        let levels = self.state_content(room, "m.room.power_levels", "");
+        let level = levels.and_then(|levels| {
+            let own = levels["users"][user.as_str()].as_i64();
+            own.or_else(|| levels["users_default"].as_i64())
+        });
+        level.unwrap_or(0)
     }
 
     /// The power level `room` asks for `action` (`kick`, `ban`): 50 unless
@@ -901,26 +926,57 @@ impl Server {
             .map(|i| i.master_key.clone())
     }
 
-    /// The creators of `room`: the sender of `m.room.create` and its
-    /// `additional_creators`.
-    fn creators(&self, room: &RoomId) -> BTreeSet<UserId> {
-        let Some(StateEntry { sender, content, .. }) = self
-            .rooms
-            .get(room)
-            .and_then(|r| r.state.get(&("m.room.create".to_owned(), String::new())))
-        else {
-            return BTreeSet::new();
-        };
-        let additional = content["additional_creators"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c.as_str().map(UserId::new));
-        std::iter::once(sender.clone()).chain(additional).collect()
+    /// The creation event of `room` as the server shows it.
+    fn creation_event(&self, room: &RoomId) -> Option<&StateEntry> {
+        let state = &self.rooms.get(room)?.state;
+        state.get(&("m.room.create".to_owned(), String::new()))
     }
 
-    /// What the key rules of `me` guard against right now.
-    fn key_rule_alerts(&self, me: &UserId, rules: &HashMap<RoomId, KeyRule>) -> Vec<KeyRuleAlert> {
+    /// The creators of `room`; see [`RoomCreation::creators`].
+    fn creators(&self, room: &RoomId) -> BTreeSet<UserId> {
+        let creation = self.creation_event(room).map(|event| RoomCreation {
+            creator: event.sender.clone(),
+            content: event.content.clone(),
+        });
+        creation.map(|creation| creation.creators()).unwrap_or_default()
+    }
+
+    /// The creation of `room` if the device `me` has the whole event: with
+    /// the room's state, from a sync that shows its account in the room.
+    fn creation(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<Option<RoomCreation>> {
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        if !device.is_some_and(|device| device.followed.contains(room)) {
+            return Ok(None);
+        }
+        let Some(event) = self.creation_event(room) else {
+            return Ok(None);
+        };
+        let proven = RoomCreation::proven(room, &event.sender, event.origin_server_ts, &event.content);
+        let unproven = || {
+            UsirError::new(
+                ErrorKind::Conflict,
+                matrix_codes::ROOM_CREATION_UNPROVEN,
+                "the room's ID does not prove its creation event",
+            )
+        };
+        proven.map(Some).ok_or_else(unproven)
+    }
+
+    /// Whether `user` is in `room`, invited or joined.
+    fn is_active(&self, room: &RoomId, user: &UserId) -> bool {
+        let membership = self.rooms.get(room).and_then(|room| room.members.get(user));
+        membership.is_some_and(|membership| membership.is_active())
+    }
+
+    /// What the key rules of `me` guard against right now, and since a while
+    /// in the case of [`KeyRuleAlert::OutsideCommunity`].
+    fn key_rule_alerts(
+        &self,
+        me: &UserId,
+        rules: &HashMap<RoomId, KeyRule>,
+        outsiders: &mut Outsiders,
+    ) -> Vec<KeyRuleAlert> {
+        let now = self.clock.now();
         let mut found = Vec::new();
         for (room_id, rule) in rules {
             let Some(room) = self.rooms.get(room_id) else {
@@ -928,8 +984,21 @@ impl Server {
             };
             match rule {
                 KeyRule::Unencrypted => {}
-                KeyRule::Community => {
-                    for creator in self.creators(room_id) {
+                KeyRule::Community { space } => {
+                    let creators = self.creators(room_id);
+                    if self.has_membership(space, me, Membership::Join) && outsiders.is_due(room_id, now) {
+                        let mut outside = room.members.clone();
+                        outside.retain(|user, membership| {
+                            membership.is_active() && !self.is_active(space, user) && !creators.contains(user)
+                        });
+                        let settled = outsiders.compared(room_id, &outside.keys().cloned().collect(), now);
+                        found.extend(settled.into_iter().map(|user_id| KeyRuleAlert::OutsideCommunity {
+                            room_id: room_id.clone(),
+                            membership: outside[&user_id],
+                            user_id,
+                        }));
+                    }
+                    for creator in creators {
                         let Some(account) = self.accounts.get(&creator) else {
                             continue;
                         };
@@ -1106,10 +1175,19 @@ impl Server {
         devices: &[(UserId, DeviceId)],
     ) -> Result<EventId> {
         let event_id = EventId::new(format!("$fake{}", self.next()));
-        let origin_server_ts = self.clock.now();
+        let now = self.clock.now();
         let room = self.room_mut(room_id)?;
+        let origin_server_ts = if event.event_type == "m.room.create" {
+            room.created
+        } else {
+            now
+        };
         let position = room.timeline.len();
         room.positions.insert(event_id.clone(), position);
+        let replaces = event.state_key.and_then(|state_key| {
+            let earlier = room.state.get(&(event.event_type.to_owned(), state_key.to_owned()))?;
+            Some(room.positions[&earlier.event_id])
+        });
         room.timeline.push(StoredEvent {
             event_id: event_id.clone(),
             sender: sender.clone(),
@@ -1117,6 +1195,7 @@ impl Server {
             state_key: event.state_key.map(str::to_owned),
             content: event.content.clone(),
             origin_server_ts,
+            replaces,
             megolm,
         });
         if let Some(state_key) = event.state_key {
@@ -1342,11 +1421,36 @@ impl Server {
         self.rooms.get(room).and_then(|room| room.members.get(user)) == Some(&membership)
     }
 
+    /// Whether the next sync of `me` brings an invite to `room` or the own
+    /// knock on it.
+    fn is_waiting(&self, me: &(UserId, DeviceId), room: &RoomId) -> bool {
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        let mut inbox = device.into_iter().flat_map(|device| &device.inbox);
+        inbox.any(|item| match item {
+            SyncItem::Invited { room_id, .. } | SyncItem::Knocked { room_id } => room_id == room,
+            _ => false,
+        })
+    }
+
     /// Whether `device` of `user` knows `room`; see [`Device::known_rooms`].
     fn knows_room(&self, room: &RoomId, user: &UserId, device: &DeviceId) -> bool {
         let devices = self.accounts.get(user).map(|account| &account.devices);
         let device = devices.and_then(|devices| devices.get(device));
         device.is_some_and(|device| device.known_rooms.contains(room))
+    }
+
+    /// The ID of a new room that `creator` creates with `content`, and the
+    /// time of its creation event.
+    fn new_room_id(&self, creator: &UserId, content: &Value) -> Result<(RoomId, Timestamp)> {
+        let mut created = self.clock.now();
+        loop {
+            let id = created_room_id(creator, created, content)
+                .ok_or_else(|| UsirError::invalid_input("creation content: no canonical JSON"))?;
+            if !self.rooms.contains_key(&id) && !self.deleted_rooms.contains(&id) {
+                return Ok((id, created));
+            }
+            created = created.saturating_add(Duration::from_millis(1));
+        }
     }
 
     /// `device` knows `room` from now on, as the real client does after
@@ -1457,21 +1561,12 @@ impl Server {
     /// key bundle from the account that invited it, if a sync has shown it
     /// the invite (so it knows who that was).
     fn take_key_bundle(&mut self, room: &RoomId, device: &(UserId, DeviceId)) -> Result<()> {
-        let invite_pending = self
-            .accounts
-            .get(&device.0)
-            .and_then(|a| a.devices.get(&device.1))
-            .is_some_and(|d| {
-                d.inbox
-                    .iter()
-                    .any(|item| matches!(item, SyncItem::Invited { room_id, .. } if room_id == room))
-            });
         let key = ("m.room.member".to_owned(), device.0.as_str().to_owned());
         let inviter = match self.room(room)?.state.get(&key) {
             Some(entry) if entry.content["membership"] == "invite" => entry.sender.clone(),
             _ => return Ok(()),
         };
-        if invite_pending {
+        if self.is_waiting(device, room) {
             return Ok(());
         }
         let now = self.clock.now();
@@ -1639,6 +1734,7 @@ impl FakeMatrix {
                 subscribers: Subscribers::new(),
                 key_rules: HashMap::new(),
                 alerted: HashSet::new(),
+                outsiders: Outsiders::default(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
             })),
@@ -1663,6 +1759,25 @@ impl FakeMatrix {
         let mut server = self.lock();
         server.account(user)?;
         server.set_membership(room, user, user, Membership::Join)
+    }
+
+    /// Test control: the server shows another creation event for `room`, one
+    /// by `creator` with `content`, as a dishonest server could. What it shows
+    /// does not match the ID of the room, unless it is what it was before.
+    pub fn show_creation(&self, room: &RoomId, creator: &UserId, content: Value) -> Result<()> {
+        let mut server = self.lock();
+        let room = server.room_mut(room)?;
+        let event = &mut room.timeline[0];
+        event.sender = creator.clone();
+        event.content = content.clone();
+        let entry = StateEntry {
+            sender: creator.clone(),
+            content,
+            event_id: event.event_id.clone(),
+            origin_server_ts: event.origin_server_ts,
+        };
+        room.state.insert(("m.room.create".to_owned(), String::new()), entry);
+        Ok(())
     }
 
     /// Test control: the server deletes `room` with everyone in it and tells
@@ -1984,6 +2099,7 @@ struct ClientState {
     key_rules: HashMap<RoomId, KeyRule>,
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
+    outsiders: Outsiders,
     /// The new cross-signing keys that the server has not taken yet.
     pending_reset: Option<PendingReset>,
     room_list: RoomListCheck,
@@ -2092,6 +2208,16 @@ impl MatrixGateway for FakeMatrixClient {
             }
         }
         let mut state = self.lock();
+        let state = &mut *state;
+        // Like the real client, the device starts a new session after someone
+        // left the room, or the space of its community.
+        for left in rooms_left(&items) {
+            let channels = state.key_rules.iter();
+            let channels = channels.filter(|(_, rule)| matches!(rule, KeyRule::Community { space } if space == left));
+            for room in channels.map(|(channel, _)| channel).chain([left]) {
+                server.reload_members(room, &me);
+            }
+        }
         let now = server.clock.now();
         let compared = state.room_list.is_due(now);
         if compared {
@@ -2106,7 +2232,7 @@ impl MatrixGateway for FakeMatrixClient {
             },
             _ => true,
         });
-        let alerts = server.key_rule_alerts(&me.0, &state.key_rules);
+        let alerts = server.key_rule_alerts(&me.0, &state.key_rules, &mut state.outsiders);
         for alert in alerts {
             if state.alerted.insert(alert.clone()) {
                 // Like the real client, a device of a creator also ends this
@@ -2136,14 +2262,15 @@ impl MatrixGateway for FakeMatrixClient {
         for invitee in &request.invite {
             server.account(invitee)?;
         }
-        let room_id = RoomId::new(format!("!fake{}:{}", server.next(), server.name));
-        let mut members = BTreeMap::new();
-        members.insert(user.clone(), Membership::Join);
-        server
-            .rooms
-            .insert(room_id.clone(), Room::new(false, request.is_direct, members));
+        let mut creation = request.creation_content;
+        creation.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
+        let creation = Value::Object(creation);
+        let (room_id, created) = server.new_room_id(&user, &creation)?;
+        let members = BTreeMap::from([(user.clone(), Membership::Join)]);
+        let room = Room::new(created, request.is_direct, members);
+        server.rooms.insert(room_id.clone(), room);
         let mut initial = vec![
-            StateEvent::new("m.room.create", json!({ "creator": user, "room_version": "11" })),
+            StateEvent::new("m.room.create", creation),
             StateEvent::with_key("m.room.member", user.as_str(), json!({ "membership": "join" })),
         ];
         if request.encrypted {
@@ -2196,10 +2323,17 @@ impl MatrixGateway for FakeMatrixClient {
                     "a direct chat never hands over earlier messages",
                 ));
             }
-            Some(KeyRule::Community) if server.creators(room).contains(user) => {
+            Some(KeyRule::Community { .. }) if server.creators(room).contains(user) => {
                 return Err(UsirError::invalid_input("a creator of the room never gets room keys"));
             }
-            Some(KeyRule::Community) => {}
+            // A room that is its own space has no member yet to look for.
+            Some(KeyRule::Community { space }) if space == *room => {}
+            Some(KeyRule::Community { space }) => {
+                server.require_joined(&space, &me)?;
+                if !server.is_active(&space, user) {
+                    return Err(outside_community(format!("{user} is not in {space}")));
+                }
+            }
         }
         server.require_joined(room, &me)?;
         server.account(user)?;
@@ -2340,6 +2474,7 @@ impl MatrixGateway for FakeMatrixClient {
         let position = server.visible_event(room, &me, event)?;
         let holder = (me.clone(), device);
         let mut found = server.room(room)?.event_for(room, position, &holder);
+        only_id(&mut found.replaces);
         server.name_sender(&holder, &mut found);
         if let Some(KeyRule::Direct { peer, .. }) = rule
             && found.sender != me
@@ -2390,23 +2525,15 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        server.require_joined(room, &me)?;
-        Ok(server
-            .room(room)?
-            .state
-            .iter()
-            .map(|((event_type, state_key), entry)| RoomEvent {
-                room_id: room.clone(),
-                event_id: entry.event_id.clone(),
-                sender: entry.sender.clone(),
-                event_type: event_type.clone(),
-                state_key: Some(state_key.clone()),
-                origin_server_ts: entry.origin_server_ts,
-                content: entry.content.clone(),
-                encryption: EventEncryption::Plain,
-            })
-            .collect())
+        let me = self.me(&server)?;
+        server.require_joined(room, &me.0)?;
+        let known = server.room(room)?;
+        let events = known.state.values().map(|entry| {
+            let mut event = known.event_for(room, known.positions[&entry.event_id], &me);
+            only_id(&mut event.replaces);
+            event
+        });
+        Ok(events.collect())
     }
 
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
@@ -2428,21 +2555,29 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(server.room(room)?.state.get(&key).map(|entry| entry.content.clone()))
     }
 
+    async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        let server = self.server.lock();
+        let me = self.me(&server)?;
+        server.creation(&me, room)
+    }
+
     async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        // Every membership comes with the creation event: the state of a
-        // room joined, and the stripped state of an invite or a knock.
-        let Some(known) = server.rooms.get(room) else {
-            return Ok(None);
-        };
-        if !known.members.contains_key(&me) {
+        let me = self.me(&server)?;
+        match server.creation(&me, room) {
+            Ok(Some(creation)) => return Ok(Some(creation.creator)),
+            Err(e) if e.code == matrix_codes::ROOM_CREATION_UNPROVEN => return Ok(None),
+            Err(e) => return Err(e),
+            // A member gets the whole event with the next sync.
+            Ok(None) if server.has_membership(room, &me.0, Membership::Join) => return Ok(None),
+            Ok(None) => {}
+        }
+        // As the servers told it with an invite or a knock.
+        let (user, device) = &me;
+        if !server.knows_room(room, user, device) || server.is_waiting(&me, room) {
             return Ok(None);
         }
-        Ok(known
-            .state
-            .get(&("m.room.create".to_owned(), String::new()))
-            .map(|entry| entry.sender.clone()))
+        Ok(server.creation_event(room).map(|event| event.sender.clone()))
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -2466,11 +2601,27 @@ impl MatrixGateway for FakeMatrixClient {
             .collect())
     }
 
+    async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        {
+            let server = self.server.lock();
+            let (me, device) = self.me(&server)?;
+            if !server.knows_room(room, &me, &device) {
+                return Err(not_found(format!("{room} is not known to {me}")));
+            }
+            server.require_joined(room, &me)?;
+        }
+        self.members(room).await
+    }
+
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         if server.membership(room, &me)?.is_none() {
             return Err(not_found(format!("{room} is not known to {me}")));
+        }
+        if matches!(rule, KeyRule::Community { .. }) && server.creation(&(me.clone(), device.clone()), room)?.is_none()
+        {
+            return Err(not_found("the creation event of the room is not known here"));
         }
         if matches!(&rule, KeyRule::Direct { peer, .. } if *peer == me) {
             return Err(UsirError::invalid_input(
@@ -2490,6 +2641,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         state.key_rules.insert(room.clone(), rule);
         state.alerted.retain(|alert| alert_room(alert) != room);
+        state.outsiders.forget(room);
         Ok(())
     }
 
@@ -2530,10 +2682,15 @@ impl MatrixGateway for FakeMatrixClient {
             KeyRule::Unencrypted if encrypted => return Err(key_rule_missing()),
             KeyRule::Unencrypted => Box::new(|_| true),
             _ if !encrypted => return Err(room_not_encrypted()),
-            KeyRule::Community => {
+            KeyRule::Community { space } => {
+                if !server.has_membership(&space, &me, Membership::Join) {
+                    return Err(outside_community(format!("{me} is not in {space}")));
+                }
                 let creators = server.creators(room);
+                let mut members = server.room(&space)?.members.clone();
+                members.retain(|user, membership| membership.is_active() && !creators.contains(user));
                 let me = me.clone();
-                Box::new(move |user| *user == me || !creators.contains(user))
+                Box::new(move |user| *user == me || members.contains_key(user))
             }
             KeyRule::Direct { peer, master_key } => {
                 if server.master_key(&peer) != Some(master_key) {
@@ -3028,10 +3185,19 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
     }
 }
 
+/// Only in a sync and in a gap does the server say for certain what the
+/// content of a replaced state event was.
+fn only_id(replaces: &mut Option<ReplacedState>) {
+    if let Some(replaced) = replaces {
+        replaced.content = None;
+    }
+}
+
 /// The room an alert is about.
 fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
     match alert {
         KeyRuleAlert::CreatorDevice { room_id, .. }
+        | KeyRuleAlert::OutsideCommunity { room_id, .. }
         | KeyRuleAlert::ExtraMember { room_id, .. }
         | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
     }
@@ -3057,6 +3223,7 @@ impl Clock for TickingClock {
 /// [`FakeMatrix`].
 pub struct FakeMatrixHarness {
     server: FakeMatrix,
+    clock: Arc<TickingClock>,
     next: AtomicU64,
 }
 
@@ -3065,8 +3232,10 @@ impl FakeMatrixHarness {
     /// with every event, so that events have distinct times as on a real
     /// server.
     pub fn new() -> Self {
+        let clock = Arc::new(TickingClock::default());
         Self {
-            server: FakeMatrix::with_clock("fake.usir.test", Arc::new(TickingClock::default())),
+            server: FakeMatrix::with_clock("fake.usir.test", clock.clone()),
+            clock,
             next: AtomicU64::new(0),
         }
     }
@@ -3253,6 +3422,17 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .show_identity(&account.user_id, &master_key)
             .expect("the account exists");
+    }
+
+    async fn show_creation(&self, _account: &conformance::TestAccount, room: &RoomId, creator: &UserId) {
+        let content = json!({ "room_version": PROVABLE_VERSION });
+        self.server
+            .show_creation(room, creator, content)
+            .expect("the room exists");
+    }
+
+    fn pass(&self, duration: Duration) {
+        self.clock.0.advance(duration);
     }
 
     async fn reauth_credential(&self, account: &conformance::TestAccount, uia_session: &str) -> ReauthCredential {

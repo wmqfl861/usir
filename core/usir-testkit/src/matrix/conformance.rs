@@ -41,12 +41,13 @@
 //! that hold the room keys sync no more.
 //!
 //! The cases of a key rotation and of a reset of cross-signing are in
-//! [`rotation`], those of the keys in a backup file in [`backup_file`], and
-//! those of a server that shows an identity from before a reset in
-//! [`replaced_identity`]. The last ones need a server that answers what the
-//! test wants ([`MatrixHarness::new_deceivable_account`]): the real client
-//! has one in front of Synapse, which does not take earlier public keys
-//! again.
+//! [`rotation`], those of the keys in a backup file in [`backup_file`],
+//! those of the rooms of a community in [`community`], and those of a server
+//! that shows an identity from before a reset in [`replaced_identity`]. The
+//! last ones and [`false_creations_are_found_out`] need a server that answers
+//! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
+//! client has one in front of Synapse, which neither takes earlier public
+//! keys again nor lies about a room.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -72,11 +73,13 @@ use usir_types::{
 };
 
 mod backup_file;
+mod community;
 mod gaps;
 mod replaced_identity;
 mod rotation;
 
 pub use backup_file::*;
+pub use community::*;
 pub use gaps::*;
 pub use replaced_identity::*;
 pub use rotation::*;
@@ -217,7 +220,8 @@ pub trait MatrixHarness: Send + Sync {
     async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential;
 
     /// A new account like [`Self::new_reauth_account`] whose server can lie
-    /// to it about its identity ([`Self::show_identity`]).
+    /// to it, about its identity ([`Self::show_identity`]) or a room
+    /// ([`Self::show_creation`]).
     async fn new_deceivable_account(&self) -> TestAccount;
 
     /// The cross-signing identity of `account`, which must have one, as the
@@ -229,6 +233,14 @@ pub trait MatrixHarness: Send + Sync {
     /// [`Self::shown_identity`], to every device of `account`, one of
     /// [`Self::new_deceivable_account`], as a dishonest one could.
     async fn show_identity(&self, account: &TestAccount, identity: &Value);
+
+    /// From now on the server says to `account`, one of
+    /// [`Self::new_deceivable_account`] that is not in `room` yet, that
+    /// `creator` created `room`.
+    async fn show_creation(&self, account: &TestAccount, room: &RoomId, creator: &UserId);
+
+    /// The clock of the devices moves on by `duration`.
+    fn pass(&self, duration: Duration);
 
     /// The server deletes `room` with everyone in it and tells nobody, as it
     /// does with the channels of a dissolved community. `member` is in it.
@@ -353,6 +365,14 @@ macro_rules! matrix_conformance_tests {
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
             restored_room_keys_count_as_unseen,
+            the_ids_of_rooms_prove_their_creation,
+            false_creations_are_found_out,
+            only_members_of_the_space_get_room_keys,
+            history_goes_only_to_members_of_the_space,
+            leaving_the_space_ends_the_room_keys,
+            accounts_outside_the_community_are_reported,
+            member_lists_can_be_completed,
+            state_events_say_what_they_replaced,
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
             outbound_room_keys_can_be_discarded,
@@ -610,6 +630,12 @@ async fn set_rule(harness: &dyn MatrixHarness, account: &TestAccount, room: &Roo
         account.user_id,
         harness.max_syncs()
     );
+}
+
+/// The rule for a room of a community in the cases that are not about its
+/// space: the room is its own.
+fn its_own_space(room: &RoomId) -> KeyRule {
+    KeyRule::Community { space: room.clone() }
 }
 
 /// Registers `peer` with its current master key as the other side of the
@@ -1162,11 +1188,11 @@ pub async fn new_members_are_known_from_their_first_message(harness: &dyn Matrix
     let bob = cross_signed_account(harness).await;
     let carol = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
 
     // Bob sees the join and the message in one sync.
     invite_and_join(harness, &operator, &carol, &room).await;
-    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    set_rule(harness, &carol, &room, its_own_space(&room)).await;
     let event = send_text(&carol, &room, "hello").await;
     let carols = carol.crypto.own_cross_signing().await.expect("carol's own");
     assert!(carols.master_key.is_some());
@@ -1505,7 +1531,7 @@ pub async fn community_creators_never_get_room_keys(harness: &dyn MatrixHarness)
     })
     .await;
     for member in [&bob, &carol] {
-        set_rule(harness, member, &room, KeyRule::Community).await;
+        set_rule(harness, member, &room, its_own_space(&room)).await;
     }
 
     let device_alert = KeyRuleAlert::CreatorDevice {
@@ -1673,7 +1699,7 @@ pub async fn rooms_that_must_be_encrypted_never_send_in_the_clear(harness: &dyn 
     let room = plain_room(&bob, Vec::new()).await;
     invite_and_join(harness, &bob, &alice, &room).await;
 
-    set_rule(harness, &alice, &room, KeyRule::Community).await;
+    set_rule(harness, &alice, &room, its_own_space(&room)).await;
     let err = refused_text(&alice, &room).await;
     assert_eq!(
         (err.kind, err.code.as_str()),
@@ -1697,12 +1723,12 @@ pub async fn direct_chats_stay_direct_chats(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let bob = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &bob, &[&alice]).await;
-    set_rule(harness, &alice, &room, KeyRule::Community).await;
+    set_rule(harness, &alice, &room, its_own_space(&room)).await;
     register_peer(harness, &alice, &bob, &room).await;
     let direct = alice.matrix.key_rule(&room);
     assert!(matches!(direct, Some(KeyRule::Direct { .. })), "{direct:?}");
 
-    for rule in [KeyRule::Community, KeyRule::Unencrypted] {
+    for rule in [its_own_space(&room), KeyRule::Unencrypted] {
         let refused = alice
             .matrix
             .set_key_rule(&room, rule)
@@ -1741,7 +1767,7 @@ pub async fn unencrypted_rooms_send_nothing_once_encrypted(harness: &dyn MatrixH
     sees(harness, &alice, &switched).await;
     assert_eq!(refused_text(&alice, &room).await.code, codes::KEY_RULE_MISSING);
 
-    set_rule(harness, &alice, &room, KeyRule::Community).await;
+    set_rule(harness, &alice, &room, its_own_space(&room)).await;
     let event = send_text(&alice, &room, "members only").await;
     let got = sees_first(harness, &bob, &alice, &room, &event).await;
     assert!(
@@ -2381,7 +2407,7 @@ pub async fn invites_hand_over_history_only_when_asked(harness: &dyn MatrixHarne
     let dave = cross_signed_account(harness).await;
     let erin = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let earlier = send_text(&bob, &room, "before the invites").await;
     let since = sees(harness, &bob, &earlier).await.origin_server_ts;
 
@@ -2426,8 +2452,8 @@ pub async fn history_invites_leave_out_older_messages(harness: &dyn MatrixHarnes
     let carol = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob, &carol]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
-    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
+    set_rule(harness, &carol, &room, its_own_space(&room)).await;
     let older = send_text(&carol, &room, "older").await;
     let newer = send_text(&bob, &room, "newer").await;
     let seen = sees_all(harness, &bob, &[&older, &newer]).await;
@@ -2468,7 +2494,7 @@ pub async fn history_invites_page_back_through_gaps(harness: &dyn MatrixHarness)
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob, &carol, &erin]).await;
     for member in [&bob, &carol, &erin] {
-        set_rule(harness, member, &room, KeyRule::Community).await;
+        set_rule(harness, member, &room, its_own_space(&room)).await;
     }
     let before = send_text(&bob, &room, "before the gap").await;
     sees(harness, &bob, &before).await;
@@ -2514,7 +2540,7 @@ pub async fn members_who_joined_with_history_pass_it_on(harness: &dyn MatrixHarn
     let carol = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let earlier = send_text(&bob, &room, "before carol").await;
     let since = sees(harness, &bob, &earlier).await.origin_server_ts;
 
@@ -2523,7 +2549,7 @@ pub async fn members_who_joined_with_history_pass_it_on(harness: &dyn MatrixHarn
         .await
         .expect("bob invites carol");
     join_after_invite(harness, &carol, &room).await;
-    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    set_rule(harness, &carol, &room, its_own_space(&room)).await;
     carol
         .matrix
         .invite_with_history(&room, &dave.user_id, since, None)
@@ -2545,7 +2571,7 @@ pub async fn history_invites_hand_over_messages_just_sent(harness: &dyn MatrixHa
     let bob = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let just_sent = send_text(&bob, &room, "just sent").await;
     bob.matrix
         .invite_with_history(&room, &dave.user_id, Timestamp::from_millis(0), None)
@@ -2590,7 +2616,7 @@ pub async fn history_invites_go_only_to_the_expected_identity(harness: &dyn Matr
     let dave = cross_signed_account(harness).await;
     let erin = harness.new_account().await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let earlier = send_text(&bob, &room, "before the invite").await;
     let since = sees(harness, &bob, &earlier).await.origin_server_ts;
 
@@ -2708,7 +2734,7 @@ pub async fn reported_messages_need_a_session_known_from_there(harness: &dyn Mat
     let bob = cross_signed_account(harness).await;
     let carol = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&bob]).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     // The alert about the creator's device also starts a new session; it
     // comes first, so both messages below are in one session.
     let device_alert = KeyRuleAlert::CreatorDevice {
@@ -3877,8 +3903,8 @@ pub async fn restored_room_keys_count_as_unseen(harness: &dyn MatrixHarness) {
     let bob = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &operator, &[&alice, &bob]).await;
-    set_rule(harness, &alice, &room, KeyRule::Community).await;
-    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &alice, &room, its_own_space(&room)).await;
+    set_rule(harness, &bob, &room, its_own_space(&room)).await;
     let key = new_recovery_key(&alice);
     alice.crypto.enable_recovery(&key).await.expect("enable recovery");
     alice.crypto.reset_key_backup(&key).await.expect("a key backup");
@@ -3892,7 +3918,7 @@ pub async fn restored_room_keys_count_as_unseen(harness: &dyn MatrixHarness) {
     let second = recovered_device(harness, &alice, &key).await;
     assert_eq!(second.crypto.restore_room_keys_from_backup().await.expect("restore"), 1);
     fetches(&second, &room, &earlier, "before the cutoff").await;
-    set_rule(harness, &second, &room, KeyRule::Community).await;
+    set_rule(harness, &second, &room, its_own_space(&room)).await;
     let later = send_text(&second, &room, "after the cutoff").await;
     second
         .matrix

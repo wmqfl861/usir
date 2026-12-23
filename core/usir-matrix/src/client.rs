@@ -64,7 +64,7 @@ use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
     Outsiders, RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable,
-    codes as matrix_codes, target_account,
+    codes as matrix_codes, rooms_left, target_account,
 };
 use usir_types::room_creation;
 use usir_types::{
@@ -777,18 +777,18 @@ impl MatrixClient {
     /// key when `items` show that somebody left its space, or may have:
     /// whoever got the current one in a key bundle is on no list of those who
     /// have it. The SDK does the same for those who leave the channel.
-    async fn renew_room_keys(&self, items: &[SyncItem]) -> Result<()> {
-        for room in convert::rooms_left(items) {
-            for channel in self.rules.left(&parse_room(room)?) {
+    async fn renew_room_keys(&self, items: &[SyncItem]) {
+        let left = rooms_left(items).into_iter();
+        for room in left.filter_map(|room| parse_room(room).ok()) {
+            for channel in self.rules.left(&room) {
                 if let Some(channel) = self.client.get_room(&channel) {
-                    channel
-                        .discard_room_key()
-                        .await
-                        .map_err(|e| sdk("discard room key", e))?;
+                    // It fails when the SDK cannot store that it dropped the
+                    // key, which it did. The items must not get lost over
+                    // that: the server does not give them again.
+                    let _ = channel.discard_room_key().await;
                 }
             }
         }
-        Ok(())
     }
 
     /// Every account with a membership in `room`, read from the member
@@ -1240,7 +1240,7 @@ impl MatrixGateway for MatrixClient {
         self.note_gaps(&response, since.clone()).await?;
         let senders = self.senders(&timelines, &response.to_device).await?;
         let mut items = convert::sync_items(own_user.as_str(), &response, &followed, since.as_deref(), &senders);
-        self.renew_room_keys(&items).await?;
+        self.renew_room_keys(&items).await;
         items.retain(|item| match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => self.shows(event, &own_user),
             _ => true,
