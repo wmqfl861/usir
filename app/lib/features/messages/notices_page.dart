@@ -6,7 +6,9 @@ import '../../core_api/generated/api/app.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../community_admin/applications_page.dart';
 import '../conversation/message_texts.dart';
+import '../me/own_announcements_page.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'notice_entries.dart';
@@ -98,8 +100,16 @@ class _NoticeRow extends StatelessWidget {
           context,
           PrivateChatPage(chatId: chat.chatId),
         ),
-        // The pages of the communities and of the announcements come later.
-        _ => null,
+        NoticeKind.joinRequest => () => openPage(
+          context,
+          ApplicationsPage(communityId: entry.subjectId),
+        ),
+        NoticeKind.operatorAnnouncement => () => openPage(
+          context,
+          const OwnAnnouncementsPage(),
+        ),
+        // The page with the reports of a community comes later.
+        NoticeKind.identityChanged || NoticeKind.report => null,
       },
     );
   }

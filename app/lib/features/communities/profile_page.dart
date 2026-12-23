@@ -10,6 +10,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
+import '../community_admin/manage_page.dart';
 import '../me/setting_rows.dart';
 import 'community_link_page.dart';
 import 'community_parts.dart';
@@ -107,6 +108,8 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
           ),
         Section(
           children: [
+            if (community.role != CommunityRole.member)
+              ManageRow(community: community),
             SectionRow(
               key: const Key('profile.members'),
               title: texts.communitiesMembers,

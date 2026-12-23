@@ -136,6 +136,7 @@ class _CodeScannerState extends State<CodeScanner> {
     }
   }
 
+  /// Another page may also have covered this one while it worked on the code.
   void _afterBreak() {
     _givenBefore = true;
     _forgetLater();

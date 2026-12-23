@@ -79,6 +79,11 @@ class ErrorParams {
   /// bytes.
   final PlatformInt64? maxBytes;
 
+  /// Whether the server still has this phone although its login is over
+  /// (`M_UNKNOWN_TOKEN`). The app goes by `UsirApp::session_state` instead,
+  /// which says what the user has to do.
+  final bool? softLogout;
+
   const ErrorParams({
     this.limit,
     this.max,
@@ -88,6 +93,7 @@ class ErrorParams {
     this.limitBytes,
     this.usedBytes,
     this.maxBytes,
+    this.softLogout,
   });
 
   @override
@@ -99,7 +105,8 @@ class ErrorParams {
       scope.hashCode ^
       limitBytes.hashCode ^
       usedBytes.hashCode ^
-      maxBytes.hashCode;
+      maxBytes.hashCode ^
+      softLogout.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -113,7 +120,8 @@ class ErrorParams {
           scope == other.scope &&
           limitBytes == other.limitBytes &&
           usedBytes == other.usedBytes &&
-          maxBytes == other.maxBytes;
+          maxBytes == other.maxBytes &&
+          softLogout == other.softLogout;
 }
 
 /// An error of the core library.

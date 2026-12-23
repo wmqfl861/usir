@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Between C1 and the login of `usir-core`: what the one calls it and what
+//! the other does.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::watch;
+use usir_core::account::{LoginIdentity, Phase, Reason, State};
+use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
+use usir_types::{Clock, server_api};
+
+use crate::api::app::{SessionPhase, SessionReason, SessionState};
+use crate::api::auth;
+use crate::api::task::TaskProgress;
+use crate::task::TaskReporter;
+
+/// How often the app hears how far a puzzle is.
+const HUMAN_CHECK_EVERY: Duration = Duration::from_millis(200);
+
+/// The step of a task that solves a puzzle.
+const HUMAN_CHECK: &str = "human_check";
+
+/// Gives `listener` what `view` makes of the state now, and later whenever
+/// that is something else. Ends when nobody listens any more, which
+/// `listener` answers, or with the states.
+pub(crate) async fn follow<S, T: Clone + PartialEq>(
+    mut states: watch::Receiver<S>,
+    view: fn(&S) -> T,
+    listener: impl Fn(T) -> bool,
+) {
+    let mut given = None;
+    loop {
+        let now = view(&states.borrow_and_update());
+        if given.as_ref() != Some(&now) {
+            if !listener(now.clone()) {
+                return;
+            }
+            given = Some(now);
+        }
+        if states.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+pub(crate) fn session_state(state: &State) -> SessionState {
+    SessionState {
+        phase: match state.phase {
+            Phase::SignedOut => SessionPhase::SignedOut,
+            Phase::SignedIn => SessionPhase::SignedIn,
+            Phase::TakeoverPending => SessionPhase::TakeoverPending,
+            Phase::ReadOnly => SessionPhase::ReadOnly,
+            Phase::ArchiveUnavailable => SessionPhase::ArchiveUnavailable,
+        },
+        user_id: state.account.as_ref().map(|known| known.user_id.as_str().to_owned()),
+        reason: state.reason.map(|reason| match reason {
+            Reason::LoggedOut => SessionReason::LoggedOut,
+            Reason::LogInAgain => SessionReason::LogInAgain,
+            Reason::DeviceGone => SessionReason::DeviceGone,
+            Reason::AccountDeleted => SessionReason::AccountDeleted,
+            Reason::TakeoverEnded => SessionReason::TakeoverEnded,
+            Reason::ArchiveKeyMissing => SessionReason::ArchiveKeyMissing,
+            Reason::ArchiveDamaged => SessionReason::ArchiveDamaged,
+            Reason::ArchiveTooNew => SessionReason::ArchiveTooNew,
+        }),
+        // The sync loop finds it.
+        new_phone: None,
+    }
+}
+
+/// Tells the app how far `check` is, until it is solved or the app stops it.
+pub(crate) async fn report_human_check(check: HumanCheck, reporter: TaskReporter, clock: Arc<dyn Clock>) {
+    let progress = || {
+        reporter.progress(TaskProgress {
+            done: check.tries(),
+            total: Some(check.average_tries()),
+            stage: HUMAN_CHECK.to_owned(),
+        });
+    };
+    let solved = check.solved();
+    tokio::pin!(solved);
+    let outcome = loop {
+        progress();
+        tokio::select! {
+            biased;
+            outcome = &mut solved => break outcome,
+            () = reporter.cancelled() => check.stop(),
+            () = clock.sleep(HUMAN_CHECK_EVERY) => {}
+        }
+    };
+    progress();
+    reporter.finish(outcome);
+}
+
+impl From<auth::LoginMethod> for server_api::LoginMethod {
+    fn from(method: auth::LoginMethod) -> Self {
+        match method {
+            auth::LoginMethod::Email => Self::Email,
+            auth::LoginMethod::Phone => Self::Phone,
+            auth::LoginMethod::Google => Self::Google,
+            auth::LoginMethod::Apple => Self::Apple,
+            auth::LoginMethod::Key => Self::Key,
+        }
+    }
+}
+
+impl From<server_api::LoginMethod> for auth::LoginMethod {
+    fn from(method: server_api::LoginMethod) -> Self {
+        match method {
+            server_api::LoginMethod::Email => Self::Email,
+            server_api::LoginMethod::Phone => Self::Phone,
+            server_api::LoginMethod::Google => Self::Google,
+            server_api::LoginMethod::Apple => Self::Apple,
+            server_api::LoginMethod::Key => Self::Key,
+        }
+    }
+}
+
+impl From<auth::CodeAddress> for server_api::CodeAddress {
+    fn from(address: auth::CodeAddress) -> Self {
+        match address {
+            auth::CodeAddress::Email { address } => Self::Email(address),
+            auth::CodeAddress::Phone { number } => Self::Phone(number),
+        }
+    }
+}
+
+impl From<LoginIdentity> for auth::LoginIdentity {
+    fn from(identity: LoginIdentity) -> Self {
+        match identity {
+            LoginIdentity::Email { address } => Self::Email { address },
+            LoginIdentity::Phone { number } => Self::Phone { number },
+            LoginIdentity::Google { email } => Self::Google { email },
+            LoginIdentity::Apple { email } => Self::Apple { email },
+            LoginIdentity::Key => Self::Key,
+        }
+    }
+}
+
+impl From<CodeSent> for auth::CodeSent {
+    fn from(sent: CodeSent) -> Self {
+        let ms = |duration: Duration| u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
+        Self {
+            valid_ms: ms(sent.valid_for),
+            resend_after_ms: ms(sent.resend_after),
+        }
+    }
+}
+
+impl From<LoginOutcome> for auth::LoginOutcome {
+    fn from(outcome: LoginOutcome) -> Self {
+        match outcome {
+            LoginOutcome::NewAccount => Self::NewAccount,
+            LoginOutcome::ExistingAccount => Self::ExistingAccount,
+        }
+    }
+}
+
+impl From<server_api::ServerInfo> for auth::ServerInfo {
+    fn from(info: server_api::ServerInfo) -> Self {
+        let methods = |methods: Vec<server_api::LoginMethod>| methods.into_iter().map(Into::into).collect();
+        Self {
+            server_name: info.server_name,
+            version: info.version,
+            login_methods: methods(info.login_methods),
+            sign_up_methods: methods(info.sign_up_methods),
+            invite_code_required: info.invite_code_required,
+            retention: auth::ServerRetention {
+                private_days: info.retention.dm_days,
+                community_days_default: info.retention.community_days_default,
+                community_days_min: info.retention.community_days_min,
+                community_days_max: info.retention.community_days_max,
+            },
+            limits: auth::ServerLimits {
+                owned_communities: info.limits.owned_communities,
+                joined_communities: info.limits.joined_communities,
+                members: info.limits.members,
+                channels: info.limits.channels,
+            },
+            relay_available: info.relay_available,
+            relay_max_file_bytes: info.relay_max_file_bytes.and_then(|bytes| i64::try_from(bytes).ok()),
+            announcements: info.announcements.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<server_api::Announcement> for auth::Announcement {
+    fn from(announcement: server_api::Announcement) -> Self {
+        Self {
+            id: announcement.id,
+            title: announcement.title,
+            body: announcement.body,
+            language: announcement.language,
+            updated_at_ms: announcement.updated.as_millis(),
+            // Which ones the user has seen comes with
+            // `SettingsApi::mark_announcement_read`.
+            unread: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use tempfile::TempDir;
+    use usir_core::account::Parts;
+    use usir_testkit::clock::ManualClock;
+    use usir_testkit::matrix::{FakeDevices, FakeMatrix};
+    use usir_testkit::platform::{MemorySecretStore, SeededRng};
+    use usir_testkit::server_api::{FakeServer, FakeServers};
+    use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
+    use usir_types::{ErrorKind, Timestamp};
+
+    use super::*;
+    use crate::api::app::{AppConfig, HostServices, NetworkKind};
+    use crate::api::auth::AuthApi;
+    use crate::core::Core;
+
+    const SERVER: &str = "fake.usir.test";
+
+    struct World {
+        clock: ManualClock,
+        server: FakeServer,
+        servers: FakeServers,
+        devices: FakeDevices,
+    }
+
+    /// A phone with the app open.
+    struct Phone {
+        core: Arc<Core>,
+        auth: AuthApi,
+        /// What the app has heard of the session.
+        heard: Arc<Mutex<Vec<SessionState>>>,
+        _dir: TempDir,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let clock = ManualClock::default();
+            let matrix = FakeMatrix::with_clock(SERVER, Arc::new(clock.clone()));
+            let world = Self {
+                clock,
+                server: FakeServer::new(&matrix),
+                servers: FakeServers::new(),
+                devices: FakeDevices::new(),
+            };
+            world.servers.add(&world.server);
+            world.devices.add(&matrix);
+            world
+        }
+
+        async fn phone(&self) -> Phone {
+            let dir = tempfile::tempdir().unwrap();
+            let parts = Parts {
+                data_dir: dir.path().to_owned(),
+                servers: Arc::new(self.servers.clone()),
+                devices: Arc::new(self.devices.clone()),
+                secrets: Arc::new(MemorySecretStore::new()),
+                clock: Arc::new(self.clock.clone()),
+                rng: Arc::new(SeededRng::new(1)),
+            };
+            let core = Arc::new(Core::assemble(config(), host(dir.path()), parts).await.unwrap());
+            let heard: Arc<Mutex<Vec<_>>> = Arc::default();
+            let listener = {
+                let heard = heard.clone();
+                move |state| {
+                    heard.lock().unwrap().push(state);
+                    true
+                }
+            };
+            tokio::spawn(follow(core.account.states(), session_state, listener));
+            Phone {
+                auth: AuthApi::new(core.clone()),
+                core,
+                heard,
+                _dir: dir,
+            }
+        }
+    }
+
+    impl Phone {
+        /// Waits until the app has heard that the session is `state`.
+        async fn hears(&self, state: SessionState) {
+            for _ in 0..1000 {
+                if self.heard.lock().unwrap().last() == Some(&state) {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+            panic!("{state:?} is not the last of {:?}", self.heard.lock().unwrap());
+        }
+
+        /// Logs in as the owner of `address`, and gives the account.
+        async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
+            world.clock.advance(Duration::from_secs(60));
+            let to = auth::CodeAddress::Email {
+                address: address.to_owned(),
+            };
+            let sent = self.auth.send_login_code(SERVER.to_owned(), to, None).await.unwrap();
+            assert_eq!((sent.valid_ms, sent.resend_after_ms), (600_000, 60_000));
+            let code = world
+                .server
+                .last_code(&server_api::CodeAddress::Email(address.to_owned()));
+            let outcome = self.auth.log_in_with_code(code.unwrap(), None).await.unwrap();
+            (outcome, self.core.user_id())
+        }
+    }
+
+    fn config() -> AppConfig {
+        AppConfig {
+            app_version: "0.0.0".to_owned(),
+            locale: "en".to_owned(),
+        }
+    }
+
+    fn host(dir: &Path) -> HostServices {
+        HostServices {
+            data_dir: dir.to_string_lossy().into_owned(),
+            cache_dir: dir.to_string_lossy().into_owned(),
+            foreground: true,
+            network: NetworkKind::Wifi,
+        }
+    }
+
+    fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {
+        SessionState {
+            phase,
+            user_id: user_id.map(str::to_owned),
+            reason,
+            new_phone: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_moves_from_one_phone_to_another() {
+        let world = World::new();
+        let old = world.phone().await;
+        old.hears(state(SessionPhase::SignedOut, None, None)).await;
+        assert!(old.auth.login_identity().await.unwrap().is_none());
+        let (outcome, user) = old.log_in(&world, "alice@mail.test").await;
+        assert_eq!(outcome, auth::LoginOutcome::NewAccount);
+        old.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
+        let identity = auth::LoginIdentity::Email {
+            address: "alice@mail.test".to_owned(),
+        };
+        assert!(old.auth.login_identity().await.unwrap() == Some(identity));
+
+        let new = world.phone().await;
+        let logged_in = new.log_in(&world, "alice@mail.test").await;
+        assert_eq!(logged_in, (auth::LoginOutcome::ExistingAccount, user.clone()));
+        new.hears(state(SessionPhase::TakeoverPending, user.as_deref(), None))
+            .await;
+        new.auth.complete_takeover().await.unwrap();
+        new.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
+
+        // The old phone hears of it with its next request.
+        let login = old.core.account.state().login.unwrap();
+        let refusal = login.server.takeover().await.unwrap_err();
+        old.core.account.refused(&login.device_id, &refusal).await;
+        let gone = Some(SessionReason::DeviceGone);
+        old.hears(state(SessionPhase::ReadOnly, user.as_deref(), gone)).await;
+        old.auth.log_out(false).await.unwrap();
+        old.hears(state(SessionPhase::SignedOut, None, None)).await;
+        let over = old.auth.complete_takeover().await.unwrap_err();
+        assert_eq!(over.code, USIR_AUTH_TAKEOVER_NOT_FOUND);
+
+        new.auth.log_out(true).await.unwrap();
+        let kept = Some(SessionReason::LoggedOut);
+        new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
+    }
+
+    #[tokio::test]
+    async fn a_puzzle_is_a_task() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let prepare = async || {
+            let task = phone
+                .auth
+                .prepare_human_check(SERVER.to_owned(), auth::LoginMethod::Email);
+            task.await.unwrap()
+        };
+        prepare().await.wait().await.unwrap();
+        // It waits for the code.
+        assert_eq!(world.clock.pending_sleeps(), 0);
+        phone.log_in(&world, "alice@mail.test").await;
+
+        world.server.set_difficulty(60);
+        let (task, same) = (prepare().await, prepare().await);
+        task.cancel().await.unwrap();
+        for task in [task, same] {
+            assert_eq!(task.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
+        }
+    }
+
+    #[tokio::test]
+    async fn errors_keep_what_the_app_needs() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let refused = phone.auth.log_in_with_code("123456".to_owned(), None).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+        let nobody = phone.auth.server_info("nobody.usir.test".to_owned()).await;
+        assert_eq!(nobody.unwrap_err().kind, ErrorKind::Network);
+        let to = auth::CodeAddress::Phone {
+            number: "+86 138 0013 8000".to_owned(),
+        };
+        phone.auth.send_login_code(SERVER.to_owned(), to, None).await.unwrap();
+        let sent_to = server_api::CodeAddress::Phone("+8613800138000".to_owned());
+        let wrong = match world.server.last_code(&sent_to).unwrap().as_str() {
+            "000000" => "000001",
+            _ => "000000",
+        };
+        let refused = phone.auth.log_in_with_code(wrong.to_owned(), None).await.unwrap_err();
+        assert_eq!(refused.code, USIR_AUTH_CODE_INVALID);
+        assert_eq!(refused.params.unwrap().attempts_left, Some(4));
+    }
+
+    #[tokio::test]
+    async fn a_server_says_what_it_is_like() {
+        let world = World::new();
+        world.server.set_info(|info| {
+            info.sign_up_methods = vec![server_api::LoginMethod::Email];
+            info.relay_max_file_bytes = Some(u64::MAX);
+            info.announcements = vec![server_api::Announcement {
+                id: "0123456789012345678901".to_owned(),
+                updated: Timestamp::from_millis(7),
+                title: None,
+                body: "Text".to_owned(),
+                language: None,
+            }];
+        });
+        let phone = world.phone().await;
+        let info = phone.auth.server_info(format!(" {SERVER}")).await.unwrap();
+        assert_eq!(info.server_name, SERVER);
+        assert_eq!(info.sign_up_methods, [auth::LoginMethod::Email]);
+        assert_eq!(info.login_methods.len(), 5);
+        assert_eq!(
+            (info.retention.private_days, info.limits.members),
+            (Some(30), Some(5000))
+        );
+        assert_eq!(info.relay_max_file_bytes, None);
+        assert_eq!(
+            (info.announcements[0].updated_at_ms, info.announcements[0].unread),
+            (7, false)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listener_that_is_gone_hears_nothing_more() {
+        let (sender, states) = watch::channel(1);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let listener = {
+            let heard = heard.clone();
+            move |state| {
+                heard.lock().unwrap().push(state);
+                heard.lock().unwrap().len() < 3
+            }
+        };
+        let following = tokio::spawn(follow(states, |state| state / 2, listener));
+        tokio::task::yield_now().await;
+        for state in 2..10 {
+            sender.send_replace(state);
+            tokio::task::yield_now().await;
+        }
+        following.await.unwrap();
+        assert_eq!(*heard.lock().unwrap(), [0, 1, 2]);
+        assert_eq!(sender.receiver_count(), 0);
+    }
+}

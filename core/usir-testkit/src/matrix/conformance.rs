@@ -293,6 +293,7 @@ macro_rules! matrix_conformance_tests {
     ($harness:expr) => {
         $crate::matrix_conformance_tests!(@cases $harness;
             login_gives_a_session,
+            logged_in_devices_are_listed_until_they_log_out,
             cross_signing_is_set_up_once,
             peers_see_the_master_key,
             encrypted_room_messages_both_ways,
@@ -777,6 +778,29 @@ pub async fn login_gives_a_session(harness: &dyn MatrixHarness) {
     assert_eq!(session.user_id, alice.user_id);
     assert!(!session.device_id.as_str().is_empty());
     alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+}
+
+/// The account lists every device that is logged in to it, also one that has
+/// set up no encryption, until that one logs out. After that the server does
+/// not know the device any more.
+pub async fn logged_in_devices_are_listed_until_they_log_out(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let phone = harness.new_device(&alice).await;
+    let listed = async |account: &TestAccount| {
+        let devices = account.matrix.logged_in_devices().await.expect("the devices");
+        BTreeSet::from_iter(devices.into_iter().map(|device| device.device_id))
+    };
+    let both = BTreeSet::from([alice.device_id(), phone.device_id()]);
+    assert_eq!(listed(&alice).await, both);
+    assert_eq!(listed(&phone).await, both);
+
+    phone.matrix.log_out().await.expect("log out");
+    assert_eq!(listed(&alice).await, BTreeSet::from([alice.device_id()]));
+    let over = phone.matrix.sync_once(harness.sync_timeout()).await;
+    let over = over.expect_err("logged out");
+    assert!(over.is_login_over(), "{over:?}");
+    assert_eq!(over.params, None, "the device is gone as well");
+    phone.matrix.log_out().await.expect("nothing left to do");
 }
 
 /// Setting up cross-signing signs this device; doing it again changes

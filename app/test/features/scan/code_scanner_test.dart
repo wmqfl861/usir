@@ -126,24 +126,26 @@ void main() {
     expect(system.openedCamera, isNull);
   });
 
-  testWidgets('gives the same code again after another page', (tester) async {
+  testWidgets('gives a code again after the page that it opened', (
+    tester,
+  ) async {
     final (page, system) = await _show(tester);
     system.showCode('one');
-    // The page works on it, and goes on to the next one.
     page.setActive(active: false);
     final navigator = Navigator.of(page.context)
       ..push(MaterialPageRoute<void>(builder: (context) => const Scaffold()));
     await settle(tester);
+
     navigator.pop();
     page.setActive(active: true);
     await tester.pump();
-    // As after any other break: the user gets a moment, and need not move.
-    for (var i = 0; i < 3; i++) {
+    // The phone still points at it. As after a break, that is given again,
+    // but not at once.
+    for (var i = 0; i < 4; i++) {
       system.showCode('one');
-      expect(page.codes, ['one']);
-      await tester.pump(CodeScanner.rest ~/ 3);
+      await tester.pump(CodeScanner.rest ~/ 4);
     }
-    await tester.pump(const Duration(milliseconds: 10));
+    expect(page.codes, ['one']);
     system.showCode('one');
     expect(page.codes, ['one', 'one']);
   });

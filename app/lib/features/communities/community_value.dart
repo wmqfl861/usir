@@ -124,10 +124,10 @@ Future<T> withCommunity<T>(
   }
 }
 
-/// Builds on the members of a community, as the user may see them, and again
-/// whenever one changes. The community is open for as long as this is there.
-class MembersValue extends StatefulWidget {
-  const MembersValue({
+/// Opens a community and builds on it. It stays open for as long as this is
+/// there.
+class OpenedCommunity extends StatefulWidget {
+  const OpenedCommunity({
     super.key,
     required this.communityId,
     this.frame,
@@ -137,19 +137,18 @@ class MembersValue extends StatefulWidget {
   /// The community.
   final String communityId;
 
-  /// Puts a page around what shows until there are members, where [builder]
-  /// builds a whole page.
+  /// Puts a page around what shows until the community is open, where
+  /// [builder] builds a whole page.
   final Widget Function(Widget body)? frame;
 
-  /// Builds on the members, in the order of the core library.
-  final Widget Function(BuildContext context, List<MemberEntry> members)
-  builder;
+  /// Builds on the community.
+  final Widget Function(BuildContext context, Community community) builder;
 
   @override
-  State<MembersValue> createState() => _MembersValueState();
+  State<OpenedCommunity> createState() => _OpenedCommunityState();
 }
 
-class _MembersValueState extends State<MembersValue> {
+class _OpenedCommunityState extends State<OpenedCommunity> {
   UsirApp? _core;
   Community? _community;
   UsirError? _error;
@@ -184,20 +183,13 @@ class _MembersValueState extends State<MembersValue> {
     super.dispose();
   }
 
-  Widget _framed(Widget body) => widget.frame?.call(body) ?? body;
-
   @override
-  Widget build(BuildContext context) => switch ((_community, _error)) {
-    (final community?, _) => CoreList<MemberEntry, MemberListDiff>(
-      stream: (_) => community.members(),
-      arguments: [community],
-      apply: applyMemberChange,
-      builder: (context, members) => members == null
-          ? _framed(const PageLoading())
-          : widget.builder(context, members),
-    ),
-    (_, final error?) => _framed(
-      PageError(
+  Widget build(BuildContext context) {
+    if (_community case final community?) {
+      return widget.builder(context, community);
+    }
+    final body = switch (_error) {
+      final error? => PageError(
         error: error,
         text: communityErrorText(context, error),
         onRetry: () {
@@ -205,7 +197,44 @@ class _MembersValueState extends State<MembersValue> {
           setState(() {});
         },
       ),
+      null => const PageLoading(),
+    };
+    return widget.frame?.call(body) ?? body;
+  }
+}
+
+/// Builds on the members of a community, as the user may see them, and again
+/// whenever one changes. The community is open for as long as this is there.
+class MembersValue extends StatelessWidget {
+  const MembersValue({
+    super.key,
+    required this.communityId,
+    this.frame,
+    required this.builder,
+  });
+
+  /// The community.
+  final String communityId;
+
+  /// Puts a page around what shows until there are members, where [builder]
+  /// builds a whole page.
+  final Widget Function(Widget body)? frame;
+
+  /// Builds on the members, in the order of the core library.
+  final Widget Function(BuildContext context, List<MemberEntry> members)
+  builder;
+
+  @override
+  Widget build(BuildContext context) => OpenedCommunity(
+    communityId: communityId,
+    frame: frame,
+    builder: (context, community) => CoreList<MemberEntry, MemberListDiff>(
+      stream: (_) => community.members(),
+      arguments: [community],
+      apply: applyMemberChange,
+      builder: (context, members) => members == null
+          ? frame?.call(const PageLoading()) ?? const PageLoading()
+          : builder(context, members),
     ),
-    _ => _framed(const PageLoading()),
-  };
+  );
 }

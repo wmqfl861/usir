@@ -23,16 +23,13 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Window};
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
     StateEvent, ToDeviceReport,
 };
-use usir_types::{
-    ConversationId, CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, MessageId, RoomCreation, RoomId,
-    Timestamp, UserId,
-};
+use usir_types::room_creation::PROVABLE_VERSION;
+use usir_types::{CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, RoomCreation, RoomId, Timestamp, UserId};
 
 use super::*;
 use crate::events::{ChannelKind, JoinLimit};
@@ -44,6 +41,7 @@ use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 mod gone;
 mod identity;
 mod manage;
+mod origin;
 mod outside;
 mod pins;
 mod profile;
@@ -71,6 +69,12 @@ fn channel_list(channels: &[(&str, &str, &str, u32)]) -> serde_json::Value {
     json!({ "v": 1, "channels": channels })
 }
 
+/// What the creation event of a room has that was created as `origin` says
+/// ([`events::ORIGIN_FIELD`]).
+fn created_as(origin: Value) -> serde_json::Map<String, Value> {
+    [(events::ORIGIN_FIELD.to_owned(), origin)].into_iter().collect()
+}
+
 /// One community on the fake server, with its service account and owner.
 struct Community {
     server: FakeMatrix,
@@ -82,7 +86,10 @@ struct Community {
     space: RoomId,
     /// Channel key to room.
     rooms: BTreeMap<String, RoomId>,
+    /// Whether the server shows new channels as encrypted.
     encrypted: bool,
+    /// Whether they are created in an encrypted community.
+    created_encrypted: bool,
 }
 
 /// The settings of a community of [`Community::new`] with this join mode.
@@ -110,26 +117,35 @@ impl Community {
     }
 
     /// A community that asks for approval, on a server that hides from its
-    /// members that the channels are encrypted.
+    /// members that the channels are encrypted. It did not create them so
+    /// either.
     async fn hiding_its_encryption() -> Self {
+        Self::shown_open("approval", false).await
+    }
+
+    /// A community with this join mode whose channels the server shows as
+    /// not encrypted. `created`: whether its rooms were created in an
+    /// encrypted one.
+    async fn shown_open(mode: &str, created: bool) -> Self {
         let clock = Arc::new(ManualClock::new(ManualClock::DEFAULT_START));
         let server = FakeMatrix::with_clock(SERVER, clock.clone());
-        Self::made("usir-service", server, clock, "approval", false).await
+        Self::made("usir-service", server, clock, mode, [created, false]).await
     }
 
     /// The same as [`Self::on`] with another service account, which stands
     /// for a community on another server.
     async fn by(service_account: &str, server: FakeMatrix, clock: Arc<ManualClock>, mode: &str) -> Self {
-        Self::made(service_account, server, clock, mode, mode != "open").await
+        Self::made(service_account, server, clock, mode, [mode != "open"; 2]).await
     }
 
-    /// `encrypted`: whether the server shows the channels as encrypted.
+    /// `encrypted`: whether its rooms are created in an encrypted community,
+    /// and whether the server shows the channels as encrypted.
     async fn made(
         service_account: &str,
         server: FakeMatrix,
         clock: Arc<ManualClock>,
         mode: &str,
-        encrypted: bool,
+        [created_encrypted, encrypted]: [bool; 2],
     ) -> Self {
         let service = server.logged_in_client(service_account).await;
         let owner = server.logged_in_client("owner").await;
@@ -153,6 +169,7 @@ impl Community {
                     StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [] })),
                     StateEvent::new(events::CHANNELS, channel_list(&CHANNELS)),
                 ],
+                creation_content: created_as(json!({ "v": 1, "encrypted": created_encrypted })),
                 ..CreateRoom::default()
             })
             .await
@@ -167,6 +184,7 @@ impl Community {
             space,
             rooms: BTreeMap::new(),
             encrypted,
+            created_encrypted,
         };
         for (key, ..) in CHANNELS {
             community.create_channel(key).await;
@@ -178,22 +196,48 @@ impl Community {
     /// The service account creates a channel room, restricted to the
     /// space's members; the owner joins it as a founder.
     async fn create_channel(&mut self, key: &str) -> RoomId {
-        let room = self
-            .service
+        let room = self.channel_by(&self.service, self.origin_of(key)).await;
+        self.rooms.insert(key.to_owned(), room.clone());
+        room
+    }
+
+    /// What the service account creates the channel `key` as.
+    fn origin_of(&self, key: &str) -> Value {
+        let listed = CHANNELS.iter().find(|(k, ..)| *k == key);
+        let kind = listed.map_or("chat", |(_, _, kind, _)| *kind);
+        json!({ "v": 1, "space_id": self.space, "key": key, "kind": kind, "encrypted": self.created_encrypted })
+    }
+
+    /// A room for the members of the space with the owner in it, which
+    /// `creator` creates as `origin` says and which says the same of itself.
+    async fn channel_by(&self, creator: &FakeMatrixClient, origin: Value) -> RoomId {
+        let allow = json!([{ "type": "m.room_membership", "room_id": self.space }]);
+        let room = creator
             .create_room(CreateRoom {
                 encrypted: self.encrypted,
-                name: Some(key.into()),
-                initial_state: vec![StateEvent::new(
-                    "m.room.join_rules",
-                    json!({ "join_rule": "restricted", "allow": [{ "type": "m.room_membership", "room_id": self.space }] }),
-                )],
+                name: origin["key"].as_str().map(ToOwned::to_owned),
+                initial_state: vec![
+                    StateEvent::new(
+                        "m.room.join_rules",
+                        json!({ "join_rule": "restricted", "allow": allow }),
+                    ),
+                    StateEvent::new(events::CHANNEL_MARKER, origin.clone()),
+                ],
+                creation_content: created_as(origin),
                 ..CreateRoom::default()
             })
             .await
             .unwrap();
         self.server.force_join(&room, &user("owner")).unwrap();
-        self.rooms.insert(key.to_owned(), room.clone());
         room
+    }
+
+    /// From now on the server shows `room` as created by `creator` as
+    /// `origin` says, which is not what the ID of the room stands for.
+    fn show_as_created(&self, room: &RoomId, creator: &UserId, origin: Value) {
+        let mut content = created_as(origin);
+        content.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
+        self.server.show_creation(room, creator, content.into()).unwrap();
     }
 
     /// The reconciler's status: the channel rooms and who waits for
@@ -296,17 +340,6 @@ impl Community {
         };
         member.client.set_key_rule(&room, rule.clone()).await.unwrap();
         (room, rule)
-    }
-
-    /// What puts a conversation into the archive, as WP5 does.
-    fn record(&self, id: &str, kind: ConversationKind, room: &RoomId) -> Mutation {
-        Mutation::PutConversation(ConversationRecord {
-            id: ConversationId::new(id),
-            kind,
-            room_id: Some(room.clone()),
-            last_activity: self.clock.now(),
-            data: json!(null),
-        })
     }
 
     /// A member who applied, was let in and is in every channel.
@@ -656,14 +689,16 @@ struct Knobs {
     /// The state of the space that the device has from its last sync, by
     /// event type, where the server has a newer one ([`Knobs::hold`]).
     held: Arc<std::sync::Mutex<BTreeMap<String, Value>>>,
-    /// The device does not know yet who created a room, as before the
-    /// sync after a knock.
+    /// The device does not know yet how or by whom a room was created, as
+    /// before the sync after a knock or a join.
     creator_unknown: Arc<AtomicBool>,
-    /// Who the device thinks created every room, as stripped state from a
+    /// Who the device is told created every room, as stripped state from a
     /// dishonest server could say.
     creator: Arc<std::sync::Mutex<Option<UserId>>>,
-    /// The same for single rooms.
-    creator_of: Arc<std::sync::Mutex<BTreeMap<RoomId, UserId>>>,
+    /// The servers do not say of an invitation to a channel that it is one.
+    unmarked: Arc<AtomicBool>,
+    /// The device cannot read whether a room is encrypted.
+    encryption_unreadable: Arc<AtomicBool>,
     /// Names set in rooms that go through before the device loses the
     /// network for them, counting down; `u32::MAX`: it keeps it.
     names_until_offline: Arc<AtomicU32>,
@@ -699,7 +734,8 @@ impl Default for Knobs {
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
-            creator_of: Arc::default(),
+            unmarked: Arc::default(),
+            encryption_unreadable: Arc::default(),
             names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             account_data_offline: Arc::default(),
             names_set: Arc::default(),
@@ -737,13 +773,6 @@ impl Knobs {
     /// The device has the newest state again.
     fn release(&self) {
         self.held.lock().unwrap().clear();
-    }
-
-    /// From now on the server says that the account `localpart` created
-    /// `room`.
-    fn lie(&self, room: &RoomId, localpart: &str) {
-        let mut creators = self.creator_of.lock().unwrap();
-        creators.insert(room.clone(), user(localpart));
     }
 
     fn history_tries(&self) -> u32 {
@@ -925,6 +954,12 @@ impl MatrixGateway for Flaky {
         if let Some(content) = self.knobs.held.lock().unwrap().get(event_type) {
             return Ok(Some(content.clone()));
         }
+        if event_type == events::CHANNEL_MARKER && self.knobs.unmarked.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        if event_type == "m.room.encryption" && self.knobs.encryption_unreadable.load(Ordering::SeqCst) {
+            return Err(usir_types::UsirError::internal("read state: the store failed"));
+        }
         self.inner.state(room, event_type, state_key).await
     }
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
@@ -940,12 +975,12 @@ impl MatrixGateway for Flaky {
         if let Some(creator) = self.knobs.creator.lock().unwrap().clone() {
             return Ok(Some(creator));
         }
-        if let Some(creator) = self.knobs.creator_of.lock().unwrap().get(room).cloned() {
-            return Ok(Some(creator));
-        }
         self.inner.room_creator(room).await
     }
     async fn room_creation(&self, room: &RoomId) -> usir_types::Result<Option<RoomCreation>> {
+        if self.knobs.creator_unknown.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         self.inner.room_creation(room).await
     }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
@@ -1588,714 +1623,6 @@ async fn a_community_that_took_an_application_counts_as_encrypted() {
     c.reconcile_join(&dave.id);
     dave.settle().await;
     assert_eq!(dave.rules(&c), c.encrypted_rules());
-}
-
-#[tokio::test]
-async fn a_channel_moved_into_an_open_community_stays_encrypted() {
-    let mut c = Community::hiding_its_encryption().await;
-    let carol = c.insider("carol").await;
-    let general = c.room("general").clone();
-
-    // The server takes the member out of the channel, the channel out of the
-    // community, and lets the member join the community anew, ...
-    c.service.kick(&general, &carol.id, None).await.unwrap();
-    carol.settle().await;
-    c.rooms.remove("general");
-    c.write_status(&[]).await;
-    c.service.kick(&c.space, &carol.id, None).await.unwrap();
-    carol.settle().await;
-    c.server.force_join(&c.space, &carol.id).unwrap();
-    carol.settle().await;
-    // ... and shows it in an open one it made up.
-    let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
-    open.rooms = BTreeMap::from([("general".to_owned(), general.clone())]);
-    open.write_status(&[]).await;
-    c.server.force_join(&open.space, &carol.id).unwrap();
-    c.server.force_join(&general, &carol.id).unwrap();
-    carol.settle().await;
-    assert_eq!(carol.access(&open, "general"), full());
-    assert!(!carol.shown_encrypted(&open));
-
-    let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
-    assert_eq!(carol.client.key_rule(&general), c.encrypted_rule());
-}
-
-/// The server hides the encryption of a community's channel, lists it in an
-/// open community as well and says from then on that this one made it. What
-/// the member writes there still does not go out unencrypted, nor does the
-/// app leave it.
-#[tokio::test]
-async fn a_server_that_changes_its_word_takes_no_channel_from_its_community() {
-    for (n, dropped) in (0..4).flat_map(|n| [(n, false), (n, true)]) {
-        let (restart, by_reconciler) = (n & 1 == 1, n & 2 == 2);
-        let case = format!("restart {restart}, dropped {dropped}, by the reconciler {by_reconciler}");
-        let mut c = Community::hiding_its_encryption().await;
-        let (mut carol, knobs) = c.flaky_member("carol").await;
-        carol.engine.apply(c.here(), None).await.unwrap();
-        c.owner.invite(&c.space, &carol.id).await.unwrap();
-        carol.settle().await;
-        if by_reconciler {
-            c.reconcile_join(&carol.id);
-        } else {
-            for (key, ..) in CHANNELS {
-                c.owner.invite(c.room(key), &carol.id).await.unwrap();
-            }
-        }
-        carol.settle().await;
-        assert_eq!(carol.rules(&c), c.encrypted_rules(), "{case}");
-
-        let mut open = Community::by("other-service", c.server.clone(), c.clock.clone(), "open").await;
-        c.server.force_join(&open.space, &carol.id).unwrap();
-        open.reconcile_join(&carol.id);
-        carol.settle().await;
-        let general = c.room("general").clone();
-        knobs.lie(&general, "other-service");
-        open.show_as_channel("general", &general).await;
-        carol.settle().await;
-        if dropped {
-            c.rooms.remove("general");
-            c.write_status(&[]).await;
-            carol.settle().await;
-        }
-        if restart {
-            carol = carol.restart_flaky(&c, &knobs).await;
-            carol.engine.start().await.unwrap();
-            carol.settle().await;
-        }
-        assert_eq!(carol.client.key_rule(&general), c.encrypted_rule(), "{case}");
-        let text = json!({ "msgtype": "m.text", "body": "只给社群看" });
-        let refused = carol.client.send_message(&general, "m.room.message", text).await;
-        assert!(refused.is_err(), "{case}");
-        assert_eq!(
-            membership_in(&c.owner, &general, &carol.id).await,
-            Some(Membership::Join),
-            "{case}"
-        );
-    }
-}
-
-/// A server lists a direct chat of the member as a channel. With the rule of
-/// a community's channel, an account that the server adds to the chat would
-/// read what comes next.
-#[tokio::test]
-async fn a_direct_chat_listed_as_a_channel_keeps_its_rule() {
-    for mode in ["approval", "open"] {
-        let mut c = Community::new(mode).await;
-        let bob = c.member("bob").await;
-        c.server.force_join(&c.space, &bob.id).unwrap();
-        c.reconcile_join(&bob.id);
-        bob.settle().await;
-        let (chat, rule) = c.direct_chat(&bob, "amy").await;
-
-        c.show_as_channel("general", &chat).await;
-        bob.settle().await;
-        assert_eq!(bob.client.key_rule(&chat), Some(rule.clone()), "{mode}");
-        assert!(bob.view(&c).channels.iter().all(|v| v.room.as_ref() != Some(&chat)));
-        assert_eq!(bob.engine.lock().channel_of.get(&chat), None);
-        let spy = c.cross_signed_member("spy").await;
-        c.server.force_join(&chat, &spy.id).unwrap();
-        bob.settle().await;
-        let secret = send_text(&bob, &chat, "只给你看").await;
-        assert!(!readable(&spy, &chat, &secret).await, "{mode}");
-
-        // Nor does the engine set one of its own before WP5 sets it again,
-        // or stay in the way of that.
-        let bob = bob.restart(&c).await;
-        bob.engine.start().await.unwrap();
-        assert_eq!(bob.client.key_rule(&chat), None, "{mode}");
-        bob.client.set_key_rule(&chat, rule.clone()).await.unwrap();
-        c.write_status(&[]).await;
-        bob.settle().await;
-        assert_eq!(bob.client.key_rule(&chat), Some(rule), "{mode}");
-        // Leaving the community is not leaving the chat.
-        bob.engine.leave(&c.space).await.unwrap();
-        assert!(bob.client.state(&chat, "m.room.name", "").await.is_ok(), "{mode}");
-    }
-}
-
-/// The member's own server lists direct chats as channels and says that the
-/// service account created them, which the device cannot check yet. The rule
-/// that is set stays, and once the archive has a chat it is no channel.
-#[tokio::test]
-async fn a_direct_chat_is_no_channel_whoever_is_said_to_have_created_it() {
-    let mut c = Community::new("approval").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    c.server.force_join(&c.space, &bob.id).unwrap();
-    c.reconcile_join(&bob.id);
-    bob.settle().await;
-    let (with_amy, rule) = c.direct_chat(&bob, "amy").await;
-    *knobs.creator.lock().unwrap() = Some(user("usir-service"));
-    c.show_as_channel("general", &with_amy).await;
-    bob.settle().await;
-    assert_eq!(bob.client.key_rule(&with_amy), Some(rule));
-    // The app even accepts the invitation of another one.
-    let zoe = c.cross_signed_member("zoe").await;
-    let request = CreateRoom {
-        invite: vec![bob.id.clone()],
-        is_direct: true,
-        ..CreateRoom::default()
-    };
-    let with_zoe = zoe.client.create_room(request).await.unwrap();
-    c.show_as_channel("files", &with_zoe).await;
-    bob.settle().await;
-    assert_eq!(bob.access(&c, "files"), full());
-
-    let records = vec![
-        c.record("amy", ConversationKind::Direct, &with_amy),
-        c.record("zoe", ConversationKind::Direct, &with_zoe),
-        c.record("talk", ConversationKind::Channel, c.room("talk")),
-    ];
-    bob.archive.commit(records).await.unwrap();
-    c.write_status(&[]).await;
-    bob.settle().await;
-    let rooms: Vec<RoomId> = bob.view(&c).channels.into_iter().filter_map(|v| v.room).collect();
-    assert_eq!(rooms, [c.room("announcements").clone(), c.room("talk").clone()]);
-    // The chats are the user's to leave.
-    for (room, peer) in [(&with_amy, &user("amy")), (&with_zoe, &zoe.id)] {
-        let members = bob.client.members(room).await.unwrap();
-        for user in [&bob.id, peer] {
-            let member = members.iter().find(|m| &m.user_id == user).unwrap();
-            assert_eq!(member.membership.as_str(), "join", "{user}");
-        }
-    }
-}
-
-/// The archive has the chat only after a server listed it, and nothing else
-/// happened since. An approval lets nobody into it, and leaving the
-/// community does not leave it.
-#[tokio::test]
-async fn a_direct_chat_new_in_the_archive_is_no_channel_either() {
-    for history_visible in [true, false] {
-        let mut c = Community::new("approval").await;
-        let (owner, knobs) = c.owner_app_flaky().await;
-        let mut settings = settings("approval");
-        settings.content["history_visible"] = json!(history_visible);
-        c.show_settings(settings).await;
-        owner.settle().await;
-        for (key, peer) in [("general", "amy"), ("talk", "zoe")] {
-            let (chat, _) = c.direct_chat(&owner, peer).await;
-            knobs.lie(&chat, "usir-service");
-            c.show_as_channel(key, &chat).await;
-        }
-        owner.settle().await;
-        assert!(matches!(owner.access(&c, "general"), ChannelAccess::Joined { .. }));
-
-        let (with_amy, with_zoe) = (c.room("general").clone(), c.room("talk").clone());
-        let record = c.record("amy", ConversationKind::Direct, &with_amy);
-        owner.archive.commit(vec![record]).await.unwrap();
-        let eve = c.cross_signed_member("eve").await;
-        eve.engine.apply(c.here(), None).await.unwrap();
-        owner.settle().await;
-        let sent = owner.engine.approve(&c.space, &eve.id, &()).await.unwrap();
-        assert_eq!(sent.invited, ["announcements", "files"], "{history_visible}");
-        assert_eq!(membership_in(owner.client.as_ref(), &with_amy, &eve.id).await, None);
-
-        let record = c.record("zoe", ConversationKind::Direct, &with_zoe);
-        owner.archive.commit(vec![record]).await.unwrap();
-        owner.engine.leave(&c.space).await.unwrap();
-        for chat in [&with_amy, &with_zoe] {
-            assert_eq!(
-                membership_in(owner.client.as_ref(), chat, &owner.id).await,
-                Some(Membership::Join),
-                "{history_visible}"
-            );
-        }
-    }
-}
-
-/// [`MemoryArchive`] whose conversations cannot be read while `broken`.
-struct Unreadable {
-    inner: Arc<MemoryArchive>,
-    broken: Arc<AtomicBool>,
-}
-
-#[async_trait]
-impl Archive for Unreadable {
-    async fn commit(&self, mutations: Vec<Mutation>) -> usir_types::Result<Vec<ArchiveChange>> {
-        self.inner.commit(mutations).await
-    }
-    async fn conversation(&self, id: &ConversationId) -> usir_types::Result<Option<ConversationRecord>> {
-        self.inner.conversation(id).await
-    }
-    async fn conversations(&self) -> usir_types::Result<Vec<ConversationRecord>> {
-        if self.broken.load(Ordering::SeqCst) {
-            return Err(UsirError::internal("the archive cannot be read"));
-        }
-        self.inner.conversations().await
-    }
-    async fn message(
-        &self,
-        conversation: &ConversationId,
-        id: &MessageId,
-    ) -> usir_types::Result<Option<MessageRecord>> {
-        self.inner.message(conversation, id).await
-    }
-    async fn messages(&self, conversation: &ConversationId, window: Window) -> usir_types::Result<Vec<MessageRecord>> {
-        self.inner.messages(conversation, window).await
-    }
-    async fn unread(&self, conversation: &ConversationId) -> usir_types::Result<u32> {
-        self.inner.unread(conversation).await
-    }
-    async fn total_unread(&self) -> usir_types::Result<u64> {
-        self.inner.total_unread().await
-    }
-    async fn setting(&self, key: &str) -> usir_types::Result<Option<Value>> {
-        self.inner.setting(key).await
-    }
-    async fn record(&self, module: &str, key: &str) -> usir_types::Result<Option<Vec<u8>>> {
-        self.inner.record(module, key).await
-    }
-    async fn records(&self, module: &str, prefix: &str) -> usir_types::Result<Vec<(String, Vec<u8>)>> {
-        self.inner.records(module, prefix).await
-    }
-    fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
-        self.inner.changes()
-    }
-}
-
-/// While the archive cannot be read, nothing tells the direct chats: no room
-/// gets a rule, whatever the status lists.
-#[tokio::test]
-async fn no_key_rule_is_set_while_the_archive_cannot_be_read() {
-    for mode in ["approval", "open"] {
-        let mut c = Community::new(mode).await;
-        let (bob, knobs) = c.flaky_member("bob").await;
-        c.server.force_join(&c.space, &bob.id).unwrap();
-        c.reconcile_join(&bob.id);
-        let (chat, _) = c.direct_chat(&bob, "amy").await;
-        knobs.lie(&chat, "usir-service");
-        c.show_as_channel("general", &chat).await;
-        bob.settle().await;
-        let record = c.record("amy", ConversationKind::Direct, &chat);
-        bob.archive.commit(vec![record]).await.unwrap();
-
-        let bob = bob.restart_flaky(&c, &knobs).await;
-        let broken = Arc::new(AtomicBool::new(true));
-        let archive = Unreadable {
-            inner: bob.archive.clone(),
-            broken: broken.clone(),
-        };
-        let rng = Arc::new(SeededRng::new(7));
-        let engine = Engine::new(
-            bob.client.clone(),
-            bob.identity.clone(),
-            bob.contacts.clone(),
-            Arc::new(archive),
-            c.clock.clone(),
-            rng,
-            bob.id,
-        );
-        assert_eq!(engine.start().await.unwrap_err().kind, ErrorKind::Internal);
-        for room in c.rooms.values() {
-            assert_eq!(bob.client.key_rule(room), None, "{mode}");
-        }
-        broken.store(false, Ordering::SeqCst);
-        engine.start().await.unwrap();
-        for (key, room) in &c.rooms {
-            assert_eq!(bob.client.key_rule(room).is_some(), key != "general", "{mode} {key}");
-        }
-    }
-}
-
-/// A server lists a channel of another community. Leaving the first leaves
-/// the member in it.
-#[tokio::test]
-async fn leaving_a_community_leaves_no_other_ones_channel() {
-    for service in ["other-service", "usir-service"] {
-        let c = Community::new("approval").await;
-        let bob = c.insider("bob").await;
-        let mut other = Community::by(service, c.server.clone(), c.clock.clone(), "approval").await;
-        c.server.force_join(&other.space, &bob.id).unwrap();
-        other.reconcile_join(&bob.id);
-        bob.settle().await;
-        other.show_as_channel("general", c.room("general")).await;
-        bob.settle().await;
-        let bob = bob.restart(&c).await;
-        bob.engine.start().await.unwrap();
-        bob.settle().await;
-
-        bob.engine.leave(&other.space).await.unwrap();
-        bob.settle().await;
-        assert_eq!(
-            membership_in(&other.service, other.room("talk"), &bob.id).await,
-            Some(Membership::Leave),
-            "{service}"
-        );
-        assert_eq!(
-            membership_in(&c.owner, c.room("general"), &bob.id).await,
-            Some(Membership::Join),
-            "{service}"
-        );
-        assert_eq!(bob.access(&c, "general"), full(), "{service}");
-        assert_eq!(bob.rules(&c), c.encrypted_rules(), "{service}");
-    }
-}
-
-/// A server lists the space of another of its communities as a channel: the
-/// owner of both lets nobody into it by an approval in the first, and stays
-/// in it when they leave the first.
-#[tokio::test]
-async fn a_space_listed_as_a_channel_is_none() {
-    let c = Community::new("approval").await;
-    let owner = c.owner_app().await;
-    let mut other = Community::on(c.server.clone(), c.clock.clone(), "approval").await;
-    owner.engine.adopt(other.here()).await.unwrap();
-    other.show_as_channel("general", &c.space).await;
-    owner.settle().await;
-    let eve = other.approved(&owner, "eve").await;
-    assert_eq!(membership_in(&c.owner, &c.space, &eve.id).await, None);
-    let owner = owner.restart(&c).await;
-    owner.engine.start().await.unwrap();
-    owner.engine.leave(&other.space).await.unwrap();
-    assert_eq!(
-        membership_in(&c.service, &c.space, &owner.id).await,
-        Some(Membership::Join)
-    );
-}
-
-/// The app of a member on another server joins an open community's channels
-/// itself. A room the community did not make it leaves again.
-#[tokio::test]
-async fn a_room_of_someone_else_that_the_app_joined_is_left_again() {
-    let mut c = Community::new("open").await;
-    let stranger = c.server.logged_in_client("stranger").await;
-    let public = stranger
-        .create_room(CreateRoom {
-            encrypted: false,
-            initial_state: vec![StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }))],
-            ..CreateRoom::default()
-        })
-        .await
-        .unwrap();
-    c.show_as_channel("general", &public).await;
-    let bob = c.member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
-    bob.settle().await;
-    assert_eq!(
-        membership_in(&stranger, &public, &bob.id).await,
-        Some(Membership::Leave)
-    );
-    assert_eq!(bob.client.key_rule(&public), None);
-    for key in ["announcements", "files", "talk"] {
-        assert_eq!(bob.access(&c, key), full(), "{key}");
-    }
-    // Not joined once more, by the next change or after a restart.
-    c.write_status(&[]).await;
-    bob.settle().await;
-    let bob = bob.restart(&c).await;
-    bob.engine.start().await.unwrap();
-    c.write_status(&[]).await;
-    bob.settle().await;
-    assert_eq!(
-        membership_in(&stranger, &public, &bob.id).await,
-        Some(Membership::Leave)
-    );
-}
-
-/// The device often learns only with the sync after a join who created the
-/// room.
-#[tokio::test]
-async fn a_room_is_left_again_once_it_turns_out_to_be_someone_elses() {
-    let mut c = Community::new("open").await;
-    let stranger = c.server.logged_in_client("stranger").await;
-    let public = stranger
-        .create_room(CreateRoom {
-            encrypted: false,
-            initial_state: vec![StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }))],
-            ..CreateRoom::default()
-        })
-        .await
-        .unwrap();
-    c.show_as_channel("general", &public).await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
-    bob.engine.join(c.elsewhere()).await.unwrap();
-    bob.settle().await;
-    assert_eq!(bob.access(&c, "general"), full());
-    // Nothing can be written there until then.
-    assert_eq!(bob.rules(&c), UNSET);
-
-    knobs.creator_unknown.store(false, Ordering::SeqCst);
-    stranger.send_state(&public, topic("进来坐坐")).await.unwrap();
-    let updates = bob.settle().await;
-    assert_eq!(updates, [Update::Changed(c.space.clone())]);
-    assert_eq!(bob.client.key_rule(&public), None);
-    assert_eq!(
-        membership_in(&stranger, &public, &bob.id).await,
-        Some(Membership::Leave)
-    );
-    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
-    // Nor does the archive have it as one that the member is in.
-    let key = format!("{RECORD_PREFIX}{}", c.space);
-    let record = bob.archive.record(ARCHIVE_MODULE, &key).await.unwrap().unwrap();
-    assert!(!String::from_utf8(record).unwrap().contains(public.as_str()));
-}
-
-#[test]
-fn only_rooms_the_app_joined_itself_are_left_again() {
-    let room = RoomId::new("!room");
-    let on_its_own = [JoinedVia::Invitation, JoinedVia::OnTheirOwn];
-    for (membership, joined_via, left) in [
-        (Some(Membership::Join), on_its_own[0], true),
-        (Some(Membership::Join), on_its_own[1], true),
-        (Some(Membership::Join), JoinedVia::Reconciler, false),
-        (Some(Membership::Invite), on_its_own[0], false),
-        (Some(Membership::Leave), on_its_own[1], false),
-        (None, on_its_own[1], false),
-    ] {
-        let mut followed = Followed::new(CommunityRef {
-            server_name: SERVER.into(),
-            space_id: RoomId::new("!space"),
-        });
-        let state = ChannelState {
-            membership,
-            joined_via,
-            ..UNKNOWN_CHANNEL
-        };
-        followed.channels.insert(room.clone(), state);
-        assert_eq!(followed.disown(&room), left, "{membership:?} {joined_via:?}");
-        assert!(!followed.has_channel(&room));
-        assert!(!followed.disown(&room));
-    }
-}
-
-/// An invitation to a room that the community lists but did not make is the
-/// user's to answer, whichever comes first.
-#[tokio::test]
-async fn an_invitation_to_someone_elses_room_is_not_accepted_though_listed() {
-    for listed_first in [true, false] {
-        let mut c = Community::new("approval").await;
-        let bob = c.insider("bob").await;
-        let stranger = c.server.logged_in_client("stranger").await;
-        let room = stranger.create_room(CreateRoom::default()).await.unwrap();
-        for lists in [listed_first, !listed_first] {
-            if lists {
-                c.show_as_channel("general", &room).await;
-            } else {
-                stranger.invite(&room, &bob.id).await.unwrap();
-            }
-            bob.settle().await;
-        }
-        assert_eq!(
-            membership_in(&stranger, &room, &bob.id).await,
-            Some(Membership::Invite),
-            "{listed_first}"
-        );
-        assert!(bob.view(&c).channels.iter().all(|v| v.room.as_ref() != Some(&room)));
-    }
-}
-
-/// The device cannot tell yet whether the community made the room.
-#[tokio::test]
-async fn an_invitation_to_a_channel_waits_until_its_creator_is_known() {
-    let c = Community::new("approval").await;
-    let (dora, knobs) = c.flaky_member("dora").await;
-    dora.engine.apply(c.here(), None).await.unwrap();
-    c.owner.invite(&c.space, &dora.id).await.unwrap();
-    dora.settle().await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
-    c.owner.invite(c.room("general"), &dora.id).await.unwrap();
-    dora.settle().await;
-    assert_eq!(
-        membership_in(&c.owner, c.room("general"), &dora.id).await,
-        Some(Membership::Invite)
-    );
-
-    knobs.creator_unknown.store(false, Ordering::SeqCst);
-    c.write_status(&[]).await;
-    dora.settle().await;
-    assert_eq!(dora.access(&c, "general"), full());
-}
-
-/// The device learns only later who created the channels, while nothing else
-/// about the community changes. It keeps that all the same.
-#[tokio::test]
-async fn who_created_a_channel_is_kept_whenever_it_becomes_known() {
-    for known in [true, false] {
-        let c = Community::new("approval").await;
-        let (bob, knobs) = c.flaky_member("bob").await;
-        knobs.creator_unknown.store(true, Ordering::SeqCst);
-        c.server.force_join(&c.space, &bob.id).unwrap();
-        c.reconcile_join(&bob.id);
-        bob.settle().await;
-        knobs.creator_unknown.store(!known, Ordering::SeqCst);
-        c.write_status(&[]).await;
-        bob.settle().await;
-
-        knobs.creator_unknown.store(false, Ordering::SeqCst);
-        knobs.lie(c.room("talk"), "stranger");
-        let bob = bob.restart_flaky(&c, &knobs).await;
-        bob.engine.start().await.unwrap();
-        let rule = c.encrypted_rule().filter(|_| known);
-        assert_eq!(bob.rule(&c, "talk"), rule);
-        assert_eq!(
-            bob.view(&c).channels.iter().filter(|v| v.room.is_some()).count(),
-            if known { 4 } else { 3 }
-        );
-    }
-}
-
-/// The space cannot be read yet when its status and an invitation come: the
-/// device does not know who created the space, and takes no channel for
-/// someone else's.
-#[tokio::test]
-async fn channels_stay_while_the_creator_of_their_space_is_unknown() {
-    let c = Community::new("approval").await;
-    let (dora, knobs) = c.flaky_member("dora").await;
-    dora.engine.apply(c.here(), None).await.unwrap();
-    knobs.state_unreadable.store(true, Ordering::SeqCst);
-    c.owner.invite(&c.space, &dora.id).await.unwrap();
-    c.owner.invite(c.room("general"), &dora.id).await.unwrap();
-    dora.settle().await;
-    c.write_status(&[]).await;
-    dora.settle().await;
-    let creator = dora.client.room_creator(c.room("general")).await.unwrap();
-    assert_eq!(creator, Some(user("usir-service")));
-    assert_eq!(dora.engine.lock().followed[&c.space].space.service, None);
-
-    knobs.state_unreadable.store(false, Ordering::SeqCst);
-    c.write_status(&[]).await;
-    dora.settle().await;
-    assert_eq!(dora.access(&c, "general"), full());
-}
-
-/// The member can write nothing in a channel of an open community while the
-/// device does not know whose it is, and nothing unencrypted once the server
-/// showed it encrypted.
-#[tokio::test]
-async fn an_open_communitys_channel_is_not_always_unencrypted() {
-    let c = Community::new("open").await;
-    let (bob, knobs) = c.flaky_member("bob").await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
-    c.server.force_join(&c.space, &bob.id).unwrap();
-    c.reconcile_join(&bob.id);
-    bob.settle().await;
-    assert_eq!(bob.rules(&c), UNSET);
-    knobs.creator_unknown.store(false, Ordering::SeqCst);
-    c.service.send_state(c.room("talk"), topic("随便聊")).await.unwrap();
-    bob.settle().await;
-    assert_eq!(bob.rules(&c), [None, None, None, Some(KeyRule::Unencrypted)]);
-    c.write_status(&[]).await;
-    bob.settle().await;
-    assert_eq!(bob.rules(&c), OPEN);
-
-    // The community asks for approval from now on. The channel's encryption
-    // comes before the new settings.
-    let encryption = StateEvent::new("m.room.encryption", json!({ "algorithm": "m.megolm.v1.aes-sha2" }));
-    c.service.send_state(c.room("general"), encryption).await.unwrap();
-    bob.settle().await;
-    assert_eq!(bob.rule(&c, "general"), c.encrypted_rule());
-    assert_eq!(bob.rule(&c, "talk"), Some(KeyRule::Unencrypted));
-}
-
-/// Another server lists an open community's channel in an encrypted
-/// community of its own: the member can still write in it.
-#[tokio::test]
-async fn another_community_cannot_make_an_open_ones_channel_count_as_encrypted() {
-    let c = Community::new("open").await;
-    let bob = c.member("bob").await;
-    c.server.force_join(&c.space, &bob.id).unwrap();
-    c.reconcile_join(&bob.id);
-    bob.settle().await;
-    assert_eq!(bob.rules(&c), OPEN);
-    let mut other = Community::by("other-service", c.server.clone(), c.clock.clone(), "approval").await;
-    c.server.force_join(&other.space, &bob.id).unwrap();
-    other.show_as_channel("general", c.room("general")).await;
-    bob.settle().await;
-    assert_eq!(bob.rules(&c), OPEN);
-    let bob = bob.restart(&c).await;
-    bob.engine.start().await.unwrap();
-    assert_eq!(bob.rules(&c), OPEN);
-}
-
-/// Whichever community lists the channel first, and whichever of the two
-/// spaces sorts last (`Inner::channel_of` goes by that).
-#[tokio::test]
-async fn a_channel_an_open_community_lists_as_well_stays_encrypted() {
-    for (open_last, open_first) in [(false, true), (true, true), (false, false), (true, false)] {
-        let mut c = Community::hiding_its_encryption().await;
-        let carol = c.insider("carol").await;
-        let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
-        while (open.space > c.space) != open_last {
-            open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
-        }
-        let news = c.create_channel("news").await;
-        open.rooms = BTreeMap::from([("news".to_owned(), news.clone())]);
-        for listed_by_open in [open_first, !open_first] {
-            if listed_by_open {
-                open.write_status(&[]).await;
-                c.server.force_join(&open.space, &carol.id).unwrap();
-            } else {
-                c.write_status(&[]).await;
-                carol.settle().await;
-                c.server.force_join(&news, &carol.id).unwrap();
-            }
-            carol.settle().await;
-        }
-        assert_eq!(carol.client.key_rule(&news), c.encrypted_rule());
-
-        // The server takes it out of the community it belongs to.
-        c.rooms.remove("news");
-        c.write_status(&[]).await;
-        carol.settle().await;
-        for restart in 1..=2 {
-            let carol = carol.restart(&c).await;
-            carol.engine.start().await.unwrap();
-            assert_eq!(
-                carol.client.key_rule(&news),
-                c.encrypted_rule(),
-                "restart {restart}; the open community sorts last: {open_last}, lists it first: {open_first}"
-            );
-        }
-    }
-}
-
-/// The records written before this was kept do not say that the community
-/// was seen encrypted, nor name the channels it no longer lists.
-#[tokio::test]
-async fn an_old_record_does_not_let_the_encryption_be_forgotten() {
-    let mut c = Community::hiding_its_encryption().await;
-    let carol = c.insider("carol").await;
-    let [files, talk] = ["files", "talk"].map(|key| c.room(key).clone());
-    c.rooms.remove("files");
-    c.write_status(&[]).await;
-    carol.settle().await;
-    let key = format!("{RECORD_PREFIX}{}", c.space);
-    let record = carol.archive.record(ARCHIVE_MODULE, &key).await.unwrap().unwrap();
-    let mut record: serde_json::Value = serde_json::from_slice(&record).unwrap();
-    let space = record["space"].as_object_mut().unwrap();
-    assert_eq!(space.remove("seen_encrypted"), Some(json!(true)));
-    let past = space.remove("past_channels").unwrap();
-    assert!(past.as_array().unwrap().contains(&json!(files)));
-    // The member's own state of a channel can be missing (`channel_of`).
-    let channels = record["channels"].as_object_mut().unwrap();
-    assert!(channels.contains_key(files.as_str()));
-    assert!(channels.remove(talk.as_str()).is_some());
-    let value = Some(serde_json::to_vec(&record).unwrap());
-    let module = ARCHIVE_MODULE.to_owned();
-    let mutation = Mutation::SetRecord { module, key, value };
-    carol.archive.commit(vec![mutation]).await.unwrap();
-
-    // At the first start after the update the server shows the community as
-    // open, and one more of its channels is gone, ...
-    c.show_settings(settings("open")).await;
-    c.rooms.remove("talk");
-    c.write_status(&[]).await;
-    let carol = carol.restart(&c).await;
-    carol.engine.start().await.unwrap();
-    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
-    assert!(carol.shown_encrypted(&c));
-    // ... both to be found in an open community.
-    let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
-    open.rooms = BTreeMap::from([("files".to_owned(), files.clone()), ("talk".to_owned(), talk.clone())]);
-    open.write_status(&[]).await;
-    c.server.force_join(&open.space, &carol.id).unwrap();
-    carol.settle().await;
-    for (key, room) in [("files", &files), ("talk", &talk)] {
-        assert_eq!(carol.access(&open, key), full(), "{key}");
-        assert_eq!(carol.client.key_rule(room), c.encrypted_rule(), "{key}");
-    }
 }
 
 #[tokio::test]
@@ -3122,105 +2449,6 @@ async fn chat_channels_hand_over_only_the_retention_period() {
     for (key, event) in &old {
         let chat = matches!(key.as_str(), "general" | "talk");
         assert_eq!(readable(&carol, c.room(key), event).await, !chat, "{key}");
-    }
-}
-
-/// The approver's device does not know who created the channels, as before
-/// it is in them itself. It hands over nothing yet and goes on later.
-#[tokio::test]
-async fn an_approval_stops_at_a_channel_of_unknown_origin() {
-    let c = Community::new("approval").await;
-    let (owner, knobs) = c.owner_app_flaky().await;
-    let carol = c.cross_signed_member("carol").await;
-    carol.engine.apply(c.here(), None).await.unwrap();
-    owner.settle().await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
-    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
-    assert!(sent.invited.is_empty());
-    let (at, error) = sent.stopped.unwrap();
-    assert_eq!((at.as_str(), error.kind), ("announcements", ErrorKind::NotFound));
-    assert_eq!(knobs.history_tries(), 0);
-
-    knobs.creator_unknown.store(false, Ordering::SeqCst);
-    let all = ["announcements", "files", "general", "talk"];
-    c.write_status(&[(&carol.id, c.clock.now(), &all)]).await;
-    owner.settle().await;
-    c.clock.advance(RETRY_AFTER);
-    owner.engine.tick().await.unwrap();
-    assert_eq!(knobs.history_invites(), 4);
-}
-
-/// The owner of one community is a member of another. A server lists the
-/// other's channel in the first, and an account of its own applies there: an
-/// approval must not hand over the other's messages, or let the account in.
-#[tokio::test]
-async fn an_approval_gives_nothing_of_another_communitys_channel() {
-    for service in ["other-service", "usir-service"] {
-        let c = Community::new("approval").await;
-        let owner = c.owner_app().await;
-        let earlier = one_message_each(&c, &owner, "以前的").await;
-        let mut other = Community::by(service, c.server.clone(), c.clock.clone(), "approval").await;
-        owner.engine.adopt(other.here()).await.unwrap();
-        other.show_as_channel("general", c.room("general")).await;
-        owner.settle().await;
-
-        let eve = other.cross_signed_member("eve").await;
-        eve.engine.apply(other.here(), None).await.unwrap();
-        owner.settle().await;
-        let sent = owner.engine.approve(&other.space, &eve.id, &()).await.unwrap();
-        assert_eq!(sent.stopped, None, "{service}");
-        assert_eq!(sent.invited, ["announcements", "files", "talk"], "{service}");
-        eve.settle().await;
-        assert_eq!(
-            membership_in(&c.owner, c.room("general"), &eve.id).await,
-            None,
-            "{service}"
-        );
-        // Even if she gets into the channel some other way.
-        c.server.force_join(c.room("general"), &eve.id).unwrap();
-        eve.settle().await;
-        for (key, event) in earlier.iter().filter(|(key, _)| key == "general") {
-            assert!(!readable(&eve, c.room(key), event).await, "{service}");
-        }
-    }
-}
-
-/// The same, and the server of both changes its word on who created the
-/// channel: it stays that of the community the device first knew it for.
-#[tokio::test]
-async fn an_approval_gives_nothing_of_a_channel_whose_creator_changes() {
-    for (restart, dropped) in [(false, false), (true, false), (false, true), (true, true)] {
-        let mut c = Community::new("approval").await;
-        let (mut owner, knobs) = c.owner_app_flaky().await;
-        let earlier = one_message_each(&c, &owner, "以前的").await;
-        let mut other = Community::by("other-service", c.server.clone(), c.clock.clone(), "approval").await;
-        owner.engine.adopt(other.here()).await.unwrap();
-        let general = c.room("general").clone();
-        knobs.lie(&general, "other-service");
-        if restart {
-            owner = owner.restart_flaky(&c, &knobs).await;
-            owner.engine.start().await.unwrap();
-        }
-        other.show_as_channel("general", &general).await;
-        owner.settle().await;
-        if dropped {
-            c.rooms.remove("general");
-            c.write_status(&[]).await;
-            owner.settle().await;
-        } else {
-            assert_eq!(owner.access(&c, "general"), full());
-        }
-
-        let eve = other.cross_signed_member("eve").await;
-        eve.engine.apply(other.here(), None).await.unwrap();
-        owner.settle().await;
-        let sent = owner.engine.approve(&other.space, &eve.id, &()).await.unwrap();
-        assert_eq!(sent.invited, ["announcements", "files", "talk"], "{restart} {dropped}");
-        assert_eq!(membership_in(&c.owner, &general, &eve.id).await, None);
-        c.server.force_join(&general, &eve.id).unwrap();
-        eve.settle().await;
-        let (_, event) = earlier.iter().find(|(key, _)| key == "general").unwrap();
-        assert!(!readable(&eve, &general, event).await, "{restart} {dropped}");
     }
 }
 

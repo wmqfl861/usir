@@ -8,9 +8,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use usir_types::MatrixGateway as _;
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
-use usir_types::matrix::Session;
+use usir_types::matrix::{Device, Session};
 
-use super::conformance::{NewDevice, ServerHarness, TestKey, TokenNonce};
+use super::conformance::{ServerHarness, TestKey, TokenNonce};
 use super::*;
 use crate::block_on;
 use crate::clock::ManualClock;
@@ -115,8 +115,8 @@ impl ServerHarness for FakeHarness {
         Arc::new(self.server.api(Some(&session.access_token)))
     }
 
-    async fn device(&self) -> NewDevice {
-        NewDevice::new(Arc::new(self.server.matrix.client()))
+    async fn device(&self) -> Device {
+        Device::new(Arc::new(self.server.matrix.client()))
     }
 
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer {
