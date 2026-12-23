@@ -486,4 +486,8 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String get accountServerKeepsText =>
       'After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time.';
+
+  @override
+  String get accountLinkWaits =>
+      'After you log in or sign up, the link you opened comes up again.';
 }
