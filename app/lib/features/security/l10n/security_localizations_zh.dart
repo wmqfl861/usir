@@ -233,4 +233,158 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityDeviceGone => '这台设备已经不在这个账号里了。';
+
+  @override
+  String get securityLogOut => '退出登录';
+
+  @override
+  String get securityLogOutText => '退出以后，这台手机收不到新消息，也发不了消息。账号还在，可以重新登录。';
+
+  @override
+  String get securityMessagesHere => '这台手机上的聊天记录';
+
+  @override
+  String get securityMessagesKeep => '留着';
+
+  @override
+  String get securityMessagesKeepLogOut => '退出以后只能看，重新登录了接着用。';
+
+  @override
+  String get securityMessagesKeepDelete => '注销以后只能看。';
+
+  @override
+  String get securityMessagesDelete => '全部删掉';
+
+  @override
+  String get securityMessagesDeleteText =>
+      '聊天记录、密钥和设置都从这台手机上删掉。两台手机直接传的私聊别处没有，删掉就找不回来了。';
+
+  @override
+  String get securityLogOutKeyLeaves => '退出以后，密钥不留在这台手机上';
+
+  @override
+  String get securityLogOutKeyLeavesText =>
+      '再登录要用 12 个词或者密钥文件。两样都没有，这个账号就永远找不回来了。先核对一遍你手里的备份。';
+
+  @override
+  String get securityLogOutCheck => '去核对';
+
+  @override
+  String get securityLogOutNoRecovery =>
+      '重新登录以后，服务器上加密的聊天记录谁也读不了，包括你自己。先设一个恢复密钥，再退出。';
+
+  @override
+  String get securityLogOutSure => '手里有备份吗？';
+
+  @override
+  String get securityLogOutSureText => '没有 12 个词，也没有密钥文件的话，退出以后这个账号就找不回来了。';
+
+  @override
+  String get securityLogOutSureGo => '有，退出登录';
+
+  @override
+  String get securityLogOutDelete => '退出，并删掉聊天记录？';
+
+  @override
+  String get securityLogOutDeleteText => '这个账号的聊天记录、密钥和设置都会从这台手机上删掉，找不回来。';
+
+  @override
+  String get securityLogOutDeleteGo => '退出并删掉';
+
+  @override
+  String get securityLoggedOut => '已经退出登录';
+
+  @override
+  String get securityRemoveAccount => '删掉这台手机上的账号';
+
+  @override
+  String get securityRemoveAccountText =>
+      '这个账号的聊天记录和设置都会从这台手机上删掉，找不回来。之后可以登录别的账号。';
+
+  @override
+  String get securityDelete => '注销账号';
+
+  @override
+  String get securityDeleteText => '注销以后，这个账号永远恢复不了。';
+
+  @override
+  String securityDeleteOwns(int count) {
+    return '名下还有 $count 个社群';
+  }
+
+  @override
+  String get securityDeleteOwnsText => '先转让给别人，或者解散，才能注销。';
+
+  @override
+  String get securityDeleteOwnsError => '这个账号名下还有社群，先转让或者解散，才能注销。';
+
+  @override
+  String get securityDeleteAfter => '注销之后';
+
+  @override
+  String get securityDeleteLeaves => '退出所有的设备、聊天和社群';
+
+  @override
+  String get securityDeleteLeavesText => '昵称和头像也会清空。';
+
+  @override
+  String get securityDeleteStays => '发过的消息还在';
+
+  @override
+  String get securityDeleteStaysText =>
+      '当时在聊天里的人仍然看得到，以后加入的人看不到。其他服务器上已有的副本删不掉。';
+
+  @override
+  String get securityDeleteId => '账号 ID 不能再用';
+
+  @override
+  String securityDeleteIdText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '谁也不能再注册它，包括你自己：你的密钥在这台服务器上不能再注册账号。',
+      'other': '谁也不能再注册它。注册时用的邮箱、手机号或者 Google、Apple 账号可以再注册，得到的是一个新账号。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityDeleteVerify => '验证通过，账号就马上注销，没有办法恢复。';
+
+  @override
+  String get securityDeleteGuard => '验证码对了。这个账号设了登录保护口令，注销也要用它。';
+
+  @override
+  String get securityDeleteGuardForgot =>
+      '回到“我的”，打开“账号与备份”，收一次验证码就能更改或者关掉口令。然后再来注销。';
+
+  @override
+  String get securityDeleteSure => '真的要注销吗？';
+
+  @override
+  String get securityDeleteSureText => '点“注销账号”，账号就马上注销，没有办法恢复。';
+
+  @override
+  String get securityDeleted => '账号已经注销';
+
+  @override
+  String get securityDeletedKept => '这台手机上的聊天记录还在，只能看。不想留了，可以在“我的”里删掉。';
+
+  @override
+  String get securityDeletedAll => '这台手机上的聊天记录也删掉了。';
+
+  @override
+  String get securityDeletedApple => '还有一步要你自己做';
+
+  @override
+  String get securityDeletedAppleText =>
+      'Apple 那边仍然记着你在 U社 用过“通过 Apple 登录”，服务器去不掉。在 iPhone 上打开“设置”，点你的名字，点“通过 Apple 登录”，选 U社，再点“删除”。';
+
+  @override
+  String get securityDeletedAppleHelp => 'Apple 的说明';
+
+  @override
+  String get securityDeletedAppleUrl =>
+      'https://support.apple.com/zh-cn/102571';
+
+  @override
+  String get securityDone => '知道了';
 }

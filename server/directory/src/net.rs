@@ -9,6 +9,8 @@
 //!   that is not public; with none left the request fails before connecting.
 //!   The connection then goes to an address we checked, so a second DNS
 //!   answer cannot swap in a private one;
+//! - the one exception is the server on the same machine, which the configuration
+//!   names together with the way to it ([`ConnectTo::Configured`]);
 //! - IP literals in URLs are checked before the request;
 //! - redirects are off for listing fetches. The well-known lookup follows a
 //!   few, and every hop is checked the same way;
@@ -148,6 +150,16 @@ impl Dns for HickoryDns {
             Ok(out)
         })
     }
+}
+
+/// Addresses to connect to instead of those of the URL's host. TLS and the Host header
+/// keep the name of the URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectTo {
+    /// The target of an SRV record: DNS says so, hence only its public addresses count.
+    Found(Vec<IpAddr>),
+    /// The way to the server on the same machine, from the configuration: any address.
+    Configured(Vec<IpAddr>),
 }
 
 /// The resolver handed to reqwest: resolves through [`Dns`] and drops every
@@ -303,12 +315,11 @@ impl HttpFetcher {
     }
 
     /// GET without following redirects. With `connect_to`, the connection for
-    /// the URL's host goes to these (already checked) addresses instead; this
-    /// is how SRV targets are reached while TLS and Host use the server name.
+    /// the URL's host goes there instead, while TLS and Host use the server name.
     pub async fn get(
         &self,
         url: &Url,
-        connect_to: Option<&[IpAddr]>,
+        connect_to: Option<&ConnectTo>,
     ) -> Result<Fetched, FetchError> {
         let client = self.client_for(url, connect_to)?;
         self.send(client.get(url.clone()), self.max_bytes).await
@@ -320,7 +331,7 @@ impl HttpFetcher {
     pub async fn post_json(
         &self,
         url: &Url,
-        connect_to: Option<&[IpAddr]>,
+        connect_to: Option<&ConnectTo>,
         body: Vec<u8>,
         max_bytes: usize,
     ) -> Result<Fetched, FetchError> {
@@ -332,40 +343,40 @@ impl HttpFetcher {
         self.send(request, max_bytes).await
     }
 
-    /// The client that does not follow redirects, for `url` and its SRV
-    /// target addresses if any.
+    /// The client that does not follow redirects, for `url` and where to connect to if
+    /// that is not its host.
     fn client_for(
         &self,
         url: &Url,
-        connect_to: Option<&[IpAddr]>,
+        connect_to: Option<&ConnectTo>,
     ) -> Result<reqwest::Client, FetchError> {
         self.check_url(url)?;
-        Ok(match connect_to {
-            None => self.no_redirects.clone(),
-            Some(ips) => {
-                let host = url
-                    .host_str()
-                    .ok_or(FetchError::Other("URL without host".into()))?;
-                let addrs: Vec<SocketAddr> = ips
-                    .iter()
-                    .filter(|ip| self.allow_private || is_public_ip(**ip))
-                    .map(|ip| SocketAddr::new(*ip, 0))
-                    .collect();
-                if addrs.is_empty() {
-                    return Err(FetchError::NotPublic);
-                }
-                Self::builder(
-                    &self.dns,
-                    self.allow_private,
-                    self.connect_timeout,
-                    self.timeout,
-                    redirect::Policy::none(),
-                )
-                .resolve_to_addrs(host, &addrs)
-                .build()
-                .map_err(|e| FetchError::Other(e.to_string()))?
-            }
-        })
+        let ips: Vec<IpAddr> = match connect_to {
+            None => return Ok(self.no_redirects.clone()),
+            Some(ConnectTo::Found(ips)) => ips
+                .iter()
+                .copied()
+                .filter(|ip| self.allow_private || is_public_ip(*ip))
+                .collect(),
+            Some(ConnectTo::Configured(ips)) => ips.clone(),
+        };
+        if ips.is_empty() {
+            return Err(FetchError::NotPublic);
+        }
+        let addrs: Vec<SocketAddr> = ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
+        let host = url
+            .host_str()
+            .ok_or(FetchError::Other("URL without host".into()))?;
+        Self::builder(
+            &self.dns,
+            self.allow_private,
+            self.connect_timeout,
+            self.timeout,
+            redirect::Policy::none(),
+        )
+        .resolve_to_addrs(host, &addrs)
+        .build()
+        .map_err(|e| FetchError::Other(e.to_string()))
     }
 
     /// GET that follows up to five checked redirects (the well-known lookup).

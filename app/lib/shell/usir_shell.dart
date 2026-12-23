@@ -18,6 +18,7 @@ import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import '../features/security/l10n/security_localizations.dart';
 import 'app_lock.dart';
+import 'connection_watch.dart';
 import 'core_scope.dart';
 import 'core_values.dart';
 import 'languages.dart';
@@ -83,15 +84,17 @@ class _UsirShellState extends State<UsirShell> {
     child: SystemScope(
       system: widget.system,
       child: OpenedLinks(
-        child: CoreValue(
-          stream: (core) => core.settings().settings(),
-          builder: (context, settings) => AppLock(
-            isOn: settings?.appLock,
-            child: UsirFrame(
-              locale: widget.locale ?? localeOf(settings?.language),
-              themeMode: widget.themeMode,
-              builder: (context, child) => AppLockCover(child: child!),
-              home: widget.home,
+        child: ConnectionWatch(
+          child: CoreValue(
+            stream: (core) => core.settings().settings(),
+            builder: (context, settings) => AppLock(
+              isOn: settings?.appLock,
+              child: UsirFrame(
+                locale: widget.locale ?? localeOf(settings?.language),
+                themeMode: widget.themeMode,
+                builder: (context, child) => AppLockCover(child: child!),
+                home: widget.home,
+              ),
             ),
           ),
         ),

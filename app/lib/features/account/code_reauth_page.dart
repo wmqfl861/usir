@@ -14,15 +14,23 @@ import 'reauth.dart';
 
 /// The second verification of an account that logs in with codes: what the
 /// user is about to confirm, then the code, after which the core library
-/// does it. Closes with true then. See [verifyAgain].
+/// does it and the page closes. See [verifyAgain].
 class CodeReauthPage extends StatefulWidget {
-  const CodeReauthPage({super.key, required this.reauth, required this.texts});
+  const CodeReauthPage({
+    super.key,
+    required this.reauth,
+    required this.texts,
+    this.onVerify,
+  });
 
   /// The verification.
   final Reauth reauth;
 
   /// What it is for.
   final ReauthTexts texts;
+
+  /// Hears of every try, which ends without an error once it is done.
+  final void Function(Future<void> verifying)? onVerify;
 
   @override
   State<CodeReauthPage> createState() => _CodeReauthPageState();
@@ -57,8 +65,13 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
   Future<void> _verify(String code, String? loginGuard) async {
     setState(() => _doing = true);
     try {
-      await widget.reauth.verifyCode(code: code, loginGuard: loginGuard);
-      if (mounted) closePageOf(context, true);
+      final verifying = widget.reauth.verifyCode(
+        code: code,
+        loginGuard: loginGuard,
+      );
+      widget.onVerify?.call(verifying);
+      await verifying;
+      if (mounted) closePageOf<void>(context);
     } finally {
       if (mounted) setState(() => _doing = false);
     }
@@ -80,6 +93,8 @@ class _CodeReauthPageState extends State<CodeReauthPage> {
         action: widget.texts.action,
         submit: _verify,
         describe: widget.texts.describe,
+        guardIntro: widget.texts.guardIntro,
+        guardForgotten: widget.texts.guardForgotten,
       ),
     );
   }

@@ -4985,6 +4985,7 @@ dependencies = [
  "hkdf",
  "matrix-sdk",
  "matrix-sdk-base",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",

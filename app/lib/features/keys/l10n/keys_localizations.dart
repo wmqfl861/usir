@@ -695,6 +695,12 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。'**
   String get keysCheckWallet;
+
+  /// Logging in again on a phone that still has the messages of an account: the backup is of another one
+  ///
+  /// In zh, this message translates to:
+  /// **'这份备份是另一个账号的。手机上还有原来账号的聊天记录，要用原来那个账号的备份登录。'**
+  String get keysErrorOtherAccount;
 }
 
 class _KeysLocalizationsDelegate

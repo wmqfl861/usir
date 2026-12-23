@@ -116,6 +116,32 @@ void main() {
     await subscription.cancel();
   });
 
+  test('the list has a change before the call returns that made it', () async {
+    final api = MockCommunitiesApi(
+      previews: {
+        'open': _preview('open', '摄影', JoinMode.open),
+        'approval': _preview('approval', '登山', JoinMode.approval),
+      },
+    );
+    final list = <CommunityView>[];
+    final subscription = api.communityList().listen((b) => _apply(list, b));
+    await pumpEventQueue();
+    CommunityState? stateOf(String id) =>
+        list.where((v) => v.communityId == id).firstOrNull?.state;
+
+    final created = await api.createCommunity(
+      community: const NewCommunity(name: '读书会', joinMode: JoinMode.open),
+    );
+    expect(stateOf(created), const CommunityState.member());
+    await api.joinCommunity(communityId: 'open');
+    expect(stateOf('open'), const CommunityState.member());
+    await api.applyToCommunity(communityId: 'approval');
+    expect(stateOf('approval'), const CommunityState.applied());
+    await api.leaveCommunity(communityId: 'open');
+    expect(stateOf('open'), const CommunityState.left());
+    await subscription.cancel();
+  });
+
   test('creating a community, within the limits', () async {
     final api = MockCommunitiesApi(ownedLimit: 1);
     final batches = <List<CommunityListDiff>>[];
@@ -607,6 +633,63 @@ void main() {
     expect(api.communities.single.state, const CommunityState.member());
   });
 
+  test('a server that blocks another one or the community', () async {
+    const codes = {
+      CommunityBlock.communityHere: 'USIR_GOVERNANCE_COMMUNITY_BLOCKED',
+      CommunityBlock.serverHere: 'USIR_GOVERNANCE_SERVER_BLOCKED',
+      CommunityBlock.serverThere: 'USIR_GOVERNANCE_SERVER_BLOCKED',
+    };
+    expect(codes.keys, CommunityBlock.values);
+    for (final MapEntry(key: block, value: code) in codes.entries) {
+      final api = MockCommunitiesApi(
+        previews: {'open': _preview('open', '摄影', JoinMode.open)},
+        clock: () => 1000,
+      );
+      expect(() => api.block('open', block), throwsStateError);
+      await api.joinCommunity(communityId: 'open');
+      api.block('open', block);
+      final view = api.communities.single;
+      expect(view.state, CommunityState.blocked(block: block));
+      expect(view.sinceMs, 1000);
+      expect(view.actions, isEmpty);
+      // What the phone holds stays.
+      expect(view.channels, hasLength(3));
+      for (final channel in view.channels) {
+        expect(channel.access, const ChannelAccess.notJoined());
+      }
+
+      final refused = _throwsUsir(code, ErrorKind.forbidden);
+      await expectLater(api.joinCommunity(communityId: 'open'), refused);
+      await expectLater(api.applyToCommunity(communityId: 'open'), refused);
+      await api.leaveCommunity(communityId: 'open');
+      expect(api.communities.single.state, view.state);
+    }
+  });
+
+  test('only members have the link to pass on', () async {
+    final api = MockCommunitiesApi(
+      previews: {
+        'open': _preview('open', '摄影', JoinMode.open),
+        'hike': _preview('hike', '登山', JoinMode.approval),
+      },
+    );
+    String? link(String id) => api.community(id)!.current.link;
+    await api.joinCommunity(communityId: 'open');
+    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    await api.applyToCommunity(communityId: 'hike');
+    expect(link('hike'), isNull);
+    api.receiveInvitation('hike');
+    expect(link('hike'), isNull);
+    await api.leaveCommunity(communityId: 'open');
+    expect(link('open'), isNull);
+    await api.joinCommunity(communityId: 'open');
+    expect(link('open'), 'https://usir.example/c#hs2.usir.test/open');
+    final own = await api.createCommunity(
+      community: const NewCommunity(name: '读书', joinMode: JoinMode.invite),
+    );
+    expect(link(own), 'https://usir.example/c#usir.test/$own');
+  });
+
   test('leaving withdraws an application', () async {
     final api = MockCommunitiesApi(
       previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
@@ -658,6 +741,35 @@ void main() {
     expect(() => api.endInvitation('hike'), throwsStateError);
     expect(() => api.receiveInvitation('nope'), throwsStateError);
     await subscription.cancel();
+  });
+
+  test('an invitation says who sent it, as long as it stands', () async {
+    const wang = CommunityInviter(handle: 'wang', displayName: '老王');
+    const nameless = CommunityInviter(handle: 'li');
+    final api = MockCommunitiesApi(
+      communities: [
+        MockCommunity(_view('a', 'A 登山', const CommunityState.left())),
+      ],
+      previews: {'open': _preview('open', '摄影', JoinMode.open)},
+    );
+    for (final id in ['a', 'open']) {
+      CommunityInviter? by() => api.community(id)!.current.invitedBy;
+      api.receiveInvitation(id, by: wang);
+      expect(by(), wang);
+      // Another admin invites the account once more, or one that this
+      // device does not know.
+      api.receiveInvitation(id, by: nameless);
+      expect(by(), nameless);
+      api.receiveInvitation(id);
+      expect(by(), isNull);
+      api.receiveInvitation(id, by: wang);
+      await api.joinCommunity(communityId: id);
+      expect(by(), isNull);
+      await api.leaveCommunity(communityId: id);
+      expect(by(), isNull);
+      api.receiveInvitation(id);
+      expect(by(), isNull);
+    }
   });
 
   test('accepting an invitation brings the channels and the picture', () async {
@@ -719,6 +831,23 @@ void main() {
       api.communities.single.state,
       const CommunityState.dissolved(atMs: 1000),
     );
+  });
+
+  test('a community may be dissolved without anybody knowing when', () async {
+    final community = MockCommunity(
+      _view('a', 'A 登山', const CommunityState.member()),
+      clock: () => 1000,
+    );
+    final api = MockCommunitiesApi(communities: [community]);
+    community.out(const CommunityState.dissolved());
+    final view = api.communities.single;
+    expect(
+      (view.state, view.sinceMs),
+      (const CommunityState.dissolved(), null),
+    );
+    expect((view.name, view.channels.length), ('A 登山', 1));
+    community.out(const CommunityState.dissolved(atMs: 500));
+    expect(api.communities.single.sinceMs, 500);
   });
 
   test('the batches rebuild the list in order', () async {

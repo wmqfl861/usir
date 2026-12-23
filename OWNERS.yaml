@@ -210,6 +210,15 @@ paths:
   - pattern: core/usir-measure/
     owner: wp9
     note: 测量 App 在真机上量的东西：到服务器的连接、本地存档的快慢
+  # Reading a message for a notification, beside WP3's client: only usir-matrix
+  # may use the SDK, so it lives there.
+  - pattern: core/usir-matrix/src/reader.rs
+    owner: wp9
+    note: 通知怎样读到一条消息（ADR 0020），改动先给 WP3 看
+  - pattern: core/usir-matrix/tests/reader.rs
+    owner: wp9
+  - pattern: core/usir-matrix/tests/devserver/reader.rs
+    owner: wp9
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理

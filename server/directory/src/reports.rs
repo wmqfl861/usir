@@ -225,7 +225,7 @@ impl ReportFetcher {
             .fetcher()
             .post_json(
                 &url,
-                endpoint.connect_to.as_deref(),
+                endpoint.connect_to.as_ref(),
                 body.into_bytes(),
                 self.max_bytes,
             )

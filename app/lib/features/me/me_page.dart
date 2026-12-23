@@ -2,19 +2,24 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/website.dart';
+import '../account/account_banner.dart';
 import '../account/l10n/account_localizations.dart';
+import '../account/read_only_page.dart';
 import '../common/common.dart';
-import '../messages/l10n/messages_localizations.dart';
 import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
+import '../security/delete_account_page.dart';
 import '../security/devices_page.dart';
 import '../security/l10n/security_localizations.dart';
+import '../security/log_out_page.dart';
+import '../security/remove_account_page.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -34,14 +39,11 @@ class MePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
     final accountTexts = AccountLocalizations.of(context);
+    final securityTexts = SecurityLocalizations.of(context);
     return ReadOnlyValue(
       builder: (context, readOnly) => UsirPage(
         title: texts.meTitle,
-        banner: readOnly
-            ? StatusBanner(
-                text: MessagesLocalizations.of(context).messagesReadOnly,
-              )
-            : null,
+        banner: const AccountBanner(),
         children: [
           Section(
             children: [
@@ -57,7 +59,7 @@ class MePage extends StatelessWidget {
                 SectionRow(
                   key: const Key('me.devices'),
                   leading: const Icon(Icons.devices_outlined),
-                  title: SecurityLocalizations.of(context).securityDevices,
+                  title: securityTexts.securityDevices,
                   onTap: () => openPage<void>(context, const DevicesPage()),
                 ),
             ],
@@ -140,6 +142,7 @@ class MePage extends StatelessWidget {
               ),
             ],
           ),
+          const _LoginSection(),
         ],
       ),
     );
@@ -156,6 +159,53 @@ class MePage extends StatelessWidget {
     return CountBadge(
       count: count,
       semanticLabel: texts.meUnreadAnnouncements(count),
+    );
+  }
+}
+
+/// The ways out of the account, or for one that can only be read back into
+/// it.
+class _LoginSection extends StatelessWidget {
+  const _LoginSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = SecurityLocalizations.of(context);
+    return CoreValue(
+      stream: (core) => core.sessionState(),
+      builder: (context, session) => Section(
+        children: [
+          // Deleting the account takes a login. The website does it, too.
+          if (session?.phase == SessionPhase.readOnly) ...[
+            if (canLogInAgain(session?.reason))
+              SectionRow(
+                key: const Key('me.logIn'),
+                leading: const Icon(Icons.login),
+                title: AccountLocalizations.of(context).accountLogInAgain,
+                onTap: () => openPage<void>(context, const ReadOnlyPage()),
+              ),
+            SectionRow(
+              key: const Key('me.remove'),
+              leading: const Icon(Icons.delete_outline),
+              title: texts.securityRemoveAccount,
+              onTap: () => openPage<void>(context, const RemoveAccountPage()),
+            ),
+          ] else ...[
+            SectionRow(
+              key: const Key('me.logOut'),
+              leading: const Icon(Icons.logout),
+              title: texts.securityLogOut,
+              onTap: () => openPage<void>(context, const LogOutPage()),
+            ),
+            SectionRow(
+              key: const Key('me.delete'),
+              leading: const Icon(Icons.person_off_outlined),
+              title: texts.securityDelete,
+              onTap: () => openPage<void>(context, const DeleteAccountPage()),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
