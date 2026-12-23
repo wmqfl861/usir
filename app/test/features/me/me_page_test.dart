@@ -20,6 +20,7 @@ import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/devices_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -39,6 +40,7 @@ void main() {
       ('me.profile', ProfilePage),
       ('me.code', OwnCodePage),
       ('me.account', AccountAndBackupPage),
+      ('me.devices', DevicesPage),
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
       ('me.language', LanguagePage),
@@ -74,11 +76,13 @@ void main() {
       of: key('me.announcements'),
       matching: find.byType(CountBadge),
     );
+    await tester.scrollUntilVisible(key('me.announcements'), 100);
     expect(tester.widget<CountBadge>(badge).count, 1);
 
     await tapOn(tester, key('me.announcements'));
     expect(find.text('周六凌晨升级服务器'), findsOneWidget);
     await goBack(tester);
+    expect(key('me.announcements'), findsOneWidget);
     expect(badge, findsNothing);
     expect(
       phone.ownServer!.info.value.announcements.where((one) => one.unread),
@@ -106,9 +110,12 @@ void main() {
     final phone = MockPhone.regular();
     await showOn(tester, phone, const MePage());
     expect(find.byType(StatusBanner), findsNothing);
+    expect(key('me.devices'), findsOneWidget);
     phone.endSession(SessionReason.deviceGone);
     await settle(tester);
     expect(find.byType(StatusBanner), findsOneWidget);
+    // The server tells its devices only to somebody who is logged in.
+    expect(key('me.devices'), findsNothing);
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);

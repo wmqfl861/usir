@@ -41,7 +41,11 @@
   - 用什么登录。邮箱和手机号的账号可以设登录保护口令，在 `login_guard_page.dart`：设置、更改和关掉都先确认是机主本人；更改和关掉要再收一次验证码，不问原来的口令，所以忘了口令也走这里。设之前写明其他设备会退出，手机丢了又忘了口令只能找服务器的运营者。有人输对了验证码、输错了口令时，写明次数和时间，请用户去换邮箱的密码或者问运营商。
   - 常规账号的恢复密钥或恢复密码：有没有设，换一个新的，或者从一种改成另一种；没有的时候写明手机丢了会怎样，“我的”那一行也标出来。手机上还没有这个账号的加密密钥时不能换，写明先把它带过来。
   - 密钥身份的备份，在 `app/lib/features/keys/`：核对手里的 12 个词或者密钥文件还是不是这个账号的，更换密钥之前做的那份会说明已经作废；也可以再存一份密钥文件。
-  - 需要再验证一次身份的操作共用 `app/lib/features/account/code_reauth_page.dart`：先说明要确认什么，再发验证码。Google 和 Apple 账号的那一种随登录设备和注销账号一起写。
+- “登录设备”页，从“我的”进入，`app/lib/features/security/devices_page.dart`：
+  - 这台手机，和登录着这个账号的其他设备：名字，最近什么时候在线，是不是正在登录，有没有验证过。写明名字是设备自己报的，不能当真；名字里的换行、改变文字方向的字符和看不见的字符去掉（`nameLine`），冒充不了旁边的字。新手机开始登录时，名单自己更新。
+  - 没有验证过的设备标成警告，点开写明两种情况：是自己的新手机就去那台手机上继续；不是的话先移除它，再换密码、设登录保护口令，密钥身份则是更换密钥。
+  - 移除之前写明它上面已有的聊天记录还留在那里，密钥身份的手机上还留着密钥。密钥身份确认一次就移除，其他账号要再验证一次身份。
+- 需要再验证一次身份的操作共用 `verifyAgain`，`app/lib/features/account/reauth.dart`：先说明要确认什么，再发验证码，或者去 Google、Apple 登录一次；登录的不是这个账号用的那一个时不算，写明该用哪一个。
 - 页面要用到手机的地方（现在有打开浏览器、挡住截屏、手机的解锁验证、复制密码、选文件和存文件、相机、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
 - 发布版的日志里，没有接住的错误只写类型和代码位置，不写错误的文字。
 - 需求追踪表里 WP7 牵头的 14 行都写了测试或计划。
@@ -49,7 +53,7 @@
 ## 下一步
 
 - 换手机时把聊天记录带过来的几种办法：旧手机当面传，备份文件，从服务器恢复。
-- “我的”页的其余部分：登录设备，退出和注销，备份文件，存储空间，头像；启动后的公告、只读和离线的提示。
+- “我的”页的其余部分：退出和注销，备份文件，存储空间，头像；启动后的公告、只读和离线的提示。
 - 面对面迁移的六位数字和更换密钥这几页。当面核对、联系人的身份页和警告由 WP8 写（2026-12-23 商定）。
 
 ## 已经达到的验收标准
@@ -65,6 +69,7 @@
 - 在已登录的设备上收一次验证码就能更改或关掉登录保护口令，不用输入原来的：`app/test/features/security/login_guard_page_test.dart`。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。
+- 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
 - “我的”里有自己的二维码和可以复制的链接：`app/test/features/me/own_code_page_test.dart`；画出来的二维码和编码一致：`app/test/design/qr_code_test.dart`。
 - 开启 App 锁后，冷启动和从后台返回都要求验证，没通过之前看不到内容：`app/test/shell/app_lock_test.dart`、`app/test/features/security/app_lock_switch_test.dart`，对着 `FakeSystem`。指纹、面容和锁屏密码在两个平台的真机上走查，随 WP9 的实现再做。
 - 服务器的保留期在注册之前和“我的”里都看得到：`app/test/features/account/server_page_test.dart`、`app/test/features/me/own_server_page_test.dart`。

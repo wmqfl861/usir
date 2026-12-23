@@ -34,6 +34,20 @@ Future<T?> openOverFirstPage<T>(BuildContext context, Widget page) =>
 void closePage<T>(BuildContext context, [T? result]) =>
     Navigator.of(context).pop<T>(result);
 
+/// Closes the page around [context] with [result], for a page that waited
+/// for the core library: the app may have gone on meanwhile. Does nothing
+/// when the page is closed already, and leaves alone what came on top of it.
+void closePageOf<T>(BuildContext context, [T? result]) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  final navigator = Navigator.of(context);
+  if (route.isCurrent) {
+    navigator.pop<T>(result);
+  } else {
+    navigator.removeRoute(route, result);
+  }
+}
+
 /// Closes every page above the tabs.
 void backToTabs(BuildContext context) =>
     Navigator.of(context).popUntil((route) => route.isFirst);

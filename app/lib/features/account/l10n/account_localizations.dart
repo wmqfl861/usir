@@ -842,6 +842,54 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'验证码不对，还能再试 {count} 次'**
   String accountErrorCodeInvalidLeft(int count);
+
+  /// Below the Google or Apple account of the user, before they confirm something with it
+  ///
+  /// In zh, this message translates to:
+  /// **'去 {service} 登录一次，确认是你本人。'**
+  String accountReauthService(String service);
+
+  /// Button that sends the user to Google or Apple to confirm that it is them
+  ///
+  /// In zh, this message translates to:
+  /// **'用 {service} 验证'**
+  String accountReauthServiceGo(String service);
+
+  /// While the user confirms that it is them on the page of Google or Apple in the browser
+  ///
+  /// In zh, this message translates to:
+  /// **'请在打开的网页上登录 {service}，登录完会回到这里。网页关掉了或者打不开，可以再打开一次。'**
+  String accountReauthServiceInBrowser(String service);
+
+  /// The phone has no way to the login page of Google or Apple, which the user needs to confirm that it is them
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机打不开 {service} 的登录页。等它能打开网页了，再来一次。'**
+  String accountReauthServiceNoWay(String service);
+
+  /// Google or Apple sent the user back without confirming that it is them
+  ///
+  /// In zh, this message translates to:
+  /// **'{service} 没有让你登录，也可能是登录取消了。请再试一次。'**
+  String accountErrorReauthFailed(String service);
+
+  /// The server did not accept what Google or Apple answered when the user confirmed that it is them
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器不认 {service} 的答复，请再登录一次。'**
+  String accountErrorReauthAnswer(String service);
+
+  /// The user confirmed with another Google or Apple account than that of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才登录的不是这个账号用的 {service} 账号，请换一个再试。'**
+  String accountErrorReauthOther(String service);
+
+  /// The same where the app knows the email address of the right Google or Apple account
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才登录的不是这个账号用的 {service} 账号，请用 {email} 登录。'**
+  String accountErrorReauthOtherThan(String service, String email);
 }
 
 class _AccountLocalizationsDelegate

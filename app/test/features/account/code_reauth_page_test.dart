@@ -18,6 +18,7 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/code_reauth_page.dart';
+import 'package:usir_app/features/account/reauth.dart';
 import 'package:usir_app/features/security/l10n/security_localizations.dart';
 
 import '../../support/opened_page.dart';
@@ -30,10 +31,12 @@ CodeReauthPage _page(
   String? Function(UsirError error)? describe,
 }) => CodeReauthPage(
   reauth: reauth,
-  heading: '移除这台设备',
-  intro: '它会马上退出这个账号。',
-  action: '移除',
-  describe: describe == null ? null : (context, error) => describe(error),
+  texts: ReauthTexts(
+    heading: '移除这台设备',
+    intro: '它会马上退出这个账号。',
+    action: '移除',
+    describe: describe == null ? null : (context, error) => describe(error),
+  ),
 );
 
 /// The same with something that the app really asks it for, for pictures.
@@ -42,9 +45,11 @@ Widget _shown(MockPhone phone) => Builder(
     final texts = SecurityLocalizations.of(context);
     return CodeReauthPage(
       reauth: MockReauth(() {}, phone: phone),
-      heading: texts.securityGuardRemoveHeading,
-      intro: texts.securityGuardRemoveText,
-      action: texts.securityGuardRemove,
+      texts: ReauthTexts(
+        heading: texts.securityGuardRemoveHeading,
+        intro: texts.securityGuardRemoveText,
+        action: texts.securityGuardRemove,
+      ),
     );
   },
 );
