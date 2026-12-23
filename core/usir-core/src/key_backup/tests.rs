@@ -150,5 +150,5 @@ async fn only_the_key_that_waits_has_a_backup_here() {
     let next = key.user_id().clone();
     let early = backup.answer_quiz(&next, &words_at(&words, &places)).await;
     assert_eq!(kind(early), ErrorKind::InvalidInput);
-    backup.quiz(&next).await.unwrap();
+    assert_ne!(backup.quiz(&next).await.unwrap(), places);
 }
