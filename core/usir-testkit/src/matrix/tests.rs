@@ -175,7 +175,9 @@ fn unsigned_devices_get_no_keys() {
     }))
     .unwrap();
     block_on(bob.matrix.join(&room)).unwrap();
-    block_on(alice.matrix.set_key_rule(&room, KeyRule::Community)).unwrap();
+    sync(&alice);
+    let rule = KeyRule::Community { space: room.clone() };
+    block_on(alice.matrix.set_key_rule(&room, rule)).unwrap();
     timeline(&bob);
     let event = send(&alice, &room, "bob never set up cross-signing");
     assert_eq!(
@@ -423,7 +425,7 @@ fn power_levels_decide_kicks_and_bans() {
         let levels = StateEvent::new(
             "m.room.power_levels",
             json!({
-                "users": { alice.user_id.as_str(): 100, bob.user_id.as_str(): 50 },
+                "users": { bob.user_id.as_str(): 50 },
                 "kick": 50,
                 "ban": 100,
             }),
@@ -442,11 +444,7 @@ fn power_levels_decide_kicks_and_bans() {
         carol.matrix.join(&room).await.unwrap();
 
         let err = bob.matrix.kick(&room, &alice.user_id, None).await.unwrap_err();
-        assert_eq!(
-            err.kind,
-            ErrorKind::Forbidden,
-            "a kick needs a higher level than the target's"
-        );
+        assert_eq!(err.kind, ErrorKind::Forbidden, "nobody is above the creator");
         let err = bob.matrix.ban(&room, &carol.user_id, None).await.unwrap_err();
         assert_eq!(err.kind, ErrorKind::Forbidden, "the room asks 100 for bans");
         bob.matrix.kick(&room, &carol.user_id, None).await.unwrap();

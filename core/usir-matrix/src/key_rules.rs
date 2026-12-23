@@ -9,22 +9,32 @@
 //!
 //! 1. It lists the accounts of the room with the state store's
 //!    `get_user_ids`. [`KeyRules::narrow`] keeps only the recipients of the
-//!    rule: in a community room every member but its creators, in a direct
-//!    chat the account itself and the peer, without a rule or with
-//!    [`KeyRule::Unencrypted`] the account itself.
+//!    rule: in a channel of a community the members that are in the space as
+//!    well, without the creators, in a direct chat the account itself and
+//!    the peer, without a rule or with [`KeyRule::Unencrypted`] the account
+//!    itself.
 //! 2. It picks the devices of those accounts, encrypts the room key for each
 //!    of them and stores the outbound room key together with the to-device
 //!    messages waiting to carry it; only then does it hand those messages
 //!    out for sending. [`KeyRules::check_outbound`] runs in that save and
 //!    refuses it unless every waiting device is allowed at that moment: no
-//!    creator, no third account, and of the peer only devices signed (through
-//!    the self-signing key) by the registered master key. A device ID is only
-//!    a name, so the device read back for the check must have the key that
-//!    the room key was encrypted for.
+//!    creator, nobody outside the space, no third account, and of the peer
+//!    only devices signed (through the self-signing key) by the registered
+//!    master key. A device ID is only a name, so the device read back for the
+//!    check must have the key that the room key was encrypted for.
 //!
 //! The second check reads the peer's identity after the SDK picked the
 //! devices, so a master key that the server swaps in while a message is
-//! being sent cannot slip through between the two steps.
+//! being sent cannot slip through between the two steps. The members of a
+//! space are read for each account once, when its messages begin to wait:
+//! the SDK saves the room key again after every request it sends, and whoever
+//! leaves the community meanwhile gets no part of the next one.
+//!
+//! The SDK starts a new room key when somebody who got the last one is not
+//! on its list any more, and when it sees anybody leave the room, who may
+//! have got the last one in a key bundle from another member. The latter it
+//! does not do for the space: [`KeyRules::left`] says in which channels to
+//! start one.
 //!
 //! While a key rotation pauses this device ([`crate::pause`]), the second
 //! step refuses every room key, whatever the rule: it would also go to the
@@ -37,7 +47,7 @@
 //! there, it stays so, as long as the SDK never asks the server itself (see
 //! `is_encrypted` there).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -46,6 +56,8 @@ use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, OutboundGroupSession, ShareInfo};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::crypto::types::DeviceKeys;
+use matrix_sdk_base::store::DynStateStore;
+use matrix_sdk_base::{RoomMemberships, StoreError};
 use usir_types::matrix::KeyRule;
 use usir_types::{DeviceKey, MasterKey};
 
@@ -54,9 +66,14 @@ use crate::pause::RotationPause;
 /// Who gets the room keys of one room, in the SDK's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Recipients {
-    /// Every member except these accounts: the creators of a community
-    /// room.
-    AllBut(BTreeSet<OwnedUserId>),
+    /// The members of a channel that are in the space of its community as
+    /// well.
+    Community {
+        /// The space.
+        space: OwnedRoomId,
+        /// The creators of the channel, who get nothing.
+        creators: BTreeSet<OwnedUserId>,
+    },
     /// The account itself and `peer`, and of the peer only devices signed by
     /// the master key `master_key` (unpadded base64).
     Peer {
@@ -68,11 +85,11 @@ pub(crate) enum Recipients {
 }
 
 impl Recipients {
-    /// Whether `user`, not the account itself, may get room keys at all.
-    fn includes(&self, user: &UserId) -> bool {
+    /// The space of the community whose channel this is.
+    pub(crate) fn space(&self) -> Option<&RoomId> {
         match self {
-            Self::AllBut(excluded) => !excluded.contains(user),
-            Self::Peer { peer, .. } => peer == user,
+            Self::Community { space, .. } => Some(space),
+            Self::Peer { .. } => None,
         }
     }
 }
@@ -84,10 +101,13 @@ pub(crate) enum Refusal {
     NoRule,
     /// The rule leaves out an account the SDK was about to share with.
     NotARecipient,
+    /// An account the SDK was about to share with is not in the community's
+    /// space, maybe any more.
+    OutsideSpace,
     /// A device of the peer is not signed by the registered master key: the
     /// peer has another master key now, or the device is not its own.
     PeerKey,
-    /// The crypto store could not be read for the check.
+    /// The stores could not be read for the check.
     Unreadable,
     /// A key rotation pauses this device.
     Paused,
@@ -98,8 +118,9 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Self::NoRule => "key rule: the room has no key rule",
             Self::NotARecipient => "key rule: an account outside the rule was about to get the room key",
+            Self::OutsideSpace => "key rule: an account outside the community was about to get the room key",
             Self::PeerKey => "key rule: a device of the peer is not signed by the registered master key",
-            Self::Unreadable => "key rule: the crypto store could not be read for the check",
+            Self::Unreadable => "key rule: the stores could not be read for the check",
             Self::Paused => "key rule: a key rotation pauses this device",
         })
     }
@@ -115,6 +136,11 @@ pub(crate) struct KeyRules {
     rooms: RwLock<HashMap<OwnedRoomId, (KeyRule, Option<Recipients>)>>,
     /// The last refusal of each room, until the sender takes it.
     refusals: Mutex<HashMap<OwnedRoomId, Refusal>>,
+    /// For each channel, the ID of the room key on its way and the accounts
+    /// that were in the space when its messages to them began to wait.
+    in_space: Mutex<HashMap<OwnedRoomId, (String, HashSet<OwnedUserId>)>>,
+    /// The rooms that somebody left, as syncs showed since the start.
+    left: Mutex<HashSet<OwnedRoomId>>,
     pause: Arc<RotationPause>,
 }
 
@@ -138,6 +164,7 @@ impl KeyRules {
 
     /// Sets the rule of `room`.
     pub(crate) fn set(&self, room: OwnedRoomId, rule: KeyRule, recipients: Option<Recipients>) {
+        lock(&self.in_space).remove(&room);
         write(&self.rooms).insert(room, (rule, recipients));
     }
 
@@ -159,6 +186,21 @@ impl KeyRules {
             .and_then(|(_, recipients)| recipients.clone())
     }
 
+    /// Notes that somebody left `room`, or may have, and returns the
+    /// channels of which it is the space: they need a new room key each.
+    pub(crate) fn left(&self, room: &RoomId) -> Vec<OwnedRoomId> {
+        lock(&self.left).insert(room.to_owned());
+        let channels = self.all().into_iter();
+        let channels = channels.filter(|(_, recipients)| recipients.space() == Some(room));
+        channels.map(|(channel, _)| channel).collect()
+    }
+
+    /// Whether somebody left the space of `recipients` since the start. For a
+    /// rule that was not set yet when it happened.
+    pub(crate) fn missed_leaving(&self, recipients: &Recipients) -> bool {
+        recipients.space().is_some_and(|space| lock(&self.left).contains(space))
+    }
+
     /// Every room whose rule has recipients, with them.
     pub(crate) fn all(&self) -> Vec<(OwnedRoomId, Recipients)> {
         read(&self.rooms)
@@ -174,11 +216,23 @@ impl KeyRules {
 
     /// Step 1: keeps of `users`, the members of `room`, the account itself
     /// and the recipients of the room's rule.
-    pub(crate) fn narrow(&self, room: &RoomId, mut users: Vec<OwnedUserId>) -> Vec<OwnedUserId> {
+    pub(crate) async fn narrow(
+        &self,
+        room: &RoomId,
+        mut users: Vec<OwnedUserId>,
+        store: &DynStateStore,
+    ) -> Result<Vec<OwnedUserId>, StoreError> {
         let own = self.own_user();
-        let recipients = self.recipients(room);
-        users.retain(|user| own.as_ref() == Some(user) || recipients.as_ref().is_some_and(|r| r.includes(user)));
-        users
+        match self.recipients(room) {
+            None => users.retain(|user| own.as_ref() == Some(user)),
+            Some(Recipients::Peer { peer, .. }) => users.retain(|user| own.as_ref() == Some(user) || *user == peer),
+            Some(Recipients::Community { space, creators }) => {
+                let members = active_members(store, &space).await?;
+                let included = |user: &UserId| members.contains(user) && !creators.contains(user);
+                users.retain(|user| own.as_ref() == Some(user) || included(user));
+            }
+        }
+        Ok(users)
     }
 
     /// Step 2: refuses to store `sessions` when the room of one of them has
@@ -193,6 +247,7 @@ impl KeyRules {
         &self,
         sessions: &[OutboundGroupSession],
         store: &DynCryptoStore,
+        state: &DynStateStore,
     ) -> Result<(), CryptoStoreError> {
         for session in sessions {
             // An invalidated room key is never shared again; the SDK stores
@@ -205,7 +260,7 @@ impl KeyRules {
                 None => Err(Refusal::NoRule),
                 Some(recipients) => {
                     let waiting = waiting_devices(session).await;
-                    self.allows(&recipients, &waiting, store).await
+                    self.allows(&recipients, session, waiting, store, state).await
                 }
             };
             if let Err(refusal) = allowed {
@@ -219,23 +274,65 @@ impl KeyRules {
     async fn allows(
         &self,
         recipients: &Recipients,
-        waiting: &BTreeMap<OwnedUserId, KeyedDevices>,
+        session: &OutboundGroupSession,
+        mut waiting: BTreeMap<OwnedUserId, KeyedDevices>,
         store: &DynCryptoStore,
+        state: &DynStateStore,
     ) -> Result<(), Refusal> {
-        let own = self.own_user();
-        for (user, devices) in waiting {
-            if own.as_ref() == Some(user) {
-                continue;
+        if let Some(own) = self.own_user() {
+            waiting.remove(&own);
+        }
+        match recipients {
+            Recipients::Peer { peer, master_key } => {
+                for (user, devices) in &waiting {
+                    if user != peer {
+                        return Err(Refusal::NotARecipient);
+                    }
+                    signed_by(store, user, master_key, devices).await?;
+                }
+                Ok(())
             }
-            if !recipients.includes(user) {
-                return Err(Refusal::NotARecipient);
+            Recipients::Community { space, creators } => {
+                if waiting.keys().any(|user| creators.contains(user)) {
+                    return Err(Refusal::NotARecipient);
+                }
+                self.check_in_space(space, session, waiting.into_keys().collect(), state)
+                    .await
             }
-            if let Recipients::Peer { master_key, .. } = recipients {
-                signed_by(store, user, master_key, devices).await?;
+        }
+    }
+
+    /// Refuses `session` unless each account of `waiting` was in `space` when
+    /// the messages to its devices began to wait.
+    async fn check_in_space(
+        &self,
+        space: &RoomId,
+        session: &OutboundGroupSession,
+        waiting: HashSet<OwnedUserId>,
+        state: &DynStateStore,
+    ) -> Result<(), Refusal> {
+        let room = session.room_id();
+        let checked = lock(&self.in_space).remove(room);
+        let checked = checked.filter(|(id, _)| id == session.session_id());
+        let checked = checked.map(|(_, users)| users).unwrap_or_default();
+        if !waiting.is_subset(&checked) {
+            let members = active_members(state, space).await.map_err(|_| Refusal::Unreadable)?;
+            if waiting.difference(&checked).any(|user| !members.contains(user)) {
+                return Err(Refusal::OutsideSpace);
             }
+        }
+        if !waiting.is_empty() {
+            lock(&self.in_space).insert(room.to_owned(), (session.session_id().to_owned(), waiting));
         }
         Ok(())
     }
+}
+
+/// The accounts invited to `room` or joined there, whoever its key rule
+/// leaves out; `store` is the state store without its wrapper.
+pub(crate) async fn active_members(store: &DynStateStore, room: &RoomId) -> Result<HashSet<OwnedUserId>, StoreError> {
+    let members = store.get_user_ids(room, RoomMemberships::ACTIVE).await?;
+    Ok(members.into_iter().collect())
 }
 
 /// Devices of one account, each with the key that a room key was encrypted
@@ -324,7 +421,7 @@ mod tests {
     use std::sync::Arc;
 
     use matrix_sdk::ruma::api::client::keys::get_keys;
-    use matrix_sdk::ruma::events::AnyToDeviceEventContent;
+    use matrix_sdk::ruma::events::{AnyToDeviceEventContent, StateEventType};
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::ruma::{DeviceId, TransactionId, device_id, owned_device_id, owned_room_id, owned_user_id};
     use matrix_sdk_base::crypto::olm::Account;
@@ -333,7 +430,8 @@ mod tests {
     use matrix_sdk_base::crypto::types::requests::{AnyOutgoingRequest, ToDeviceRequest};
     use matrix_sdk_base::crypto::{DeviceData, EncryptionSettings, OlmMachine, OlmMachineBuilder};
     use matrix_sdk_base::deserialized_responses::WithheldCode;
-    use serde_json::Value;
+    use matrix_sdk_base::store::{IntoStateStore, StateChanges};
+    use serde_json::{Value, json};
     use usir_types::MasterKey;
 
     use super::*;
@@ -350,8 +448,16 @@ mod tests {
         owned_user_id!("@service:hs1.usir.test")
     }
 
+    fn carol() -> OwnedUserId {
+        owned_user_id!("@carol:hs2.usir.test")
+    }
+
     fn room() -> OwnedRoomId {
         owned_room_id!("!room:hs1.usir.test")
+    }
+
+    fn space() -> OwnedRoomId {
+        owned_room_id!("!space:hs1.usir.test")
     }
 
     fn rules() -> KeyRules {
@@ -360,8 +466,47 @@ mod tests {
         rules
     }
 
+    fn channel_of(rules: &KeyRules, channel: OwnedRoomId, space: OwnedRoomId) {
+        let rule = KeyRule::Community {
+            space: usir_types::RoomId::new(space.as_str()),
+        };
+        let creators = [service()].into();
+        rules.set(channel, rule, Some(Recipients::Community { space, creators }));
+    }
+
     fn community(rules: &KeyRules) {
-        rules.set(room(), KeyRule::Community, Some(Recipients::AllBut([service()].into())));
+        channel_of(rules, room(), space());
+    }
+
+    /// A state store as it is after a sync showed these memberships in
+    /// `space()`.
+    async fn members(members: &[(OwnedUserId, &str)]) -> Arc<DynStateStore> {
+        let store = matrix_sdk_base::store::MemoryStore::new().into_state_store();
+        show_members(&store, members).await;
+        store
+    }
+
+    async fn show_members(store: &DynStateStore, members: &[(OwnedUserId, &str)]) {
+        let mut changes = StateChanges::default();
+        let events = changes.state.entry(space()).or_default();
+        let events = events.entry(StateEventType::RoomMember).or_default();
+        for (user, membership) in members {
+            let event = json!({
+                "type": "m.room.member",
+                "state_key": user,
+                "sender": user,
+                "event_id": format!("$member-{user}-{membership}"),
+                "origin_server_ts": 1,
+                "content": { "membership": membership },
+            });
+            events.insert(user.to_string(), raw(&event));
+        }
+        store.save_changes(&changes).await.unwrap();
+    }
+
+    /// The members of the community in most tests.
+    async fn all_members() -> Arc<DynStateStore> {
+        members(&[(service(), "join"), (alice(), "join"), (bob(), "join")]).await
     }
 
     fn direct(rules: &KeyRules) {
@@ -404,7 +549,7 @@ mod tests {
                 .or_default()
                 .insert(OwnedDeviceId::from(*device), info);
         }
-        let content: Raw<AnyToDeviceEventContent> = Raw::new(&serde_json::json!({})).unwrap().cast_unchecked();
+        let content: Raw<AnyToDeviceEventContent> = raw(&json!({}));
         let request = ToDeviceRequest::new(&alice(), owned_device_id!("ALICEDEVICE"), "m.room.encrypted", content);
         session.add_request(TransactionId::new(), Arc::new(request), share_infos);
         session
@@ -511,58 +656,181 @@ mod tests {
         key: Curve25519PublicKey,
     ) -> Option<Refusal> {
         let session = session(&[(bob(), device, Some(key))]);
-        let result = rules.check_outbound(&[session], store).await;
+        check(rules, &session, store, &*all_members().await).await
+    }
+
+    /// Why `session` may not be stored.
+    async fn check(
+        rules: &KeyRules,
+        session: &OutboundGroupSession,
+        store: &DynCryptoStore,
+        state: &DynStateStore,
+    ) -> Option<Refusal> {
+        let result = rules.check_outbound(std::slice::from_ref(session), store, state).await;
         let refusal = rules.take_refusal(&room());
         assert_eq!(result.is_err(), refusal.is_some());
         refusal
     }
 
-    #[test]
-    fn rooms_without_a_rule_list_only_the_account_itself() {
-        let rules = rules();
-        assert_eq!(rules.narrow(&room(), vec![alice(), bob(), service()]), vec![alice()]);
+    /// [`KeyRules::narrow`] on the members of `room()`.
+    async fn listed(rules: &KeyRules, users: &[OwnedUserId], state: &DynStateStore) -> Vec<OwnedUserId> {
+        rules.narrow(&room(), users.to_vec(), state).await.unwrap()
     }
 
-    #[test]
-    fn community_rooms_leave_out_their_creators() {
+    #[tokio::test]
+    async fn rooms_without_a_rule_list_only_the_account_itself() {
+        let rules = rules();
+        let listed = listed(&rules, &[alice(), bob(), service()], &*all_members().await).await;
+        assert_eq!(listed, [alice()]);
+    }
+
+    #[tokio::test]
+    async fn channels_list_the_members_of_the_space_but_no_creators() {
         let rules = rules();
         community(&rules);
-        assert_eq!(
-            rules.narrow(&room(), vec![alice(), bob(), service()]),
-            vec![alice(), bob()]
-        );
+        let state = all_members().await;
+        let channel = [alice(), bob(), carol(), service()];
+        assert_eq!(listed(&rules, &channel, &*state).await, [alice(), bob()]);
+
+        // Like in the channel, an invite is enough.
+        show_members(&state, &[(carol(), "invite")]).await;
+        assert_eq!(listed(&rules, &channel, &*state).await, [alice(), bob(), carol()]);
+        assert_eq!(listed(&rules, &[alice(), carol()], &*state).await, [alice(), carol()]);
+
+        for gone in ["leave", "ban", "knock"] {
+            show_members(&state, &[(bob(), gone)]).await;
+            assert_eq!(listed(&rules, &channel, &*state).await, [alice(), carol()], "{gone}");
+        }
+
+        // Nothing is known of the space yet.
+        assert_eq!(listed(&rules, &channel, &*members(&[]).await).await, [alice()]);
     }
 
-    #[test]
-    fn direct_chats_list_only_both_sides() {
+    #[tokio::test]
+    async fn direct_chats_list_only_both_sides() {
         let rules = rules();
         direct(&rules);
-        let carol = owned_user_id!("@carol:hs2.usir.test");
-        assert_eq!(rules.narrow(&room(), vec![alice(), bob(), carol]), vec![alice(), bob()]);
+        let listed = listed(&rules, &[alice(), bob(), carol()], &*members(&[]).await).await;
+        assert_eq!(listed, [alice(), bob()]);
     }
 
-    #[test]
-    fn without_a_login_nobody_is_listed() {
+    #[tokio::test]
+    async fn without_a_login_nobody_is_listed() {
         let rules = KeyRules::default();
+        let state = all_members().await;
+        assert!(listed(&rules, &[alice()], &*state).await.is_empty());
         community(&rules);
-        assert_eq!(rules.narrow(&room(), vec![alice()]), vec![alice()]);
-        let rules = KeyRules::default();
-        assert_eq!(rules.narrow(&room(), vec![alice()]), Vec::<OwnedUserId>::new());
+        assert_eq!(listed(&rules, &[alice()], &*state).await, [alice()]);
     }
 
     #[tokio::test]
     async fn own_devices_always_get_room_keys() {
         let rules = rules();
-        let store = store();
         let session = session(&[(alice(), "OTHERDEVICE", Some(some_key()))]);
         for set in [community, direct] {
             set(&rules);
-            rules
-                .check_outbound(std::slice::from_ref(&session), store.as_ref())
-                .await
-                .unwrap();
-            assert_eq!(rules.take_refusal(&room()), None);
+            assert_eq!(check(&rules, &session, &*store(), &*members(&[]).await).await, None);
         }
+    }
+
+    /// Whoever a server puts into a channel alone gets no room key, although
+    /// the SDK takes everyone in the room for a recipient.
+    #[tokio::test]
+    async fn nobody_outside_the_space_gets_room_keys() {
+        let rules = rules();
+        community(&rules);
+        let store = store();
+        let state = all_members().await;
+        let bobs = (bob(), "BOBDEVICE", Some(some_key()));
+        let with_carol = session(&[bobs.clone(), (carol(), "CAROLDEVICE", Some(some_key()))]);
+        let without_her = session(std::slice::from_ref(&bobs));
+        assert_eq!(check(&rules, &without_her, &*store, &*state).await, None);
+        let refused = check(&rules, &with_carol, &*store, &*state).await;
+        assert_eq!(refused, Some(Refusal::OutsideSpace));
+
+        // That she gets none is no reason to refuse.
+        let told = session(&[bobs, (carol(), "CAROLDEVICE", None)]);
+        assert_eq!(check(&rules, &told, &*store, &*state).await, None);
+
+        show_members(&state, &[(carol(), "invite")]).await;
+        assert_eq!(check(&rules, &with_carol, &*store, &*state).await, None);
+    }
+
+    /// The SDK stores a room key again after every request that carries it,
+    /// one for 250 devices. Someone who leaves the community meanwhile does
+    /// not stop the message to all the others, but gets no later room key.
+    #[tokio::test]
+    async fn members_are_checked_once_for_each_room_key() {
+        let rules = rules();
+        community(&rules);
+        let store = store();
+        let state = all_members().await;
+        show_members(&state, &[(carol(), "join")]).await;
+        let to = |users: &[OwnedUserId]| {
+            let devices: Vec<_> = users
+                .iter()
+                .map(|user| (user.clone(), "DEVICE", Some(some_key())))
+                .collect();
+            session(&devices)
+        };
+        let on_its_way = to(&[bob(), carol()]);
+        assert_eq!(check(&rules, &on_its_way, &*store, &*state).await, None);
+        show_members(&state, &[(bob(), "leave")]).await;
+        assert_eq!(check(&rules, &on_its_way, &*store, &*state).await, None);
+
+        // The next one.
+        let next = to(&[bob(), carol()]);
+        assert_ne!(next.session_id(), on_its_way.session_id());
+        assert_eq!(
+            check(&rules, &next, &*store, &*state).await,
+            Some(Refusal::OutsideSpace)
+        );
+        // Nor one more message for him with the old one.
+        let refused = check(&rules, &on_its_way, &*store, &*state).await;
+        assert_eq!(refused, Some(Refusal::OutsideSpace));
+        assert_eq!(check(&rules, &to(&[carol()]), &*store, &*state).await, None);
+
+        // A new rule for the room starts over.
+        show_members(&state, &[(bob(), "join")]).await;
+        assert_eq!(check(&rules, &on_its_way, &*store, &*state).await, None);
+        show_members(&state, &[(bob(), "leave")]).await;
+        community(&rules);
+        let refused = check(&rules, &on_its_way, &*store, &*state).await;
+        assert_eq!(refused, Some(Refusal::OutsideSpace));
+    }
+
+    /// Whoever leaves a community may have the room key of a channel from a
+    /// key bundle.
+    #[test]
+    fn channels_need_a_new_room_key_when_somebody_leaves_the_space() {
+        let rules = rules();
+        let other_space = owned_room_id!("!other:hs1.usir.test");
+        let more = [
+            owned_room_id!("!second:hs1.usir.test"),
+            owned_room_id!("!third:hs1.usir.test"),
+        ];
+        let missed = |rules: &KeyRules, room: &RoomId| {
+            let recipients = rules.recipients(room).unwrap();
+            rules.missed_leaving(&recipients)
+        };
+        assert!(rules.left(&space()).is_empty(), "no channel is known yet");
+        community(&rules);
+        assert!(missed(&rules, &room()));
+
+        channel_of(&rules, more[0].clone(), space());
+        channel_of(&rules, more[1].clone(), other_space.clone());
+        assert!(!missed(&rules, &more[1]));
+        let mut channels = rules.left(&space());
+        channels.sort();
+        assert_eq!(channels, [room(), more[0].clone()]);
+        // The SDK itself sees who leaves a channel.
+        assert!(rules.left(&more[0]).is_empty());
+
+        rules.remove(&room());
+        assert_eq!(rules.left(&space()), [more[0].clone()]);
+        assert_eq!(rules.left(&other_space), [more[1].clone()]);
+        direct(&rules);
+        assert!(!missed(&rules, &room()));
     }
 
     /// Not even one that goes to nobody else, or to nobody yet: a message
@@ -573,8 +841,8 @@ mod tests {
         let for_bob = session(&[(bob(), "BOBDEVICE", Some(some_key()))]);
         let for_own_device = session(&[(alice(), "OTHERDEVICE", Some(some_key()))]);
         for session in [for_bob, for_own_device, session(&[])] {
-            assert!(rules.check_outbound(&[session], store().as_ref()).await.is_err());
-            assert_eq!(rules.take_refusal(&room()), Some(Refusal::NoRule));
+            let refused = check(&rules, &session, &*store(), &*all_members().await).await;
+            assert_eq!(refused, Some(Refusal::NoRule));
             assert_eq!(rules.take_refusal(&room()), None, "taken once");
         }
     }
@@ -585,22 +853,15 @@ mod tests {
     async fn a_removed_rule_stops_room_keys_at_once() {
         let rules = rules();
         community(&rules);
+        let state = all_members().await;
         let session = session(&[(bob(), "BOBDEVICE", Some(some_key()))]);
-        rules
-            .check_outbound(std::slice::from_ref(&session), store().as_ref())
-            .await
-            .unwrap();
+        assert_eq!(check(&rules, &session, &*store(), &*state).await, None);
         let (rule, recipients) = rules.remove(&room()).expect("the rule it had");
         assert_eq!(rules.rule(&room()), None);
-        assert!(
-            rules
-                .check_outbound(std::slice::from_ref(&session), store().as_ref())
-                .await
-                .is_err()
-        );
-        assert_eq!(rules.take_refusal(&room()), Some(Refusal::NoRule));
+        let refused = check(&rules, &session, &*store(), &*state).await;
+        assert_eq!(refused, Some(Refusal::NoRule));
         rules.set(room(), rule, recipients);
-        rules.check_outbound(&[session], store().as_ref()).await.unwrap();
+        assert_eq!(check(&rules, &session, &*store(), &*state).await, None);
     }
 
     /// A key rotation stops them all, whatever the rule: of the account's
@@ -611,21 +872,18 @@ mod tests {
         let rules = KeyRules::new(Arc::clone(&pause));
         rules.set_own_user(alice());
         let store = store();
+        let state = all_members().await;
         let for_own_device = session(&[(alice(), "OTHERDEVICE", Some(some_key()))]);
         let for_nobody = session(&[]);
         for set in [community, direct] {
             set(&rules);
             pause.begin(store.as_ref()).await.unwrap();
             for session in [&for_own_device, &for_nobody] {
-                let checked = rules.check_outbound(std::slice::from_ref(session), store.as_ref());
-                assert!(checked.await.is_err());
-                assert_eq!(rules.take_refusal(&room()), Some(Refusal::Paused));
+                let refused = check(&rules, session, &*store, &*state).await;
+                assert_eq!(refused, Some(Refusal::Paused));
             }
             pause.end(store.as_ref()).await.unwrap();
-            rules
-                .check_outbound(std::slice::from_ref(&for_own_device), store.as_ref())
-                .await
-                .unwrap();
+            assert_eq!(check(&rules, &for_own_device, &*store, &*state).await, None);
         }
     }
 
@@ -637,7 +895,8 @@ mod tests {
         assert_eq!(rules.rule(&room()), Some(KeyRule::Unencrypted));
         assert_eq!(rules.recipients(&room()), None);
         assert_eq!(rules.all(), []);
-        assert_eq!(rules.narrow(&room(), vec![alice(), bob()]), vec![alice()]);
+        let listed = listed(&rules, &[alice(), bob()], &*all_members().await).await;
+        assert_eq!(listed, [alice()]);
         assert_eq!(
             refused(&rules, store().as_ref(), "BOBDEVICE", some_key()).await,
             Some(Refusal::NoRule)
@@ -648,13 +907,14 @@ mod tests {
     async fn creators_never_get_room_keys() {
         let rules = rules();
         community(&rules);
+        let state = all_members().await;
         let bobs = (bob(), "BOBDEVICE", Some(some_key()));
         let allowed = session(&[bobs.clone(), (service(), "SERVICEDEVICE", None)]);
-        rules.check_outbound(&[allowed], store().as_ref()).await.unwrap();
+        assert_eq!(check(&rules, &allowed, &*store(), &*state).await, None);
 
-        let refused = session(&[bobs, (service(), "SERVICEDEVICE", Some(some_key()))]);
-        assert!(rules.check_outbound(&[refused], store().as_ref()).await.is_err());
-        assert_eq!(rules.take_refusal(&room()), Some(Refusal::NotARecipient));
+        let with_service = session(&[bobs, (service(), "SERVICEDEVICE", Some(some_key()))]);
+        let refused = check(&rules, &with_service, &*store(), &*state).await;
+        assert_eq!(refused, Some(Refusal::NotARecipient));
     }
 
     #[tokio::test]
@@ -662,17 +922,16 @@ mod tests {
         let rules = rules();
         let session = session(&[(service(), "SERVICEDEVICE", Some(some_key()))]);
         session.invalidate_session();
-        rules.check_outbound(&[session], store().as_ref()).await.unwrap();
+        assert_eq!(check(&rules, &session, &*store(), &*all_members().await).await, None);
     }
 
     #[tokio::test]
     async fn third_accounts_never_get_room_keys_in_direct_chats() {
         let rules = rules();
         direct(&rules);
-        let carol = owned_user_id!("@carol:hs2.usir.test");
-        let session = session(&[(carol, "CAROLDEVICE", Some(some_key()))]);
-        assert!(rules.check_outbound(&[session], store().as_ref()).await.is_err());
-        assert_eq!(rules.take_refusal(&room()), Some(Refusal::NotARecipient));
+        let session = session(&[(carol(), "CAROLDEVICE", Some(some_key()))]);
+        let refused = check(&rules, &session, &*store(), &*all_members().await).await;
+        assert_eq!(refused, Some(Refusal::NotARecipient));
     }
 
     #[tokio::test]
@@ -682,14 +941,11 @@ mod tests {
         // The store knows the device but no identity of the peer.
         let store = store();
         let device = DeviceData::from_account(&Account::with_device_id(&bob(), device_id!("BOBDEVICE")));
-        let key = device.curve25519_key();
+        let key = device.curve25519_key().expect("the key it encrypts with");
         let mut changes = matrix_sdk_base::crypto::store::types::Changes::default();
         changes.devices.new.push(device);
         store.save_changes(changes).await.unwrap();
-
-        let session = session(&[(bob(), "BOBDEVICE", key)]);
-        assert!(rules.check_outbound(&[session], store.as_ref()).await.is_err());
-        assert_eq!(rules.take_refusal(&room()), Some(Refusal::PeerKey));
+        assert_eq!(refused(&rules, &*store, "BOBDEVICE", key).await, Some(Refusal::PeerKey));
     }
 
     /// The check of step 2 against identities and devices the way the SDK
@@ -747,6 +1003,7 @@ mod tests {
         for refusal in [
             Refusal::NoRule,
             Refusal::NotARecipient,
+            Refusal::OutsideSpace,
             Refusal::PeerKey,
             Refusal::Unreadable,
             Refusal::Paused,

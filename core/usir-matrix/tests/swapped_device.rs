@@ -33,6 +33,7 @@ use serde_json::{Map, Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_types::matrix::{DeviceTarget, KeyRule, Session, codes};
+use usir_types::room_creation::created_room_id;
 use usir_types::{CryptoGateway, DeviceId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId};
 
 const ALICE: &str = "@alice:example.org";
@@ -41,10 +42,19 @@ const BOB: &str = "@bob:example.org";
 /// The device ID of bob's phone.
 const PHONE: &str = "BOBPHONE";
 const PING: &str = "org.usir.test.ping";
-/// A channel of a community that alice is in and bob is not.
-const CHANNEL: &str = "!channel:example.org";
-/// The account that made the channel.
+/// The account that made the community that alice is in and bob is not.
 const SERVICE: &str = "@service:example.org";
+
+/// The channel of the community, whose space it is as well.
+fn channel() -> RoomId {
+    let created = Timestamp::from_millis(1);
+    created_room_id(&UserId::new(SERVICE), created, &channel_creation()).expect("canonical JSON")
+}
+
+/// What [`SERVICE`] created the channel with.
+fn channel_creation() -> Value {
+    json!({ "room_version": "12" })
+}
 
 /// What `/keys/query` shows of one account.
 #[derive(Clone, Default)]
@@ -365,8 +375,8 @@ impl Server {
             let shared = json!({ "history_visibility": "shared" });
             let rooms = json!({
                 "!room:example.org": room(vec![state_event("m.room.member", BOB, BOB, join())]),
-                CHANNEL: room(vec![
-                    state_event("m.room.create", "", SERVICE, json!({ "room_version": "12" })),
+                channel().as_str(): room(vec![
+                    state_event("m.room.create", "", SERVICE, channel_creation()),
                     state_event("m.room.history_visibility", "", SERVICE, shared),
                     state_event("m.room.member", SERVICE, SERVICE, join()),
                 ]),
@@ -387,7 +397,7 @@ impl Server {
 fn state_event(event_type: &str, state_key: &str, sender: &str, content: Value) -> Value {
     json!({
         "type": event_type, "state_key": state_key, "sender": sender, "content": content,
-        "event_id": format!("${event_type}{state_key}"), "origin_server_ts": 1, "room_id": CHANNEL,
+        "event_id": format!("${event_type}{state_key}"), "origin_server_ts": 1, "room_id": channel(),
     })
 }
 
@@ -503,9 +513,10 @@ fn a_phone_swapped_under_the_same_id_gets_nothing() {
 /// history to hand over.
 async fn alice_with_history(server: &Server, dir: &tempfile::TempDir) -> MatrixClient {
     let client = alice(&server.start(), dir).await;
-    let channel = RoomId::new(CHANNEL);
+    let channel = channel();
+    let space = channel.clone();
     client
-        .set_key_rule(&channel, KeyRule::Community)
+        .set_key_rule(&channel, KeyRule::Community { space })
         .await
         .expect("set the key rule");
     let text = json!({ "msgtype": "m.text", "body": "earlier" });
@@ -519,9 +530,9 @@ async fn alice_with_history(server: &Server, dir: &tempfile::TempDir) -> MatrixC
 
 /// Alice invites bob, whose devices `signed_by` is to have signed.
 async fn invite(client: &MatrixClient, signed_by: Option<&MasterKey>) -> usir_types::Result<()> {
-    let (channel, bob) = (RoomId::new(CHANNEL), UserId::new(BOB));
+    let bob = UserId::new(BOB);
     client
-        .invite_with_history(&channel, &bob, Timestamp::default(), signed_by)
+        .invite_with_history(&channel(), &bob, Timestamp::default(), signed_by)
         .await
 }
 
