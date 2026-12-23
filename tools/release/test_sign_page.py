@@ -20,6 +20,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import unicodedata
 from collections.abc import Iterator
@@ -39,6 +40,8 @@ SIGN_PAGE = HERE / "sign.html"
 VECTORS = HERE.parents[1] / "contracts" / "testvectors"
 #: Where the development containers have it.
 INSTALLED = Path("/opt/pw-browsers/chromium")
+#: The one that comes with macOS is LibreSSL, which knows no -rawin.
+OPENSSL = "/opt/homebrew/opt/openssl@3/bin/openssl" if sys.platform == "darwin" else "openssl"
 #: What is in front of the 32 bytes of a key in PKCS #8 and in SubjectPublicKeyInfo (RFC 8410).
 PKCS8, SPKI = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
 
@@ -63,6 +66,17 @@ def b64url(text: str) -> bytes:
 def canonical(value: Any) -> str:
     """Enough for what these tests sign: no key above U+FFFF, no float."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def agree(page: Page, line: str, expected: str, public_key: str) -> bool:
+    """Whether the page has signed what it should have. Apple's library, which Safari on a Mac
+    signs with, mixes random bytes in: there every signature is another one, and valid."""
+    if not (page.context.browser.browser_type.name == "webkit" and sys.platform == "darwin"):
+        return line == expected
+    signed = json.loads(line)
+    sig = signed.pop("sig")
+    VerifyKey(b64url(public_key)).verify(canonical(signed).encode(), b64url(sig))
+    return line == canonical({**json.loads(expected), "sig": sig})
 
 
 def check_code(value: dict[str, Any]) -> str:
@@ -206,7 +220,7 @@ def test_signatures(page: Page) -> None:
     keys = {key["id"]: key for key in data["keys"]}
     for case in data["sign"]:
         key = keys[case["key"]]
-        signed = page.evaluate(
+        signing_input, line = page.evaluate(
             """async ([pkcs8, publicKey, text]) => {
               const key = {
                 signing: await crypto.subtle.importKey("pkcs8", fromBase64url(pkcs8), "Ed25519", false, ["sign"]),
@@ -214,7 +228,9 @@ def test_signatures(page: Page) -> None:
               };
               const object = parse(text);
               object.delete("sig");
-              return [canonical(object), await signature(key, utf8(canonical(object)))];
+              const input = canonical(object);
+              object.set("sig", await signature(key, utf8(input)));
+              return [input, canonical(object)];
             }""",
             [
                 base64.urlsafe_b64encode(PKCS8 + b64url(key["seed"])).decode().rstrip("="),
@@ -222,7 +238,8 @@ def test_signatures(page: Page) -> None:
                 json.dumps(case["object"], ensure_ascii=False),
             ],
         )
-        assert signed == [case["signing_input"], case["signed"]["sig"]], case["id"]
+        assert signing_input == case["signing_input"], case["id"]
+        assert agree(page, line, canonical(case["signed"]), key["public_key"]), case["id"]
 
 
 # ---- What the owner does -------------------------------------------------------------
@@ -253,15 +270,16 @@ def test_from_a_new_key_to_a_signature(owner: Owner) -> None:
     )
     (owner.folder / "signed").write_bytes(canonical(RELEASE).encode())
     (owner.folder / "sig").write_bytes(sig)
-    command = "openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in signed -sigfile sig"
+    command = f"{OPENSSL} pkeyutl -verify -pubin -inkey key.pem -rawin -in signed -sigfile sig"
     subprocess.run(command.split(), cwd=owner.folder, check=True, capture_output=True)
 
-    # A signature that is there already is replaced, by the same one.
-    assert owner.sign({**RELEASE, "sig": "A" * 86}) == line
+    # A signature that is there already is replaced.
+    again = owner.sign({**RELEASE, "sig": "A" * 86})
+    assert agree(owner.page, again, line, public_key)
     # Not every browser lets the page copy.
     owner.page.click("#copy-signed")
     expect(owner.page.locator("#copy-signed")).to_have_text(re.compile("已复制|已选中，按 Ctrl\\+C"))
-    assert owner.page.evaluate("$('signed').selectionEnd - $('signed').selectionStart") == len(line)
+    assert owner.page.evaluate("$('signed').selectionEnd - $('signed').selectionStart") == len(again)
 
 
 def test_a_key_file_opens_without_the_page(owner: Owner) -> None:
@@ -294,7 +312,7 @@ def test_the_vectors_of_server_releases(owner: Owner) -> None:
         file.write_text(key_file(keys[case["key"]], "server", "a passphrase"))
         assert "打开了：签服务器的版本" in owner.open(file, "a passphrase")
         text = case["text"] if "text" in case else canonical(case["signed"]) + "\n"
-        assert owner.sign(case["object"]) + "\n" == text, case["id"]
+        assert agree(owner.page, owner.sign(case["object"]), text.removesuffix("\n"), keys[case["key"]]["public_key"])
 
 
 def test_a_passphrase_of_ones_own(owner: Owner) -> None:
