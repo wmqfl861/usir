@@ -1,0 +1,96 @@
+{
+  "@@locale": "zh",
+  "backupPickFile": "选文件",
+  "@backupPickFile": {
+    "description": "Opens the system’s dialog to choose a file"
+  },
+  "backupPickAnother": "点一下，换别的文件",
+  "@backupPickAnother": {
+    "description": "Below the name of the file that the user has chosen; a tap opens the dialog again"
+  },
+  "backupPassword": "文件的密码",
+  "@backupPassword": {
+    "description": "Label of the field for the password of a file that exists"
+  },
+  "backupNewPassword": "密码",
+  "@backupNewPassword": {
+    "description": "Label of the field for a password that the user makes up"
+  },
+  "backupNewPasswordHint": "至少 12 个字符",
+  "@backupNewPasswordHint": {
+    "description": "Below that field, until the password will do"
+  },
+  "backupNewPasswordFine": "这个密码可以用",
+  "@backupNewPasswordFine": {
+    "description": "Below that field, once the password will do"
+  },
+  "backupNewPasswordSimple": "太好猜了：不要只用数字，也不要只用一两个字符",
+  "@backupNewPasswordSimple": {
+    "description": "Error below that field"
+  },
+  "backupNewPasswordAgain": "再输一遍",
+  "@backupNewPasswordAgain": {
+    "description": "Label of the field for the same password once more"
+  },
+  "backupNewPasswordDiffers": "和上面的不一样",
+  "@backupNewPasswordDiffers": {
+    "description": "Error below that field"
+  },
+  "backupGenerate": "替我生成一个",
+  "@backupGenerate": {
+    "description": "Button: the app makes up a password"
+  },
+  "backupGeneratedTitle": "你的密码",
+  "@backupGeneratedTitle": {
+    "description": "Above the password that the app has made up"
+  },
+  "backupGeneratedHint": "抄下来，或者存进密码管理器。离开这一页就看不到了。",
+  "@backupGeneratedHint": {
+    "description": "Below the password that the app has made up"
+  },
+  "backupGenerateAnother": "换一个",
+  "@backupGenerateAnother": {
+    "description": "Button: the app makes up another password"
+  },
+  "backupOwnPassword": "自己想一个",
+  "@backupOwnPassword": {
+    "description": "Button: goes back to the fields for a password of the user’s own"
+  },
+  "backupTypeBack": "输入最后 {count} 个字符，确认已经记下",
+  "@backupTypeBack": {
+    "description": "Label of a field: the user types the end of the password that the app has made up, to show that they have kept it",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupErrorNotABackup": "这不是这个 App 存的文件。请重新选一个。",
+  "@backupErrorNotABackup": {
+    "description": "Error: the file is no backup file and no key file"
+  },
+  "backupErrorWrongPassword": "密码不对。确定没有输错的话，就是文件坏了。",
+  "@backupErrorWrongPassword": {
+    "description": "Error when opening a file"
+  },
+  "backupErrorDamaged": "文件坏了或者不完整，读不出来。",
+  "@backupErrorDamaged": {
+    "description": "Error when opening a file"
+  },
+  "backupErrorNewer": "这个文件是更新版本的 App 存的。请更新 App 再打开。",
+  "@backupErrorNewer": {
+    "description": "Error when opening a file"
+  },
+  "backupErrorNoKey": "这个文件里没有密钥身份的密钥。",
+  "@backupErrorNoKey": {
+    "description": "Error: the file is a backup without the key of a key identity"
+  },
+  "backupErrorWeak": "这个密码太好猜了，请换一个。",
+  "@backupErrorWeak": {
+    "description": "Error when writing a file"
+  },
+  "backupErrorUnreadable": "这个文件读不出来。它要是在网盘里，先下载到手机上再选。",
+  "@backupErrorUnreadable": {
+    "description": "The phone could not read the file that the user chose."
+  }
+}

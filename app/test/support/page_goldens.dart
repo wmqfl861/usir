@@ -76,12 +76,13 @@ void pageGolden(
 }) {
   Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
       withClock(Clock.fixed(pictureTime), () async {
+        final app = core?.call() ?? MockUsirApp();
         await tester.pumpWidget(
           UsirShell(
             // A new state every time.
             key: UniqueKey(),
-            core: core?.call() ?? MockUsirApp(),
-            system: FakeSystem(),
+            core: app,
+            system: FakeSystem(app is MockUsirApp ? app : null),
             locale: locale,
             themeMode: mode,
             home: opened ? const SizedBox.shrink() : page(),

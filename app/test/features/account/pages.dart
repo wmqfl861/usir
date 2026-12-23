@@ -40,7 +40,7 @@ Future<void> startApp(
       // A new state every time.
       key: UniqueKey(),
       core: core,
-      system: system ?? FakeSystem(),
+      system: system ?? FakeSystem(core),
       locale: const Locale('zh'),
     ),
   );

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:flutter/widgets.dart';
+
+import '../../core_api/generated/api/error.dart';
+import '../../shell/system_services.dart';
+import '../common/common.dart';
+import 'l10n/backup_localizations.dart';
+
+/// The error codes of the core library about backup files and key files
+/// (`core/usir-ffi/src/api/backup.rs` and `security.rs`).
+abstract final class BackupErrorCodes {
+  /// This is no backup file of this app.
+  static const notABackup = 'USIR_BACKUP_NOT_A_BACKUP';
+
+  /// The password is wrong, or the first bytes of the file were changed.
+  static const wrongPassword = 'USIR_BACKUP_WRONG_PASSWORD';
+
+  /// The file is not complete or was changed.
+  static const damaged = 'USIR_BACKUP_DAMAGED';
+
+  /// The file holds something that no version of this app writes.
+  static const malformed = 'USIR_BACKUP_MALFORMED';
+
+  /// A newer version of the app wrote the file.
+  static const newerFormat = 'USIR_BACKUP_NEWER_FORMAT';
+
+  /// The file holds no key of a key identity.
+  static const noKey = 'USIR_BACKUP_NO_KEY';
+
+  /// The password for a new file is too easy to guess.
+  static const passwordWeak = 'USIR_SECURITY_PASSWORD_WEAK';
+}
+
+/// What to tell the user when a backup file or a key file could not be
+/// chosen, opened or written.
+String backupErrorText(BuildContext context, UsirError error) {
+  final texts = BackupLocalizations.of(context);
+  return switch (error.code) {
+    // Nothing that the app writes is as large as what it was looking for
+    // at most.
+    BackupErrorCodes.notABackup ||
+    SystemErrorCodes.fileTooLarge => texts.backupErrorNotABackup,
+    SystemErrorCodes.fileUnreadable => texts.backupErrorUnreadable,
+    BackupErrorCodes.wrongPassword => texts.backupErrorWrongPassword,
+    BackupErrorCodes.damaged ||
+    BackupErrorCodes.malformed => texts.backupErrorDamaged,
+    BackupErrorCodes.newerFormat => texts.backupErrorNewer,
+    BackupErrorCodes.noKey => texts.backupErrorNoKey,
+    BackupErrorCodes.passwordWeak => texts.backupErrorWeak,
+    _ => errorText(context, error),
+  };
+}

@@ -65,3 +65,8 @@ String byteSize(BuildContext context, int bytes) {
   ).format(value);
   return '$number ${units[unit]}';
 }
+
+/// The server that the account [userId] is on: `usir.example` for
+/// `@someone:usir.example`.
+String serverOfAccount(String userId) =>
+    userId.substring(userId.indexOf(':') + 1);

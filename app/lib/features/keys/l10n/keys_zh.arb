@@ -48,15 +48,15 @@
   "@keysBackupHeading": {
     "description": "Heading of the page that starts the backup of the key."
   },
-  "keysBackupIntro": "备份好并且核对过，才能开始使用。",
+  "keysBackupIntro": "备份好并且核对过，才能开始使用。两种办法选一种。",
   "@keysBackupIntro": {
-    "description": "Under the heading of the page that starts the backup of the key."
+    "description": "Below the heading of the page with the two ways to make a backup of a new key"
   },
   "keysBackupRiskTitle": "谁拿到备份，谁就是你",
   "@keysBackupRiskTitle": {
     "description": "Title of the warning about whoever gets hold of the backup."
   },
-  "keysBackupRisk": "拿到备份的人能接管这个账号，以后再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。",
+  "keysBackupRisk": "拿到备份的人能接管这个账号；被接管以后，你再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。",
   "@keysBackupRisk": {
     "description": "The warning about whoever gets hold of the backup."
   },
@@ -287,7 +287,7 @@
   "@keysArchiveLogIn": {
     "description": "Button: logs in with the key that is on this phone"
   },
-  "keysArchiveStartOver": "手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件的话，这个账号就找不回来了。",
+  "keysArchiveStartOver": "手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件或者备份文件的话，这个账号就找不回来了。",
   "@keysArchiveStartOver": {
     "description": "In the question before the user deletes everything on a phone that still has the key of their key identity"
   },
@@ -295,8 +295,109 @@
   "@keysErrorStoredSuperseded": {
     "description": "Error when logging in with the key on this phone: the account has another key by now"
   },
-  "keysErrorStoredUnreadable": "手机上的密钥也坏了，用不了。请用 12 个词或者密钥文件登录。",
+  "keysErrorStoredUnreadable": "手机上的密钥也坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。",
   "@keysErrorStoredUnreadable": {
     "description": "Error when logging in with the key on this phone: it is damaged"
+  },
+  "keysBackupFile": "存成密钥文件",
+  "@keysBackupFile": {
+    "description": "Button: the second way to make a backup of a new key"
+  },
+  "keysFileHeading": "存一份密钥文件",
+  "@keysFileHeading": {
+    "description": "Heading of the page that writes a key file"
+  },
+  "keysFileIntro": "文件里是这个账号的密钥，用你设的密码锁着。以后有文件和密码，就能登录。",
+  "@keysFileIntro": {
+    "description": "Below that heading"
+  },
+  "keysFileApartTitle": "文件和密码分开放",
+  "@keysFileApartTitle": {
+    "description": "Title of a warning on the page that writes a key file"
+  },
+  "keysFileApart": "文件存到没有这台手机也拿得到的地方，例如电脑或者网盘，密码记在别处。两样都拿到的人能登录你的账号，所以都不要给别人。忘了密码，文件就打不开了，谁也没有办法。",
+  "@keysFileApart": {
+    "description": "That warning"
+  },
+  "keysFileSave": "存文件",
+  "@keysFileSave": {
+    "description": "Button: writes the key file and opens the system’s dialog for where to keep it"
+  },
+  "keysFileSaved": "已经存过了，去核对",
+  "@keysFileSaved": {
+    "description": "Button: for users who have saved the key file before, for example before the app was closed"
+  },
+  "keysFileNotKept": "文件还没有存下来。",
+  "@keysFileNotKept": {
+    "description": "After the user has closed the system’s dialog without saving the key file"
+  },
+  "keysFileName": "U社密钥文件 {date}.usir",
+  "@keysFileName": {
+    "description": "The name that a key file gets unless the user changes it; the date is like 2026-07-01",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "keysFileCheckHeading": "核对密钥文件",
+  "@keysFileCheckHeading": {
+    "description": "Heading of the page that reads a key file back"
+  },
+  "keysFileCheckIntro": "从你存的地方选出那个文件，再输一遍密码。打得开，才算备份好了；打不开，就回上一页重新存一份。",
+  "@keysFileCheckIntro": {
+    "description": "Below that heading"
+  },
+  "keysFileOther": "这个文件打得开，但是里面是另一把密钥。请选刚才存的那个。",
+  "@keysFileOther": {
+    "description": "Error: the file that the user has chosen holds another key"
+  },
+  "keysFileInstead": "用密钥文件登录",
+  "@keysFileInstead": {
+    "description": "Button on the page for logging in with the 12 words"
+  },
+  "keysFileLogInHeading": "用密钥文件登录",
+  "@keysFileLogInHeading": {
+    "description": "Heading of the page for logging in with a key file"
+  },
+  "keysFileLogInIntro": "选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。",
+  "@keysFileLogInIntro": {
+    "description": "Below that heading"
+  },
+  "keysFileOpen": "打开",
+  "@keysFileOpen": {
+    "description": "Button: opens the file with the password"
+  },
+  "keysFileAccountHeading": "登录这个账号？",
+  "@keysFileAccountHeading": {
+    "description": "Heading of the page that shows whose account a file is of"
+  },
+  "keysFileAccount": "账号",
+  "@keysFileAccount": {
+    "description": "Label: the account ID"
+  },
+  "keysFileTime": "存文件的时间",
+  "@keysFileTime": {
+    "description": "Label: when the file was written"
+  },
+  "keysFileForeignTitle": "只用自己存的文件登录",
+  "@keysFileForeignTitle": {
+    "description": "Title of a warning before logging in with a file"
+  },
+  "keysFileForeign": "文件要是别人给你的，登进去就是他的账号，你在里面写的话他都看得到。",
+  "@keysFileForeign": {
+    "description": "That warning"
+  },
+  "keysFileNoKeyHeading": "这个文件不能用来登录",
+  "@keysFileNoKeyHeading": {
+    "description": "Heading of the same page when the file cannot log in"
+  },
+  "keysFileNoKey": "它是一份聊天记录的备份，里面没有密钥身份的密钥。请先用原来的方式登录，再导入它。",
+  "@keysFileNoKey": {
+    "description": "Why, and what to do instead"
+  },
+  "keysFileServer": "服务器",
+  "@keysFileServer": {
+    "description": "Label: the name of the server that the account is on"
   }
 }
