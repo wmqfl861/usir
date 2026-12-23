@@ -11,6 +11,7 @@ import '../features/account/new_account_page.dart';
 import '../features/account/takeover_page.dart';
 import '../features/account/welcome_page.dart';
 import '../features/common/common.dart';
+import '../features/recovery/recovery_page.dart';
 import 'core_scope.dart';
 import 'home_tabs.dart';
 import 'navigation.dart';
@@ -37,8 +38,8 @@ class _SessionGateState extends State<SessionGate> {
   StreamSubscription<SessionState>? _subscription;
   SessionState? _session;
 
-  /// Whether the user has just signed up and has not seen what comes after
-  /// that.
+  /// Whether the user has just signed up and is not through with what comes
+  /// after that.
   bool _isNewAccount = false;
 
   @override
@@ -80,6 +81,12 @@ class _SessionGateState extends State<SessionGate> {
     setState(() => _isNewAccount = true);
   }
 
+  /// The user is through with what comes after signing up.
+  void _openTabs() {
+    setState(() => _isNewAccount = false);
+    backToTabs(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = _session;
@@ -91,7 +98,7 @@ class _SessionGateState extends State<SessionGate> {
       ),
       _Stage.takeover => const TakeoverPage(),
       _Stage.home when _isNewAccount => NewAccountPage(
-        onDone: () => setState(() => _isNewAccount = false),
+        onNext: () => openPage<void>(context, RecoveryPage(onDone: _openTabs)),
       ),
       _Stage.home => const HomeTabs(),
       _Stage.archiveUnavailable => ArchiveUnavailablePage(

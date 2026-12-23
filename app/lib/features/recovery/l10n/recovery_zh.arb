@@ -1,0 +1,71 @@
+{
+  "@@locale": "zh",
+  "recoveryHeading": "留一把恢复密钥",
+  "@recoveryHeading": {
+    "description": "Heading of the page that leads the user to a recovery key or password after signing up"
+  },
+  "recoveryIntro": "你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息。",
+  "@recoveryIntro": {
+    "description": "Below that heading"
+  },
+  "recoveryWarningTitle": "丢了就没有别的办法",
+  "@recoveryWarningTitle": {
+    "description": "Title of the warning on that page"
+  },
+  "recoveryWarning": "手机丢了，又没有恢复密钥，也没有备份文件，聊天记录就找不回来了。服务器打不开它们，做这个 App 的人也没有办法替你恢复。",
+  "@recoveryWarning": {
+    "description": "The warning on that page"
+  },
+  "recoveryMakeKey": "生成恢复密钥",
+  "@recoveryMakeKey": {
+    "description": "Button: the app makes a recovery key"
+  },
+  "recoveryOwnPassword": "改用自己想的密码",
+  "@recoveryOwnPassword": {
+    "description": "Button: the user makes up a recovery password instead"
+  },
+  "recoveryLater": "以后再说",
+  "@recoveryLater": {
+    "description": "Button: goes on without either"
+  },
+  "recoveryLaterTitle": "先不留恢复密钥？",
+  "@recoveryLaterTitle": {
+    "description": "Title of the question before going on without either"
+  },
+  "recoveryLaterText": "以后可以在“我的”里补上。在那之前手机要是丢了，聊天记录就找不回来了。",
+  "@recoveryLaterText": {
+    "description": "Text of that question; “我的” is the name of a tab"
+  },
+  "recoveryKeyHeading": "你的恢复密钥",
+  "@recoveryKeyHeading": {
+    "description": "Heading of the page that shows a new recovery key"
+  },
+  "recoveryKeyIntro": "抄下来，或者存进密码管理器，放在没有这台手机也拿得到的地方。不要给别人：有了它又能登录你的账号的人，看得到你的消息。",
+  "@recoveryKeyIntro": {
+    "description": "Below that heading"
+  },
+  "recoveryKeyOnce": "离开这一页就看不到了。以后找不到了，只要这台手机还在，就能在“我的”里换一把新的。",
+  "@recoveryKeyOnce": {
+    "description": "Below the recovery key"
+  },
+  "recoveryPasswordHeading": "设一个恢复密码",
+  "@recoveryPasswordHeading": {
+    "description": "Heading of the page where the user makes up a recovery password"
+  },
+  "recoveryPasswordIntro": "换手机时要输入它，所以要记得住。忘了的话，谁也帮不了你找回。几个不相干的词连起来就很好。",
+  "@recoveryPasswordIntro": {
+    "description": "Below that heading"
+  },
+  "recoveryNotReady": "还在为这个账号准备加密，连上服务器就好。好了才能完成这一步。",
+  "@recoveryNotReady": {
+    "description": "Notice while the user cannot set up the recovery key or password yet"
+  },
+  "recoveryKeySet": "恢复密钥设好了",
+  "@recoveryKeySet": {
+    "description": "For a moment at the bottom of the screen"
+  },
+  "recoveryPasswordSet": "恢复密码设好了",
+  "@recoveryPasswordSet": {
+    "description": "For a moment at the bottom of the screen"
+  }
+}

@@ -506,10 +506,6 @@
   "@accountNewUnexpected": {
     "description": "For whoever expected to get into their old account."
   },
-  "accountNewGo": "开始使用",
-  "@accountNewGo": {
-    "description": "Button: goes on to the app after signing up."
-  },
   "accountWithKey": "用密钥身份继续",
   "@accountWithKey": {
     "description": "Button on the first page that signs up or logs in with a key identity."

@@ -381,9 +381,6 @@ class AccountLocalizationsZh extends AccountLocalizations {
       '本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。';
 
   @override
-  String get accountNewGo => '开始使用';
-
-  @override
   String get accountWithKey => '用密钥身份继续';
 
   @override

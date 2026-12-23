@@ -414,9 +414,6 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'Did you want to get into an account you had? Then you used another email address, phone number, Google or Apple account, or another server last time. You can log out under “Me” and log in again with the right one.';
 
   @override
-  String get accountNewGo => 'Start';
-
-  @override
   String get accountWithKey => 'Continue with a key identity';
 
   @override
