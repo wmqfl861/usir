@@ -64,6 +64,19 @@ impl Task {
     fn is_fetch(&self) -> bool {
         matches!(self, Self::Fetch(..) | Self::FillGap(..))
     }
+
+    /// The chat in which the task sends something to the peer's phone,
+    /// other than the request.
+    pub fn sends_in(&self) -> Option<&ConversationId> {
+        match self {
+            Self::Post(id)
+            | Self::SendReceipt(id)
+            | Self::SendPolicy(id)
+            | Self::SendWatch(id)
+            | Self::SendOnline(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// One run of a task.
@@ -381,12 +394,14 @@ mod tests {
     #[test]
     fn fetches_leave_room_for_the_others_and_wait_longer() {
         let mut tasks = Tasks::default();
-        for n in 0..5 {
-            tasks.schedule(fetch(n), at(0));
+        let page = Task::FillGap(ConversationId::new("dm/!1:s"), TimelineGap::new("token"));
+        tasks.schedule(page.clone(), at(0));
+        for n in 1..5 {
+            tasks.schedule(fetch(n), at(1));
         }
         tasks.schedule(leave(0), at(9));
         let first = start(&mut tasks, at(10));
-        assert_eq!(first.task, fetch(0));
+        assert_eq!(first.task, page);
         assert_eq!(start(&mut tasks, at(10)).task, fetch(1));
         assert_eq!(start(&mut tasks, at(10)).task, leave(0), "though it is due later");
         assert_eq!(tasks.start_next(at(10)), None);

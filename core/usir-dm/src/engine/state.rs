@@ -750,38 +750,13 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
-            (_, Failed::GivenUp) if self.is_owed_later(&run.task) => {
-                self.tasks.once_more(run.task.clone(), now.saturating_add(ONCE_MORE));
+            (task, Failed::GivenUp) if stays_owed(task) => {
+                self.tasks.once_more(task.clone(), now.saturating_add(ONCE_MORE));
             }
             (_, Failed::Again | Failed::GivenUp) => {}
         }
-        if let Task::Post(id)
-        | Task::SendReceipt(id)
-        | Task::SendPolicy(id)
-        | Task::SendWatch(id)
-        | Task::SendOnline(id) = &run.task
-        {
+        if let Some(id) = run.task.sends_in() {
             self.on_refusal(id, error);
-        }
-    }
-
-    /// Whether what a task is for stays owed when it was given up.
-    fn is_owed_later(&self, task: &Task) -> bool {
-        match task {
-            Task::WriteRecord(_)
-            | Task::FindPhones(_)
-            | Task::Post(_)
-            | Task::SendReceipt(_)
-            | Task::SendPolicy(_)
-            | Task::SendWatch(_)
-            | Task::SendOnline(_) => true,
-            Task::SendRequest(_)
-            | Task::CheckRequest(..)
-            | Task::Accept(_)
-            | Task::CheckPeer(_)
-            | Task::Leave(_)
-            | Task::Fetch(..)
-            | Task::FillGap(..) => false,
         }
     }
 
@@ -850,6 +825,11 @@ fn record<T: Serialize>(prefix: &str, name: impl std::fmt::Display, value: Optio
         key: format!("{prefix}{name}"),
         value: value.map(|value| serde_json::to_vec(value).expect("the record serializes")),
     }
+}
+
+/// Whether what a task is for stays owed when it was given up.
+fn stays_owed(task: &Task) -> bool {
+    task.sends_in().is_some() || matches!(task, Task::WriteRecord(_) | Task::FindPhones(_))
 }
 
 /// Why this phone gets a message again later.

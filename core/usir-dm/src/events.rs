@@ -323,6 +323,16 @@ mod tests {
         }
         message["v"] = json!(0);
         assert!(PolicyMessage::from_content(&message).is_err());
+
+        let last = MAX_CLOCK.unsigned_abs();
+        for (clock, counts) in [(0, true), (last, true), (last + 1, false), (u64::MAX, false)] {
+            let told = frame::Policy {
+                never_server: true,
+                hide_ip: false,
+                clock,
+            };
+            assert_eq!(Policy::from_frame(&told).is_some(), counts, "{clock} over a channel");
+        }
     }
 
     #[test]

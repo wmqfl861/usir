@@ -445,12 +445,35 @@ mod tests {
         link.offers(3, at(70));
         assert!(!waits(&mut link, at(70)));
 
+        // What failed before a channel says nothing about the next one.
+        let mut link = self::link(true);
+        for (number, since) in [(1, 0), (2, 30), (3, 90)] {
+            link.offers(number, at(since));
+            link.over(at(since + 10));
+        }
+        link.offers(4, at(210));
+        link.up();
+        link.over(at(250));
+        assert!(link.may_offer(at(250)));
+
         // The peer said that it goes.
+        link.offers(5, at(250));
         link.up();
         link.left(at(500));
         assert_eq!(link.next_offer(), Some(at(530)));
-        link.offers(4, at(530));
+        link.offers(6, at(530));
         assert!(!waits(&mut link, at(530)));
+    }
+
+    #[test]
+    fn what_comes_of_an_offer_of_the_peer_says_nothing_about_ones_own() {
+        let mut link = link(true);
+        link.offers(1, at(0));
+        link.over(at(10));
+        link.answers(2, at(12));
+        assert_eq!(link.next_offer(), None);
+        link.over(at(42));
+        assert_eq!(link.next_offer(), Some(at(30)));
     }
 
     #[test]
@@ -476,5 +499,13 @@ mod tests {
         link.up();
         assert!(link.hang_up());
         assert!(link.may_offer(at(34)));
+
+        // Before the channel came up, messages did not wait any more.
+        link.offers(6, at(34));
+        assert!(!waits(&mut link, at(37)));
+        link.up();
+        link.hang_up();
+        link.offers(7, at(60));
+        assert!(waits(&mut link, at(60)), "the peer was there");
     }
 }

@@ -345,6 +345,12 @@ impl World {
 
     /// Opens the app.
     pub fn open(&mut self, phone: &mut Phone) {
+        self.begin_app(phone);
+        self.run();
+    }
+
+    /// The app is about to begin.
+    pub fn begin_app(&mut self, phone: &mut Phone) {
         let clock = Arc::new(self.clock.clone());
         let config = SignalingConfig::default();
         let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
@@ -369,7 +375,6 @@ impl World {
         });
         let runner = self.pool.spawner().spawn_local_with_handle(runner.run()).unwrap();
         phone.app = Some(App { engine, runner, chats });
-        self.run();
     }
 
     /// The app ends right now, in the middle of whatever it does, and opens

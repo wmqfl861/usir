@@ -339,19 +339,22 @@ fn a_peer_that_answers_too_late_is_asked_again_at_once() {
 }
 
 #[test]
-fn a_receipt_of_the_peer_brings_the_next_offer_forward() {
-    for writes in [true, false] {
+fn a_receipt_or_a_message_of_the_peer_brings_the_next_offer_forward() {
+    for (alice_writes, bob_writes) in [(true, false), (false, true), (false, false)] {
         let (mut world, alice, bob, chat) = talking();
         world.show_app(&alice, true);
         let _shown = world.show(&alice, &chat);
-        if writes {
+        if alice_writes {
             world.send(&alice, &chat, "Hello").unwrap();
         }
         // There were offers after 0, 30 and 90 seconds.
         world.pass(SECOND * 140);
+        if bob_writes {
+            world.send(&bob, &chat, "Hello").unwrap();
+        }
         world.show_app(&bob, true);
         world.sync_all(&[&alice, &bob]);
-        assert_eq!(is_connected(&world, &alice), writes);
+        assert_eq!(is_connected(&world, &alice), alice_writes || bob_writes);
         world.pass(SECOND * 70);
         world.sync_all(&[&alice, &bob]);
         assert!(is_connected(&world, &alice));

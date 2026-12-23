@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::ChatState;
+use usir_dm::events::RECEIPT;
 use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::matrix::{SyncItem, TimelineGap};
 use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
@@ -184,6 +185,67 @@ fn the_latest_of_two_absences_is_made_up_for_first() {
 }
 
 #[test]
+fn an_earlier_absence_waits_until_the_later_one_is_made_up_for() {
+    let (mut world, alice, bob, chat) = talking();
+    let part = TIMELINE_LIMIT + 5;
+    count(&mut world, &alice, &chat, 0, part);
+    bob.network.fault(Call::FillGap, broken());
+    world.sync(&bob);
+    count(&mut world, &alice, &chat, part, 2 * part);
+    let gate = bob.network.hold(Call::FillGap);
+    world.sync(&bob);
+    // The next try for the first one is due meanwhile.
+    world.pass(SECOND * 5);
+    gate.open();
+    world.run();
+    let everything: Vec<_> = (0..2 * part).collect();
+    assert_eq!(counted(&mut world, &bob, &chat), everything);
+    assert_eq!(pages(&bob), 3);
+}
+
+#[test]
+fn what_is_missing_is_known_after_the_app_ended() {
+    let (mut world, mut alice, bob, chat) = talking();
+    world.send(&bob, &chat, "0").unwrap();
+    // Nothing of Bob is in the next sync itself.
+    count(&mut world, &alice, &chat, 1, TIMELINE_LIMIT + 1);
+    let _gate = alice.network.hold(Call::FillGap);
+    world.sync(&alice);
+    let own: Vec<_> = (1..=TIMELINE_LIMIT).collect();
+    assert_eq!(counted(&mut world, &alice, &chat), own);
+    world.restart(&mut alice);
+    let everything: Vec<_> = (0..=TIMELINE_LIMIT).collect();
+    assert_eq!(counted(&mut world, &alice, &chat), everything);
+}
+
+#[test]
+fn nothing_that_the_user_wrote_is_missing() {
+    let (mut world, mut alice, _bob, chat) = talking();
+    count(&mut world, &alice, &chat, 0, TIMELINE_LIMIT + 7);
+    // Her phone cannot open what it wrote itself.
+    alice.network.hold_keys();
+    world.sync(&alice);
+    world.pass(DAY);
+    assert_eq!(pages(&alice), 1);
+    assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
+    world.restart(&mut alice);
+    world.pass(DAY);
+    assert_eq!(pages(&alice), 0);
+}
+
+#[test]
+fn what_the_peer_wrote_before_it_left_is_all_there() {
+    let (mut world, alice, bob, chat) = talking();
+    let all = TIMELINE_LIMIT + 130;
+    count(&mut world, &alice, &chat, 0, all);
+    world.delete(&alice, &chat).unwrap();
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft));
+    let everything: Vec<_> = (0..all).collect();
+    assert_eq!(counted(&mut world, &bob, &chat), everything);
+}
+
+#[test]
 fn the_first_sync_of_a_new_phone_brings_everything_since_it_is_there() {
     let (mut world, alice, bob, chat) = talking();
     count(&mut world, &alice, &chat, 0, 5);
@@ -287,21 +349,30 @@ fn what_this_phone_never_opens_the_peer_sends_again() {
 
 #[test]
 fn what_the_peer_wrote_on_a_new_phone_comes_once() {
-    let (mut world, alice, bob, chat) = talking();
-    let backup = alice.disk.copy();
-    let alice = world.replace_phone(alice, backup, &[]);
-    world.sync(&alice);
     for all in [3, TIMELINE_LIMIT + 20] {
-        let before = counted(&mut world, &bob, &chat).len();
-        count(&mut world, &alice, &chat, before, before + all);
+        let (mut world, alice, bob, chat) = talking();
+        let backup = alice.disk.copy();
+        let alice = world.replace_phone(alice, backup, &[]);
+        world.sync(&alice);
+        let ids = count(&mut world, &alice, &chat, 0, all);
         world.pass(2 * MINUTE);
         alice.network.take_posts();
-        // No word of the new phone reached Bob before its messages do.
-        world.sync_all(&[&bob]);
-        let everything: Vec<_> = (0..before + all).collect();
+        // No word of the new phone reached Bob before its messages do. One
+        // of them takes longer than the others.
+        let gate = bob.network.hold(Call::Event);
+        bob.network.take_to_devices();
+        world.sync(&bob);
+        assert!(counted(&mut world, &bob, &chat).len() < all);
+        let sent = bob.network.take_to_devices();
+        assert!(sent.iter().all(|(kind, _)| kind != RECEIPT), "for {all} messages");
+        gate.open();
+        world.sync_all(&[&bob, &alice]);
+        let everything: Vec<_> = (0..all).collect();
         assert_eq!(counted(&mut world, &bob, &chat), everything);
-        world.sync_all(&[&alice, &bob]);
         assert!(alice.network.take_posts().is_empty(), "with {all} messages");
+        let last = ids.last().unwrap();
+        let status = world.outgoing(&alice, &chat, last);
+        assert_eq!(status, through_server(OutgoingState::Delivered));
     }
 }
 

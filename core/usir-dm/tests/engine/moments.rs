@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use serde_json::json;
-use usir_dm::delivery::{OutgoingState, Path};
+use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{ChatState, HIDE_IP, NEVER_SERVER};
 use usir_dm::events::POLICY;
 use usir_dm::frame::{self, Body};
@@ -136,6 +136,19 @@ fn offers_begin_afresh_when_the_app_opens_and_on_another_network() {
         world.pass(SECOND * 30);
         assert_eq!(signals(&alice), ["offer"]);
     }
+}
+
+#[test]
+fn a_message_that_the_user_sends_just_when_the_app_opens_waits_for_the_channel() {
+    let (mut world, mut alice, bob, chat) = apps_open();
+    world.close(&mut alice);
+    world.begin_app(&mut alice);
+    let id = world.begin(alice.sending(&chat, "Hello")).answer().unwrap().unwrap();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        over(Path::Direct, OutgoingState::Delivered)
+    );
 }
 
 #[test]
@@ -314,6 +327,63 @@ fn an_offer_to_a_phone_that_is_gone_brings_a_look_for_the_new_one() {
 }
 
 #[test]
+fn a_watch_for_a_phone_that_is_gone_goes_to_the_new_one() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_default(&alice, NEVER_SERVER, true);
+    world.sync_all(&[&alice, &bob]);
+    let backup = bob.disk.copy();
+    let bob = world.replace_phone(bob, backup, &[]);
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.pass(SECOND * 5);
+    world.sync(&bob);
+    clear(&[&bob]);
+    world.show_app(&bob, true);
+    assert_eq!(signals(&bob), ["online"]);
+
+    // The other way round: the phone that waits is gone when the app opens.
+    world.show_app(&bob, false);
+    let backup = alice.disk.copy();
+    world.replace_phone(alice, backup, &[]);
+    bob.network.take_calls();
+    world.show_app(&bob, true);
+    assert!(bob.network.take_calls().contains(&Call::Devices));
+}
+
+#[test]
+fn a_new_phone_is_a_reason_to_look_at_the_devices_once() {
+    let (mut world, alice, bob, chat) = apps_open();
+    let backup = bob.disk.copy();
+    let bob = world.replace_phone(bob, backup, &[]);
+    alice.network.take_calls();
+    for looks in [1, 0] {
+        world.signal(&bob, &alice, &chat, SignalBody::Online);
+        world.sync(&alice);
+        let calls = alice.network.take_calls().into_iter();
+        assert_eq!(calls.filter(|call| *call == Call::Devices).count(), looks);
+    }
+}
+
+#[test]
+fn an_offer_is_as_old_as_its_way_to_the_phone_that_answers() {
+    // Alice's phone has to look for the device that sent it.
+    for seconds in [9, 10] {
+        let (mut world, alice, bob, chat) = apps_open();
+        let backup = bob.disk.copy();
+        let bob = world.replace_phone(bob, backup, &[]);
+        let device = world.device_key(&bob.client());
+        let gate = alice.network.hold(Call::Devices);
+        let offer = from(&world, (&bob.user, &device, None), &chat, raw_offer(&world, 1));
+        alice.network.make_up(&offer);
+        world.run();
+        world.pass(SECOND * seconds);
+        gate.open();
+        world.run();
+        let answers = signals(&alice).contains(&"answer".to_owned());
+        assert_eq!(answers, seconds < 10, "after {seconds} seconds");
+    }
+}
+
+#[test]
 fn a_new_phone_that_nobody_announced_is_answered_at_once() {
     let (mut world, alice, bob, chat) = apps_open();
     let backup = bob.disk.copy();
@@ -417,8 +487,12 @@ fn a_message_that_waits_after_the_two_met_brings_another_watch() {
 fn a_message_that_the_server_deleted_goes_again_once_the_app_of_the_peer_opens() {
     let (mut world, alice, bob, chat) = talking();
     bob.network.expire_messages(true);
+    clear(&[&alice]);
     let id = world.send(&alice, &chat, "Hello").unwrap();
-    world.pass(HOUR * 24 * 4);
+    world.pass(HOUR * 24 * 3);
+    assert!(signals(&alice).is_empty(), "the server has it");
+    world.pass(MINUTE);
+    assert_eq!(signals(&alice), ["watch"]);
     let lost = through_server(OutgoingState::NotReceived);
     assert_eq!(world.outgoing(&alice, &chat, &id), lost);
     world.p2p.set_route(&alice.target(), &bob.target(), FakeRoute::Blocked);
@@ -426,6 +500,41 @@ fn a_message_that_the_server_deleted_goes_again_once_the_app_of_the_peer_opens()
     world.signal(&bob, &alice, &chat, SignalBody::Online);
     world.sync(&alice);
     assert_eq!(alice.network.take_posts().len(), 1);
+}
+
+#[test]
+fn a_message_that_the_server_deleted_goes_over_a_channel_when_both_apps_are_open() {
+    let (mut world, mut alice, bob, chat) = talking();
+    bob.network.expire_messages(true);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.close(&mut alice);
+    world.pass(HOUR * 24 * 4);
+    world.show_app(&alice, true);
+    world.show_app(&bob, true);
+    world.open(&mut alice);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+    let paths = [Path::Server, Path::Direct].into();
+    let state = OutgoingState::Delivered;
+    assert_eq!(world.outgoing(&alice, &chat, &id), OutgoingStatus { state, paths });
+    assert_eq!(signals(&alice), ["offer", "candidates"], "nobody has to wait");
+}
+
+#[test]
+fn a_second_phone_that_asks_while_the_first_one_gets_its_answer_gets_its_own() {
+    let (mut world, alice, bob, chat) = talking();
+    let second = world.second_phone(&alice);
+    world.show_app(&bob, true);
+    clear(&[&bob]);
+    let gate = bob.network.hold_answer(Call::SendToDevice);
+    for phone in [&alice, &second] {
+        world.signal(phone, &bob, &chat, SignalBody::Watch);
+        world.sync(&bob);
+    }
+    assert_eq!(signals(&bob), ["online"]);
+    gate.open();
+    world.run();
+    assert_eq!(signals(&bob), ["online"]);
 }
 
 // --- The other end of a channel --------------------------------------------------

@@ -479,7 +479,6 @@ impl Core {
                 // What goes to the old phone is of no use.
                 self.tasks.start_over(&Task::SendReceipt(id.clone()), now);
                 self.tasks.start_over(&Task::SendPolicy(id.clone()), now);
-                self.tasks.start_over(&Task::SendWatch(id.clone()), now);
             }
             if last {
                 self.look_is_over(&id);
@@ -814,12 +813,9 @@ impl Core {
     }
 
     /// Keeps what `device` sent, which this phone cannot place, until it
-    /// has looked for the device. After the last look nothing of it counts.
+    /// has looked for the device.
     pub fn look_for_sender(&mut self, peer: &UserId, device: DeviceKey, note: Note) {
         let stranger = self.stranger(peer, &device);
-        if stranger.looks == Looks::Two {
-            return;
-        }
         stranger.notes.push(note);
         if stranger.notes.len() > NOTES_KEPT {
             stranger.notes.remove(0);
