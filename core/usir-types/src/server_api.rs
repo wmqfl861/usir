@@ -378,12 +378,13 @@ pub trait ServerApi: Send + Sync {
     /// account is in it afterwards, and it has a chat channel, the
     /// announcements and the group files.
     ///
-    /// Whoever gets no answer (`Network`) does not know whether there is a
-    /// community now, and asks once more with the same `request_id`: when
-    /// one came of the first request, the answer is that one, for at least
-    /// 24 hours and whatever `new` says by then. So the ID is made when the
-    /// user sets out to create a community, at random, and kept until there
-    /// is an answer: 1 to 64 visible ASCII characters.
+    /// Whoever gets no answer (`Network`), or only one of what stands before
+    /// the server (`Unavailable`), does not know whether there is a community
+    /// now, and asks once more with the same `request_id`: when one came of
+    /// the first request, the answer is that one, for at least 24 hours and
+    /// whatever `new` says by then. So the ID is made when the user sets out
+    /// to create a community, at random, and kept until the server has
+    /// created it or refused to: 1 to 64 visible ASCII characters.
     ///
     /// Fails with `USIR_COMMUNITY_LIMIT_EXCEEDED`, whose `limit` is
     /// `owned_communities`, `joined_communities` or `retention_days` (`max`);
