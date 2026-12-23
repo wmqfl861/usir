@@ -334,6 +334,12 @@ function deletionPage(language: Language, config: SiteConfig): Page {
 <p class="actions"><button type="button" class="button" id="${provider}-go">${words.providerGo(providerName(provider))}</button></p>
 </section>
 `;
+  // The one link on the page that leads off the website, to Apple's own instructions.
+  const apple =
+    config.apple === undefined
+      ? ""
+      : html`<p id="done-apple" hidden>${words.doneApple} <a href="${words.doneAppleUrl}">${words.doneAppleLink}</a></p>
+`;
   const content = html`<h1>${words.title}</h1>
 <section id="intro">
 <p>${words.intro}</p>
@@ -385,7 +391,7 @@ ${words.keyText.map((text) => html`<p>${text}</p>\n`)}</section>
 <section id="done" hidden>
 <h2>${words.doneTitle}</h2>
 <p id="done-text"></p>
-</section>
+${apple}</section>
 <p class="note" id="status" role="status" aria-live="polite"></p>
 <p class="problem" id="problem" role="alert" hidden></p>`;
   return {

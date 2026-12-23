@@ -18,8 +18,9 @@ Decisions come from memory, so the hot paths (every federated event) never wait:
 the block list is loaded at start and re-read every minute (the first version runs in
 one process, like the tunables), and probe answers are kept a day when they show the
 module and an hour otherwise, like the directory does. A server that has not been
-probed yet counts as allowed until its answer arrives. What this can and cannot keep
-out is written up in docs/adr/0004-server-blocking.md.
+probed yet counts as allowed until its answer arrives. Several are asked at once, and only
+so many wait for their turn; any more are asked when they come up again. What this can and
+cannot keep out is written up in docs/adr/0004-server-blocking.md.
 """
 
 from __future__ import annotations
@@ -29,9 +30,13 @@ import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import IPv6Address
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from usir_synapse.common.migrations import DatabaseRunner
+from usir_synapse.governance.lanes import Lanes
+
+if TYPE_CHECKING:
+    from usir_synapse.common.tasks import Tasks
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +45,10 @@ VERSION_PATH = "/_usir/public/v1/version"
 PROBE_OK_TTL_MS = 24 * 60 * 60 * 1000
 PROBE_OTHER_TTL_MS = 60 * 60 * 1000
 MAX_PROBED = 10_000
+PROBE_TASK = "governance_probe"
+#: Servers asked at once, and waiting to be.
+PROBES = 8
+PROBES_WAITING_MAX = 1000
 
 _SERVER_NAME_RE = re.compile(
     r"([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[(?P<ipv6>[0-9a-f:.]+)\])(?::(?P<port>[0-9]{1,5}))?"
@@ -271,6 +280,26 @@ class InteropProbe:
         return usir
 
 
+class ProbeQueue:
+    """The probes in the background, oldest first."""
+
+    def __init__(self, probe: InteropProbe, tasks: Tasks) -> None:
+        self._probe = probe
+        self._waiting: dict[str, None] = {}
+        self._lanes = Lanes(tasks, PROBE_TASK, PROBES, self._run)
+
+    def add(self, server_name: str) -> None:
+        if server_name not in self._waiting and len(self._waiting) < PROBES_WAITING_MAX:
+            self._waiting[server_name] = None
+            self._lanes.kick()
+
+    async def _run(self) -> None:
+        while self._waiting:
+            server_name = next(iter(self._waiting))
+            del self._waiting[server_name]
+            await self._probe.probe(server_name)
+
+
 class ServerPolicy:
     def __init__(
         self,
@@ -298,6 +327,11 @@ class ServerPolicy:
         if self._interoperate_with_all():
             return True
         return self.probe.known(server_name)
+
+    def refuses(self, server_name: str) -> bool:
+        """Whether this server is known not to deal with it. Never waits, and never sets
+        off a probe: for names that nobody has proved, which anyone can make up."""
+        return self._known(server_name) is False
 
     def allowed(self, server_name: str) -> bool:
         """From memory, never waits. An unprobed server is allowed and probed in the

@@ -12,7 +12,10 @@
 //
 // The operator signs in with a one-time link and works only in the pages; a second
 // admin session reads beside them what each step did. The overview's counts and
-// registration line match the server's lists and tunables. On the retention and storage
+// registration line match the server's lists and tunables, and its last section the
+// version the server runs. While the server says that it lacks a security update (here
+// the browser changes its answer), every page says so and how to upgrade. On the
+// retention and storage
 // pages a value out of range is refused before anything is sent, a change is saved and
 // read back, and put back to its default in the page; a size is typed in GB and arrives
 // in bytes. The settings page lists every tunable, and dropped edits send nothing. On
@@ -169,10 +172,10 @@ async function open(page, name) {
   await page.locator("main h2", { hasText: name }).waitFor({ timeout: WAIT_MS });
 }
 
-/** No notice on the page (role=alert) once it has read what it reads. */
+/** Nothing went wrong on the page (role=alert) once it has read what it reads. */
 async function quiet(page) {
   await page.waitForLoadState("networkidle");
-  return (await page.locator("main [role=alert]").count()) === 0;
+  return (await page.locator("main [role=alert]:not(.update *)").count()) === 0;
 }
 
 const cookie = await adminCookie();
@@ -250,6 +253,60 @@ try {
       (await page.locator("main .registration .invite").textContent()) ===
         (before[REQUIRED].value ? "注册要邀请码。" : "注册不要邀请码。") &&
       (await quiet(page)),
+  );
+
+  const updates = need("version", await call("GET", "/updates", cookie));
+  const version = page.locator("main .version");
+  await version
+    .getByText(`装着的是第 ${updates.release} 版（${updates.date}）。`)
+    .waitFor({ timeout: WAIT_MS });
+  check(
+    "the overview names the version the server runs, and what it knows of newer ones",
+    (await version.textContent()).includes(
+      updates.newer?.security
+        ? "缺安全更新"
+        : updates.newer
+          ? "有更新的版本"
+          : !updates.checking
+            ? "不查有没有新版本"
+            : updates.checked_ts === undefined
+              ? "还没有查到"
+              : "没有更新的版本",
+    ),
+  );
+  const notice = page.locator("main .update");
+  const announced = await notice.count();
+  const asked = `**${ADMIN}/updates`;
+  await page.route(asked, (route) =>
+    route.fulfill({
+      json: {
+        ...updates,
+        checking: true,
+        checked_ts: Date.now(),
+        newer: { release: updates.release + 1, date: "2027-01-10", security: true },
+      },
+    }),
+  );
+  await page.reload();
+  await notice
+    .getByText(`最新的是第 ${updates.release + 1} 版（2027-01-10）`)
+    .waitFor({ timeout: WAIT_MS });
+  await notice.getByText("怎样升级").click();
+  const steps = notice.getByText("sudo bash install.sh");
+  await steps.waitFor({ timeout: WAIT_MS });
+  await open(page, "公告");
+  check(
+    "a missing security update stays announced from page to page, with the steps to upgrade",
+    (await notice.isVisible()) && (await steps.isVisible()),
+  );
+  await page.unroute(asked);
+  await open(page, "概况");
+  await page.locator("main").getByRole("button", { name: "刷新" }).click();
+  await version.getByText(`装着的是第 ${updates.release} 版`).waitFor({ timeout: WAIT_MS });
+  if (announced === 0) await notice.waitFor({ state: "detached", timeout: WAIT_MS });
+  check(
+    "it is gone once the server no longer says so, after the overview's reload",
+    (await notice.count()) === announced,
   );
 
   const directoryPages = page.locator("nav section h2", { hasText: "目录" });

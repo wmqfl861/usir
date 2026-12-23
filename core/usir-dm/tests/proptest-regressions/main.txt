@@ -11,6 +11,6 @@
 #
 # 2026-12-19, CI: what the server dropped while sending waited for the user to
 # confirm the peer's new identity stayed back on the open channel after the
-# confirmation (what_the_server_dropped_during_an_identity_hold_goes_on_the_open_channel).
+# confirmation (what_the_server_dropped_during_an_identity_hold_goes_on_the_next_channel).
 cc dcb01b7f56b482ad0f949bbe6ce8f11173451f9e6ee04e3196dd3a64ed835abd # new_epochs_lose_nothing, shrinks to channel = true, skew = [0, 0], seed = 0, ops = [Restart(0), Disconnect, Send(1), IdentityChange(1), CompletePost(1, Stored), Advance(262800000), Connect(Direct), Retention(1), Restart(0), Send(0), Deliver(0, 1)]
 cc 6662e70a92204e7cad576b0a552c9660dce00512c042f367635c941f3ff8e05a # only_the_restore_window_is_lost, shrinks to server_allowed = true, channel = true, skew = [0, 0], seed = 0, ops = [Restart(0), Send(1), Restart(0), IdentityChange(1), Send(1), CompletePost(1, Stored), Restart(0), Advance(262800000), Retention(1), Connect(Direct), Deliver(0, 1)]

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The messages that a sync left out. A sync gives only the latest few
+//! events of each room, so a phone that was away for long gets the rest from
+//! the server page by page, the latest first.
+//!
+//! While that goes well, the peer gets no receipt through the server: it
+//! would send everything again that the receipt does not name, although the
+//! server still has it. What the server does not give any more, or what this
+//! phone cannot open, the peer sends again, once the receipt says that it is
+//! missing.
+
+use usir_types::ConversationId;
+use usir_types::matrix::{GapPage, TimelineGap};
+
+use super::messages::Look;
+use super::state::{Core, Kept};
+use super::tasks::{Failed, Run, Task};
+use crate::chat::ChatState;
+
+/// How many events this phone asks for at a time.
+pub(super) const PAGE: usize = 100;
+
+impl Core {
+    /// The server has messages of a chat that this phone did not get. Those
+    /// of an account that is blocked by then are not heard.
+    pub fn on_gap(&mut self, id: &ConversationId, gap: TimelineGap) {
+        let chat = self.chats.get_mut(id);
+        if let Some(chat) = chat.filter(|chat| !self.blocks.contains_key(&chat.peer)) {
+            chat.gaps.push(gap);
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+    }
+
+    /// The gap of a chat to fill next: the latest one. `None` while the
+    /// user blocks the peer, and before the answer to its request.
+    pub fn next_gap(&self, id: &ConversationId) -> Option<&TimelineGap> {
+        let chat = self.chats.get(id)?;
+        let hears = chat.state != ChatState::Incoming && !self.blocks.contains_key(&chat.peer);
+        chat.gaps.last().filter(|_| hears)
+    }
+
+    /// Whether messages of a chat are on their way that a receipt would not
+    /// name yet.
+    pub fn is_filling(&self, id: &ConversationId) -> bool {
+        // The phone that wrote these is known by now.
+        let mut placed = self.later_of(id).filter(|later| later.look == Look::Over);
+        let gap = self.next_gap(id).cloned();
+        gap.is_some_and(|gap| self.tasks.goes_well(&Task::FillGap(id.clone(), gap)))
+            || placed.any(|later| self.tasks.goes_well(&later.task()))
+    }
+
+    /// Takes in a page of what was missing. When this phone cannot open all
+    /// of it, the whole page comes again: there may be hundreds of messages
+    /// behind one key. Those whose key does not come in time are left to the
+    /// receipt.
+    pub async fn on_page(&mut self, run: &Run, page: GapPage) {
+        let Task::FillGap(id, gap) = &run.task else {
+            return;
+        };
+        let mut opens = true;
+        for event in &page.events {
+            if self.is_sealed(event).await {
+                opens = false;
+            } else {
+                self.on_message(event).await;
+            }
+        }
+        let ends = if opens {
+            self.tasks.done(run)
+        } else {
+            self.tasks.not_yet(run, self.now()) == Failed::GivenUp
+        };
+        if ends {
+            self.keep_gap(id, gap, page.left);
+        }
+    }
+
+    /// Of `gap` only `left` is still missing.
+    pub fn keep_gap(&mut self, id: &ConversationId, gap: &TimelineGap, left: Option<TimelineGap>) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        if let Some(place) = chat.gaps.iter().position(|known| known == gap) {
+            drop(chat.gaps.splice(place..=place, left));
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+    }
+}

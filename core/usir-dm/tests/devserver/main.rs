@@ -18,13 +18,12 @@
 //!
 //! The invite comes from that side's own client: the same event the server
 //! can make up in the side's name. The development environment gives tests
-//! no admin account, and the admin API would only add another account. The
-//! direct-chat engine turns the alerts into the conversations' states; it
-//! runs against the real servers once `usir-core` puts it together with the
-//! rest, and the restores of item 18 come with that.
+//! no admin account, and the admin API would only add another account. What
+//! the conversations say then is in [`apps`]; the restores of item 18 come
+//! with the reading of peer records.
 //!
 //! Another test sends the longest message of a direct chat from one server
-//! to the other.
+//! to the other, and those in [`apps`] run the whole engine on two phones.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -32,6 +31,8 @@
 //! other servers. The switch of the DM rules (`contracts/http/dev.yaml`)
 //! holds for the whole first server: the tests of this file take turns, and
 //! each puts back what it found, also when it fails.
+
+mod apps;
 
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -260,7 +261,7 @@ impl World {
         matrix.bootstrap_cross_signing().await.expect("set up cross-signing");
         Phone {
             server: server.clone(),
-            matrix,
+            matrix: Arc::new(matrix),
             id: session.user_id,
         }
     }
@@ -269,7 +270,7 @@ impl World {
 /// One account's device on the real client.
 struct Phone {
     server: DevServer,
-    matrix: MatrixClient,
+    matrix: Arc<MatrixClient>,
     id: UserId,
 }
 

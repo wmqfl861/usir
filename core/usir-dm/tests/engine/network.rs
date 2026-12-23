@@ -25,8 +25,8 @@ use usir_types::identity::{
     RecordOutcome, RecordedIdentity, ScannedIdentity, ShownIdentity, Unsealed,
 };
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
-    ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
+    SyncItem, TimelineGap, ToDeviceReport,
 };
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
@@ -40,6 +40,7 @@ pub enum Call {
     CreateRoom,
     Devices,
     Event,
+    FillGap,
     Join,
     Kick,
     Leave,
@@ -93,7 +94,7 @@ impl Gate {
     }
 }
 
-/// What becomes of the messages that a sync brings.
+/// What becomes of the messages that the server gives.
 #[derive(Debug, Default)]
 struct Mail {
     /// The server deletes them before the phone gets them.
@@ -106,17 +107,23 @@ struct Mail {
 
 impl Mail {
     fn on_sync(&mut self, item: SyncItem) -> Option<SyncItem> {
-        let SyncItem::Timeline(event) = item else {
-            return Some(item);
-        };
+        match item {
+            SyncItem::Timeline(event) => self.deliver(event).map(SyncItem::Timeline),
+            item => Some(item),
+        }
+    }
+
+    fn deliver(&mut self, event: RoomEvent) -> Option<RoomEvent> {
         if self.expires && event.event_type == MSG {
-            self.expired.insert(event.event_id);
+            self.expired.insert(event.event_id.clone());
+        }
+        if self.expired.contains(&event.event_id) {
             return None;
         }
         if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
             self.without_key.insert(event.event_id.clone());
         }
-        Some(SyncItem::Timeline(self.open(event)))
+        Some(self.open(event))
     }
 
     /// The event as the phone can read it.
@@ -163,8 +170,8 @@ pub struct Network {
     rooms: Arc<Mutex<Rooms>>,
     /// What the engine put into rooms and their account data.
     in_rooms: Mutex<Vec<Value>>,
-    /// What it sent to devices.
-    to_devices: Mutex<Vec<Value>>,
+    /// What it sent to devices, with the types.
+    to_devices: Mutex<Vec<(String, Value)>>,
     /// The rooms it gave messages for, one for each.
     posts: Mutex<Vec<RoomId>>,
 }
@@ -217,6 +224,11 @@ impl Network {
         lock(&self.mail).locked = true;
     }
 
+    /// The keys of the messages so far never come. Those of later ones do.
+    pub fn lose_keys(&self) {
+        lock(&self.mail).locked = false;
+    }
+
     /// The keys of all messages are there.
     pub fn bring_keys(&self) {
         let mut mail = lock(&self.mail);
@@ -226,7 +238,12 @@ impl Network {
 
     /// The content of the last message to a device.
     pub fn last_to_device(&self) -> Option<Value> {
-        lock(&self.to_devices).last().cloned()
+        lock(&self.to_devices).last().map(|(_, content)| content.clone())
+    }
+
+    /// The messages to devices since the last time, with their types.
+    pub fn take_to_devices(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *lock(&self.to_devices))
     }
 
     /// What the engine put into rooms and their account data since the last
@@ -422,7 +439,7 @@ impl MatrixGateway for Network {
         signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
-        lock(&self.to_devices).push(content.clone());
+        lock(&self.to_devices).push((event_type.to_owned(), content.clone()));
         let send = async {
             let gone = |target: &DeviceTarget| lock(&self.logged_out).contains(target);
             let (gone, there): (Vec<_>, Vec<_>) = targets.iter().cloned().partition(gone);
@@ -453,6 +470,15 @@ impl MatrixGateway for Network {
             return Err(UsirError::not_found("the server deleted it"));
         }
         Ok(mail.open(found))
+    }
+
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        self.require_known(room)?;
+        let mut page = self.pass(Call::FillGap, self.matrix.fill_gap(room, gap, limit)).await?;
+        let mut mail = lock(&self.mail);
+        let events = page.events.into_iter();
+        page.events = events.filter_map(|event| mail.deliver(event)).collect();
+        Ok(page)
     }
 
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
@@ -656,11 +682,12 @@ fn unused<T>() -> Result<T> {
     panic!("the engine has no use for this call yet")
 }
 
-/// The archive of one phone, on a disk that may be full.
+/// The archive of one phone, on a disk that may be full, or slow.
 #[derive(Default)]
 pub struct Disk {
     archive: MemoryArchive,
     full: AtomicBool,
+    slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// Everything that was written.
@@ -683,6 +710,13 @@ impl Disk {
         self.full.store(full, Ordering::Relaxed);
     }
 
+    /// What is written from now on takes until the gate opens.
+    pub fn hold(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.slow) = Some(gate.clone());
+        gate
+    }
+
     /// Whether the settings of the app cannot be read.
     pub fn lose_settings(&self, lost: bool) {
         self.settings_lost.store(lost, Ordering::Relaxed);
@@ -694,6 +728,10 @@ impl Archive for Disk {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
+        }
+        let gate = lock(&self.slow).clone();
+        if let Some(gate) = gate {
+            gate.pass().await;
         }
         let changes = self.archive.commit(mutations.clone()).await?;
         lock(&self.commits).push(mutations);

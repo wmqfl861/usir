@@ -720,6 +720,51 @@ describe("with Google or Apple", () => {
     expect(visible("problem")).toBe(false);
   });
 
+  it.each([
+    ["zh", "删除", "https://support.apple.com/zh-cn/102571"],
+    ["en", "tap Delete", "https://support.apple.com/en-us/102571"],
+  ] as const)(
+    "says what is left to do at Apple once the account is gone: %s",
+    async (language, step, url) => {
+      server.answer("reauth/verify", 200, VERIFIED).answer("deactivate", 200, { v: 1 });
+      const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`, language);
+      await page.idle;
+      expect(visible("done-apple")).toBe(false);
+      await click(page, "confirm-go");
+      expect(panels()).toEqual(["done"]);
+      expect(visible("done-apple")).toBe(true);
+      // The page cannot tell Google from Apple by now, so the words say whom they are for.
+      expect(text("done-apple")).toMatch(/^(用 Apple 注册的，|If you registered with Apple, )/);
+      expect(text("done-apple")).toContain(step);
+      const links = [...byId("done-apple").querySelectorAll("a")];
+      expect(links.map((a) => a.getAttribute("href"))).toEqual([url]);
+    },
+  );
+
+  it("says nothing of Apple to those who registered another way", async () => {
+    server.answer("reauth/verify", 200, VERIFIED);
+    const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
+    await page.idle;
+    // Back from Apple, but it is another account that goes.
+    await click(page, "confirm-cancel");
+    await emailToConfirm(page);
+    server.answer("deactivate", 200, { v: 1 });
+    await click(page, "confirm-go");
+    expect(panels()).toEqual(["done"]);
+    expect(visible("done-apple")).toBe(false);
+  });
+
+  it("says nothing of Apple on a build with Google alone", async () => {
+    server.answer("reauth/verify", 200, VERIFIED).answer("deactivate", 200, { v: 1 });
+    const { apple: _, ...google } = CONFIG;
+    const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`, "zh", google);
+    await page.idle;
+    await click(page, "confirm-go");
+    expect(panels()).toEqual(["done"]);
+    expect(document.getElementById("done-apple")).toBeNull();
+    expect(visible("problem")).toBe(false);
+  });
+
   it("offers neither on a build without their client IDs, and says what to do", () => {
     open("", "zh", { serverName: "chat.example.org", api: API });
     expect([...document.querySelectorAll("#choose button")].map((b) => b.id)).toEqual([

@@ -16,11 +16,17 @@ from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.http.matrixfederationclient import MatrixFederationHttpClient
 from synapse.server import HomeServer
 from synapse.util.stringutils import parse_and_validate_server_name
+from twisted.internet import defer
 
 from usir_synapse import UsirModule
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
-from usir_synapse.governance import PROBE_TIMEOUT_MS, Governance, federation_version_fetcher
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve, started
+from usir_synapse.governance import (
+    PROBE_TIMEOUT_MS,
+    Governance,
+    federation_version_fetcher,
+    servers,
+)
 from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.federation import SMALL_ANSWER_BYTES
 from usir_synapse.governance.guard import NOT_SPAM, ServerGuard
@@ -28,8 +34,10 @@ from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     PROBE_OK_TTL_MS,
     PROBE_OTHER_TTL_MS,
+    PROBES,
     BlockedServers,
     InteropProbe,
+    ProbeQueue,
     ServerPolicy,
     host_of,
     matches,
@@ -305,6 +313,52 @@ def test_interoperating_with_all_servers_skips_the_probe() -> None:
     assert p.allowed("o.example")
     assert resolve(p.allowed_now("o.example"))
     assert fetcher.asked == [] and scheduled == []
+
+
+def test_names_that_anyone_can_make_up_set_off_no_probe() -> None:
+    answers = {"o.example": {}, "u.example": USIR_ANSWER}
+    p, fetcher, clock, scheduled = policy(["spam.example"], answers=answers)
+    assert p.refuses("spam.example") and p.refuses("Upper.example")
+    assert not p.refuses(HERE) and not p.refuses("o.example") and not p.refuses("u.example")
+    assert fetcher.asked == [] and scheduled == []
+    for name in answers:
+        resolve(p.probe.probe(name))
+    assert p.refuses("o.example") and not p.refuses("u.example")
+    clock.now += PROBE_OTHER_TTL_MS
+    assert not p.refuses("o.example")
+
+
+class Started:
+    """Tasks that start at once."""
+
+    def later(self, name: str, delay_ms: int, task: Any) -> None:
+        started(task())
+
+
+def test_servers_that_answer_slowly_hold_up_no_other_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(servers, "PROBES_WAITING_MAX", 2)
+    asked: dict[str, defer.Deferred[Any]] = {}
+
+    async def fetch(server_name: str) -> Any:
+        asked[server_name] = defer.Deferred()
+        return await asked[server_name]
+
+    probe = InteropProbe(fetch, Clock())
+    queue = ProbeQueue(probe, Started())  # type: ignore[arg-type]
+    slow = [f"s{i}.evil.example" for i in range(PROBES - 1)]
+    for name in [*slow, "u.example"]:
+        queue.add(name)
+    asked["u.example"].callback(USIR_ANSWER)
+    assert probe.known("u.example") is True
+    # Then so many at once, each only once, and so many waiting; any more come up again.
+    for name in ["a.example", "b.example", "b.example", "c.example", "d.example"]:
+        queue.add(name)
+    assert list(asked) == [*slow, "u.example", "a.example"]
+    for name in slow[:3]:
+        asked[name].errback(OSError("timeout"))
+    assert list(asked) == [*slow, "u.example", "a.example", "b.example", "c.example"]
 
 
 # ---- The probe through Synapse's federation client ---------------------------------------

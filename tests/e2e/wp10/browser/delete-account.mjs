@@ -413,6 +413,12 @@ try {
     check(`${provider}: confirmed, the page says the account is deleted`, await confirm());
     await deleted(provider, accounts[provider]);
   }
+  check(
+    "apple: the page also says how to take U社 off Apple's list, with the way to Apple's instructions",
+    (await visible("#done-apple")) &&
+      (await page.getAttribute("#done-apple a", "href")) ===
+        "https://support.apple.com/zh-cn/102571",
+  );
 
   // Email: too soon after the registration's code, then a minute later.
   await open();
@@ -446,7 +452,10 @@ try {
   await page.click("#guard-verify");
   await shown("#confirm");
   await verifiedWithoutDevice("email", accounts.email);
-  check("email: confirmed, the page says the account is deleted", await confirm());
+  check(
+    "email: confirmed, the page says the account is deleted, and nothing of Apple",
+    (await confirm()) && !(await visible("#done-apple")),
+  );
   await deleted("email", accounts.email);
 
   // A community owner: refused, then the same verification once the community is gone.

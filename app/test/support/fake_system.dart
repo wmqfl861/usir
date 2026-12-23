@@ -46,6 +46,19 @@ class FakeSystem implements SystemServices {
   /// What hiding the screen waits for, if anything.
   Completer<void>? holdHide;
 
+  /// Whether the app is without its content in the list of recent apps now.
+  bool hiddenInRecentApps = false;
+
+  /// How the user answers when the app asks whether this phone is theirs;
+  /// by default they unlock it.
+  OwnerCheck owner = OwnerCheck.confirmed;
+
+  /// What the app said it asks that for, the latest last.
+  final List<String> ownerReasons = [];
+
+  /// The dialog for it stays open until this is completed, if there is one.
+  Completer<void>? ownerDialog;
+
   /// The last secret that the user copied.
   String? copiedSecret;
 
@@ -116,6 +129,17 @@ class FakeSystem implements SystemServices {
   Future<void> hideScreen({required bool hide}) async {
     await holdHide?.future;
     screenHidden = hide;
+  }
+
+  @override
+  Future<void> hideInRecentApps({required bool hide}) async =>
+      hiddenInRecentApps = hide;
+
+  @override
+  Future<OwnerCheck> confirmOwner({required String reason}) async {
+    ownerReasons.add(reason);
+    await ownerDialog?.future;
+    return owner;
   }
 
   @override

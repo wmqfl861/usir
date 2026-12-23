@@ -13,7 +13,7 @@ use usir_dm::engine::{ChatAlert, ChatState};
 use usir_dm::events::{POLICY, RECEIPT};
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::error::codes as client_codes;
-use usir_types::matrix::{DeviceTarget, MatrixGateway, SyncItem, ToDeviceEvent};
+use usir_types::matrix::{DeviceTarget, EventEncryption, MatrixGateway, RoomEvent, SyncItem, ToDeviceEvent};
 use usir_types::{
     Clock, ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Timestamp, UserId, UsirError,
 };
@@ -66,7 +66,7 @@ fn from_device(
 }
 
 /// The same when the phone cannot place the device.
-fn from_unknown(user: &UserId, device: &DeviceKey, event_type: &str, content: Value) -> SyncItem {
+pub fn from_unknown(user: &UserId, device: &DeviceKey, event_type: &str, content: Value) -> SyncItem {
     from_device(user, device, None, event_type, content)
 }
 
@@ -82,7 +82,7 @@ fn settings(chat: &ConversationId, never_server: bool, clock: Timestamp) -> Valu
 }
 
 /// Settings later than any other.
-fn no_server(world: &World, chat: &ConversationId) -> Value {
+pub fn no_server(world: &World, chat: &ConversationId) -> Value {
     settings(chat, true, world.clock.now().saturating_add(DAY))
 }
 
@@ -112,6 +112,9 @@ fn a_new_phone_gets_what_the_old_one_did_not_confirm() {
     world.sync_all(&[&alice, &bob]);
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "one"), ("alice", "two")]));
     assert_eq!(world.unread(&bob, &chat), 2);
+    // The receipt gives the keys of what went to the old phone a moment.
+    world.pass(MINUTE);
+    world.sync(&alice);
     for id in [first, second] {
         let status = world.outgoing(&alice, &chat, &id);
         assert_eq!(status, through_server(OutgoingState::Delivered));
@@ -349,6 +352,78 @@ fn what_turns_out_to_be_no_message_is_forgotten() {
     world.pass(MINUTE);
     assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
     assert_eq!(world.messages(&alice, &chat), []);
+}
+
+#[test]
+fn only_a_message_that_is_missing_is_asked_for() {
+    let other = ("m.room.message", json!({ "msgtype": "m.text", "body": "Hello" }));
+    let another = MasterKey::new("another");
+    let cases = [
+        // The key came from the backup, which does not say whose it is.
+        (None, (MSG, message("Hello", 1)), 0),
+        (None, (MSG, message("Bye", 2)), 1),
+        (None, other.clone(), 0),
+        // The user did not confirm the identity that vouches for the device.
+        (Some(&another), (MSG, message("Bye", 2)), 1),
+        (Some(&another), other, 0),
+    ];
+    for (n, (identity, (event_type, content), missing)) in cases.into_iter().enumerate() {
+        let (mut world, alice, bob, chat) = talking();
+        world.write(&bob.client(), &chat, &alice.user, MSG, message("Hello", 1));
+        world.sync(&alice);
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+        alice.network.make_up(&SyncItem::Timeline(RoomEvent {
+            event_id: EventId::new("$one"),
+            room_id: room_of(&chat),
+            sender: bob.user.clone(),
+            origin_server_ts: world.clock.now(),
+            event_type: event_type.to_owned(),
+            state_key: None,
+            content,
+            encryption: EventEncryption::Decrypted {
+                sender_device: None,
+                sender_master_key: identity.cloned(),
+            },
+        }));
+        world.run();
+        assert_eq!(world.kept(&alice, "later/").len(), missing, "case {n}");
+    }
+}
+
+#[test]
+fn a_message_that_does_not_open_holds_up_no_receipt() {
+    let (mut world, alice, bob, chat) = talking();
+    bob.network.hold_keys();
+    world.send(&alice, &chat, "1").unwrap();
+    world.sync(&bob);
+    bob.network.lose_keys();
+    let id = world.send(&alice, &chat, "2").unwrap();
+    world.sync(&bob);
+    world.sync(&alice);
+    let status = world.outgoing(&alice, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
+}
+
+#[test]
+fn a_message_on_its_way_holds_up_no_receipt_in_another_chat() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let mut chats = [(world.chat(&alice, &bob), alice), (world.chat(&carol, &bob), carol)];
+    chats.sort_by(|(one, _), (other, _)| one.cmp(other));
+    let [(chat, writes), (other, moves)] = chats;
+    // Bob's phone gets the message of a new phone once it knows the phone.
+    let backup = moves.disk.copy();
+    let moved = world.replace_phone(moves, backup, &[]);
+    world.sync(&moved);
+    world.send(&moved, &other, "1").unwrap();
+    let _gate = bob.network.hold(Call::Event);
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &other), []);
+    let id = world.send(&writes, &chat, "2").unwrap();
+    world.sync(&bob);
+    world.sync(&writes);
+    let status = world.outgoing(&writes, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
 }
 
 #[test]
