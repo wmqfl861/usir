@@ -204,7 +204,7 @@ async fn only_a_key_logs_in() {
     let phone = world.phone().await;
     let path = phone.file("backup.usir");
     let of_a_mail_account = Front {
-        user_id: UserId::new("@ualice:fake.usir.test"),
+        user_id: UserId::new("@uaaaaaaaaaaaaaaaa:fake.usir.test"),
         created: world.clock.now(),
         identity: None,
         secrets: BackupSecrets::default(),
