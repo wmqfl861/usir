@@ -139,7 +139,7 @@ pub enum Effect {
 }
 
 /// What a change asks of the account.
-enum Permission<'a> {
+pub(super) enum Permission<'a> {
     Community(Action),
     Member(MemberAction, &'a UserId),
 }
@@ -266,7 +266,7 @@ impl Engine {
         Some(view::banned(&f.space, &self.me))
     }
 
-    fn may(&self, space: &RoomId, permission: &Permission<'_>) -> Result<()> {
+    pub(super) fn may(&self, space: &RoomId, permission: &Permission<'_>) -> Result<()> {
         let now = self.clock.now();
         let inner = self.lock();
         let f = inner.followed.get(space).ok_or_else(not_followed)?;
@@ -666,7 +666,7 @@ fn rejection(reason: RejectReason) -> UsirError {
 
 /// `text` without the white space around it, if that leaves 1 to `max`
 /// characters.
-fn text(text: &str, max: usize) -> Result<&str> {
+pub(super) fn text(text: &str, max: usize) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(UsirError::invalid_input(format!("not 1 to {max} characters")));

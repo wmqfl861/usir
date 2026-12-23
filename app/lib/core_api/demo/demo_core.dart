@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '../generated/api/app.dart';
+import '../mock/mock_security.dart';
 import '../mock/mock_usir_app.dart';
 import 'demo_account.dart';
 import 'demo_chats.dart';
 import 'demo_communities.dart';
+import 'demo_contacts.dart';
 import 'demo_directory.dart';
 import 'demo_people.dart';
 
 export 'demo_account.dart';
 export 'demo_chats.dart';
 export 'demo_communities.dart';
+export 'demo_contacts.dart';
 export 'demo_directory.dart';
 export 'demo_people.dart';
 
@@ -44,6 +47,7 @@ MockUsirApp demoCore() => MockUsirApp(
   communities: demoCommunitiesApi(),
   directory: demoDirectoryApi(),
   settings: demoSettingsApi(),
+  security: MockSecurityApi(contacts: demoContacts()),
 );
 
 /// A notice of every kind, the latest first.

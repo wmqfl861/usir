@@ -75,6 +75,10 @@ String blockedName(BuildContext context, BlockedAccount blocked) =>
     blocked.userId ??
     MessagesLocalizations.of(context).messagesNameless;
 
+/// The name of [account], if it has one. Accounts choose their names
+/// themselves, so the app shows the account ID as well.
+String? accountName(RoomAccount account) => _nameOr(account.name);
+
 /// Names come from other phones; one of spaces is none.
 String? _nameOr(String? name) =>
     name == null || name.trim().isEmpty ? null : name;
@@ -138,6 +142,19 @@ extension ChatAlertTexts on ChatAlert {
       ChatAlert.identityRefused => texts.messagesIdentityRefusedText,
       ChatAlert.peerChoiceNeeded => texts.messagesPeerChoiceText,
       ChatAlert.peerUnconfirmed => texts.messagesPeerUnconfirmedText,
+    };
+  }
+
+  /// The label of the button that opens what the user can do about it;
+  /// `null` where there is nothing to do.
+  String? wayOut(BuildContext context) {
+    final texts = MessagesLocalizations.of(context);
+    return switch (this) {
+      ChatAlert.extraAccount || ChatAlert.identityUpdating => null,
+      ChatAlert.identityChanged ||
+      ChatAlert.peerUnconfirmed => texts.messagesContactCheck,
+      ChatAlert.identityRefused => texts.messagesContactWhy,
+      ChatAlert.peerChoiceNeeded => texts.messagesChoose,
     };
   }
 

@@ -24,20 +24,16 @@
 //! (`ChatTarget::Member`, `ChatRequest::source_community_id`).
 //!
 //! Errors besides those of every module (`USIR_CLIENT_*`): the server's
-//! codes pass through, such as `USIR_COMMUNITY_NOT_FOUND`,
-//! `USIR_COMMUNITY_DISSOLVED`, `USIR_COMMUNITY_REMOTE_UNREACHABLE` (the
-//! community's server cannot be reached; retrying later may help),
-//! `USIR_GOVERNANCE_SERVER_BLOCKED` and `USIR_GOVERNANCE_COMMUNITY_BLOCKED`
-//! (this account's server does not deal with that server or community),
-//! and `USIR_COMMUNITY_LIMIT_EXCEEDED` (a limit of the server, such as the
-//! communities one account may own). `M_FORBIDDEN` (`Forbidden`): the join
-//! mode or the account's state in the community does not allow the call.
-//! The app goes by the code. Two things are open with WP3, who maps the
-//! server's errors: the kind of `USIR_COMMUNITY_DISSOLVED`, which the
-//! server answers with HTTP 410 and which reads as `Internal` today (#403);
-//! and the `limit` parameter of `USIR_COMMUNITY_LIMIT_EXCEEDED`, which
-//! [`UsirError`] does not carry yet, so that the app cannot tell which
-//! limit it was (#404).
+//! codes pass through, such as `USIR_COMMUNITY_NOT_FOUND` and
+//! `USIR_COMMUNITY_DISSOLVED` (both `NotFound`),
+//! `USIR_COMMUNITY_REMOTE_UNREACHABLE` (the community's server cannot be
+//! reached; retrying later may help), `USIR_GOVERNANCE_SERVER_BLOCKED` and
+//! `USIR_GOVERNANCE_COMMUNITY_BLOCKED` (this account's server does not deal
+//! with that server or community), and `USIR_COMMUNITY_LIMIT_EXCEEDED`: a
+//! limit of the server, such as the communities one account may own, where
+//! [`UsirError::params`] says which it is and how many there can be.
+//! `M_FORBIDDEN` (`Forbidden`): the join mode or the account's state in the
+//! community does not allow the call. The app goes by the code.
 //!
 //! The functions with a stream never fail; what ends each stream is in its
 //! documentation.

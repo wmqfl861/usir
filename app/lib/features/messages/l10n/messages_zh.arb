@@ -106,7 +106,7 @@
   "@messagesIdentityRefused": {
     "description": "Short alert of a private chat: the peer's identity fails its check."
   },
-  "messagesIdentityRefusedText": "可能有人在冒充对方，比如用对方已经换掉的密钥。请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。",
+  "messagesIdentityRefusedText": "可能有人在冒充对方，比如用对方已经换掉的密钥；也可能是这个 App 太旧，看不懂对方的身份证明。弄清楚之前，什么都不会发给对方。",
   "@messagesIdentityRefusedText": {
     "description": "Explains messagesIdentityRefused on the page of the chat."
   },
@@ -356,7 +356,7 @@
       }
     }
   },
-  "messagesErrorIdentityRefused": "没有核对出对方的身份：对方的服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。",
+  "messagesErrorIdentityRefused": "没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。",
   "@messagesErrorIdentityRefused": {
     "description": "Error: the peer's identity fails its check, or its server shows no proof for its key."
   },
@@ -539,6 +539,310 @@
   "messagesWithdrawnToast": "已撤回请求",
   "@messagesWithdrawnToast": {
     "description": "Shown for a moment after a request was withdrawn."
+  },
+  "messagesContact": "对方的身份",
+  "@messagesContact": {
+    "description": "Title of the page that says whether the phone can be sure who somebody is, and the row that opens it."
+  },
+  "messagesContactRow": "手机凭什么认出对方，当面怎样核对",
+  "@messagesContactRow": {
+    "description": "Explains messagesContact in the row that opens the page."
+  },
+  "messagesContactVerified": "当面核对过",
+  "@messagesContactVerified": {
+    "description": "On the page of messagesContact: the user scanned the QR code on the phone of the contact."
+  },
+  "messagesContactVerifiedText": "你扫过对方手机上的二维码，和服务器给出的身份一致。",
+  "@messagesContactVerifiedText": {
+    "description": "Explains messagesContactVerified."
+  },
+  "messagesContactWatch": "以后这个身份变了，手机会提醒你。",
+  "@messagesContactWatch": {
+    "description": "Below what the phone knows about the identity of a contact, while nothing is wrong with it."
+  },
+  "messagesContactFine": "没有发现问题",
+  "@messagesContactFine": {
+    "description": "On the page of messagesContact: the identity passed its check, but the user has not verified it in person."
+  },
+  "messagesContactFineText": "对方是谁，现在只有服务器说了算。见面时扫一下对方手机上的二维码，就能确定服务器说的是真的。",
+  "@messagesContactFineText": {
+    "description": "Explains messagesContactFine for a regular account."
+  },
+  "messagesContactFineKey": "对方用自己的密钥证明了这个身份。可是手机不知道拿着密钥的是不是你认识的那个人，见面时扫一下对方手机上的二维码就能确定。",
+  "@messagesContactFineKey": {
+    "description": "Explains messagesContactFine for a key identity."
+  },
+  "messagesContactFineOther": "这不是 U社 的账号。对方是谁只有它的服务器能说明，手机核对不了。",
+  "@messagesContactFineOther": {
+    "description": "Explains messagesContactFine for an account of another kind of server."
+  },
+  "messagesContactNotSetUp": "对方还没有设置好加密",
+  "@messagesContactNotSetUp": {
+    "description": "On the page of messagesContact: nothing can be encrypted to the contact yet."
+  },
+  "messagesContactNotSetUpText": "现在什么都发不过去。对方登录以后，App 会自己设好，不用你做什么。",
+  "@messagesContactNotSetUpText": {
+    "description": "Explains messagesContactNotSetUp."
+  },
+  "messagesContactReset": "对方的加密身份变了",
+  "@messagesContactReset": {
+    "description": "On the page of messagesContact: a warning."
+  },
+  "messagesContactResetText": "可能是对方重新设置了加密，比如丢了手机又没有备份。也可能是服务器换上了自己的一份。这两种情况在手机上看起来一样。",
+  "@messagesContactResetText": {
+    "description": "Explains messagesContactReset for an account that its server vouches for."
+  },
+  "messagesContactResetKey": "可能是对方重新设置了加密，比如丢了手机。新的身份有对方的密钥证明，不会是服务器换的，但是拿到对方密钥的人也换得了。",
+  "@messagesContactResetKey": {
+    "description": "Explains messagesContactReset for a key identity."
+  },
+  "messagesContactKeyReplaced": "对方换了身份密钥",
+  "@messagesContactKeyReplaced": {
+    "description": "On the page of messagesContact: a warning."
+  },
+  "messagesContactKeyReplacedText": "以前的密钥证明了新的这一把。可能是对方自己换的，也可能是拿到旧密钥的人换的。这两种情况在手机上看起来一样。",
+  "@messagesContactKeyReplacedText": {
+    "description": "Explains messagesContactKeyReplaced."
+  },
+  "messagesContactOtherAccount": "对方用了另一个账号",
+  "@messagesContactOtherAccount": {
+    "description": "On the page of messagesContact: a warning. The phone knows this key identity from another account."
+  },
+  "messagesContactOtherAccountText": "你的手机认识这个密钥身份，不过是在另一个账号上。可能是对方换了服务器，也可能是拿到对方密钥的人在这台服务器上注册的。这两种情况在手机上看起来一样。",
+  "@messagesContactOtherAccountText": {
+    "description": "Explains messagesContactOtherAccount."
+  },
+  "messagesContactOtherUnchecked": "以前的那个账号现在查不到。对方要是在那边换过密钥，这里看不出来。",
+  "@messagesContactOtherUnchecked": {
+    "description": "Follows messagesContactOtherAccountText when the phone could not check the other account again."
+  },
+  "messagesContactMeetAgain": "以前的身份是你当面核对过的，最好再见一次面，扫对方手机上新的二维码。",
+  "@messagesContactMeetAgain": {
+    "description": "Advice after the identity of a contact changed that the user had verified in person."
+  },
+  "messagesContactAsk": "先当面或者打电话问一问，不要在聊天里问：在那里回答你的，就是拿着新身份的人。确认之前，什么都不会发给对方。",
+  "@messagesContactAsk": {
+    "description": "Advice after the identity of a contact changed."
+  },
+  "messagesContactUnconfirmed": "没有在这部手机上确认过",
+  "@messagesContactUnconfirmed": {
+    "description": "On the page of messagesContact: a warning after the chats were restored from the server only."
+  },
+  "messagesContactUnconfirmedText": "这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。",
+  "@messagesContactUnconfirmedText": {
+    "description": "Explains messagesContactUnconfirmed."
+  },
+  "messagesContactUnconfirmedAsk": "最好当面扫对方手机上的二维码，也可以打电话问清楚再确认。确认之前，什么都不会发给对方。",
+  "@messagesContactUnconfirmedAsk": {
+    "description": "Advice below messagesContactUnconfirmedText."
+  },
+  "messagesContactUpdating": "对方正在更换密钥",
+  "@messagesContactUpdating": {
+    "description": "On the page of messagesContact: passes by itself."
+  },
+  "messagesContactUpdatingText": "一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。",
+  "@messagesContactUpdatingText": {
+    "description": "Explains messagesContactUpdating."
+  },
+  "messagesContactUnproven": "对方还拿不出身份证明",
+  "@messagesContactUnproven": {
+    "description": "On the page of messagesContact: a key identity whose app has not published the proof yet."
+  },
+  "messagesContactUnprovenText": "对方用的是密钥身份，应该由对方自己的密钥来证明，可是服务器拿不出这份证明。",
+  "@messagesContactUnprovenText": {
+    "description": "Explains messagesContactUnproven."
+  },
+  "messagesContactUnprovenAsk": "先当面扫对方手机上的二维码，才能和对方私聊，或者邀请对方进社群。对方的 App 联网以后会补上证明，也可以过一会儿再来看。",
+  "@messagesContactUnprovenAsk": {
+    "description": "Advice below messagesContactUnprovenText."
+  },
+  "messagesContactUnprovenVerified": "你当面核对过，所以可以照常聊天。",
+  "@messagesContactUnprovenVerified": {
+    "description": "Below messagesContactUnprovenText when the user verified the contact in person."
+  },
+  "messagesContactUpdateNeeded": "看不懂对方的身份证明",
+  "@messagesContactUpdateNeeded": {
+    "description": "On the page of messagesContact: a warning."
+  },
+  "messagesContactUpdateNeededText": "可能对方的 App 比你的新，也可能有人改动过这份证明。请先把 U社 更新到最新版本。",
+  "@messagesContactUpdateNeededText": {
+    "description": "Explains messagesContactUpdateNeeded."
+  },
+  "messagesContactAfterUpdate": "更新以后再来看。在那之前，什么都不会发给对方。",
+  "@messagesContactAfterUpdate": {
+    "description": "Advice below messagesContactUpdateNeededText."
+  },
+  "messagesContactKeyLeaked": "对方的密钥泄露过",
+  "@messagesContactKeyLeaked": {
+    "description": "On the page of messagesContact: a warning."
+  },
+  "messagesContactKeyLeakedText": "对方以前的一把密钥换成了两把不同的，说明别人也拿到过它。你的手机以前认识的那个身份，也不一定是对方的。",
+  "@messagesContactKeyLeakedText": {
+    "description": "Explains messagesContactKeyLeaked."
+  },
+  "messagesContactNotRight": "对方的身份没有通过核对",
+  "@messagesContactNotRight": {
+    "description": "On the page of messagesContact: a warning."
+  },
+  "messagesContactNotRightText": "服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。",
+  "@messagesContactNotRightText": {
+    "description": "Explains messagesContactNotRight."
+  },
+  "messagesContactScanOnline": "请当面扫对方手机上的二维码核对，扫的时候让对方的手机连着网。核对之前，什么都不会发给对方。",
+  "@messagesContactScanOnline": {
+    "description": "Advice below messagesContactNotRightText: their app has to publish the proof again first."
+  },
+  "messagesContactScan": "请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。",
+  "@messagesContactScan": {
+    "description": "Advice below the warnings that only verifying in person ends."
+  },
+  "messagesContactLink": "链接和服务器说的不一样",
+  "@messagesContactLink": {
+    "description": "On the page that a link opens: a warning."
+  },
+  "messagesContactLinkText": "链接里的身份，和服务器给出的不是同一个。可能链接是旧的，也可能链接或者服务器是假的。请向对方要一个新的链接，或者当面扫对方手机上的二维码。",
+  "@messagesContactLinkText": {
+    "description": "Explains messagesContactLink."
+  },
+  "messagesContactDetail": "反馈问题时请写上：{detail}",
+  "@messagesContactDetail": {
+    "description": "A fixed identifier of what is wrong with the identity of a contact, below the warning.",
+    "placeholders": {
+      "detail": {
+        "type": "String",
+        "example": "forked"
+      }
+    }
+  },
+  "messagesContactConfirm": "确认是对方",
+  "@messagesContactConfirm": {
+    "description": "Button that accepts the identity of a contact as it is now."
+  },
+  "messagesContactConfirmTitle": "确认这就是对方？",
+  "@messagesContactConfirmTitle": {
+    "description": "Title of the question before the identity of a contact is accepted."
+  },
+  "messagesContactConfirmText": "确认以后，消息会发给现在的这个身份。还没有当面或者打电话问过，就先不要确认。",
+  "@messagesContactConfirmText": {
+    "description": "Explains messagesContactConfirmTitle."
+  },
+  "messagesContactConfirmed": "已确认",
+  "@messagesContactConfirmed": {
+    "description": "Shown for a moment after the user accepted the identity of a contact."
+  },
+  "messagesContactChangedAgain": "你看的时候，对方的身份又变了。下面是现在的情况，请重新看一遍。",
+  "@messagesContactChangedAgain": {
+    "description": "Error: the user confirmed an identity that is not the present one any more."
+  },
+  "messagesContactNotConfirmable": "这个身份不能直接确认，要当面扫码核对。",
+  "@messagesContactNotConfirmable": {
+    "description": "Error: there is nothing the user could confirm."
+  },
+  "messagesContactGone": "查不到这个账号，或者这部手机还没有核对过对方。",
+  "@messagesContactGone": {
+    "description": "Error on the page of messagesContact."
+  },
+  "messagesContactUnknown": "现在查不到对方的身份。这不说明对方有什么问题。{reason}",
+  "@messagesContactUnknown": {
+    "description": "Error on the page of messagesContact. The placeholder says why.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "连不上服务器，请检查网络后再试。"
+      }
+    }
+  },
+  "messagesContactCheck": "查看并确认",
+  "@messagesContactCheck": {
+    "description": "Button at the alert of a private chat that opens the page of messagesContact."
+  },
+  "messagesContactWhy": "查看原因",
+  "@messagesContactWhy": {
+    "description": "Button at the alert of a private chat that opens the page of messagesContact."
+  },
+  "messagesChoose": "选择对方",
+  "@messagesChoose": {
+    "description": "Button at the alert of a private chat that came back from the server with more than one other account, and the title of the page that it opens."
+  },
+  "messagesChooseText": "这段私聊是从服务器恢复的，手机分不出你原来在和哪个账号聊。名字是账号自己起的，谁都可以叫一样的名字，请看清账号 ID。最好先当面扫对方手机上的二维码。",
+  "@messagesChooseText": {
+    "description": "At the top of the page for choosing the peer of a private chat."
+  },
+  "messagesChooseTitle": "确认这个账号是对方？",
+  "@messagesChooseTitle": {
+    "description": "Title of the question after the user chose the peer of a private chat."
+  },
+  "messagesChooseConfirmText": "{account}\n\n选定以后，这段私聊只和这个账号继续，不能再改。选错了，消息就会发给别人。",
+  "@messagesChooseConfirmText": {
+    "description": "Explains messagesChooseTitle.",
+    "placeholders": {
+      "account": {
+        "type": "String",
+        "example": "Ada\n@ugmxgedn73u55xtpl:community.example"
+      }
+    }
+  },
+  "messagesChooseConfirm": "是对方",
+  "@messagesChooseConfirm": {
+    "description": "Button that confirms messagesChooseTitle."
+  },
+  "messagesChosen": "已选定，可以继续聊了",
+  "@messagesChosen": {
+    "description": "Shown for a moment after the user chose the peer of a private chat."
+  },
+  "messagesChooseGone": "这个账号已经不在这段私聊里了。",
+  "@messagesChooseGone": {
+    "description": "Error: the account that the user chose left the chat."
+  },
+  "messagesChooseSettled": "对方已经选定了",
+  "@messagesChooseSettled": {
+    "description": "Shown on the page for choosing the peer of a private chat when there is nothing to choose any more."
+  },
+  "messagesPerson": "账号",
+  "@messagesPerson": {
+    "description": "Title of the page that the link or QR code of a person opens."
+  },
+  "messagesPersonServer": "服务器",
+  "@messagesPersonServer": {
+    "description": "Row with the name of the server that an account is on."
+  },
+  "messagesPersonAsk": "对方在别的服务器上",
+  "@messagesPersonAsk": {
+    "description": "Title of the question before the app asks the server of somebody whose link the user opened."
+  },
+  "messagesPersonAskText": "要核对对方的身份，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器。链接要是专门发给你的，它就知道是你。",
+  "@messagesPersonAskText": {
+    "description": "Explains messagesPersonAsk.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "messagesPersonGoOn": "继续",
+  "@messagesPersonGoOn": {
+    "description": "Button that answers messagesPersonAsk."
+  },
+  "messagesPersonChat": "发起私聊",
+  "@messagesPersonChat": {
+    "description": "Button on the page of a person."
+  },
+  "messagesPersonOpen": "打开私聊",
+  "@messagesPersonOpen": {
+    "description": "Button on the page of a person with whom the user has a private chat."
+  },
+  "messagesPersonAnyway": "仍然发起私聊",
+  "@messagesPersonAnyway": {
+    "description": "Button on the page of a person whose link does not fit what the servers show."
+  },
+  "messagesPersonAnywayTitle": "链接对不上，仍然发起私聊？",
+  "@messagesPersonAnywayTitle": {
+    "description": "Title of the question after messagesPersonAnyway."
+  },
+  "messagesPersonAnywayText": "收到你消息的，可能不是给你链接的那个人。",
+  "@messagesPersonAnywayText": {
+    "description": "Explains messagesPersonAnywayTitle."
   },
   "messagesBlockedTitle": "拉黑名单",
   "@messagesBlockedTitle": {

@@ -813,6 +813,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MnemonicProblem dco_decode_box_autoadd_mnemonic_problem(dynamic raw);
 
   @protected
+  MuteState dco_decode_box_autoadd_mute_state(dynamic raw);
+
+  @protected
   NewChat dco_decode_box_autoadd_new_chat(dynamic raw);
 
   @protected
@@ -1354,6 +1357,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MnemonicProblem? dco_decode_opt_box_autoadd_mnemonic_problem(dynamic raw);
+
+  @protected
+  MuteState? dco_decode_opt_box_autoadd_mute_state(dynamic raw);
 
   @protected
   NewPhone? dco_decode_opt_box_autoadd_new_phone(dynamic raw);
@@ -2280,6 +2286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MuteState sse_decode_box_autoadd_mute_state(SseDeserializer deserializer);
+
+  @protected
   NewChat sse_decode_box_autoadd_new_chat(SseDeserializer deserializer);
 
   @protected
@@ -2929,6 +2938,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MnemonicProblem? sse_decode_opt_box_autoadd_mnemonic_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MuteState? sse_decode_opt_box_autoadd_mute_state(
     SseDeserializer deserializer,
   );
 
@@ -4058,6 +4072,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_mute_state(
+    MuteState self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_new_chat(NewChat self, SseSerializer serializer);
 
   @protected
@@ -4890,6 +4910,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_mnemonic_problem(
     MnemonicProblem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_mute_state(
+    MuteState? self,
     SseSerializer serializer,
   );
 

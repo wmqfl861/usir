@@ -89,7 +89,8 @@ pub struct SpaceMember {
     /// (`org.usir.community.application_closed`): the applicant cannot see
     /// the roles.
     pub cause: Option<EventId>,
-    /// When.
+    /// When. For somebody who is in: since when, whatever other name or
+    /// picture they took meanwhile.
     pub since: Option<Timestamp>,
     /// The reason given with the change: for a knock, the answer to the
     /// join question.
@@ -165,6 +166,17 @@ fn membership(content: &Value) -> Option<Membership> {
     serde_json::from_value(content.get("membership")?.clone()).ok()
 }
 
+/// When an account joined that was in a room at both times: a later member
+/// event of the same membership only changes the name or the picture. If it
+/// left in between and this device did not see that, the first time counts
+/// on.
+pub(crate) fn earlier(one: Option<Timestamp>, other: Option<Timestamp>) -> Option<Timestamp> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.min(other)),
+        (one, other) => one.or(other),
+    }
+}
+
 impl StateEntry {
     /// The state event `event` as the app reads it; `None` for an event
     /// that is not a state event.
@@ -232,6 +244,7 @@ impl SpaceState {
                     let kept = old.filter(|_| out && c.get("displayname").is_none());
                     let display_name = c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned);
                     let display_name = display_name.or_else(|| kept.and_then(|old| old.display_name.clone()));
+                    let was_in = old.filter(|old| m == Membership::Join && old.membership == m);
                     self.members.insert(
                         user,
                         SpaceMember {
@@ -240,7 +253,7 @@ impl SpaceState {
                             avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
                             sender: entry.sender.clone(),
                             cause: events::parse_cause(c),
-                            since: entry.ts,
+                            since: earlier(entry.ts, was_in.and_then(|old| old.since)),
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
@@ -299,9 +312,18 @@ impl SpaceState {
     /// Takes the state read anew in place of this one. What this device
     /// saw of the encryption stays, whatever the server shows now: that the
     /// community is encrypted, and which rooms were its channels. So does
-    /// which rooms are certainly its own, and which are not.
+    /// which rooms are certainly its own, and which are not, and since when
+    /// the members are in: the state has only the last event of each, which
+    /// may be about another name.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
+        for (user, member) in &mut self.members {
+            let was_in = old.members.get(user).filter(|old| {
+                let both = [old.membership, member.membership];
+                both == [Membership::Join; 2]
+            });
+            member.since = earlier(member.since, was_in.and_then(|old| old.since));
+        }
         self.seen_encrypted |= old.encrypted();
         self.past_channels.extend(old.past_channels);
         self.past_channels
@@ -585,7 +607,8 @@ pub struct CommunityView {
     pub community: CommunityRef,
     /// Its name.
     pub name: String,
-    /// Its picture.
+    /// Its picture; `None` without one, and while an invitation is all this
+    /// device knows of the community.
     pub avatar: Option<String>,
     /// Its description.
     pub description: Option<String>,
@@ -598,6 +621,10 @@ pub struct CommunityView {
     pub reason: Option<String>,
     /// The current user's role.
     pub role: Role,
+    /// The nickname the user set for this community; `None` when they show
+    /// there as in their global profile, and until this device knows.
+    /// [`compute`] leaves it out.
+    pub nickname: Option<String>,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
     /// The other settings; `None` until they are known.
@@ -849,6 +876,7 @@ pub fn compute(
             _ => None,
         },
         role,
+        nickname: None,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
         settings: space.settings.as_ref().map(|s| SettingsView {
             retention_days: s.retention_days,
@@ -1260,6 +1288,46 @@ mod tests {
         space.apply(&settings("open"));
         space.apply(&member(&user("bob"), &user("bob"), "knock"));
         assert_eq!(state(&space), (true, false));
+    }
+
+    /// Whatever name or picture they take meanwhile; also when the space is
+    /// read anew, which gives only the last event of each.
+    #[test]
+    fn members_are_in_since_they_joined() {
+        let bob = user("bob");
+        let at = |ms: i64, membership: &str| StateEntry {
+            ts: Some(Timestamp::from_millis(ms)),
+            ..member(&bob, &bob, membership)
+        };
+        let since = |space: &SpaceState| space.members[&bob].since.map(Timestamp::as_millis);
+        let mut space = SpaceState::default();
+        for (event, expected) in [
+            (at(10, "invite"), 10),
+            (at(15, "invite"), 15),
+            (at(20, "join"), 20),
+            (at(30, "join"), 20),
+            (at(40, "leave"), 40),
+            (at(50, "join"), 50),
+            (at(60, "join"), 50),
+        ] {
+            space.apply(&event);
+            assert_eq!(since(&space), Some(expected));
+        }
+        for (event, expected) in [
+            (at(70, "join"), 50),
+            (at(80, "leave"), 80),
+            (at(90, "join"), 90),
+            (at(95, "join"), 90),
+        ] {
+            space.replace(SpaceState::from_entries([event], None));
+            assert_eq!(since(&space), Some(expected));
+        }
+        let unknown = StateEntry {
+            ts: None,
+            ..at(0, "join")
+        };
+        space.apply(&unknown);
+        assert_eq!(since(&space), Some(90));
     }
 
     #[test]

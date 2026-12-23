@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
@@ -31,10 +33,41 @@ MockUsirApp signedIn(
   MockChatsApi chats, {
   SessionPhase phase = SessionPhase.signedIn,
   Map<String, LinkTarget>? links,
+  MockSecurityApi? security,
 }) => MockUsirApp(
   session: SessionState(phase: phase, userId: me),
   chats: chats,
   links: links,
+  security: security,
+);
+
+/// What the phone knows about who [user] is. What can be confirmed goes by
+/// the name [shown].
+ContactIdentity identityOf(
+  ContactIdentityState state, {
+  String? user = ada,
+  AccountKind kind = AccountKind.regular,
+  bool verified = false,
+  String shown = 'now',
+  String? detail,
+}) => ContactIdentity(
+  userId: user,
+  kind: kind,
+  state: state,
+  verifiedInPerson: verified,
+  linkMismatch: false,
+  shown: switch (state) {
+    ContactIdentityState_Changed() ||
+    ContactIdentityState_Unconfirmed() => shown,
+    _ => null,
+  },
+  detail: detail,
+);
+
+/// Another encryption identity than the phone knew.
+const wasReset = ContactIdentityState.changed(
+  change: IdentityChange.reset(),
+  wasVerifiedInPerson: false,
 );
 
 /// A private chat with [ada].
