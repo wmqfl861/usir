@@ -30,6 +30,7 @@ const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SERVERS = { hs1: "http://127.0.0.1:8008", hs2: "http://127.0.0.1:8009" };
 const DIRECTORY = "http://127.0.0.1:8092";
 const ASSERTION = "/_usir/admin/v1/directory_assertion";
+const UPDATES = "/_usir/admin/v1/updates";
 /** What the overview, the first page, reads each time it is shown (below /_usir/admin/v1/). */
 const OVERVIEW_READS = ["reports", "accounts", "blocked_servers", "blocked_communities", "config"];
 const WAIT_MS = 15_000;
@@ -190,12 +191,12 @@ try {
   // Besides, the overview (the first page) reads four lists and the tunables once.
   const overview = OVERVIEW_READS.map((path) => `/_usir/admin/v1/${path}`);
   check(
-    "from hs2 the page asks for the session, the overview's reads and one assertion, which lasts the whole run",
+    "from hs2 the page asks for the session, the server's version, the overview's reads and one assertion, which lasts the whole run",
     own.every(
       (r) =>
         r.path.endsWith("/session") ||
         r.path === ASSERTION ||
-        (r.method === "GET" && overview.includes(r.path)),
+        (r.method === "GET" && [UPDATES, ...overview].includes(r.path)),
     ) && own.filter((r) => r.path === ASSERTION).length === 1,
   );
   check(

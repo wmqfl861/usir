@@ -21,6 +21,5 @@
   "scanMigrationText": "Scan it on the old phone, on the page for moving.",
   "scanWebTitle": "Open this web page?",
   "scanWebText": "Check that this is the site you want to go to.",
-  "scanWebOpen": "Open the page",
-  "scanCommunityTitle": "This is a community"
+  "scanWebOpen": "Open the page"
 }

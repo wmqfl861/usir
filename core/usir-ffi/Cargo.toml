@@ -27,6 +27,12 @@ usir-store.workspace = true
 usir-matrix.workspace = true
 usir-platform.workspace = true
 usir-p2p.workspace = true
+# Only what needs neither storage nor the network: words, passwords, links and
+# the IDs of communities. The rest of these crates comes put together from
+# usir-core.
+usir-community.workspace = true
+usir-security.workspace = true
+zeroize.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net"] }
 flutter_rust_bridge.workspace = true
 

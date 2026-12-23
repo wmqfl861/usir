@@ -61,6 +61,8 @@ sudo bash install.sh --domain chat.example.org
 | `--invites N` | 第一次安装时发放几个邀请码，默认 5 |
 | `--smtp-host HOST` | 发邮箱验证码的邮件服务器，另有 `--smtp-port`、`--smtp-security`（`starttls` 或 `tls`）、`--smtp-user`、`--smtp-password-file` 和 `--mail-from`。不设就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
+| `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件，见[怎样知道有新版本](#updates)。要先设邮件服务器 |
+| `--update-check no` | 不查有没有新版本，默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet) |
 | `--ref REF` | 安装哪个版本：分支、标签或提交，默认 `main` |
 | `--no-backup` | 升级时不先备份，见[升级](#upgrade) |
@@ -186,13 +188,38 @@ usir-admin config set relay.max_file_mib=500
 /opt/usir/bin/selfcheck
 ```
 
-每次安装结束时也会自动运行。它检查证书、客户端和联邦的接口、网页后台、中继和中继的流量上限，确认只给本机用的几个服务从别的地址连不上，并确认数据库和日志里没有留下连接者的 IP 地址。设置过社群目录的，自检也问它一次，连不上只提示，不算没通过。除此以外自检只连本机，所以装好以后请用手机连一次，或者在另一台机器上打开 `https://<服务器名>/_matrix/client/versions`，确认防火墙和 DNS 都对。
+每次安装结束时也会自动运行。它检查证书、客户端和联邦的接口、网页后台、中继和中继的流量上限，确认只给本机用的几个服务从别的地址连不上，并确认数据库和日志里没有留下连接者的 IP 地址。它还从 GitHub 查一次有没有新版本，设置过社群目录的也问目录一次，这两样连不上只提示，不算没通过。除此以外自检只连本机，所以装好以后请用手机连一次，或者在另一台机器上打开 `https://<服务器名>/_matrix/client/versions`，确认防火墙和 DNS 都对。
 
 ## 升级 {#upgrade}
 
-用新版本的安装脚本再运行一次，不用带选项。脚本重新构建镜像、重写配置、重启服务，数据和密钥不变，服务中断不到一分钟。要装指定的版本，加 `--ref <标签或提交>`。
+下载新版本的安装脚本，再运行一次，不用带选项：
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
+sudo bash install.sh
+```
+
+安装时用 `--home` 换过目录的，这次也要带上。脚本重新构建镜像、重写配置、重启服务，数据和密钥不变，服务中断不到一分钟。要装指定的版本，加 `--ref <标签或提交>`。
 
 版本变了的时候，脚本先自动备份一次，放在 `/opt/usir/backups/before-upgrade/`，这里留最新的两个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行；刚自己备份过、不要这一次时，加 `--no-backup`。升级以后服务起不来，或者自检没有通过，脚本最后会打印回到升级前版本的命令。
+
+### 怎样知道有新版本 {#updates}
+
+没有人知道你装了服务器，也就没有人能通知你，所以服务器自己查：每天从 GitHub 读一次最新版本的编号，和装着的比。请求里没有这台服务器的任何信息，GitHub 只看得到它的 IP 地址。查到了不会自己升级，只提示：
+
+- 后台的“概况”页写着装的是第几版、有没有更新的。缺安全更新时，后台的每一页都有提示，写着怎样升级。
+- 用 `--operator-email` 留了邮箱的，每个安全更新收到一封邮件。
+- 自检里有一行。缺安全更新时，日志里每天有一条警告。
+
+后台不一定天天打开，所以请设好邮件服务器，留一个常看的邮箱：
+
+```sh
+sudo bash install.sh --operator-email you@example.org
+```
+
+**安全更新请当天就装。** 修复一公开，漏洞怎么回事也就公开了，别人会拿没有升级的服务器来试。每个版本改了什么，写在 `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`。
+
+不想让服务器查的，加 `--update-check no`，以后自己留意。服务器连不上 `raw.githubusercontent.com` 时也查不到，后台和自检会说出来，这时同样要自己留意。
 
 ## 备份 {#backup}
 

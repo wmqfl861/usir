@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import json
 import logging
+import tomllib
+from pathlib import Path
 from typing import Any
 
 import pytest
-from wp10_handover_fakes import PEER_ADDRESS, Directory, Network, servers
+from twisted.internet import defer
+from wp10_handover_fakes import PEER_ADDRESS, Directory, Network, Slow, servers, start
 from wp10_report_fakes import (
     ALICE,
     CAROL,
@@ -39,11 +42,16 @@ from usir_synapse.common.error_codes import (
     USIR_GOVERNANCE_PICKUP_TOKEN_INVALID,
     USIR_GOVERNANCE_SERVER_BLOCKED,
 )
+from usir_synapse.common.ratelimit import Limit
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.governance import handover
+from usir_synapse.governance.callers import Budget, Caller
 from usir_synapse.governance.evidence import CONTENT_MAX
 from usir_synapse.governance.handover import (
-    INBOUND_QUEUE_MAX,
+    ANNOUNCE_PATH,
+    INBOUND_FETCHES,
+    INBOUND_WAITING_PER_CALLER,
     TTL_MS,
     CopyInvalid,
     PeerError,
@@ -53,6 +61,7 @@ from usir_synapse.governance.handover import (
 )
 from usir_synapse.governance.reports import new_report_id
 
+ROOT = Path(__file__).resolve().parents[4]
 DIRECTORY_NAME = "directory.usir.test"
 ANNOUNCE = constants.HTTP_PUBLIC_V1 + "/reports/inbound"
 
@@ -100,6 +109,12 @@ def submit(world: World, body: dict[str, Any]) -> str:
     status, answer = world.report(body)
     assert status == 200, answer
     return str(answer["report_id"])
+
+
+def tick(world: World) -> None:
+    """The periodic task, and the announcements it sets off."""
+    resolve(world.governance.handovers.run())
+    world.api.advance(0)
 
 
 # ---- AC7: the community's server gets the report and its evidence ----------------------
@@ -304,12 +319,24 @@ def test_a_pickup_needs_a_token(net: Any, body: dict[str, Any]) -> None:
     assert status == 400
 
 
-def test_pickups_are_limited_per_address(net: Any) -> None:
+def test_pickups_are_limited_per_address(net: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "PICKUP_LIMIT", Limit(per_second=1.0, burst=30))
     hs1, _, _, _ = net
     body = {"v": 1, "pickup_token": new_token()}
     statuses = [public(hs1, pickup_path(new_report_id()), body)[0] for _ in range(31)]
     assert statuses[:30] == [403] * 30
     assert statuses[30] == 429
+
+
+def test_a_recipient_has_more_pickups_than_others_can_make_it_ask_for() -> None:
+    """It asks here for every announcement in this server's name that it takes, forged ones
+    too: as many as this module and the directory take in the name of one server."""
+    config = ROOT / "server" / "directory" / "config" / "example.toml"
+    hourly = tomllib.loads(config.read_text(encoding="utf-8"))["reports"]["per_server_per_hour"]
+    directory = Limit(per_second=hourly / 3600, burst=hourly)
+    for taken in (handover.INBOUND_SERVER_LIMIT, directory):
+        assert handover.PICKUP_LIMIT.burst > taken.burst
+        assert handover.PICKUP_LIMIT.per_second > taken.per_second
 
 
 def test_no_token_is_ever_in_a_path(net: Any) -> None:
@@ -366,7 +393,7 @@ def test_keys_go_when_the_hour_is_over(net: Any) -> None:
     network.settle()
     assert hs1.governance.handovers.holds_keys(report_id)
     hs1.api.clock.advance(TTL_MS)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     assert not hs1.governance.handovers.holds_keys(report_id)
     assert handed_over(hs1, report_id)[0] == ("community_server", THERE, "expired")
 
@@ -393,17 +420,17 @@ def test_an_unreachable_server_is_asked_again_with_backoff(net: Any) -> None:
 
     assert asked() == 1
     hs1.api.clock.advance(29_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     assert asked() == 1
     hs1.api.clock.advance(1_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     assert asked() == 2  # 30 s after the first
     hs1.api.clock.advance(59_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     assert asked() == 2
     network.down.clear()
     hs1.api.clock.advance(1_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     network.settle()
     assert len(inbound(hs2)) == 1
     assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
@@ -415,7 +442,7 @@ def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
     report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
     network.settle()
     hs1.api.clock.advance(TTL_MS - 1)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
     assert inbound(hs2) == []
     assert handed_over(hs1, report_id) == [("peer_server", THERE, "pending")]
@@ -446,7 +473,7 @@ def test_a_pickup_whose_announcement_answer_got_lost_is_not_announced_again(net:
     network.settle()
     for _ in range(10):
         hs1.api.clock.advance(TTL_MS // 10 - 1)
-        resolve(hs1.governance.handovers.run())
+        tick(hs1)
     assert len(quick.announced) == 1
     assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "picked_up")]
 
@@ -459,7 +486,7 @@ def test_a_server_blocked_since_the_report_is_not_told(net: Any) -> None:
     resolve(hs1.governance.blocked.put(THERE, None, 1))
     network.down.clear()
     hs1.api.clock.advance(30_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     network.settle()
     assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
     assert inbound(hs2) == []
@@ -474,7 +501,7 @@ def test_after_a_restart_announcements_go_on_with_new_tokens(net: Any) -> None:
     hs1.governance.handovers._pending.clear()  # what a restart forgets
     network.down.clear()
     hs1.api.clock.advance(30_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     network.settle()
     new = [b["pickup_token"] for _, to, path, b in network.sent if to == THERE]
     assert new[-1] != old
@@ -579,29 +606,12 @@ def test_a_newer_announcement_brings_the_token_that_works(net: Any) -> None:
     status, _ = announce(hs2, announcement(report_id=report_id))
     assert status == 200
     hs1.api.clock.advance(30_000)
-    resolve(hs1.governance.handovers.run())
+    tick(hs1)
     network.settle()
     assert len(inbound(hs2)) == 1
 
 
-def test_too_many_waiting_announcements_are_refused(net: Any) -> None:
-    _, hs2, _, _ = net
-    statuses = [
-        announce(hs2, announcement(), address=f"198.51.100.{i % 250}")[0]
-        for i in range(INBOUND_QUEUE_MAX + 1)
-    ]
-    assert statuses[:INBOUND_QUEUE_MAX] == [200] * INBOUND_QUEUE_MAX
-    assert statuses[-1] == 429
-
-
-def test_announcements_are_limited_per_server(net: Any) -> None:
-    _, hs2, network, _ = net
-    statuses = []
-    for i in range(101):
-        statuses.append(announce(hs2, announcement(), address=f"203.0.113.{i % 250}")[0])
-        network.settle()
-    assert statuses[:100] == [200] * 100
-    assert statuses[100] == 429
+CALLER = Caller("a caller")
 
 
 class Canned:
@@ -610,10 +620,12 @@ class Canned:
     def __init__(self, answer: Any) -> None:
         self.answer = answer
 
-    async def post_json(
+    async def post(
         self, destination: str, path: str, body: Any, timeout_ms: int, max_bytes: int
-    ) -> Any:
-        return self.answer
+    ) -> bytes:
+        if isinstance(self.answer, bytes):
+            return self.answer
+        return json.dumps(self.answer).encode()
 
 
 def copy_of(report_id: str, **overrides: Any) -> dict[str, Any]:
@@ -644,7 +656,7 @@ def test_reports_that_do_not_concern_this_server_are_dropped(
     _, hs2, _, _ = net
     report_id = new_report_id()
     hs2.governance.inbound.federation = Canned(copy_of(report_id, target=target))
-    assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token())) is None
+    assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token(), CALLER)) is None
     assert inbound(hs2) == []
 
 
@@ -672,7 +684,7 @@ def test_a_report_whose_evidence_is_from_elsewhere_is_dropped(
         copy_of(report_id, target=target, evidence=[evidence])
     )
     with caplog.at_level(logging.INFO):
-        assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token())) is None
+        assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token(), CALLER)) is None
     assert inbound(hs2) == []
     assert "dropped: its evidence is not from what it reports" in caplog.text
 
@@ -701,7 +713,7 @@ def test_a_stored_copy_keeps_the_results_of_the_other_server_it_cannot_check(net
         },
     ]
     hs2.governance.inbound.federation = Canned(copy_of(report_id, target=dm(), evidence=results))
-    report = resolve(hs2.governance.inbound.take(HERE, report_id, new_token()))
+    report = resolve(hs2.governance.inbound.take(HERE, report_id, new_token(), CALLER))
     assert report is not None
     # Whatever the copy says, the check is hs1's.
     assert report.evidence == [{**results[0], "verified_by": HERE}]
@@ -970,6 +982,247 @@ def test_twenty_of_the_longest_messages_are_handed_over(net: Any) -> None:
     status, copy = directory_pickup(hs1, directory)
     assert status == 200
     assert [e["content"]["body"] for e in copy["report"]["evidence"]] == [text] * 20
+
+
+@pytest.mark.parametrize("answer", [b"", b"<html>", b"[" * 100_000, b'"\xff"', b"NaN"])
+def test_an_answer_that_is_no_json_is_dropped(
+    net: Any, answer: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, hs2, _, _ = net
+    caplog.set_level(logging.INFO, logger="usir_synapse.governance.handover")
+    hs2.governance.inbound.federation = Canned(answer)
+    assert resolve(hs2.governance.inbound.take(HERE, new_report_id(), new_token(), CALLER)) is None
+    assert "its details are not valid (not JSON)" in caplog.text
+
+
+# ---- Nobody can shut others out ----------------------------------------------------------
+
+EVIL = "evil.example"
+
+
+def slow(world: World) -> Slow:
+    """The servers ``world`` asks from now on answer only when the test says so."""
+    federation = Slow()
+    world.governance.inbound.federation = federation
+    world.governance.handovers.federation = federation
+    return federation
+
+
+def names(federation: Slow) -> list[str]:
+    return [server for server, _ in federation.asked]
+
+
+def test_a_caller_with_slow_servers_keeps_the_others_waiting_for_one_of_them(net: Any) -> None:
+    _, hs2, _, _ = net
+    federation = slow(hs2)
+    for i in range(INBOUND_WAITING_PER_CALLER):
+        assert announce(hs2, announcement(from_server=f"s{i}.{EVIL}"), "203.0.113.66")[0] == 200
+    start(hs2)
+    assert len(federation.asked) == INBOUND_FETCHES
+    # The other server's report comes last, and is fetched next.
+    assert announce(hs2, announcement())[0] == 200
+    start(hs2)
+    assert HERE not in names(federation)
+    federation.answer(*federation.waiting[0])
+    assert names(federation)[-1] == HERE and len(federation.waiting) == INBOUND_FETCHES
+
+
+def test_a_48_of_slow_callers_counts_as_one_in_turn(net: Any) -> None:
+    _, hs2, _, _ = net
+    federation = slow(hs2)
+    for i in range(12):
+        address = f"2001:db8:66:{i:x}::1"
+        assert announce(hs2, announcement(from_server=f"s{i}.{EVIL}"), address)[0] == 200
+    start(hs2)
+    assert announce(hs2, announcement())[0] == 200
+    federation.answer(*federation.waiting[0])
+    assert names(federation)[-1] == HERE
+
+
+def test_no_more_than_so_many_reports_are_fetched_at_once(net: Any) -> None:
+    _, hs2, _, _ = net
+    federation = slow(hs2)
+    for i in range(INBOUND_FETCHES + 3):
+        assert announce(hs2, announcement(), address=f"198.51.100.{i}")[0] == 200
+    start(hs2)
+    for left in (3, 2, 1, 0, 0):
+        assert len(federation.asked) == INBOUND_FETCHES + 3 - left
+        federation.answer(*federation.waiting[0])
+
+
+def test_a_caller_has_so_many_places_the_others_have_theirs(net: Any) -> None:
+    _, hs2, _, _ = net
+    federation = slow(hs2)
+    first = announcement()
+    assert announce(hs2, first)[0] == 200
+    for _ in range(INBOUND_WAITING_PER_CALLER - 1):
+        assert announce(hs2, announcement())[0] == 200
+    start(hs2)  # the ones being fetched keep theirs
+    status, answer = announce(hs2, announcement())
+    assert (status, answer["errcode"]) == (429, "M_LIMIT_EXCEEDED")
+    assert announce(hs2, announcement(), address="203.0.113.8")[0] == 200
+    federation.answer(HERE, pickup_path(first["report_id"]))
+    assert announce(hs2, announcement())[0] == 200
+
+
+def test_there_are_so_many_places_in_all(net: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "INBOUND_WAITING_MAX", 12)
+    _, hs2, _, _ = net
+    slow(hs2)
+    statuses = [announce(hs2, announcement(), address=f"198.51.100.{i}")[0] for i in range(13)]
+    assert statuses == [200] * 12 + [429]
+
+
+def test_nobody_can_use_up_the_announcements_of_another_server(net: Any) -> None:
+    """The name in an announcement is a claim: whoever makes it pays for it. Nor do the
+    pickups that hs2 makes for it, with tokens hs1 never gave out, use up those it needs."""
+    hs1, hs2, network, _ = net
+
+    def flood() -> int:
+        status, _ = announce(hs2, announcement(), address="203.0.113.66")
+        network.settle()
+        hs2.api.clock.advance(1_000)  # what one address may ask at all
+        return status
+
+    statuses = [flood() for _ in range(105)]
+    assert statuses[:100] == [200] * 100 and statuses[-1] == 429
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    assert len(inbound(hs2)) == 1
+
+
+def test_a_server_is_asked_so_often_whoever_announces(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handover, "INBOUND_SERVER_LIMIT", Limit(per_second=0.01, burst=5))
+    _, hs2, _, _ = net
+    statuses = [announce(hs2, announcement(), address=f"198.51.100.{i}")[0] for i in range(6)]
+    assert statuses == [200] * 5 + [429]
+    assert announce(hs2, announcement(from_server=EVIL), address="198.51.100.6")[0] == 200
+
+
+def test_asking_again_for_a_waiting_report_counts_once(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handover, "INBOUND_CALLER_LIMIT", Limit(per_second=0.01, burst=2))
+    _, hs2, _, _ = net
+    slow(hs2)
+    waiting = announcement()
+    for _ in range(5):
+        assert announce(hs2, {**waiting, "pickup_token": new_token()})[0] == 200
+    assert announce(hs2, announcement())[0] == 200
+    assert announce(hs2, announcement())[0] == 429
+
+
+def test_a_caller_fills_the_database_with_so_much_a_day(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, hs2, _, _ = net
+
+    def hand_over(comment: str, address: str) -> int:
+        body = announcement(from_server=EVIL)
+        copy = copy_of(body["report_id"], from_server=EVIL, comment=comment)
+        hs2.governance.inbound.federation = Canned(copy)
+        status, _ = announce(hs2, body, address)
+        hs2.api.advance(0)
+        return status
+
+    size = len(json.dumps(copy_of(new_report_id(), from_server=EVIL, comment="x" * 500)))
+    monkeypatch.setattr(handover, "INBOUND_BYTES", Budget(2 * size, 24 * 60 * 60 * 1000))
+    mine, other = "203.0.113.66", "203.0.113.8"
+    # What is dropped takes no room.
+    assert [hand_over("\x00", mine) for _ in range(3)] == [200] * 3 and inbound(hs2) == []
+    assert [hand_over("x" * 500, mine) for _ in range(3)] == [200, 200, 429]
+    assert hand_over("x" * 500, other) == 200
+    assert len(inbound(hs2)) == 3
+    hs2.api.clock.advance(24 * 60 * 60 * 1000)
+    assert hand_over("x" * 500, mine) == 200
+
+
+def test_reports_are_taken_apart_one_at_a_time(net: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each can take many times its size in memory until it is stored."""
+    _, hs2, _, _ = net
+    federation = slow(hs2)
+    parsed: list[bytes] = []
+
+    def parse(body: bytes) -> Any:
+        parsed.append(body)
+        return json.loads(body)
+
+    storing: list[defer.Deferred[bool]] = []
+
+    async def insert_inbound(report: Any) -> bool:
+        storing.append(defer.Deferred())
+        return await storing[-1]
+
+    monkeypatch.setattr(handover.fed, "parse", parse)
+    monkeypatch.setattr(hs2.governance.reports.store, "insert_inbound", insert_inbound)
+    announced = [announcement() for _ in range(2)]
+    for body in announced:
+        assert announce(hs2, body)[0] == 200
+    start(hs2)
+    for body in announced:
+        report_id = body["report_id"]
+        federation.answer(HERE, pickup_path(report_id), copy_of(report_id))
+    assert (len(parsed), len(storing)) == (1, 1)
+    storing[0].callback(True)
+    assert (len(parsed), len(storing)) == (2, 2)
+
+
+def test_a_made_up_name_makes_this_server_ask_once(net: Any) -> None:
+    """Not its /version as well, which nobody has to limit."""
+    _, hs2, network, _ = net
+    assert announce(hs2, announcement(from_server=EVIL))[0] == 200
+    network.settle()
+    assert [(to, path.endswith("/pickup")) for _, to, path, _ in network.sent] == [(EVIL, True)]
+    assert hs2.governance.probe.known(EVIL) is None
+    assert not any("governance_probe" in (c.desc or "") for c in hs2.api.delayed_calls)
+
+
+def test_a_slow_recipient_holds_up_its_own_reports_only(net: Any) -> None:
+    hs1, _, _, directory = net
+    federation = slow(hs1)
+    for _ in range(3):
+        submit(hs1, report_body(community(), room(OPEN, "$spam")))
+    start(hs1)
+    # hs2 has not answered yet: the directory knows of all three, hs2 is asked once.
+    assert len(directory.announced) == 3
+    assert federation.asked == [(THERE, ANNOUNCE_PATH)]
+    tick(hs1)
+    assert len(federation.asked) == 1
+    for asked in (2, 3, 3):
+        federation.answer(THERE, ANNOUNCE_PATH, {"v": 1})
+        assert len(federation.asked) == asked
+
+
+def test_what_is_due_again_reaches_each_recipient_at_once(net: Any) -> None:
+    hs1, _, network, directory = net
+    network.down.add(THERE)
+    directory.answer = 503
+    submit(hs1, report_body(community(), room(OPEN, "$spam")))
+    network.settle()
+    assert len(directory.announced) == 1
+    directory.answer = 202
+    federation = slow(hs1)
+    hs1.api.clock.advance(30_000)
+    resolve(hs1.governance.handovers.run())
+    start(hs1)
+    assert federation.waiting == [(THERE, ANNOUNCE_PATH)] and len(directory.announced) == 2
+
+
+def test_a_recipient_without_an_answer_is_asked_for_the_others_too(net: Any) -> None:
+    hs1, _, _, _ = net
+    federation = slow(hs1)
+    for _ in range(2):
+        submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    start(hs1)
+    federation.answer(THERE, ANNOUNCE_PATH)
+    federation.answer(THERE, ANNOUNCE_PATH)
+    assert len(federation.asked) == 2 and federation.waiting == []
+    hs1.api.clock.advance(30_000)
+    resolve(hs1.governance.handovers.run())
+    start(hs1)
+    assert len(federation.asked) == 3
 
 
 # ---- The log ------------------------------------------------------------------------------

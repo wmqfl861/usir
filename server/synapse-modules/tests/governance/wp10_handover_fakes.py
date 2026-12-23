@@ -9,13 +9,15 @@ as Synapse's federation client would after the Matrix discovery; a server named 
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from synapse.api.errors import SynapseError
+from twisted.internet import defer
 from wp10_report_fakes import HERE, THERE, World
 
 from usir_synapse.common.router import Group
-from usir_synapse.common.testing import FakeRequest
+from usir_synapse.common.testing import FakeRequest, started
 from usir_synapse.governance.handover import PeerError
 
 #: The address the other server's requests come from (documentation range).
@@ -72,10 +74,39 @@ class Client:
         self._network = network
         self._origin = origin
 
-    async def post_json(
+    async def post(
         self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
-    ) -> Any:
-        return await self._network.post(self._origin, destination, path, body)
+    ) -> bytes:
+        answer = await self._network.post(self._origin, destination, path, body)
+        return json.dumps(answer).encode()
+
+
+class Slow:
+    """A federation whose servers answer when the test says so."""
+
+    def __init__(self) -> None:
+        #: (server, path) of every request, in the order they were made.
+        self.asked: list[tuple[str, str]] = []
+        self._waiting: dict[tuple[str, str], defer.Deferred[bytes]] = {}
+
+    async def post(
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
+    ) -> bytes:
+        self.asked.append((destination, path))
+        answer = self._waiting[destination, path] = defer.Deferred()
+        return await answer
+
+    @property
+    def waiting(self) -> list[tuple[str, str]]:
+        return list(self._waiting)
+
+    def answer(self, server: str, path: str, answer: Any = None) -> None:
+        """Ends one request: with this JSON, or without an answer."""
+        waiting = self._waiting.pop((server, path))
+        if answer is None:
+            waiting.errback(PeerError(None))
+        else:
+            waiting.callback(json.dumps(answer).encode())
 
 
 class Directory:
@@ -91,6 +122,19 @@ class Directory:
             raise PeerError(self.answer)
 
 
+def start(world: World) -> None:
+    """Starts what is scheduled for now, also what that schedules in turn, without waiting
+    for its end."""
+    while due := [
+        call
+        for call in world.api.delayed_calls
+        if call.active() and call.due_ms <= world.api.clock.now_ms
+    ]:
+        for call in due:
+            call.called = True
+            started(call.func(*call.args))
+
+
 def servers(**options: Any) -> tuple[World, World, Network, Directory]:
     """hs1 and hs2 on one network, hs1 with the directory."""
     hs1 = World(**options)
@@ -102,4 +146,14 @@ def servers(**options: Any) -> tuple[World, World, Network, Directory]:
     return hs1, hs2, network, directory
 
 
-__all__ = ["HERE", "PEER_ADDRESS", "THERE", "Client", "Directory", "Network", "servers"]
+__all__ = [
+    "HERE",
+    "PEER_ADDRESS",
+    "THERE",
+    "Client",
+    "Directory",
+    "Network",
+    "Slow",
+    "servers",
+    "start",
+]

@@ -437,6 +437,36 @@ export const OVERVIEW_TEXT = {
   unavailable: "读不到",
 } as const;
 
+/**
+ * The version of the server (update-notice.tsx). The steps and the address are those of
+ * the letter it sends its operator (usir_synapse/auth/texts/update_email.zh.txt).
+ */
+export const UPDATE_TEXT = {
+  missing: "这台服务器缺安全更新。",
+  missingWhy: (own: number, newest: number, date: string) =>
+    `装着的是第 ${own} 版，最新的是第 ${newest} 版（${date}）。漏洞怎么回事已经公开，升级之前，别人可能用它攻击这台服务器，请今天就升级。`,
+  how: "怎样升级",
+  run: "登录到服务器上，再运行一次安装脚本，不用带选项：",
+  commands:
+    "curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh\nsudo bash install.sh",
+  runHint:
+    "安装时用 --home 换过目录的，这次也要带上。脚本先做一次备份；数据和设置不变，服务中断不到一分钟。升级以后刷新这个网页，提示就没有了。",
+  releases: "版本记录：每个版本改了什么",
+  releasesUrl: "https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md",
+  title: "服务器的版本",
+  installed: (release: number, date: string) => `装着的是第 ${release} 版（${date}）。`,
+  insecure: "缺安全更新，见页面最上面的提示。",
+  newer: (release: number, date: string) =>
+    `有更新的版本：第 ${release} 版（${date}），不是安全更新，有空时升级。`,
+  newest: (time: string) => `没有更新的版本，${time} 查过。`,
+  unknown:
+    "还没有查到最新的是哪一版。装好以后约一小时查第一次；过了很久还是这样，多半是服务器连不上 GitHub，请自己留意版本记录。",
+  stale: (time: string) =>
+    `${time} 以后没有再查到过，多半是服务器连不上 GitHub。这期间可能有安全更新，请自己留意版本记录。`,
+  unwatched:
+    "这台服务器不查有没有新版本，有安全更新时这里也不会提示，请自己留意版本记录。要它每天查，运行安装脚本时加上 --update-check yes。",
+} as const;
+
 /** What to tell the operator about a failed call on the tunables. */
 export function configNotice(error: unknown): string {
   if (error instanceof ApiError && error.errcode === "M_INVALID_PARAM") {

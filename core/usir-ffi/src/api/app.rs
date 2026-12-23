@@ -7,7 +7,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::UsirError;
+use usir_community::view::CommunityRef;
+use usir_security::links::Site;
+use usir_security::links::entry::{Entry, LinkKind as Kind, Step};
+use usir_types::{RoomId, UsirError};
 
 use crate::api::auth::AuthApi;
 use crate::api::backup::BackupApi;
@@ -326,9 +329,11 @@ pub enum LinkTarget {
     /// shows the whole of it, with `host` standing out, and opens it in the
     /// browser when the user says so.
     Web {
-        /// The address.
+        /// The address as the browser reads it, in ASCII: what the app shows
+        /// is what opens.
         url: String,
-        /// The host in it.
+        /// The host in it. A name in letters that ASCII does not have begins
+        /// with `xn--`, so one that only looks like another does not.
         host: String,
     },
     /// It does nothing here; the app never opens it. For a
@@ -426,14 +431,65 @@ impl UsirApp {
     /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
     /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
     /// (`Unsupported`) for the QR code of a new phone whose app is newer or
-    /// older: the app asks the user to update both; with
-    /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
-    /// from is gone; and with `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`)
-    /// when the login service that the user is logging in with right now
-    /// sent them back without an answer.
+    /// older: the app asks the user to update both. The same code comes with
+    /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
+    /// is in a format that this app does not know
+    /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
+    /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+    /// member that the user came from is gone, and with
+    /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
+    /// that the user is logging in with right now sent them back without an
+    /// answer.
     pub async fn open_link(&self, link: String, entry: LinkEntry) -> Result<LinkTarget, UsirError> {
-        let _ = (link, entry);
-        Err(UsirError::unsupported("links are not supported yet"))
+        let came_in = match entry {
+            LinkEntry::InPersonScan { .. } => Entry::InPersonScan,
+            LinkEntry::MigrationScan => Entry::MigrationScan,
+            LinkEntry::Scan => Entry::Scan,
+            LinkEntry::Opened => Entry::Opened,
+            LinkEntry::Paste => Entry::Paste,
+        };
+        let own = self.core.user_id();
+        match Site::OFFICIAL.step(&link, came_in, own.as_deref())? {
+            Step::Profile {
+                user_id,
+                server_name,
+                ask_first,
+            } => Ok(LinkTarget::User {
+                user_id,
+                server_name,
+                ask_first,
+            }),
+            Step::Preview {
+                server_name,
+                space_id,
+                ask_first,
+            } => Ok(LinkTarget::Community {
+                community_id: CommunityRef {
+                    server_name: server_name.clone(),
+                    space_id: RoomId::new(space_id),
+                }
+                .id(),
+                server_name,
+                ask_first,
+            }),
+            // Both need the account, which is not wired in yet.
+            Step::VerifyInPerson { .. } => Err(UsirError::unsupported("verifying in person is not implemented yet")),
+            Step::Migrate(_) => Err(UsirError::unsupported("moving to a new phone is not implemented yet")),
+            // No login waits for one until logging in is implemented.
+            Step::LoginCallback(_) => Ok(LinkTarget::NotHere {
+                kind: LinkKind::LoginCallback,
+            }),
+            Step::Web { url, host } => Ok(LinkTarget::Web { url, host }),
+            Step::NotHere(kind) => Ok(LinkTarget::NotHere {
+                kind: match kind {
+                    Kind::User => LinkKind::User,
+                    Kind::Community => LinkKind::Community,
+                    Kind::Migration => LinkKind::Migration,
+                    Kind::LoginCallback => LinkKind::LoginCallback,
+                    Kind::Other => LinkKind::Other,
+                },
+            }),
+        }
     }
 
     /// The app went to the foreground (`true`) or the background.

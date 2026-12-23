@@ -32,13 +32,17 @@ impl Core {
                 }
                 self.answers.push(Answer::Unit(reply, result));
             }
-            Command::CheckPeer(id, reply) => {
+            Command::Open(id, reply) => {
                 let peer = self.chat(&id).map(|chat| chat.peer.clone());
                 let result = peer.map(|peer| self.check_again(&peer));
                 // Nothing says when an account that is too many has left.
                 self.refresh(&id).await;
-                self.answers.push(Answer::Unit(reply, result));
+                self.show_chat(&id);
+                // Not with the others: the user may read the messages also
+                // when nothing can be saved.
+                let _ = reply.send(result);
             }
+            Command::Close(id) => self.hide_chat(&id),
             Command::Send {
                 chat,
                 content,
@@ -105,7 +109,7 @@ impl Core {
                     let registered = self.registered(&peer).map(|r| r.master_key.clone());
                     let overdue = self.is_overdue(&peer);
                     let open = self.remote().open(peer, registered, overdue);
-                    self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)).boxed());
+                    self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)));
                 }
             }
             Ok(Some(id)) => self.answers.push(Answer::Chat(reply, Ok(id))),
@@ -288,6 +292,9 @@ impl Core {
         };
         self.blocks.insert(user.clone(), block);
         self.unsaved.insert(Kept::Block(user.clone()));
+        for id in self.with_peer(&user) {
+            self.part(&id);
+        }
         // Its requests that do not show yet never will.
         for room in keys_where(&self.invites, |invite| invite.inviter == user) {
             self.forget_invite(&room);

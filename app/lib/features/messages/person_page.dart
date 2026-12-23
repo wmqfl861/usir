@@ -15,7 +15,6 @@ import 'compose_request_page.dart';
 import 'contact_texts.dart';
 import 'identity_panel.dart';
 import 'l10n/messages_localizations.dart';
-import 'person_header.dart';
 import 'private_chat_page.dart';
 
 /// What the link or the QR code of a person opens: which account it is,
@@ -89,11 +88,11 @@ class _PersonPageState extends State<PersonPage> {
     return UsirPage(
       title: texts.messagesPerson,
       children: [
-        PersonHeader(
+        ProfileHeader(
           avatar: Avatar(
             id: _userId,
             name: chat?.peerName,
-            size: PersonHeader.avatarSize,
+            size: ProfileHeader.avatarSize,
           ),
           name: chat == null ? null : chatName(context, chat),
         ),

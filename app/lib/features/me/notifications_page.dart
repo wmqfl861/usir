@@ -7,7 +7,6 @@ import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../common/common.dart';
-import '../messages/lookups.dart';
 import 'l10n/me_localizations.dart';
 import 'setting_rows.dart';
 

@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 from synapse.api.errors import HttpResponseException, RequestSendFailed, SynapseError
 from synapse.types import UserID
+from synapse.types.state import StateFilter
 from synapse.util.clock import Clock
 from twisted.internet import defer, task
+from wp2_fakes import assert_read_in_part
 
 from usir_synapse.common.testing import FakeClock, resolve, started
 from usir_synapse.community import crossings
@@ -21,6 +23,8 @@ from usir_synapse.community import crossings
 HERE, THERE = "hs1.usir.test", "hs2.usir.test"
 ANN, BOB, LOCAL = f"@ann:{THERE}", f"@bob:{THERE}", f"@cat:{HERE}"
 CHANNEL, OTHER, PRIVATE = "!channel", "!other", "!private"
+#: A channel of a community on the other server.
+THEIRS = "!theirs"
 #: What the reconciler's invitations say about someone without a name.
 NAMELESS: dict[str, Any] = {"displayname": None, "avatar_url": None}
 
@@ -49,10 +53,40 @@ class Server:
         self.requests: list[tuple[tuple[Any, ...], defer.Deferred[Any]]] = []
         client = SimpleNamespace(default_timeout_seconds=60, put_json=self.put_json)
         self.transport = SimpleNamespace(client=client, send_invite_v2=self.usual_request)
+        #: Rooms with a user of this server in them, and those it does not know in full yet.
+        self.rooms: set[str] = set()
+        self.partial: set[str] = set()
+        #: What this server's users were last told about themselves in a room, and what is
+        #: part of the room: (membership, event ID) and event ID.
+        self.told: dict[tuple[str, str], tuple[str, str]] = {}
+        self.state: dict[tuple[str, str], str] = {}
         self.joins = crossings.JoinsUnderWay(lambda: self.now.now_ms)
         crossings.install(
             SimpleNamespace(_hs=self), self.joins, lambda room_id: room_id in (CHANNEL, OTHER)
         )
+
+    def get_datastores(self) -> Any:
+        return SimpleNamespace(main=self)
+
+    def get_storage_controllers(self) -> Any:
+        return SimpleNamespace(state=self)
+
+    async def is_host_joined(self, room_id: str, host: str) -> bool:
+        assert host == HERE
+        return room_id in self.rooms
+
+    async def is_partial_state_room(self, room_id: str) -> bool:
+        return room_id in self.partial
+
+    async def get_local_current_membership_for_user_in_room(
+        self, user_id: str, room_id: str
+    ) -> tuple[str | None, str | None]:
+        return self.told.get((room_id, user_id), (None, None))
+
+    async def get_current_state_ids(self, room_id: str, only: StateFilter) -> dict[Any, str]:
+        [(event_type, user_id)] = only.concrete_types()
+        found = self.state.get((room_id, user_id))
+        return {} if found is None else {(event_type, user_id): found}
 
     def get_room_member_handler(self) -> Any:
         return self.members
@@ -134,6 +168,54 @@ def test_a_join_follows_the_invitation_that_is_on_its_way() -> None:
     assert server.reactor.getDelayedCalls() == []  # nothing left that would time out
 
 
+def accepted(server: Server, room_id: str = THEIRS, user_id: str = LOCAL) -> defer.Deferred[Any]:
+    """A user of this server joins a room, being invited as far as they were told."""
+    server.told[(room_id, user_id)] = ("invite", "$invitation")
+    server.signature.callback(None)
+    target = UserID.from_string(user_id)
+    return started(server.members.update_membership(None, target, room_id, "join"))
+
+
+def test_whoever_accepts_an_invitation_waits_until_it_is_part_of_the_room() -> None:
+    server = Server()
+    server.rooms.add(THEIRS)
+    server.state[(THEIRS, LOCAL)] = "$removal"  # they were there before
+    join = accepted(server)
+    server.reactor.advance(1)
+    assert not join.called
+    server.state[(THEIRS, LOCAL)] = "$invitation"
+    server.reactor.advance(0.1)
+    assert resolve(join) == ("$change", 7)
+    assert server.reactor.getDelayedCalls() == []
+
+
+@pytest.mark.parametrize("why", ["not in the room", "not all of it", "ours", "withdrawn"])
+def test_a_join_does_not_wait_where_that_changes_nothing(why: str) -> None:
+    server = Server()
+    room_id = CHANNEL if why == "ours" else THEIRS
+    if why != "not in the room":
+        server.rooms.add(room_id)
+    if why == "not all of it":
+        server.partial.add(room_id)
+    join = accepted(server, room_id)
+    if why == "withdrawn":
+        assert not join.called
+        server.told[(room_id, LOCAL)] = ("leave", "$withdrawal")
+        server.reactor.advance(0.1)
+    assert resolve(join) == ("$change", 7)
+
+
+def test_an_invitation_that_does_not_arrive_keeps_a_join_waiting_for_seconds_only() -> None:
+    server = Server()
+    server.rooms.add(THEIRS)
+    join = accepted(server)
+    for _ in range(crossings.ACCEPTED_S * 10 - 1):
+        server.reactor.advance(0.1)
+    assert not join.called
+    server.reactor.advance(0.1)
+    assert resolve(join) == ("$change", 7)
+
+
 def test_a_join_waits_for_nothing_else() -> None:
     server = Server()
     server.invite(ANN, OTHER)
@@ -210,10 +292,11 @@ def test_a_room_does_not_wait_long_for_a_signature() -> None:
     with pytest.raises(RequestSendFailed):
         resolve(signed)
     # The request goes on, for as long as usual: an answer shows that the server is up.
-    [(request, answer)] = server.requests
-    path = "/_matrix/federation/v2/invite/%21channel/%24an%2Fevent"
-    options = {"data": {"event": 1}, "ignore_backoff": True, "timeout": 60_000}
-    assert request == (THERE, path, options)
+    [((destination, path, options), answer)] = server.requests
+    assert destination == THERE
+    assert path == "/_matrix/federation/v2/invite/%21channel/%24an%2Fevent"
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"data": {"event": 1}, "ignore_backoff": True, "timeout": 60_000}
     answer.callback({"event": 2})
     assert server.reactor.getDelayedCalls() == []
 

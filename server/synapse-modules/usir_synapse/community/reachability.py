@@ -36,6 +36,7 @@ from usir_synapse.common.policy import Policy
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Call
 from usir_synapse.common.shared import SharedCalls
+from usir_synapse.community.answers import SmallObject
 from usir_synapse.community.events import is_server_name
 
 VERSION_PATH = "/_matrix/federation/v1/version"
@@ -140,7 +141,11 @@ def synapse_probe(api: Any) -> Probe:
         client = api._hs.get_federation_http_client()
         try:
             await client.get_json(
-                server_name, VERSION_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True
+                server_name,
+                VERSION_PATH,
+                timeout=PROBE_TIMEOUT_MS,
+                ignore_backoff=True,
+                parser=SmallObject(),
             )
         except HttpResponseException:
             return True  # it answered

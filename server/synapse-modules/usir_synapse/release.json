@@ -1,7 +1,7 @@
 {
   "v": 1,
-  "release": 1,
-  "security": 1,
+  "release": 3,
+  "security": 3,
   "date": "2026-12-23",
   "components": {
     "synapse": "1.167.1",

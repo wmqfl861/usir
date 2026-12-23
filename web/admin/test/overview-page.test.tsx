@@ -59,10 +59,13 @@ function show(
   server: FakeServer,
   onNavigate: (to: string) => void = () => {},
   onSessionEnded: () => void = () => {},
+  readUpdates: () => void = () => {},
 ) {
   render(
     <OverviewPage
       api={new AdminApi(server.fetch)}
+      updates={null}
+      readUpdates={readUpdates}
       onSessionEnded={onSessionEnded}
       onNavigate={onNavigate}
     />,
@@ -143,8 +146,10 @@ describe("the overview", () => {
   it("reads everything again", async () => {
     const server = new FakeServer();
     answerAll(server, { email: true });
-    show(server);
+    const readUpdates = vi.fn();
+    show(server, undefined, undefined, readUpdates);
     await vi.waitFor(() => expect(count("servers")).toBe("1"));
+    expect(readUpdates).not.toHaveBeenCalled();
 
     server.answer("GET", SERVERS, 200, { v: 1, items: items(3) });
     page.click(page.button(C.reload));
@@ -153,6 +158,7 @@ describe("the overview", () => {
     for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CONFIG]) {
       expect(server.callsTo("GET", url)).toHaveLength(2);
     }
+    expect(readUpdates).toHaveBeenCalledOnce();
   });
 
   it("leaves the page when the session ended", async () => {

@@ -12,10 +12,10 @@ from wp2_fakes import SERVICE, Server, start_server
 
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
-from usir_synapse.community import plan
+from usir_synapse.community import matrix, plan
 from usir_synapse.community.crossings import JOIN_MS
 from usir_synapse.community.joins import KIND_STATE
-from usir_synapse.community.matrix import StateEvent
+from usir_synapse.community.matrix import ActionFailed, StateEvent
 from usir_synapse.community.reconciler import RETRY_MIN_MS, Reconciler
 
 OWNER = "@owner:hs1.usir.test"
@@ -517,6 +517,98 @@ def test_a_new_channel_takes_in_everyone_at_once() -> None:
     assert all("books" not in entry["channels"] for entry in status.get("pending_invites", []))
 
 
+def rename(server: Server, room_id: str, user: str, name: str) -> None:
+    """Someone shows with another name in a room from now on, as Synapse writes it into every
+    room of a user whose profile changes, and the app for a nickname in a community."""
+    if server.api.is_mine(user):
+        change = server.api.update_room_membership
+        resolve(change(user, user, room_id, "join", {"displayname": name}))
+    else:
+        server.api.remote(user, user, room_id, "join", displayname=name)
+
+
+def test_a_new_name_does_not_undo_that_someone_left_a_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    bob, kim = member_join(server, space_id, "bob"), "@kim:hs2.usir.test"
+    server.api.remote(kim, kim, space_id, "join")
+    server.settle()
+    general = server.api.room(channels(server, space_id)["general"])
+    server.api.remote(kim, kim, general.room_id, "join")
+    resolve(server.api.update_room_membership(bob, bob, general.room_id, "leave"))
+    server.api.remote(kim, kim, general.room_id, "leave")
+    for name in ("新名字", "又一个"):
+        server.api.clock.advance(MINUTE)
+        rename(server, space_id, bob, name)
+        rename(server, space_id, kim, name)
+        server.settle()
+        assert (general.membership(bob), general.membership(kim)) == ("leave", "leave")
+    restarted = server.restart()
+    restarted.settle()
+    assert (general.membership(bob), general.membership(kim)) == ("leave", "leave")
+    # Whoever comes back into the community gets all channels again.
+    resolve(restarted.api.update_room_membership(bob, bob, space_id, "leave"))
+    restarted.settle()
+    member_join(restarted, space_id, "bob")
+    rename(restarted, space_id, bob, "回来了")
+    restarted.settle()
+    assert general.membership(bob) == "join"
+
+
+def test_nobody_has_the_reconciler_look_back_over_names_without_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = start_server()
+    space_id, kim = server.create_community("owner"), "@kim:hs2.usir.test"
+    joined = server.api.remote(kim, kim, space_id, "join")
+    for number in range(5):
+        rename(server, space_id, kim, str(number))
+    rooms, key = server.community.rooms, (plan.MEMBER, kim)
+    latest = resolve(rooms.state(space_id, [key]))[key]
+    assert resolve(rooms.entered(latest)).event_id == joined.event_id
+    monkeypatch.setattr(matrix, "MAX_NAMES", 3)
+    assert resolve(rooms.entered(latest)).content["displayname"] == "1"
+
+
+def test_a_new_name_starts_no_new_wait_for_an_invitation() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="approval")
+    judy = member_join(server, space_id, "judy")
+    server.settle()
+    space = server.api.room(space_id)
+
+    def waiting() -> list[dict[str, Any]]:
+        entries = space.content(ev.STATUS)["pending_invites"]
+        return [entry for entry in entries if entry["user_id"] == judy]
+
+    before = waiting()
+    assert len(before) == 1
+    server.api.clock.advance(MINUTE)
+    rename(server, space_id, judy, "新名字")
+    server.settle()
+    assert waiting() == before
+
+    # She is there before the next channel is, so she waits for nobody to get into it, also
+    # when she changes her name before it is her turn.
+    def renamed_before(_sender: str, target: str, room_id: str, change: str) -> bool:
+        if (target, change) != (judy, "join") or room_id == space_id:
+            return False
+        server.api.clock.advance(1000)
+        rename(server, space_id, judy, "又一个")
+        return True
+
+    server.api.membership_failures.append((renamed_before, SynapseError(500, "busy", "M_UNKNOWN")))
+    room_id, _ = add_channel(server, space_id, "books")
+    assert server.api.membership_failures == []
+    books = server.api.room(room_id)
+    assert books.membership(judy) == "join"
+    assert books.content(plan.MEMBER, judy)["displayname"] == "又一个"
+    assert books.content(plan.MEMBER, judy)[ev.CAUSE_FIELD] == ev.cause(
+        space.state[(ev.CHANNELS, "")].event_id
+    )
+    assert waiting() == before
+
+
 MINUTE = 60_000
 DAY = 1440 * MINUTE
 
@@ -549,20 +641,22 @@ def add_channel(server: Server, space_id: str, key: str) -> tuple[str, dict[str,
     return channels(server, space_id)[key], before
 
 
-def test_a_removed_channel_is_emptied_and_its_room_deleted_minutes_later() -> None:
+def test_a_removed_channel_falls_silent_and_goes_minutes_later_with_everyone_in_it() -> None:
     server = start_server()
     space_id = server.create_community("owner")
     alice = member_join(server, space_id, "alice")
     games, without = add_channel(server, space_id, "games")
-    assert server.api.room(games).membership(alice) == "join"
+    assert can_write(server, alice, games)
+    calls = len(server.api.membership_calls)
     write(server, OWNER, space_id, ev.CHANNELS, without)
     server.settle()
     assert "games" not in channels(server, space_id)
     assert server.api.room(space_id).content(plan.SPACE_CHILD, games) == {}
-    # Everyone is out and cannot come back; phones that are syncing still learn of it.
-    assert server.api.room(games).members() == {SERVICE}
-    with pytest.raises(SynapseError):
-        resolve(server.api.update_room_membership(alice, alice, games, "join"))
+    assert not can_write(server, alice, games) and not can_write(server, OWNER, games)
+    # Taking thousands of people out one by one would take minutes.
+    assert server.api.membership_calls[calls:] == []
+    assert server.api.room(games).members() == {SERVICE, OWNER, alice}
+    # Phones that are syncing learn that it is over before it goes.
     assert delete_ended(server, 9 * MINUTE) == []
     server = server.restart()
     server.settle()
@@ -573,22 +667,55 @@ def test_a_removed_channel_is_emptied_and_its_room_deleted_minutes_later() -> No
     assert delete_ended(server, 10 * MINUTE) == []
 
 
-def test_a_removed_channel_with_someone_still_in_it_is_not_deleted_yet() -> None:
+def test_a_removed_channel_that_does_not_fall_silent_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     server = start_server()
     space_id = server.create_community("owner")
     alice = member_join(server, space_id, "alice")
     games, without = add_channel(server, space_id, "games")
-    fails = refuse_kick(server, alice, games)
+    send_state = server.community.rooms.send_state
+    tries: list[int] = []
+
+    async def fails_at_first(sender: str, room_id: str, event_type: str, *rest: Any) -> str:
+        if (room_id, event_type) == (games, plan.PL):
+            tries.append(server.api.clock.now_ms)
+            if len(tries) <= 3:
+                raise ActionFailed("send_state", 500, "M_UNKNOWN", None)
+        return await send_state(sender, room_id, event_type, *rest)
+
+    monkeypatch.setattr(server.community.rooms, "send_state", fails_at_first)
     write(server, OWNER, space_id, ev.CHANNELS, without)
-    server.api.advance(MINUTE)
-    assert server.api.room(games).members() == {SERVICE, alice}
+    server.api.advance(server.community.reconciler.debounce_ms)
+    assert can_write(server, alice, games)
+    server.settle()  # nothing else happens in the community meanwhile
     assert not can_write(server, alice, games)
-    assert delete_ended(server, 10 * MINUTE) == []
-    fails["on"] = False
-    server.settle(horizon_ms=60 * MINUTE)  # a retry waits an hour at most
-    assert server.api.room(games).members() == {SERVICE}
-    assert delete_ended(server, 9 * MINUTE) == []
-    assert delete_ended(server, MINUTE) == [games]
+    gaps = [b - a for a, b in itertools.pairwise(tries)]
+    assert gaps == [RETRY_MIN_MS, 2 * RETRY_MIN_MS, 4 * RETRY_MIN_MS]
+    # It counts as over from then on.
+    since = server.api.clock.now_ms - tries[-1]
+    assert delete_ended(server, 10 * MINUTE - since - 1) == []
+    assert delete_ended(server, 1) == [games]
+
+
+def test_other_servers_do_not_keep_invitations_to_a_removed_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    carol, dave = "@carol:hs2.usir.test", "@dave:hs2.usir.test"
+    for user in (carol, dave):
+        server.api.remote(user, user, space_id, "join")
+    games, without = add_channel(server, space_id, "games")
+    server.api.remote(dave, dave, games, "join")
+    write(server, OWNER, space_id, ev.CHANNELS, without)
+    server.settle()
+    room = server.api.room(games)
+    assert (room.membership(carol), room.membership(dave)) == ("invite", "join")
+    calls = len(server.api.membership_calls)
+    assert delete_ended(server, 10 * MINUTE) == [games]
+    assert server.api.membership_calls[calls:] == [(SERVICE, carol, games, "kick")]
+    removal = room.state[(plan.MEMBER, carol)]
+    listing = server.api.room(space_id).state[(ev.CHANNELS, "")]
+    assert removal.content[ev.CAUSE_FIELD]["event_id"] == listing.event_id
 
 
 def test_a_room_that_could_not_be_deleted_is_tried_again() -> None:

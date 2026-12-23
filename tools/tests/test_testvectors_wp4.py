@@ -1828,7 +1828,10 @@ def test_backup_passwords_normalize_and_derive_with_openssl() -> None:
         got = _backup_password(case["password"])
         assert (got.hex(), got.decode("utf-8")) == (case["utf8_hex"], case["normalized"]), case["id"]
         assert case["chars"] == len(case["normalized"]), case["id"]
-        assert case["enough_for_export"] == (case["chars"] >= 12), case["id"]
+        kinds = {unicodedata.category(character) for character in case["normalized"]}
+        simple = kinds <= {"Nd", "Nl", "No"} or len(set(case["normalized"])) < 3
+        as_new = "too_short" if case["chars"] < 12 else "too_simple" if simple else "fine"
+        assert case["for_export"] == as_new, case["id"]
     for case in data["derive"]:
         start = b"usir-backup-v1\n" + case["m_kib"].to_bytes(4, "big") + case["t"].to_bytes(4, "big")
         start += bytes.fromhex(case["salt_hex"])

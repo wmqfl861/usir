@@ -136,6 +136,14 @@ export interface DeletionWords {
   confirmGo: string;
   cancel: string;
   doneTitle: string;
+  /**
+   * After an account that was verified at Google or Apple is gone: the server keeps no
+   * token of Apple's to revoke, so only its owner can take U社 off Apple's list. Apple
+   * asks for exactly this (TN3194), with the address of its own instructions.
+   */
+  doneApple: string;
+  doneAppleLink: string;
+  doneAppleUrl: string;
   noScript: string;
 
   working: (tries: number) => string;
@@ -238,6 +246,10 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     confirmGo: "注销这个账号",
     cancel: "不注销了",
     doneTitle: "账号已经注销",
+    doneApple:
+      "用 Apple 注册的，还有一步要你自己做：Apple 那边仍然记着你在 U社 用过“通过 Apple 登录”，服务器去不掉。在 iPhone 上打开“设置”，点你的名字，点“通过 Apple 登录”，选 U社，再点“删除”。",
+    doneAppleLink: "Apple 的说明",
+    doneAppleUrl: "https://support.apple.com/zh-cn/102571",
     noScript:
       "这个页面要用 JavaScript 和服务器核对身份。也可以在 App 里注销：打开 U社，在“我的”里选“注销账号”。",
 
@@ -339,6 +351,10 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     confirmGo: "Delete this account",
     cancel: "Keep my account",
     doneTitle: "Account deleted",
+    doneApple:
+      "If you registered with Apple, one step is left that only you can take: U社 is still on Apple's list of the apps you sign in to with Apple, and the server cannot take it off. On your iPhone, open Settings, tap your name, tap Sign in with Apple, choose U社 and tap Delete.",
+    doneAppleLink: "Apple's instructions",
+    doneAppleUrl: "https://support.apple.com/en-us/102571",
     noScript:
       "This page needs JavaScript to check with the server that it is you. You can also delete your account in the app: open U社, go to Me and choose Delete account.",
 

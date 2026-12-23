@@ -11,5 +11,597 @@
   "communitiesEmpty": "还没有加入社群",
   "@communitiesEmpty": {
     "description": "Shown on the Communities page while the account belongs to no community."
+  },
+  "communitiesEmptyHint": "打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。",
+  "@communitiesEmptyHint": {
+    "description": "Below communitiesEmpty: how to join a community."
+  },
+  "communitiesReadOnly": "这部手机现在只能查看，不能加入社群，也不能发送。",
+  "@communitiesReadOnly": {
+    "description": "A line at the top of a page while the account can be read but not used, for example after a login on another phone."
+  },
+  "communitiesInvitations": "邀请",
+  "@communitiesInvitations": {
+    "description": "Heading of the communities that the user is invited to."
+  },
+  "communitiesJoined": "我的社群",
+  "@communitiesJoined": {
+    "description": "Heading of the communities that the user is in."
+  },
+  "communitiesPending": "还没有加入",
+  "@communitiesPending": {
+    "description": "Heading of the communities that the user applied to, was turned down by, or whose server undid the joining."
+  },
+  "communitiesPast": "以前的社群",
+  "@communitiesPast": {
+    "description": "Row below the communities that opens those the user is no longer in, and the title of that page."
+  },
+  "communitiesPastCount": "{count} 个",
+  "@communitiesPastCount": {
+    "description": "Below communitiesPast: how many there are.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesNoPast": "没有以前的社群",
+  "@communitiesNoPast": {
+    "description": "Shown on the page of past communities when there are none any more, because the user joined them again."
+  },
+  "communitiesNameless": "没有名字的社群",
+  "@communitiesNameless": {
+    "description": "Stands for the name of a community whose name the app does not know."
+  },
+  "communitiesUnread": "{count} 条未读",
+  "@communitiesUnread": {
+    "description": "What screen readers say for the number of unread messages of a community.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesMuted": "免打扰",
+  "@communitiesMuted": {
+    "description": "What screen readers say for the sign of a community whose notifications are off."
+  },
+  "communitiesOwnerLine": "群主",
+  "@communitiesOwnerLine": {
+    "description": "In a line about a community: the user owns it. Also the name of the role."
+  },
+  "communitiesAdminLine": "管理员",
+  "@communitiesAdminLine": {
+    "description": "In a line about a community: the user is one of its admins. Also the name of the role."
+  },
+  "communitiesMemberLine": "成员",
+  "@communitiesMemberLine": {
+    "description": "The role of an ordinary member of a community."
+  },
+  "communitiesOpenMark": "任何人可加入，内容不加密",
+  "@communitiesOpenMark": {
+    "description": "The mark of a community that people join freely. The product requirements fix the Chinese words."
+  },
+  "communitiesEncrypted": "端到端加密",
+  "@communitiesEncrypted": {
+    "description": "The mark of a community that is not open to everybody."
+  },
+  "communitiesToReview": "{count} 个申请等你审核",
+  "@communitiesToReview": {
+    "description": "In a line about a community that the user manages: people applied to join.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesHandover": "正在等管理员交接频道",
+  "@communitiesHandover": {
+    "description": "In a line about a community that the user just joined: an admin's phone still has to hand over the channels with their earlier messages."
+  },
+  "communitiesServerDown": "社群的服务器连不上",
+  "@communitiesServerDown": {
+    "description": "In a line about a community, and the title of a notice."
+  },
+  "communitiesInvited": "有人邀请你加入",
+  "@communitiesInvited": {
+    "description": "Where the user is with a community: somebody invited them."
+  },
+  "communitiesApplied": "已申请，等管理员审核",
+  "@communitiesApplied": {
+    "description": "Where the user is with a community: their application waits."
+  },
+  "communitiesRejected": "申请没有通过",
+  "@communitiesRejected": {
+    "description": "Where the user is with a community: an admin turned their application down."
+  },
+  "communitiesUndone": "加入以后又被撤销",
+  "@communitiesUndone": {
+    "description": "Where the user is with a community: a server undid the joining because of a limit."
+  },
+  "communitiesLeft": "已经退出",
+  "@communitiesLeft": {
+    "description": "Where the user is with a community: they were in it and left."
+  },
+  "communitiesNotJoined": "没有加入",
+  "@communitiesNotJoined": {
+    "description": "Where the user is with a community: they withdrew their application, or an invitation ended."
+  },
+  "communitiesRemoved": "你被移出了社群",
+  "@communitiesRemoved": {
+    "description": "Where the user is with a community: the owner, an admin or the operator removed them."
+  },
+  "communitiesBanned": "你被社群拉黑了",
+  "@communitiesBanned": {
+    "description": "Where the user is with a community: the owner, an admin or the operator banned them."
+  },
+  "communitiesDissolved": "社群已经解散",
+  "@communitiesDissolved": {
+    "description": "Where the user is with a community: it does not exist any more."
+  },
+  "communitiesJoinMode": "加入方式",
+  "@communitiesJoinMode": {
+    "description": "Row on the pages of a community."
+  },
+  "communitiesModeOpen": "自由加入",
+  "@communitiesModeOpen": {
+    "description": "How people join a community: freely."
+  },
+  "communitiesModeOpenText": "加入的人都看得到里面的内容，服务器也看得到。内容只在传输的时候加密。",
+  "@communitiesModeOpenText": {
+    "description": "Explains communitiesOpenMark."
+  },
+  "communitiesModeApproval": "申请后审核",
+  "@communitiesModeApproval": {
+    "description": "How people join a community: they apply, and the owner or an admin approves."
+  },
+  "communitiesModeApprovalText": "群主或管理员同意以后才能加入。服务器看不到里面的内容。",
+  "@communitiesModeApprovalText": {
+    "description": "Explains communitiesModeApproval."
+  },
+  "communitiesModeInvite": "仅限邀请",
+  "@communitiesModeInvite": {
+    "description": "How people join a community: only when the owner or an admin invites them."
+  },
+  "communitiesModeInviteText": "只有群主或管理员邀请的人才能加入。服务器看不到里面的内容。",
+  "@communitiesModeInviteText": {
+    "description": "Explains communitiesModeInvite."
+  },
+  "communitiesCommunity": "社群",
+  "@communitiesCommunity": {
+    "description": "Title of the page of a community that the user is not in."
+  },
+  "communitiesServer": "所在服务器",
+  "@communitiesServer": {
+    "description": "Row on the pages of a community: the server it is on."
+  },
+  "communitiesId": "社群编号",
+  "@communitiesId": {
+    "description": "Row on the page of a link: the ID of the community, which a tap copies."
+  },
+  "communitiesMembers": "成员",
+  "@communitiesMembers": {
+    "description": "Row on the pages of a community: how many members it has."
+  },
+  "communitiesMemberCount": "{count} 人",
+  "@communitiesMemberCount": {
+    "description": "How many members a community has.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1280",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesDescription": "简介",
+  "@communitiesDescription": {
+    "description": "Heading above the description of a community."
+  },
+  "communitiesWhen": "时间",
+  "@communitiesWhen": {
+    "description": "Row on the page of a community that the user is not in: since when that is so."
+  },
+  "communitiesReason": "理由：{reason}",
+  "@communitiesReason": {
+    "description": "Why an admin turned an application down, or removed or banned the user.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "目前只接受本市的朋友。"
+      }
+    }
+  },
+  "communitiesByOperator": "由服务器运营者执行",
+  "@communitiesByOperator": {
+    "description": "Says that the operator of the server did something to the user's membership, not the owner or an admin. The product requirements fix the Chinese words."
+  },
+  "communitiesKept": "以前收到的内容还在这部手机上。",
+  "@communitiesKept": {
+    "description": "On the page of a community that the user is no longer in."
+  },
+  "communitiesGone": "这个社群不在你的列表里了",
+  "@communitiesGone": {
+    "description": "Shown on the page of a community after it went off the list, such as when an invitation was taken back."
+  },
+  "communitiesAsk": "这个社群在别的服务器上",
+  "@communitiesAsk": {
+    "description": "Title of the question before the app asks the server of a community that somebody's link names."
+  },
+  "communitiesAskText": "要看它的资料，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器。链接要是专门发给你的，它就知道是你。",
+  "@communitiesAskText": {
+    "description": "Explains communitiesAsk.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "communitiesGoOn": "继续",
+  "@communitiesGoOn": {
+    "description": "Button that agrees to asking the other server."
+  },
+  "communitiesQuestion": "入群问题",
+  "@communitiesQuestion": {
+    "description": "Heading above the question that the community asks people who apply."
+  },
+  "communitiesAnswer": "你的回答",
+  "@communitiesAnswer": {
+    "description": "Label of the field for the answer to the question."
+  },
+  "communitiesAnswerSeen": "回答不加密，审核的人看得到，经手的服务器也看得到。",
+  "@communitiesAnswerSeen": {
+    "description": "Below the field for the answer to the question."
+  },
+  "communitiesJoinSeen": "加入以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。",
+  "@communitiesJoinSeen": {
+    "description": "Below the button that joins a community."
+  },
+  "communitiesApplySeen": "审核的人会看到你的昵称和账号 ID。",
+  "@communitiesApplySeen": {
+    "description": "Below the button that applies to a community."
+  },
+  "communitiesJoin": "加入",
+  "@communitiesJoin": {
+    "description": "Button that joins an open community."
+  },
+  "communitiesApply": "申请加入",
+  "@communitiesApply": {
+    "description": "Button that applies to a community."
+  },
+  "communitiesJoinedNow": "已加入",
+  "@communitiesJoinedNow": {
+    "description": "Shown for a moment after joining a community."
+  },
+  "communitiesAppliedNow": "申请已发出",
+  "@communitiesAppliedNow": {
+    "description": "Shown for a moment after applying to a community."
+  },
+  "communitiesInviteOnly": "要先收到邀请",
+  "@communitiesInviteOnly": {
+    "description": "Title of the hint on the page of a community that only invited people can join."
+  },
+  "communitiesInviteOnlyText": "把你自己的二维码或链接发给这个社群的群主或管理员，请他们邀请你。",
+  "@communitiesInviteOnlyText": {
+    "description": "Explains communitiesInviteOnly."
+  },
+  "communitiesOwnCode": "打开我的二维码",
+  "@communitiesOwnCode": {
+    "description": "Button in the hint communitiesInviteOnly: opens the user's own QR code and link."
+  },
+  "communitiesFull": "已经满员",
+  "@communitiesFull": {
+    "description": "Title of the hint on the page of a community that has as many members as its server allows."
+  },
+  "communitiesFullText": "这个社群最多 {max} 人，要等有人退出才能加入。",
+  "@communitiesFullText": {
+    "description": "Explains communitiesFull for an open community.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "5000",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesFullApplyText": "这个社群最多 {max} 人。你可以现在申请，要等有人退出才能通过。",
+  "@communitiesFullApplyText": {
+    "description": "Explains communitiesFull for a community with applications.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "5000",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesIsMember": "你已经在这个社群里了。",
+  "@communitiesIsMember": {
+    "description": "On the page of a link to a community that the user is in."
+  },
+  "communitiesIsInvited": "你已经收到这个社群的邀请。",
+  "@communitiesIsInvited": {
+    "description": "On the page of a link to a community that the user is invited to."
+  },
+  "communitiesIsApplied": "你已经申请了，正在等审核。",
+  "@communitiesIsApplied": {
+    "description": "On the page of a link to a community that the user applied to."
+  },
+  "communitiesIsBanned": "你被这个社群拉黑了，现在不能加入。",
+  "@communitiesIsBanned": {
+    "description": "On the page of a link to a community that banned the user."
+  },
+  "communitiesOpen": "打开社群",
+  "@communitiesOpen": {
+    "description": "Button on the page of a link to a community that the user is in."
+  },
+  "communitiesOpenInvitation": "查看邀请",
+  "@communitiesOpenInvitation": {
+    "description": "Button on the page of a link to a community that the user is invited to."
+  },
+  "communitiesOpenApplication": "查看申请",
+  "@communitiesOpenApplication": {
+    "description": "Button on the page of a link to a community that the user applied to."
+  },
+  "communitiesInvitedText": "接受以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。",
+  "@communitiesInvitedText": {
+    "description": "On the page of an invitation."
+  },
+  "communitiesUnchecked": "没有核实过",
+  "@communitiesUnchecked": {
+    "description": "Title of the warning on the page of an invitation."
+  },
+  "communitiesUncheckedText": "这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。",
+  "@communitiesUncheckedText": {
+    "description": "Explains communitiesUnchecked."
+  },
+  "communitiesTheirDescription": "对方写的简介",
+  "@communitiesTheirDescription": {
+    "description": "Heading above the description that came with an invitation."
+  },
+  "communitiesAccept": "接受邀请",
+  "@communitiesAccept": {
+    "description": "Button that accepts an invitation."
+  },
+  "communitiesDecline": "拒绝",
+  "@communitiesDecline": {
+    "description": "Button that declines an invitation."
+  },
+  "communitiesDeclineTitle": "拒绝这个邀请？",
+  "@communitiesDeclineTitle": {
+    "description": "Title of the question before an invitation is declined."
+  },
+  "communitiesDeclineText": "对方以后还可以再邀请你。",
+  "@communitiesDeclineText": {
+    "description": "Explains communitiesDeclineTitle."
+  },
+  "communitiesDeclined": "已拒绝",
+  "@communitiesDeclined": {
+    "description": "Shown for a moment after an invitation was declined."
+  },
+  "communitiesAppliedText": "没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。",
+  "@communitiesAppliedText": {
+    "description": "On the page of an application that waits."
+  },
+  "communitiesWithdraw": "撤回申请",
+  "@communitiesWithdraw": {
+    "description": "Button that withdraws an application."
+  },
+  "communitiesWithdrawTitle": "撤回申请？",
+  "@communitiesWithdrawTitle": {
+    "description": "Title of the question before an application is withdrawn."
+  },
+  "communitiesWithdrawText": "撤回以后可以再申请。",
+  "@communitiesWithdrawText": {
+    "description": "Explains communitiesWithdrawTitle."
+  },
+  "communitiesWithdrawn": "已撤回",
+  "@communitiesWithdrawn": {
+    "description": "Shown for a moment after an application was withdrawn."
+  },
+  "communitiesRejectedText": "可以重新申请。",
+  "@communitiesRejectedText": {
+    "description": "On the page of an application that was turned down."
+  },
+  "communitiesNotJoinedText": "你撤回了申请，或者邀请已经失效。",
+  "@communitiesNotJoinedText": {
+    "description": "Explains communitiesNotJoined on the page of the community."
+  },
+  "communitiesDissolvedText": "频道都已经关闭，不能再加入。",
+  "@communitiesDissolvedText": {
+    "description": "Explains communitiesDissolved on the page of the community."
+  },
+  "communitiesApplyAgain": "重新申请",
+  "@communitiesApplyAgain": {
+    "description": "Button on the page of an application that was turned down."
+  },
+  "communitiesJoinAgain": "再次加入",
+  "@communitiesJoinAgain": {
+    "description": "Button on the page of a community that the user left or was removed from: opens the page for joining it."
+  },
+  "communitiesTryAgain": "再试一次",
+  "@communitiesTryAgain": {
+    "description": "Button on the page of a community whose server undid the joining."
+  },
+  "communitiesUndoneUnknown": "服务器没有说明原因，过一会儿可以再试。",
+  "@communitiesUndoneUnknown": {
+    "description": "Why the joining was undone, when the app does not know."
+  },
+  "communitiesBannedText": "解除拉黑以后才能再加入。",
+  "@communitiesBannedText": {
+    "description": "On the page of a community that banned the user."
+  },
+  "communitiesProfile": "社群资料",
+  "@communitiesProfile": {
+    "description": "Title of the page about a community that the user is in."
+  },
+  "communitiesRole": "我的身份",
+  "@communitiesRole": {
+    "description": "Row on the page about a community."
+  },
+  "communitiesRetention": "聊天消息保留",
+  "@communitiesRetention": {
+    "description": "Row on the page about a community: for how long its server keeps the messages of the chat channels."
+  },
+  "communitiesRetentionDays": "{days} 天",
+  "@communitiesRetentionDays": {
+    "description": "Value of communitiesRetention.",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "90"
+      }
+    }
+  },
+  "communitiesRetentionText": "到期以后，服务器上的聊天消息就删掉了，别的服务器可能删得更早。群公告和群文件一直留到群主删除。",
+  "@communitiesRetentionText": {
+    "description": "Explains communitiesRetention."
+  },
+  "communitiesHistory": "新成员能看到加入前的聊天",
+  "@communitiesHistory": {
+    "description": "Row on the page about a community."
+  },
+  "communitiesYes": "能",
+  "@communitiesYes": {
+    "description": "Value of communitiesHistory."
+  },
+  "communitiesNo": "不能",
+  "@communitiesNo": {
+    "description": "Value of communitiesHistory."
+  },
+  "communitiesServiceDevice": "服务器的服务账号有异常",
+  "@communitiesServiceDevice": {
+    "description": "In a line about a community, and the title of a warning: the account that set up its rooms has a device, which it should never have."
+  },
+  "communitiesServiceDeviceText": "建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。",
+  "@communitiesServiceDeviceText": {
+    "description": "Explains communitiesServiceDevice."
+  },
+  "communitiesServerDownText": "别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。",
+  "@communitiesServerDownText": {
+    "description": "Explains communitiesServerDown."
+  },
+  "communitiesMute": "免打扰",
+  "@communitiesMute": {
+    "description": "Switch on the page about a community: no notifications for its messages."
+  },
+  "communitiesMuteText": "这个社群有新消息时不提醒，未读数照常显示。",
+  "@communitiesMuteText": {
+    "description": "Explains communitiesMute."
+  },
+  "communitiesMentions": "有人 @ 我时仍然提醒",
+  "@communitiesMentions": {
+    "description": "Switch below communitiesMute, only in communities that are not encrypted."
+  },
+  "communitiesLeave": "退出社群",
+  "@communitiesLeave": {
+    "description": "Row that leaves the community."
+  },
+  "communitiesLeaveTitle": "退出“{name}”？",
+  "@communitiesLeaveTitle": {
+    "description": "Title of the question before the user leaves a community.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesLeaveOpenText": "以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。",
+  "@communitiesLeaveOpenText": {
+    "description": "Explains communitiesLeaveTitle for an open community."
+  },
+  "communitiesLeaveText": "以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。",
+  "@communitiesLeaveText": {
+    "description": "Explains communitiesLeaveTitle for a community that is not open."
+  },
+  "communitiesLeaveNow": "退出",
+  "@communitiesLeaveNow": {
+    "description": "Button that leaves the community."
+  },
+  "communitiesLeftNow": "已退出",
+  "@communitiesLeftNow": {
+    "description": "Shown for a moment after the user left a community."
+  },
+  "communitiesOwnerStays": "群主不能退出，要先把社群转让给别人，或者解散它。",
+  "@communitiesOwnerStays": {
+    "description": "On the page about a community that the user owns, in place of communitiesLeave."
+  },
+  "communitiesErrorNotFound": "找不到这个社群。链接可能不完整，也可能它已经不在了。",
+  "@communitiesErrorNotFound": {
+    "description": "Error when a community is looked up or joined."
+  },
+  "communitiesErrorDissolved": "这个社群已经解散了。",
+  "@communitiesErrorDissolved": {
+    "description": "Error when a community is looked up or joined."
+  },
+  "communitiesErrorUnreachable": "社群所在的服务器连不上，过一会儿再试。",
+  "@communitiesErrorUnreachable": {
+    "description": "Error when a community is looked up or joined."
+  },
+  "communitiesErrorServerBlocked": "你的服务器不和社群所在的服务器来往，所以看不到，也加入不了。",
+  "@communitiesErrorServerBlocked": {
+    "description": "Error when a community is looked up or joined: the operator blocked its server, or it is not one of those the user's server connects to."
+  },
+  "communitiesErrorBlocked": "你的服务器屏蔽了这个社群，所以看不到，也加入不了。",
+  "@communitiesErrorBlocked": {
+    "description": "Error when a community is looked up or joined."
+  },
+  "communitiesErrorForbidden": "现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。",
+  "@communitiesErrorForbidden": {
+    "description": "Error when the user joins or applies to a community."
+  },
+  "communitiesLimitMembers": "社群满员了，要等有人退出才能加入。",
+  "@communitiesLimitMembers": {
+    "description": "Why the user cannot join a community, or why their joining was undone."
+  },
+  "communitiesLimitMembersMax": "社群满员了，最多 {max} 人，要等有人退出才能加入。",
+  "@communitiesLimitMembersMax": {
+    "description": "As communitiesLimitMembers, when the server says how many members there can be.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "5000",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesLimitJoined": "你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。",
+  "@communitiesLimitJoined": {
+    "description": "Why the user cannot join a community, or why their joining was undone."
+  },
+  "communitiesLimitJoinedMax": "你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个，再来加入。",
+  "@communitiesLimitJoinedMax": {
+    "description": "As communitiesLimitJoined, when the server says how many communities one account can be in.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "5000",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesLimitOwned": "你的账号建立的社群已经到了服务器的上限。",
+  "@communitiesLimitOwned": {
+    "description": "Why the user cannot create a community."
+  },
+  "communitiesLimitOwnedMax": "你的账号最多建立 {max} 个社群，已经到了上限。",
+  "@communitiesLimitOwnedMax": {
+    "description": "As communitiesLimitOwned, when the server says how many communities one account can own.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "5000",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesLimitUnknown": "到了服务器的上限，现在不行。",
+  "@communitiesLimitUnknown": {
+    "description": "Error when the app does not know which limit of the server is reached."
   }
 }

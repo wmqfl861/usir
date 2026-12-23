@@ -127,12 +127,14 @@ hs2 的第一轮包括它保存的两个 5000 人聊天频道的第一次清除�
    - 填得浅一点，之后的消息就和更早的排在一起，那些到期时一起被删掉，最多提前一整个保留期；填得很浅，Synapse 拒绝清除这个房间，直到后来的消息又比前面的都深；
    - 本服务器没有收进历史的消息（被禁言的人发的、过期以后才到的）也有深度，Synapse 的管理接口照样拿它当截止点，所以不能发言的人也做得到前两条。
 
-   处理（`retention/history.py`）：截止点改由模块自己定，只清到历史里第一条还没到期的消息为止，没有到期的一条也不会删；到期了又清不到的，逐条抹掉内容，用的是 Synapse 给“阅后即焚”的消息准备的办法。到期照旧按本服务器收到的时间算，事后从别的服务器补来的按它写的发送时间算。真实 Synapse 和两台服务器上都验证了四种写法（照实、最大、最浅、浅一点）：没有一条提前删，到期的内容全部没有了；同样的测试在原来的做法上失败。回归测试：`tests/retention/test_synapse_retention.py::test_messages_go_in_time_and_none_early_whatever_depth_a_server_claims`、`tests/e2e/wp2/test_retention.py::test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early`，和 `tests/retention/test_retention.py` 里 6 个。
+   处理（`retention/history.py`）：截止点改由模块自己定，只清到历史里第一条还没到期的消息为止，没有到期的一条也不会删；到期了又清不到的，逐条抹掉内容，用的是 Synapse 给“阅后即焚”的消息准备的办法。到期照旧按本服务器收到的时间算。真实 Synapse 和两台服务器上都验证了四种写法（照实、最大、最浅、浅一点）：没有一条提前删，到期的内容全部没有了；同样的测试在原来的做法上失败。回归测试：`tests/retention/test_synapse_retention.py::test_messages_go_in_time_and_none_early_whatever_depth_a_server_claims`、`tests/e2e/wp2/test_retention.py::test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early`，和 `tests/retention/test_retention.py` 里 6 个。
 
    没有采用的办法：不收深度不对的消息。对不对要和它前面的消息比，而一台服务器可以把前面那一条只发给一部分服务器，让其余的服务器把别人的正常消息也拒掉。
 
-   剩下的：被填到最大深度的房间，以后每条消息的发送者和时间都留在这台服务器上，只是没有内容；填得浅的，等清除到得了那里时会补删。事后补来、又被填得很深的消息，不逐条抹掉；被 Synapse 判为不合法的消息也不抹，它们只有写它的那台服务器自己编得出来，谁也看不到。Synapse 的搜索索引里还有逐条抹掉的、不加密的消息里的字，见发现 10。
-10. **Synapse 的搜索索引留着删掉的消息里的字。** 撤回的和逐条抹掉内容的消息，Synapse 只改消息本身，`event_search` 表里的字要到清除删掉这条消息时才没有。只有自由加入的社群里不加密的消息有这个问题。App 不用服务器上的搜索，建议部署文件关掉它（`enable_search: false`），已告诉 WP1。
+   **事后从别的服务器补来的消息（安全评审在 PR #658 指出，两台服务器上证实）。** 一台服务器后来才进房间，它的用户往回翻，补来的消息还没有到期，就带着内容存下来。它们没有到达的先后可循，逐条抹掉的那一步原来不看它们；房间早就被顶到最大深度的话，清除也到不了，到期以后内容一直留着，客户端还翻得到。现在每天问遍全部房间的那一轮和启动后的第一轮，把补来的消息逐条看一遍，到期的抹掉内容，所以这种消息最多晚一天。到期按发送时间算，那是写它的服务器自己填的：填成将来的那一条，原来永远不到期，还把清除挡在它前面，现在最晚按补来的时间算。回归测试：`tests/e2e/wp2/test_retention.py::test_messages_fetched_later_go_in_time_where_no_purge_gets_to_them`，真实 Synapse 上 `test_messages_fetched_later_lose_their_content_where_no_purge_gets_to_them`，和 `tests/retention/test_retention.py` 里的 3 个。
+
+   剩下的：被填到最大深度的房间，以后每条消息的发送者和时间都留在这台服务器上，只是没有内容；填得浅的，等清除到得了那里时会补删。被 Synapse 判为不合法的消息不抹，它们只有写它的那台服务器自己编得出来，谁也看不到。Synapse 的搜索索引原来还留着逐条抹掉的、不加密的消息里的字，见发现 10。
+10. **Synapse 的搜索索引留着删掉的消息里的字。** 撤回的和逐条抹掉内容的消息，Synapse 只改消息本身，`event_search` 表里的字要到清除删掉这条消息时才没有。只有自由加入的社群里不加密的消息有这个问题。App 不用服务器上的搜索，配置基线从第 5 版起关掉它（`enable_search: false`，#654，WP1 的 #666）。
 
 ## 结论
 

@@ -14,7 +14,6 @@ import 'chat_texts.dart';
 import 'contact_page.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
-import 'person_header.dart';
 
 /// The details of a private chat: who the peer is, how its messages may
 /// travel, blocking and deleting.
@@ -124,8 +123,8 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
       title: texts.messagesInfo,
       banner: readOnly ? StatusBanner(text: texts.messagesReadOnly) : null,
       children: [
-        PersonHeader(
-          avatar: ChatAvatar(chat: chat, size: PersonHeader.avatarSize),
+        ProfileHeader(
+          avatar: ChatAvatar(chat: chat, size: ProfileHeader.avatarSize),
           name: chatName(context, chat),
         ),
         Section(

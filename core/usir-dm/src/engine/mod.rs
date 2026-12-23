@@ -64,6 +64,10 @@
 //!   device. What another identity wrote waits until the user confirms that
 //!   identity. What does not open yet, or comes from a device that this phone
 //!   cannot place, is looked at again for as long as the server keeps it.
+//! - What a sync left out, because this phone was away for long, it gets from
+//!   the server page by page, the latest first. The receipt waits meanwhile,
+//!   as the peer sends again what it does not name. What the server has not
+//!   or what does not open in time comes that way.
 //! - The settings go to the peer's phone in encrypted to-device messages and
 //!   with the request, never into a room or into account data. Each side also
 //!   says which version of the other's settings it has, so a phone that went
@@ -73,15 +77,25 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - Messages go over a channel between the two phones when there is one,
+//!   direct or through relays, and through relays only when one side hides
+//!   its address. While the app is open, this phone tries to have one to the
+//!   peer of each chat that is on the screen or in which messages wait. A
+//!   message waits for it, for two seconds until the peer answers and three
+//!   in all, before it goes through the server; once the peer did not answer
+//!   the next ones do not wait. When only the peer can help, its phone is
+//!   asked to say when its app opens.
 //!
-//! Still to come: connections and "hide IP" for one chat, restoring the
-//! registration from peer records, the community that a request names,
-//! recalls, files, reminders, and the block list on the server (C2 has no
-//! call for it yet).
+//! Still to come: "hide IP" for one chat, restoring the registration from
+//! peer records, the community that a request names, recalls, files,
+//! reminders, and the block list on the server (C2 has no call for it yet).
 
 mod calls;
+mod channels;
+mod gaps;
 mod incoming;
 mod jobs;
+mod link;
 mod messages;
 mod peers;
 mod rooms;
@@ -93,17 +107,20 @@ use std::pin::pin;
 use std::sync::Arc;
 
 use futures::channel::{mpsc, oneshot};
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, join_all};
 use futures::stream::{BoxStream, Fuse, FuturesUnordered, StreamExt};
 use futures::{FutureExt, select_biased};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::ArchiveChange;
 use usir_types::identity::IdentityEvent;
+use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
+use usir_types::signaling::IncomingSignal;
+use usir_types::transport::Connector;
 use usir_types::{
-    Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, MessageId, NetworkState,
-    Result, Rng, Timestamp, UserId, UsirError,
+    AppLifecycle, Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, MessageId,
+    NetworkState, Result, Rng, Signaling, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -112,10 +129,12 @@ use crate::delivery::DeliveryConfig;
 #[cfg(doc)]
 use crate::delivery::{Delivery, MAX_CONTENT_LEN};
 use crate::events::CommunityRef;
+use channels::{ChannelStep, Happened};
 use jobs::Done;
 use state::Core;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
+pub use link::LinkConfig;
 
 /// The setting "never through the server" of the direct chats that have no
 /// choice of their own, a boolean. It is `false` until the user sets it, and
@@ -139,9 +158,18 @@ pub struct Deps {
     pub rng: Arc<dyn Rng>,
     /// The state of the network.
     pub connectivity: Arc<dyn Connectivity>,
+    /// Whether the app is open.
+    pub lifecycle: Arc<dyn AppLifecycle>,
+    /// The way to the phones of the peers while there is no channel.
+    pub signaling: Arc<dyn Signaling>,
+    /// Sets up the channels, over the same signaling.
+    pub connector: Arc<dyn Connector>,
     /// The values of the delivery protocol; how long the homeserver keeps
     /// messages is in its `server_info`.
     pub delivery: DeliveryConfig,
+    /// How long messages wait for a channel, and how often this phone tries
+    /// to set one up.
+    pub link: LinkConfig,
 }
 
 /// What [`Engine::start_chat`] sends.
@@ -257,7 +285,8 @@ enum Command {
     Accept(ConversationId, Reply<()>),
     Decline(ConversationId, Reply<()>),
     Delete(ConversationId, Reply<()>),
-    CheckPeer(ConversationId, Reply<()>),
+    Open(ConversationId, Reply<()>),
+    Close(ConversationId),
     Send {
         chat: ConversationId,
         content: Map<String, Value>,
@@ -278,8 +307,22 @@ enum Command {
     WatchBlocks(mpsc::UnboundedSender<Vec<Block>>),
 }
 
+/// A chat that is on the screen ([`Engine::open`]), until this is dropped.
+#[must_use = "the chat is open for as long as this is there"]
+pub struct OpenChat {
+    chat: ConversationId,
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Drop for OpenChat {
+    fn drop(&mut self) {
+        // Without a runner there is nothing to do.
+        let _ = self.commands.unbounded_send(Command::Close(self.chat.clone()));
+    }
+}
+
 /// The handle to the engine. Clones reach the same engine; once all are
-/// gone, the [`Runner`] ends.
+/// gone, and every [`OpenChat`], the [`Runner`] ends.
 #[derive(Clone)]
 pub struct Engine {
     commands: mpsc::UnboundedSender<Command>,
@@ -300,8 +343,11 @@ impl Engine {
             items: deps.matrix.subscribe().fuse(),
             syncs: synced,
             identity: deps.identity.subscribe().fuse(),
+            signals: deps.signaling.subscribe().fuse(),
             network: deps.connectivity.subscribe().fuse(),
+            lifecycle: deps.lifecycle.subscribe().fuse(),
             jobs: FuturesUnordered::new(),
+            channels: FuturesUnordered::new(),
             core: Core::new(deps, session),
         };
         Ok((Self { commands, syncs }, runner))
@@ -362,13 +408,22 @@ impl Engine {
         self.call(|reply| Command::Delete(chat.clone(), reply)).await
     }
 
-    /// Brings [`ChatView::alerts`] up to date; for when the user opens the
-    /// chat. Checks the peer's identity again when the last check is more
-    /// than a day old, but does not wait for what that finds. Asks no server
-    /// about an account that is blocked or whose request the user has not
-    /// answered, which could show it that this phone is online.
-    pub async fn check_peer(&self, chat: &ConversationId) -> Result<()> {
-        self.call(|reply| Command::CheckPeer(chat.clone(), reply)).await
+    /// The user opens a chat. For as long as it is on the screen this phone
+    /// tries to have a channel to the peer's, so that messages need not wait
+    /// for one.
+    ///
+    /// Also brings [`ChatView::alerts`] up to date: checks the peer's
+    /// identity again when the last check is more than a day old, but does
+    /// not wait for what that finds. Asks no server about an account that is
+    /// blocked or whose request the user has not answered, which could show
+    /// it that this phone is online. Fails with `USIR_CLIENT_NOT_FOUND`.
+    pub async fn open(&self, chat: &ConversationId) -> Result<OpenChat> {
+        let open = OpenChat {
+            chat: chat.clone(),
+            commands: self.commands.clone(),
+        };
+        self.call(|reply| Command::Open(chat.clone(), reply)).await?;
+        Ok(open)
     }
 
     /// Sends a message in an active chat: `content` is a Matrix message
@@ -477,8 +532,11 @@ pub struct Runner {
     items: Fuse<BoxStream<'static, SyncItem>>,
     syncs: mpsc::UnboundedReceiver<()>,
     identity: Fuse<BoxStream<'static, IdentityEvent>>,
+    signals: Fuse<BoxStream<'static, IncomingSignal>>,
     network: Fuse<BoxStream<'static, NetworkState>>,
+    lifecycle: Fuse<BoxStream<'static, LifecycleState>>,
     jobs: FuturesUnordered<Job>,
+    channels: FuturesUnordered<ChannelStep>,
 }
 
 enum Input {
@@ -488,8 +546,13 @@ enum Input {
     Done(Done),
     Identity(IdentityEvent),
     Item(SyncItem),
+    Signal(Box<IncomingSignal>),
+    /// Something happened to a channel, or a step that nobody waits for is
+    /// over.
+    Channel(Option<Happened>),
     Synced,
     Network(NetworkState),
+    Lifecycle(LifecycleState),
     /// A task is due, or saving is tried again.
     Due,
     /// Every [`Engine`] is gone.
@@ -498,31 +561,49 @@ enum Input {
 
 impl Runner {
     /// Reads the chats from the archive and works until every [`Engine`] is
-    /// gone. Fails when the archive cannot be read.
-    pub async fn run(mut self) -> Result<()> {
+    /// gone. Fails when the archive cannot be read. The future may move
+    /// between threads, so that it can be a task of the app's runtime.
+    pub fn run(self) -> impl Future<Output = Result<()>> + Send {
+        self.work()
+    }
+
+    async fn work(mut self) -> Result<()> {
         self.core.load().await?;
         loop {
             self.core.settle().await;
             self.jobs.extend(self.core.start_jobs());
+            self.channels.extend(self.core.channel_steps());
             match self.next_of_concern().await {
                 Input::Settings => self.core.defaults_due = true,
                 Input::Command(command) => self.core.on_command(command).await,
                 Input::Done(done) => self.core.on_done(done).await,
                 Input::Identity(event) => self.core.on_identity(event).await,
                 Input::Item(item) => self.core.on_item(item).await,
+                Input::Signal(signal) => self.core.on_signal(*signal).await,
+                Input::Channel(happened) => {
+                    if let Some(happened) = happened {
+                        self.core.on_channel(happened).await;
+                    }
+                }
                 Input::Synced => self.core.on_synced().await,
                 Input::Network(state) => self.core.on_network(state),
+                Input::Lifecycle(state) => self.core.on_foreground(state == LifecycleState::Foreground),
                 Input::Due => {}
-                Input::Closed => return Ok(()),
+                Input::Closed => {
+                    self.core.hang_up_all();
+                    join_all(self.core.loose_ends.take()).await;
+                    return Ok(());
+                }
             }
         }
     }
 
-    /// The next input, without the sync items that change nothing here.
+    /// The next input, without those that change nothing here.
     async fn next_of_concern(&mut self) -> Input {
         loop {
             match self.next().await {
                 Input::Item(item) if !self.core.concerns(&item) => {}
+                Input::Channel(None) => {}
                 input => return input,
             }
         }
@@ -548,9 +629,14 @@ impl Runner {
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
             done = self.jobs.select_next_some() => Input::Done(done),
             item = self.items.select_next_some() => Input::Item(item),
+            // An offer of the peer comes before the answer that it gave
+            // later, which the connector takes in.
+            signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),
+            happened = self.channels.select_next_some() => Input::Channel(happened),
             // After the items that the sync brought.
             () = self.syncs.select_next_some() => Input::Synced,
             state = self.network.select_next_some() => Input::Network(state),
+            state = self.lifecycle.select_next_some() => Input::Lifecycle(state),
             () = due => Input::Due,
         }
     }

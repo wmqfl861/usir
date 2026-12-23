@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the tests of the pages for communities share.
+
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/communities.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_communities.dart';
+import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+
+import '../../support/page_goldens.dart';
+
+export '../../support/opened_page.dart';
+export '../../support/page_goldens.dart';
+export '../../support/taps.dart';
+
+/// The account in these tests.
+const me = '@ume:usir.test';
+
+/// The community in most of these tests, and its server.
+const hiking = 'community-hiking';
+const elsewhere = 'other.test';
+
+/// An error of the network.
+const offline = UsirError(
+  kind: ErrorKind.network,
+  code: 'USIR_CLIENT_NETWORK',
+  message: 'mock error for tests',
+);
+
+/// A time [ago] before the pictures, as the core library gives it.
+int before(Duration ago) => pictureTime.subtract(ago).millisecondsSinceEpoch;
+
+/// The community [hiking], with the user in [state].
+CommunityView communityIn(
+  CommunityState state, {
+  String id = hiking,
+  String name = '周末爬山',
+  String? description,
+  Duration? since,
+  String? reason,
+  CommunityRole role = CommunityRole.member,
+  JoinMode? joinMode = JoinMode.approval,
+  bool wasIn = false,
+  ChannelAccess? access,
+  int unread = 0,
+  int applications = 0,
+  List<CommunityHint> hints = const [],
+}) {
+  final member = state is CommunityState_Member;
+  return CommunityView(
+    communityId: id,
+    serverName: elsewhere,
+    name: name,
+    description: description,
+    state: state,
+    sinceMs: since == null ? null : before(since),
+    reason: reason,
+    role: role,
+    joinMode: joinMode,
+    settings: member ? MockCommunity.defaultSettings : null,
+    channels: [
+      if (member || wasIn)
+        ChannelView(
+          key: 'general',
+          name: '综合聊天',
+          kind: ChannelKind.chat,
+          order: 0,
+          roomId: 'room-general',
+          access:
+              access ??
+              (member
+                  ? const ChannelAccess.joined(history: HistoryAccess.full())
+                  : const ChannelAccess.notJoined()),
+          unread: unread,
+        ),
+    ],
+    unread: unread,
+    actions: member && joinMode != null
+        ? MockCommunity.actionsFor(role, joinMode)
+        : const [],
+    applications: applications,
+    hints: [
+      if (joinMode != null)
+        CommunityHint.encryption(encrypted: joinMode != JoinMode.open),
+      if (member) const CommunityHint.retention(days: 90),
+      ...hints,
+    ],
+  );
+}
+
+/// What the server says of [hiking] to those who are not in it.
+CommunityPreview previewOf({
+  String id = hiking,
+  String name = '周末爬山',
+  int members = 128,
+  int? max = 5000,
+  JoinMode joinMode = JoinMode.approval,
+  String? question,
+}) => CommunityPreview(
+  communityId: id,
+  serverName: elsewhere,
+  name: name,
+  memberCount: members,
+  maxMembers: max,
+  joinMode: joinMode,
+  joinQuestion: question,
+);
+
+/// Communities as the account [me] has them, which count how often the app
+/// asks for a preview.
+class TestCommunities extends MockCommunitiesApi {
+  TestCommunities({
+    List<CommunityView> views = const [],
+    CommunityPreview? preview,
+    UsirError? error,
+  }) : super(
+         userId: me,
+         serverName: 'usir.test',
+         communities: [
+           for (final view in views)
+             MockCommunity(
+               view,
+               userId: me,
+               clock: () => before(Duration.zero),
+             ),
+         ],
+         previews: {?preview?.communityId: ?preview},
+         previewErrors: {hiking: ?error},
+         clock: () => before(Duration.zero),
+       );
+
+  /// How often the app asked what a community is like.
+  int previewsAsked = 0;
+
+  /// What leaving fails with, if anything.
+  UsirError? leaveError;
+
+  /// What opening a community fails with, if anything, and so every change
+  /// in it.
+  UsirError? openError;
+
+  @override
+  Future<CommunityPreview> previewCommunity({required String communityId}) {
+    previewsAsked++;
+    return super.previewCommunity(communityId: communityId);
+  }
+
+  @override
+  Future<void> leaveCommunity({required String communityId}) async {
+    if (leaveError case final error?) throw error;
+    return super.leaveCommunity(communityId: communityId);
+  }
+
+  @override
+  Future<Community> openCommunity({required String communityId}) async {
+    if (openError case final error?) throw error;
+    return super.openCommunity(communityId: communityId);
+  }
+
+  /// Where the account is with [hiking] now; null once it is off the list.
+  CommunityState? get state => community(hiking)?.current.state;
+}
+
+/// Communities that never answer, as while the core library starts.
+class SilentCommunities extends MockCommunitiesApi {
+  @override
+  Stream<List<CommunityListDiff>> communityList() =>
+      Stream<List<CommunityListDiff>>.multi((_) {});
+}
+
+/// A mock core with the account [me] signed in.
+MockUsirApp signedIn(
+  MockCommunitiesApi communities, {
+  SessionPhase phase = SessionPhase.signedIn,
+}) => MockUsirApp(
+  session: SessionState(phase: phase, userId: me),
+  communities: communities,
+);

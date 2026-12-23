@@ -11,7 +11,6 @@ import '../common/common.dart';
 import '../messages/blocked_page.dart';
 import '../messages/chat_texts.dart';
 import '../messages/l10n/messages_localizations.dart';
-import '../messages/lookups.dart';
 import 'l10n/me_localizations.dart';
 import 'setting_rows.dart';
 

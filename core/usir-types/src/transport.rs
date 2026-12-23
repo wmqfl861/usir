@@ -164,7 +164,8 @@ pub trait ConnectAttempt: Send + Sync {
     /// Gives up: tells the peer with a bye if the channel is not up yet, and
     /// fails the attempt with `USIR_CLIENT_CANCELLED`. Does nothing once the
     /// attempt is over; a channel that is up is closed with
-    /// [`Transport::close`] instead.
+    /// [`Transport::close`] instead. After [`Connector::forget`] the peer
+    /// gets no bye.
     async fn cancel(&self, reason: ByeReason);
 
     /// The times of the phases so far.
@@ -200,6 +201,15 @@ pub trait Connector: Send + Sync {
         master_key: &MasterKey,
         relay_only: bool,
     ) -> Result<Arc<dyn ConnectAttempt>>;
+
+    /// This side has nothing more to do with the peer of the direct chat in
+    /// `room_id`: the user blocked it, or one of the two left. No attempt of
+    /// that room that began before says another word to the peer: a call that
+    /// did not send its offer or its answer yet fails with
+    /// `USIR_CLIENT_CANCELLED`, and a late answer gets no bye. The caller
+    /// [cancels](ConnectAttempt::cancel) what is under way as usual. An
+    /// attempt that begins later is not affected.
+    fn forget(&self, room_id: &RoomId);
 }
 
 /// The version of the face-to-face channel protocol in a [`LocalInvite`].

@@ -116,6 +116,768 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'还没有加入社群'**
   String get communitiesEmpty;
+
+  /// Below communitiesEmpty: how to join a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。'**
+  String get communitiesEmptyHint;
+
+  /// A line at the top of a page while the account can be read but not used, for example after a login on another phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机现在只能查看，不能加入社群，也不能发送。'**
+  String get communitiesReadOnly;
+
+  /// Heading of the communities that the user is invited to.
+  ///
+  /// In zh, this message translates to:
+  /// **'邀请'**
+  String get communitiesInvitations;
+
+  /// Heading of the communities that the user is in.
+  ///
+  /// In zh, this message translates to:
+  /// **'我的社群'**
+  String get communitiesJoined;
+
+  /// Heading of the communities that the user applied to, was turned down by, or whose server undid the joining.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有加入'**
+  String get communitiesPending;
+
+  /// Row below the communities that opens those the user is no longer in, and the title of that page.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的社群'**
+  String get communitiesPast;
+
+  /// Below communitiesPast: how many there are.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个'**
+  String communitiesPastCount(int count);
+
+  /// Shown on the page of past communities when there are none any more, because the user joined them again.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有以前的社群'**
+  String get communitiesNoPast;
+
+  /// Stands for the name of a community whose name the app does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的社群'**
+  String get communitiesNameless;
+
+  /// What screen readers say for the number of unread messages of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条未读'**
+  String communitiesUnread(int count);
+
+  /// What screen readers say for the sign of a community whose notifications are off.
+  ///
+  /// In zh, this message translates to:
+  /// **'免打扰'**
+  String get communitiesMuted;
+
+  /// In a line about a community: the user owns it. Also the name of the role.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主'**
+  String get communitiesOwnerLine;
+
+  /// In a line about a community: the user is one of its admins. Also the name of the role.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理员'**
+  String get communitiesAdminLine;
+
+  /// The role of an ordinary member of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员'**
+  String get communitiesMemberLine;
+
+  /// The mark of a community that people join freely. The product requirements fix the Chinese words.
+  ///
+  /// In zh, this message translates to:
+  /// **'任何人可加入，内容不加密'**
+  String get communitiesOpenMark;
+
+  /// The mark of a community that is not open to everybody.
+  ///
+  /// In zh, this message translates to:
+  /// **'端到端加密'**
+  String get communitiesEncrypted;
+
+  /// In a line about a community that the user manages: people applied to join.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个申请等你审核'**
+  String communitiesToReview(int count);
+
+  /// In a line about a community that the user just joined: an admin's phone still has to hand over the channels with their earlier messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在等管理员交接频道'**
+  String get communitiesHandover;
+
+  /// In a line about a community, and the title of a notice.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群的服务器连不上'**
+  String get communitiesServerDown;
+
+  /// Where the user is with a community: somebody invited them.
+  ///
+  /// In zh, this message translates to:
+  /// **'有人邀请你加入'**
+  String get communitiesInvited;
+
+  /// Where the user is with a community: their application waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'已申请，等管理员审核'**
+  String get communitiesApplied;
+
+  /// Where the user is with a community: an admin turned their application down.
+  ///
+  /// In zh, this message translates to:
+  /// **'申请没有通过'**
+  String get communitiesRejected;
+
+  /// Where the user is with a community: a server undid the joining because of a limit.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入以后又被撤销'**
+  String get communitiesUndone;
+
+  /// Where the user is with a community: they were in it and left.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经退出'**
+  String get communitiesLeft;
+
+  /// Where the user is with a community: they withdrew their application, or an invitation ended.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有加入'**
+  String get communitiesNotJoined;
+
+  /// Where the user is with a community: the owner, an admin or the operator removed them.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被移出了社群'**
+  String get communitiesRemoved;
+
+  /// Where the user is with a community: the owner, an admin or the operator banned them.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被社群拉黑了'**
+  String get communitiesBanned;
+
+  /// Where the user is with a community: it does not exist any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群已经解散'**
+  String get communitiesDissolved;
+
+  /// Row on the pages of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入方式'**
+  String get communitiesJoinMode;
+
+  /// How people join a community: freely.
+  ///
+  /// In zh, this message translates to:
+  /// **'自由加入'**
+  String get communitiesModeOpen;
+
+  /// Explains communitiesOpenMark.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入的人都看得到里面的内容，服务器也看得到。内容只在传输的时候加密。'**
+  String get communitiesModeOpenText;
+
+  /// How people join a community: they apply, and the owner or an admin approves.
+  ///
+  /// In zh, this message translates to:
+  /// **'申请后审核'**
+  String get communitiesModeApproval;
+
+  /// Explains communitiesModeApproval.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主或管理员同意以后才能加入。服务器看不到里面的内容。'**
+  String get communitiesModeApprovalText;
+
+  /// How people join a community: only when the owner or an admin invites them.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅限邀请'**
+  String get communitiesModeInvite;
+
+  /// Explains communitiesModeInvite.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主或管理员邀请的人才能加入。服务器看不到里面的内容。'**
+  String get communitiesModeInviteText;
+
+  /// Title of the page of a community that the user is not in.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群'**
+  String get communitiesCommunity;
+
+  /// Row on the pages of a community: the server it is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'所在服务器'**
+  String get communitiesServer;
+
+  /// Row on the page of a link: the ID of the community, which a tap copies.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群编号'**
+  String get communitiesId;
+
+  /// Row on the pages of a community: how many members it has.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员'**
+  String get communitiesMembers;
+
+  /// How many members a community has.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 人'**
+  String communitiesMemberCount(int count);
+
+  /// Heading above the description of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'简介'**
+  String get communitiesDescription;
+
+  /// Row on the page of a community that the user is not in: since when that is so.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间'**
+  String get communitiesWhen;
+
+  /// Why an admin turned an application down, or removed or banned the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'理由：{reason}'**
+  String communitiesReason(String reason);
+
+  /// Says that the operator of the server did something to the user's membership, not the owner or an admin. The product requirements fix the Chinese words.
+  ///
+  /// In zh, this message translates to:
+  /// **'由服务器运营者执行'**
+  String get communitiesByOperator;
+
+  /// On the page of a community that the user is no longer in.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前收到的内容还在这部手机上。'**
+  String get communitiesKept;
+
+  /// Shown on the page of a community after it went off the list, such as when an invitation was taken back.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群不在你的列表里了'**
+  String get communitiesGone;
+
+  /// Title of the question before the app asks the server of a community that somebody's link names.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群在别的服务器上'**
+  String get communitiesAsk;
+
+  /// Explains communitiesAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'要看它的资料，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器。链接要是专门发给你的，它就知道是你。'**
+  String communitiesAskText(String server);
+
+  /// Button that agrees to asking the other server.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续'**
+  String get communitiesGoOn;
+
+  /// Heading above the question that the community asks people who apply.
+  ///
+  /// In zh, this message translates to:
+  /// **'入群问题'**
+  String get communitiesQuestion;
+
+  /// Label of the field for the answer to the question.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的回答'**
+  String get communitiesAnswer;
+
+  /// Below the field for the answer to the question.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答不加密，审核的人看得到，经手的服务器也看得到。'**
+  String get communitiesAnswerSeen;
+
+  /// Below the button that joins a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。'**
+  String get communitiesJoinSeen;
+
+  /// Below the button that applies to a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'审核的人会看到你的昵称和账号 ID。'**
+  String get communitiesApplySeen;
+
+  /// Button that joins an open community.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入'**
+  String get communitiesJoin;
+
+  /// Button that applies to a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'申请加入'**
+  String get communitiesApply;
+
+  /// Shown for a moment after joining a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'已加入'**
+  String get communitiesJoinedNow;
+
+  /// Shown for a moment after applying to a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'申请已发出'**
+  String get communitiesAppliedNow;
+
+  /// Title of the hint on the page of a community that only invited people can join.
+  ///
+  /// In zh, this message translates to:
+  /// **'要先收到邀请'**
+  String get communitiesInviteOnly;
+
+  /// Explains communitiesInviteOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'把你自己的二维码或链接发给这个社群的群主或管理员，请他们邀请你。'**
+  String get communitiesInviteOnlyText;
+
+  /// Button in the hint communitiesInviteOnly: opens the user's own QR code and link.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开我的二维码'**
+  String get communitiesOwnCode;
+
+  /// Title of the hint on the page of a community that has as many members as its server allows.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经满员'**
+  String get communitiesFull;
+
+  /// Explains communitiesFull for an open community.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群最多 {max} 人，要等有人退出才能加入。'**
+  String communitiesFullText(int max);
+
+  /// Explains communitiesFull for a community with applications.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群最多 {max} 人。你可以现在申请，要等有人退出才能通过。'**
+  String communitiesFullApplyText(int max);
+
+  /// On the page of a link to a community that the user is in.
+  ///
+  /// In zh, this message translates to:
+  /// **'你已经在这个社群里了。'**
+  String get communitiesIsMember;
+
+  /// On the page of a link to a community that the user is invited to.
+  ///
+  /// In zh, this message translates to:
+  /// **'你已经收到这个社群的邀请。'**
+  String get communitiesIsInvited;
+
+  /// On the page of a link to a community that the user applied to.
+  ///
+  /// In zh, this message translates to:
+  /// **'你已经申请了，正在等审核。'**
+  String get communitiesIsApplied;
+
+  /// On the page of a link to a community that banned the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被这个社群拉黑了，现在不能加入。'**
+  String get communitiesIsBanned;
+
+  /// Button on the page of a link to a community that the user is in.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开社群'**
+  String get communitiesOpen;
+
+  /// Button on the page of a link to a community that the user is invited to.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看邀请'**
+  String get communitiesOpenInvitation;
+
+  /// Button on the page of a link to a community that the user applied to.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看申请'**
+  String get communitiesOpenApplication;
+
+  /// On the page of an invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'接受以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。'**
+  String get communitiesInvitedText;
+
+  /// Title of the warning on the page of an invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有核实过'**
+  String get communitiesUnchecked;
+
+  /// Explains communitiesUnchecked.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。'**
+  String get communitiesUncheckedText;
+
+  /// Heading above the description that came with an invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方写的简介'**
+  String get communitiesTheirDescription;
+
+  /// Button that accepts an invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'接受邀请'**
+  String get communitiesAccept;
+
+  /// Button that declines an invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'拒绝'**
+  String get communitiesDecline;
+
+  /// Title of the question before an invitation is declined.
+  ///
+  /// In zh, this message translates to:
+  /// **'拒绝这个邀请？'**
+  String get communitiesDeclineTitle;
+
+  /// Explains communitiesDeclineTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方以后还可以再邀请你。'**
+  String get communitiesDeclineText;
+
+  /// Shown for a moment after an invitation was declined.
+  ///
+  /// In zh, this message translates to:
+  /// **'已拒绝'**
+  String get communitiesDeclined;
+
+  /// On the page of an application that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。'**
+  String get communitiesAppliedText;
+
+  /// Button that withdraws an application.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回申请'**
+  String get communitiesWithdraw;
+
+  /// Title of the question before an application is withdrawn.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回申请？'**
+  String get communitiesWithdrawTitle;
+
+  /// Explains communitiesWithdrawTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回以后可以再申请。'**
+  String get communitiesWithdrawText;
+
+  /// Shown for a moment after an application was withdrawn.
+  ///
+  /// In zh, this message translates to:
+  /// **'已撤回'**
+  String get communitiesWithdrawn;
+
+  /// On the page of an application that was turned down.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以重新申请。'**
+  String get communitiesRejectedText;
+
+  /// Explains communitiesNotJoined on the page of the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'你撤回了申请，或者邀请已经失效。'**
+  String get communitiesNotJoinedText;
+
+  /// Explains communitiesDissolved on the page of the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道都已经关闭，不能再加入。'**
+  String get communitiesDissolvedText;
+
+  /// Button on the page of an application that was turned down.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新申请'**
+  String get communitiesApplyAgain;
+
+  /// Button on the page of a community that the user left or was removed from: opens the page for joining it.
+  ///
+  /// In zh, this message translates to:
+  /// **'再次加入'**
+  String get communitiesJoinAgain;
+
+  /// Button on the page of a community whose server undid the joining.
+  ///
+  /// In zh, this message translates to:
+  /// **'再试一次'**
+  String get communitiesTryAgain;
+
+  /// Why the joining was undone, when the app does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器没有说明原因，过一会儿可以再试。'**
+  String get communitiesUndoneUnknown;
+
+  /// On the page of a community that banned the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'解除拉黑以后才能再加入。'**
+  String get communitiesBannedText;
+
+  /// Title of the page about a community that the user is in.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群资料'**
+  String get communitiesProfile;
+
+  /// Row on the page about a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'我的身份'**
+  String get communitiesRole;
+
+  /// Row on the page about a community: for how long its server keeps the messages of the chat channels.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天消息保留'**
+  String get communitiesRetention;
+
+  /// Value of communitiesRetention.
+  ///
+  /// In zh, this message translates to:
+  /// **'{days} 天'**
+  String communitiesRetentionDays(int days);
+
+  /// Explains communitiesRetention.
+  ///
+  /// In zh, this message translates to:
+  /// **'到期以后，服务器上的聊天消息就删掉了，别的服务器可能删得更早。群公告和群文件一直留到群主删除。'**
+  String get communitiesRetentionText;
+
+  /// Row on the page about a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'新成员能看到加入前的聊天'**
+  String get communitiesHistory;
+
+  /// Value of communitiesHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'能'**
+  String get communitiesYes;
+
+  /// Value of communitiesHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'不能'**
+  String get communitiesNo;
+
+  /// In a line about a community, and the title of a warning: the account that set up its rooms has a device, which it should never have.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的服务账号有异常'**
+  String get communitiesServiceDevice;
+
+  /// Explains communitiesServiceDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。'**
+  String get communitiesServiceDeviceText;
+
+  /// Explains communitiesServerDown.
+  ///
+  /// In zh, this message translates to:
+  /// **'别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。'**
+  String get communitiesServerDownText;
+
+  /// Switch on the page about a community: no notifications for its messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'免打扰'**
+  String get communitiesMute;
+
+  /// Explains communitiesMute.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群有新消息时不提醒，未读数照常显示。'**
+  String get communitiesMuteText;
+
+  /// Switch below communitiesMute, only in communities that are not encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'有人 @ 我时仍然提醒'**
+  String get communitiesMentions;
+
+  /// Row that leaves the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出社群'**
+  String get communitiesLeave;
+
+  /// Title of the question before the user leaves a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出“{name}”？'**
+  String communitiesLeaveTitle(String name);
+
+  /// Explains communitiesLeaveTitle for an open community.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。'**
+  String get communitiesLeaveOpenText;
+
+  /// Explains communitiesLeaveTitle for a community that is not open.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。'**
+  String get communitiesLeaveText;
+
+  /// Button that leaves the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出'**
+  String get communitiesLeaveNow;
+
+  /// Shown for a moment after the user left a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'已退出'**
+  String get communitiesLeftNow;
+
+  /// On the page about a community that the user owns, in place of communitiesLeave.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主不能退出，要先把社群转让给别人，或者解散它。'**
+  String get communitiesOwnerStays;
+
+  /// Error when a community is looked up or joined.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这个社群。链接可能不完整，也可能它已经不在了。'**
+  String get communitiesErrorNotFound;
+
+  /// Error when a community is looked up or joined.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群已经解散了。'**
+  String get communitiesErrorDissolved;
+
+  /// Error when a community is looked up or joined.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群所在的服务器连不上，过一会儿再试。'**
+  String get communitiesErrorUnreachable;
+
+  /// Error when a community is looked up or joined: the operator blocked its server, or it is not one of those the user's server connects to.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不和社群所在的服务器来往，所以看不到，也加入不了。'**
+  String get communitiesErrorServerBlocked;
+
+  /// Error when a community is looked up or joined.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器屏蔽了这个社群，所以看不到，也加入不了。'**
+  String get communitiesErrorBlocked;
+
+  /// Error when the user joins or applies to a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。'**
+  String get communitiesErrorForbidden;
+
+  /// Why the user cannot join a community, or why their joining was undone.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群满员了，要等有人退出才能加入。'**
+  String get communitiesLimitMembers;
+
+  /// As communitiesLimitMembers, when the server says how many members there can be.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群满员了，最多 {max} 人，要等有人退出才能加入。'**
+  String communitiesLimitMembersMax(int max);
+
+  /// Why the user cannot join a community, or why their joining was undone.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。'**
+  String get communitiesLimitJoined;
+
+  /// As communitiesLimitJoined, when the server says how many communities one account can be in.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个，再来加入。'**
+  String communitiesLimitJoinedMax(int max);
+
+  /// Why the user cannot create a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号建立的社群已经到了服务器的上限。'**
+  String get communitiesLimitOwned;
+
+  /// As communitiesLimitOwned, when the server says how many communities one account can own.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号最多建立 {max} 个社群，已经到了上限。'**
+  String communitiesLimitOwnedMax(int max);
+
+  /// Error when the app does not know which limit of the server is reached.
+  ///
+  /// In zh, this message translates to:
+  /// **'到了服务器的上限，现在不行。'**
+  String get communitiesLimitUnknown;
 }
 
 class _CommunitiesLocalizationsDelegate
