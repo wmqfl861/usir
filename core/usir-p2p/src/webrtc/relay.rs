@@ -366,9 +366,7 @@ impl Address {
     }
 }
 
-/// The addresses behind the names, in their order; of each name one of IPv4
-/// and one of IPv6. IPv4 comes first: phones have several IPv6 addresses,
-/// and webrtc-rs takes an allocation for each of them.
+/// The addresses behind the names, in their order.
 async fn resolve(clock: &dyn Clock, named: &[Named]) -> Vec<Address> {
     let mut known: BTreeMap<&str, Vec<IpAddr>> = BTreeMap::new();
     let mut addresses = Vec::new();
@@ -380,17 +378,20 @@ async fn resolve(clock: &dyn Clock, named: &[Named]) -> Vec<Address> {
             };
             known.insert(host, found);
         }
-        let ips = &known[host.as_str()];
-        for v4 in [true, false] {
-            if let Some(ip) = ips.iter().find(|ip| ip.is_ipv4() == v4) {
-                addresses.push(Address {
-                    ip: SocketAddr::new(*ip, *port),
-                    udp: *udp,
-                });
-            }
-        }
+        addresses.extend(one_of_each(&known[host.as_str()]).map(|ip| Address {
+            ip: SocketAddr::new(ip, *port),
+            udp: *udp,
+        }));
     }
     addresses
+}
+
+/// Of the addresses of one name one of IPv4 and one of IPv6. IPv4 comes
+/// first: phones have several IPv6 addresses, and webrtc-rs takes an
+/// allocation for each of them.
+fn one_of_each(ips: &[IpAddr]) -> impl Iterator<Item = IpAddr> {
+    let first = |v4| ips.iter().copied().find(move |ip| ip.is_ipv4() == v4);
+    [first(true), first(false)].into_iter().flatten()
 }
 
 /// The first of `addresses` that answers. Each is asked `head_start` after

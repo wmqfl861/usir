@@ -101,6 +101,10 @@ impl Door {
 
     /// An address over TCP that takes connections, and answers if `answers`.
     async fn tcp(answers: bool) -> Self {
+        Self::over_tcp(move |request| if answers { answer_to(request) } else { Vec::new() }).await
+    }
+
+    async fn over_tcp(answer: impl Fn(&[u8]) -> Vec<u8> + Send + 'static) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let asked = Arc::new(AtomicUsize::new(0));
@@ -111,9 +115,7 @@ impl Door {
                 let mut request = [0; HEADER_LEN];
                 if stream.read_exact(&mut request).await.is_ok() {
                     count.fetch_add(1, Ordering::SeqCst);
-                    if answers {
-                        let _ = stream.write_all(&answer_to(&request)).await;
-                    }
+                    let _ = stream.write_all(&answer(&request)).await;
                 }
                 open.push(stream);
             }
@@ -377,6 +379,12 @@ async fn only_an_answer_to_the_request_counts() {
     assert_eq!(asking.await.unwrap().unwrap_err().code, codes::CONNECT_FAILED);
     let servers = phone.servers().await.unwrap();
     assert_eq!(urls(&servers), [(&*udp.url(), "name 1"), (&*udp.stun(), "")]);
+
+    // Over TCP there may be a web server, at the port of one.
+    let web = Door::over_tcp(|_| b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec()).await;
+    let phone = Phone::new([web.url()]);
+    assert_eq!(phone.servers().await.unwrap_err().code, codes::CONNECT_FAILED);
+    assert_eq!(web.asked(), 1);
 }
 
 #[tokio::test]
@@ -387,6 +395,7 @@ async fn a_relay_that_does_not_answer_is_no_relay() {
     let nothing = driving(&phone.clock, phone.relay.ice_servers()).await;
     assert_eq!(nothing.unwrap_err().code, codes::CONNECT_FAILED);
     assert_eq!(phone.clock.now().saturating_duration_since(start), PATIENCE);
+    assert_eq!(udp.asked(), 4, "at once, and after 250, 750 and 1750 ms");
 
     // All of them refuse, webrtc-rs can use none, the server names none.
     let ((udp, _udp), (tcp, _tcp)) = (refusing_udp().await, refusing_tcp());
@@ -395,6 +404,18 @@ async fn a_relay_that_does_not_answer_is_no_relay() {
         let phone = Phone::new(uris);
         assert_eq!(phone.servers().await.unwrap_err().code, codes::CONNECT_FAILED);
     }
+}
+
+#[tokio::test]
+async fn a_server_can_name_only_so_many_addresses() {
+    let (refusing, _held): (Vec<_>, Vec<_>) = (0..MAX_ADDRESSES).map(|_| refusing_tcp()).unzip();
+    let web = Door::tcp(true).await;
+    let named = |refusing: &[String]| refusing.iter().cloned().chain([web.url()]).collect::<Vec<_>>();
+    let phone = Phone::new(named(&refusing[1..]));
+    assert_eq!(urls(&phone.servers().await.unwrap()), [(&*web.url(), "name 1")]);
+    let phone = Phone::new(named(&refusing));
+    assert_eq!(phone.servers().await.unwrap_err().code, codes::CONNECT_FAILED);
+    assert_eq!(web.asked(), 1);
 }
 
 #[tokio::test]
@@ -548,6 +569,10 @@ async fn names_and_addresses_of_ipv6_work_too() {
         assert_eq!(urls(&servers), [(&*v6.url(), "name 1"), (&*v6.stun(), "")]);
         assert_eq!(usable_servers(servers.clone()), servers);
     }
+
+    let ips = ["2001:db8::1", "192.0.2.1", "2001:db8::2", "192.0.2.2"].map(|ip| ip.parse::<IpAddr>().unwrap());
+    assert!(one_of_each(&ips).eq([ips[1], ips[0]]));
+    assert!(one_of_each(&ips[2..3]).eq([ips[2]]));
 
     let named = |host: &str, port, udp| {
         let host = host.to_owned();

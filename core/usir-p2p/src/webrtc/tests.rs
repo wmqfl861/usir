@@ -522,6 +522,8 @@ async fn the_peer_does_not_wait_for_the_servers() {
     let calling = within(10, alice.connector.connect(request(&bob.device, false)))
         .await
         .unwrap();
+    // Nor do the servers wait for the peer.
+    within(10, hers.asked.notified()).await;
     let offer = bob.next_offer().await;
     let registered = fake_master_key(&offer.sender);
     let answering = within(10, bob.connector.accept(&offer, &registered, false))
@@ -529,7 +531,7 @@ async fn the_peer_does_not_wait_for_the_servers() {
         .unwrap();
     within(10, calling.answered()).await.unwrap();
     // Both have been asked for by now, and nobody has a candidate yet.
-    within(10, join(hers.asked.notified(), his.asked.notified())).await;
+    within(10, his.asked.notified()).await;
     pause(Duration::from_millis(300)).await;
     let session = calling.session_id();
     let sent = |from: &DeviceTarget| sent_by(&network, from, &session).len();
@@ -539,6 +541,8 @@ async fn the_peer_does_not_wait_for_the_servers() {
     his.answer.notify_one();
     within(10, calling.connected()).await.expect("alice's channel");
     within(10, answering.connected()).await.expect("bob's channel");
+    // There was no relay that could have worked.
+    assert_eq!((hers.complaints(), his.complaints()), (0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -563,13 +567,16 @@ async fn a_chat_that_ends_before_the_servers_are_known_sends_no_candidate() {
 }
 
 /// A TURN server that refuses everybody: the account has as many
-/// allocations as it may have.
-async fn full_relay() -> IceServer {
+/// allocations as it may have. Counts how often it was asked.
+async fn full_relay() -> (IceServer, Arc<AtomicUsize>) {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = socket.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
     tokio::spawn(async move {
         let mut request = [0; 1500];
         while let Ok((_, from)) = socket.recv_from(&mut request).await {
+            count.fetch_add(1, Ordering::SeqCst);
             // An error of the method, with the transaction of the request,
             // and the attribute ERROR-CODE: 486.
             let mut answer = vec![request[0] | 0x01, request[1] | 0x10, 0x00, 0x08];
@@ -578,17 +585,19 @@ async fn full_relay() -> IceServer {
             let _ = socket.send_to(&answer, from).await;
         }
     });
-    IceServer {
+    let server = IceServer {
         urls: vec![format!("turn:{address}?transport=udp")],
         ..silent_relay()
-    }
+    };
+    (server, asked)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_relay_that_gives_nothing_is_reported_to_its_source() {
     let clock = Arc::new(ManualClock::default());
     let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
-    let full = SlowServers::new(vec![full_relay().await]);
+    let (full, asked) = full_relay().await;
+    let full = SlowServers::new(vec![full]);
     let silent = SlowServers::new(vec![silent_relay()]);
     let alice = Phone::with_source(&network, &clock, target("alice", "PHONE"), 1, full.clone());
     let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, silent.clone());
@@ -604,6 +613,7 @@ async fn a_relay_that_gives_nothing_is_reported_to_its_source() {
     assert_eq!(left.code, codes::PEER_LEFT);
     // Bob's phone was still waiting for its own.
     assert_eq!((full.complaints(), silent.complaints()), (1, 0));
+    assert_ne!(asked.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -708,6 +718,48 @@ async fn when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate
     }
     calling.cancel(ByeReason::CANCELLED).await;
     assert_eq!(error_of(within(10, answering.connected()).await).code, codes::PEER_LEFT);
+}
+
+/// A peer whose app does not keep to "relays only" names an address of its
+/// own: a packet that comes there would tell it where the phone is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_relays_only_no_packet_goes_straight_to_the_peer() {
+    for relay_only in [false, true] {
+        let clock = Arc::new(ManualClock::default());
+        let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+        let alice = Phone::with_servers(&network, &clock, target("alice", "PHONE"), 1, vec![silent_relay()]);
+        let mut bob = Phone::with_servers(&network, &clock, target("bob", "PHONE"), 2, vec![silent_relay()]);
+        // The phones do not get to know each other's own candidates.
+        network.set_filter(|record| match &record.signal.body {
+            SignalBody::Candidates(sent) => sent.candidates.iter().all(|line| line.starts_with("candidate:trap ")),
+            _ => true,
+        });
+        let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
+        let offer = bob.next_offer().await;
+        let registered = fake_master_key(&offer.sender);
+        let _answering = bob.connector.accept(&offer, &registered, relay_only).await.unwrap();
+        within(10, calling.answered()).await.unwrap();
+
+        let reaches = async |from: &DeviceTarget, to: &DeviceTarget| {
+            let trap = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = trap.local_addr().unwrap().port();
+            let candidates = SignalBody::Candidates(Candidates {
+                session_id: calling.session_id(),
+                candidates: vec![format!("candidate:trap 1 udp 2130706431 127.0.0.1 {port} typ host")],
+                end: false,
+            });
+            let signaling = network.device(from.clone());
+            signaling
+                .send(&[to.clone()], &fake_master_key(&to.user_id), &room(), candidates)
+                .await
+                .unwrap();
+            let mut packet = [0; 1500];
+            let came = pin!(trap.recv_from(&mut packet));
+            matches!(select(came, pin!(pause(Duration::from_secs(2)))).await, Either::Left(_))
+        };
+        let (alices, bobs) = join(reaches(&bob.device, &alice.device), reaches(&alice.device, &bob.device)).await;
+        assert_eq!((alices, bobs), (!relay_only, !relay_only));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
