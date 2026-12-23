@@ -9,11 +9,13 @@
 //! takeover that is completed logs the other devices out. Keys are those of
 //! [`crate::identity::FakeIdentity`], and nobody signs anything for real.
 //!
-//! What a server answers follows `contracts/http/client-auth.yaml`, in the
-//! order in which the server modules look at things; the conformance suite
-//! ([`conformance`]) compares the two. Left out: how often an address may ask
-//! for something, except for one code a minute; that a login passphrase must
-//! not be a common one; and the wait after several wrong ones.
+//! What a server answers follows C3 (`contracts/http/client-auth.yaml`,
+//! `client-community.yaml` and the directory in `client-governance.yaml`), in
+//! the order in which the server modules look at things; the conformance
+//! suite ([`conformance`]) compares the two. Left out: how often an address
+//! or an account may ask for something, except for one code a minute; that a
+//! login passphrase must not be a common one; the wait after several wrong
+//! ones; and that new key identities may own and join fewer communities.
 //!
 //! Test controls are the methods of [`FakeServer`]: what the server says
 //! about itself ([`FakeServer::set_info`]), the codes and identity tokens
@@ -21,8 +23,11 @@
 //! [`FakeServer::sign_in`]), invite codes, accounts that replaced their key
 //! ([`FakeServer::add_key_account`]), and a network that loses a request or
 //! an answer ([`FakeServer::set_reachable`],
-//! [`FakeServer::lose_next_answer`]).
+//! [`FakeServer::lose_next_answer`]). What there is of communities outside of
+//! the [`FakeMatrix`] comes from [`FakeServer::add_community_elsewhere`],
+//! [`FakeServer::set_directory`] and [`FakeServer::add_file`].
 
+mod communities;
 pub mod conformance;
 
 #[cfg(test)]
@@ -43,13 +48,15 @@ use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_USER_DEACTIVATED}
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, FoundServer, KeyChallenge, KeyLogin, LoginGuard,
-    LoginMethod, LoginResult, LoginService, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
-    RelayCredentials, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover,
-    codes,
+    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
+    LoginResult, LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner,
+    ReauthStarted, Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServerLimits, ServerRetention,
+    ServiceLogin, ServiceNonce, Takeover, codes,
 };
-use usir_types::{DeviceId, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
 
+pub use self::communities::{FakeDirectory, file_of};
 use crate::identity;
 use crate::matrix::FakeMatrix;
 
@@ -181,6 +188,7 @@ struct State {
     credentials: HashMap<String, Credential>,
     accounts: BTreeMap<UserId, Account>,
     relay: Option<Duration>,
+    communities: communities::Communities,
 }
 
 struct OpenChallenge {
@@ -356,6 +364,7 @@ impl FakeServer {
                 credentials: HashMap::new(),
                 accounts: BTreeMap::new(),
                 relay: Some(Duration::from_secs(3600)),
+                communities: communities::Communities::default(),
             })),
         }
     }
@@ -456,8 +465,8 @@ impl FakeServer {
         self.api(None).log_in(user, false)
     }
 
-    /// Test control: `user` owns `count` communities, which keep the account
-    /// from being deleted.
+    /// Test control: `user` owns `count` communities besides those in the
+    /// [`FakeMatrix`]. They keep the account from being deleted.
     pub fn set_owned_communities(&self, user: &UserId, count: i64) {
         if let Some(account) = self.lock().accounts.get_mut(user) {
             account.owned_communities = count;
@@ -1005,26 +1014,28 @@ impl ServerApi for FakeServerApi {
                 None if user == derived && had_by.is_none() => {}
                 _ => return Err(signature_invalid()),
             }
-            if registering && !login.login_only {
-                state.check_registration(&Registration {
-                    method: LoginMethod::Key,
-                    invite_code: login.invite_code.as_deref(),
-                    answer: Some(login.answer.as_ref()),
-                })?;
-            }
-            // From here on the signature is used up.
-            let until = state.key_challenges.remove(&challenge);
-            if until.is_none_or(|until| now >= until) {
+            let until = state.key_challenges.get(&challenge);
+            if until.is_none_or(|until| now >= *until) {
                 return Err(signature_invalid());
             }
             if !registering {
+                state.key_challenges.remove(&challenge);
                 return Ok(self.log_in(&user, false));
             }
             if login.login_only {
+                state.key_challenges.remove(&challenge);
                 return Err(refused(USIR_AUTH_KEY_NOT_REGISTERED, json!({})));
             }
+            // The signature is used up last: what was missing or wrong can be
+            // sent with the same one.
+            state.check_registration(&Registration {
+                method: LoginMethod::Key,
+                invite_code: login.invite_code.as_deref(),
+                answer: Some(login.answer.as_ref()),
+            })?;
             let answer = login.answer.as_ref().expect("looked at just now");
             state.use_answer(answer, LoginMethod::Key, now)?;
+            state.key_challenges.remove(&challenge);
             Ok(self.register(state, Owner::Keys(vec![key.clone()]), login.invite_code.as_deref()))
         })
     }
@@ -1218,8 +1229,7 @@ impl ServerApi for FakeServerApi {
     async fn deactivate(&self, credential: &ReauthCredential) -> Result<()> {
         self.request(|state, now| {
             let held = state.credentials.get(credential.expose());
-            let owned = held.and_then(|held| state.accounts.get(&held.user));
-            if let Some(count @ 1..) = owned.map(|account| account.owned_communities) {
+            if let Some(count @ 1..) = held.map(|held| self.owned_communities(state, &held.user)) {
                 return Err(refused(USIR_AUTH_OWNS_COMMUNITIES, json!({ "count": count })));
             }
             let user = state.use_credential(credential, &ReauthScope::Deactivate, now);
@@ -1323,5 +1333,33 @@ impl ServerApi for FakeServerApi {
                 max_file_bytes,
             })
         })
+    }
+
+    async fn preview_community(&self, community: &CommunityRef) -> Result<CommunityPreview> {
+        self.preview(community)
+    }
+
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> Result<CommunityRef> {
+        self.create(new, request_id)
+    }
+
+    async fn directory_categories(&self) -> Result<Vec<DirectoryCategory>> {
+        self.categories()
+    }
+
+    async fn search_directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage> {
+        self.search(query)
+    }
+
+    async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
+        self.usage(community)
+    }
+
+    async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
+        self.media(community, cursor)
+    }
+
+    async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
+        self.reachability(server_name)
     }
 }

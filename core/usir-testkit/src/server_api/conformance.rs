@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The conformance suite of [`ServerApi`]: what a login goes through, on
-//! the fake and on the real client with the server modules behind it.
+//! The conformance suite of [`ServerApi`]: what a login goes through, and
+//! what a server says about communities, on the fake and on the real client
+//! with the server modules behind it.
 //!
 //! Run it with [`server_conformance_tests!`](crate::server_conformance_tests)
 //! and a [`ServerHarness`]. The accounts are new ones in every test. A real
 //! server sends one address one code a minute and lets one phone ask only so
 //! often, so the suite is sparing with both, and
 //! [`ServerHarness::pass`] waits there.
+
+mod communities;
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -24,7 +27,9 @@ use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, KeyLogin, LoginMethod, LoginResult, LoginService, ReauthProof,
     ReauthScope, ReauthSigner, ServiceLogin, Takeover,
 };
-use usir_types::{DeviceId, ErrorKind, Result, ServerApi, UserId};
+use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
+
+pub use self::communities::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
@@ -62,6 +67,15 @@ pub trait ServerHarness: Send + Sync {
 
     /// A new key identity for the server under test.
     fn new_key(&self) -> Box<dyn TestKey>;
+
+    /// A community called `name` with one member, on another server that the
+    /// one under test can reach.
+    async fn community_elsewhere(&self, name: &str) -> CommunityRef;
+
+    /// The account of `session` says that it is about to upload a file of
+    /// `size` bytes for the channel `channel_key` of `community`, which
+    /// takes the space from then on: the address of the file.
+    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String;
 
     /// `duration` passes.
     async fn pass(&self, duration: Duration);
@@ -119,6 +133,14 @@ macro_rules! server_conformance_tests {
             a_login_passphrase_can_be_removed,
             the_relay_has_credentials,
             some_calls_need_a_login,
+            a_community_is_created_once,
+            a_server_says_why_there_is_no_community,
+            a_community_shows_itself_to_strangers,
+            communities_can_be_on_other_servers,
+            servers_know_whom_they_reach,
+            the_directory_finds_listed_communities,
+            files_take_space,
+            communities_need_a_login,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
