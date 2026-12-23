@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/design/design.dart';
@@ -18,6 +19,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
+import 'package:usir_app/features/reports/report_page.dart';
 
 import '../conversation/conversations.dart' as talk;
 import 'group_files.dart';
@@ -172,6 +174,41 @@ void main() {
       const CommunityPage(communityId: hiking, channel: 'gone'),
     );
     expect(messageIn('general'), findsOneWidget);
+  });
+
+  testWidgets('opens at the message that it is asked for, once', (
+    tester,
+  ) async {
+    final now = communities();
+    now.inside.channels['trips'] = MockConversation(
+      'room-trips',
+      items: talk.chatter(200),
+      state: talk.unread(3),
+    );
+    await pumpPage(
+      tester,
+      signedIn(now),
+      const ChannelsPage(communityId: hiking, channel: 'trips', message: '90'),
+    );
+    await settle(tester);
+    expect(talk.bubble('90').hitTestable(), findsOneWidget);
+    // Whoever comes back to the channel goes on with what is new.
+    await tapOn(tester, key('channel.general'));
+    expect(messageIn('general'), findsOneWidget);
+    expect(find.text('找不到这条消息了'), findsNothing);
+    await tapOn(tester, key('channel.trips'));
+    expect(talk.bubble('90'), findsNothing);
+    expect(talk.bubble('198').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('looks for no message where its channel is gone', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(communities()),
+      const ChannelsPage(communityId: hiking, channel: 'gone', message: '90'),
+    );
+    expect(messageIn('general'), findsOneWidget);
+    expect(find.text('找不到这条消息了'), findsNothing);
   });
 
   testWidgets('keeps what the user was writing in a channel', (tester) async {
@@ -413,6 +450,22 @@ void main() {
     // Somebody who left meanwhile.
     await tapOn(tester, key('sender.ben'));
     expect(find.text('已经不在这个社群里'), findsOneWidget);
+  });
+
+  testWidgets('leads from a message to a report about it', (tester) async {
+    final now = communities();
+    await pumpPage(tester, signedIn(now), page);
+    await tester.longPress(talk.bubble('general-1'));
+    await settle(tester);
+    await tapOn(tester, find.byIcon(Icons.flag_outlined));
+    final report = tester.widget<ReportPage>(find.byType(ReportPage));
+    expect(
+      report.subject.target,
+      const ReportTarget.message(
+        message: ChannelMessage(channel: 'general', messageId: 'general-1'),
+      ),
+    );
+    expect(find.text('在 general 里'), findsOneWidget);
   });
 
   testWidgets('says why a channel does not open, and tries again', (

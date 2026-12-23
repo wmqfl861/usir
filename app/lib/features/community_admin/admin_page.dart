@@ -8,8 +8,9 @@ import '../account/account_banner.dart';
 import '../communities/community_texts.dart';
 import 'l10n/community_admin_localizations.dart';
 
-/// A page on which the user manages [community]. Its name stands below the
-/// title: whoever manages several must not take one for another.
+/// A page about something in [community], such as what the user manages
+/// there. Its name stands below the title: whoever is in several must not
+/// take one for another.
 class AdminPage extends StatelessWidget {
   const AdminPage({
     super.key,

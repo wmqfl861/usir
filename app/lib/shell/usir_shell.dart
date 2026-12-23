@@ -18,6 +18,7 @@ import '../features/messages/l10n/messages_localizations.dart';
 import '../features/moving/l10n/moving_localizations.dart';
 import '../features/pictures/l10n/pictures_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
+import '../features/reports/l10n/reports_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import '../features/security/l10n/security_localizations.dart';
 import 'app_lock.dart';
@@ -151,6 +152,7 @@ class UsirFrame extends StatelessWidget {
     CommunitiesLocalizations.delegate,
     CommunityAdminLocalizations.delegate,
     DirectoryLocalizations.delegate,
+    ReportsLocalizations.delegate,
     ConversationLocalizations.delegate,
     MeLocalizations.delegate,
     ScanLocalizations.delegate,

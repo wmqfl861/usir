@@ -49,6 +49,7 @@ class ConversationView extends StatelessWidget {
     this.whom,
     this.offersEveryone = false,
     this.onForward,
+    this.onReport,
     this.describe = errorText,
     this.notices,
     this.above,
@@ -89,6 +90,9 @@ class ConversationView extends StatelessWidget {
   /// Lets the user send a message on to somewhere else; `null` where there is
   /// no way to do that.
   final Forward? onForward;
+
+  /// Lets the user report a message; `null` where there is no way to do that.
+  final void Function(BuildContext context, MessageView message)? onReport;
 
   /// What to tell the user about an error.
   final DescribeError describe;
@@ -255,7 +259,7 @@ class _OpenedState extends State<_Opened>
     _resumed = state == null || state == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _composer;
-    _go(widget.view.start);
+    _open();
   }
 
   @override
@@ -295,6 +299,13 @@ class _OpenedState extends State<_Opened>
 
   // Where the user is.
 
+  /// Opens where the page is to begin. If that is a certain message, it stands
+  /// out.
+  void _open() {
+    final start = widget.view.start;
+    _go(start, mark: start is WindowStart_Message);
+  }
+
   /// Opens a window at [start] in place of the one that is there. With
   /// [mark] the message it opens at stands out for a moment.
   Future<void> _go(WindowStart start, {bool mark = false}) async {
@@ -323,21 +334,24 @@ class _OpenedState extends State<_Opened>
       _list = GlobalKey();
     });
     voices.look();
-    if (failure != null) return _tellNotThere(failure);
+    if (failure != null) {
+      final gone =
+          start is WindowStart_Message && failure.kind == ErrorKind.notFound;
+      // While there are messages, an error does not take their place.
+      if (_window != null || gone) _tellNotThere(failure);
+      // The page was to open at that one: it shows the others.
+      if (_window == null && gone) await _go(const WindowStart.firstUnread());
+      return;
+    }
     if (mark) _mark(window?.place.messageId);
   }
 
-  /// While the messages are there an error of another window does not take
-  /// their place.
-  void _tellNotThere(UsirError error) {
-    if (_window == null) return;
-    toast(
-      context,
-      error.kind == ErrorKind.notFound
-          ? ConversationLocalizations.of(context).conversationMessageGone
-          : describe(context, error),
-    );
-  }
+  void _tellNotThere(UsirError error) => toast(
+    context,
+    error.kind == ErrorKind.notFound
+        ? ConversationLocalizations.of(context).conversationMessageGone
+        : describe(context, error),
+  );
 
   void _mark(String? messageId) {
     _highlight?.cancel();
@@ -412,6 +426,7 @@ class _OpenedState extends State<_Opened>
       context,
       message,
       forwards: onForward != null,
+      reports: widget.view.onReport != null,
       more: widget.view.commands?.call(context, message) ?? const [],
     );
     if (!mounted || choice == null) return;
@@ -432,6 +447,8 @@ class _OpenedState extends State<_Opened>
         _input.currentState?.focus();
       case MessageChoice.forward:
         onForward?.call(context, message);
+      case MessageChoice.report:
+        widget.view.onReport?.call(context, message);
       case MessageChoice.sendNow:
         sendNow(message);
       case MessageChoice.allowServer:
@@ -605,7 +622,7 @@ class _OpenedState extends State<_Opened>
         final error => PageError(
           error: error,
           text: describe(context, error),
-          onRetry: () => _go(widget.view.start),
+          onRetry: _open,
         ),
       };
     }
