@@ -62,14 +62,22 @@ export async function bundleScript(name: ScriptName): Promise<string> {
   return code[0].trim();
 }
 
+/** The icon that the console shows too, as a data: address without its comments. */
+export async function loadIcon(): Promise<string> {
+  const source = await readFile(join(SITE_DIR, "../shared/icon.svg"), "utf8");
+  const icon = source.replace(/<!--[\s\S]*?-->/g, "").replace(/\s*\n\s*/g, "");
+  return `data:image/svg+xml;base64,${Buffer.from(icon, "utf8").toString("base64")}`;
+}
+
 export async function loadAssets(): Promise<Assets> {
   const css = (await readFile(join(SITE_DIR, "src/styles.css"), "utf8")).trim();
+  const icon = await loadIcon();
   const bundled = await Promise.all(SCRIPTS.map(bundleScript));
   const scripts = Object.fromEntries(SCRIPTS.map((name, i) => [name, bundled[i]])) as Record<
     ScriptName,
     string
   >;
-  return { css, scripts };
+  return { css, icon, scripts };
 }
 
 /** Builds everything into `outDir` (emptied first); returns the files, sorted. */

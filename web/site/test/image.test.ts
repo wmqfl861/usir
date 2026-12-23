@@ -40,10 +40,20 @@ for (const file of files) {
 
 describe("the image that builds the pages", () => {
   it("has the files from outside this directory", () => {
-    const outside = [...files].filter((file) => !file.startsWith("site/")).sort();
+    const imported = [...files].filter((file) => !file.startsWith("site/"));
+    // What the build reads itself, such as the icon.
+    const named = own.flatMap((file) =>
+      [...read(file).matchAll(/"(?:\.\.\/)+(shared\/[^"]+)"/g)].map(([, name = ""]) => name),
+    );
+    const outside = [...new Set([...imported, ...named])].sort();
     const [, copied = ""] = /^COPY (.+) \/src\/shared\/$/m.exec(dockerfile) ?? [];
-    expect(outside.length).toBeGreaterThan(0);
+    expect(imported.length).toBeGreaterThan(0);
+    expect(outside).toContain("shared/icon.svg");
     expect(copied.split(" ").sort()).toEqual(outside);
+    const [, ignored = ""] = /^\*\n([\s\S]*)$/m.exec(read("site/Dockerfile.dockerignore")) ?? [];
+    expect(ignored.split("\n").filter((line) => line.startsWith("!shared/"))).toEqual(
+      copied.split(" ").map((name) => `!${name}`),
+    );
   });
 
   it("has the packages", () => {
