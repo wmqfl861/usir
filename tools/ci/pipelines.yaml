@@ -69,11 +69,11 @@ pipelines:
     - tests/e2e/wp1/restore_clients.py
     - tests/e2e/wp1/push_gateway.sh
     - tests/e2e/wp1/push_gateway.py
-    # What that job installs it from, and the network it does so in.
+    # What that job installs it from and upgrades it with, and the network it does so in.
     - tools/release/server_package.py
     - tools/release/server_package.txt
-    # install.sh --from installs a trial signed release this makes (the upgrade test).
     - tools/release/trial_release.py
+    - tools/release/check_upgrade.sh
     - tools/ci/own-network.sh
     - .github/workflows/server.yml
   directory:
