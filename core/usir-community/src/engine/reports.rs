@@ -847,7 +847,7 @@ impl Engine {
     /// got. Fails when the login is over or the archive does.
     async fn send_reports(&self, due: BTreeMap<UserId, Vec<SentKey>>) -> Result<()> {
         let keys: BTreeSet<Key> = due.values().flatten().cloned().map(Key::Sent).collect();
-        let sent = stream::iter(&due).map(|(user, keys)| self.send_reports_to(user, keys));
+        let sent = stream::iter(due).map(|(user, keys)| async move { self.send_reports_to(&user, &keys).await });
         let ended: Vec<Result<()>> = sent.buffer_unordered(AT_ONCE).collect().await;
         self.persist_reports(keys).await?;
         ended.into_iter().collect()
@@ -1194,7 +1194,8 @@ impl Engine {
         let mut changed: BTreeSet<RoomId> = tidied.iter().map(|key| key.space().clone()).collect();
         self.persist_reports(tidied).await?;
         changed.extend(due.values().flatten().map(|(space, _)| space.clone()));
-        let checks = stream::iter(&came_in).map(|(reporter, keys)| self.check_reports_of(reporter, keys));
+        let checks = stream::iter(came_in);
+        let checks = checks.map(|(reporter, keys)| async move { self.check_reports_of(&reporter, &keys).await });
         let checks = checks.buffer_unordered(AT_ONCE).collect::<Vec<Result<Vec<RoomId>>>>();
         let (checked, sent) = futures::join!(checks, self.send_reports(due));
         for taken in checked {
