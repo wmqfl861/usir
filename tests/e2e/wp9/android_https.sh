@@ -73,15 +73,7 @@ system_file="$(openssl x509 -in "$work/system_ca.pem" -noout -subject_hash_old).
 user_file="$(openssl x509 -in "$work/user_ca.pem" -noout -subject_hash_old).0"
 "$adb" -s "$serial" shell 'rm -rf /data/local/tmp/usir-https && mkdir -m 700 /data/local/tmp/usir-https'
 "$adb" -s "$serial" push "$work/system_ca.pem" "$work/user_ca.pem" /data/local/tmp/usir-https/ >/dev/null
-store=/system/etc/security/cacerts
-"$adb" -s "$serial" shell "[ ! -d /apex/com.android.conscrypt/cacerts ]" || store=/apex/com.android.conscrypt/cacerts
-"$adb" -s "$serial" pull "$store" "$work/store" >/dev/null
-isrg=()
-for file in "$work"/store/*; do
-  if openssl x509 -in "$file" -noout -subject 2>/dev/null | grep ISRG; then isrg+=("$(basename "$file")"); fi
-done
-echo "USIR_SELFCHECK system: Android $("$adb" -s "$serial" shell getprop ro.build.version.release), $(ls "$work/store" | wc -l) roots, taken out for Let's Encrypt: ${isrg[*]:-none there}"
-on_device "$system_file" "$user_file" "${isrg[@]}" <<'SCRIPT'
+on_device "$system_file" "$user_file" <<'SCRIPT'
 set -e
 cd /data/local/tmp/usir-https
 module=/apex/com.android.conscrypt/cacerts
@@ -89,10 +81,6 @@ system=/system/etc/security/cacerts
 [ ! -d "$module" ] || system="$module"
 cp -R "$system" cacerts
 cp system_ca.pem "cacerts/$1"
-own="$1" installed_ca="$2"
-shift 2
-for file in "$@"; do rm "cacerts/$file"; done
-set -- "$own" "$installed_ca"
 chown -R root:root cacerts
 chmod 755 cacerts
 chmod 644 cacerts/*
