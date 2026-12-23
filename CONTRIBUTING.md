@@ -81,7 +81,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
-| advisories | 每天，或手动触发 | 按 `core/deny.toml` 和 `server/directory/deny.toml` 查主干上锁定的 Rust 依赖有没有新的安全公告；查出来就建一条 issue 给集成值守和依赖的负责方，同一条还没关就不再建 |
+| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么；这种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
