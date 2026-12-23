@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/security.dart';
+import '../../design/design.dart';
+import '../../shell/app_lock.dart';
+import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
+import '../../shell/user_action.dart';
+import '../common/common.dart';
+import '../keys/key_texts.dart';
+import '../keys/l10n/keys_localizations.dart';
+import '../keys/replace_key_page.dart';
+import 'l10n/recovery_localizations.dart';
+import 'set_recovery_page.dart';
+
+/// Gives the account new encryption keys, for when nothing brings over the
+/// ones that it has, or somebody else may have them: says what that does,
+/// has the user set up a new recovery key or password with it, and says what
+/// is left to do afterwards.
+class ResetIdentityPage extends StatefulWidget {
+  const ResetIdentityPage({super.key});
+
+  @override
+  State<ResetIdentityPage> createState() => _ResetIdentityPageState();
+}
+
+class _ResetIdentityPageState extends State<ResetIdentityPage> {
+  final _reset = UserAction();
+  bool _isDone = false;
+
+  @override
+  void dispose() {
+    _reset.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _isOwner() => confirmOwner(
+    context,
+    reason: RecoveryLocalizations.of(context).recoveryReset,
+  );
+
+  /// [page] sets up the new recovery key or password, and does the rest.
+  Future<void> _go(Widget page) async {
+    if (!await _isOwner() || !mounted) return;
+    final isDone = await openPage<bool>(context, page);
+    if (isDone == true && mounted) setState(() => _isDone = true);
+  }
+
+  /// The key of a key identity opens the new encryption keys, too, and
+  /// vouches for the user.
+  Future<void> _goWithKey() async {
+    if (!await _isOwner() || !mounted) return;
+    final texts = RecoveryLocalizations.of(context);
+    final security = CoreScope.of(context).security();
+    final sure = await confirm(
+      context,
+      title: texts.recoveryResetSure,
+      text: texts.recoveryResetSureText,
+      confirmLabel: texts.recoveryResetGo,
+      danger: true,
+    );
+    if (!sure) return;
+    final isDone = await _reset.run(security.resetIdentity);
+    if (isDone && mounted) setState(() => _isDone = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => CoreValue(
+    stream: (core) => core.security().securityState(),
+    builder: (context, state) => switch (state) {
+      null => const Scaffold(body: PageLoading()),
+      final state when _isDone => _done(context, state),
+      final state => ListenableBuilder(
+        listenable: _reset,
+        builder: (context, _) => _before(context, state),
+      ),
+    },
+  );
+
+  Widget _before(BuildContext context, SecurityState state) {
+    final texts = RecoveryLocalizations.of(context);
+    final isKeyIdentity = state.keyIdentity;
+    return PopScope(
+      // Whoever leaves in between does not learn whether it is done.
+      canPop: !_reset.running,
+      child: StepPage(
+        heading: texts.recoveryReset,
+        intro: texts.recoveryResetText,
+        actions: [
+          if (isKeyIdentity)
+            UsirButton(
+              key: const Key('reset.go'),
+              label: texts.recoveryResetGo,
+              danger: true,
+              busy: _reset.running,
+              onPressed: _goWithKey,
+            )
+          else ...[
+            UsirButton(
+              key: const Key('reset.makeKey'),
+              label: texts.recoveryMakeKey,
+              onPressed: () => _go(const RecoveryKeyPage(startsOver: true)),
+            ),
+            UsirButton(
+              key: const Key('reset.ownPassword'),
+              label: texts.recoveryOwnPassword,
+              rank: ButtonRank.secondary,
+              onPressed: () =>
+                  _go(const RecoveryPasswordPage(startsOver: true)),
+            ),
+          ],
+        ],
+        children: [
+          if (isKeyIdentity)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.recoveryResetKeyTitle,
+              text: texts.recoveryResetKeyText,
+              actions: [
+                UsirButton(
+                  key: const Key('reset.replaceKey'),
+                  label: KeysLocalizations.of(context).keysReplace,
+                  rank: ButtonRank.plain,
+                  expand: false,
+                  onPressed: _reset.running
+                      ? null
+                      : () =>
+                            replacePage<void>(context, const ReplaceKeyPage()),
+                ),
+              ],
+            ),
+          Section(
+            title: texts.recoveryResetAfter,
+            children: [
+              SectionRow(
+                leading: const Icon(Icons.cloud_off_outlined),
+                title: texts.recoveryResetMessages,
+                subtitle: texts.recoveryResetMessagesText,
+              ),
+              SectionRow(
+                leading: const Icon(Icons.people_outline),
+                title: texts.recoveryResetContacts,
+                subtitle: texts.recoveryResetContactsText,
+              ),
+              if (!isKeyIdentity && state.recovery != RecoveryState.missing)
+                SectionRow(
+                  leading: const Icon(Icons.key_off_outlined),
+                  title: texts.recoveryResetSecret,
+                  subtitle: texts.recoveryResetSecretText,
+                ),
+            ],
+          ),
+          ActionError(action: _reset, describe: storedKeyErrorText),
+        ],
+      ),
+    );
+  }
+
+  Widget _done(BuildContext context, SecurityState state) {
+    final texts = RecoveryLocalizations.of(context);
+    return StepPage(
+      heading: texts.recoveryResetDone,
+      intro: state.keyIdentity
+          ? texts.recoveryResetDoneKeyText
+          : texts.recoveryResetDoneText,
+      actions: [
+        UsirButton(
+          key: const Key('reset.done'),
+          label: CommonLocalizations.of(context).commonDone,
+          onPressed: () => closePage(context),
+        ),
+      ],
+      children: [
+        NoticeCard(
+          title: texts.recoveryResetTell,
+          text: texts.recoveryResetTellText,
+        ),
+      ],
+    );
+  }
+}

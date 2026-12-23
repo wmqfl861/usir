@@ -30,10 +30,13 @@ abstract final class BackupErrorCodes {
 
   /// The password for a new file is too easy to guess.
   static const passwordWeak = 'USIR_SECURITY_PASSWORD_WEAK';
+
+  /// The new recovery password is the one that the account has now.
+  static const secretReused = 'USIR_SECURITY_RECOVERY_SECRET_REUSED';
 }
 
 /// What to tell the user when a backup file or a key file could not be
-/// chosen, opened or written.
+/// chosen, opened or written, or a recovery password was refused.
 String backupErrorText(BuildContext context, UsirError error) {
   final texts = BackupLocalizations.of(context);
   return switch (error.code) {
@@ -48,6 +51,7 @@ String backupErrorText(BuildContext context, UsirError error) {
     BackupErrorCodes.newerFormat => texts.backupErrorNewer,
     BackupErrorCodes.noKey => texts.backupErrorNoKey,
     BackupErrorCodes.passwordWeak => texts.backupErrorWeak,
+    BackupErrorCodes.secretReused => texts.backupErrorSecretReused,
     _ => errorText(context, error),
   };
 }

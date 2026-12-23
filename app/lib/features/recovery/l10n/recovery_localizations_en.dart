@@ -91,4 +91,79 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryToKey => 'Use a recovery key instead';
+
+  @override
+  String get recoveryReset => 'Set up encryption anew';
+
+  @override
+  String get recoveryResetText =>
+      'All encryption keys of the account are replaced by new ones. Do this only if you can’t bring over the present ones, or if somebody else may have them. There is no way back.';
+
+  @override
+  String get recoveryResetAfter => 'Once it is done';
+
+  @override
+  String get recoveryResetMessages =>
+      'Old messages on the server can’t be opened';
+
+  @override
+  String get recoveryResetMessagesText =>
+      'What is on this phone already can still be read.';
+
+  @override
+  String get recoveryResetContacts => 'Contacts have to confirm you again';
+
+  @override
+  String get recoveryResetContactsText =>
+      'The app tells them. Whoever has checked your code in person has to do that again.';
+
+  @override
+  String get recoveryResetSecret => 'The old recovery key stops working';
+
+  @override
+  String get recoveryResetSecretText =>
+      'A recovery password, too. First set up a new one, on the next page.';
+
+  @override
+  String get recoveryResetKeyTitle => 'May somebody else have your key?';
+
+  @override
+  String get recoveryResetKeyText =>
+      'Then replace the key instead. This does not keep them out: your key opens the new encryption just as well.';
+
+  @override
+  String get recoveryResetGo => 'Set up anew';
+
+  @override
+  String get recoveryResetSure => 'Set up encryption anew?';
+
+  @override
+  String get recoveryResetSureText =>
+      'Old messages on the server can never be opened again. There is no way back.';
+
+  @override
+  String get recoveryResetVerify =>
+      'Once that is confirmed, the encryption keys are replaced at once. There is no way back.';
+
+  @override
+  String get recoveryResetDone => 'Encryption is set up anew';
+
+  @override
+  String get recoveryResetDoneText =>
+      'Keep the new recovery key or password safe: it brings back the messages from now on. You can throw away the old one.';
+
+  @override
+  String get recoveryResetDoneKeyText =>
+      'The 12 words and key files are still the same.';
+
+  @override
+  String get recoveryResetTell => 'Tell the contacts that matter';
+
+  @override
+  String get recoveryResetTellText =>
+      'They see that your identity has changed and can’t tell whether it was you or somebody posing as you. Tell them in person, and scan each other’s codes while you are at it.';
+
+  @override
+  String get recoveryResetRowText =>
+      'If somebody else may have the encryption keys';
 }
