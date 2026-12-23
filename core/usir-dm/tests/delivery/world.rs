@@ -139,10 +139,13 @@ struct Phone {
 }
 
 /// The data of an archive, to put into a new one.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Snapshot {
     messages: Vec<MessageRecord>,
     records: Vec<(String, Vec<u8>)>,
+    /// [`Phone::server_brought`] at that time: whoever restores it knows of
+    /// no receipt since.
+    server_brought: bool,
 }
 
 /// What the network did, for the properties.
@@ -746,7 +749,11 @@ impl World {
         let archive = &self.phones[i].archive;
         let messages = block_on(archive.messages(&self.conversation, Window::Latest { limit: usize::MAX })).unwrap();
         let records = block_on(archive.records(RECORD_MODULE, "")).unwrap();
-        Snapshot { messages, records }
+        Snapshot {
+            messages,
+            records,
+            server_brought: self.phones[i].server_brought,
+        }
     }
 
     fn restore(&mut self, i: usize, stale: bool) {
@@ -756,10 +763,7 @@ impl World {
         }
         self.kill(i);
         let snapshot = if stale {
-            self.phones[i].backup.clone().unwrap_or(Snapshot {
-                messages: Vec::new(),
-                records: Vec::new(),
-            })
+            self.phones[i].backup.clone().unwrap_or_default()
         } else {
             self.snapshot(i)
         };
@@ -775,6 +779,7 @@ impl World {
             .collect();
         debug_assert!(lost.iter().all(|id| before.contains(id)));
         self.phones[i].lost_by_restore.extend(lost);
+        self.phones[i].server_brought = snapshot.server_brought;
         if stale {
             self.phones[i].stale_restore_at = Some(self.now);
             // An older state does not know what was confirmed since, nor

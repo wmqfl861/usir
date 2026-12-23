@@ -675,7 +675,11 @@ fn nothing_but_the_server_is_left_when_there_is_no_relay() {
             world.set_hide_ip(hides, &chat, None).unwrap();
             world.sync_all(&[&alice, &bob]);
             let status = over(Path::Direct, OutgoingState::Delivered);
-            assert_eq!(world.outgoing(&alice, &chat, &id), status, "at once: {hides_alice} {lacks_alice}");
+            assert_eq!(
+                world.outgoing(&alice, &chat, &id),
+                status,
+                "at once: {hides_alice} {lacks_alice}"
+            );
             assert_eq!(alice.network.take_posts(), []);
         }
     }
