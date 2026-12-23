@@ -48,3 +48,21 @@ pub fn hex(text: &str) -> Vec<u8> {
 pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// The bytes that a list of pieces stands for; `base` is what its `base`
+/// pieces are cut from.
+pub fn bytes_of(pieces: &Json, base: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for piece in pieces.as_array().unwrap() {
+        if let Some(text) = piece["text"].as_str() {
+            out.extend_from_slice(text.as_bytes());
+        } else if let Some(digits) = piece["hex"].as_str() {
+            let times = piece["times"].as_u64().unwrap_or(1) as usize;
+            out.extend_from_slice(&hex(digits).repeat(times));
+        } else {
+            let [from, to] = [0, 1].map(|i| piece["base"][i].as_u64().unwrap() as usize);
+            out.extend_from_slice(&base[from..to]);
+        }
+    }
+    out
+}

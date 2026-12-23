@@ -55,6 +55,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
+use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
@@ -295,6 +296,7 @@ macro_rules! matrix_conformance_tests {
             login_gives_a_session,
             logged_in_devices_are_listed_until_they_log_out,
             cross_signing_is_set_up_once,
+            devices_sign_with_their_own_keys,
             peers_see_the_master_key,
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
@@ -820,6 +822,47 @@ pub async fn cross_signing_is_set_up_once(harness: &dyn MatrixHarness) {
     alice.crypto.bootstrap_cross_signing().await.expect("set up again");
     let again = alice.crypto.own_cross_signing().await.expect("status again");
     assert_eq!(again.master_key, after.master_key);
+}
+
+/// Two devices of an account, neither of them cross-signed, tell each other
+/// apart by what each signs with its own key: the server shows the key, also
+/// to a device that has not synced since the other one logged in. A device
+/// that holds the master key signs with its own key all the same.
+pub async fn devices_sign_with_their_own_keys(harness: &dyn MatrixHarness) {
+    let old = harness.new_account().await;
+    old.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let new = harness.new_device(&old).await;
+    new.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+
+    let mut keys = Vec::new();
+    for (signer, other) in [(&old, &new), (&new, &old)] {
+        let device_id = signer.device_id();
+        let key = other.crypto.own_device_signing_key(&device_id).await;
+        let key = key.expect("ask the server").expect("the device is there");
+        let of_itself = signer.crypto.own_device_signing_key(&device_id).await;
+        assert_eq!(of_itself.expect("ask the server"), Some(key));
+        for text in ["{\"ctx\":\"usir:test:v1\"}", "", "两台手机"] {
+            let signature = signer.crypto.sign_with_device_key(text).await.expect("sign");
+            assert!(signed_by(&key, text, &signature), "{text:?}");
+            assert!(!signed_by(&key, "another text", &signature));
+        }
+        keys.push(key);
+    }
+    assert_ne!(keys[0], keys[1]);
+
+    old.crypto.bootstrap_cross_signing().await.expect("set up");
+    let signature = old.crypto.sign_with_device_key("text").await.expect("sign");
+    assert!(signed_by(&keys[0], "text", &signature), "not with the master key");
+    let nobody = DeviceId::new("NOBODYSDEVICE");
+    let unknown = old.crypto.own_device_signing_key(&nobody).await;
+    assert_eq!(unknown.expect("ask the server"), None);
+}
+
+/// Whether `signature` is one of `text` with the Ed25519 key `key`.
+fn signed_by(key: &[u8; 32], text: &str, signature: &[u8; 64]) -> bool {
+    let key = VerifyingKey::from_bytes(key).expect("an Ed25519 key");
+    key.verify_strict(text.as_bytes(), &Signature::from_bytes(signature))
+        .is_ok()
 }
 
 /// Another account sees the current master key, unverified.

@@ -766,10 +766,16 @@ class MockPhone {
     return file;
   }
 
-  /// Who wrote [file], as far as this phone can tell.
+  /// Who wrote [file], as far as this phone can tell: not at all without a
+  /// login, which a suspended account still has.
   BackupOrigin originOf(MockBackup file) {
-    final userId = session.value.userId;
-    if (userId == null || userId != file.userId) return BackupOrigin.unknown;
+    final now = session.value;
+    final loggedIn = switch (now.phase) {
+      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
+      SessionPhase.readOnly => now.reason == SessionReason.accountSuspended,
+      SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
+    };
+    if (!loggedIn || now.userId != file.userId) return BackupOrigin.unknown;
     if (key == null) {
       return file.encryptionIdentity == encryptionIdentity
           ? BackupOrigin.own

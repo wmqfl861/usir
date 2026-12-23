@@ -1,0 +1,578 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "migration/frames",
+  "spec": "docs/protocol/wp4-migration.md",
+  "description": "The frames of a face-to-face migration, as pieces: {\"text\": …} is UTF-8, {\"hex\": …, \"times\": n} repeats bytes. frames: written and read the same way. read: what others may send, and what it is. refused: a frame that ends the migration.",
+  "frames": [
+    {
+      "id": "hello",
+      "sent": [
+        {
+          "hex": "017b7d"
+        }
+      ],
+      "frame": {
+        "type": "hello",
+        "text": "{}"
+      }
+    },
+    {
+      "id": "nonce",
+      "sent": [
+        {
+          "hex": "02fd09f7aa18c201fa428bef42eb20c59d0aca6ab6b039e89354c1c7b271c6e536"
+        }
+      ],
+      "frame": {
+        "type": "nonce",
+        "bytes": [
+          {
+            "hex": "fd09f7aa18c201fa428bef42eb20c59d0aca6ab6b039e89354c1c7b271c6e536"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ready",
+      "sent": [
+        {
+          "hex": "03"
+        }
+      ],
+      "frame": {
+        "type": "ready"
+      }
+    },
+    {
+      "id": "start",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a343339303030303030307d"
+        }
+      ],
+      "frame": {
+        "type": "start",
+        "about_bytes": 4390000000
+      }
+    },
+    {
+      "id": "start-unknown",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a307d"
+        }
+      ],
+      "frame": {
+        "type": "start",
+        "about_bytes": 0
+      }
+    },
+    {
+      "id": "data",
+      "sent": [
+        {
+          "hex": "056d616e69666573742e6a736f6e"
+        }
+      ],
+      "frame": {
+        "type": "data",
+        "bytes": [
+          {
+            "text": "manifest.json"
+          }
+        ]
+      }
+    },
+    {
+      "id": "data-one-byte",
+      "sent": [
+        {
+          "hex": "0500"
+        }
+      ],
+      "frame": {
+        "type": "data",
+        "bytes": [
+          {
+            "text": "\u0000"
+          }
+        ]
+      }
+    },
+    {
+      "id": "data-largest",
+      "sent": [
+        {
+          "hex": "05"
+        },
+        {
+          "hex": "07",
+          "times": 65518
+        }
+      ],
+      "frame": {
+        "type": "data",
+        "bytes": [
+          {
+            "hex": "07",
+            "times": 65518
+          }
+        ]
+      }
+    },
+    {
+      "id": "end",
+      "sent": [
+        {
+          "hex": "067b226c6566745f6f7574223a337d"
+        }
+      ],
+      "frame": {
+        "type": "end",
+        "left_out": 3
+      }
+    },
+    {
+      "id": "taken",
+      "sent": [
+        {
+          "hex": "070000000105aa1580"
+        }
+      ],
+      "frame": {
+        "type": "taken",
+        "bytes_taken": 4390000000
+      }
+    },
+    {
+      "id": "done",
+      "sent": [
+        {
+          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
+        }
+      ],
+      "frame": {
+        "type": "done",
+        "conversations": 2,
+        "left_out": 4,
+        "messages": 700,
+        "needs_update": true,
+        "room_keys": 31,
+        "unsent": 1
+      }
+    },
+    {
+      "id": "alive",
+      "sent": [
+        {
+          "hex": "09"
+        }
+      ],
+      "frame": {
+        "type": "alive"
+      }
+    },
+    {
+      "id": "stop-cancelled",
+      "sent": [
+        {
+          "text": "\ncancelled"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "cancelled"
+      }
+    },
+    {
+      "id": "stop-not_own",
+      "sent": [
+        {
+          "text": "\nnot_own"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "not_own"
+      }
+    },
+    {
+      "id": "stop-wrong_digits",
+      "sent": [
+        {
+          "text": "\nwrong_digits"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "wrong_digits"
+      }
+    },
+    {
+      "id": "stop-failed",
+      "sent": [
+        {
+          "text": "\nfailed"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "failed"
+      }
+    }
+  ],
+  "read": [
+    {
+      "id": "start-says-more",
+      "note": "A later version may add fields.",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a392c2266696c6573223a5b312c7b7d5d7d"
+        }
+      ],
+      "frame": {
+        "type": "start",
+        "about_bytes": 9
+      }
+    },
+    {
+      "id": "start-with-spaces",
+      "sent": [
+        {
+          "hex": "047b202261626f75745f627974657322203a2039207d"
+        }
+      ],
+      "frame": {
+        "type": "start",
+        "about_bytes": 9
+      }
+    },
+    {
+      "id": "end-says-more",
+      "sent": [
+        {
+          "hex": "067b226c6566745f6f7574223a302c22776879223a227370616365227d"
+        }
+      ],
+      "frame": {
+        "type": "end",
+        "left_out": 0
+      }
+    },
+    {
+      "id": "done-says-more",
+      "sent": [
+        {
+          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33312c22756e73656e74223a312c227a65627261223a6e756c6c7d"
+        }
+      ],
+      "frame": {
+        "type": "done",
+        "conversations": 2,
+        "left_out": 4,
+        "messages": 700,
+        "room_keys": 31,
+        "unsent": 1,
+        "needs_update": true
+      }
+    },
+    {
+      "id": "stop-other-reason",
+      "note": "A reason that nobody knows is failed.",
+      "sent": [
+        {
+          "text": "\nbattery_low"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "failed"
+      }
+    },
+    {
+      "id": "stop-without-reason",
+      "sent": [
+        {
+          "text": "\n"
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "failed"
+      }
+    },
+    {
+      "id": "stop-longest-reason",
+      "sent": [
+        {
+          "text": "\n"
+        },
+        {
+          "hex": "78",
+          "times": 64
+        }
+      ],
+      "frame": {
+        "type": "stop",
+        "reason": "failed"
+      }
+    },
+    {
+      "id": "hello-longest",
+      "note": "It is a frame; what it says is refused later.",
+      "sent": [
+        {
+          "hex": "01"
+        },
+        {
+          "hex": "20",
+          "times": 4096
+        }
+      ],
+      "frame": {
+        "type": "hello",
+        "text": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+      }
+    }
+  ],
+  "refused": [
+    {
+      "id": "empty",
+      "sent": []
+    },
+    {
+      "id": "type-0",
+      "sent": [
+        {
+          "text": "\u0000"
+        }
+      ]
+    },
+    {
+      "id": "type-11",
+      "note": "New frames come with a new version of the QR code.",
+      "sent": [
+        {
+          "hex": "0b"
+        }
+      ]
+    },
+    {
+      "id": "nonce-short",
+      "sent": [
+        {
+          "hex": "02fd09f7aa18c201fa428bef42eb20c59d0aca6ab6b039e89354c1c7b271c6e5"
+        }
+      ]
+    },
+    {
+      "id": "nonce-long",
+      "sent": [
+        {
+          "hex": "02fd09f7aa18c201fa428bef42eb20c59d0aca6ab6b039e89354c1c7b271c6e53600"
+        }
+      ]
+    },
+    {
+      "id": "ready-with-content",
+      "sent": [
+        {
+          "hex": "0300"
+        }
+      ]
+    },
+    {
+      "id": "start-empty",
+      "sent": [
+        {
+          "hex": "04"
+        }
+      ]
+    },
+    {
+      "id": "start-not-an-object",
+      "sent": [
+        {
+          "hex": "045b395d"
+        }
+      ]
+    },
+    {
+      "id": "start-without-count",
+      "sent": [
+        {
+          "hex": "047b7d"
+        }
+      ]
+    },
+    {
+      "id": "start-negative",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a2d317d"
+        }
+      ]
+    },
+    {
+      "id": "start-float",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a392e307d"
+        }
+      ]
+    },
+    {
+      "id": "start-too-large",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a393030373139393235343734303939327d"
+        }
+      ]
+    },
+    {
+      "id": "start-count-as-text",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a2239227d"
+        }
+      ]
+    },
+    {
+      "id": "start-count-as-bool",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a747275657d"
+        }
+      ]
+    },
+    {
+      "id": "start-twice",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a392c2261626f75745f6279746573223a397d"
+        }
+      ]
+    },
+    {
+      "id": "start-too-long",
+      "sent": [
+        {
+          "hex": "047b2261626f75745f6279746573223a39"
+        },
+        {
+          "hex": "20",
+          "times": 4096
+        },
+        {
+          "text": "}"
+        }
+      ]
+    },
+    {
+      "id": "data-empty",
+      "sent": [
+        {
+          "hex": "05"
+        }
+      ]
+    },
+    {
+      "id": "end-empty",
+      "sent": [
+        {
+          "hex": "06"
+        }
+      ]
+    },
+    {
+      "id": "end-without-count",
+      "sent": [
+        {
+          "hex": "067b7d"
+        }
+      ]
+    },
+    {
+      "id": "taken-short",
+      "sent": [
+        {
+          "hex": "0700000000000000"
+        }
+      ]
+    },
+    {
+      "id": "taken-long",
+      "sent": [
+        {
+          "hex": "07000000000000000000"
+        }
+      ]
+    },
+    {
+      "id": "done-without-unsent",
+      "sent": [
+        {
+          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a747275652c22726f6f6d5f6b657973223a33317d"
+        }
+      ]
+    },
+    {
+      "id": "done-update-as-number",
+      "sent": [
+        {
+          "hex": "087b22636f6e766572736174696f6e73223a322c226c6566745f6f7574223a342c226d65737361676573223a3730302c226e656564735f757064617465223a312c22726f6f6d5f6b657973223a33312c22756e73656e74223a317d"
+        }
+      ]
+    },
+    {
+      "id": "alive-with-content",
+      "sent": [
+        {
+          "hex": "0900"
+        }
+      ]
+    },
+    {
+      "id": "stop-too-long",
+      "sent": [
+        {
+          "text": "\n"
+        },
+        {
+          "hex": "78",
+          "times": 65
+        }
+      ]
+    },
+    {
+      "id": "stop-not-ascii",
+      "sent": [
+        {
+          "text": "\n停"
+        }
+      ]
+    },
+    {
+      "id": "hello-not-utf-8",
+      "sent": [
+        {
+          "hex": "01ff"
+        }
+      ]
+    },
+    {
+      "id": "hello-too-long",
+      "sent": [
+        {
+          "hex": "01"
+        },
+        {
+          "hex": "20",
+          "times": 4097
+        }
+      ]
+    }
+  ]
+}
