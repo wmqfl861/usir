@@ -151,7 +151,9 @@
 - 量了一条通道占多少名额，告诉了 WP1，`user-quota` 和到期时间由他们改（`docs/verification/11-relay.md`）。
 - 已知的不足：流量用完的当天重新打开 App，手机不知道中继的地址，问不到公网地址，只有不靠公网地址就能直连的连得上，第二天恢复；中继完全不回答的时候，每条通道收集候选要晚 3 秒。
 
-证据：`core/usir-p2p/src/webrtc/relay/tests.rs`（13 个测试，对着本机的假中继），`core/usir-p2p/src/webrtc/tests.rs` 里新加的 4 个，整个引擎在两台真实服务器上（`core/usir-dm/tests/devserver/apps.rs`，每台手机都用真的 `ServerApi` 要自己服务器的中继）。
+逐条拿掉过这一部分的 47 处规则，11 处起初没有测试发现，补了测试。其中一处早就有，和中继的来源无关：只用中继时，手机自己也不能往对方给的地址直接发包，不然对方改过的 App 看得到它从哪里来；原来只测了不把自己的地址告诉对方。还有 1 处没有测试发现：对方要求只用中继而自己没有中继时马上放弃，拿掉以后传输库自己也会失败，结果相同，留着更早停下。
+
+证据：`core/usir-p2p/src/webrtc/relay/tests.rs`（14 个测试，对着本机的假中继），`core/usir-p2p/src/webrtc/tests.rs` 里新加的 5 个，`core/usir-p2p/tests/devserver.rs`，整个引擎在两台真实服务器上（`core/usir-dm/tests/devserver/apps.rs`，每台手机都用真的 `ServerApi` 要自己服务器的中继）。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
