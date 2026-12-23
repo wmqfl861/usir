@@ -65,11 +65,11 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meNameWho =>
-      'Everyone who knows your account can see this name. You can use another one in each community.';
+      'Everyone who knows your account can see the name and the picture. You can use another name in each community.';
 
   @override
   String get meNameKeyIdentity =>
-      'A key identity has no name at first. Once you choose one, everyone who knows your account can see it. You can use another one in each community.';
+      'A key identity has no name and no picture at first. Once you add them, everyone who knows your account can see them. You can use another name in each community.';
 
   @override
   String get meNameHeading => 'Your name';
@@ -319,4 +319,24 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meCleared => 'Cleared';
+
+  @override
+  String get mePicture => 'Picture';
+
+  @override
+  String get meNoPicture => 'None';
+
+  @override
+  String get mePictureNew => 'Choose another one';
+
+  @override
+  String get mePictureRemove => 'Remove it';
+
+  @override
+  String get mePictureQuota =>
+      'Your account has no space left for files on the server, so the picture can’t go there.';
+
+  @override
+  String get mePictureUnsupported =>
+      'This picture can’t be used. Try another one.';
 }

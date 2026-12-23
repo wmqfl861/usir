@@ -180,16 +180,16 @@ abstract class MeLocalizations {
   /// **'名字'**
   String get meName;
 
-  /// Who sees the name of the account
+  /// Under the name and the picture of the account: who sees them
   ///
   /// In zh, this message translates to:
-  /// **'知道你账号的人都看得到这个名字。在每个社群里可以另外用别的名字。'**
+  /// **'知道你账号的人都看得到名字和头像。在每个社群里可以另外用别的名字。'**
   String get meNameWho;
 
-  /// The same for a key identity, which has no name at first
+  /// The same as meNameWho, for a key identity, which has neither at first
   ///
   /// In zh, this message translates to:
-  /// **'密钥身份一开始没有名字。起了名字，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。'**
+  /// **'密钥身份一开始没有名字和头像。填了名字、放了头像，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。'**
   String get meNameKeyIdentity;
 
   /// Heading of the page where the user changes the name
@@ -611,6 +611,42 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'清理好了'**
   String get meCleared;
+
+  /// Row for the picture of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'头像'**
+  String get mePicture;
+
+  /// Value of mePicture
+  ///
+  /// In zh, this message translates to:
+  /// **'没有'**
+  String get meNoPicture;
+
+  /// Choice after mePicture: another picture
+  ///
+  /// In zh, this message translates to:
+  /// **'换一张'**
+  String get mePictureNew;
+
+  /// Choice after mePicture: no picture any more
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉头像'**
+  String get mePictureRemove;
+
+  /// Why the picture was not set: the account has no space left for files on its server
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在服务器上的文件空间用完了，头像传不上去。'**
+  String get mePictureQuota;
+
+  /// Why the picture was not set: the server, or the app itself, cannot use this one
+  ///
+  /// In zh, this message translates to:
+  /// **'这张图片用不了，换一张试试。'**
+  String get mePictureUnsupported;
 }
 
 class _MeLocalizationsDelegate extends LocalizationsDelegate<MeLocalizations> {

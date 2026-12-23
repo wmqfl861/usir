@@ -14,8 +14,8 @@
   "meAbout": "About U社",
   "meProfile": "Profile",
   "meName": "Name",
-  "meNameWho": "Everyone who knows your account can see this name. You can use another one in each community.",
-  "meNameKeyIdentity": "A key identity has no name at first. Once you choose one, everyone who knows your account can see it. You can use another one in each community.",
+  "meNameWho": "Everyone who knows your account can see the name and the picture. You can use another name in each community.",
+  "meNameKeyIdentity": "A key identity has no name and no picture at first. Once you add them, everyone who knows your account can see them. You can use another name in each community.",
   "meNameHeading": "Your name",
   "meNameHelper": "At most 64 characters. You can leave it empty.",
   "meNameTooLong": "Too long: at most 64 characters.",
@@ -85,5 +85,11 @@
   "meClearing": "Clearing",
   "meClearingFiles": "{done} of {total} files",
   "meClearStop": "Stop",
-  "meCleared": "Cleared"
+  "meCleared": "Cleared",
+  "mePicture": "Picture",
+  "meNoPicture": "None",
+  "mePictureNew": "Choose another one",
+  "mePictureRemove": "Remove it",
+  "mePictureQuota": "Your account has no space left for files on the server, so the picture can’t go there.",
+  "mePictureUnsupported": "This picture can’t be used. Try another one."
 }
