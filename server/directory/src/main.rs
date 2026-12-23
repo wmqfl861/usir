@@ -119,6 +119,12 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let store = Store::connect(&config.database.url, config.database.max_connections).await?;
     store.migrate(clock.now_ms()).await?;
+    if store.logs_values().await? {
+        tracing::warn!(
+            "the database's own log can take names and reported messages: \
+             set log_error_verbosity to terse there"
+        );
+    }
 
     let dns = Arc::new(HickoryDns::from_system()?);
     let fetcher = HttpFetcher::new(&config.fetch, dns)?;

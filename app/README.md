@@ -2,7 +2,7 @@
 
 U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-version`（3.50.3，Dart 3.14.3），核心库 `core/usir-ffi` 经 flutter_rust_bridge 2.13.0 接入，打包时由 `rust_builder/` 里的 cargokit 从源码编译进安装包，做法见 `docs/adr/0006-three-target-build.md`。
 
-现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对。为什么这样做见 [ADR 0015](../docs/adr/0015-app-ui-foundation.md)。
+现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对。为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)。
 
 | 目录 | 内容 |
 | --- | --- |

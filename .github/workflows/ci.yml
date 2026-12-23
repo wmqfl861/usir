@@ -3,7 +3,8 @@
 # Entry point of CI for pull requests and pushes to main.
 #
 #   plan     decides which pipelines the change needs (tools/ci/pipelines.yaml)
-#   policy   PR title / work package, file ownership (OWNERS.yaml), SPDX headers
+#   policy   PR title / work package, file ownership (OWNERS.yaml), SPDX headers,
+#            the numbers of the decision records (docs/adr/)
 #   <name>   one reusable workflow per pipeline, run only when triggered
 #   summary  waits for all of the above and gives one verdict; it is the only
 #            required status check of main, so pipelines that did not need to
@@ -120,6 +121,9 @@ jobs:
           else
             git ls-files -z | xargs -0 python3 tools/ci/spdx.py
           fi
+      - name: numbers of the decision records
+        if: success() || failure()
+        run: python3 tools/ci/adr_numbers.py
 
   contracts:
     needs: plan

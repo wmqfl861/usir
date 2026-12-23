@@ -109,12 +109,26 @@ void main() {
   test('the links open', () async {
     final core = demoCore();
     expect(
-      await core.openLink(link: demoUserLink(DemoPerson.ada)),
-      LinkTarget.user(userId: DemoPerson.ada.id),
+      await core.openLink(
+        link: demoUserLink(DemoPerson.ada),
+        entry: const LinkEntry.scan(),
+      ),
+      LinkTarget.user(
+        userId: DemoPerson.ada.id,
+        serverName: 'community.example',
+        askFirst: true,
+      ),
     );
     expect(
-      await core.openLink(link: demoCommunityLink(DemoCommunity.film)),
-      LinkTarget.community(communityId: DemoCommunity.film.id),
+      await core.openLink(
+        link: demoCommunityLink(DemoCommunity.film),
+        entry: const LinkEntry.scan(),
+      ),
+      LinkTarget.community(
+        communityId: DemoCommunity.film.id,
+        serverName: 'usir.example',
+        askFirst: false,
+      ),
     );
   });
 

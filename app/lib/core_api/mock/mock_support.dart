@@ -68,4 +68,18 @@ abstract final class MockErrors {
     code: 'USIR_CLIENT_NOT_FOUND',
     message: 'not found (mock core)',
   );
+
+  /// The function is not for this account, or not implemented.
+  static const unsupported = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_CLIENT_UNSUPPORTED',
+    message: 'not supported (mock core)',
+  );
+
+  /// The network or the server cannot be reached.
+  static const offline = UsirError(
+    kind: ErrorKind.network,
+    code: 'USIR_CLIENT_NETWORK',
+    message: 'the server cannot be reached (mock core)',
+  );
 }

@@ -6,10 +6,509 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'conversation.dart';
+import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
-// These functions are ignored because they are not marked as `pub`: `new`
+import 'task.dart';
+part 'backup.freezed.dart';
+
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`, `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
-abstract class BackupApi implements RustOpaqueInterface {}
+abstract class BackupApi implements RustOpaqueInterface {
+  /// Writes everything of this account to the new backup file `path`,
+  /// encrypted with `password`: messages, chats, settings and keys. The
+  /// app says that
+  ///
+  /// - whoever has the file and the password can log in as the user, so
+  ///   both are for nobody else;
+  /// - exporting again with another password does not help once the
+  ///   password got out: the user then replaces the key, or with a regular
+  ///   account starts over with a new encryption identity
+  ///   (`SecurityApi::reset_identity`), and deletes the old file;
+  /// - the file can later only be read, while this phone does not hold the
+  ///   encryption identity (`EncryptionState::NotHeld`): the user better
+  ///   brings that back first.
+  ///
+  /// It does not put the account ID into the file's name.
+  ///
+  /// Asks no server, so it also works while the account can only be read
+  /// (`SessionPhase::ReadOnly`), for example after it was logged out or
+  /// deactivated, or when its server is gone.
+  ///
+  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
+  /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
+  Future<TransferTask> exportBackup({
+    required String path,
+    required String password,
+  });
+
+  /// Writes the user's contacts and communities to the new file `path` as
+  /// text that anyone can read, with a link for each. The file is not
+  /// encrypted, which the app says first. Works while the account can only
+  /// be read, as [`Self::export_backup`] does.
+  Future<ContactsReport> exportContacts({required String path});
+
+  /// Opens the backup file or key file `path`, with or without an account
+  /// on this phone. Nothing is taken from it yet. Takes about a second.
+  /// Fails with `USIR_BACKUP_NOT_A_BACKUP`, `USIR_BACKUP_WRONG_PASSWORD`,
+  /// `USIR_BACKUP_DAMAGED`, `USIR_BACKUP_MALFORMED` and
+  /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
+  /// there is no such file.
+  Future<BackupFile> openBackup({
+    required String path,
+    required String password,
+  });
+
+  /// On the new phone: waits for the old one, which scans the QR code this
+  /// gives ([`MigrationState::ShowQrCode`]). Fails with
+  /// `USIR_CLIENT_INVALID_INPUT` when the account is not being taken over
+  /// by this phone (`SessionPhase::TakeoverPending`).
+  Future<Migration> receiveFromOldPhone();
+
+  /// Restores what the servers still have, on a phone that has just
+  /// logged in. `secret` is the recovery key or the recovery password of a
+  /// regular account as the user typed it; the core library tells them
+  /// apart. `None` for a key identity, whose key is on this phone
+  /// already, and once the old phone has verified this one
+  /// (`SecurityApi::start_verification`).
+  ///
+  /// The app says before that this phone will not know whom the user had
+  /// confirmed or verified in person: private chats ask again, one by one.
+  /// Only a backup file and the old phone bring that along.
+  ///
+  /// Fails with the `USIR_MATRIX_*` codes of the module documentation, and
+  /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
+  /// phone does not hold the encryption identity.
+  Future<TransferTask> restoreFromServer({String? secret});
+
+  /// On the old phone: sends everything to the new one, whose QR code
+  /// `link` the user scanned (`LinkTarget::Migration`). The app first says
+  /// what goes, which is all messages and keys, and the identity itself,
+  /// and shows the phone it goes to, which must be in the user's own
+  /// hands. It adds that nobody else ever has a reason to have the user
+  /// scan a code here, such as to call off a login: they want all of the
+  /// messages. Then it asks. Fails with
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+  Future<Migration> sendToNewPhone({required String link});
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupFile>>
+abstract class BackupFile implements RustOpaqueInterface {
+  /// Imports the file into the account that is logged in. What this phone
+  /// has already stays as it is; the file adds what is missing.
+  ///
+  /// The app first shows the account and the date, says what
+  /// [`BackupInfo::origin`] lets in, and asks. It adds that only files the
+  /// user exported themselves belong here, and that one whose password
+  /// somebody told them can only be read. Fails with
+  /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`].
+  ///
+  /// The task reads the file through before it imports anything. When it
+  /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
+  /// whether to import what is still good, and calls this again with
+  /// `accept_damaged`.
+  Future<TransferTask> importIntoAccount({required bool acceptDamaged});
+
+  /// What the file is, as things stand now.
+  BackupInfo info();
+
+  /// Logs in to the key identity in the file ([`BackupInfo::can_log_in`]),
+  /// as `AuthApi::log_in_with_mnemonic` does, on the server the account
+  /// is on. The app first shows the account and warns: whoever gave the
+  /// user this file can read everything they write in that account. After
+  /// it, the app offers to import the rest of the file, if there is more
+  /// in it.
+  ///
+  /// Fails like `AuthApi::log_in_with_mnemonic`, and with
+  /// `USIR_BACKUP_NO_KEY` when there is no key in it.
+  Future<void> logIn();
+
+  /// Opens the file as an archive that can only be read, whosever it is
+  /// and with or without an account on this phone. Nothing in it reaches
+  /// the account, and nothing goes to the network. Large files take a
+  /// while; the task gives the archive.
+  Future<ReadOnlyTask> openReadOnly();
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Migration>>
+abstract class Migration implements RustOpaqueInterface {
+  /// Stops it on both phones. Does nothing once it has ended.
+  Future<void> cancel();
+
+  /// The digits that the user typed; anything between them is left out.
+  /// `true`: they are right, and it goes on. `false`: they are not, and the
+  /// user can try again. With the third wrong ones it ends, and nothing is
+  /// taken over ([`MigrationState::Failed`] with
+  /// `USIR_BACKUP_MIGRATION_REFUSED`).
+  ///
+  /// Fails with `USIR_CLIENT_INVALID_INPUT` when they are not six digits,
+  /// which is no try, or when none are asked for
+  /// ([`MigrationState::EnterNumbers`]).
+  Future<bool> enterNumbers({required String digits});
+
+  /// Where it stands: the current state first, then every change. Ends
+  /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
+  Stream<MigrationState> states();
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReadOnlyArchive>>
+abstract class ReadOnlyArchive implements RustOpaqueInterface {
+  /// Everything in it, the one with the latest activity first; empty for
+  /// a key file.
+  Future<List<ArchivedConversation>> conversations();
+
+  /// Writes the messages to the new backup file `path` with a password of
+  /// its own, for example because the first one was forgotten somewhere.
+  /// The app says that the new file, too, can only be read, and that the
+  /// user must not delete the original: only that one can be imported.
+  /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
+  Future<TransferTask> exportAgain({
+    required String path,
+    required String password,
+  });
+
+  /// What file it is from. The app shows on every page that this is an
+  /// archive, whose account and from when: what it says proves nothing
+  /// about who wrote a message.
+  BackupInfo info();
+
+  /// A conversation in it. It shows messages like any other, fetches
+  /// nothing, and everything that sends or changes something fails with
+  /// `USIR_CLIENT_UNSUPPORTED`.
+  Future<Conversation> openConversation({required String conversationId});
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReadOnlyTask>>
+abstract class ReadOnlyTask implements RustOpaqueInterface {
+  /// Asks it to stop; it then ends with `ErrorKind::Cancelled`.
+  Future<void> cancel();
+
+  /// How far it is, as with [`TransferTask::progress`]; `stage` is
+  /// `messages`.
+  Stream<TaskProgress> progress();
+
+  /// Waits until it ends and gives the archive, once:
+  /// `USIR_CLIENT_NOT_FOUND` after that.
+  Future<ReadOnlyArchive> wait();
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransferTask>>
+abstract class TransferTask implements RustOpaqueInterface {
+  /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. A file
+  /// half written is removed. What was imported stays, and importing the
+  /// same file again takes only what is missing.
+  Future<void> cancel();
+
+  /// How far it is: the latest progress first, then every update until
+  /// the task ends, when the stream closes. `done` and `total` count
+  /// bytes of the file, and when restoring from the server message keys.
+  /// `stage` is
+  ///
+  /// - `check`: reading the file through once, before anything of it is
+  ///   imported;
+  /// - `keys`: the encryption identity and the keys of the messages;
+  /// - `messages`: the messages and everything else.
+  Stream<TaskProgress> progress();
+
+  /// Waits until it ends and gives what came over.
+  Future<TransferReport> wait();
+}
+
+/// A chat or a channel in a [`ReadOnlyArchive`].
+class ArchivedConversation {
+  /// Opaque, for [`ReadOnlyArchive::open_conversation`].
+  final String conversationId;
+
+  /// What it was.
+  final ArchivedKind kind;
+
+  /// The name it had, the peer's or the channel's.
+  final String? name;
+
+  /// The community of a channel, by name.
+  final String? communityName;
+
+  /// The latest message, milliseconds since the Unix epoch.
+  final PlatformInt64? lastActivityAtMs;
+
+  const ArchivedConversation({
+    required this.conversationId,
+    required this.kind,
+    this.name,
+    this.communityName,
+    this.lastActivityAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      conversationId.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      communityName.hashCode ^
+      lastActivityAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArchivedConversation &&
+          runtimeType == other.runtimeType &&
+          conversationId == other.conversationId &&
+          kind == other.kind &&
+          name == other.name &&
+          communityName == other.communityName &&
+          lastActivityAtMs == other.lastActivityAtMs;
+}
+
+/// What an [`ArchivedConversation`] was.
+enum ArchivedKind {
+  /// A private chat.
+  chat,
+
+  /// A channel of a community.
+  channel,
+}
+
+/// What a backup file is, once the password has opened it.
+class BackupInfo {
+  /// The account it is of. The app shows it before anything else happens
+  /// with the file.
+  final String userId;
+
+  /// When it was exported, milliseconds since the Unix epoch.
+  final PlatformInt64 createdAtMs;
+
+  /// It is a key file: it holds the key of a key identity and no
+  /// messages.
+  final bool keyFile;
+
+  /// Who wrote it, and so what can be imported from it here and now;
+  /// after [`BackupFile::log_in`] it is another one.
+  final BackupOrigin origin;
+
+  /// Whether [`BackupFile::log_in`] can log in with it: it holds the key
+  /// of a key identity, and no account is logged in.
+  final bool canLogIn;
+
+  const BackupInfo({
+    required this.userId,
+    required this.createdAtMs,
+    required this.keyFile,
+    required this.origin,
+    required this.canLogIn,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      createdAtMs.hashCode ^
+      keyFile.hashCode ^
+      origin.hashCode ^
+      canLogIn.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupInfo &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          createdAtMs == other.createdAtMs &&
+          keyFile == other.keyFile &&
+          origin == other.origin &&
+          canLogIn == other.canLogIn;
+}
+
+/// Who wrote a backup file, as far as this phone can tell. Neither the
+/// password nor the account it names proves that: whoever writes a file
+/// chooses both. Only the keys in it do, which nobody else has.
+enum BackupOrigin {
+  /// The user: it holds the keys of the account that is logged in.
+  /// Everything can be imported.
+  own,
+
+  /// It holds a key that this key identity has replaced. The user may have
+  /// written it, or somebody who got hold of that key. Only messages can
+  /// be imported, and they stay marked as unproven.
+  beforeKeyReplacement,
+
+  /// Nobody can tell: it is of another account, no account is logged in,
+  /// or it does not hold the keys of this one, as after the encryption
+  /// identity was reset. It can only be read.
+  unknown,
+}
+
+/// What [`BackupApi::export_contacts`] wrote.
+class ContactsReport {
+  /// Contacts in the file.
+  final int contacts;
+
+  /// Communities in the file.
+  final int communities;
+
+  const ContactsReport({required this.contacts, required this.communities});
+
+  @override
+  int get hashCode => contacts.hashCode ^ communities.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContactsReport &&
+          runtimeType == other.runtimeType &&
+          contacts == other.contacts &&
+          communities == other.communities;
+}
+
+/// The QR code that the new phone shows ([`MigrationState::ShowQrCode`]).
+/// `content` holds a secret, so the page cannot be captured, and the app
+/// writes it nowhere, not to a log either.
+class MigrationQrCode {
+  /// The content of the QR code.
+  final String content;
+
+  /// This phone's identifier, which the old phone shows as well, for the
+  /// user to compare.
+  final String deviceId;
+
+  /// When a new one takes its place, milliseconds since the Unix epoch.
+  final PlatformInt64 expiresAtMs;
+
+  const MigrationQrCode({
+    required this.content,
+    required this.deviceId,
+    required this.expiresAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      content.hashCode ^ deviceId.hashCode ^ expiresAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MigrationQrCode &&
+          runtimeType == other.runtimeType &&
+          content == other.content &&
+          deviceId == other.deviceId &&
+          expiresAtMs == other.expiresAtMs;
+}
+
+@freezed
+sealed class MigrationState with _$MigrationState {
+  const MigrationState._();
+
+  /// The new phone shows this QR code for the old one to scan. A new one
+  /// comes before this one expires, and after an attempt that failed.
+  const factory MigrationState.showQrCode({
+    /// The QR code.
+    required MigrationQrCode code,
+  }) = MigrationState_ShowQrCode;
+
+  /// The two phones are connecting.
+  const factory MigrationState.connecting() = MigrationState_Connecting;
+
+  /// On the old phone, only with a regular account: it shows these six
+  /// digits, for the user to type on the new one.
+  const factory MigrationState.showNumbers({
+    /// The digits.
+    required String digits,
+  }) = MigrationState_ShowNumbers;
+
+  /// On the new phone, only with a regular account: the user types the six
+  /// digits that the old phone shows ([`Migration::enter_numbers`]). This
+  /// phone shows none. When the old phone shows none either, somebody else
+  /// has connected in its place: the app says so, and to cancel then.
+  const factory MigrationState.enterNumbers() = MigrationState_EnterNumbers;
+
+  /// The data is on its way.
+  const factory MigrationState.transferring({
+    /// How far it is, as with [`TransferTask::progress`].
+    required TaskProgress progress,
+  }) = MigrationState_Transferring;
+
+  /// Done. The new phone can now take the account over, which logs the
+  /// old one out.
+  const factory MigrationState.done({
+    /// What came over.
+    required TransferReport report,
+  }) = MigrationState_Done;
+
+  /// Ended without a result. What came over so far stays on the new
+  /// phone, and moving again takes only what is missing.
+  const factory MigrationState.failed({
+    /// Why; `ErrorKind::Cancelled` when the user stopped it on either
+    /// phone.
+    required UsirError error,
+  }) = MigrationState_Failed;
+}
+
+/// What came over, or went out, in a [`TransferTask`] or a [`Migration`].
+/// The app shows it when it is done, and says so where something is
+/// missing.
+class TransferReport {
+  /// The chats and channels with messages in it.
+  final int conversations;
+
+  /// The messages. When restoring from the server they come later, as the
+  /// app opens the conversations; this is 0 then.
+  final int messages;
+
+  /// The keys that open earlier messages on the server.
+  final int messageKeys;
+
+  /// Entries that could not be read, or on exporting could not be
+  /// written. Everything else is there.
+  final int leftOut;
+
+  /// It held things that this version of the app does not know. The app
+  /// asks the user to update it and to import the file once more.
+  final bool needsUpdate;
+
+  /// Messages of private chats that were still waiting to be sent when the
+  /// file was written. They wait in their chats until the user sends or
+  /// deletes them there: they may be out of date, or have gone out from
+  /// the old phone since.
+  final int unsent;
+
+  /// Only when restoring from the server: it has no backup of the message
+  /// keys that this phone can open, so earlier encrypted messages stay
+  /// unreadable.
+  final bool noMessageKeys;
+
+  const TransferReport({
+    required this.conversations,
+    required this.messages,
+    required this.messageKeys,
+    required this.leftOut,
+    required this.needsUpdate,
+    required this.unsent,
+    required this.noMessageKeys,
+  });
+
+  @override
+  int get hashCode =>
+      conversations.hashCode ^
+      messages.hashCode ^
+      messageKeys.hashCode ^
+      leftOut.hashCode ^
+      needsUpdate.hashCode ^
+      unsent.hashCode ^
+      noMessageKeys.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferReport &&
+          runtimeType == other.runtimeType &&
+          conversations == other.conversations &&
+          messages == other.messages &&
+          messageKeys == other.messageKeys &&
+          leftOut == other.leftOut &&
+          needsUpdate == other.needsUpdate &&
+          unsent == other.unsent &&
+          noMessageKeys == other.noMessageKeys;
+}

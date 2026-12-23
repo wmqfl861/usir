@@ -71,6 +71,29 @@ def req(base, method, path, body=None, token=None, raw=False, cookie=None):
             return e.code, {"raw": content[:200].decode(errors="replace")}
 
 
+def upload(base, token, content, content_type):
+    """Uploads a file; its mxc:// address."""
+    r = urllib.request.Request(
+        base + "/_matrix/media/v3/upload?filename=dot.png",
+        data=content,
+        method="POST",
+        headers={"Content-Type": content_type, "Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(r, timeout=60) as resp:
+            return json.loads(resp.read())["content_uri"]
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"set-up step failed: upload: http {e.code}") from None
+
+
+def look(base, cookie, uri, *, fetch=False):
+    """What an operator gets to see of a file: the bytes, or the status and the error."""
+    body = {"v": 1, "fetch": True} if fetch else {"v": 1}
+    path = f"{ADMIN}/media/{uri.removeprefix('mxc://')}/view"
+    st, res = req(base, "POST", path, body, raw=True, cookie=cookie)
+    return res if st == 200 else (st, res.get("errcode"))
+
+
 class _Ingress(http.client.HTTPSConnection):
     """A server's ingress proxy on 127.0.0.1, with the server's name in the TLS handshake."""
 

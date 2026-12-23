@@ -6,10 +6,169 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`
+import 'security.dart';
+
+// These functions are ignored because they are not marked as `pub`: `new`, `no_key_identities_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AuthApi>>
-abstract class AuthApi implements RustOpaqueInterface {}
+abstract class AuthApi implements RustOpaqueInterface {
+  /// Reads `text` as 12 words, on every change of the field they are typed
+  /// or pasted into. Asks no server: whether an account has them only
+  /// logging in shows.
+  MnemonicCheck checkMnemonic({required String text});
+
+  /// The words of the lists that begin with `prefix`, to complete a word
+  /// that is being typed: at most eight, in the order of the list, none
+  /// for an empty `prefix`. Four letters are enough to tell the English
+  /// words apart.
+  List<String> completeMnemonicWord({required String prefix});
+
+  /// Makes a key identity on this phone for a new account on `server`: the
+  /// name of the server that the user chose or typed, as `server_info`
+  /// found it to be right. What the key signs is for the server of this
+  /// name, so it must not be a name that only the server itself claims:
+  /// that server could use the signature to log in on another one.
+  ///
+  /// Nothing is sent yet: the user first makes a backup of the key. Fails with
+  /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one waits
+  /// ([`Self::unregistered_key_identity`]), and with
+  /// `USIR_CLIENT_INVALID_INPUT` when `server` is not a server name in
+  /// lower case or an account is logged in.
+  Future<NewKey> createKeyIdentity({
+    required String server,
+    required MnemonicLanguage language,
+  });
+
+  /// Drops the key identity that waits on this phone, or one that cannot
+  /// be read. The app asks first: the words the user wrote down are
+  /// worthless when the account was never registered. Does nothing when
+  /// there is none. Fails with `USIR_SECURITY_KEY_IDENTITY_NEWER` for the
+  /// key of a newer version of the app, and with
+  /// `USIR_SECURITY_KEY_IDENTITY_IN_USE` (`Conflict`) for the one of the
+  /// account that is logged in.
+  Future<void> discardKeyIdentity();
+
+  /// Logs in to a key identity on `server`, as with
+  /// [`Self::create_key_identity`], with its 12 words, as the user typed
+  /// them, in either language. This never registers an account. An account
+  /// that is in use on another phone is taken over from it.
+  ///
+  /// Then the core library fetches the account's keys on its own
+  /// (`SecurityApi::security_state`), and the app offers what brings back
+  /// the messages: the old phone, a backup file, or
+  /// `BackupApi::restore_from_server`.
+  ///
+  /// Fails with `USIR_SECURITY_MNEMONIC_WORD_COUNT`,
+  /// `USIR_SECURITY_MNEMONIC_UNKNOWN_WORD` or
+  /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
+  /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
+  /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
+  /// key, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a key identity
+  /// that is not registered waits on this phone.
+  Future<void> logInWithMnemonic({
+    required String server,
+    required String mnemonic,
+  });
+
+  /// Registers the key identity that waits on this phone and logs in to
+  /// it. `invite_code` for a server that asks for one (`server_info`).
+  /// Takes seconds, as the core library first solves the server's puzzle
+  /// against mass registration; `prepare_human_check` can do that ahead of
+  /// time.
+  ///
+  /// Can be called again after an error: when the server had registered
+  /// the account before its answer was lost, this logs in to it. Fails
+  /// with `USIR_SECURITY_BACKUP_UNCHECKED` until a backup of the key has
+  /// been checked ([`NewKey::backed_up`]), and with
+  /// `USIR_SECURITY_NO_KEY_IDENTITY` when none waits.
+  Future<void> registerKeyIdentity({String? inviteCode});
+
+  /// The key identity that this phone made and has not registered, after
+  /// the app was closed; `None` when there is none. The app asks on its
+  /// first page whether the user wants to go on with it.
+  ///
+  /// Fails with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when the phone's
+  /// secure storage holds a key that cannot be read. Nobody can use that
+  /// one any more, and the app offers to drop it
+  /// ([`Self::discard_key_identity`]): whoever has a backup of it logs in
+  /// with that.
+  Future<NewKey?> unregisteredKeyIdentity();
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Reauth>>
+abstract class Reauth implements RustOpaqueInterface {}
+
+/// What a text that the user typed amounts to as the 12 words.
+class MnemonicCheck {
+  /// The words in order, as they were read: separated by any white space,
+  /// Chinese ones also without. While the user is typing, the last one may
+  /// be the beginning of a word.
+  final List<MnemonicWord> words;
+
+  /// Why the words cannot be used yet; `None` when they can.
+  final MnemonicProblem? problem;
+
+  const MnemonicCheck({required this.words, this.problem});
+
+  @override
+  int get hashCode => words.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MnemonicCheck &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          problem == other.problem;
+}
+
+/// The word list of the 12 words of a key identity.
+enum MnemonicLanguage {
+  /// English words.
+  english,
+
+  /// Simplified Chinese characters, one for each word.
+  chineseSimplified,
+}
+
+/// Why a text is not the 12 words of a key identity, the first that
+/// applies.
+enum MnemonicProblem {
+  /// There are not 12 of them.
+  wordCount,
+
+  /// A word is in neither list, or they come from both.
+  unknownWord,
+
+  /// The words are all in the list, and they do not belong together: one
+  /// of them is wrong, or their order is.
+  checksum,
+}
+
+/// A word of a [`MnemonicCheck`].
+class MnemonicWord {
+  /// The word as it was read, in lower case.
+  final String text;
+
+  /// Whether it is in the word list of the others. The app marks one that
+  /// is not.
+  final bool known;
+
+  const MnemonicWord({required this.text, required this.known});
+
+  @override
+  int get hashCode => text.hashCode ^ known.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MnemonicWord &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          known == other.known;
+}

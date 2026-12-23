@@ -57,13 +57,13 @@ class Rooms:
         self.reasons: dict[str, str] = {}
         self.failing: set[str] = set()
         self.deleted: set[str] = set()
-        #: Rooms this server first knew from an invite: Synapse lists them without a creator.
-        self.from_invites: set[str] = set()
+        #: What Synapse's list says of who created a room, where that is something else.
+        self.listed: dict[str, str] = {}
 
     def add(self, room: str, creator: str, *members: str, from_invite: bool = False) -> str:
         self.rooms[room] = (creator, set(members))
-        if from_invite:
-            self.from_invites.add(room)
+        if from_invite:  # this server first knew the room from an invite
+            self.listed[room] = ""
         return room
 
     def members(self, room: str) -> set[str]:
@@ -75,7 +75,7 @@ class Rooms:
         rooms = tuple(
             RoomSummary(
                 r,
-                "" if r in self.from_invites else self.rooms[r][0],
+                self.listed.get(r, self.rooms[r][0]),
                 sum(m.endswith(":" + HERE) for m in self.members(r)),
             )
             for r in ids[start : start + limit]
@@ -176,6 +176,26 @@ def test_rooms_first_known_from_an_invite_are_left_too() -> None:
     assert rooms.members(with_friend) == {ALICE, OTHER}
     assert rooms.members(elsewhere) == {ALICE, SPAMMER}
     assert result is not None and (result.left, result.failed) == (2, 0)
+
+
+def test_synapses_list_does_not_say_who_created_a_room() -> None:
+    """A server can answer the join of any room with a create event of its own. The join
+    fails, but Synapse goes on listing what the event said (pull request 569, review)."""
+    removals = Removals()
+    s, rooms, _ = sweep(["spam.example"], removals=removals)
+    community = rooms.add(room_id(1), "@usir-service:hs2.usir.test", ALICE, OTHER)
+    rooms.listed[community] = SPAMMER
+    as_ours = rooms.add(room_id(2), "@usir-service:spam.example", ALICE, SPAMMER)
+    rooms.listed[as_ours] = SERVICE
+    as_anothers = rooms.add(room_id(3), SPAMMER, BOB, SPAMMER)
+    rooms.listed[as_anothers] = "@usir-service:hs2.usir.test"
+    ours = rooms.add(room_id(4), SERVICE, SERVICE, ALICE, SPAMMER)
+    rooms.listed[ours] = SPAMMER
+    resolve(s.run())
+    assert rooms.members(community) == {ALICE, OTHER}
+    assert rooms.members(as_ours) == rooms.members(as_anothers) == {SPAMMER}
+    assert rooms.members(ours) == {SERVICE, ALICE, SPAMMER}
+    assert removals.rooms == [ours]
 
 
 def test_private_chats_started_here_with_a_blocked_user_are_left() -> None:
@@ -426,12 +446,14 @@ def admin_put(m: UsirModule, entry: str) -> int:
 
 def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     m, api, http = module()
-    space, dm, theirs = room_id(1), room_id(2), room_id(3)
-    listed = {space: "@usir-service:spam.example", dm: ALICE, theirs: ""}
-    api.creators = {**listed, theirs: SPAMMER}  # alice accepted an invite to this one
+    space, dm, theirs, community = room_id(1), room_id(2), room_id(3), room_id(4)
+    listed = {space: "@usir-service:spam.example", dm: ALICE, theirs: "", community: SPAMMER}
+    # Alice accepted an invite to the third. The last is a community of hs2, whatever the
+    # blocked server made Synapse write down about it.
+    api.creators = {**listed, theirs: SPAMMER, community: "@usir-service:hs2.usir.test"}
     listing: dict[str, Any] = {
         "offset": 0,
-        "total_rooms": 3,
+        "total_rooms": 4,
         "rooms": [
             {"room_id": room, "creator": creator, "joined_local_members": 1}
             for room, creator in listed.items()
@@ -444,8 +466,9 @@ def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     assert admin_put(m, "spam.example") == 200
     assert api.memberships == []  # in the background, not in the request
     api.advance(0)
-    assert sorted(api.memberships) == [(ALICE, ALICE, room, "leave") for room in sorted(listed)]
-    assert api.causes == {(ALICE, room): BLOCKED for room in listed}
+    left = (space, dm, theirs)
+    assert sorted(api.memberships) == [(ALICE, ALICE, room, "leave") for room in left]
+    assert api.causes == {(ALICE, room): BLOCKED for room in left}
 
 
 def test_blocking_through_the_admin_api_removes_its_users_from_communities_here() -> None:
@@ -462,6 +485,7 @@ def test_blocking_through_the_admin_api_removes_its_users_from_communities_here(
     m.ctx.rooms.register("test", classify)
     service = m.ctx.service.user_id
     for room in (space, channel):
+        api.creators[room] = service
         api.members[room] = {service, ALICE, SPAMMER, OTHER}
     listing = {
         "offset": 0,
