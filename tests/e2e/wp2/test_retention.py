@@ -316,6 +316,28 @@ def test_whatever_depth_a_server_claims_messages_go_in_time_and_none_early(stamp
         assert bodies(alice, room_id) == bodies(other, room_id) == ["23"]
 
 
+def test_messages_fetched_later_go_in_time_where_no_purge_gets_to_them(stamp: str) -> None:
+    """All messages of a channel lie as deep as can be, since a server lied. Then someone of
+    hs2 comes into it and looks at what was written before: hs2 fetches that from hs1, and
+    cannot go by the order in which it came."""
+    set_tunables(HS2, {"community.retention_max_days": 365})
+    owner, space_id, channels = community(stamp, retention_days=365)
+    general = channels["general"]
+    write_on_from(HS1, general, f"{MAX_DEPTH - 1}")
+    written = {send(owner, general, f"{n}") for n in range(3)}
+    member = HS2.login(f"late{stamp}")
+    join_everything(member, space_id, channels)
+    assert sorted(bodies(member, general)) == ["0", "1", "2"]
+    assert readable(HS2, [general]) == written
+    # 3 days again. The first round after a start is one of those that look for them.
+    set_tunables(HS2, HS2_DAYS)
+    started = time.monotonic()
+    wait_for("hs2 to delete them", lambda: not readable(HS2, [general]), SETTLE_S)
+    took("hs2 had none of the fetched messages any more, after it started", started)
+    assert bodies(member, general) == []
+    assert readable(HS1, [general]) == written
+
+
 # -- verification 06: files ---------------------------------------------------------------
 
 

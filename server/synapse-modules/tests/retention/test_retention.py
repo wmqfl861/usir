@@ -980,12 +980,18 @@ def test_a_message_that_lies_less_deep_than_it_should_has_nothing_deleted_early(
     assert messages(server, room_id) == more[5:]
 
 
+def entered_late(server: Server, room_id: str) -> int:
+    """A user of this server came into the room just now: what is there from before counts as
+    never seen here. How deep the room was then."""
+    room = server.api.rooms[room_id]
+    for state in room.timeline:
+        state.internal_metadata.outlier = True
+    return room.depth()
+
+
 def test_messages_fetched_later_go_by_the_time_they_were_sent() -> None:
     server, [room_id] = with_rooms(1)
-    room = server.api.rooms[room_id]
-    for state in room.timeline:  # from before a user here came into the room
-        state.internal_metadata.outlier = True
-    depth = room.depth()
+    depth = entered_late(server, room_id)
     [here] = hourly(server, room_id, 1)
     fetched = [here - days * DAY_MS for days in (2, 1)]
     for n, sent in enumerate(reversed(fetched)):
@@ -996,6 +1002,58 @@ def test_messages_fetched_later_go_by_the_time_they_were_sent() -> None:
     server.api.clock.advance(FULL_ROUND_MS + HOUR_MS)
     assert resolve(part.round()).purged == 1
     assert with_content(server, room_id) == [fetched[1], here]
+
+
+@PAGES
+def test_messages_fetched_later_lose_their_content_where_no_purge_gets_to_them(
+    monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """Someone had claimed the greatest depth before a user of this server came."""
+    monkeypatch.setattr(history, "PAGE", page)
+    server, [room_id] = with_rooms(1)
+    entered_late(server, room_id)
+    here = server.api.message(CAROL, room_id, depth=MAX_DEPTH).origin_server_ts
+    # The last ones first, page by page, and those of a page the other way round.
+    ages = (1, 7, 13, 30, 40, 25, 60, 50)
+    for hours in ages:
+        ts = here - hours * HOUR_MS
+        server.api.fetched_message(CAROL, room_id, ts=ts, depth=MAX_DEPTH)
+    # And something that is no message.
+    state = server.api.fetched_message(CAROL, room_id, ts=here - 60 * HOUR_MS, depth=MAX_DEPTH)
+    state.type, state.state_key = "m.room.topic", ""
+    part = retention(server)
+    assert resolve(part.round()).stripped == 0
+    assert len(with_content(server, room_id)) == 1 + len(ages)
+    server.api.clock.advance(FULL_ROUND_MS)  # 48 hours old is 3 days old then
+    stats = resolve(part.round())
+    assert (stats.failed, stats.purged, stats.stripped) == (0, 0, 2)
+    left = sorted(here - hours * HOUR_MS for hours in ages if hours < 48)
+    assert sorted(with_content(server, room_id)) == [*left, here]
+    server.api.clock.advance(2 * FULL_ROUND_MS + HOUR_MS)
+    assert resolve(part.round()).stripped == 6
+    assert with_content(server, room_id) == [here]  # the last one stays
+    assert state.content
+
+
+def test_a_message_from_the_future_goes_by_the_time_it_was_fetched() -> None:
+    """Its server says when it was sent. It neither stays for good nor keeps the purge from
+    what lies deeper."""
+    server, [room_id] = with_rooms(1)
+    depth = entered_late(server, room_id)
+    first, last = hourly(server, room_id, 2)
+    years_ahead = first + 1000 * DAY_MS
+    server.api.fetched_message(CAROL, room_id, ts=years_ahead, depth=depth)
+    fetched = server.api.clock.now_ms
+    part = retention(server)
+    server.api.clock.advance(3 * DAY_MS)
+    stats = resolve(part.round())
+    assert (stats.purged, stats.stripped) == (0, 1)
+    assert messages(server, room_id) == [years_ahead, first, last]
+    assert with_content(server, room_id) == [years_ahead, last]
+    server.api.clock.advance(FULL_ROUND_MS)
+    assert server.api.clock.now_ms - 3 * DAY_MS > fetched
+    assert resolve(part.round()).purged == 1
+    assert with_content(server, room_id) == messages(server, room_id) == [last]
 
 
 def test_only_the_first_event_of_an_hour_goes_to_the_database(

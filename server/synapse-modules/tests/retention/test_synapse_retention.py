@@ -15,6 +15,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -178,6 +179,39 @@ def test_messages_go_in_time_and_none_early_whatever_depth_a_server_claims(
         lambda: all(readable(synapse, sent[claim]) <= left[claim] for claim in claims) or None,
     )
     assert {claim: readable(synapse, sent[claim]) for claim in claims} == left
+
+
+def test_messages_fetched_later_lose_their_content_where_no_purge_gets_to_them(
+    tmp_path: Path,
+) -> None:
+    """Which nobody can have this server do alone: what it has is told in its database that
+    it had been fetched. The first round after a start looks at such messages one by one."""
+    tunables = {**TUNABLES, "retention.dm_days": 60}
+    sent: dict[str, str] = {}
+    with running(tmp_path, tunables=tunables) as synapse:
+        alice = login(synapse, "alice")
+        dm = create_dm(alice, login(synapse, "bob"))
+        for text in ("deepest", "expired", "fresh", "last"):
+            status, body = alice.send_text(dm, text)
+            assert status == 200, body
+            sent[text] = body["event_id"]
+            if text == "deepest":
+                claim_depth(synapse, sent[text], lambda depth: MAX_DEPTH)
+    # Fetched too long ago, which is before it says that it was sent; and just now.
+    with closing(sqlite3.connect(synapse.database)) as db:
+        for place, text, days in ((-2, "expired", 61), (-1, "fresh", 0)):
+            db.execute(
+                "UPDATE events SET stream_ordering = ?, received_ts = received_ts - ?"
+                " WHERE event_id = ?",
+                (place, days * tunables["retention.day_ms"], sent[text]),
+            )
+        db.commit()
+    with running(tmp_path, tunables=tunables) as synapse:
+        everything = set(sent.values())
+        assert readable(synapse, everything) == everything
+        wait_for("the first round", lambda: readable(synapse, everything) != everything or None)
+        assert everything - readable(synapse, everything) == {sent["expired"]}
+        assert not module_errors(synapse)
 
 
 def test_the_rooms_of_a_dissolved_community_go_with_the_members_in_them(

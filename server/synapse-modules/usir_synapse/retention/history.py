@@ -24,8 +24,10 @@ other events which came first, so a server that sends one to some servers and no
 could have them refuse each other's messages.
 
 An event is due by the time this server got it, as for Synapse's own retention jobs, and one
-that was fetched later from the past (backfilled) by the time it was sent. The last event of
-a room stays, and so does all room state (a limitation the requirements state).
+that was fetched later from the past (backfilled) by the time it was sent (``sent_ms``). Those
+are in no order of time, so for the ones that no purge gets to each has to be looked at
+(``strip_fetched``). The last event of a room stays, and so does all room state (a limitation
+the requirements state).
 
 None of this is part of the module API: pinned together with Synapse
 (requirements-dev.txt).
@@ -47,6 +49,14 @@ LATEST = 2**63 - 1
 #: Answers of ``_arrived_since`` that are kept: more than there can be different times in a
 #: round, one for each number of days that a community may choose.
 TIMES = 500
+
+
+def sent_ms(event: Any) -> int:
+    """When an event was sent, as far as this server can tell: its own server says when, and
+    could name a time years ahead. No later than it got here, anyway."""
+    here = event.internal_metadata.received_ts
+    claimed = int(event.origin_server_ts)
+    return claimed if here is None else min(claimed, int(here))
 
 
 class History:
@@ -101,11 +111,11 @@ class History:
                 Direction.FORWARDS,
                 PAGE,
             )
-            sent = await self._sent([row.event_id for row in rows if row.stream_ordering < 0])
+            fetched = await self._sent([row.event_id for row in rows if row.stream_ordering < 0])
             due, others = [], []
             for row in rows:
                 if row.stream_ordering < 0:  # fetched later, from the past
-                    old = sent.get(row.event_id, 0) < before
+                    old = fetched.get(row.event_id, 0) < before
                 else:
                     old = row.stream_ordering < since
                 (due if old else others).append(row)
@@ -124,7 +134,7 @@ class History:
     async def _sent(self, event_ids: list[str]) -> dict[str, int]:
         """When the events were sent, without those that Synapse rejected."""
         events = await self._events(event_ids)
-        return {event_id: int(event.origin_server_ts) for event_id, event in events.items()}
+        return {event_id: sent_ms(event) for event_id, event in events.items()}
 
     async def _in_history(self, event_ids: list[str]) -> set[str]:
         """Those that Synapse neither rejected nor keeps out of the history."""
@@ -145,13 +155,7 @@ class History:
         stripped, more = 0, True
         last: str | None = None
         while more:
-            events, place, more = await self._store.paginate_room_events_by_stream_ordering(
-                room_id=room_id,
-                from_key=place,
-                to_key=end,
-                direction=Direction.FORWARDS,
-                limit=PAGE,
-            )
+            events, place, more = await self._arrivals(room_id, place, end)
             for event in events:
                 if event.is_state() or not event.content:
                     continue
@@ -164,6 +168,33 @@ class History:
             if stripped:
                 self._stripped[room_id] = place.stream
         return stripped
+
+    async def strip_fetched(self, room_id: str, before: int) -> int:
+        """The same for the messages that were fetched later. It loads every one that is still
+        here, also those that are not due: for the round that asks about every room."""
+        place, end = RoomStreamToken(stream=-LATEST), RoomStreamToken(stream=-1)
+        stripped, more = 0, True
+        while more:
+            events, place, more = await self._arrivals(room_id, place, end)
+            for event in events:
+                if not event.is_state() and event.content and sent_ms(event) < before:
+                    await self._store.expire_event(event.event_id)
+                    stripped += 1
+        return stripped
+
+    async def _arrivals(
+        self, room_id: str, after: RoomStreamToken, until: RoomStreamToken
+    ) -> tuple[list[Any], RoomStreamToken, bool]:
+        """Up to a page of events in the order in which they came, where to go on, and
+        whether there are more. Below zero are those that were fetched later."""
+        events, place, more = await self._store.paginate_room_events_by_stream_ordering(
+            room_id=room_id,
+            from_key=after,
+            to_key=until,
+            direction=Direction.FORWARDS,
+            limit=PAGE,
+        )
+        return events, place, more
 
     async def _last(self, room_id: str) -> str:
         """The event that came last into the history of the room."""

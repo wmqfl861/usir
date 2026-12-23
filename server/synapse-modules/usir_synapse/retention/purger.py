@@ -376,6 +376,8 @@ class Purger:
                 raise TaskFailed(f"a purge ended as {status}")
             stats.purged += 1
         stats.stripped += await self._history.strip(room_id, before)
+        if state.full:
+            stats.stripped += await self._history.strip_fetched(room_id, before)
         await self._hours.purged(room_id, before)
 
     async def _is_space(self, room: RoomClass, room_id: str) -> bool:

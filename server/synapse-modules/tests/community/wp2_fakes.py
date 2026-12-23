@@ -79,6 +79,8 @@ class FakeMetadata:
     beside: bool = False
     #: Not shown as part of the timeline: state that a purge went over.
     outlier: bool = False
+    #: When this server stored it; only told for what it fetched later.
+    received_ts: int | None = None
 
     def is_soft_failed(self) -> bool:
         return self.soft_failed
@@ -889,6 +891,7 @@ class RoomServer(FakeModuleApi):
         earliest = min((e.received_ts for e in room.timeline), default=0)
         event.depth, event.origin_server_ts = depth, ts
         event.received_ts = min(earliest, 0) - 1
+        event.internal_metadata.received_ts = self.clock.now_ms
         room.timeline.insert(0, event)
         self.stored_events[event.event_id] = event
         return event
