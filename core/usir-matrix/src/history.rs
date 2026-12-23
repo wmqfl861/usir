@@ -478,6 +478,16 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_comes_back_from_its_text() {
+        for gap in [gap("p1", None), gap("p2", Some("s1"))] {
+            assert_eq!(Gap::from_text(&gap.to_text()), Some(gap));
+        }
+        for text in ["", "p1", "[]", r#"{"to":"s1"}"#, r#"{"from":1}"#] {
+            assert_eq!(Gap::from_text(&TimelineGap::new(text)), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_oldest_gaps_merge_beyond_the_limit() {
         usir_testkit::block_on(async {
             let store = MemoryStore::new().into_crypto_store();

@@ -5,6 +5,14 @@
 
 ## 做到哪一步
 
+同步漏掉的消息，服务器删掉的房间（PR #@G，WP5 要的补取，#526）。
+
+- 接口（C2，`core/usir-types/src/matrix.rs`）：`SyncItem::Gap` 告诉调用方一个房间的时间线前面缺一段，`fill_gap` 从新到旧一页一页补，给出的消息和同步里的一样。`SyncItem::Gone` 告诉调用方服务器已经把房间连同里面的人一起删了：Synapse 删房间不通知任何人，在线的手机也不知道。
+- 真实实现：缺口是时间线的 `prev_batch` 到这次同步的起点，和带历史的邀请往回翻的是同一段（`core/usir-matrix/src/history.rs`）；补取走 SDK 的 `Room::messages`，每页一个请求。`Gone` 比的是 `/joined_rooms`：名单在同步之前要，名单里没有、同步也没提到的才算；缺了房间的那次同步不等新消息。启动后的第一次同步不比，新消息不会因此晚到。
+- `leave` 收到 404 时在本机记成已离开：SDK 只认 403，服务器删掉了的房间，它的邀请原来拒绝不了。
+- 假实现照做。开发包多了一个删房间的接口（WP1 的 `usir_synapse_dev`，C3 `http/dev.yaml`），走的就是对账器删频道的 `common/deletion.py`，真服务器上的测试用它。
+- 测试：一致性测试新增 6 个（`core/usir-testkit/src/matrix/conformance/gaps.rs`），假实现和本地 Synapse 都跑：离线时来了 25 条，补完一条不多、一条不少、次序不变；新加入的人和新登录的设备一直补到建房；看不到的历史、私聊里第三个账号的事件不会从缺口里出来；服务器不认的缺口；删掉的房间只告诉一次，被移出的房间不算。多久比一次名单由 `core/usir-matrix/tests/requests.rs` 的 `rooms_missing_from_the_servers_list_are_gone` 查。
+
 备份文件用的密钥，举报只交一条消息的密钥（PR #603，#519）。
 
 - 接口（C2，`core/usir-types/src/crypto.rs`）：`export_private_keys` 给出本机持有的交叉签名的三把私钥和密钥备份的密钥，写法和密钥存储里一样；`import_private_keys` 收下它们，走 `recover` 的后半段：先向服务器问账号现在的身份，三把公钥都对得上才动手，清掉以前的信任，再写进本机、给本机签名。备份密钥只在它就是服务器现在那个版本的密钥时才要，而且要有三把私钥（一起带来的，或者本机本来就有）。更换密钥停着的时候两个都不做。`export_room_keys` 一把一把给出本机的全部房间密钥（Matrix 规范“Key exports”的 `ExportedSessionData`），`import_room_keys` 收下一批，答收下几把、读不出几把。从文件来的房间密钥没有人担保是谁发的，算没有备份过（接着传进密钥备份），带历史的邀请不交出去。文件是谁写的由 WP4 先认，见 C7 `backup.md`。

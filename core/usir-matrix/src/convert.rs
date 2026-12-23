@@ -413,6 +413,7 @@ mod tests {
     /// What tells the items of a sync apart, in a word each.
     fn labels(items: &[SyncItem]) -> Vec<String> {
         let label = |item: &SyncItem| match item {
+            SyncItem::Gap { gap, .. } => format!("gap {gap}"),
             SyncItem::State(event) => format!("state {}", event.event_id),
             SyncItem::Timeline(event) => format!("timeline {}", event.event_id),
             SyncItem::RoomAccountData { event_type, .. } => format!("account data {event_type}"),
@@ -465,7 +466,8 @@ mod tests {
         rooms.invited.insert(left.clone(), invited);
         rooms.knocked.insert(left.clone(), KnockedRoom::default());
 
-        let items = sync_items(OWN, &response, &HashSet::from([joined]), &Senders::default());
+        let followed = HashSet::from([joined]);
+        let items = sync_items(OWN, &response, &followed, Some("s1"), &Senders::default());
         assert_eq!(
             labels(&items),
             [
@@ -479,6 +481,60 @@ mod tests {
                 "org.usir.test.ping",
             ]
         );
+    }
+
+    #[test]
+    fn a_limited_timeline_leaves_a_gap_before_it() {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let of_sync = |timeline: Timeline, joined: bool, followed: bool| {
+            let mut response = SyncResponse::default();
+            let state = state(vec![sent("$1", "m.room.topic", Some(""))]);
+            if joined {
+                let update = JoinedRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.joined.insert(room.clone(), update);
+            } else {
+                let update = LeftRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.left.insert(room.clone(), update);
+            }
+            let followed: HashSet<OwnedRoomId> = followed.then(|| room.clone()).into_iter().collect();
+            labels(&sync_items(OWN, &response, &followed, Some("s1"), &Senders::default()))
+        };
+        let limited = |first: Value| Timeline {
+            limited: true,
+            prev_batch: Some("p1".to_owned()),
+            ..timeline(vec![first, sent("$3", "m.room.message", None)])
+        };
+        let message = || sent("$2", "m.room.message", None);
+        let rest = ["state $1", "timeline $2", "timeline $3"];
+
+        for joined in [true, false] {
+            let up_to_the_last_sync = of_sync(limited(message()), joined, true);
+            assert_eq!(up_to_the_last_sync[0], r#"gap {"from":"p1","to":"s1"}"#);
+            assert_eq!(up_to_the_last_sync[1..], rest);
+            let up_to_the_beginning = of_sync(limited(message()), joined, false);
+            assert_eq!(up_to_the_beginning[0], r#"gap {"from":"p1","to":null}"#);
+            assert_eq!(up_to_the_beginning[1..], rest);
+        }
+        let complete = Timeline {
+            limited: false,
+            ..limited(message())
+        };
+        let without_a_token = Timeline {
+            prev_batch: None,
+            ..limited(message())
+        };
+        let from_the_creation = limited(sent("$2", "m.room.create", Some("")));
+        for timeline in [complete, without_a_token, from_the_creation] {
+            assert_eq!(of_sync(timeline, true, false), rest);
+        }
     }
 
     #[test]
@@ -501,7 +557,7 @@ mod tests {
         };
         response.rooms.joined.insert(room.clone(), update);
 
-        let known = sync_items(OWN, &response, &HashSet::from([room]), &Senders::default());
+        let known = sync_items(OWN, &response, &HashSet::from([room]), None, &Senders::default());
         assert_eq!(
             labels(&known),
             [
@@ -513,7 +569,7 @@ mod tests {
                 "timeline $7"
             ]
         );
-        let new = sync_items(OWN, &response, &HashSet::new(), &Senders::default());
+        let new = sync_items(OWN, &response, &HashSet::new(), None, &Senders::default());
         assert_eq!(
             labels(&new),
             ["state $2", "state $3", "state $5", "timeline $6", "timeline $7"],

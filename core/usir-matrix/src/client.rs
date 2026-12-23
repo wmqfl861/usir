@@ -1120,7 +1120,21 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
-        self.room(room)?.leave().await.map_err(|e| sdk("leave", e))
+        let room = self.room(room)?;
+        match room.leave().await {
+            // Nothing is left to leave: the server has deleted the room. The
+            // SDK takes only a refusal as that.
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|answer| answer.status_code.as_u16() == 404) =>
+            {
+                self.base
+                    .room_left(room.room_id())
+                    .await
+                    .map_err(|e| UsirError::internal(format!("leave: {e}")))
+            }
+            left => left.map_err(|e| sdk("leave", e)),
+        }
     }
 
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {

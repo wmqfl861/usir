@@ -888,7 +888,7 @@ pub trait MatrixGateway: Send + Sync {
     async fn join(&self, room: &RoomId) -> Result<()>;
 
     /// Leaves `room`, declines its invite, or takes back the account's knock
-    /// on it.
+    /// on it. Succeeds also when the server has deleted the room meanwhile.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
     /// Joins `room` without an invite, as its join rule allows: a public

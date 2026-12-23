@@ -731,6 +731,19 @@ impl Server {
         }
     }
 
+    /// Fails as Synapse does when an account wants to get into a room that it
+    /// has deleted.
+    fn not_deleted(&self, room: &RoomId) -> Result<()> {
+        if self.deleted_rooms.contains(room) {
+            return Err(UsirError::new(
+                ErrorKind::NotFound,
+                "M_UNKNOWN",
+                "no server is in the room",
+            ));
+        }
+        Ok(())
+    }
+
     fn membership(&self, room: &RoomId, user: &UserId) -> Result<Option<Membership>> {
         Ok(self.room(room)?.members.get(user).copied())
     }
@@ -1432,9 +1445,10 @@ impl Server {
     /// The position of `event` in `room` if `user` may see it: like
     /// Synapse, `M_NOT_FOUND` otherwise.
     fn visible_event(&self, room: &RoomId, user: &UserId, event: &EventId) -> Result<usize> {
-        let room = self.room(room)?;
-        match room.positions.get(event) {
-            Some(&position) if room.visible_to(user, position) => Ok(position),
+        let room = self.rooms.get(room);
+        let found = room.and_then(|room| Some((room, *room.positions.get(event)?)));
+        match found {
+            Some((room, position)) if room.visible_to(user, position) => Ok(position),
             _ => Err(not_found("event not found")),
         }
     }
@@ -2131,6 +2145,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.not_deleted(room)?;
         match server.membership(room, &me)? {
             Some(Membership::Join) => Ok(()),
             Some(Membership::Invite) => {
@@ -2147,7 +2162,15 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let holder = self.me(&server)?;
+        if server.deleted_rooms.contains(room) {
+            // From now on the device has the room as left.
+            if let Some(device) = server.device_mut(&holder) {
+                device.followed.remove(room);
+            }
+            return Ok(());
+        }
+        let (me, _) = holder;
         match server.membership(room, &me)? {
             Some(Membership::Join | Membership::Invite | Membership::Knock) => {
                 server.set_membership(room, &me, &me, Membership::Leave)
@@ -2159,6 +2182,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn join_via(&self, room: &RoomId, _via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.not_deleted(room)?;
         match server.membership(room, &me)? {
             Some(Membership::Join) => return Ok(()),
             Some(Membership::Ban) => return Err(forbidden(format!("{me} is banned from {room}"))),
@@ -2195,6 +2219,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn knock(&self, room: &RoomId, _via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        server.not_deleted(room)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
         }

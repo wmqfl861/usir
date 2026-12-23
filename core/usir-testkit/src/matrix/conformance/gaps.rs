@@ -204,7 +204,8 @@ pub async fn refused_gaps_have_their_own_code(harness: &dyn MatrixHarness) {
 /// The server deletes a room with everyone in it, as it does with the
 /// channels of a dissolved community, and no sync says so. A device that
 /// still has the room learns it from the second sync after a start, once.
-/// Being removed from a room is something else: a sync says so.
+/// Being removed from a room is something else: a sync says so. An invite to
+/// a deleted room can still be declined.
 pub async fn deleted_rooms_are_gone(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
@@ -221,6 +222,13 @@ pub async fn deleted_rooms_are_gone(harness: &dyn MatrixHarness) {
     let [deleted, removed, kept] = &rooms[..] else {
         panic!("three rooms");
     };
+    let carol = harness.new_account().await;
+    alice
+        .matrix
+        .invite(deleted, &carol.user_id)
+        .await
+        .expect("invite carol");
+    sync_until(harness, &carol, "the invite", |item| invited(item, deleted)).await;
 
     // Bob's phone is off while this happens.
     harness.delete_room(&alice, deleted).await;
@@ -243,6 +251,16 @@ pub async fn deleted_rooms_are_gone(harness: &dyn MatrixHarness) {
         })
         .collect();
     assert_eq!(gone, [vec![], vec![deleted], vec![]]);
+    let state = bob.matrix.room_state(deleted).await;
+    assert_refused(
+        state,
+        ErrorKind::Forbidden,
+        M_FORBIDDEN,
+        "the state of the deleted room",
+    );
+    let join = carol.matrix.join(deleted).await;
+    assert_eq!(join.expect_err("nobody can join").kind, ErrorKind::NotFound);
+    carol.matrix.leave(deleted).await.expect("decline the invite");
 
     // The other room goes on, and the next start has nothing to tell.
     let bob = harness.restart(bob).await;
@@ -258,6 +276,4 @@ pub async fn deleted_rooms_are_gone(harness: &dyn MatrixHarness) {
         !items.iter().any(|item| matches!(item, SyncItem::Gone { .. })),
         "{items:?}"
     );
-    let refused = bob.matrix.fill_gap(deleted, &harness.refused_gap().await, 10).await;
-    assert_eq!(refused.expect_err("the room is gone").kind, ErrorKind::Forbidden);
 }
