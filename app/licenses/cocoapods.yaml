@@ -3,8 +3,7 @@
 # The CocoaPods dependencies of the iOS app (app/ios/Podfile.lock) and their
 # licenses, checked by `tools/ci/app_licenses.py pods`. A pod that is not
 # listed fails the check, and so does a GPL, LGPL or AGPL one. A name may be
-# a glob. Our own pods usir_rust_builder and UsirCore (app/rust_builder) need
-# no entry.
+# a glob. Our own pod usir_rust_builder (app/rust_builder) needs no entry.
 # This first list holds what Flutter brings in; WP9 keeps it up to date.
 pods:
   Flutter: BSD-3-Clause

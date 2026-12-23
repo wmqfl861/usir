@@ -1,16 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # What R8 must leave alone in the release build of an app with this plugin:
-# the core library and the Kotlin code find each other by these names through
-# JNI.
+# the core library finds these by name through JNI, and no Kotlin or Java code
+# refers to them.
 
 # core/usir-platform/src/android.rs
 -keep class org.usir.core.CoreLibrary {
-    native <methods>;
-}
-
-# core/usir-notify/src/android.rs
--keep class org.usir.core.Notices {
     native <methods>;
 }
 

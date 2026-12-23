@@ -10,20 +10,6 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
-usir-core.workspace = true
-usir-platform.workspace = true
-async-trait.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "time"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-jni.workspace = true
-
-[dev-dependencies]
-futures.workspace = true
-tempfile.workspace = true
-usir-testkit.workspace = true
 
 [lints]
 workspace = true

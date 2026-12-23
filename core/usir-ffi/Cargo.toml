@@ -27,7 +27,6 @@ usir-store.workspace = true
 usir-matrix.workspace = true
 usir-platform.workspace = true
 usir-measure.workspace = true
-usir-notify.workspace = true
 usir-p2p.workspace = true
 # Only what needs neither storage nor the network: words, passwords, links and
 # the IDs of communities. The rest of these crates comes put together from

@@ -60,7 +60,7 @@ LICENSE_FILE_RE = re.compile(r"^(?:licen[sc]e|copying)(?:\.(?:md|txt))?$", re.IG
 SDK_LICENSE = "BSD-3-Clause"
 
 # Our own components, under the project's license.
-OWN = {"usir_rust_builder", "UsirCore"}
+OWN = {"usir_rust_builder"}
 OWN_LICENSE = "AGPL-3.0-only"
 
 

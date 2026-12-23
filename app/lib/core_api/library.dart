@@ -9,11 +9,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'generated/frb_generated.dart';
 
 /// Where the core library is on iOS. cargokit builds a static library and
-/// the pod UsirCore (app/rust_builder/ios/) links all of it into its own
-/// framework, which the notification extension uses too. So the functions
-/// are in `UsirCore.framework`, not in the `usir_ffi.framework` the bindings
-/// would look for.
-const iosFramework = 'UsirCore.framework/UsirCore';
+/// the plugin's pod (app/rust_builder/) links all of it into the pod's
+/// framework, so the functions are in `usir_rust_builder.framework`, not in
+/// the `usir_ffi.framework` the bindings would look for.
+const iosFramework = 'usir_rust_builder.framework/usir_rust_builder';
 
 /// Loads the core library of the app package, unless that is done already. On
 /// Android the bindings find `libusir_ffi.so` in the package by themselves.

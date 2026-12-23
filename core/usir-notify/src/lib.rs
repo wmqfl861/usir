@@ -2,28 +2,12 @@
 
 //! Slim core for the notification extension and background services (WP9).
 //!
-//! A push says only in which room which event came. [`notice`] fetches that
-//! event, decrypts it and decides whether the notification may show anything
-//! of it. It runs without Flutter and without the app: on iOS in the
-//! notification extension, a process of its own with little memory and about
-//! 30 seconds for each push, on Android in the background.
+//! WP9 implements here what the iOS notification extension and the Android
+//! background service need: fetch the message named in a push by its ID,
+//! decrypt it, build the notification and update the badge from the local
+//! archive, sharing the stores with the app across processes. Bindings for
+//! Swift and Kotlin are generated with UniFFI (or a hand-written C interface
+//! if UniFFI does not fit). Memory must stay within the iOS notification
+//! extension's limit.
 //!
-//! Whatever goes wrong, the answer is a [`Notice`] without content and never
-//! an error, because the user is to learn that a message came in any case.
-//!
-//! Swift and Kotlin call it through one function each (`ios.rs`,
-//! `android.rs`), with texts in and a text out. They are written by hand: for
-//! a single function a generated binding would only add a library to load
-//! (docs/adr/0023).
-//!
-//! What a notification shows of a message, and the unread count on the app's
-//! icon, come with the login and the archive that they need (WP3).
-
-#[cfg(target_os = "android")]
-mod android;
-mod entry;
-#[cfg(not(target_os = "android"))]
-mod ios;
-mod notice;
-
-pub use notice::{AppData, Notice, Outcome, RoomAccess, notice};
+//! Skeleton by WP0 (0B).

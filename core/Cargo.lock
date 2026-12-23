@@ -4948,7 +4948,6 @@ dependencies = [
  "usir-core",
  "usir-matrix",
  "usir-measure",
- "usir-notify",
  "usir-p2p",
  "usir-platform",
  "usir-security",
@@ -5006,16 +5005,6 @@ dependencies = [
 name = "usir-notify"
 version = "0.0.0"
 dependencies = [
- "async-trait",
- "futures",
- "jni",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "usir-core",
- "usir-platform",
- "usir-testkit",
  "usir-types",
 ]
 

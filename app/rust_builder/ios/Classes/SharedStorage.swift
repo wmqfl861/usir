@@ -4,23 +4,27 @@ import Foundation
 import Security
 
 /// What the app and its notification extension share. They are two processes
-/// with a sandbox each, and only the app group is in both (the entitlements
-/// of the two in `app/ios/`).
-public enum SharedStorage {
+/// with a sandbox each, and only the app group is in both
+/// (`app/ios/Runner/Runner.entitlements`).
+enum SharedStorage {
   static let group = "group.org.usir.app"
 
-  /// The directory of the core library's data, which exists on return; for
-  /// the app. No backup of the phone holds it, neither in iCloud nor on a
-  /// computer: the keys stay in the keychain of this phone, and moving to a
-  /// new one is a function of the app.
-  public static func dataDirectory() throws -> URL {
-    var directory = try location()
+  /// The directory of the core library's data, which exists on return. No
+  /// backup of the phone holds it, neither in iCloud nor on a computer: the
+  /// keys stay in the keychain of this phone, and moving to a new one is a
+  /// function of the app.
+  static func dataDirectory() throws -> URL {
+    let files = FileManager.default
+    guard let container = files.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+      throw StorageError(description: "no container for \(group)")
+    }
+    var directory = container.appendingPathComponent("core", isDirectory: true)
     if try make(directory) {
       do {
         try forgetSecrets()
       } catch {
         // The next start is to try again.
-        try? FileManager.default.removeItem(at: directory)
+        try? files.removeItem(at: directory)
         throw error
       }
     }
@@ -35,16 +39,6 @@ public enum SharedStorage {
       throw StorageError(description: "the data directory is not kept out of backups")
     }
     return directory
-  }
-
-  /// Where that directory is, whether or not the app has made it. Enough for
-  /// the notification extension, which changes nothing.
-  static func location() throws -> URL {
-    let files = FileManager.default
-    guard let container = files.containerURL(forSecurityApplicationGroupIdentifier: group) else {
-      throw StorageError(description: "no container for \(group)")
-    }
-    return container.appendingPathComponent("core", isDirectory: true)
   }
 
   /// Makes the directory; false if it is there. Does not look first whether it
