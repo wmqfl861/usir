@@ -39,6 +39,9 @@ pub const LISTING: &str = "org.usir.community.listing";
 pub const JOIN_QUESTION: &str = "org.usir.community.join_question";
 /// `org.usir.channel`: the marker of a channel room.
 pub const CHANNEL_MARKER: &str = "org.usir.channel";
+/// `org.usir.origin`: the field of `m.room.create` with what the service
+/// account created a room as.
+pub const ORIGIN_FIELD: &str = "org.usir.origin";
 /// `org.usir.dm`: the marker of a direct chat's room, which is no community
 /// whatever else it has.
 pub const DIRECT_CHAT_MARKER: &str = "org.usir.dm";
@@ -258,16 +261,30 @@ pub struct Listing {
     pub lang: Option<String>,
 }
 
-/// `org.usir.channel`: what a channel room says about itself. The kind of a
-/// room is decided by the space's status, never by this marker alone.
+/// Which channel of which community a room is: what it says about itself
+/// (`org.usir.channel`), which anyone can write into a room of their own, or
+/// what it was created as ([`Origin`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelMarker {
-    /// The space it claims to belong to.
+    /// The space of the community.
     pub space_id: RoomId,
     /// Its key.
     pub key: String,
     /// Its kind.
     pub kind: ChannelKind,
+}
+
+/// `org.usir.origin`: what a room of a community was created as. The ID of
+/// the room proves it ([`usir_types::room_creation`]), and nobody can change
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// Whether the community was end-to-end encrypted then. Once it is, it
+    /// stays so for good: `true` holds for the whole community from then on,
+    /// while `false` says nothing about later.
+    pub encrypted: bool,
+    /// Which channel it is; `None` for a space.
+    pub channel: Option<ChannelMarker>,
 }
 
 /// How an application ended without letting the applicant in.
@@ -482,6 +499,19 @@ pub fn parse_channel_marker(content: &Value) -> Option<ChannelMarker> {
     })
 }
 
+/// Parses `org.usir.origin` in the content of `m.room.create`.
+pub fn parse_origin(creation: &Value) -> Option<Origin> {
+    let origin = creation.get(ORIGIN_FIELD).filter(|origin| version_ok(origin))?;
+    let channel = match origin.get("space_id") {
+        Some(_) => Some(parse_channel_marker(origin)?),
+        None => None,
+    };
+    Some(Origin {
+        encrypted: origin.get("encrypted")?.as_bool()?,
+        channel,
+    })
+}
+
 /// Parses `org.usir.community.profile`. What it does not say, or not as the
 /// contract has it, shows as in the account's global profile.
 pub fn parse_profile(content: &Value) -> RoomProfile {
@@ -627,6 +657,7 @@ mod tests {
             LISTING,
             JOIN_QUESTION,
             CHANNEL_MARKER,
+            ORIGIN_FIELD,
             CAUSE_FIELD,
         ] {
             assert!(
@@ -754,6 +785,59 @@ mod tests {
         let user = UserId::new("@m:hs1.usir.test");
         assert_eq!(mute_state_key(&user), "m:hs1.usir.test");
         assert_eq!(mute_target(mute_state_key(&user)), user);
+    }
+
+    #[test]
+    fn what_a_room_was_created_as_reads_the_contract_examples() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../contracts/events/community/field.org.usir.origin.schema.json"
+        ))
+        .unwrap();
+        let [space, channel] = schema["examples"].as_array().unwrap().as_slice() else {
+            panic!("the contract has a space and a channel");
+        };
+        let origin = |field: &Value| parse_origin(&json!({ "room_version": "12", ORIGIN_FIELD: field }));
+        let marker = ChannelMarker {
+            space_id: RoomId::new("!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"),
+            key: "general".into(),
+            kind: ChannelKind::Chat,
+        };
+        for (field, channel) in [(space, None), (channel, Some(marker))] {
+            for encrypted in [true, false] {
+                let mut field = field.clone();
+                field["encrypted"] = json!(encrypted);
+                let channel = channel.clone();
+                assert_eq!(origin(&field), Some(Origin { encrypted, channel }));
+            }
+        }
+
+        assert_eq!(parse_origin(&json!({ "room_version": "12" })), None);
+        // A channel says which one it is, and every room whether it was
+        // encrypted.
+        for (example, missing) in [
+            (space, "v"),
+            (space, "encrypted"),
+            (channel, "v"),
+            (channel, "encrypted"),
+            (channel, "key"),
+            (channel, "kind"),
+        ] {
+            let mut field = example.clone();
+            field.as_object_mut().unwrap().remove(missing);
+            assert_eq!(origin(&field), None, "{missing} in {example}");
+        }
+        for (example, name, wrong) in [
+            (space, "v", json!(0)),
+            (space, "encrypted", json!("no")),
+            (channel, "v", json!(0)),
+            (channel, "encrypted", json!("no")),
+            (channel, "space_id", json!(7)),
+            (channel, "kind", json!("cinema")),
+        ] {
+            let mut field = example.clone();
+            field[name] = wrong;
+            assert_eq!(origin(&field), None, "{name} in {example}");
+        }
     }
 
     #[test]
