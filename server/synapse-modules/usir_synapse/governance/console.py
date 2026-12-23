@@ -18,6 +18,10 @@ origin (``Content-Security-Policy``); ``index.html`` is never cached, the files 
 exception to "this origin only" is on the official server, whose pages call the
 directory's admin API from the browser: ``connect-src`` also allows the directory's
 origin (governance option ``directory_console_url``).
+
+Pictures, sound and video, and nothing else, may also come from the page's own memory
+(``blob:``): that is how it shows a file from a reported message, which it fetches from
+the admin API and decrypts itself.
 """
 
 from __future__ import annotations
@@ -54,7 +58,8 @@ CONTENT_TYPES = {
 def content_security_policy(connect: Sequence[str] = ()) -> str:
     """The pages' policy; ``connect`` are origins the pages may call besides their own."""
     return (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data: blob:; media-src blob:; "
         f"font-src 'self'; connect-src {' '.join(("'self'", *connect))}; manifest-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
