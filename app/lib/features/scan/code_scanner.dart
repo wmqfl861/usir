@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../design/design.dart';
+import '../../shell/code_camera.dart';
+import '../../shell/system_services.dart';
+import '../common/common.dart';
+import 'l10n/scan_localizations.dart';
+
+/// The picture of the camera, which looks for QR codes: every page that scans
+/// one shows this. It fills the space it gets; the title and the hints around
+/// it belong to the page. Where the camera does not work, it says why and
+/// what the user can do.
+///
+/// It gives the page the text of a code as it is, for `UsirApp.openLink` with
+/// the entry of that page (`contracts/formats/links.md`, "入口"). Codes come
+/// from the camera only, never from pictures on the phone.
+///
+/// It gives the same text again only once the code was out of the picture for
+/// a moment ([rest]). While the page works on a code it sets [active] to
+/// false: the picture stands still and nothing more is given. The scanner
+/// takes a break as well while a dialog or a sheet is on top of its page, and
+/// turns the camera off while another page covers it.
+class CodeScanner extends StatefulWidget {
+  const CodeScanner({super.key, required this.onCode, this.active = true});
+
+  /// Gets the text of a code that the camera sees.
+  final ValueChanged<String> onCode;
+
+  /// Whether to look for codes.
+  final bool active;
+
+  /// How long after a break, or after the code went out of the picture, the
+  /// scanner gives the same text again: time enough to point the phone
+  /// somewhere else.
+  static const rest = Duration(seconds: 2);
+
+  @override
+  State<CodeScanner> createState() => _CodeScannerState();
+}
+
+class _CodeScannerState extends State<CodeScanner> {
+  SystemServices? _system;
+
+  /// The camera, while the page is to be seen.
+  CodeCamera? _camera;
+  StreamSubscription<String>? _codes;
+
+  /// Whether the camera looks for codes.
+  bool _looking = false;
+
+  /// The text that was given last, until it may be given again.
+  String? _given;
+  Timer? _forget;
+
+  /// Whether [_given] was given before the last break.
+  bool _givenBefore = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _system = SystemScope.of(context);
+    // Pages that another one covers do not animate; nor do they need the
+    // camera.
+    final seen = TickerMode.valuesOf(context).enabled;
+    if (seen && _camera == null) {
+      _open();
+    } else if (!seen && _camera != null) {
+      _close();
+    }
+    _lookOrRest();
+  }
+
+  @override
+  void didUpdateWidget(CodeScanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _lookOrRest();
+  }
+
+  @override
+  void dispose() {
+    _forget?.cancel();
+    _close();
+    super.dispose();
+  }
+
+  void _open() {
+    final camera = _camera = _system!.openCamera();
+    _codes = camera.codes.listen(_onSeen);
+    _looking = true;
+  }
+
+  void _close() {
+    _codes?.cancel();
+    _camera?.close();
+    _camera = null;
+    _looking = false;
+  }
+
+  /// Opens the camera anew after it did not start.
+  void _retry() {
+    setState(() {
+      _close();
+      _open();
+    });
+    _lookOrRest();
+  }
+
+  void _lookOrRest() {
+    final camera = _camera;
+    if (camera == null) return;
+    // False while a dialog is on top of the page.
+    final look = widget.active && (ModalRoute.isCurrentOf(context) ?? true);
+    if (look == _looking) return;
+    _looking = look;
+    if (look) {
+      camera.resume();
+      _givenBefore = true;
+      _forgetLater();
+    } else {
+      camera.pause();
+      _forget?.cancel();
+    }
+  }
+
+  void _onSeen(String text) {
+    if (!_looking) return;
+    if (text == _given) {
+      // It is still in the picture. After a break it is given again all the
+      // same, for a user who has not moved and wants to try once more.
+      if (!_givenBefore) _forgetLater();
+      return;
+    }
+    _given = text;
+    _givenBefore = false;
+    _forgetLater();
+    widget.onCode(text);
+  }
+
+  void _forgetLater() {
+    _forget?.cancel();
+    _forget = Timer(CodeScanner.rest, () => _given = null);
+  }
+
+  Future<void> _openSettings() async {
+    final opened = await _system!.openAppSettings();
+    if (opened || !mounted) return;
+    toast(context, ScanLocalizations.of(context).scanNoSettings);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = _camera;
+    if (camera == null) return const ColoredBox(color: Colors.black);
+    return ValueListenableBuilder(
+      valueListenable: camera.state,
+      builder: (context, state, _) => switch (state) {
+        CameraState.starting || CameraState.running => _picture(camera, state),
+        CameraState.notAllowed ||
+        CameraState.busy ||
+        CameraState.missing => _problem(state),
+      },
+    );
+  }
+
+  Widget _picture(CodeCamera camera, CameraState state) => Semantics(
+    container: true,
+    label: ScanLocalizations.of(context).scanPicture,
+    child: ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRect(child: ExcludeSemantics(child: camera.picture)),
+          if (state == CameraState.running)
+            const CustomPaint(painter: _FramePainter())
+          else
+            // White, as the space is black in both themes.
+            Theme(data: usirTheme(Brightness.dark), child: const PageLoading()),
+        ],
+      ),
+    ),
+  );
+
+  Widget _problem(CameraState state) {
+    final texts = ScanLocalizations.of(context);
+    return switch (state) {
+      CameraState.notAllowed => PagePlaceholder(
+        icon: Icons.no_photography_outlined,
+        title: texts.scanNotAllowedTitle,
+        text: texts.scanNotAllowedText,
+        action: UsirButton(
+          key: const Key('scan.settings'),
+          label: texts.scanOpenSettings,
+          rank: ButtonRank.secondary,
+          expand: false,
+          onPressed: _openSettings,
+        ),
+      ),
+      CameraState.busy => PagePlaceholder(
+        icon: Icons.videocam_off_outlined,
+        title: texts.scanBusyTitle,
+        text: texts.scanBusyText,
+        action: UsirButton(
+          key: const Key('scan.retry'),
+          label: CommonLocalizations.of(context).commonRetry,
+          rank: ButtonRank.secondary,
+          expand: false,
+          onPressed: _retry,
+        ),
+      ),
+      _ => PagePlaceholder(
+        icon: Icons.no_photography_outlined,
+        title: texts.scanMissingTitle,
+        text: texts.scanMissingText,
+      ),
+    };
+  }
+}
+
+/// Where to hold the code: a square in the middle, and what is around it a
+/// little darker. The camera sees the codes outside of it as well.
+class _FramePainter extends CustomPainter {
+  const _FramePainter();
+
+  /// The largest side of the square, and how much of the space it takes when
+  /// that is smaller.
+  static const _side = 260.0;
+  static const _share = 0.7;
+
+  static const _corner = 28.0;
+  static const _stroke = 4.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final shortest = size.shortestSide * _share;
+    final side = shortest < _side ? shortest : _side;
+    final square = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: size.center(Offset.zero),
+        width: side,
+        height: side,
+      ),
+      const Radius.circular(Corners.sheet),
+    );
+    canvas
+      ..drawDRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.zero),
+        square,
+        Paint()..color = const Color(0x73000000),
+      )
+      // Only the four corners of the edge.
+      ..save()
+      ..clipPath(_corners(square.outerRect))
+      ..drawRRect(
+        square.deflate(_stroke / 2),
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _stroke,
+      )
+      ..restore();
+  }
+
+  Path _corners(Rect square) {
+    const size = Size(_corner, _corner);
+    final path = Path();
+    for (final corner in [
+      square.topLeft,
+      square.topRight - const Offset(_corner, 0),
+      square.bottomLeft - const Offset(0, _corner),
+      square.bottomRight - const Offset(_corner, _corner),
+    ]) {
+      path.addRect(corner & size);
+    }
+    return path;
+  }
+
+  @override
+  bool shouldRepaint(_FramePainter oldDelegate) => false;
+}
