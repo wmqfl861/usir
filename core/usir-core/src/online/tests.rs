@@ -176,11 +176,8 @@ async fn nothing_is_asked_in_the_background_or_without_a_network() {
     let back = || app.host.set_lifecycle(LifecycleState::Foreground);
     let offline = || app.host.set_network(NetworkState::Offline);
     let online = || app.host.set_network(NetworkState::Cellular);
-    let steps: [(&dyn Fn(), Connection, &dyn Fn()); 2] = [
-        (&away, Connection::Connecting, &back),
-        (&offline, Connection::NoNetwork, &online),
-    ];
-    for (goes, shown, comes) in steps {
+    let steps: [[&dyn Fn(); 2]; 2] = [[&away, &back], [&offline, &online]];
+    for ([goes, comes], shown) in steps.into_iter().zip([Connection::Connecting, Connection::NoNetwork]) {
         eventually(|| world.clock.pending_sleeps() == 1).await;
         goes();
         app.shows(shown).await;
