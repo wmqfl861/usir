@@ -14,8 +14,9 @@ MODULES = Path(__file__).resolve().parents[2]
 DEPLOY = MODULES.parent / "deploy"
 ROOT = MODULES.parents[1]
 BASH = shutil.which("bash")
-#: What load_update_settings, load_official_settings, load_push_settings and
-#: load_directory_settings of install.sh leave when none of their options is given.
+#: What load_update_settings, load_official_settings, load_push_settings,
+#: load_directory_settings and load_site_settings of install.sh leave when none of their
+#: options is given.
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
@@ -27,6 +28,10 @@ NO_OFFICIAL_SETTINGS = {
     "DIRECTORY_ADMIN": "no",
     "DIRECTORY_DOMAIN": "",
     "DIRECTORY_IMAGE": "",
+    "SITE_DOMAIN": "",
+    "SITE_GOOGLE_CLIENT_ID": "",
+    "SITE_APPLE_CLIENT_ID": "",
+    "SITE_IMAGE": "",
     "PUSH_DOMAIN": "",
 }
 
@@ -61,7 +66,7 @@ def constants(script: str, *names: str) -> str:
 CONSTANTS = {
     "backup.sh": (
         "FORMAT",
-        "FORMAT_DIRECTORY",
+        "FORMAT_OFFICIAL",
         "MARGIN_KB",
         "LOCK_WAIT",
         "KNOWN_OWNERS",
@@ -79,6 +84,7 @@ CONSTANTS = {
         "PUSH_UID",
         "DEFAULT_PUSH_APP_ID",
         "DEFAULT_PUSH_ENDPOINTS",
+        "DIRECTORY_BUILD_MB",
     ),
 }
 
@@ -155,6 +161,8 @@ SETTINGS = (
     "push_endpoints",
     "load_push_settings",
     "load_directory_settings",
+    "one_of",
+    "load_site_settings",
     "new_hex",
     "new_token",
     "new_base64_key",
@@ -164,14 +172,18 @@ SETTINGS = (
     "renewable_secret",
     "ensure_secrets",
     "ensure_push_secrets",
+    "fingerprint",
     "directory_revision",
     "build_directory_image",
+    "site_revision",
+    "build_site_image",
     "old_signing_keys",
     "write_server_yaml",
     "write_push_config",
     "admin_key_line",
     "directory_admin_section",
     "write_directory_config",
+    "write_site_config",
     "write_env",
     "vapid_public_key",
     "push_summary",
@@ -183,7 +195,7 @@ CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0
 RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
 DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
 SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
-POSTGRES_UID=70 here={DEPLOY} root={ROOT} DIRECTORY_IMAGE="" BUILD_PROXY=()
+POSTGRES_UID=70 here={DEPLOY} root={ROOT} DIRECTORY_IMAGE="" SITE_IMAGE="" BUILD_PROXY=()
 # Every image is there already, and what runs in one runs here.
 docker() {{
   case "$1 $2" in
@@ -208,8 +220,9 @@ def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.Comp
         SETTINGS,
         f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}'\nparse_args {quoted}\n"
         "load_update_settings\nload_official_settings\nload_push_settings\n"
-        "load_directory_settings\nensure_secrets\nbuild_directory_image\n"
-        "write_server_yaml\nwrite_push_config\nwrite_directory_config\nwrite_env\n"
+        "load_directory_settings\nload_site_settings\nensure_secrets\nbuild_directory_image\n"
+        "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"
+        "write_site_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
         env={"HOME_DIR": str(home)},
     )

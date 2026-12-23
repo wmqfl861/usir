@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
-import { PAGES } from "../tools/pages.ts";
+import { sitePages } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
 
@@ -25,6 +25,8 @@ const APP: AppAssociation = {
   androidCertSha256: [Array(32).fill("AB").join(":"), Array(32).fill("0C").join(":")],
   appleTeamId: "ABCDE12345",
 };
+
+const PAGES = sitePages(DEFAULT_CONFIG);
 
 let dir: string;
 let files: string[];

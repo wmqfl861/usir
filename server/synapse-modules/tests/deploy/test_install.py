@@ -286,6 +286,7 @@ def test_an_upgrade_removes_the_images_only_the_version_before_used(tmp_path: Pa
     built.write_text(
         "usir-synapse:aaaaaaaaaaaa\nusir-synapse:bbbbbbbbbbbb\nusir-synapse:older\n"
         "usir-directory:cccccccccccc\nusir-directory:dddddddddddd\n"
+        "usir-site:eeeeeeeeeeee\nusir-site:ffffffffffff\n"
     )
     containers.write_text("".join(f"{image}\n" for image in before))
     done = bash(
@@ -297,7 +298,13 @@ printf '%s\\n' {" ".join(after)} >"$CONTAINERS"
 : >"$CALLS"
 remove_old_images
 """,
-        env={"CONTAINERS": str(containers), "BUILT": str(built), "CALLS": str(calls)},
+        env={
+            "CONTAINERS": str(containers),
+            "BUILT": str(built),
+            "CALLS": str(calls),
+            # No container is made of this one: publish-site needs it the next time.
+            "SITE_IMAGE": "usir-site:ffffffffffff",
+        },
         bin_dir=docker.parent,
     )
     assert (done.returncode, done.stderr) == (0, "")
@@ -306,6 +313,7 @@ remove_old_images
         "image rm matrixdotorg/sygnal:v0.17.0@sha256:3333",
         "image rm postgres:18-alpine@sha256:1111",
         "image rm usir-directory:cccccccccccc",
+        "image rm usir-site:eeeeeeeeeeee",
         "image rm usir-synapse:aaaaaaaaaaaa",
         "image rm usir-synapse:older",
     ]
@@ -327,7 +335,10 @@ OLD_IMAGES=$(container_images)
 echo usir-synapse:aaaaaaaaaaaa | tee "$BUILT" >"$CONTAINERS"
 remove_old_images
 """,
-        env={name.upper(): str(tmp_path / name) for name in ("containers", "built", "calls")},
+        env={
+            "SITE_IMAGE": "",
+            **{name.upper(): str(tmp_path / name) for name in ("containers", "built", "calls")},
+        },
         bin_dir=tmp_path,
     )
     assert (done.returncode, done.stderr) == (0, "")
