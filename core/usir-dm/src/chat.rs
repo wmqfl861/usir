@@ -9,9 +9,11 @@ use serde::{Deserialize, Serialize};
 use usir_types::archive::{ConversationKind, ConversationRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
 use usir_types::matrix::{Member, Membership, TimelineGap};
-use usir_types::{ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{
+    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
-use crate::events::{CommunityRef, PeerRecord, Policy};
+use crate::events::{PeerRecord, Policy};
 
 /// The version of [`Chat`] in the archive.
 const VERSION: u32 = 1;
@@ -402,6 +404,11 @@ impl Chat {
         };
         let extra = self.extra_account.then_some(ChatAlert::ExtraAccount);
         extra.into_iter().chain(identity).collect()
+    }
+
+    /// Whether both are in the chat, and the peer is still who it was.
+    pub fn is_open(&self) -> bool {
+        self.state == ChatState::Active && self.standing == Standing::Proceed
     }
 
     /// Fails with `USIR_CHAT_WRONG_STATE` unless the chat is in `state`.

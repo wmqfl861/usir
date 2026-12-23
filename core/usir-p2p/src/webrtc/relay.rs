@@ -42,7 +42,9 @@ use super::{ATTEMPT_LIFETIME, IceServer, IceServerSource};
 #[cfg(test)]
 mod tests;
 
-/// The most addresses that are looked at, as many as the contract allows.
+/// The most names that are looked up, and the most addresses that are asked:
+/// as many as the contract lets the server name. A name can have an address
+/// of IPv4 and one of IPv6.
 const MAX_ADDRESSES: usize = 10;
 
 /// How long an address that answered counts without being asked again. Chats
@@ -366,11 +368,10 @@ impl Address {
     }
 }
 
-/// The addresses behind the names, in their order.
+/// The addresses behind the names.
 async fn resolve(clock: &dyn Clock, named: &[Named]) -> Vec<Address> {
     let mut known: BTreeMap<&str, Vec<IpAddr>> = BTreeMap::new();
-    let mut addresses = Vec::new();
-    for Named { host, port, udp } in named {
+    for Named { host, .. } in named {
         if !known.contains_key(host.as_str()) {
             let found = match timeout(clock, PATIENCE, lookup_host((host.as_str(), 0))).await {
                 Ok(Ok(found)) => found.map(|address| address.ip()).collect(),
@@ -378,12 +379,20 @@ async fn resolve(clock: &dyn Clock, named: &[Named]) -> Vec<Address> {
             };
             known.insert(host, found);
         }
-        addresses.extend(one_of_each(&known[host.as_str()]).map(|ip| Address {
+    }
+    to_ask(named, &known)
+}
+
+/// The addresses to ask, in the order of the names, whose addresses are
+/// `known`.
+fn to_ask(named: &[Named], known: &BTreeMap<&str, Vec<IpAddr>>) -> Vec<Address> {
+    let addresses = named.iter().flat_map(|Named { host, port, udp }| {
+        one_of_each(&known[host.as_str()]).map(|ip| Address {
             ip: SocketAddr::new(ip, *port),
             udp: *udp,
-        }));
-    }
-    addresses
+        })
+    });
+    addresses.take(MAX_ADDRESSES).collect()
 }
 
 /// Of the addresses of one name one of IPv4 and one of IPv6. IPv4 comes

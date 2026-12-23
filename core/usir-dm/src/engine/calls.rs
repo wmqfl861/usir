@@ -69,6 +69,10 @@ impl Core {
                 let result = self.send_now(&id, &message).await;
                 self.answers.push(Answer::Unit(reply, result));
             }
+            Command::Recall(id, message, reply) => {
+                // The same.
+                let _ = reply.send(self.take_back(&id, &message).await);
+            }
             Command::SetNeverServer(id, choice, reply) => {
                 let result = self.set_never_server(&id, choice);
                 self.answers.push(Answer::Unit(reply, result));
@@ -341,6 +345,7 @@ impl Core {
             self.resume(&id);
             self.tell_settings(&id);
             self.take_up_later(&id);
+            self.deliver(&id, |line, _| line.take_up_recalls());
         }
         self.look_again(&user);
     }

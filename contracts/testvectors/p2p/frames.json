@@ -147,12 +147,30 @@
     },
     {
       "id": "recall",
+      "note": "The message has the number 2 in the same epoch; the recall has its own.",
       "frame": {
         "recall": {
-          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01"
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
+          "seq": "4",
+          "epoch": "1797465600000",
+          "clock": "1797465601500",
+          "message_seq": "2"
         }
       },
-      "bytes_hex": "2a260a2430313962326134652d376331642d376133622d396632652d356434633362326131663031"
+      "bytes_hex": "2a380a2430313962326134652d376331642d376133622d396632652d35643463336232613166303110041880e0b18aa83420dcebb18aa8342802"
+    },
+    {
+      "id": "recall-in-a-later-epoch",
+      "note": "The message has no number in this epoch: message_seq is left out.",
+      "frame": {
+        "recall": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
+          "seq": "1",
+          "epoch": "1797552000000",
+          "clock": "1797465601500"
+        }
+      },
+      "bytes_hex": "2a360a2430313962326134652d376331642d376133622d396632652d3564346333623261316630311001188098cbb3a83420dcebb18aa834"
     },
     {
       "id": "policy",

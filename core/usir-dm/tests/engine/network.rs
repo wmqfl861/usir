@@ -26,7 +26,7 @@ use usir_types::identity::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
-    SyncItem, TimelineGap, ToDeviceReport,
+    SyncItem, TimelineGap, ToDeviceReport, codes,
 };
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
@@ -44,6 +44,7 @@ pub enum Call {
     Join,
     Kick,
     Leave,
+    Redact,
     SendMessage,
     SendToDevice,
     WriteRecord,
@@ -174,6 +175,8 @@ pub struct Network {
     to_devices: Mutex<Vec<(String, Value)>>,
     /// The messages that it gave to the server, with their rooms.
     posts: Mutex<Vec<(RoomId, MessageId)>>,
+    /// The copies that the server took of them, whatever it answered.
+    copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,6 +202,7 @@ impl Network {
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),
             posts: Mutex::default(),
+            copies: Arc::default(),
         }
     }
 
@@ -209,6 +213,7 @@ impl Network {
             unlisted: before.unlisted.clone(),
             mail: before.mail.clone(),
             rooms: before.rooms.clone(),
+            copies: before.copies.clone(),
             ..Self::new(matrix, identity, before.logged_out.clone())
         }
     }
@@ -256,6 +261,16 @@ impl Network {
     /// with their rooms.
     pub fn take_posts(&self) -> Vec<(RoomId, MessageId)> {
         std::mem::take(&mut *lock(&self.posts))
+    }
+
+    /// The copies of the messages of this phone in `room` that the server
+    /// took since the phone is there.
+    pub fn copies_in(&self, room: &RoomId) -> Vec<(MessageId, EventId)> {
+        let copies = lock(&self.copies);
+        let there = copies.iter().filter(|(copy_in, ..)| copy_in == room);
+        there
+            .map(|(_, message, event)| (message.clone(), event.clone()))
+            .collect()
     }
 
     /// A sync of the device brought `items`, and the device takes in what they
@@ -365,7 +380,12 @@ impl Network {
             gate.pass().await;
         }
         if !self.is_online() {
-            return Err(UsirError::network("offline"));
+            let code = if call == Call::SendMessage {
+                codes::NOT_SENT
+            } else {
+                "TEST_OFFLINE"
+            };
+            return Err(UsirError::new(ErrorKind::Network, code, "offline"));
         }
         match fault {
             Some(Fault::Refused(error)) => Err(error),
@@ -458,10 +478,19 @@ impl MatrixGateway for Network {
         assert_eq!(event_type, MSG);
         self.require_known(room)?;
         lock(&self.in_rooms).push(content.clone());
-        let id = content["org.usir.dm"]["id"].as_str().expect("the ID of the message");
-        lock(&self.posts).push((room.clone(), MessageId::new(id)));
-        let send = self.matrix.send_message(room, event_type, content);
+        let id = MessageId::new(content["org.usir.dm"]["id"].as_str().expect("the ID of the message"));
+        lock(&self.posts).push((room.clone(), id.clone()));
+        let send = async {
+            let event = self.matrix.send_message(room, event_type, content).await?;
+            lock(&self.copies).push((room.clone(), id, event.clone()));
+            Ok(event)
+        };
         self.pass(Call::SendMessage, send).await
+    }
+
+    async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        self.require_known(room)?;
+        self.pass(Call::Redact, self.matrix.redact(room, event)).await
     }
 
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {

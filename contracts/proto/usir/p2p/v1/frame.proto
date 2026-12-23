@@ -21,8 +21,12 @@
 // (docs/protocol/wp5-delivery.md has the details):
 // - message_id (UUIDv7) is globally unique; receivers deduplicate on it.
 // - seq grows by one per message in the sender's current epoch, starting at 1,
-//   without gaps. A recalled message that was never delivered keeps its seq as a
-//   placeholder.
+//   without gaps. A message gets it when it is first handed to a path.
+// - A message that may have left the sender's phone is taken back with a Recall,
+//   whatever path it took. The Recall has a seq from the same count, and is
+//   confirmed, sent again and renumbered like a message. It also names the seq of
+//   the message in this epoch: that message may never arrive, so the receiver
+//   counts its seq as received.
 // - clock is a hybrid logical clock in milliseconds: larger than the sender's
 //   previous clock and than every clock it has received, and at least its local
 //   time. Display order is by clock, then message_id. A clock more than 5 minutes
@@ -128,8 +132,15 @@ message Summary {
                                   // of the peer it knows; absent if none
 }
 
+// Takes back a message that the sender of the Recall sent. The receiver puts it in
+// the place of the message, and keeps nothing of a copy that arrives later. One
+// that names a message of anybody else is ignored and not confirmed.
 message Recall {
-  string message_id = 1;
+  string message_id = 1;          // UUIDv7 of the message taken back
+  uint64 seq = 2;                 // the Recall's own, from 1 in the sender's epoch
+  uint64 epoch = 3;               // the sender's epoch
+  uint64 clock = 4;               // of the message taken back, for who does not have it
+  uint64 message_seq = 5;         // of the message in this epoch, 0 if it has none
 }
 
 message Policy {
