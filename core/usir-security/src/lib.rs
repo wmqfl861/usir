@@ -33,6 +33,9 @@
 //! - [`backup`] and [`password`]: backup files, `usir-backup-v1`, and who
 //!   wrote one (`backup.md`).
 //!
+//! [`migration`] sends the content of a backup from the old phone to the new
+//! one, face to face (`docs/protocol/wp4-migration.md`).
+//!
 //! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
 //! signed-in device. [`stored_key`] tells without one whose key is on the
 //! phone, and deletes it.
@@ -55,6 +58,7 @@ pub mod declaration;
 pub mod key_login;
 pub mod key_reauth;
 pub mod links;
+pub mod migration;
 pub mod mnemonic;
 pub mod oidc_nonce;
 mod own;

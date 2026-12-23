@@ -71,7 +71,7 @@ use crate::error::ErrorKind;
 use crate::ids::string_id;
 use crate::key_rotation::KEY_ROTATION_SECRET;
 use crate::matrix::{RoomEvent, codes};
-use crate::{EventId, Result, RoomId, SecretBytes, UserId, UsirError};
+use crate::{DeviceId, EventId, Result, RoomId, SecretBytes, UserId, UsirError};
 
 string_id!(
     /// The public master cross-signing key of an account, in unpadded base64
@@ -423,6 +423,28 @@ pub trait CryptoGateway: Send + Sync {
     /// is the one to compare with when the server could be lying.
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
         Err(UsirError::unsupported("last_held_master_key"))
+    }
+
+    /// This device's Ed25519 signature of `message` with its own key, the one
+    /// Matrix calls `ed25519:<device ID>`. For what says which device of the
+    /// account it comes from (C7 `signing.md`), such as the first message
+    /// between two phones face to face, and never for a text that somebody
+    /// else chose. Makes no request.
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        let _ = message;
+        Err(UsirError::unsupported("sign_with_device_key"))
+    }
+
+    /// The Ed25519 key that `device`, a device of the account itself, signs
+    /// with ([`Self::sign_with_device_key`]), always asked of the server.
+    /// `None` when the server shows no such device: it is logged out, or has
+    /// not synced yet since its login.
+    ///
+    /// It is only what the server says, which could make up a device of the
+    /// account.
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        let _ = device;
+        Err(UsirError::unsupported("own_device_signing_key"))
     }
 
     /// The cross-signing identity of `user`. For an account that shares an

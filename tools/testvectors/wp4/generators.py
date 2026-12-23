@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WP4's test vector files: contracts/testvectors/identity/, links/, sealed/ and backup/.
+"""WP4's test vector files: contracts/testvectors/identity/, links/, sealed/, backup/ and
+migration/.
 
 generate.py picks up GENERATORS from here. The expected outputs come from
-identity_ref.py, links_ref.py, sealed_ref.py and backup_ref.py; the cases are listed below,
-those of backup/ in backup_vectors.py. All seeds, keys and addresses are public test values,
-never to be used for anything real.
+identity_ref.py, links_ref.py, sealed_ref.py, backup_ref.py and migration_ref.py; the cases
+are listed below, those of backup/ in backup_vectors.py and those of migration/ in
+migration_vectors.py. All seeds, keys and addresses are public test values, never to be used
+for anything real.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from generate import vector_file
 from wp4 import backup_vectors
 from wp4 import identity_ref as idref
 from wp4 import links_ref as lref
+from wp4 import migration_vectors
 from wp4 import sealed_ref as sref
 
 SPEC = "contracts/formats/identity.md"
@@ -2014,4 +2017,5 @@ GENERATORS = {
     "sealed/sealed.json": sealed_sealed,
     "sealed/record-key.json": sealed_record_key,
     **backup_vectors.GENERATORS,
+    **migration_vectors.GENERATORS,
 }
