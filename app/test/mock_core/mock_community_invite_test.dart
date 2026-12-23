@@ -383,6 +383,35 @@ void main() {
     expect(community.waitingList, isEmpty);
   });
 
+  test('an identity that changes midway is confirmed once', () async {
+    final community = MockCommunity(
+      _view(JoinMode.approval),
+      waiting: [_waits(_bob)],
+    );
+    for (final error in [_changed, MockCommunityErrors.identityNoRecord]) {
+      community.stopInvitesAt = ('general', error);
+      expect((await _complete(community, [_bob])).single.stopped?.error, error);
+      await community.confirmIdentity(userId: _bob);
+      await expectLater(
+        community.confirmIdentity(userId: _bob),
+        _throwsNotFound,
+      );
+    }
+    community.stopInvitesAt = null;
+    expect((await _complete(community, [_bob])).single.stopped, isNull);
+    expect(community.waitingList, isEmpty);
+
+    // Anything else is no question.
+    community
+      ..addWaiting(_waits(_carol))
+      ..stopInvitesAt = ('general', MockCommunityErrors.identityUpdating);
+    await _complete(community, [_carol]);
+    await expectLater(
+      community.confirmIdentity(userId: _carol),
+      _throwsNotFound,
+    );
+  });
+
   test('an invitation that stopped midway asks before it goes on', () async {
     final community = MockCommunity(_view(JoinMode.invite))
       ..stopInvitesAt = ('general', _changed);
