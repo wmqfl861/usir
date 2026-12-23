@@ -59,11 +59,12 @@ from usir_synapse.governance.handover import (
     parse_copy,
     pickup_path,
 )
-from usir_synapse.governance.reports import new_report_id
+from usir_synapse.governance.reports import PURGE_TASK, new_report_id
 
 ROOT = Path(__file__).resolve().parents[4]
 DIRECTORY_NAME = "directory.usir.test"
 ANNOUNCE = constants.HTTP_PUBLIC_V1 + "/reports/inbound"
+DAY_MS = 24 * 60 * 60 * 1000
 
 
 @pytest.fixture
@@ -223,6 +224,26 @@ def test_a_dissolved_communitys_server_takes_reports_while_its_space_is_there(ne
     submit(hs1, body)
     network.settle()
     assert len(inbound(hs2)) == 1  # nothing of it is left there
+
+
+def test_the_comment_goes_with_the_content_and_the_report_stays_known(net: Any) -> None:
+    """After the retention period, on the server that got the report as on the reporter's.
+    It still counts as here, so that nobody can have it fetched once more."""
+    hs1, hs2, network, _ = net
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), comment="群主骂人"))
+    network.settle()
+    [summary] = inbound(hs2)
+    path = f"/reports/{summary['report_id']}"
+    assert details(hs2, summary["report_id"])["comment"] == "群主骂人"
+    hs2.admin("PUT", f"{path}/resolution", {"v": 1, "outcome": "action_taken"})
+    hs2.api.clock.advance(90 * DAY_MS + 1)
+    resolve(hs2.module.ctx.tasks.run_now(PURGE_TASK))
+    report = details(hs2, summary["report_id"])
+    assert "comment" not in report
+    assert report["source_report_id"] == report_id
+    _, shown = hs2.admin("POST", f"{path}/decrypt")
+    assert "content" not in shown["evidence"][0]
+    assert resolve(hs2.governance.reports.store.has_source(HERE, report_id))
 
 
 def test_not_forwarded_neither_server_gets_it_the_directory_still_does(net: Any) -> None:

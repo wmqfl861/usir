@@ -165,7 +165,7 @@ Afterwards the owner should sign in at once and set a new passphrase.
 
 ### Handling reports and suspending accounts {#reports}
 
-When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page of reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: you see which server that is, but not who reported. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
+When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page of reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
 
 Every piece of evidence shows what checking it found:
 
@@ -185,7 +185,7 @@ This is what you can do:
 
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
-When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`.
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`.
 
 The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
 

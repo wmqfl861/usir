@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.6.0
+  version: 0.6.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -81,8 +81,9 @@ paths:
         evidence_viewed_ts and the operator in the governance log (report.view_evidence);
         nothing is recorded when there is no content to show. The content is deleted when
         the report has been resolved for the tunable governance.report_retention_days (90
-        by default; checked hourly); the report then shows the evidence without content,
-        also after it is reopened.
+        by default; checked hourly), and with it who reported and the comment; the report
+        then shows neither of these and the evidence without content, also after it is
+        reopened. What was reported, the check results and the resolution stay.
         The files that the content names (pictures, voice messages and other files, their
         thumbnails too) are kept with it for as long, whatever becomes of the messages,
         as far as this server held them when the report came in; viewMedia gives them.
@@ -414,9 +415,11 @@ paths:
         another server's that nobody here fetched, answers 404, so another server's file
         can only be quarantined once this server keeps a copy. Copies other servers keep
         are not affected. Synapse goes by the content: every other file on this server
-        with the very same content is quarantined too, and so is one that comes later. An
-        encrypted file is encrypted with a key of its own each time it is sent, so no
-        other file has its content.
+        with the very same content is quarantined too, and so is one uploaded here later.
+        It does not compare what it fetches later from another server at another address:
+        that copy is served until it is quarantined as well. An encrypted file is
+        encrypted with a key of its own each time it is sent, so no other file has its
+        content.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
@@ -917,10 +920,14 @@ components:
               $ref: 'public-governance.yaml#/components/schemas/ReportId'
             reporter:
               description: >
-                local only. The account that reported. It is never handed over; inbound
-                reports never have it.
+                local only. The account that reported, until it is deleted with the content
+                (decryptReportEvidence). It is never handed over; inbound reports never
+                have it.
               $ref: 'common.yaml#/components/schemas/UserId'
-            comment: {type: string, maxLength: 1000}
+            comment:
+              type: string
+              maxLength: 1000
+              description: What the reporter wrote. Deleted with the content.
             evidence:
               type: array
               maxItems: 20
