@@ -40,10 +40,11 @@ Future<void> answerQuiz(
   await tapOn(tester, key('keys.check'));
 }
 
-/// The pages of a new key without what comes before them, for pictures.
-KeySetup setupOf(MnemonicLanguage language) => KeySetup(
+/// The pages of a new key on [phone] without what comes before them, for
+/// pictures.
+KeySetup setupOf(MnemonicLanguage language, {MockPhone? phone}) => KeySetup(
   key: MockNewKey(
-    phone: MockPhone(),
+    phone: phone ?? MockPhone(),
     userId: MockPhone.accountOf(3, official),
     key: 3,
     language: language,

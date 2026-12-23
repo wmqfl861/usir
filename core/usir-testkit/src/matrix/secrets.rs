@@ -21,13 +21,13 @@
 //! the server still has is the current one. A device uploads the sessions
 //! it holds and does not count as backed up when it syncs, as the real
 //! client does after a sync, to the version it uploads to: the one it
-//! started, or that of the key it restored when it uploaded nowhere; a copy
-//! from an earlier message index replaces the one there. The server takes
-//! uploads only for the current version; for another the device stops, as
-//! the real client does, until it restores the key again. A restore gives a
-//! device the sessions of the rooms it knows from its syncs, from the version
-//! whose key it holds while the server has it, counting them as backed up
-//! but not as seen used (the history invites go by that).
+//! started, or that of the key it took last; a copy from an earlier message
+//! index replaces the one there. The server takes uploads only for the
+//! current version; for another the device stops, as the real client does,
+//! until it takes a key again. A restore gives a device the sessions of the
+//! rooms it knows from its syncs, from the version whose key it holds while
+//! the server has it, counting them as backed up but not as seen used (the
+//! history invites go by that).
 //!
 //! A key rotation (C7 `identity.md`) goes in the steps of the real client
 //! (`src/rotation.rs`), with the same transition secret. While it pauses a
@@ -45,8 +45,8 @@ use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    KeyRotationChain, KeyRotationPrepared, OldKeyBackups, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, PrivateKeys, RecoveryKey,
+    RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported, SECRET_NAMES_EVENT_TYPE, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::{
@@ -56,7 +56,7 @@ use usir_types::matrix::codes;
 use usir_types::{DeviceId, ErrorKind, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
 
 use super::conformance::KeyBackupVersion;
-use super::{Device, Server, unknown_token};
+use super::{Device, MEGOLM, Server, base64_unpadded, fake_public_key, unknown_token};
 
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
 const PBKDF2: &str = "m.pbkdf2";
@@ -391,6 +391,15 @@ fn private_key(master_key: &MasterKey, name: &str) -> String {
     b64(&digest(&[b"private", master_key.as_str().as_bytes(), name.as_bytes()]))
 }
 
+/// Whether `keys` (master, self-signing, user-signing) are the private keys
+/// of the identity with `master_key`.
+fn are_private_keys_of(master_key: &MasterKey, keys: &[String]) -> bool {
+    CROSS_SIGNING
+        .iter()
+        .zip(keys)
+        .all(|(name, key)| private_key(master_key, name) == *key)
+}
+
 /// The public key of the backup key `private_key`.
 fn backup_public_key(private_key: &str) -> String {
     b64(&digest(&[b"backup public", private_key.as_bytes()]))
@@ -565,6 +574,28 @@ fn open_key(id: &str, description: &Value, secret: &RecoverySecret) -> Result<Va
 }
 
 // -- the account data -----------------------------------------------------------
+
+/// The room, the session and the first message index of a room key in the
+/// format of the Matrix key export; `None` for anything else, a key under
+/// the ID of another session among it.
+fn read_room_key(room_key: &Value) -> Option<(RoomId, String, u32)> {
+    if room_key["algorithm"] != MEGOLM {
+        return None;
+    }
+    let session_key = STANDARD_NO_PAD.decode(room_key["session_key"].as_str()?).ok()?;
+    let index = session_key
+        .get(1..5)
+        .filter(|_| session_key.len() == 165 && session_key[0] == 1)?;
+    let session_id = base64_unpadded(&session_key[133..]);
+    if room_key["session_id"].as_str()? != session_id {
+        return None;
+    }
+    Some((
+        RoomId::new(room_key["room_id"].as_str()?),
+        session_id,
+        u32::from_be_bytes(index.try_into().ok()?),
+    ))
+}
 
 impl Server {
     pub(super) fn global_account_data(&self, user: &UserId, event_type: &str) -> Option<&Value> {
@@ -807,12 +838,18 @@ impl Server {
     /// Whether `keys` (master, self-signing, user-signing) are the account's
     /// current ones.
     fn are_current(&self, user: &UserId, keys: &[String]) -> bool {
-        self.master_key(user).is_some_and(|master_key| {
-            CROSS_SIGNING
-                .iter()
-                .zip(keys)
-                .all(|(name, key)| private_key(&master_key, name) == *key)
-        })
+        self.master_key(user)
+            .is_some_and(|master_key| are_private_keys_of(&master_key, keys))
+    }
+
+    /// Whether the server shows an identity of `user` that the account has
+    /// replaced, as far as `device` knows.
+    fn shows_replaced(&self, user: &UserId, device: &DeviceId) -> bool {
+        let knows = |master_key| {
+            self.own_device(user, device)
+                .is_ok_and(|device| device.knows_replaced(&master_key))
+        };
+        self.master_key(user).is_some_and(knows)
     }
 
     /// The backup key `device` holds, if it is the key of the current
@@ -966,40 +1003,147 @@ impl Server {
         let candidates = self.candidates(user, &names);
         let vault = self.open_first(user, &candidates, secret)?;
         let keys = self.stored_cross_signing_keys(user, &vault)?;
-        let master_key = self
-            .master_key(user)
-            .filter(|_| self.are_current(user, &keys))
-            .ok_or_else(mismatch)?;
         // An unreadable backup key leaves only the key backup out.
         let stored_backup = vault.decrypt(BACKUP, &self.copies(user, BACKUP)).unwrap_or(None);
+        let backup_key = stored_backup.and_then(|stored| String::from_utf8(stored).ok());
+        self.take_current(user, device, &keys, backup_key.as_slice())
+    }
+
+    /// Takes `keys`, the private cross-signing keys, when they are the
+    /// account's current ones, with the first of `backup_keys` that is the
+    /// key of the current key backup version.
+    fn take_current(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        keys: &[String],
+        backup_keys: &[String],
+    ) -> Result<RecoveryOutcome> {
+        let master_key = self
+            .master_key(user)
+            .filter(|_| self.are_current(user, keys) && !self.shows_replaced(user, device))
+            .ok_or_else(mismatch)?;
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
-        let backup = match (account.key_backups.current(), stored_backup) {
-            (Some((version, current)), Some(stored)) => String::from_utf8(stored)
-                .ok()
-                .filter(|key| backup_public_key(key) == current.public_key)
-                .map(|private_key| BackupKey { version, private_key }),
-            _ => None,
-        };
+        let backup = account.key_backups.current().and_then(|(version, current)| {
+            let fits = |key: &&String| backup_public_key(key) == current.public_key;
+            let private_key = backup_keys.iter().find(fits)?.clone();
+            Some(BackupKey { version, private_key })
+        });
         let outcome = if backup.is_some() {
             RecoveryOutcome::Complete
         } else {
             RecoveryOutcome::WithoutKeyBackup
         };
         let device = account.devices.get_mut(device).ok_or_else(unknown_token)?;
-        device.private_keys = Some(master_key);
-        device.signed = true;
+        device.hold_identity(master_key);
         if let Some(backup) = backup {
             // As the real client: nothing counts as backed up in another
-            // version than the one the device backed up to, and a device
-            // that uploads nowhere starts with this one; one that uploads to
-            // an earlier version goes on until the server refuses it.
+            // version than the one the device backed up to.
             if device.backup_key.as_ref().map(|held| held.version) != Some(backup.version) {
                 device.backed_up.clear();
             }
-            device.uploading.get_or_insert(backup.version);
+            device.uploading = Some(backup.version);
             device.backup_key = Some(backup);
         }
         Ok(outcome)
+    }
+
+    // -- the keys of a backup file ------------------------------------------------------
+
+    pub(super) fn export_private_keys(&self, user: &UserId, device: &DeviceId) -> Result<PrivateKeys> {
+        self.check_not_paused(user, device)?;
+        let secret = |text: &str| SecretBytes::new(text.as_bytes().to_vec());
+        let cross_signing = self.held_cross_signing_keys(user, device);
+        let key_backup = self.own_device(user, device)?.backup_key.as_ref();
+        Ok(PrivateKeys {
+            cross_signing: cross_signing.map(|keys| CrossSigningKeys {
+                master: secret(&keys[0]),
+                self_signing: secret(&keys[1]),
+                user_signing: secret(&keys[2]),
+            }),
+            key_backup: key_backup.map(|held| KeyBackupKey {
+                version: held.version.to_string(),
+                key: secret(&held.private_key),
+            }),
+        })
+    }
+
+    pub(super) fn import_private_keys(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        keys: &PrivateKeys,
+    ) -> Result<RecoveryOutcome> {
+        self.check_not_paused(user, device)?;
+        let text = |secret: &SecretBytes| String::from_utf8(secret.expose().to_vec()).ok();
+        let cross_signing = match &keys.cross_signing {
+            Some(keys) => {
+                let given: Vec<String> = [&keys.master, &keys.self_signing, &keys.user_signing]
+                    .into_iter()
+                    .map(|key| text(key).ok_or_else(mismatch))
+                    .collect::<Result<_>>()?;
+                // A file brings no other identity than the one held last.
+                let last = self.own_device(user, device)?.held_identities.last();
+                if last.is_some_and(|last| !are_private_keys_of(last, &given)) {
+                    return Err(mismatch());
+                }
+                given
+            }
+            None => self.held_cross_signing_keys(user, device).ok_or_else(keys_missing)?,
+        };
+        let given = keys.key_backup.as_ref().and_then(|backup| text(&backup.key));
+        // The one this device has already counts as well.
+        let held = self.own_device(user, device)?.backup_key.as_ref();
+        let held = held.map(|held| held.private_key.clone());
+        let backup_keys: Vec<String> = given.into_iter().chain(held).collect();
+        self.take_current(user, device, &cross_signing, &backup_keys)
+    }
+
+    /// The room keys that `holder` has, in the format of the Matrix key
+    /// export. The keys of the sending device in it are made up.
+    pub(super) fn export_room_keys(&self, holder: &(UserId, DeviceId)) -> Vec<Value> {
+        let sender = base64_unpadded(&fake_public_key(0));
+        let mut room_keys = Vec::new();
+        for (room_id, room) in &self.rooms {
+            for session in &room.sessions {
+                let Some(first) = session.holders.get(holder) else {
+                    continue;
+                };
+                room_keys.push(json!({
+                    "algorithm": MEGOLM,
+                    "room_id": room_id.as_str(),
+                    "session_id": session.id(),
+                    "session_key": base64_unpadded(&session.export(*first)),
+                    "sender_key": sender,
+                    "sender_claimed_keys": { "ed25519": sender },
+                    "forwarding_curve25519_key_chain": [],
+                }));
+            }
+        }
+        room_keys
+    }
+
+    /// Gives `holder` those of `room_keys` that it lacks or has only from a
+    /// later message on, as from a key backup: nobody vouches for them, and
+    /// they do not count as seen used. A session that no device of this
+    /// server made decrypts nothing, so it is not kept, and not counted.
+    pub(super) fn import_room_keys(&mut self, holder: &(UserId, DeviceId), room_keys: &[Value]) -> RoomKeysImported {
+        let mut imported = RoomKeysImported::default();
+        for room_key in room_keys {
+            let Some((room_id, session_id, first)) = read_room_key(room_key) else {
+                imported.unreadable += 1;
+                continue;
+            };
+            let room = self.rooms.get_mut(&room_id);
+            let session = room.and_then(|room| room.sessions.iter_mut().find(|session| session.id() == session_id));
+            if let Some(session) = session
+                && session.holders.get(holder).is_none_or(|held| *held > first)
+            {
+                session.holders.insert(holder.clone(), first);
+                imported.taken += 1;
+            }
+        }
+        imported
     }
 
     /// The values of every secret for the key that `new` opens, as the
@@ -1038,6 +1182,9 @@ impl Server {
         };
 
         let held_cross_signing = self.held_cross_signing_keys(user, device);
+        if held_cross_signing.is_none() && self.shows_replaced(user, device) {
+            return Err(mismatch());
+        }
         let held_backup = self.held_backup_key(user, device);
         let mut values = Vec::new();
         for (name, copies) in &stored {
@@ -1744,14 +1891,19 @@ impl Server {
         Ok(())
     }
 
-    pub(super) fn master_secret(&self, user: &UserId, secret: &RecoverySecret) -> Result<Option<SecretBytes>> {
+    pub(super) fn master_secret(
+        &self,
+        user: &UserId,
+        device: &DeviceId,
+        secret: &RecoverySecret,
+    ) -> Result<Option<SecretBytes>> {
         let (keys, copies) = self.readers(user, MASTER);
         let vault = self.open_first(user, &keys, secret)?;
         let Some(value) = vault.decrypt(MASTER, &copies)? else {
             return Ok(None);
         };
         let current = self.master_key(user).map(|master_key| private_key(&master_key, MASTER));
-        if current.as_deref().map(str::as_bytes) != Some(value.as_slice()) {
+        if current.as_deref().map(str::as_bytes) != Some(value.as_slice()) || self.shows_replaced(user, device) {
             return Err(mismatch());
         }
         Ok(Some(SecretBytes::new(value)))

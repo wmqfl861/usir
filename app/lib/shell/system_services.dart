@@ -2,6 +2,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core_api/generated/api/error.dart';
+
 /// What the pages need from the phone, beyond what Flutter gives and the
 /// core library does on its own. WP9 implements it in `lib/platform/`; tests
 /// have a stand-in (`FakeSystem` in `test/support/`), and until then the app
@@ -21,6 +23,42 @@ abstract interface class SystemServices {
   /// effect; never fails. Pages use [SecretScreen] for this, which keeps
   /// count of them.
   Future<void> hideScreen({required bool hide});
+
+  /// A path in the app's cache where there is no file yet, for the core
+  /// library to write one or [pickFile] to put one. The page deletes it
+  /// ([deleteFile]) as soon as it is done with it; what is left when the app
+  /// starts is deleted then.
+  Future<String> newFile();
+
+  /// Deletes the file at [path], from [newFile], if there is one. Never
+  /// fails: the next start tries again.
+  Future<void> deleteFile(String path);
+
+  /// Lets the user choose any file in the system's dialog and copies it to
+  /// [to], from [newFile]. Gives its name; `null` when they closed the
+  /// dialog. Fails with a [UsirError], and leaves nothing behind, when the
+  /// file has more than [limit] bytes ([SystemErrorCodes.fileTooLarge]),
+  /// when there is no room for the copy (`USIR_ARCHIVE_STORAGE_FULL`), and
+  /// when it cannot be read ([SystemErrorCodes.fileUnreadable]).
+  Future<String?> pickFile({required String to, int? limit});
+
+  /// Lets the user choose in the system's dialog where to keep a copy of
+  /// the file at [path], as [name] unless they change that. True once all of
+  /// it is written and the file is closed; false when they closed the
+  /// dialog. Fails with a [UsirError] when it could not be written, and then
+  /// deletes what there is of it.
+  Future<bool> keepFile(String path, {required String name});
+}
+
+/// What the functions about files fail with, besides having no room
+/// (`USIR_ARCHIVE_STORAGE_FULL`).
+abstract final class SystemErrorCodes {
+  /// The file is larger than the page can use.
+  static const fileTooLarge = 'USIR_APP_FILE_TOO_LARGE';
+
+  /// The phone cannot read the file, for example because it is only in
+  /// cloud storage and there is no network.
+  static const fileUnreadable = 'USIR_APP_FILE_UNREADABLE';
 }
 
 /// A phone that has none of it.
@@ -32,6 +70,26 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<void> hideScreen({required bool hide}) async {}
+
+  static const _noDialogs = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_CLIENT_UNSUPPORTED',
+    message: 'this phone has no dialog for files',
+  );
+
+  @override
+  Future<String> newFile() async => throw _noDialogs;
+
+  @override
+  Future<void> deleteFile(String path) async {}
+
+  @override
+  Future<String?> pickFile({required String to, int? limit}) async =>
+      throw _noDialogs;
+
+  @override
+  Future<bool> keepFile(String path, {required String name}) async =>
+      throw _noDialogs;
 }
 
 /// Hands the services of the phone to the widgets below.

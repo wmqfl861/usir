@@ -168,10 +168,10 @@ abstract class KeysLocalizations {
   /// **'备份密钥'**
   String get keysBackupHeading;
 
-  /// Under the heading of the page that starts the backup of the key.
+  /// Below the heading of the page with the two ways to make a backup of a new key
   ///
   /// In zh, this message translates to:
-  /// **'备份好并且核对过，才能开始使用。'**
+  /// **'备份好并且核对过，才能开始使用。两种办法选一种。'**
   String get keysBackupIntro;
 
   /// Title of the warning about whoever gets hold of the backup.
@@ -183,7 +183,7 @@ abstract class KeysLocalizations {
   /// The warning about whoever gets hold of the backup.
   ///
   /// In zh, this message translates to:
-  /// **'拿到备份的人能接管这个账号，以后再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。'**
+  /// **'拿到备份的人能接管这个账号；被接管以后，你再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。'**
   String get keysBackupRisk;
 
   /// Button that shows the 12 words of the key.
@@ -477,7 +477,7 @@ abstract class KeysLocalizations {
   /// In the question before the user deletes everything on a phone that still has the key of their key identity
   ///
   /// In zh, this message translates to:
-  /// **'手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件的话，这个账号就找不回来了。'**
+  /// **'手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件或者备份文件的话，这个账号就找不回来了。'**
   String get keysArchiveStartOver;
 
   /// Error when logging in with the key on this phone: the account has another key by now
@@ -489,8 +489,152 @@ abstract class KeysLocalizations {
   /// Error when logging in with the key on this phone: it is damaged
   ///
   /// In zh, this message translates to:
-  /// **'手机上的密钥也坏了，用不了。请用 12 个词或者密钥文件登录。'**
+  /// **'手机上的密钥也坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。'**
   String get keysErrorStoredUnreadable;
+
+  /// Button: the second way to make a backup of a new key
+  ///
+  /// In zh, this message translates to:
+  /// **'存成密钥文件'**
+  String get keysBackupFile;
+
+  /// Heading of the page that writes a key file
+  ///
+  /// In zh, this message translates to:
+  /// **'存一份密钥文件'**
+  String get keysFileHeading;
+
+  /// Below that heading
+  ///
+  /// In zh, this message translates to:
+  /// **'文件里是这个账号的密钥，用你设的密码锁着。以后有文件和密码，就能登录。'**
+  String get keysFileIntro;
+
+  /// Title of a warning on the page that writes a key file
+  ///
+  /// In zh, this message translates to:
+  /// **'文件和密码分开放'**
+  String get keysFileApartTitle;
+
+  /// That warning
+  ///
+  /// In zh, this message translates to:
+  /// **'文件存到没有这台手机也拿得到的地方，例如电脑或者网盘，密码记在别处。两样都拿到的人能登录你的账号，所以都不要给别人。忘了密码，文件就打不开了，谁也没有办法。'**
+  String get keysFileApart;
+
+  /// Button: writes the key file and opens the system’s dialog for where to keep it
+  ///
+  /// In zh, this message translates to:
+  /// **'存文件'**
+  String get keysFileSave;
+
+  /// Button: for users who have saved the key file before, for example before the app was closed
+  ///
+  /// In zh, this message translates to:
+  /// **'已经存过了，去核对'**
+  String get keysFileSaved;
+
+  /// After the user has closed the system’s dialog without saving the key file
+  ///
+  /// In zh, this message translates to:
+  /// **'文件还没有存下来。'**
+  String get keysFileNotKept;
+
+  /// The name that a key file gets unless the user changes it; the date is like 2026-07-01
+  ///
+  /// In zh, this message translates to:
+  /// **'U社密钥文件 {date}.usir'**
+  String keysFileName(String date);
+
+  /// Heading of the page that reads a key file back
+  ///
+  /// In zh, this message translates to:
+  /// **'核对密钥文件'**
+  String get keysFileCheckHeading;
+
+  /// Below that heading
+  ///
+  /// In zh, this message translates to:
+  /// **'从你存的地方选出那个文件，再输一遍密码。打得开，才算备份好了；打不开，就回上一页重新存一份。'**
+  String get keysFileCheckIntro;
+
+  /// Error: the file that the user has chosen holds another key
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件打得开，但是里面是另一把密钥。请选刚才存的那个。'**
+  String get keysFileOther;
+
+  /// Button on the page for logging in with the 12 words
+  ///
+  /// In zh, this message translates to:
+  /// **'用密钥文件登录'**
+  String get keysFileInstead;
+
+  /// Heading of the page for logging in with a key file
+  ///
+  /// In zh, this message translates to:
+  /// **'用密钥文件登录'**
+  String get keysFileLogInHeading;
+
+  /// Below that heading
+  ///
+  /// In zh, this message translates to:
+  /// **'选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。'**
+  String get keysFileLogInIntro;
+
+  /// Button: opens the file with the password
+  ///
+  /// In zh, this message translates to:
+  /// **'打开'**
+  String get keysFileOpen;
+
+  /// Heading of the page that shows whose account a file is of
+  ///
+  /// In zh, this message translates to:
+  /// **'登录这个账号？'**
+  String get keysFileAccountHeading;
+
+  /// Label: the account ID
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get keysFileAccount;
+
+  /// Label: when the file was written
+  ///
+  /// In zh, this message translates to:
+  /// **'存文件的时间'**
+  String get keysFileTime;
+
+  /// Title of a warning before logging in with a file
+  ///
+  /// In zh, this message translates to:
+  /// **'只用自己存的文件登录'**
+  String get keysFileForeignTitle;
+
+  /// That warning
+  ///
+  /// In zh, this message translates to:
+  /// **'文件要是别人给你的，登进去就是他的账号，你在里面写的话他都看得到。'**
+  String get keysFileForeign;
+
+  /// Heading of the same page when the file cannot log in
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件不能用来登录'**
+  String get keysFileNoKeyHeading;
+
+  /// Why, and what to do instead
+  ///
+  /// In zh, this message translates to:
+  /// **'它是一份聊天记录的备份，里面没有密钥身份的密钥。请先用原来的方式登录，再导入它。'**
+  String get keysFileNoKey;
+
+  /// Label: the name of the server that the account is on
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器'**
+  String get keysFileServer;
 }
 
 class _KeysLocalizationsDelegate
