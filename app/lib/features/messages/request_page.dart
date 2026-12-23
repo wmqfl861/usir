@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
@@ -14,6 +15,7 @@ import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'private_chat_page.dart';
+import 'verify_in_person_page.dart';
 
 /// Somebody asks for a private chat: who, their note, and the answer. Before
 /// the user accepts, the page says that the other phone may see this one's
@@ -185,8 +187,20 @@ class _RequestPageState extends State<RequestPage> {
                   spacing: Gaps.s,
                   children: [
                     for (final action in _actions)
-                      if (action.error != null)
-                        ActionError(action: action, describe: chatErrorText),
+                      if (action.error case final error?)
+                        ErrorNotice(
+                          error: error,
+                          text: chatErrorText(context, error),
+                          actions: [
+                            if (error.code == ChatErrorCodes.identityRefused)
+                              VerifyButton(
+                                contact: ContactRef.chat(chatId: chat.chatId),
+                                name: chat.peerName,
+                                userId: chat.peerUserId,
+                                onVerified: action.clear,
+                              ),
+                          ],
+                        ),
                     UsirButton(
                       key: const Key('request.accept'),
                       label: texts.messagesAccept,

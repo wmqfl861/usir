@@ -14,6 +14,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
+import 'verify_in_person_page.dart';
 
 /// Asks which of the accounts in a private chat is the peer: the chat came
 /// back from the server, without what the phone had on record about it
@@ -34,6 +35,9 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
   Conversation? _conversation;
   StreamSubscription<ConversationState>? _states;
   ConversationState? _state;
+
+  /// The account of whoever the user verified in person from here.
+  String? _verified;
 
   @override
   void didChangeDependencies() {
@@ -80,6 +84,17 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
     closePage(context);
   }
 
+  /// Finds out whose account is on the phone in front of the user, which can
+  /// be any of these, or none.
+  void _onVerify() => openPage<void>(
+    context,
+    VerifyInPersonPage(
+      contact: null,
+      onVerified: (account) => setState(() => _verified = account),
+    ),
+    modal: true,
+  );
+
   @override
   Widget build(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
@@ -106,29 +121,57 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
               title: texts.messagesChooseSettled,
             ),
           ),
-        (final state?, _) => UsirPage(
-          title: texts.messagesChoose,
+        (final state?, _) => _accounts(context, state.otherAccounts),
+      },
+    );
+  }
+
+  Widget _accounts(BuildContext context, List<RoomAccount> accounts) {
+    final texts = MessagesLocalizations.of(context);
+    final verified = _verified;
+    return UsirPage(
+      title: texts.messagesChoose,
+      children: [
+        Text(
+          texts.messagesChooseText,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        UsirButton(
+          key: const Key('choose.verify'),
+          label: texts.messagesVerify,
+          icon: Icons.qr_code_scanner,
+          rank: ButtonRank.secondary,
+          onPressed: _choose.running ? null : _onVerify,
+        ),
+        if (verified != null && !accounts.any((a) => a.userId == verified))
+          NoticeCard(
+            key: const Key('choose.notHere'),
+            tone: Tone.warning,
+            title: texts.messagesChooseVerified,
+            text: texts.messagesChooseVerifiedText(verified),
+          ),
+        if (_choose.error case final error?)
+          ErrorNotice(error: error, text: _describe(context, error)),
+        Section(
           children: [
-            Text(
-              texts.messagesChooseText,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            ActionError(action: _choose, describe: _describe),
-            Section(
-              children: [
-                for (final account in state.otherAccounts)
-                  SectionRow(
-                    key: Key('choose.${account.userId}'),
-                    leading: Avatar(id: account.userId, name: account.name),
-                    title: accountName(account) ?? texts.messagesNameless,
-                    subtitle: account.userId,
-                    onTap: _choose.running ? null : () => _onChoose(account),
-                  ),
-              ],
-            ),
+            for (final account in accounts)
+              SectionRow(
+                key: Key('choose.${account.userId}'),
+                leading: Avatar(id: account.userId, name: account.name),
+                title: accountName(account) ?? texts.messagesNameless,
+                subtitle: account.userId,
+                trailing: account.userId == verified
+                    ? Icon(
+                        Icons.verified_user_outlined,
+                        color: Tone.success.ink(UsirColors.of(context)),
+                        semanticLabel: texts.messagesContactVerified,
+                      )
+                    : null,
+                onTap: _choose.running ? null : () => _onChoose(account),
+              ),
           ],
         ),
-      },
+      ],
     );
   }
 

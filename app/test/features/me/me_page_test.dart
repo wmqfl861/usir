@@ -20,6 +20,7 @@ import 'package:usir_app/features/me/own_code_page.dart';
 import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
+import 'package:usir_app/features/me/storage_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
@@ -47,6 +48,7 @@ void main() {
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
       ('me.language', LanguagePage),
+      ('me.storage', StoragePage),
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
       ('me.about', AboutPage),

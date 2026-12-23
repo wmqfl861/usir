@@ -574,6 +574,126 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesContactWhy => '查看原因';
 
   @override
+  String get messagesContactScanned => '二维码和服务器说的不一样';
+
+  @override
+  String get messagesContactScannedText =>
+      '你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。';
+
+  @override
+  String get messagesVerify => '当面扫码核对';
+
+  @override
+  String get messagesVerifyRow => '见面时扫对方手机上的二维码，确定这个账号就是对方的';
+
+  @override
+  String get messagesVerifyTitle => '当面核对';
+
+  @override
+  String messagesVerifyWho(String name) {
+    return '核对 $name';
+  }
+
+  @override
+  String get messagesVerifyHint =>
+      '请对方在自己的手机上打开 U社，点“我的”里的“我的二维码”，当着你的面打开给你扫。照片、截图和别人发来的图都不算。';
+
+  @override
+  String get messagesVerifyNoCamera =>
+      '当面核对只能用相机扫对方手机上的二维码，图片不算。请换一部有相机的手机登录，再来核对。';
+
+  @override
+  String get messagesVerifyChecking => '正在核对';
+
+  @override
+  String messagesVerifyDone(String name) {
+    return '已当面核对 $name';
+  }
+
+  @override
+  String get messagesVerifyDoneNameless => '已当面核对这个账号';
+
+  @override
+  String get messagesVerifyMutual => '让对方也扫一下你的二维码，对方的手机才能确定你是谁。';
+
+  @override
+  String get messagesVerifyAgain => '再扫一次';
+
+  @override
+  String get messagesVerifyAnother => '这是另一个账号的二维码';
+
+  @override
+  String messagesVerifyAnotherText(String name) {
+    return '你刚才打开的是“$name”，对方手机上是另一个账号，所以谁也没有核对。请现在就问对方：“$name”是不是你的账号？';
+  }
+
+  @override
+  String get messagesVerifyAnotherNameless =>
+      '对方手机上的账号，不是你刚才打开的那一个，所以谁也没有核对。请现在就问对方：那个账号是不是你的？';
+
+  @override
+  String get messagesVerifyScanned => '扫到的账号';
+
+  @override
+  String get messagesVerifyOpened => '刚才打开的账号';
+
+  @override
+  String get messagesVerifyYes => '对方说是';
+
+  @override
+  String get messagesVerifyYesText =>
+      '一个人可以有两个账号，也可能换过服务器。请对方登录你刚才打开的那个账号，再打开二维码给你扫。';
+
+  @override
+  String get messagesVerifyNo => '对方说不是';
+
+  @override
+  String get messagesVerifyNoText => '你刚才打开的那个账号在冒充对方。不要再和它聊，可以把它拉黑。';
+
+  @override
+  String get messagesVerifyMismatch => '对不上，先不要相信这个账号';
+
+  @override
+  String get messagesVerifyMismatchText =>
+      '二维码里的身份，和服务器给出的不是同一个。可能有人在冒充对方，也可能对方刚换过手机或者密钥，服务器给出的还是旧的。';
+
+  @override
+  String get messagesVerifyMismatchAsk =>
+      '请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。';
+
+  @override
+  String get messagesVerifyUpdateText => '所以这次谁也没有核对。更新以后，请再扫一次。';
+
+  @override
+  String get messagesVerifyFailed => '还没有核对成';
+
+  @override
+  String get messagesVerifyGone => '你刚才打开的私聊或者成员已经不在了，所以谁也没有核对。';
+
+  @override
+  String get messagesVerifyOwn => '这是你自己的二维码';
+
+  @override
+  String get messagesVerifyOwnText => '请扫对方手机上的那一个。';
+
+  @override
+  String get messagesVerifyOther => '这不是账号的二维码';
+
+  @override
+  String get messagesVerifyOtherText => '请对方打开“我的”里的“我的二维码”。';
+
+  @override
+  String get messagesVerifyBrokenText => '请对方关掉二维码，再打开一次。';
+
+  @override
+  String get messagesChooseVerified => '你核对的账号不在这段私聊里';
+
+  @override
+  String messagesChooseVerifiedText(String account) {
+    return '$account\n\n原来在这里和你聊的，可能是对方的另一个账号，也可能是别人。请现在就问对方。';
+  }
+
+  @override
   String get messagesChoose => '选择对方';
 
   @override

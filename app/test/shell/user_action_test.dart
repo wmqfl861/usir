@@ -4,6 +4,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/task.dart';
+import 'package:usir_app/core_api/mock/mock_task.dart';
 import 'package:usir_app/shell/user_action.dart';
 
 import '../support/in_app.dart';
@@ -107,4 +109,107 @@ void main() {
     await tester.pump();
     expect(find.text('about USIR_CLIENT_NETWORK'), findsOneWidget);
   });
+
+  group('a task', () {
+    test('says how far it is, and gives what came of it', () async {
+      final action = UserTask();
+      final task = MockTaskHandle();
+      final heard = <double?>[];
+      late String outcome;
+      final running = action.run(() async {
+        outcome = await action.follow(
+          task.wait().then((_) => 'done'),
+          progress: task.progress(),
+          stop: task.cancel,
+        );
+      });
+      expect(action.running, isTrue);
+      expect(action.progress, isNull);
+      action.addListener(() => heard.add(action.part));
+
+      task.report(_at(0));
+      await pumpEventQueue();
+      expect(action.progress!.stage, 'files');
+      task.report(_at(1, of: 4));
+      await pumpEventQueue();
+      expect(action.part, 0.25);
+      task.report(_at(4, of: 4));
+      await pumpEventQueue();
+      task.finish();
+      expect(await running, isTrue);
+      expect(outcome, 'done');
+      expect(action.progress, isNull);
+      expect(action.canStop, isFalse);
+      expect(heard, [null, 0.25, 1, null]);
+    });
+
+    test('can be stopped once, and that is no error', () async {
+      final action = UserTask();
+      final task = MockTaskHandle();
+      final begun = Completer<void>();
+      final running = action.run(() async {
+        await begun.future;
+        await action.follow(
+          task.wait(),
+          progress: task.progress(),
+          stop: task.cancel,
+        );
+      });
+      // There is nothing to stop before the core library has begun.
+      expect(action.canStop, isFalse);
+      await action.stop();
+      expect(action.running, isTrue);
+      begun.complete();
+      await pumpEventQueue();
+
+      expect(action.canStop, isTrue);
+      final stopping = action.stop();
+      expect(action.canStop, isFalse);
+      await stopping;
+      expect(await running, isFalse);
+      expect(task.cancelRequested, isTrue);
+      expect(action.error, isNull);
+    });
+
+    test('keeps why it failed', () async {
+      final action = UserTask();
+      final task = MockTaskHandle();
+      final running = action.run(
+        () => action.follow(
+          task.wait(),
+          progress: task.progress(),
+          stop: task.cancel,
+        ),
+      );
+      task
+        ..report(_at(1, of: 4))
+        ..finish(_offline);
+      expect(await running, isFalse);
+      expect(action.error, _offline);
+      expect(action.progress, isNull);
+    });
+
+    test('goes on without its page', () async {
+      final action = UserTask();
+      final task = MockTaskHandle();
+      final running = action.run(
+        () => action.follow(
+          task.wait(),
+          progress: task.progress(),
+          stop: task.cancel,
+        ),
+      );
+      action.dispose();
+      task
+        ..report(_at(1, of: 4))
+        ..finish();
+      expect(await running, isTrue);
+    });
+  });
 }
+
+TaskProgress _at(int done, {int? of}) => TaskProgress(
+  done: BigInt.from(done),
+  total: of == null ? null : BigInt.from(of),
+  stage: 'files',
+);

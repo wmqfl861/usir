@@ -1113,6 +1113,216 @@ abstract class MessagesLocalizations {
   /// **'查看原因'**
   String get messagesContactWhy;
 
+  /// On the page of messagesContact, after the user scanned the QR code on the phone of the contact and it did not fit what the servers show.
+  ///
+  /// In zh, this message translates to:
+  /// **'二维码和服务器说的不一样'**
+  String get messagesContactScanned;
+
+  /// Explains messagesContactScanned.
+  ///
+  /// In zh, this message translates to:
+  /// **'你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。'**
+  String get messagesContactScannedText;
+
+  /// Button that opens the page for scanning the QR code on the phone of a contact.
+  ///
+  /// In zh, this message translates to:
+  /// **'当面扫码核对'**
+  String get messagesVerify;
+
+  /// Explains messagesVerify in the row that opens the page.
+  ///
+  /// In zh, this message translates to:
+  /// **'见面时扫对方手机上的二维码，确定这个账号就是对方的'**
+  String get messagesVerifyRow;
+
+  /// Title of the page for scanning the QR code on the phone of a contact.
+  ///
+  /// In zh, this message translates to:
+  /// **'当面核对'**
+  String get messagesVerifyTitle;
+
+  /// Below the picture of the camera on the page of messagesVerifyTitle: whose code to scan.
+  ///
+  /// In zh, this message translates to:
+  /// **'核对 {name}'**
+  String messagesVerifyWho(String name);
+
+  /// What to scan on the page of messagesVerifyTitle. “我的” is the name of a tab, and “我的二维码” of a row on it.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方在自己的手机上打开 U社，点“我的”里的“我的二维码”，当着你的面打开给你扫。照片、截图和别人发来的图都不算。'**
+  String get messagesVerifyHint;
+
+  /// On the page of messagesVerifyTitle, on a phone without a camera.
+  ///
+  /// In zh, this message translates to:
+  /// **'当面核对只能用相机扫对方手机上的二维码，图片不算。请换一部有相机的手机登录，再来核对。'**
+  String get messagesVerifyNoCamera;
+
+  /// On the page of messagesVerifyTitle, after a code was scanned.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在核对'**
+  String get messagesVerifyChecking;
+
+  /// On the page of messagesVerifyTitle: the code fits.
+  ///
+  /// In zh, this message translates to:
+  /// **'已当面核对 {name}'**
+  String messagesVerifyDone(String name);
+
+  /// As messagesVerifyDone, where the app knows no name.
+  ///
+  /// In zh, this message translates to:
+  /// **'已当面核对这个账号'**
+  String get messagesVerifyDoneNameless;
+
+  /// Below messagesVerifyDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'让对方也扫一下你的二维码，对方的手机才能确定你是谁。'**
+  String get messagesVerifyMutual;
+
+  /// Button on the page of messagesVerifyTitle after a code that did not verify anybody.
+  ///
+  /// In zh, this message translates to:
+  /// **'再扫一次'**
+  String get messagesVerifyAgain;
+
+  /// On the page of messagesVerifyTitle: the code is not of the account whose page the user came from.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是另一个账号的二维码'**
+  String get messagesVerifyAnother;
+
+  /// Explains messagesVerifyAnother.
+  ///
+  /// In zh, this message translates to:
+  /// **'你刚才打开的是“{name}”，对方手机上是另一个账号，所以谁也没有核对。请现在就问对方：“{name}”是不是你的账号？'**
+  String messagesVerifyAnotherText(String name);
+
+  /// As messagesVerifyAnotherText, where the app knows no name.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方手机上的账号，不是你刚才打开的那一个，所以谁也没有核对。请现在就问对方：那个账号是不是你的？'**
+  String get messagesVerifyAnotherNameless;
+
+  /// Title of the row with the account ID in the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫到的账号'**
+  String get messagesVerifyScanned;
+
+  /// Title of the row with the ID of the account whose page the user came from.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才打开的账号'**
+  String get messagesVerifyOpened;
+
+  /// Title of what to do when the other account belongs to the same person.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方说是'**
+  String get messagesVerifyYes;
+
+  /// Explains messagesVerifyYes.
+  ///
+  /// In zh, this message translates to:
+  /// **'一个人可以有两个账号，也可能换过服务器。请对方登录你刚才打开的那个账号，再打开二维码给你扫。'**
+  String get messagesVerifyYesText;
+
+  /// Title of what to do when the other account belongs to somebody else.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方说不是'**
+  String get messagesVerifyNo;
+
+  /// Explains messagesVerifyNo.
+  ///
+  /// In zh, this message translates to:
+  /// **'你刚才打开的那个账号在冒充对方。不要再和它聊，可以把它拉黑。'**
+  String get messagesVerifyNoText;
+
+  /// On the page of messagesVerifyTitle: what the code names is not what the servers show.
+  ///
+  /// In zh, this message translates to:
+  /// **'对不上，先不要相信这个账号'**
+  String get messagesVerifyMismatch;
+
+  /// Explains messagesVerifyMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'二维码里的身份，和服务器给出的不是同一个。可能有人在冒充对方，也可能对方刚换过手机或者密钥，服务器给出的还是旧的。'**
+  String get messagesVerifyMismatchText;
+
+  /// What to do about messagesVerifyMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。'**
+  String get messagesVerifyMismatchAsk;
+
+  /// On the page of messagesVerifyTitle, below messagesContactUpdateNeededText.
+  ///
+  /// In zh, this message translates to:
+  /// **'所以这次谁也没有核对。更新以后，请再扫一次。'**
+  String get messagesVerifyUpdateText;
+
+  /// On the page of messagesVerifyTitle: the app could not check the code, for example without a network.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有核对成'**
+  String get messagesVerifyFailed;
+
+  /// On the page of messagesVerifyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'你刚才打开的私聊或者成员已经不在了，所以谁也没有核对。'**
+  String get messagesVerifyGone;
+
+  /// Title of a dialog on the page of messagesVerifyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是你自己的二维码'**
+  String get messagesVerifyOwn;
+
+  /// Text of the dialog of messagesVerifyOwn.
+  ///
+  /// In zh, this message translates to:
+  /// **'请扫对方手机上的那一个。'**
+  String get messagesVerifyOwnText;
+
+  /// Title of a dialog on the page of messagesVerifyTitle: a code of something else.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是账号的二维码'**
+  String get messagesVerifyOther;
+
+  /// Text of the dialog of messagesVerifyOther. “我的” is the name of a tab, and “我的二维码” of a row on it.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方打开“我的”里的“我的二维码”。'**
+  String get messagesVerifyOtherText;
+
+  /// Text of a dialog on the page of messagesVerifyTitle: the code is not complete.
+  ///
+  /// In zh, this message translates to:
+  /// **'请对方关掉二维码，再打开一次。'**
+  String get messagesVerifyBrokenText;
+
+  /// On the page for choosing the peer of a private chat, after the user verified somebody in person who is none of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'你核对的账号不在这段私聊里'**
+  String get messagesChooseVerified;
+
+  /// Explains messagesChooseVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'{account}\n\n原来在这里和你聊的，可能是对方的另一个账号，也可能是别人。请现在就问对方。'**
+  String messagesChooseVerifiedText(String account);
+
   /// Button at the alert of a private chat that came back from the server with more than one other account, and the title of the page that it opens.
   ///
   /// In zh, this message translates to:

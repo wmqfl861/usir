@@ -15,7 +15,9 @@ import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/member_parts.dart';
 import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/messages/compose_request_page.dart';
+import 'package:usir_app/features/messages/verify_in_person_page.dart';
 
+import '../../support/fake_system.dart';
 import 'communities.dart';
 
 void main() {
@@ -294,6 +296,33 @@ void main() {
       expect(find.text('已拉黑'), findsOneWidget);
     });
 
+    testWidgets('is verified in person', (tester) async {
+      const person = DemoPerson.mika;
+      await pumpPage(
+        tester,
+        demoCore(),
+        MemberPage(
+          communityId: DemoCommunity.games.id,
+          memberId: demoHandle(person),
+        ),
+      );
+      await tapOn(tester, key('member.verify'));
+      // Somebody else shows their code: the list does not tell the account,
+      // and neither does this.
+      systemOf(tester).showCode(demoUserLink(DemoPerson.qiao));
+      await settle(tester);
+      expect(find.text(DemoPerson.qiao.id), findsOneWidget);
+      expect(find.text(person.id), findsNothing);
+
+      await tapOn(tester, key('verify.again'));
+      systemOf(tester).showCode(demoUserLink(person));
+      await settle(tester);
+      expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
+      expect(find.text(person.id), findsNothing);
+      await tapOn(tester, key('verify.done'));
+      expect(find.byType(MemberPage), findsOneWidget);
+    });
+
     testWidgets('who has not joined yet takes no private chat', (tester) async {
       await open(tester, 'dora');
       expect(find.text('还没有接受邀请'), findsOneWidget);
@@ -340,6 +369,8 @@ void main() {
       await open(tester, 'cleo', phase: SessionPhase.readOnly);
       expect(find.text('Cleo'), findsOneWidget);
       expect(canTap(tester, key('member.chat')), isFalse);
+      await tapOn(tester, key('member.verify'));
+      expect(find.byType(VerifyInPersonPage), findsNothing);
       await tapOn(tester, key('member.block'));
       expect(agree, findsNothing);
     });

@@ -4,15 +4,19 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/messages/choose_peer_page.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import 'pages.dart';
 
@@ -50,6 +54,30 @@ MockChatsApi _chats({
         ),
       );
 
+/// An account that is not in the chat.
+const _cleo = '@ucleo:usir.test';
+
+/// The chat, and codes on the phones of three people.
+MockUsirApp _withCodes() => signedIn(
+  _chats(),
+  links: {
+    for (final account in [ada, _alias, _cleo])
+      account: LinkTarget.user(
+        userId: account,
+        serverName: 'usir.test',
+        askFirst: false,
+      ),
+  },
+);
+
+/// Scans the code of [account] in person, and goes back.
+Future<void> _verify(WidgetTester tester, String account) async {
+  await tapOn(tester, key('choose.verify'));
+  systemOf(tester).showCode(account);
+  await settle(tester);
+  await tapOn(tester, key('verify.done'));
+}
+
 /// Private chats of which none can be opened at first.
 class _Failing extends MockChatsApi {
   _Failing() : super(chats: [chatWith()]);
@@ -74,6 +102,49 @@ void main() {
     core: () => signedIn(_chats()),
     act: (tester) => tapOn(tester, key('choose.$_alias')),
   );
+
+  // The user met somebody first, whose account is one of these.
+  pageGolden(
+    'choose_peer_verified',
+    page: () => _page,
+    core: _withCodes,
+    act: (tester) => _verify(tester, _alias),
+  );
+
+  // Or none of them.
+  pageGolden(
+    'choose_peer_other',
+    page: () => _page,
+    core: _withCodes,
+    act: (tester) => _verify(tester, _cleo),
+  );
+
+  testWidgets('marks the account that the user verified in person', (
+    tester,
+  ) async {
+    final core = _withCodes();
+    await pumpPage(tester, core, _page);
+    Finder marked(String account) => find.descendant(
+      of: key('choose.$account'),
+      matching: find.byIcon(Icons.verified_user_outlined),
+    );
+
+    await _verify(tester, _cleo);
+    expect(find.text('你核对的账号不在这段私聊里'), findsOneWidget);
+    expect(find.textContaining(_cleo), findsOneWidget);
+    expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
+
+    await _verify(tester, _alias);
+    expect(key('choose.notHere'), findsNothing);
+    expect(marked(_alias), findsOneWidget);
+    expect(marked(ada), findsNothing);
+
+    // The user still has to say which one it is.
+    expect(core.chatsApi.chats.single.peerUserId, isNull);
+    await tapOn(tester, key('choose.$_alias'));
+    await tapOn(tester, agree);
+    expect(core.chatsApi.chats.single.peerUserId, _alias);
+  });
 
   testWidgets('the user chooses the peer', (tester) async {
     final chats = _chats();
