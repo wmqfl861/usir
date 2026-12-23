@@ -22,3 +22,7 @@ mod frb_generated;
 mod measure;
 pub mod selfcheck;
 mod task;
+
+// Puts the functions into the library that Swift and Kotlin call without
+// Flutter.
+use usir_notify as _;
