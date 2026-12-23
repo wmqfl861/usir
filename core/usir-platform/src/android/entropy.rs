@@ -11,9 +11,10 @@
 //! can stay below 256 for minutes, and the first connection with it (#635).
 //!
 //! `core/usir-ffi/build.rs` therefore links the calls of `ioctl` in the core
-//! library to [`__wrap_ioctl`]. It answers the question for the count once the
-//! pool was filled, told in the way of the getrandom crate and of libsodium:
-//! `/dev/random` can be read. Every other call goes on to the system.
+//! library to [`__wrap_ioctl`]. It answers the question for the count as soon
+//! as `/dev/random` can be read, from 64 bits on, by which the getrandom crate
+//! and libsodium tell that the pool was filled. Every other call goes on to
+//! the system.
 
 #![allow(unsafe_code, reason = "takes the place of a function of the C library")]
 
