@@ -24,7 +24,7 @@
 tools/dev/env.sh up
 cd tests/e2e/wp10/browser
 npm ci
-npx playwright install chromium    # 流水线里加 --with-deps
+npx playwright install chromium
 node console.mjs
 ```
 

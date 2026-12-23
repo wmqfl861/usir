@@ -4,10 +4,12 @@
 # Acceptance of the one-click install: two fresh Ubuntu machines, each installed
 # with the one command of server/deploy/README.md, federate with each other, and
 # from outside only what should be open can be reached. The first is the official
-# server, with the community directory on it (docs/adr/0024-official-directory.md),
-# which the second uses as well. Then the second server moves to a third fresh
-# machine from its backup, and the first comes back from one on its own machine and
-# goes on without its directory, and with it again.
+# server, with the community directory (docs/adr/0024-official-directory.md), which
+# the second uses as well, and the website (docs/adr/0025-official-website.md), whose
+# operator then puts something on it. Then the second server moves to a third fresh
+# machine from its backup, and the first comes back from one on its own machine,
+# goes on without its directory and with the website under its own name, and at last
+# with the directory again and without a website.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
@@ -61,7 +63,7 @@ done
 
 name=usir-two-servers
 subnet=44.128.7.0/24
-hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test
+hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test site=www.usir.test
 # What README.md of server/deploy gives as the least, for the second and the third
 # machine: one core and 2 GB of memory. No swap.
 least=(--cpus 1 --memory 2g --memory-swap 2g)
@@ -269,7 +271,7 @@ outside() {
   docker run --rm -i --label "$name=outside" --network "$name" --ip "${2:-44.128.7.21}" \
     -e PYTHONDONTWRITEBYTECODE=1 -v "$here:/e2e:ro" -v "$work/root.crt:/root.crt:ro" \
     -v "$work/out:/out:ro" --entrypoint python "$synapse_image" \
-    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" "$directory" \
+    /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" "$directory" "$site" \
     <"$work/state.json" >"$work/state.new" || fail "从外面做的这一步没有通过：$1（见上面）"
   mv "$work/state.new" "$work/state.json"
 }
@@ -320,6 +322,21 @@ directory_gone() {
     fail "$1 上还有目录的容器、网络或者配置，或者它的数据没有留下"
 }
 
+# publish MACHINE: what an operator puts on the website: an announcement, in a copy of all
+# the texts, and the app's number in the App Store. two_servers.py looks for both.
+publish() {
+  local log=$work/out/$1-publish.txt
+  docker cp -q "$root/web/site/content" "$name-$1:/root/content"
+  docker exec "$name-$1" sh -c '
+    for language in zh en; do
+      printf "\n两台服务器的公告\n" >>"/root/content/$language/announcements.md" || exit
+    done
+    /opt/usir/bin/publish-site --text /root/content --app-store-id 1234567890 &&
+      rm -r /root/content' >"$log" 2>&1 || fail "$1 的官网没有更新"
+  grep -q '和这一版自带的不同：en/announcements.md zh/announcements.md$' "$log" ||
+    fail "$1 没有只记下和自带的不同的文字"
+}
+
 # A version that closes a hole comes out: the self-check tells the operator.
 check_newer() {
   local log=$work/out/$1-newer.txt
@@ -340,22 +357,25 @@ say "准备：两台全新的机器（${systems[*]}），GitHub 和 Let's Encryp
 docker network create --subnet "$subnet" "$name" >/dev/null
 for system in $(printf '%s\n' "${systems[@]}" | sort -u); do build_machine "$system"; done
 start_internet
-start_machine m1 "${systems[0]}" "$hs1 $directory" 44.128.7.11
+start_machine m1 "${systems[0]}" "$hs1 $directory $site" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
 
-say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录，第二台用它"
-run_install m1 --domain "$hs1" --directory-domain "$directory" &
+say "两台各运行一条命令：sudo bash install.sh --domain <域名>，第一台带着社群目录和官网，第二台用它的目录"
+run_install m1 --domain "$hs1" --directory-domain "$directory" --site-domain "$site" &
 first=$!
 run_install m2 --domain "$hs2" --directory-url "https://$directory" &
 second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
+grep -qx '通过  官网的注销页管的是这台服务器的账号' "$work/out/m1.txt" || fail "$hs1 的自检没有看官网"
 say "都装好了，自检全部通过"
 
 say "从外面用这两台服务器"
 outside first
 outside other 44.128.7.22
 check_again m1 m2
+publish m1
+outside published
 
 say "把 $hs2 搬到第三台全新的机器：备份，旧机器不在了，在新机器上从备份恢复"
 docker exec "$name-m2" /opt/usir/bin/backup >"$work/out/backup.txt" 2>&1 || fail "$hs2 的备份没有做成"
@@ -371,7 +391,7 @@ run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 �
 outside moved
 check_again m1 m3
 
-say "在原来的机器上从备份恢复 $hs1 和它的社群目录，再去掉目录，再装回来"
+say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名；再装回目录，去掉官网"
 docker exec "$name-m1" sh -c '
   /opt/usir/bin/backup && cd /opt/usir && docker compose down && mv /opt/usir /root/before &&
   mv /root/before/backups/usir-backup-*.tar.age /root/' >"$work/out/backup.txt" 2>&1 ||
@@ -379,11 +399,16 @@ docker exec "$name-m1" sh -c '
 backup=$(docker exec "$name-m1" sh -c 'ls /root/usir-backup-*.tar.age')
 run_install m1 --restore "$backup" --backup-key /root/before/secrets/backup_key || fail "$hs1 没有恢复"
 outside listed
-run_install m1 --directory-domain "" || fail "$hs1 的社群目录没有去掉"
+outside published
+run_install m1 --directory-domain "" --site-domain "$hs1" ||
+  fail "$hs1 的社群目录没有去掉，或者官网没有换到它的域名"
 directory_gone m1
 outside unlisted
-run_install m1 --directory-domain "$directory" || fail "$hs1 的社群目录没有装回来"
+outside here
+run_install m1 --directory-domain "$directory" --site-domain "" ||
+  fail "$hs1 的社群目录没有装回来，或者官网没有去掉"
 outside listed
+outside siteless
 check_again m1
 check_newer m1
 say "全部通过"

@@ -306,6 +306,31 @@ def test_no_takeover_goes_on_once_every_device_is_gone(
     assert server.api.devices(ALICE) == {result["device_id"]}
 
 
+def test_the_new_phone_logging_out_ends_the_takeover(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    """The new phone cancels and logs itself out: the old phone stops being asked at once,
+    not only when the idle deadline passes (reported by WP3)."""
+    old, new, result = two_devices
+    resolve(server.api.invalidate_access_token(new))  # what the new phone's /logout does
+    assert status(server, old) == {"v": 1, "state": "none"}
+    assert server.api.db.query("SELECT user_id FROM usir_auth_takeovers") == []
+    assert result["device_id"] not in server.api.devices(ALICE)
+    assert len(server.api.devices(ALICE)) == 1 and old in server.api.access_tokens
+
+
+def test_logging_the_old_phone_out_leaves_the_takeover(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    """Only the waited-on device ending matters: logging another device out is no cancel."""
+    old, new, result = two_devices
+    resolve(server.api.invalidate_access_token(old))
+    assert status(server, new)["new_device_id"] == result["device_id"]
+    assert server.api.db.query("SELECT new_device_id FROM usir_auth_takeovers") == [
+        (result["device_id"],)
+    ]
+
+
 def test_takeover_routes_need_a_login(server: Server) -> None:
     for method, path in (
         ("GET", "/auth/takeover/status"),

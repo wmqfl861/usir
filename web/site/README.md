@@ -2,7 +2,7 @@
 
 # 官网
 
-U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需要服务器上的程序。现在有和 App 配合的三个页面、注销账号的网页入口、两个应用关联文件、首页、下载页、五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档）和找不到页面时的提示。
+U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需要服务器上的程序。正式的官网和官方服务器装在一起，见“上线”。现在有和 App 配合的三个页面、注销账号的网页入口、两个应用关联文件、首页、下载页、五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档）和找不到页面时的提示。
 
 ## 页面
 
@@ -29,13 +29,13 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 
 ## 文字页
 
-公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档这五页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。首页的文字也在这里（`home.md`），页面在文字后面加上去下载页的按钮，页脚不列它。改文字只要改这些文件，再构建。
+公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档这五页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。首页的文字也在这里（`home.md`），页面在文字后面加上去下载页的按钮，页脚不列它。改文字只要改这些文件，合并以后在官方服务器上换上去（见“上线”）。
 
 - 只认 Markdown 的一小部分：开头一行 `# 标题`；`## 小节 {#id}`（`id` 必须写，用小写字母、数字和连字符）和 `### 小小节`；段落；`-` 和 `1.` 的列表，列表项的后续行缩进到它的文字处；`>` 引文；`` ``` `` 代码块；表格；`` `代码` ``、`**加粗**` 和链接。写了别的就构建失败，并指出文件和行号，不会悄悄显示成别的样子。段落里换行时，两边都是拉丁字母才变成空格，挨着中文就去掉，所以中文可以随意换行。
 - 链接只能指向官网自己的页面和小节：`[隐私说明](/privacy)`、`[举报会交给谁](/privacy#reports)`、`[还没有的部分](#not-yet)`，英文页指向 `/en/` 下的页面。没有图片；写进去的 HTML 当作文字显示。所以文字页同样只有对自己的一次请求，内容安全策略不用改。
 - 小节的 `id` 是对外的地址，App 和别的页面可以链接到某一节，改名时只改标题、不改 `id`。中英文两份的小节和 `id` 要一一对应，链接也要对应，测试会检查。
 - 文件开头写了 `draft: true`（夹在两行 `---` 之间）的是草稿：页面上方注明“草稿”，并且不让搜索引擎收录。使用规则、隐私说明、封号的理由和申诉三页现在是草稿，正文由项目方提供，还没有的地方只写了那一节要写什么；项目方写好、删掉这一行再构建就是正式的。封号一页里处理的步骤、申诉期和申诉的途径照需求文档写好了，申诉期和模块的默认值一样，测试会检查；还缺理由和申诉的邮箱。隐私说明必须如实写明的要点见 [docs/privacy/points.md](../../docs/privacy/points.md)。
-- 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再构建、上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
+- 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
 - 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差，升级的两行命令和版本记录的地址和服务器发给运营者的信一字不差，最低配置和各项用多少磁盘的数字和它一样；WP1 改了这些，测试就会提醒这里跟着改。
 - 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
@@ -72,7 +72,7 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 
 人机验证：Argon2id 用 [@noble/hashes](https://github.com/paulmillr/noble-hashes)（MIT），纯 JavaScript，不用 WebAssembly，所以内容安全策略不用放宽。按 WP1 现在的默认值（8 MiB，难度 5，平均 32 次）在电脑上不到一秒，手机上要几秒；每算一次就让页面喘口气，显示算了多少次。服务器给的参数超出约定时页面不算，请人在 App 里注销；题目在算完之前过期就换一道，最多三道。
 
-上线前项目方要做的：在 Google 的网页版 OAuth 客户端里登记 `https://<官网域名>/delete-account` 和 `https://<官网域名>/en/delete-account` 两个回调地址，在 Apple 的 Services ID 里登记同样的两个 Return URL，把两个客户端 ID 填进构建的环境（见“构建”）。没填的那一种不出现在页面上，页面改说用它注册的账号请在 App 里注销。
+上线前项目方要做的：在 Google 的网页版 OAuth 客户端里登记 `https://<官网域名>/delete-account` 和 `https://<官网域名>/en/delete-account` 两个回调地址，在 Apple 的 Services ID 里登记同样的两个 Return URL，安装官网时用 `--site-google-client-id` 和 `--site-apple-client-id` 给出这两个客户端 ID（见“上线”）。没给的那一种不出现在页面上，页面改说用它注册的账号请在 App 里注销。
 
 ## 构建
 
@@ -108,13 +108,18 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 
 ## 上线
 
-任何静态文件服务器都行，但要照 `tools/rules.ts` 的规则，`npm run serve` 和测试用的就是它：
+正式的官网装在官方服务器上，`server/deploy/install.sh --site-domain <域名>` 装好它，之后用那台服务器上的 `bin/publish-site` 换文字、放 App 的新版本，怎样用见[部署说明的“官网”](../../server/deploy/README.md#官网)，为什么这样见 [ADR 0025](../../docs/adr/0025-official-website.md)。
+
+- 页面在那台服务器上构建，用 `Dockerfile` 的镜像：Node 和网页后台的一样，里面有 `content/`、`src/`、`tools/`、从 `../shared/` 引用的两个文件，和 `package.json` 的 `dependencies`。构建要用的包放在 `dependencies`，只有检查和测试用的放在 `devDependencies`，后者不进镜像。引用了新的文件或者包，测试会提醒改 `Dockerfile` 和 `Dockerfile.dockerignore`。
+- 页面由入口代理给出，规则写在 `server/deploy/ingress/website.caddy`，和 `tools/rules.ts` 是同一套：测试逐个地址对照，改一边就要改另一边。
+
+用别的静态文件服务器也行，但要照 `tools/rules.ts` 的规则，`npm run serve` 用的就是它：
 
 - 地址和文件一一对应，见上表。`/u`、`/c`、`/oidc`、`/download` 这些地址直接给出对应的 `.html`，不跳转到带斜杠或带 `.html` 的地址（App 登记的是 `/u`、`/c`、`/oidc` 这三个整段路径）；`/u/`、`/u.html`、`/index` 都是 404。`/en` 和 `/en/` 都给 `en/index.html`。
-- 每个响应都带：`Strict-Transport-Security: max-age=31536000`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
-- `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应另外带 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
+- 每个响应都带：`Strict-Transport-Security: max-age=31536000`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`、`Cache-Control: no-cache`（浏览器每次都来问有没有变，不会有人还看着旧的页面、App 也不会拿到旧的清单；没有变时答 304）。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
+- `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应换成 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
-- `/android/release.json` 按 `application/json` 给出，带 `Cache-Control: no-cache`，免得 App 拿到旧的清单；安装包按 `application/vnd.android.package-archive` 给出。先传安装包，再换清单，这样谁也不会按新的清单去下载一个还不在的文件。
+- `/android/release.json` 按 `application/json` 给出，安装包按 `application/vnd.android.package-archive` 给出。两个一起换上去，或者先传安装包、再换清单，这样谁也不会按新的清单去下载一个还不在的文件。
 - 不设 Cookie。HTTPS 由前面的 TLS 入口负责，80 端口只转到同一个地址的 https。`Strict-Transport-Security` 让来过一次的浏览器一年内只用 HTTPS 打开官网，中途的人没有机会在 80 端口上替它回答；不带 `includeSubDomains`，这个域名下面的别的名字由各自的服务决定。
 
 ## 应用关联文件
@@ -177,5 +182,6 @@ npm run format        # Biome 改格式
 - `test/download.test.ts`：下载页在还没有发布、只有一种、几种都有时各写什么、链接到哪里，更新说明里的 HTML 当作文字，中英文一样。
 - `test/markdown.test.ts`：Markdown 的每一种写法转成什么，以外的写法都构建失败（包括指向别的网站、`javascript:` 和 `mailto:` 的链接），以及不论写什么，结果里只有那几种标签和 `href`、`id`、`class` 三种属性，没有脚本、样式和图片。
 - `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、备份的选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和每天备份的一行和 WP1 的说明一致，升级的两行和服务器发给运营者的信一致。
-- `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405；应用关联文件的内容和值的检查。
+- `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405，入口代理的 `website.caddy` 对每个地址给出同样的文件和头；应用关联文件的内容和值的检查。
+- `test/image.test.ts`：构建用的镜像里有页面和工具引用的每个文件、每个包，Node 和网页后台的一样。镜像的名字、安装的选项和 `publish-site` 的测试在 `server/synapse-modules/tests/deploy/`（`test_images.py`、`test_site.py`），真的装一遍、从外面访问在 `tests/e2e/wp1/two_servers.sh`。
 - 真的浏览器：`tests/e2e/wp10/browser/site.mjs`（每个页面，不需要开发环境）和 `tests/e2e/wp10/browser/delete-account.mjs`（在开发环境里用四种方式各注销一个账号），见 [tests/e2e/wp10/README.md](../../tests/e2e/wp10/README.md#浏览器里的检查)。

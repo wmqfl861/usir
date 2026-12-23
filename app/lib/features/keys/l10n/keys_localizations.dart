@@ -582,12 +582,6 @@ abstract class KeysLocalizations {
   /// **'选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。'**
   String get keysFileLogInIntro;
 
-  /// Button: opens the file with the password
-  ///
-  /// In zh, this message translates to:
-  /// **'打开'**
-  String get keysFileOpen;
-
   /// Heading of the page that shows whose account a file is of
   ///
   /// In zh, this message translates to:

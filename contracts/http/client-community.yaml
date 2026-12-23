@@ -457,6 +457,12 @@ x-usir-server-info:
         type: integer
         minimum: 3
         description: Channels of one community, the announcements and group files channels included.
+      muted_members:
+        type: integer
+        minimum: 1
+        description: >
+          Members of one community who may be muted at the same time. Absent on a server from
+          before this limit.
   retention:
     type: object
     description: >

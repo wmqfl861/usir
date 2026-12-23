@@ -217,6 +217,24 @@ def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     assert len(StreamKeyType) - 1 == len(moved)
 
 
+def test_a_restore_has_the_devices_of_others_asked_for_anew() -> None:
+    """The tables that after-restore.sql goes by, against Synapse's code: the device lists it
+    keeps, and those of them it asks for anew."""
+    from synapse.storage.databases.main import devices
+
+    sql = (DEPLOY / "postgres" / "after-restore.sql").read_text(encoding="utf-8")
+    marks = re.search(r"^INSERT INTO (\w+) \((\w+), (\w+)\)\nSELECT .*\nFROM (\w+)$", sql, re.M)
+    assert marks is not None
+    stale, user, since, kept = marks.groups()
+    store = Path(devices.__file__).read_text(encoding="utf-8")
+    assert re.search(
+        rf'table="{stale}",\s+keyvalues={{"{user}": user_id}},\s+values={{}},'
+        rf'\s+insertion_values={{"{since}": self.clock.time_msec\(\)}},',
+        store,
+    )
+    assert re.search(rf'table="{kept}",\s+column="{user}",', store)
+
+
 def baseline_config(tmp_path: Path) -> HomeServerConfig:
     """The baseline as Synapse itself reads it."""
     settings = load("dev/synapse/baseline.yaml") | {
@@ -295,6 +313,9 @@ def test_synapse_logs_no_values_of_a_database_error() -> None:
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
 CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip().startswith("#")]
+#: The rest of the server's site: Synapse's, or, with the website under the same name, shared
+#: with it.
+CATCH_ALL = "import rest_{$USIR_SITE_HERE:no}"
 
 
 @pytest.mark.parametrize(
@@ -327,8 +348,10 @@ def test_no_path_gets_past_the_rules_with_dots() -> None:
         assert dots.search(path), path
     for path in ("/x/a..b", "/x/@..:usir.test", "/x/...", "/x/..y", "/x/y..", "/x/./y"):
         assert not dots.search(path), path
-    # The first of the handles, of which only one is taken.
-    first = next(i for i, line in enumerate(CADDY_LINES) if line.startswith("handle "))
+    # The first of the handles of the server's site, of which only one is taken.
+    first = CADDY_LINES.index("{$USIR_DOMAIN} {")
+    while not CADDY_LINES[first].startswith("handle "):
+        first += 1
     assert CADDY_LINES[first] == "handle @dots {"
     refused = CADDY_LINES[first + 1 : CADDY_LINES.index("}", first)]
     start = CADDY_LINES.index("handle @internal {")
@@ -349,7 +372,7 @@ def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
     # tries the ways to spell a path.
     start = CADDY_LINES.index("handle @federation {")
     asks = CADDY_LINES.index("forward_auth 127.0.0.1:8008 {")
-    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {")
+    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {", start)
     assert start < asks < passes_on
     question = CADDY_LINES[asks + 1 : CADDY_LINES.index("}", asks)]
     assert question == [
@@ -360,7 +383,7 @@ def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
         "import no_forwarding_headers",
     ]
     # Before the catch-all handle, which would pass it on without asking.
-    assert passes_on < CADDY_LINES.index("handle {")
+    assert passes_on < CADDY_LINES.index(CATCH_ALL)
 
 
 def test_both_ingress_proxies_have_the_same_rules() -> None:
@@ -387,7 +410,7 @@ def test_the_proxy_answers_the_server_well_known_itself() -> None:
         'respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200',
     ]
     # Before the catch-all handle that passes everything else on.
-    assert start < CADDY_LINES.index("handle {")
+    assert start < CADDY_LINES.index(CATCH_ALL)
 
 
 TURN = {

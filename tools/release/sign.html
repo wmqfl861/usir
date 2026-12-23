@@ -15,7 +15,7 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N9FY+zwrmPY2KobRhGpVssprQyYOwExwHe/ZNA4FgWI='; style-src 'sha256-14u54Z4EkqMQWMNPK7RFjGkIYzKxAEW49kfsRtEMv7o='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yEdC6SpXMrstI8iywEw7UqWuk1x6sLOOFNxS+5yZXfs='; style-src 'sha256-A044Zli7X5+d9V23ZojZZSrNV6+rYSl+5zzciLIXyRY='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
 <meta name="viewport" content="width=device-width">
 <title>U社 发布签名</title>
 <style>
@@ -29,6 +29,7 @@ fieldset label { display: inline; font-weight: normal; margin-right: 1.2rem; }
 legend { font-weight: 600; padding: 0; }
 input[type="password"], input[type="text"], textarea { font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace; width: 100%; box-sizing: border-box; padding: .5rem; }
 textarea { min-height: 6rem; overflow-wrap: anywhere; }
+#new-passphrase { font: 1.4rem/1.5 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; }
 button { font: inherit; padding: .4rem 1.1rem; margin: .8rem .6rem 0 0; }
 table { border-collapse: collapse; width: 100%; margin-top: .8rem; }
 th, td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; vertical-align: top; }
@@ -61,7 +62,7 @@ footer { margin-top: 2.2rem; border-top: 1px solid var(--line); font-size: .85re
 
 <h2>2. 签名</h2>
 <label for="object">要签名的内容：把项目里发给你的那一行整个粘贴进来</label>
-<textarea id="object" spellcheck="false"></textarea>
+<textarea id="object" autocomplete="off" spellcheck="false"></textarea>
 <div id="review"></div>
 <label for="check-code">核对码：安全评审在它自己的线程里写下的那一串，不要用别处的</label>
 <input type="text" id="check-code" autocomplete="off" spellcheck="false">
@@ -87,13 +88,17 @@ footer { margin-top: 2.2rem; border-top: 1px solid var(--line); font-size: .85re
     <label><input type="radio" name="spare" value="no" checked> 平时用的</label>
     <label><input type="radio" name="spare" value="yes"> 备用的</label>
   </fieldset>
-  <label for="new-passphrase">口令：抄在纸上，和密钥文件分开放。忘了就再也打不开</label>
-  <input type="text" id="new-passphrase" autocomplete="off" spellcheck="false">
-  <button type="button" id="create">新建，保存密钥文件</button>
+  <div id="new-key">
+    <p><strong>口令：抄在纸上，和密钥文件分开放。</strong>建好以后不再显示，忘了就再也打不开。</p>
+    <!-- Not in a field: browsers write what is in a field to disk, to show it again after a crash. -->
+    <p><strong id="new-passphrase"></strong></p>
+    <button type="button" id="create">抄好了，新建并保存密钥文件</button>
+  </div>
   <output id="created"></output>
+  <button type="button" id="another" hidden>再建一把</button>
 </details>
 
-<footer><p>网页的版本：1</p></footer>
+<footer><p>网页的版本：2</p></footer>
 
 <script>
 "use strict";
@@ -202,8 +207,8 @@ const KEY_FILE = "usir-signing-key-v1";
 const ROUNDS = 2_000_000;
 const PROBE = utf8("usir signing key");
 
-/** What is typed from paper: white space around it and the form of accents do not count. */
-const typed = (passphrase) => passphrase.trim().normalize("NFC");
+/** What is typed from paper: white space, hyphens and capitals do not count. */
+const typed = (passphrase) => passphrase.replace(/[\s-]/g, "").toLowerCase();
 
 async function sealingKey(passphrase, salt, iterations) {
   const secret = await crypto.subtle.importKey("raw", utf8(typed(passphrase)), "PBKDF2", false, ["deriveKey"]);
@@ -254,7 +259,7 @@ async function openKeyFile(text, passphrase) {
       fromBase64url(sealed),
     );
   } catch {
-    throw new Refused("打不开：口令不对（分大小写），或者密钥文件坏了");
+    throw new Refused("打不开：口令不对，或者密钥文件坏了");
   }
   const key = {
     purpose: file.get("purpose"),
@@ -532,24 +537,33 @@ onClick("sign", "outcome", async () => {
 copies("copy-key", "public-key");
 copies("copy-signed", "signed");
 
+/** Shows the passphrase of one new key. It is gone as soon as there is the key: what opens
+ *  the file then is what is on the paper, so a slip of the pen shows at once. */
+function offer() {
+  $("new-passphrase").textContent = newPassphrase();
+  $("new-key").hidden = false;
+  $("another").hidden = true;
+  $("created").replaceChildren();
+}
+
 onClick("create", "created", async () => {
-  const passphrase = $("new-passphrase").value;
-  if (typed(passphrase).length < 12) throw new Refused("口令至少 12 个字");
   const now = new Date();
-  const created = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const digits = (...numbers) => numbers.map((n) => String(n).padStart(2, "0"));
+  const created = digits(now.getFullYear(), now.getMonth() + 1, now.getDate()).join("-");
   const [purpose, spare] = [chosen("purpose"), chosen("spare") === "yes"];
-  const text = await newKeyFile(purpose, spare, passphrase, created);
-  const name = `usir-${purpose}-${spare ? "spare" : "main"}-${created}.json`;
+  const text = await newKeyFile(purpose, spare, $("new-passphrase").textContent, created);
+  // With the time: nobody has to tell a second try from the first by a "(1)" at the end.
+  const clock = digits(now.getHours(), now.getMinutes(), now.getSeconds()).join("");
+  const name = `usir-${purpose}-${spare ? "spare" : "main"}-${created}-${clock}.json`;
   save(name, text);
-  say("created", `存成了 ${name}。现在到上面第 1 步，选这个文件，照着纸上的口令打开一次：打得开，再把显示的公钥发到项目里。`, "good");
+  $("new-passphrase").textContent = "";
+  $("new-key").hidden = true;
+  $("another").hidden = false;
+  say("created", `存成了 ${name}，口令不再显示。现在到上面第 1 步，选这个文件，照着纸上的口令打开一次。打得开，才看得到公钥，把它发到项目里。打不开就是抄错了：删掉这个文件，再建一把。`, "good");
 });
 
-for (const choice of document.querySelectorAll('input[type="radio"]')) {
-  choice.addEventListener("change", () => {
-    $("new-passphrase").value = newPassphrase();
-    $("created").replaceChildren();
-  });
-}
+$("another").addEventListener("click", offer);
+for (const choice of document.querySelectorAll('input[type="radio"]')) choice.addEventListener("change", offer);
 
 function stop(message) {
   document.body.replaceChildren(element("p", message, "bad"));
@@ -558,7 +572,7 @@ function stop(message) {
 if (location.protocol !== "file:") {
   stop("请先把这个网页存到自己的电脑上，再打开存下来的文件。");
 } else {
-  $("new-passphrase").value = newPassphrase();
+  offer();
   crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]).catch(() => {
     stop("这个浏览器太旧，不会这种签名。请更新，或者换成最新的 Chrome、Edge、Safari 或 Firefox。");
   });

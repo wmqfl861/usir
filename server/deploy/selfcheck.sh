@@ -29,6 +29,7 @@ tls=$(setting USIR_TLS)
 public_ip=$(setting USIR_PUBLIC_IP)
 relay_ip=$(setting USIR_RELAY_IP)
 directory_domain=$(setting USIR_DIRECTORY_DOMAIN)
+site_domain=$(setting USIR_SITE_DOMAIN)
 push_domain=$(setting USIR_PUSH_DOMAIN)
 push_apps=""
 if [ -n "$push_domain" ]; then
@@ -76,6 +77,7 @@ check() {
     -e USIR_CHECK_PUSH_APPS="$push_apps" \
     -e USIR_CHECK_DIRECTORY_DOMAIN="$directory_domain" \
     -e USIR_CHECK_DIRECTORY_PROBLEM="$directory_problem" \
+    -e USIR_CHECK_SITE_DOMAIN="$site_domain" \
     -e USIR_CHECK_REFUSALS="$refusals" \
     -e USIR_CHECK_LOGS=stdin \
     synapse python -I -c "$(cat "$here/selfcheck.py")" "$@"

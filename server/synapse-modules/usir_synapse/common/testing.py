@@ -435,11 +435,17 @@ class FakeModuleApi:
         return device_id, token, None, None
 
     def delete_device(self, user_id: str, device_id: str) -> None:
-        """What logging a device out does: the device and all its tokens go."""
+        """What logging a device out does: the device and all its tokens go, and the
+        modules are told, as Synapse tells them once per deleted token (``on_logged_out``)."""
         self.users[user_id].devices.discard(device_id)
-        for token, owner in list(self.access_tokens.items()):
-            if owner == (user_id, device_id):
-                del self.access_tokens[token]
+        gone = [
+            token for token, owner in self.access_tokens.items() if owner == (user_id, device_id)
+        ]
+        for token in gone:
+            del self.access_tokens[token]
+        for callback in self.module_callbacks.get("on_logged_out", []):
+            for token in gone:
+                resolve(callback(user_id, device_id, token))
 
     def add_media(
         self, media_id: str, *, server_name: str | None = None, **fields: Any

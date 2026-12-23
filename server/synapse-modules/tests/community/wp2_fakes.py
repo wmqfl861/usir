@@ -25,8 +25,9 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from synapse.api.constants import MAX_DEPTH, Direction
-from synapse.api.errors import NotFoundError
+from canonicaljson import encode_canonical_json
+from synapse.api.constants import MAX_DEPTH, MAX_PDU_SIZE, Direction
+from synapse.api.errors import EventSizeError, NotFoundError
 from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
@@ -43,6 +44,8 @@ from usir_synapse.community import Community
 
 INFINITE = 10**9
 MEMBER = "m.room.member"
+#: What the servers add to an event: hashes, signatures and the events it builds on.
+ENVELOPE = 2_000
 
 
 def assert_read_in_part(parser: Any) -> None:
@@ -321,6 +324,8 @@ class FakeStore:
         self._server = server
         #: People of other servers whose devices this server stopped following.
         self.unsubscribed: set[str] = set()
+        #: Those of whose devices it has a list that it takes for current.
+        self.devices_known: set[str] = set()
 
     async def get_number_joined_users_in_room(self, room_id: str) -> int:
         return len(self._server.rooms[room_id].members())
@@ -345,6 +350,12 @@ class FakeStore:
     async def handle_potentially_left_users(self, user_ids: set[str]) -> None:
         shared = {user for room in self._server.rooms.values() for user in room.members()}
         self.unsubscribed |= user_ids - shared
+
+    async def get_users_whose_devices_are_cached(self, user_ids: Iterable[str]) -> set[str]:
+        return self.devices_known & set(user_ids)
+
+    async def mark_remote_users_device_caches_as_stale(self, user_ids: Iterable[str]) -> None:
+        self.devices_known -= set(user_ids)
 
     async def get_event(
         self,
@@ -646,7 +657,10 @@ class RoomServer(FakeModuleApi):
         as everything Synapse receives over federation does (old messages of the tests
         stand for history received earlier, so they do not). When no user of this
         server is joined any more afterwards, the room's current state is dropped, as
-        Synapse does once it is no longer in a room (the creator stays known)."""
+        Synapse does once it is no longer in a room (the creator stays known). An event that
+        Matrix does not allow for its size is refused."""
+        if len(encode_canonical_json(client_event(event))) > MAX_PDU_SIZE - ENVELOPE:
+            raise EventSizeError("event too large", unpersistable=True)
         before = dict(room.state)
         if local:
             context = FakeEventContext(before)

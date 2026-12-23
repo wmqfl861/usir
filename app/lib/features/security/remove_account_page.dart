@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/user_action.dart';
+import '../backup/backup_first.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import 'l10n/security_localizations.dart';
 
@@ -45,7 +47,10 @@ class _RemoveAccountPageState extends State<RemoveAccountPage> {
                 _remove.run(() => auth.logOut(keepMessages: false)),
           ),
         ],
-        children: [ActionError(action: _remove)],
+        children: [
+          BackupFirst(text: BackupLocalizations.of(context).backupFirstDelete),
+          ActionError(action: _remove),
+        ],
       ),
     );
   }

@@ -14,6 +14,8 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/reauth.dart';
+import '../backup/backup_first.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import '../communities/community_page.dart';
 import '../communities/community_parts.dart';
@@ -192,6 +194,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
             ),
           ],
         ),
+        BackupFirst(text: BackupLocalizations.of(context).backupFirstDelete),
         MessagesHere(
           keep: _keep,
           keepText: texts.securityMessagesKeepDelete,

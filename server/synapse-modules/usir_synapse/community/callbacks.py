@@ -10,18 +10,20 @@
 - ``on_new_event`` wakes the reconciler when a room of a local community changed, passes
   the member events of local spaces to ``applications``, which tells refused applicants,
   and those of spaces here and elsewhere to ``joins``, which undoes joins beyond a limit
-  that layer 1 did not get to see. It also tells ``crossings`` about joins. Synapse calls
-  it for every event once stored, local or not.
+  that layer 1 did not get to see. It also tells ``crossings`` about joins, and has the
+  devices of a member from another server asked for anew (``common.devices``). Synapse
+  calls it for every event once stored, local or not.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
 from usir_synapse.common.room_state import RoomState, state_of
+from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.applications import ApplicationNotices
@@ -53,7 +55,9 @@ _WATCHED = frozenset(
     }
 )
 #: Limits layer 1 applies to communities of other servers, which have their own.
-_NO_LIMITS = Limits(max_channels=10**6, min_retention_days=1, max_retention_days=10**6)
+_NO_LIMITS = Limits(
+    max_channels=10**6, max_muted=10**6, min_retention_days=1, max_retention_days=10**6
+)
 
 #: What a community's space says about it, and who made the room.
 _DESIRED_STATE = [*((t, None) for t in sorted(ev.DESIRED_TYPES)), (CREATE, "")]
@@ -75,11 +79,14 @@ class Callbacks:
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
         creating: Mapping[str, str | None],
+        classify: Callable[[str], Awaitable[RoomClass | None]],
+        recheck_devices: Callable[[Iterable[str]], Awaitable[None]],
         check_other_servers: Callable[[], bool] = lambda: True,
         joined: Callable[[str, str], None] = lambda room_id, user_id: None,
     ) -> None:
         """``creating``: the accounts with a community being created, and the number of the
-        request. ``joined(room_id, user_id)``: a join of a room of a local community is here."""
+        request. ``classify``: what a room of a community on another server is (``remote``).
+        ``joined(room_id, user_id)``: a join of a room of a local community is here."""
         self._reconciler = reconciler
         self._applications = applications
         self._joins = joins
@@ -90,6 +97,8 @@ class Callbacks:
         self._limits = limits
         self._clock_ms = clock_ms
         self._creating = creating
+        self._classify = classify
+        self._recheck_devices = recheck_devices
         self._check_other_servers = check_other_servers
         self._joined = joined
 
@@ -149,6 +158,7 @@ class Callbacks:
                 service_user_id=self._service,
                 limits=limits,
                 membership=membership,
+                now_ms=self._clock_ms(),
             )
         except Rejection as rejection:
             logger.info("refused %s from a local user: %s", event.type, rejection.reason)
@@ -221,6 +231,7 @@ class Callbacks:
         space_id = self._reconciler.space_of(event.room_id)
         if event.type == plan.MEMBER and space_id in (None, event.room_id):
             self._joins.member_event(event, here=space_id is not None)
+            await self._meet(event, here=space_id is not None)
         if space_id is None:
             return
         made_here = False
@@ -237,6 +248,22 @@ class Callbacks:
         else:
             scope = Scope(settings=True)
         self._reconciler.schedule(space_id, scope)
+
+    async def _meet(self, event: Any, *, here: bool) -> None:
+        """Whoever comes from another server into the space of a community, here or elsewhere,
+        may have a phone that this server was not told of (``common.devices``). Synapse shows
+        the join to the apps after this, and they ask for the devices then."""
+        user_id = event.get_state_key() or ""
+        if event.content.get("membership") != "join" or self._is_mine(user_id):
+            return
+        try:
+            room = None if here else await self._classify(event.room_id)
+            if here or (room is not None and room.kind is RoomKind.SPACE):
+                await self._recheck_devices([user_id])
+        except Exception as e:  # they are in all the same
+            logger.warning(
+                "the devices of a new member are not asked for anew: %s", type(e).__name__
+            )
 
 
 def _created_by_a_service(create: Any, service_user_id: str) -> bool:

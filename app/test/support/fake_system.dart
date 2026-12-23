@@ -69,6 +69,10 @@ class FakeSystem implements SystemServices {
   /// example.
   final Map<String, MockBackup> kept = {};
 
+  /// The names of the files that the user has kept and that are none of
+  /// those, such as texts, the latest last.
+  final List<String> keptTexts = [];
+
   /// How large those of them are that are not small, in bytes.
   final Map<String, int> sizes = {};
 
@@ -172,7 +176,12 @@ class FakeSystem implements SystemServices {
   Future<bool> keepFile(String path, {required String name}) async {
     _throwFileError();
     if (closesDialog) return false;
-    kept[name] = files[path]!;
+    switch (files[path]) {
+      case final backup?:
+        kept[name] = backup;
+      case null:
+        keptTexts.add(name);
+    }
     return true;
   }
 

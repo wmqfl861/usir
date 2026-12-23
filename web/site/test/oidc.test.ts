@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../../shared/constants.ts";
 import { appLink, type Browser, handBack, onAndroid } from "../src/oidc.ts";
-import { PAGES } from "../tools/pages.ts";
+import { DEFAULT_CONFIG } from "../tools/config.ts";
+import { sitePages } from "../tools/pages.ts";
 import { type Watch, watch } from "./guard.ts";
 
 const STATE = "oF5mE4tiJ9Ni8fSJwZq1Hk2bW3cXu7yRvL0sTgAeDpQ";
@@ -25,7 +26,7 @@ const ANDROID: Browser = {
 };
 
 function show(): void {
-  const page = PAGES.find((p) => p.file === "oidc.html");
+  const page = sitePages(DEFAULT_CONFIG).find((p) => p.file === "oidc.html");
   if (page === undefined) {
     throw new Error("no oidc.html");
   }
