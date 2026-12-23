@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'read_in_order.dart';
 import 'tokens.dart';
 import 'whole_text.dart';
 
@@ -54,20 +55,7 @@ class UsirPage extends StatelessWidget {
     final children = this.children;
     return Scaffold(
       appBar: AppBar(
-        title: switch (subtitle) {
-          null => WholeText(title, onOneLine: true),
-          final subtitle => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              WholeText(title, onOneLine: true),
-              DefaultTextStyle(
-                style: Theme.of(context).textTheme.bodySmall!
-                    .copyWith(color: UsirColors.of(context).muted),
-                child: FittedBox(fit: BoxFit.scaleDown, child: subtitle),
-              ),
-            ],
-          ),
-        },
+        title: _Title(title: title, subtitle: subtitle),
         actions: actions,
       ),
       body: Column(
@@ -85,7 +73,8 @@ class UsirPage extends StatelessWidget {
                       Gaps.xl + MediaQuery.paddingOf(context).bottom,
                     ),
                     itemCount: children!.length,
-                    itemBuilder: (context, index) => children[index],
+                    itemBuilder: (context, index) =>
+                        ReadInOrder(child: children[index]),
                     separatorBuilder: (context, index) =>
                         const SizedBox(height: Gaps.xl),
                   ),
@@ -95,6 +84,48 @@ class UsirPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The title in the bar of a page. Phones say the one that is there when the
+/// page opens. One that takes its place, such as the name of a chat that has
+/// loaded by now, is said because of this.
+class _Title extends StatefulWidget {
+  const _Title({required this.title, required this.subtitle});
+
+  final String title;
+  final Widget? subtitle;
+
+  @override
+  State<_Title> createState() => _TitleState();
+}
+
+class _TitleState extends State<_Title> {
+  bool _isAnother = false;
+
+  @override
+  void didUpdateWidget(_Title oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.title != oldWidget.title) _isAnother = true;
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: _isAnother,
+    child: switch (widget.subtitle) {
+      null => WholeText(widget.title, onOneLine: true),
+      final subtitle => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          WholeText(widget.title, onOneLine: true),
+          DefaultTextStyle(
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(color: UsirColors.of(context).muted),
+            child: FittedBox(fit: BoxFit.scaleDown, child: subtitle),
+          ),
+        ],
+      ),
+    },
+  );
 }
 
 /// Which step of how many: a row of dots, the past ones and the current one

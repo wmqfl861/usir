@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
 
-/// How far something long has come, such as an export or an upload.
+/// How far something long has come, such as an export or an upload. Screen
+/// readers say what is going on when it begins, and the numbers when the user
+/// goes there.
 class ProgressLine extends StatelessWidget {
   const ProgressLine({super.key, required this.label, this.value, this.detail});
 
@@ -22,23 +24,32 @@ class ProgressLine extends StatelessWidget {
     final colors = UsirColors.of(context);
     final texts = Theme.of(context).textTheme;
     return MergeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: Gaps.s,
-        children: [
-          Text(label, style: texts.bodyLarge),
-          LinearProgressIndicator(
-            value: value,
-            minHeight: 6,
-            borderRadius: BorderRadius.circular(3),
-            backgroundColor: colors.line,
-          ),
-          if (detail case final detail?)
-            Text(
-              detail,
-              style: texts.bodyMedium!.copyWith(color: colors.muted),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: Gaps.s,
+          children: [
+            Text(label, style: texts.bodyLarge),
+            LinearProgressIndicator(
+              value: value,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(3),
+              backgroundColor: colors.line,
             ),
-        ],
+            if (detail case final detail?)
+              Semantics(
+                // Part of the label, they would be said each time they
+                // change.
+                hint: detail,
+                excludeSemantics: true,
+                child: Text(
+                  detail,
+                  style: texts.bodyMedium!.copyWith(color: colors.muted),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

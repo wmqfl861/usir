@@ -25,6 +25,7 @@ import 'package:usir_app/shell/navigation.dart';
 import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
+import '../../support/read_aloud.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
 
@@ -193,7 +194,9 @@ void main() {
     testWidgets('everything comes over', (tester) async {
       final system = await open(tester, isNewPhone: true);
       expect(codeShown(tester), startsWith('usir://m#'));
-      expect(find.text('MOCKNEWPHONEAAAA'), findsOneWidget);
+      const id = 'MOCKNEWPHONEAAAA';
+      expect(find.text(id), findsOneWidget);
+      expect(spelledIn(tester, '这台手机的编号\n$id'), [id]);
       // It says what to tap, as it stands on the old phone.
       expect(find.textContaining('另一台手机正在登录'), findsOneWidget);
       expect(find.textContaining('“传到新手机”'), findsOneWidget);

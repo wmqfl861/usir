@@ -20,6 +20,7 @@ import 'package:usir_app/shell/system_services.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
+import '../../support/read_aloud.dart';
 import '../../support/taps.dart';
 import '../account/pages.dart';
 import '../me/pages.dart';
@@ -179,6 +180,17 @@ void main() {
       expect(systemOf(tester).copiedSecret, isNull);
       await tapOn(tester, key('madeUp.copy'));
       expect(systemOf(tester).copiedSecret, _shownKey(tester));
+    });
+
+    testWidgets('is read letter by letter, and apart from the rest', (
+      tester,
+    ) async {
+      await _signUp(tester);
+      await tapOn(tester, key('recovery.makeKey'));
+      final parts = _shownKey(tester).split(' ');
+      final shown = parts.join('\n');
+      expect(readAloud(tester), contains(shown));
+      expect(spelledIn(tester, shown), parts);
     });
 
     testWidgets('waits until the encryption of the account is there', (

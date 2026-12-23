@@ -177,6 +177,7 @@ class _SendToPhonePageState extends State<SendToPhonePage> {
                   leading: const Icon(Icons.smartphone_outlined),
                   title: texts.movingNewPhone,
                   subtitle: widget.deviceId,
+                  isCode: true,
                 ),
               ],
             ),

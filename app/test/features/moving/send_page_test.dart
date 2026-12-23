@@ -18,6 +18,7 @@ import 'package:usir_app/shell/system_services.dart';
 import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
+import '../../support/read_aloud.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
 
@@ -61,6 +62,7 @@ void main() {
     await _scan(tester);
     expect(find.text('全都传给这台手机？'), findsOneWidget);
     expect(find.text(newPhoneId), findsOneWidget);
+    expect(spelledIn(tester, '新手机的编号\n$newPhoneId'), [newPhoneId]);
     expect(find.textContaining('就能看你的全部消息'), findsOneWidget);
     expect(find.textContaining('登录你的账号'), findsNothing);
     // What somebody would tell who wants the user to scan their phone.

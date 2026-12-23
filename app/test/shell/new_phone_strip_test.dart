@@ -23,6 +23,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 
 import '../support/fake_system.dart';
 import '../support/page_goldens.dart';
+import '../support/read_aloud.dart';
 import '../support/taps.dart';
 
 const _other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
@@ -88,6 +89,15 @@ void main() {
     core.phone.showNewPhone(_other);
     await settle(tester);
     expect(_strip, findsOneWidget);
+  });
+
+  testWidgets('screen readers find it, too', (tester) async {
+    const strip = '另一台手机正在登录你的账号';
+    await _start(tester, _core());
+    expect(announced(tester), [strip]);
+    await tapOn(tester, key('tab.me'));
+    await tapOn(tester, key('me.profile'));
+    expect(readAloud(tester).take(3), [strip, '返回', '个人资料']);
   });
 
   testWidgets('opens the page about it, and makes room for that', (
