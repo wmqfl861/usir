@@ -56,7 +56,9 @@
 //! No request is retried inside the SDK (`RequestConfig::disable_retry`):
 //! its own retries wait up to 15 minutes on the real clock, while the
 //! caller retries with its [`usir_types::Clock`] and can show what is
-//! pending.
+//! pending. The requests go with an HTTP client of ours, which finds out that
+//! a connection is dead, and with which a sync that waits can be given up
+//! (`src/http.rs`).
 //!
 //! It never sends read receipts or typing notices. Synapse 1.167.0 sends an
 //! extra push with the unread count whenever a receipt changes the number of
@@ -103,6 +105,7 @@ mod convert;
 mod error;
 mod held;
 mod history;
+mod http;
 mod key_rules;
 mod pause;
 mod pushers;

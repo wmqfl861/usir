@@ -4983,8 +4983,10 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "futures",
  "getrandom 0.4.4",
+ "h2",
  "hkdf",
  "matrix-sdk",
  "matrix-sdk-base",

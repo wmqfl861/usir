@@ -72,19 +72,22 @@ class _NamePageState extends State<NamePage> {
             ),
           ],
           children: [
-            TextField(
-              key: const Key('name.field'),
-              controller: _name,
-              autofocus: true,
-              enabled: !_save.running,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                labelText: texts.meName,
-                helperText: texts.meNameHelper,
-                errorText: _isTooLong ? texts.meNameTooLong : null,
+            LabeledField(
+              label: texts.meName,
+              field: (label) => TextField(
+                key: const Key('name.field'),
+                controller: _name,
+                autofocus: true,
+                enabled: !_save.running,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  label: label,
+                  helperText: texts.meNameHelper,
+                  errorText: _isTooLong ? texts.meNameTooLong : null,
+                ),
+                onChanged: (_) => _save.clear(),
+                onSubmitted: (_) => _onSave(),
               ),
-              onChanged: (_) => _save.clear(),
-              onSubmitted: (_) => _onSave(),
             ),
             if (_save.error case final error?) ErrorNotice(error: error),
           ],

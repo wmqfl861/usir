@@ -68,6 +68,9 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs
 # Only features matrix-sdk enables anyway: one more feature would rebuild
 # matrix-sdk and everything above it. Bodies go through serde_json.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+# Only its error type: which requests a server has certainly not looked at
+# (usir-matrix/src/http.rs). The version is the one of hyper.
+h2 = { version = "0.4.21", default-features = false }
 
 # WP9 (usir-platform), Android only: the certificate verifier that reqwest uses
 # there, and the JNI crate it is written with. Both are already in the lock

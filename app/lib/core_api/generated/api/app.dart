@@ -59,11 +59,12 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// and on Android if the library was loaded without its Kotlin side.
   ///
   /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
-  /// process holds the archive, and with `USIR_ARCHIVE_STORAGE_FULL`
-  /// (`Conflict`) when the phone has no space left. Nothing is wrong
-  /// with the archive then: the app says why, tries again when the user
-  /// asks, and never offers to start over. An archive that cannot be
-  /// opened at all is no failure of this
+  /// process holds the archive, or when the app before this one in the
+  /// same process has not let go of it for ten seconds, and with
+  /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
+  /// left. Nothing is wrong with the archive then: the app says why, tries
+  /// again when the user asks, and never offers to start over. An archive
+  /// that cannot be opened at all is no failure of this
   /// ([`SessionPhase::ArchiveUnavailable`]).
   static Future<UsirApp> open({
     required AppConfig config,

@@ -124,31 +124,34 @@ class _AddressPageState extends State<AddressPage> {
             ),
           ],
           children: [
-            TextField(
-              key: const Key('address.field'),
-              controller: _address,
-              enabled: !_send.running,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              autofillHints: [
-                _isPhone ? AutofillHints.telephoneNumber : AutofillHints.email,
-              ],
-              keyboardType: _isPhone
-                  ? TextInputType.phone
-                  : TextInputType.emailAddress,
-              textInputAction: draft.asksForInviteCode
-                  ? TextInputAction.next
-                  : TextInputAction.done,
-              decoration: InputDecoration(
-                labelText: _isPhone
-                    ? texts.accountPhoneLabel
-                    : texts.accountEmailLabel,
+            LabeledField(
+              label: _isPhone
+                  ? texts.accountPhoneLabel
+                  : texts.accountEmailLabel,
+              field: (label) => TextField(
+                key: const Key('address.field'),
+                controller: _address,
+                enabled: !_send.running,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: [
+                  _isPhone
+                      ? AutofillHints.telephoneNumber
+                      : AutofillHints.email,
+                ],
+                keyboardType: _isPhone
+                    ? TextInputType.phone
+                    : TextInputType.emailAddress,
+                textInputAction: draft.asksForInviteCode
+                    ? TextInputAction.next
+                    : TextInputAction.done,
+                decoration: InputDecoration(label: label),
+                onChanged: (_) => _send.clear(),
+                onSubmitted: (_) {
+                  if (canGo && !draft.asksForInviteCode) _go();
+                },
               ),
-              onChanged: (_) => _send.clear(),
-              onSubmitted: (_) {
-                if (canGo && !draft.asksForInviteCode) _go();
-              },
             ),
             if (_isPhone && _address.text.trimLeft().startsWith(_mainlandChina))
               NoticeCard(text: texts.accountPhoneRealName),

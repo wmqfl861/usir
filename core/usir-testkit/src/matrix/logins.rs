@@ -27,13 +27,34 @@ pub(super) struct Login {
     pub(super) expired: bool,
 }
 
-/// The way to the server. Only logging in and out, the list of the devices and
-/// the server modules go by it.
+/// The way to the server. Only logging in and out, the list of the devices,
+/// syncs and the server modules go by it.
 #[derive(Default)]
 pub(super) struct Network {
     down: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
+}
+
+impl Network {
+    /// A request goes to the server.
+    pub(super) fn reach(&self) -> Result<()> {
+        match self.down {
+            true => Err(UsirError::network("the server cannot be reached")),
+            false => Ok(()),
+        }
+    }
+
+    /// The server's answer comes back, if the way is still there.
+    pub(super) fn bring_answer(&mut self) -> Result<()> {
+        self.reach()?;
+        let left = self.lose_answer_after.take();
+        if left == Some(0) {
+            return Err(UsirError::network("the answer was lost"));
+        }
+        self.lose_answer_after = left.map(|left| left - 1);
+        Ok(())
+    }
 }
 
 /// A takeover that is under way.
@@ -72,10 +93,11 @@ impl Server {
     }
 
     /// Ends the takeovers of new devices that have not been heard of for too
-    /// long: the accounts stay on their old devices.
-    pub(super) fn end_overdue_takeovers(&mut self) {
+    /// long: the accounts stay on their old devices. Answers whether there
+    /// were any.
+    pub(super) fn end_overdue_takeovers(&mut self) -> bool {
         if self.takeovers.is_empty() {
-            return;
+            return false;
         }
         let now = self.clock.now();
         let overdue: Vec<_> = self
@@ -84,9 +106,10 @@ impl Server {
             .filter(|(_, takeover)| takeover.deadline <= now)
             .map(|(user, takeover)| (user.clone(), takeover.new_device.clone()))
             .collect();
-        for (user, new_device) in overdue {
-            self.log_out(&user, |device| *device == new_device);
+        for (user, new_device) in &overdue {
+            self.log_out(user, |device| device == new_device);
         }
+        !overdue.is_empty()
     }
 
     fn has_devices(&self, user: &UserId) -> bool {
@@ -153,16 +176,9 @@ impl FakeMatrix {
 
     /// Has the server do `request`, as far as the network lets it.
     pub(crate) fn over_network<T>(&self, request: impl FnOnce() -> Result<T>) -> Result<T> {
-        if self.lock().network.down {
-            return Err(UsirError::network("the server cannot be reached"));
-        }
+        self.lock().network.reach()?;
         let answer = request();
-        let mut server = self.lock();
-        let left = server.network.lose_answer_after.take();
-        if left == Some(0) {
-            return Err(UsirError::network("the answer was lost"));
-        }
-        server.network.lose_answer_after = left.map(|left| left - 1);
+        self.lock().network.bring_answer()?;
         answer
     }
 

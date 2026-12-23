@@ -23,16 +23,19 @@ zeroize.workspace = true
 # The key of one Megolm message (room_keys.rs).
 hkdf.workspace = true
 sha2.workspace = true
-# PBKDF2 of secret storage on a blocking thread (recovery.rs); matrix-sdk
-# runs on Tokio anyway.
-tokio = { workspace = true, features = ["rt"] }
+# What the requests go with (http.rs).
+h2.workspace = true
+# PBKDF2 of secret storage on a blocking thread (recovery.rs), and giving up
+# a sync (http.rs); matrix-sdk runs on Tokio anyway.
+tokio = { workspace = true, features = ["rt", "sync"] }
 
 [dev-dependencies]
 usir-testkit.workspace = true
 base64.workspace = true
+bytes.workspace = true
 getrandom.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 
 [features]
 # Integration tests against the local development server

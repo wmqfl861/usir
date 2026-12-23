@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// How much a [UsirButton] stands out.
 enum ButtonRank {
@@ -100,7 +101,14 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Text(label, textAlign: TextAlign.center);
+    // Where labels start in line with a text above, all their lines do.
+    final alignment = TextButtonTheme.of(context).style?.alignment;
+    final text = WholeText(
+      label,
+      textAlign: alignment == AlignmentDirectional.centerStart
+          ? TextAlign.start
+          : TextAlign.center,
+    );
     final content = icon == null
         ? text
         : Row(

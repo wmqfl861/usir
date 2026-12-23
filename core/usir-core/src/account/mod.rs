@@ -27,26 +27,36 @@ mod tests;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Notify, watch};
 use usir_security::account_id::{self, AccountKind};
 use usir_security::stored_key;
 use usir_store::SqlArchive;
 use usir_types::archive::codes as archive_codes;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress};
-use usir_types::{Archive, Clock, DeviceId, Result, Rng, SecretStore, ServerApi, Servers, UserId, UsirError};
+use usir_types::{
+    Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, UserId, UsirError,
+};
 
 pub use self::device::{KeptLogin, kept_login};
-use self::file::AccountFile;
+use self::file::{AccountFile, Held};
 use self::places::{Kind, Place, Places};
+use crate::disk::blocking;
 
 /// The setting that has the [`LoginIdentity`]. It stays on this phone.
 const LOGIN_IDENTITY: &str = "device.login_identity";
 
+/// How long [`Account::open`] waits for whoever has the account open, and how
+/// long until it looks again.
+const OTHERS_LIMIT: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
+
 /// What an [`Account`] is made of.
+#[derive(Clone)]
 pub struct Parts {
     /// The app's data directory, which exists.
     pub data_dir: PathBuf,
@@ -119,6 +129,18 @@ pub struct State {
     pub archive: Option<Arc<SqlArchive>>,
     /// What this phone is logged in with, while it is.
     pub login: Option<Login>,
+    /// The phone that is taking the account over from this one right now, in
+    /// [`Phase::SignedIn`] only.
+    pub new_phone: Option<NewPhone>,
+}
+
+/// Another phone that has logged in to the account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPhone {
+    /// The device that it is.
+    pub device_id: DeviceId,
+    /// The name it gave itself, if any. It proves nothing.
+    pub name: Option<String>,
 }
 
 /// An account and its server.
@@ -155,6 +177,7 @@ impl State {
             account: None,
             archive: None,
             login: None,
+            new_phone: None,
         }
     }
 
@@ -165,6 +188,7 @@ impl State {
             account,
             archive: None,
             login: None,
+            new_phone: None,
         }
     }
 
@@ -174,12 +198,13 @@ impl State {
             phase: Phase::ReadOnly,
             reason: Some(reason),
             login: None,
+            new_phone: None,
             ..self
         }
     }
 
     /// Whether this phone is logged in as `device`.
-    fn is_logged_in_as(&self, device: &DeviceId) -> bool {
+    pub(crate) fn is_logged_in_as(&self, device: &DeviceId) -> bool {
         self.login.as_ref().is_some_and(|login| login.device_id == *device)
     }
 }
@@ -240,9 +265,8 @@ struct Inner {
     rng: Arc<dyn Rng>,
     /// Where the changes run, and what goes on in the background.
     runtime: Handle,
-    /// What is in `account.json`; `None` when that cannot be read. Whoever
-    /// changes the account holds this from the first look to the end.
-    file: Mutex<Option<AccountFile>>,
+    /// What is in `account.json`.
+    file: Arc<Held>,
     /// Only whoever holds `file` changes it, after the file is written.
     state: watch::Sender<State>,
     /// The phone is back: what waits for its time does not wait any longer.
@@ -258,9 +282,25 @@ impl Account {
     /// (`USIR_ARCHIVE_BUSY`, `USIR_ARCHIVE_STORAGE_FULL`, the phone's secure
     /// storage).
     ///
+    /// Waits a while for an account that is open elsewhere: the app before
+    /// this one, in the same process, may still have to finish something.
+    ///
     /// To be called on the tokio runtime on which everything of the account
-    /// is to run. A process opens a data directory once.
+    /// is to run.
     pub async fn open(parts: Parts) -> Result<Self> {
+        let clock = Arc::clone(&parts.clock);
+        let give_up = clock.now().saturating_add(OTHERS_LIMIT);
+        loop {
+            match Self::try_open(parts.clone()).await {
+                Err(e) if e.code == archive_codes::BUSY && clock.now() < give_up => clock.sleep(LOOK_AGAIN).await,
+                opened => return opened,
+            }
+        }
+    }
+
+    async fn try_open(parts: Parts) -> Result<Self> {
+        let data_dir = parts.data_dir.clone();
+        let data_dir = blocking("find the data directory", move || data_dir.canonicalize()).await?;
         let inner = Arc::new(Inner {
             places: Places::new(&parts.data_dir, &parts.secrets, &parts.rng),
             servers: parts.servers,
@@ -269,11 +309,14 @@ impl Account {
             clock: parts.clock,
             rng: parts.rng,
             runtime: Handle::current(),
-            file: Mutex::new(None),
+            file: file::held(data_dir),
             state: watch::Sender::new(State::signed_out(None)),
             awake: Arc::default(),
         });
-        let mut held = inner.file.lock().await;
+        let mut held = inner.file.try_lock().map_err(|_| {
+            let message = "the account is about to change in this process";
+            UsirError::new(ErrorKind::Unavailable, archive_codes::BUSY, message)
+        })?;
         let state = match inner.places.read().await? {
             Ok(file) => {
                 let state = inner.look_at(&file).await?;
@@ -282,7 +325,10 @@ impl Account {
                 let _ = inner.forget_key(&mut held).await;
                 state
             }
-            Err(reason) => State::unavailable(None, reason),
+            Err(reason) => {
+                *held = None;
+                State::unavailable(None, reason)
+            }
         };
         inner.state.send_replace(state);
         drop(held);
@@ -406,6 +452,19 @@ impl Account {
         }
     }
 
+    /// The server says that `phone` is taking the account over from `device`,
+    /// or that none is. Nothing happens unless this phone is that device.
+    pub(crate) async fn set_new_phone(&self, device: &DeviceId, phone: Option<NewPhone>) {
+        let _held = self.inner.file.lock().await;
+        self.inner.state.send_if_modified(|now| {
+            let is_news = now.phase == Phase::SignedIn && now.is_logged_in_as(device) && now.new_phone != phone;
+            if is_news {
+                now.new_phone = phone;
+            }
+            is_news
+        });
+    }
+
     /// The server said, when the user logged in again as `identity`, that
     /// this account was deleted (`M_USER_DEACTIVATED`). Nothing happens
     /// unless the account here logs in that way.
@@ -457,6 +516,7 @@ impl Inner {
             account: Some(known),
             archive: Some(archive),
             login: None,
+            new_phone: None,
         };
         if let Some(reason) = file.ended {
             return Ok(state.read_only(reason));

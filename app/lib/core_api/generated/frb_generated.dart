@@ -25364,10 +25364,14 @@ class ConversationImpl extends RustOpaque implements Conversation {
         messageId: messageId,
       );
 
-  /// The bytes of an image or a voice message that is on this phone
-  /// ([`AttachmentState::Local`]). Fails with `USIR_CLIENT_NOT_FOUND` when
-  /// it is not, and with `USIR_CLIENT_INVALID_INPUT` for any other file,
-  /// which may be too large for the memory: that one the app exports.
+  /// The bytes of an image or a voice message that is on this phone. One
+  /// that the user sent from this phone is here from the moment
+  /// [`Self::send`] has given its ID, whatever its [`AttachmentState`] is.
+  /// One of others, and an own one from before this phone, is here once it
+  /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
+  /// it is not here, also once the message was taken back or deleted, and
+  /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
+  /// large for the memory: that one the app exports.
   Future<Uint8List> media({required String messageId}) => RustLib.instance.api
       .crateApiConversationConversationMedia(that: this, messageId: messageId);
 

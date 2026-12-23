@@ -15,7 +15,7 @@ use usir_core::{FileSecretStore, MatrixDevices};
 use usir_testkit::block_on;
 use usir_testkit::server_api::conformance::{log_in_with_key, sign_up_with_key};
 use usir_types::Archive;
-use usir_types::archive::{Mutation, codes};
+use usir_types::archive::Mutation;
 use usir_types::server_api::FoundServer;
 
 use super::*;
@@ -55,24 +55,18 @@ impl Phone {
 
     /// The app starts.
     pub(super) async fn open(&self) -> Account {
-        loop {
-            let parts = Parts {
-                data_dir: self.dir.path().to_owned(),
-                servers: self.server.clone(),
-                devices: Arc::new(MatrixDevices::new(Arc::new(SystemClock))),
-                secrets: Arc::new(FileSecretStore::new(self.dir.path().join("secrets"))),
-                clock: Arc::new(SystemClock),
-                rng: Arc::new(OsRng),
-            };
-            match Account::open(parts).await {
-                // What was open before has not ended yet.
-                Err(busy) if busy.code == codes::BUSY => SystemClock.sleep(Duration::from_millis(20)).await,
-                opened => return opened.unwrap(),
-            }
-        }
+        let parts = Parts {
+            data_dir: self.dir.path().to_owned(),
+            servers: self.server.clone(),
+            devices: Arc::new(MatrixDevices::new(Arc::new(SystemClock))),
+            secrets: Arc::new(FileSecretStore::new(self.dir.path().join("secrets"))),
+            clock: Arc::new(SystemClock),
+            rng: Arc::new(OsRng),
+        };
+        Account::open(parts).await.unwrap()
     }
 
-    async fn enter(&self, account: &Account, granted: &LoginResult) {
+    pub(super) async fn enter(&self, account: &Account, granted: &LoginResult) {
         let entered = account.enter(&self.server.address, granted, &LoginIdentity::Key);
         entered.await.unwrap();
     }
@@ -145,9 +139,8 @@ fn a_mail_makes_an_account_that_stays() {
 
         // The app starts again: the same device, with the same stores.
         let account = phone.open().await;
-        let state = account.state();
-        assert_eq!(stands(&state), (Phase::SignedIn, None));
-        let login = state.login.unwrap();
+        assert_eq!(stands(&account.state()), (Phase::SignedIn, None));
+        let login = account.state().login.unwrap();
         assert_eq!(login.device_id, device);
         login.device.matrix.sync_once(Duration::ZERO).await.unwrap();
         assert_eq!(login.server.takeover().await.unwrap(), None);

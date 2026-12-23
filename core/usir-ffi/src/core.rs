@@ -6,17 +6,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use futures::StreamExt;
-use futures::stream::{self, BoxStream};
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
-use usir_core::{HttpServers, KeyBackup, MatrixDevices, OsRng, SystemClock};
+use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, SystemClock};
 use usir_notify::push::{Gateway, Registration};
-use usir_types::{Clock, Connectivity, NetworkState, SecretStore, UsirError};
+use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, UsirError};
 
-use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice, SessionState};
+use crate::api::app::{AppConfig, Connection, HostServices, NetworkKind, Notice, SessionState};
 use crate::frb_generated::StreamSink;
 use crate::measure::Measurements;
 use crate::session;
@@ -32,48 +30,29 @@ pub(crate) struct Core {
     pub(crate) logins: Logins,
     pub(crate) key_backup: KeyBackup,
     pub(crate) push: Registration,
+    _registering: Working,
+    /// Whether the app is in front, and the network.
+    phone: Host,
+    /// Syncs for whoever is logged in.
+    online: Online,
     pub(crate) clock: Arc<dyn Clock>,
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
     pub(crate) runtime: Handle,
-    network: Network,
     state: Mutex<CoreState>,
 }
 
 struct CoreState {
     notices: Vec<Notice>,
     notice_sinks: Vec<StreamSink<Vec<Notice>>>,
-    foreground: bool,
 }
 
-/// The phone's network, as the app says it.
-struct Network(watch::Sender<NetworkState>);
+/// Something that can stop anywhere, and does when this is dropped.
+struct Working(AbortHandle);
 
-impl Connectivity for Network {
-    fn current(&self) -> NetworkState {
-        *self.0.borrow()
-    }
-
-    fn subscribe(&self) -> BoxStream<'static, NetworkState> {
-        let mut states = self.0.subscribe();
-        states.mark_changed();
-        let states = stream::unfold(states, |mut states| async {
-            states.changed().await.ok()?;
-            let state = *states.borrow_and_update();
-            Some((state, states))
-        });
-        states.boxed()
-    }
-}
-
-impl From<NetworkKind> for NetworkState {
-    fn from(network: NetworkKind) -> Self {
-        match network {
-            NetworkKind::None => Self::Offline,
-            NetworkKind::Wifi => Self::Wifi,
-            NetworkKind::Cellular => Self::Cellular,
-            NetworkKind::Unknown => Self::Other,
-        }
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -99,13 +78,10 @@ impl Core {
         let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
         let rng = parts.rng.clone();
         let account = Account::open(parts).await?;
-        let network = Network(watch::Sender::new(host.network.into()));
-        let gateway = Gateway::default();
-        let (push, work) = Registration::new(gateway, account.clone(), secrets.clone(), clock.clone(), &network);
-        let runtime = Handle::current();
-        // Ends with the core library.
-        runtime.spawn(work);
-        let foreground = host.foreground;
+        let phone = Host::new(lifecycle(host.foreground), host.network.into());
+        let online = Online::start(&account, &phone, clock.clone(), rng.clone());
+        let (gateway, runtime) = (Gateway::default(), Handle::current());
+        let (push, work) = Registration::new(gateway, account.clone(), secrets.clone(), clock.clone(), &phone);
         Ok(Self {
             config,
             host,
@@ -115,13 +91,14 @@ impl Core {
             key_backup: KeyBackup::new(&account, clock.clone(), rng),
             account,
             push,
+            _registering: Working(runtime.spawn(work).abort_handle()),
+            phone,
+            online,
             clock,
             runtime,
-            network,
             state: Mutex::new(CoreState {
                 notices: Vec::new(),
                 notice_sinks: Vec::new(),
-                foreground,
             }),
         })
     }
@@ -144,6 +121,14 @@ impl Core {
             .spawn(session::follow(self.account.states(), session::session_state, listener));
     }
 
+    /// Sends how the connection is now, then every change, like
+    /// [`Self::subscribe_session`].
+    pub(crate) fn subscribe_connection(&self, sink: StreamSink<Connection>) {
+        let listener = move |connection| sink.add(connection).is_ok();
+        self.runtime
+            .spawn(session::follow(self.online.connection(), |now| (*now).into(), listener));
+    }
+
     /// Sends the current notices, then the whole list on every change.
     pub(crate) fn subscribe_notices(&self, sink: StreamSink<Vec<Notice>>) {
         let mut state = self.lock();
@@ -153,26 +138,35 @@ impl Core {
     }
 
     pub(crate) fn set_foreground(&self, foreground: bool) {
-        let before = std::mem::replace(&mut self.lock().foreground, foreground);
-        if foreground && !before {
-            self.account.wake();
-        }
+        self.phone.set_lifecycle(lifecycle(foreground));
     }
 
     pub(crate) fn set_network(&self, network: NetworkKind) {
-        let network = NetworkState::from(network);
-        let changed = self
-            .network
-            .0
-            .send_if_modified(|now| std::mem::replace(now, network) != network);
-        if changed && network.is_online() {
-            self.account.wake();
-        }
+        self.phone.set_network(network.into());
     }
 
     #[cfg(test)]
-    pub(crate) fn host_state(&self) -> (bool, NetworkState) {
-        (self.lock().foreground, self.network.current())
+    pub(crate) fn host_state(&self) -> (LifecycleState, NetworkState) {
+        use usir_types::{AppLifecycle, Connectivity};
+        (AppLifecycle::current(&self.phone), Connectivity::current(&self.phone))
+    }
+}
+
+fn lifecycle(foreground: bool) -> LifecycleState {
+    match foreground {
+        true => LifecycleState::Foreground,
+        false => LifecycleState::Background,
+    }
+}
+
+impl From<NetworkKind> for NetworkState {
+    fn from(network: NetworkKind) -> Self {
+        match network {
+            NetworkKind::None => Self::Offline,
+            NetworkKind::Wifi => Self::Wifi,
+            NetworkKind::Cellular => Self::Cellular,
+            NetworkKind::Unknown => Self::Other,
+        }
     }
 }
 

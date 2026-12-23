@@ -202,4 +202,45 @@ void main() {
     await settle(tester);
     expect(find.text('这台手机没有能用的相机'), findsOneWidget);
   });
+
+  testWidgets('scrolls together with the texts when they are large', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone;
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+
+    for (final camera in [CameraState.running, CameraState.notAllowed]) {
+      await tester.pumpWidget(
+        SystemScope(
+          key: ValueKey(camera),
+          system: FakeSystem()..camera = camera,
+          child: UsirFrame(
+            locale: const Locale('zh'),
+            home: Scaffold(
+              body: ScannerBody(
+                scanner: CodeScanner(onCode: (_) {}),
+                below: const Column(
+                  children: [
+                    SizedBox(height: 600),
+                    Text('last', key: Key('last')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(key('last').hitTestable(), findsNothing, reason: camera.name);
+
+      // On the picture, or on why there is none.
+      await tester.dragFrom(const Offset(160, 160), const Offset(0, -3000));
+      await settle(tester);
+      expect(key('last').hitTestable(), findsOneWidget, reason: camera.name);
+    }
+  });
 }

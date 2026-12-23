@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// A page below the tabs: a title bar and a list of sections, notices and
 /// buttons, with the same distances on every page.
@@ -27,7 +28,8 @@ class UsirPage extends StatelessWidget {
     required Widget this.body,
   }) : children = null;
 
-  /// The title in the bar.
+  /// The title in the bar. There it has only one line, so it gets smaller
+  /// rather than losing its end.
   final String title;
 
   /// A line below the title, for what the user has to see all the time. It
@@ -53,11 +55,11 @@ class UsirPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: switch (subtitle) {
-          null => Text(title),
+          null => WholeText(title, onOneLine: true),
           final subtitle => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title),
+              WholeText(title, onOneLine: true),
               DefaultTextStyle(
                 style: Theme.of(context).textTheme.bodySmall!
                     .copyWith(color: UsirColors.of(context).muted),

@@ -352,6 +352,8 @@ mod tests {
         assert_eq!(app.state(&archive), ArchiveMeasurement::RestartNeeded);
         assert_eq!(app.look(archive.clone()).err().unwrap().code, codes::RESTART_NEEDED);
 
+        // The app ends, and starts again.
+        drop(app);
         let app = Measurements::default();
         assert_eq!(app.state(&archive), ArchiveMeasurement::Ready);
         let task = app.look(archive.clone()).unwrap();

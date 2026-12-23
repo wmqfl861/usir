@@ -4,6 +4,10 @@
 //! phone and where its data is. What it says is so, and whatever lies beside
 //! it that it does not name is left over (`places`).
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::server_api::ServerAddress;
@@ -72,6 +76,28 @@ pub(super) struct PendingTakeover {
     /// Whether messages of the account were here before the login. They stay
     /// when the takeover comes to nothing.
     pub(super) had_messages: bool,
+}
+
+/// What the file of a data directory says; `None` when it cannot be read.
+/// Whoever changes the account holds this from the first look to the end.
+///
+/// A process has one for each directory: when the app is shown anew while the
+/// one before it is still logging in, the new one has to wait, or it would
+/// take the places of that login for left over.
+pub(super) type Held = tokio::sync::Mutex<Option<AccountFile>>;
+
+/// The one for `data_dir`, which is a canonical path.
+pub(super) fn held(data_dir: PathBuf) -> Arc<Held> {
+    static ALL: Mutex<BTreeMap<PathBuf, Weak<Held>>> = Mutex::new(BTreeMap::new());
+
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|_, held| held.strong_count() > 0);
+    let known = all.get(&data_dir).and_then(Weak::upgrade);
+    known.unwrap_or_else(|| {
+        let held = Arc::default();
+        all.insert(data_dir, Arc::downgrade(&held));
+        held
+    })
 }
 
 impl AccountFile {

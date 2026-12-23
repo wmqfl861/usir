@@ -9,6 +9,7 @@ import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_files.dart';
@@ -78,7 +79,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
 
   void _goOn() {
     if (_message.content case MessageContent_Image(:final file)) {
-      switch (file.state) {
+      switch (stateHere(_message, file)) {
         case AttachmentState_Remote() || AttachmentState_Failed():
           // Opening the page asks for it, once.
           if (!_asked) _fetch();
@@ -135,7 +136,10 @@ class _MessageImagePageState extends State<MessageImagePage> {
       ),
       body: Builder(
         builder: (context) => switch (_message.content) {
-          MessageContent_Image(:final file) => _shown(context, file.state),
+          MessageContent_Image(:final file) => _shown(
+            context,
+            stateHere(_message, file),
+          ),
           _ => PagePlaceholder(
             icon: Icons.hide_image_outlined,
             title: ConversationLocalizations.of(context).conversationImageGone,

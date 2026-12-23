@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
+import 'package:usir_app/shell/voice.dart';
 
 /// A phone that has everything, and remembers what the app asked it for.
 class FakeSystem implements SystemServices {
@@ -118,6 +119,28 @@ class FakeSystem implements SystemServices {
 
   /// The camera that the app has open, if any.
   FakeCamera? openedCamera;
+
+  /// Whether the user lets the app use the microphone.
+  MicrophoneAccess microphone = MicrophoneAccess.allowed;
+
+  /// How often the app asked for it.
+  int microphoneAsked = 0;
+
+  /// The microphone starts once this is completed, if there is one.
+  Completer<void>? microphoneStart;
+
+  /// What starting to record fails with.
+  UsirError? recordError;
+
+  /// The recording that goes on now, if any.
+  FakeRecorder? recorder;
+
+  /// The voice message that was opened last, until the app closes it.
+  FakeVoicePlayer? player;
+
+  /// Whether the phone needs a moment before it plays one:
+  /// [FakeVoicePlayer.state] says so until the test changes that.
+  bool playsLater = false;
 
   /// Whether the phone opens the settings of the app.
   bool hasAppSettings = true;
@@ -271,6 +294,33 @@ class FakeSystem implements SystemServices {
   }
 
   @override
+  Future<MicrophoneAccess> askForMicrophone() async {
+    microphoneAsked++;
+    return microphone;
+  }
+
+  @override
+  Future<VoiceRecorder> recordVoice({required String to}) async {
+    if (recorder != null) throw StateError('the app records already');
+    await microphoneStart?.future;
+    if (recordError case final error?) throw error;
+    _silence();
+    written[to] = Uint8List(1);
+    return recorder = FakeRecorder._(this, to);
+  }
+
+  @override
+  VoicePlayer openVoice(Uint8List sound) {
+    _silence();
+    return player = FakeVoicePlayer._(this, sound);
+  }
+
+  /// Pauses what plays.
+  void _silence() {
+    if (player?.state.value == VoicePlayerState.playing) player!.pause();
+  }
+
+  @override
   Future<bool> openAppSettings() async {
     if (hasAppSettings) appSettingsOpened++;
     return hasAppSettings;
@@ -331,6 +381,90 @@ class FakeCamera implements CodeCamera {
     _system.openedCamera = null;
     _codes.close();
     state.dispose();
+  }
+}
+
+/// The microphone of a [FakeSystem] while it records.
+class FakeRecorder implements VoiceRecorder {
+  FakeRecorder._(this._system, this.path);
+
+  final FakeSystem _system;
+
+  /// The file that it records into.
+  final String path;
+
+  final _loudness = StreamController<int>(sync: true);
+  int _heard = 0;
+
+  /// What [stop] fails with.
+  UsirError? error;
+
+  /// The user speaks for [time].
+  void hear(Duration time, {int Function(int tenth)? loudness}) {
+    for (var left = time.inMilliseconds ~/ 100; left > 0; left--) {
+      if (_loudness.isClosed) return;
+      final tenth = _heard++;
+      _loudness.add(loudness?.call(tenth) ?? 60);
+    }
+  }
+
+  /// The phone ends the recording, because a call comes in for example.
+  void breakOff() {
+    if (_system.recorder == this) _system.recorder = null;
+    _loudness.close();
+  }
+
+  @override
+  Stream<int> get loudness => _loudness.stream;
+
+  @override
+  Future<Duration> stop() async {
+    breakOff();
+    if (error case final error?) throw error;
+    return Duration(milliseconds: _heard * 100);
+  }
+}
+
+/// The loudspeaker of a [FakeSystem] while it plays a voice message.
+class FakeVoicePlayer implements VoicePlayer {
+  FakeVoicePlayer._(this._system, this.sound)
+    : state = ValueNotifier(
+        _system.playsLater
+            ? VoicePlayerState.preparing
+            : VoicePlayerState.playing,
+      );
+
+  final FakeSystem _system;
+
+  /// What it plays.
+  final Uint8List sound;
+
+  @override
+  final ValueNotifier<VoicePlayerState> state;
+
+  @override
+  final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
+
+  @override
+  Duration? length;
+
+  @override
+  void play() {
+    if (_system.player != this) _system._silence();
+    state.value = VoicePlayerState.playing;
+  }
+
+  @override
+  void pause() => state.value = VoicePlayerState.paused;
+
+  /// It has played all of it.
+  void end() => state.value = VoicePlayerState.ended;
+
+  @override
+  void close() {
+    if (_system.player == this) _system.player = null;
+    state.dispose();
+    position.dispose();
   }
 }
 

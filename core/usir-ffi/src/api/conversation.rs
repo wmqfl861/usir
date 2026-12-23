@@ -636,9 +636,9 @@ pub enum SendState {
     /// ([`Conversation::answer_server_question`]). It waits meanwhile, and
     /// goes without the server when the peer comes first.
     AsksForServer,
-    /// It left this phone. In a channel it is on the server, and this is the
-    /// last state; in a private chat the peer's phone has not confirmed it
-    /// yet.
+    /// It left this phone, all of its file too. In a channel it is on the
+    /// server, and this is the last state; in a private chat the peer's phone
+    /// has not confirmed it yet.
     Sent,
     /// Private chats: the peer's phone has it. Whether the peer has read it
     /// nobody learns.
@@ -946,10 +946,14 @@ impl Conversation {
         Err(self.not_yet())
     }
 
-    /// The bytes of an image or a voice message that is on this phone
-    /// ([`AttachmentState::Local`]). Fails with `USIR_CLIENT_NOT_FOUND` when
-    /// it is not, and with `USIR_CLIENT_INVALID_INPUT` for any other file,
-    /// which may be too large for the memory: that one the app exports.
+    /// The bytes of an image or a voice message that is on this phone. One
+    /// that the user sent from this phone is here from the moment
+    /// [`Self::send`] has given its ID, whatever its [`AttachmentState`] is.
+    /// One of others, and an own one from before this phone, is here once it
+    /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
+    /// it is not here, also once the message was taken back or deleted, and
+    /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
+    /// large for the memory: that one the app exports.
     pub async fn media(&self, message_id: String) -> Result<Vec<u8>, UsirError> {
         let _ = message_id;
         Err(self.not_yet())

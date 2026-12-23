@@ -229,6 +229,7 @@ impl Inner {
             }),
             archive: Some(archive),
             login: Some(login),
+            new_phone: None,
         };
         Ok(Entered {
             entry,

@@ -10,7 +10,9 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
+import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
+import '../../shell/voice.dart';
 import '../common/common.dart';
 import 'action_problem.dart';
 import 'anchored_list.dart';
@@ -27,6 +29,7 @@ import 'opened_conversation.dart';
 import 'text_page.dart';
 import 'timeline.dart';
 import 'timeline_lines.dart';
+import 'voice_playback.dart';
 
 /// The messages of a private chat or a channel, with the field for writing
 /// below them: the body of a page.
@@ -143,6 +146,14 @@ class _OpenedState extends State<_Opened>
   );
   final _input = GlobalKey<InputBarState>();
 
+  @override
+  late final voices = VoicePlayback(
+    conversation,
+    find: (messageId) => _window?.message(messageId),
+    after: (messageId) => _window?.after(messageId),
+    onError: (error) => _do(() => throw error),
+  );
+
   /// What the user does with a message.
   final _action = UserAction();
 
@@ -220,6 +231,7 @@ class _OpenedState extends State<_Opened>
       ..save()
       ..dispose();
     _states.cancel();
+    voices.dispose();
     _window?.dispose();
     _action.dispose();
     _atEnd.dispose();
@@ -252,9 +264,10 @@ class _OpenedState extends State<_Opened>
         return;
       }
       _window?.dispose();
-      _window = window;
+      _window = window?..addListener(voices.look);
       _list = GlobalKey();
     });
+    voices.look();
     if (failure != null) return _tellNotThere(failure);
     if (mark) _mark(window?.place.messageId);
   }
@@ -391,6 +404,10 @@ class _OpenedState extends State<_Opened>
       _do(() => conversation.cancelDownload(messageId: message.messageId));
 
   @override
+  void playVoice(MessageView message) =>
+      voices.play(SystemScope.of(context), message);
+
+  @override
   void fillGap(String gapId) => _window?.fillGap(gapId);
 
   @override
@@ -427,6 +444,14 @@ class _OpenedState extends State<_Opened>
           ?widget.view.above?.call(context, this),
           Expanded(child: _messages(context)),
           ActionProblem(action: _action, describe: describe),
+          // The phone would fall asleep in the middle of a long one.
+          ListenableBuilder(
+            listenable: voices,
+            builder: (context, _) =>
+                voices.player?.state.value == VoicePlayerState.playing
+                ? const KeepScreenOn(child: SizedBox.shrink())
+                : const SizedBox.shrink(),
+          ),
           if (!widget.view.writes)
             SizedBox(height: MediaQuery.paddingOf(context).bottom)
           else if (state != null)

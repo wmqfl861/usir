@@ -866,6 +866,49 @@ void main() {
       expect(find.text('2 MB'), findsOneWidget);
     });
 
+    testWidgets('of the user stop when they come back, not when they leave', (
+      tester,
+    ) async {
+      MessageView own(String id, AttachmentState state, SendState sending) =>
+          outgoing(
+            id,
+            '',
+            content: MessageContent.file(file: AttachmentInfo(state: state)),
+            sending: sending,
+          );
+      final conversation = _conversation([
+        item(
+          own(
+            'leaves',
+            const AttachmentState.transferring(),
+            const SendState.sending(),
+          ),
+        ),
+        item(
+          own(
+            'failed',
+            const AttachmentState.failed(error: offline),
+            const SendState.failed(error: offline),
+          ),
+        ),
+        item(
+          own('old', const AttachmentState.remote(), const SendState.sent()),
+        ),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      expect(key('message.cancelDownload'), findsNothing);
+      expect(find.text('没有下载成功'), findsNothing);
+      await _tap(tester, key('message.download'));
+      await _tap(
+        tester,
+        find.descendant(
+          of: bubble('old'),
+          matching: key('message.cancelDownload'),
+        ),
+      );
+      expect(key('message.download'), findsOneWidget);
+    });
+
     testWidgets('an image that did not come can be tried again', (
       tester,
     ) async {

@@ -23,25 +23,8 @@ import '../../support/opened_page.dart' show agree, belowPage, refuse;
 import '../../support/pictures.dart';
 import 'conversations.dart';
 
-/// Remembers what the app handed over.
-class _Conversation extends MockConversation {
-  _Conversation({super.items, super.route, super.fetch})
-    : super('chat', clock: () => pictureTime.millisecondsSinceEpoch);
-
-  final List<NewMessage> sent = [];
-
-  /// What a message waits for before it is taken over, if anything.
-  Completer<void>? taking;
-
-  @override
-  Future<String> send({required NewMessage message}) async {
-    await taking?.future;
-    final id = await super.send(message: message);
-    sent.add(message);
-    return id;
-  }
-
-  /// The pictures among [sent]: which copy, and whether the original.
+extension on SendingConversation {
+  /// The pictures that were sent: which copy, and whether the original.
   List<(String, bool)> get pictures => [
     for (final message in sent)
       if (message.content case NewContent_Image(:final path, :final original))
@@ -69,13 +52,13 @@ const _unreadable = UsirError(
 final _field = find.byType(TextField);
 final _plus = key('input.attach');
 
-Future<_Conversation> _open(
+Future<SendingConversation> _open(
   WidgetTester tester, {
   FileRoute route = const FileRoute(),
   Future<void> Function()? fetch,
   bool channel = false,
 }) async {
-  final conversation = _Conversation(
+  final conversation = SendingConversation(
     items: chatter(40),
     route: route,
     fetch: fetch,
@@ -154,7 +137,7 @@ void _paint(Canvas canvas, (int, int) shape, Color sky) {
 
 /// The page of a private chat whose files go through a relay.
 Widget _chat() => conversationPage(
-  _Conversation(
+  SendingConversation(
     items: chatter(5),
     route: _by(MessagePath.relayed, megabytes: 100),
   ),
