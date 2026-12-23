@@ -64,6 +64,7 @@ List<Notice> demoNotices() => [
     (NoticeKind.report, DemoCommunity.translation.id),
     (NoticeKind.identityChanged, 'demo-chat-fangxiao'),
     (NoticeKind.operatorAnnouncement, 'demo-announcement'),
+    (NoticeKind.reportUnanswered, DemoCommunity.games.id),
   ].indexed)
     Notice(
       id: 'demo-notice-$index',

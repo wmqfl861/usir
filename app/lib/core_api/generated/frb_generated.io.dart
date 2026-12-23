@@ -16,6 +16,7 @@ import 'api/diagnostics.dart';
 import 'api/directory.dart';
 import 'api/error.dart';
 import 'api/push.dart';
+import 'api/reports.dart';
 import 'api/security.dart';
 import 'api/selfcheck.dart';
 import 'api/settings.dart';
@@ -112,6 +113,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_ReauthPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauthPtr;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_ReportsApiPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApiPtr;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_SecurityApiPtr => wire
@@ -247,6 +252,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   Reauth
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    dynamic raw,
+  );
+
+  @protected
+  ReportsApi
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
     dynamic raw,
   );
 
@@ -395,6 +406,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReportsApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    dynamic raw,
+  );
+
+  @protected
   SecurityApi
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     dynamic raw,
@@ -539,6 +556,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReportsApi
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    dynamic raw,
+  );
+
+  @protected
   SecurityApi
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     dynamic raw,
@@ -625,6 +648,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<List<Notice>> dco_decode_StreamSink_list_notice_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<List<ReceivedReportListDiff>>
+  dco_decode_StreamSink_list_received_report_list_diff_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<SentReport>> dco_decode_StreamSink_list_sent_report_Sse(
     dynamic raw,
   );
 
@@ -776,6 +808,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  ChannelMessage dco_decode_box_autoadd_channel_message(dynamic raw);
+
+  @protected
   ChannelWait dco_decode_box_autoadd_channel_wait(dynamic raw);
 
   @protected
@@ -902,6 +937,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticePlace dco_decode_box_autoadd_notice_place(dynamic raw);
 
   @protected
+  OperatorReport dco_decode_box_autoadd_operator_report(dynamic raw);
+
+  @protected
+  OperatorReportTarget dco_decode_box_autoadd_operator_report_target(
+    dynamic raw,
+  );
+
+  @protected
   OwnProfile dco_decode_box_autoadd_own_profile(dynamic raw);
 
   @protected
@@ -915,6 +958,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuotedMessage dco_decode_box_autoadd_quoted_message(dynamic raw);
+
+  @protected
+  ReceivedReport dco_decode_box_autoadd_received_report(dynamic raw);
+
+  @protected
+  ReportPerson dco_decode_box_autoadd_report_person(dynamic raw);
+
+  @protected
+  ReportTarget dco_decode_box_autoadd_report_target(dynamic raw);
 
   @protected
   SendState dco_decode_box_autoadd_send_state(dynamic raw);
@@ -969,6 +1021,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
+
+  @protected
+  ChannelMessage dco_decode_channel_message(dynamic raw);
 
   @protected
   ChannelView dco_decode_channel_view(dynamic raw);
@@ -1091,6 +1146,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ErrorParams dco_decode_error_params(dynamic raw);
 
   @protected
+  EvidenceCheck dco_decode_evidence_check(dynamic raw);
+
+  @protected
+  EvidenceResult dco_decode_evidence_result(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -1190,6 +1251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CategoryName> dco_decode_list_category_name(dynamic raw);
 
   @protected
+  List<ChannelMessage> dco_decode_list_channel_message(dynamic raw);
+
+  @protected
   List<ChannelView> dco_decode_list_channel_view(dynamic raw);
 
   @protected
@@ -1221,6 +1285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DirectoryCategory> dco_decode_list_directory_category(dynamic raw);
+
+  @protected
+  List<EvidenceCheck> dco_decode_list_evidence_check(dynamic raw);
 
   @protected
   List<GroupFileListDiff> dco_decode_list_group_file_list_diff(dynamic raw);
@@ -1262,16 +1329,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Notice> dco_decode_list_notice(dynamic raw);
 
   @protected
+  List<OperatorRecipient> dco_decode_list_operator_recipient(dynamic raw);
+
+  @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ReceivedReport> dco_decode_list_received_report(dynamic raw);
+
+  @protected
+  List<ReceivedReportListDiff> dco_decode_list_received_report_list_diff(
+    dynamic raw,
+  );
+
+  @protected
+  List<ReportPerson> dco_decode_list_report_person(dynamic raw);
+
+  @protected
+  List<ReportRecipient> dco_decode_list_report_recipient(dynamic raw);
+
+  @protected
   List<RoomAccount> dco_decode_list_room_account(dynamic raw);
 
   @protected
   List<SecurityAlert> dco_decode_list_security_alert(dynamic raw);
+
+  @protected
+  List<SentReport> dco_decode_list_sent_report(dynamic raw);
 
   @protected
   List<TimelineDiff> dco_decode_list_timeline_diff(dynamic raw);
@@ -1406,6 +1493,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OlderFiles dco_decode_older_files(dynamic raw);
 
   @protected
+  OperatorKind dco_decode_operator_kind(dynamic raw);
+
+  @protected
+  OperatorReceipt dco_decode_operator_receipt(dynamic raw);
+
+  @protected
+  OperatorRecipient dco_decode_operator_recipient(dynamic raw);
+
+  @protected
+  OperatorReport dco_decode_operator_report(dynamic raw);
+
+  @protected
+  OperatorReportTarget dco_decode_operator_report_target(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -1425,6 +1527,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  ChannelMessage? dco_decode_opt_box_autoadd_channel_message(dynamic raw);
 
   @protected
   ChatPreview? dco_decode_opt_box_autoadd_chat_preview(dynamic raw);
@@ -1505,6 +1610,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuotedMessage? dco_decode_opt_box_autoadd_quoted_message(dynamic raw);
 
   @protected
+  ReportPerson? dco_decode_opt_box_autoadd_report_person(dynamic raw);
+
+  @protected
   SendState? dco_decode_opt_box_autoadd_send_state(dynamic raw);
 
   @protected
@@ -1553,10 +1661,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecalledBy dco_decode_recalled_by(dynamic raw);
 
   @protected
+  ReceivedReport dco_decode_received_report(dynamic raw);
+
+  @protected
+  ReceivedReportListDiff dco_decode_received_report_list_diff(dynamic raw);
+
+  @protected
   RecoveryState dco_decode_recovery_state(dynamic raw);
 
   @protected
   RejectReason dco_decode_reject_reason(dynamic raw);
+
+  @protected
+  ReportDelivery dco_decode_report_delivery(dynamic raw);
+
+  @protected
+  ReportPerson dco_decode_report_person(dynamic raw);
+
+  @protected
+  ReportReason dco_decode_report_reason(dynamic raw);
+
+  @protected
+  ReportRecipient dco_decode_report_recipient(dynamic raw);
+
+  @protected
+  ReportTarget dco_decode_report_target(dynamic raw);
 
   @protected
   RoomAccount dco_decode_room_account(dynamic raw);
@@ -1572,6 +1701,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendState dco_decode_send_state(dynamic raw);
+
+  @protected
+  SentReport dco_decode_sent_report(dynamic raw);
+
+  @protected
+  SentReportState dco_decode_sent_report_state(dynamic raw);
 
   @protected
   ServerInfo dco_decode_server_info(dynamic raw);
@@ -1799,6 +1934,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReportsApi
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SecurityApi
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     SseDeserializer deserializer,
@@ -1939,6 +2080,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   Reauth
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportsApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
     SseDeserializer deserializer,
   );
 
@@ -2087,6 +2234,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReportsApi
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SecurityApi
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     SseDeserializer deserializer,
@@ -2181,6 +2334,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<List<Notice>> sse_decode_StreamSink_list_notice_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<ReceivedReportListDiff>>
+  sse_decode_StreamSink_list_received_report_list_diff_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<SentReport>> sse_decode_StreamSink_list_sent_report_Sse(
     SseDeserializer deserializer,
   );
 
@@ -2358,6 +2522,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  ChannelMessage sse_decode_box_autoadd_channel_message(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ChannelWait sse_decode_box_autoadd_channel_wait(SseDeserializer deserializer);
 
   @protected
@@ -2522,6 +2691,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticePlace sse_decode_box_autoadd_notice_place(SseDeserializer deserializer);
 
   @protected
+  OperatorReport sse_decode_box_autoadd_operator_report(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  OperatorReportTarget sse_decode_box_autoadd_operator_report_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OwnProfile sse_decode_box_autoadd_own_profile(SseDeserializer deserializer);
 
   @protected
@@ -2535,6 +2714,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuotedMessage sse_decode_box_autoadd_quoted_message(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReceivedReport sse_decode_box_autoadd_received_report(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportPerson sse_decode_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportTarget sse_decode_box_autoadd_report_target(
     SseDeserializer deserializer,
   );
 
@@ -2605,6 +2799,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
+
+  @protected
+  ChannelMessage sse_decode_channel_message(SseDeserializer deserializer);
 
   @protected
   ChannelView sse_decode_channel_view(SseDeserializer deserializer);
@@ -2733,6 +2930,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ErrorParams sse_decode_error_params(SseDeserializer deserializer);
 
   @protected
+  EvidenceCheck sse_decode_evidence_check(SseDeserializer deserializer);
+
+  @protected
+  EvidenceResult sse_decode_evidence_result(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
@@ -2848,6 +3051,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ChannelMessage> sse_decode_list_channel_message(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChannelView> sse_decode_list_channel_view(SseDeserializer deserializer);
 
   @protected
@@ -2893,6 +3101,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DirectoryCategory> sse_decode_list_directory_category(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EvidenceCheck> sse_decode_list_evidence_check(
     SseDeserializer deserializer,
   );
 
@@ -2950,10 +3163,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
 
   @protected
+  List<OperatorRecipient> sse_decode_list_operator_recipient(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ReceivedReport> sse_decode_list_received_report(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ReceivedReportListDiff> sse_decode_list_received_report_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ReportPerson> sse_decode_list_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ReportRecipient> sse_decode_list_report_recipient(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<RoomAccount> sse_decode_list_room_account(SseDeserializer deserializer);
@@ -2962,6 +3200,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SecurityAlert> sse_decode_list_security_alert(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<SentReport> sse_decode_list_sent_report(SseDeserializer deserializer);
 
   @protected
   List<TimelineDiff> sse_decode_list_timeline_diff(
@@ -3110,6 +3351,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OlderFiles sse_decode_older_files(SseDeserializer deserializer);
 
   @protected
+  OperatorKind sse_decode_operator_kind(SseDeserializer deserializer);
+
+  @protected
+  OperatorReceipt sse_decode_operator_receipt(SseDeserializer deserializer);
+
+  @protected
+  OperatorRecipient sse_decode_operator_recipient(SseDeserializer deserializer);
+
+  @protected
+  OperatorReport sse_decode_operator_report(SseDeserializer deserializer);
+
+  @protected
+  OperatorReportTarget sse_decode_operator_report_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -3131,6 +3389,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  ChannelMessage? sse_decode_opt_box_autoadd_channel_message(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ChatPreview? sse_decode_opt_box_autoadd_chat_preview(
@@ -3251,6 +3514,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReportPerson? sse_decode_opt_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SendState? sse_decode_opt_box_autoadd_send_state(
     SseDeserializer deserializer,
   );
@@ -3307,10 +3575,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecalledBy sse_decode_recalled_by(SseDeserializer deserializer);
 
   @protected
+  ReceivedReport sse_decode_received_report(SseDeserializer deserializer);
+
+  @protected
+  ReceivedReportListDiff sse_decode_received_report_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RecoveryState sse_decode_recovery_state(SseDeserializer deserializer);
 
   @protected
   RejectReason sse_decode_reject_reason(SseDeserializer deserializer);
+
+  @protected
+  ReportDelivery sse_decode_report_delivery(SseDeserializer deserializer);
+
+  @protected
+  ReportPerson sse_decode_report_person(SseDeserializer deserializer);
+
+  @protected
+  ReportReason sse_decode_report_reason(SseDeserializer deserializer);
+
+  @protected
+  ReportRecipient sse_decode_report_recipient(SseDeserializer deserializer);
+
+  @protected
+  ReportTarget sse_decode_report_target(SseDeserializer deserializer);
 
   @protected
   RoomAccount sse_decode_room_account(SseDeserializer deserializer);
@@ -3326,6 +3617,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendState sse_decode_send_state(SseDeserializer deserializer);
+
+  @protected
+  SentReport sse_decode_sent_report(SseDeserializer deserializer);
+
+  @protected
+  SentReportState sse_decode_sent_report_state(SseDeserializer deserializer);
 
   @protected
   ServerInfo sse_decode_server_info(SseDeserializer deserializer);
@@ -3580,6 +3877,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    ReportsApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     SecurityApi self,
     SseSerializer serializer,
@@ -3743,6 +4047,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     Reauth self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    ReportsApi self,
     SseSerializer serializer,
   );
 
@@ -3916,6 +4227,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    ReportsApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecurityApi(
     SecurityApi self,
     SseSerializer serializer,
@@ -4030,6 +4348,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_list_notice_Sse(
     RustStreamSink<List<Notice>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_received_report_list_diff_Sse(
+    RustStreamSink<List<ReceivedReportListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_sent_report_Sse(
+    RustStreamSink<List<SentReport>> self,
     SseSerializer serializer,
   );
 
@@ -4244,6 +4574,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_channel_message(
+    ChannelMessage self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_channel_wait(
@@ -4492,6 +4828,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_operator_report(
+    OperatorReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_operator_report_target(
+    OperatorReportTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_own_profile(
     OwnProfile self,
     SseSerializer serializer,
@@ -4512,6 +4860,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_quoted_message(
     QuotedMessage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_received_report(
+    ReceivedReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_report_person(
+    ReportPerson self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_report_target(
+    ReportTarget self,
     SseSerializer serializer,
   );
 
@@ -4601,6 +4967,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_message(
+    ChannelMessage self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_channel_view(ChannelView self, SseSerializer serializer);
@@ -4774,6 +5146,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_error_params(ErrorParams self, SseSerializer serializer);
 
   @protected
+  void sse_encode_evidence_check(EvidenceCheck self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_evidence_result(
+    EvidenceResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -4915,6 +5296,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_channel_message(
+    List<ChannelMessage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_channel_view(
     List<ChannelView> self,
     SseSerializer serializer,
@@ -4977,6 +5364,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_directory_category(
     List<DirectoryCategory> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_evidence_check(
+    List<EvidenceCheck> self,
     SseSerializer serializer,
   );
 
@@ -5053,6 +5446,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_operator_recipient(
+    List<OperatorRecipient> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_32_strict(
     Uint32List self,
     SseSerializer serializer,
@@ -5065,6 +5464,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_received_report(
+    List<ReceivedReport> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_received_report_list_diff(
+    List<ReceivedReportListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_report_person(
+    List<ReportPerson> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_report_recipient(
+    List<ReportRecipient> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_room_account(
     List<RoomAccount> self,
     SseSerializer serializer,
@@ -5073,6 +5496,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_security_alert(
     List<SecurityAlert> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sent_report(
+    List<SentReport> self,
     SseSerializer serializer,
   );
 
@@ -5254,6 +5683,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_older_files(OlderFiles self, SseSerializer serializer);
 
   @protected
+  void sse_encode_operator_kind(OperatorKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_operator_receipt(
+    OperatorReceipt self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_operator_recipient(
+    OperatorRecipient self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_operator_report(
+    OperatorReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_operator_report_target(
+    OperatorReportTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -5278,6 +5734,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_channel_message(
+    ChannelMessage? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_chat_preview(
@@ -5430,6 +5892,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_report_person(
+    ReportPerson? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_send_state(
     SendState? self,
     SseSerializer serializer,
@@ -5493,10 +5961,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_recalled_by(RecalledBy self, SseSerializer serializer);
 
   @protected
+  void sse_encode_received_report(
+    ReceivedReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_received_report_list_diff(
+    ReceivedReportListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_recovery_state(RecoveryState self, SseSerializer serializer);
 
   @protected
   void sse_encode_reject_reason(RejectReason self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_report_delivery(
+    ReportDelivery self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_report_person(ReportPerson self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_report_reason(ReportReason self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_report_recipient(
+    ReportRecipient self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_report_target(ReportTarget self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_account(RoomAccount self, SseSerializer serializer);
@@ -5515,6 +6016,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_send_state(SendState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sent_report(SentReport self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sent_report_state(
+    SentReportState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_server_info(ServerInfo self, SseSerializer serializer);
@@ -6313,6 +6823,40 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauthPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApiPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApiPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApiPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApi =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReportsApiPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void
