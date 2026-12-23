@@ -16,6 +16,7 @@ import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 
@@ -176,7 +177,8 @@ Widget conversationPage(
 );
 
 /// Shows [page] of the app in Chinese, on top of another page, at
-/// [pictureTime].
+/// [pictureTime]. It runs on a [FakeSystem], which the test gets with
+/// [systemOf].
 Future<void> pumpPage(WidgetTester tester, Widget page) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
@@ -184,6 +186,7 @@ Future<void> pumpPage(WidgetTester tester, Widget page) =>
           // A new state every time.
           key: UniqueKey(),
           core: MockUsirApp(),
+          system: FakeSystem(),
           locale: const Locale('zh'),
           home: Scaffold(
             body: Builder(
