@@ -17,6 +17,7 @@ from usir_synapse.common.router import Group, router_for
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse_dev import module as dev
 from usir_synapse_dev.module import (
+    DELETE_ROOM_PATH,
     DEV_LOGIN_PATH,
     DM_RULES_PATH,
     DevLoginConfig,
@@ -82,6 +83,7 @@ def test_module_adds_the_route_to_the_shared_router() -> None:
     routes = router_for(api).routes(Group.CLIENT)  # type: ignore[arg-type]
     assert sorted((r.method, r.template, r.owner, r.access.value) for r in routes) == [
         ("GET", "/auth/dev/dm_rules", "dev", "user"),
+        ("POST", "/auth/dev/delete_room", "dev", "user"),
         ("POST", "/auth/dev/login", "dev", "none"),
         ("PUT", "/auth/dev/dm_rules", "dev", "user"),
     ]
@@ -170,6 +172,34 @@ def test_the_dm_rules_are_switched_for_the_whole_server() -> None:
     with pytest.raises(errors.SynapseError) as raised:
         dm_rules_call(api, "GET")
     assert raised.value.errcode == "M_MISSING_TOKEN"
+
+
+def test_a_room_is_deleted_with_its_members(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = FakeModuleApi()
+    DevLoginModule(DevLoginConfig(), api)  # type: ignore[arg-type]
+    deleted: list[str] = []
+
+    async def delete_room(of: Any, room_id: str) -> None:
+        assert of is api
+        deleted.append(room_id)
+
+    monkeypatch.setattr(dev, "delete_room", delete_room)
+
+    def ask(body: bytes, token: str | None) -> tuple[int, dict[str, Any]]:
+        request = FakeRequest("POST", DELETE_ROOM_PATH, body=body, access_token=token)
+        return contracts.dispatch(router_for(api), Group.CLIENT, request)
+
+    token = api.login("alice")
+    assert ask(b'{"v": 1, "room_id": "!over:hs1.usir.test"}', token) == (200, {"v": 1})
+    assert deleted == ["!over:hs1.usir.test"]
+    for bad in (b"{}", b'{"room_id": 1}', b'{"room_id": "#a:b"}', b'{"room_id": "!a", "v": 0}'):
+        with pytest.raises(errors.SynapseError) as raised:
+            ask(bad, token)
+        assert raised.value.errcode == "USIR_DEV_BAD_REQUEST", bad
+    with pytest.raises(errors.SynapseError) as raised:
+        ask(b'{"room_id": "!over:hs1.usir.test"}', None)
+    assert raised.value.errcode == "M_MISSING_TOKEN"
+    assert deleted == ["!over:hs1.usir.test"]
 
 
 def test_parse_request_accepts_empty_and_valid_bodies() -> None:

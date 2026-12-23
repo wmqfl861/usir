@@ -39,6 +39,12 @@ values at start-up, ``dm_rules: {rooms: true, two_person: true}``; without it th
 rules are off (tests of other packages create rooms of any kind) and the two-account
 rule is on. A release server has no switch: every rule applies there.
 
+And it deletes a room the way the reconciler deletes the channels of a dissolved
+community, minutes after the dissolution: with everyone still in it, telling nobody.
+Any logged-in account may ask for it::
+
+    POST /_usir/client/v1/auth/dev/delete_room  {"v": 1, "room_id": "!..."}  -> {"v": 1}
+
 The endpoint is added to the shared router of ``usir_synapse.common`` (one leaf
 resource per API group), so it works next to ``usir_synapse.UsirModule`` and waits,
 like every /_usir request, until that module finished starting.
@@ -56,6 +62,7 @@ from typing import Any
 from synapse.module_api import ModuleApi, errors
 
 from usir_synapse.common import constants, registry
+from usir_synapse.common.deletion import delete_room
 from usir_synapse.common.error_codes import USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.router import Access, Call, Group, router_for
@@ -67,6 +74,8 @@ DEV_LOGIN_PATH = constants.HTTP_CLIENT_V1 + DEV_LOGIN_ROUTE
 DM_RULES_ROUTE = "/auth/dev/dm_rules"
 DM_RULES_PATH = constants.HTTP_CLIENT_V1 + DM_RULES_ROUTE
 DM_RULE_NAMES = ("rooms", "two_person")
+DELETE_ROOM_ROUTE = "/auth/dev/delete_room"
+DELETE_ROOM_PATH = constants.HTTP_CLIENT_V1 + DELETE_ROOM_ROUTE
 PAYLOAD_VERSION = 1
 DEFAULT_TOKEN_LIFETIME_MS = 2 * 60 * 1000
 MIN_TOKEN_LIFETIME_MS = 1000
@@ -76,6 +85,7 @@ MAX_TOKEN_LIFETIME_MS = 10 * 60 * 1000
 # 255-byte limit on the full user ID.
 _LOCALPART_RE = re.compile(r"[a-z0-9._=/+\-]{1,64}")
 _MAX_DISPLAYNAME_LENGTH = 256
+_ROOM_ID_RE = re.compile(r"![!-~]{1,254}")
 
 
 class NotADevServerError(Exception):
@@ -177,6 +187,14 @@ class DevLoginModule:
         router.add(
             Group.CLIENT, "PUT", DM_RULES_ROUTE, self._put_dm_rules, access=Access.USER, owner="dev"
         )
+        router.add(
+            Group.CLIENT,
+            "POST",
+            DELETE_ROOM_ROUTE,
+            self._delete_room,
+            access=Access.USER,
+            owner="dev",
+        )
         logger.warning(
             "usir_synapse_dev loaded: %s lets anyone log in as any account",
             DEV_LOGIN_PATH,
@@ -199,6 +217,12 @@ class DevLoginModule:
             self.dm_rules.two_person,
         )
         return 200, self.dm_rules.answer()
+
+    async def _delete_room(self, call: Call) -> tuple[int, dict[str, Any]]:
+        room_id = parse_delete_room(call.json())
+        await delete_room(self._api, room_id)
+        logger.warning("deleted the room %s on request", room_id)
+        return 200, {"v": PAYLOAD_VERSION}
 
     @staticmethod
     def parse_config(config: dict[str, Any] | None) -> DevLoginConfig:
@@ -241,6 +265,17 @@ def parse_dm_rules(body: dict[str, Any]) -> dict[str, bool]:
     if not all(isinstance(value, bool) for value in values.values()):
         raise UsirError(USIR_DEV_BAD_REQUEST, "each DM rule is true or false")
     return values
+
+
+def parse_delete_room(body: dict[str, Any]) -> str:
+    """The room a ``POST /auth/dev/delete_room`` body names. Raises ``UsirError``."""
+    version = body.get("v", PAYLOAD_VERSION)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise UsirError(USIR_DEV_BAD_REQUEST, "'v' must be a positive integer")
+    room_id = body.get("room_id")
+    if not isinstance(room_id, str) or not _ROOM_ID_RE.fullmatch(room_id):
+        raise UsirError(USIR_DEV_BAD_REQUEST, "'room_id' must be a room ID")
+    return room_id
 
 
 async def handle_dev_login(

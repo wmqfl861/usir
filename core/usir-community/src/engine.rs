@@ -1122,7 +1122,7 @@ impl Engine {
             SyncItem::Timeline(event) | SyncItem::State(event) => self.on_event(event).await?,
             SyncItem::KeyRuleAlert(alert) => self.on_alert(alert),
             SyncItem::ToDevice(event) => self.on_to_device(event).await?,
-            SyncItem::RoomAccountData { .. } => Vec::new(),
+            SyncItem::RoomAccountData { .. } | SyncItem::Gap { .. } | SyncItem::Gone { .. } => Vec::new(),
         };
         self.finish(updates).await
     }
