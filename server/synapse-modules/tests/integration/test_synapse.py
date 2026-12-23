@@ -44,7 +44,9 @@ from probe_module import (
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
-from usir_synapse.auth.updates import MAX_BYTES, installed_release
+from usir_synapse.auth import server_release
+from usir_synapse.auth.updates import installed_release
+from usir_synapse.common import signing
 from usir_synapse.common.migrations import split_statements
 
 pytestmark = pytest.mark.integration
@@ -224,6 +226,8 @@ def write_config(
         usir["config"]["auth"]["updates"] = {"url": releases, "email": OPERATOR}
         probe = next(m for m in config["modules"] if m["module"] == "probe_module.ProbeModule")
         probe["config"]["ask_for_updates_every_ms"] = 1000
+        key = signing.public_key_of(Releases.SEED)
+        probe["config"]["release_keys"] = [signing.b64url(key)]
     path = directory / "homeserver.yaml"
     path.write_text(json.dumps(config))  # JSON is YAML
     return path
@@ -309,13 +313,28 @@ def idp() -> str:
 
 
 class Releases:
-    """The project's file with the newest release. Answers as GitHub does: compressed, for
-    Synapse's client asks for that."""
+    """The project's file with the newest release (contracts/formats/server-release.md).
+    Answers as GitHub does: compressed, for Synapse's client asks for that. The project is
+    this test, with a key of its own."""
+
+    SEED = bytes(range(32))
+
+    @classmethod
+    def manifest(cls, release: int, security: int) -> bytes:
+        manifest = {
+            "ctx": server_release.CTX,
+            "release": release,
+            "security": security,
+            "date": "2027-02-01",
+            "commit": "0" * 40,
+            "archive_sha256": "0" * 64,
+            "archive_size": 1,
+            "install_sha256": "0" * 64,
+        }
+        return signing.canonical_json(signing.sign(manifest, cls.SEED)) + b"\n"
 
     def __init__(self) -> None:
-        self.body = json.dumps(
-            {"release": installed_release().release, "security": 0, "date": "2027-02-01"}
-        ).encode()
+        self.body = self.manifest(installed_release().release, 0)
         #: The request line and the headers of each request.
         self.requests: list[tuple[str, dict[str, str]]] = []
         releases = self
@@ -335,7 +354,7 @@ class Releases:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}/release.json"
+        self.url = f"http://127.0.0.1:{self.server.server_port}/signed-release.json"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def answer(self, body: bytes) -> None:
@@ -1270,8 +1289,8 @@ def test_the_operator_hears_of_a_security_update(
     assert known == {"v": 1, "release": own.release, "date": own.date, "checking": True}
 
     newest = own.release + 1
-    newer = json.dumps({"release": newest, "security": newest, "date": "2027-02-01"}).encode()
-    releases.answer(newer + b" " * MAX_BYTES)
+    newer = releases.manifest(newest, newest)
+    releases.answer(newer + b" " * server_release.MAX_BYTES)
     assert "newer" not in updates()
     assert emails() == []
     assert "no answer about newer versions: ResponseTooLarge" in server.log.read_text()
@@ -1289,7 +1308,7 @@ def test_the_operator_hears_of_a_security_update(
     host = urllib.parse.urlsplit(releases.url).netloc
     assert seen == {
         (
-            "GET /release.json HTTP/1.1",
+            "GET /signed-release.json HTTP/1.1",
             ("Accept", "application/json"),
             ("Accept-Encoding", "gzip"),
             ("Host", host),
