@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Log records lose their network addresses and push keys (usir_synapse.common.logs).
+"""Log records lose their network addresses, their push keys and the values that a database
+error quotes (usir_synapse.common.logs).
 
 The addresses are documentation addresses (RFC 5737, RFC 3849), never real ones.
 """
@@ -20,6 +21,7 @@ from usir_synapse.common.logs import (
     PUSHER_LOGGERS,
     REDACTED,
     RedactAddresses,
+    RedactDatabaseErrors,
     RedactPushers,
     redact_addresses,
 )
@@ -51,13 +53,13 @@ def test_redact_addresses(text: str, expected: str | None) -> None:
     assert redact_addresses(text) == (text if expected is None else expected)
 
 
-def logged(**config_extra: object) -> tuple[logging.Logger, io.StringIO]:
+def logged(redacting: logging.Filter | None = None) -> tuple[logging.Logger, io.StringIO]:
     stream = io.StringIO()
     logger = logging.getLogger("tests.common.test_logs")
     logger.handlers.clear()
     logger.propagate = False
     handler = logging.StreamHandler(stream)
-    handler.addFilter(RedactAddresses())
+    handler.addFilter(redacting or RedactAddresses())
     handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
@@ -149,3 +151,57 @@ def test_synapse_logs_pushers_in_those_loggers_only() -> None:
             if re.search(r"pushkey|self\.name|\bpk\b", call):
                 found.add(f"synapse.push.{path.stem}")
     assert found == set(PUSHER_LOGGERS)
+
+
+#: What psycopg2 says for errors of PostgreSQL 18, with ``private`` where the values are.
+DATABASE_ERRORS = {
+    "a key that is taken": (
+        'duplicate key value violates unique constraint "t_pkey"\n'
+        "DETAIL:  Key (a)=(private) already exists.\n"
+    ),
+    "a row without a value": (
+        'null value in column "b" of relation "t" violates not-null constraint\n'
+        "DETAIL:  Failing row contains (private, null, private\nprivate).\n"
+    ),
+    "a wrong statement": (
+        "syntax error at or near \"SELEC\"\nLINE 1: SELEC 'private'\n        ^\n"
+    ),
+    "json": (
+        "invalid input syntax for type json\n"
+        'LINE 1: SELECT CAST(\'{"body": "private" x}\' AS JSONB)\n                    ^\n'
+        'DETAIL:  Token "x" is invalid.\n'
+        'CONTEXT:  JSON data, line 1: {"body": "private" x...\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("error", DATABASE_ERRORS.values(), ids=DATABASE_ERRORS)
+def test_database_errors_quote_no_values(error: str) -> None:
+    logger, stream = logged(RedactDatabaseErrors())
+    # As a text, as Synapse does when it tries again, and as a repr.
+    logger.warning("IntegrityError when upserting into %s; retrying: %s", "t", error)
+    logger.warning("failed: %r", Exception(error))
+    # In a traceback, also when another error came of it.
+    try:
+        try:
+            raise Exception(error)
+        except Exception as e:
+            raise ValueError("the second error") from e
+    except ValueError:
+        logger.exception("a request failed")
+    text = stream.getvalue()
+    first_line = error.split("\n")[0]
+    assert "private" not in text
+    assert text.count(first_line) == 3
+    assert "The above exception was the direct cause of the following exception" in text
+    assert text.endswith("ValueError: the second error\n")
+
+
+def test_other_errors_stay_as_they_are() -> None:
+    logger, stream = logged(RedactDatabaseErrors())
+    logger.warning("could not serialize access due to concurrent update\n")
+    logger.warning("LINE 1: and DETAIL: in a sentence")
+    assert stream.getvalue() == (
+        "WARNING could not serialize access due to concurrent update\n\n"
+        "WARNING LINE 1: and DETAIL: in a sentence\n"
+    )

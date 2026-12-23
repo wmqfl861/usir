@@ -263,19 +263,26 @@ outside() {
 }
 
 # check_again MACHINE...: the self-check once more, now that people have used the servers,
-# and whether the memory was enough.
+# what the database logs of an error, and whether the memory was enough.
 check_again() {
-  local machine killed
+  local machine killed log
   for machine in "$@"; do
     docker exec "$name-$machine" /opt/usir/bin/selfcheck >"$work/out/$machine-again.txt" 2>&1 ||
       fail "用过以后 $machine 的自检没有通过"
+    # Its kind only: the statement and the values in it can be anyone's.
+    log=$work/out/$machine-database.txt
+    docker exec -w /opt/usir "$name-$machine" sh -c '
+      docker compose exec -T db psql -U synapse -c "SELECT 1/0, $1" >/dev/null 2>&1
+      docker compose logs --no-color --no-log-prefix db' sh "'a value'" >"$log" 2>&1
+    grep -q 'ERROR:  division by zero' "$log" || fail "$machine 的数据库没有记下出错的语句是什么错误"
+    ! grep -qE 'a value|STATEMENT:|DETAIL:' "$log" || fail "$machine 的数据库日志里有语句或者里面的值"
     # cgroup v2, else v1
     killed=$(docker exec "$name-$machine" sh -c \
       'cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.oom_control' |
       awk '$1 == "oom_kill" {print $2}')
     [ "$killed" = 0 ] || fail "$machine 的内存不够，有 ${killed:-?} 个进程被杀掉"
   done
-  printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；内存够用"
+  printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错时日志里只有错误的种类；内存够用"
 }
 
 # ---- The run ----------------------------------------------------------------------

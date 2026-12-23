@@ -1,9 +1,9 @@
 # WP1 威胁模型：私聊的服务器端规则
 
 - 负责方：wp1
-- 范围：服务器模块的 `usir_synapse.dm`：建房只放行私聊模板、按房间的类别放行加入和邀请、私聊只有两个账号、私聊请求和“叫对方上线”的频率，以及开发包里关掉这些规则的开关。私聊协议本身、App 一侧“私聊只有两个人”的密钥规则和对方记录见技术方案的“私聊只有两个人”和 WP5 的威胁模型；登录和注册见 [wp1-login](wp1-login.md)。
+- 范围：服务器模块的 `usir_synapse.dm`：建房只放行私聊模板、按房间的类别放行加入和邀请、私聊只有两个账号、私聊请求和“叫对方上线”的频率、私聊开始时重新问对方的设备，以及开发包里关掉这些规则的开关。私聊协议本身、App 一侧“私聊只有两个人”的密钥规则和对方记录见技术方案的“私聊只有两个人”和 WP5 的威胁模型；登录和注册见 [wp1-login](wp1-login.md)。
 - 依据：技术方案“社群在 Matrix 上的实现”（房间属于哪一类）和“私聊只有两个人”；C3 `contracts/http/dev.yaml`；错误码 `contracts/errors/dm.yaml`、`contracts/errors/common.yaml`；C4 `contracts/events/dm/`；`server/synapse-modules/README.md` 的“私聊的服务器端规则”
-- 日期：2026-12-17
+- 日期：2026-12-23
 
 ## 要保护的资产
 
@@ -59,6 +59,8 @@
 | T14 | 开发包的开关出现在正式服务器上，规则被人关掉 | P（失误）、M | 开发包在开发域名以外拒绝加载，发布的镜像里没有它；部署自检核对这个路径答 404（开发包在时不带令牌答 401） | `tests/dev/test_dev_login.py::test_module_refuses_to_load_on_a_real_server`、`test_the_dm_rules_are_switched_for_the_whole_server`；`server/deploy/selfcheck.py`（CI 的 `server / install` 每次跑） |
 | T15 | 日志里留下谁和谁私聊、进了哪个房间 | 读得到日志的人 | 模块的日志不带账号、房间和内容；检查失败时只记异常的类型，不记 Synapse 的错误信息和调用栈（里面有房间和账号） | `test_rules.py::test_the_logs_name_no_account_or_room` |
 | T16 | 用大量加入不认识的房间拖垮检查 | M | 等着检查的加入最多 1 万个，再多丢掉最早的；检查在一个后台任务里依次做；加入本身受 Synapse 的 `rc_joins` 限速 | 代码审查；`test_rules.py::test_a_room_unknown_before_the_join_is_checked_after_it` |
+| T17 | 消息发给了对方的旧手机，新手机解不开：这台服务器记着的对方的设备名单是旧的。两台服务器只在有共同的房间时互相告知新设备，解散的社群的频道两边最多差一小时才都删掉，中间换的手机没有人告知后删的一方 | 自然发生 | 邀请（发出的和收到的）和加入的那一刻，对方的名单不再当成最新的，下一次查就去问对方的服务器。自己发出的邀请在建立之前就标好：Synapse 不等模块处理完自己的事件就回答 App | `test_rules.py` 的 `test_the_devices_of_the_other_are_asked_for_anew`、`test_they_are_marked_before_the_invite_is_made`、`test_so_are_those_of_who_started_a_dm_from_elsewhere`；端到端：换了手机的人在邀请和加入时都被重新问到 |
+| T18 | 借邀请让这台服务器去查不相干的人的设备：别的服务器的账号往已有的私聊里邀请任何人，一个邀请换一次查询；被查的人的服务器正好停着时，原来还记着的名单也用不上了 | O，在两台服务器上各有账号的 M | 只标由自己的服务器签过名的人：发出邀请的、加入的、建房的；被邀请的人只在邀请由本服务器的人发出时才标。没有记着名单的账号不动 | `test_rules.py::test_whom_another_server_invites_is_not_asked_for`；`tests/common/test_devices.py::test_only_lists_taken_for_current_are_rechecked` |
 
 ## 接受的剩余风险
 
@@ -70,6 +72,7 @@
 - R6 Synapse 的服务器通知房间不合模板，用户进不去；U社 不配置服务器通知（服务器不能给用户发通知，公告在 App 和官网发布）。
 - R7 规则依赖 Synapse 没写进文档的行为：回调返回二元组带出 U社 的错误码、`check_event_allowed` 抛出 `SynapseError`、Rust 实现的事件的 `unsigned` 不是 `Mapping`。集成测试和端到端检查钉住这些，升级 Synapse 时必须通过（`contracts/errors/README.md`）。
 - R8 两个频率上限的计数在 WP10 的用量检查里，重启后清零；检查器现在不给剩余时间，`retry_in_ms` 是整个窗口（一天、一小时），比实际的长。
+- R9 社群的频道没有 T17 的做法：几千人的频道，加入一次就要逐个重新问。所以旧社群解散后的那一小时里换了手机，又和同一批人进了同一个新社群的人，解不开他们在新频道里发的消息，直到自己发一条（Synapse 从加密消息里看到不认识的设备，会重新问）。
 
 ## 后续工作
 

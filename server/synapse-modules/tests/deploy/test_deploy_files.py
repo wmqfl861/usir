@@ -174,6 +174,13 @@ def test_the_database_plans_for_ssds_and_short_recursions() -> None:
         assert {"random_page_cost=1.1", "recursive_worktable_factor=1"} <= set(db["command"])
 
 
+def test_the_database_logs_no_statements_and_no_values() -> None:
+    """PostgreSQL's defaults write an error with its whole statement and the row it is
+    about; tests/e2e/wp1/two_servers.sh looks at what an installed server writes."""
+    db = load("compose.yaml")["services"]["db"]
+    assert {"log_min_error_statement=panic", "log_error_verbosity=terse"} <= set(db["command"])
+
+
 def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     """The streams of after-restore.sql against Synapse's code: one that a new version adds
     is moved too, or belongs with those below, which no device has a position in."""
@@ -226,26 +233,36 @@ def test_synapse_logs_no_requests() -> None:
     assert config["root"]["level"] == "WARNING"
 
 
-def test_synapse_logs_no_addresses_and_no_push_keys() -> None:
+def logged(logger: str, message: str, *args: object) -> str:
+    """What the filters of log.config leave of a warning."""
     config = load("synapse/log.config")
-    names = config["handlers"]["console"]["filters"]
-    # The pushers first: the other filter writes the arguments into the message.
-    assert names == ["redact_pushers", "redact_addresses"]
     # What dictConfig makes of the filters, without changing the logging of the tests.
     configurator = logging.config.DictConfigurator({})
-    filters = [configurator.configure_filter(config["filters"][name]) for name in names]
+    record = logging.LogRecord(logger, logging.WARNING, "x", 1, message, args, None)
+    for name in config["handlers"]["console"]["filters"]:
+        assert configurator.configure_filter(config["filters"][name]).filter(record)
+    return record.getMessage()
 
-    def logged(logger: str, message: str, *args: object) -> str:
-        record = logging.LogRecord(logger, logging.WARNING, "x", 1, message, args, None)
-        assert all(f.filter(record) for f in filters)
-        return record.getMessage()
 
+def test_synapse_logs_no_addresses_and_no_push_keys() -> None:
+    names = load("synapse/log.config")["handlers"]["console"]["filters"]
+    # The pushers first: the other filters write the arguments into the message.
+    assert names == ["redact_pushers", "redact_database_errors", "redact_addresses"]
     assert logged("synapse.x", "to %s", "192.0.2.1") == "to <address>"
     pusher = "@alice:hs1.example.org/org.usir.app.android/a-push-key"
     failed = logged(
         "synapse.push.httppusher", "Failed to push data to %s: %s", pusher, OSError("192.0.2.1")
     )
     assert failed == "Failed to push data to <pusher>: <address>"
+
+
+def test_synapse_logs_no_values_of_a_database_error() -> None:
+    error = (
+        'duplicate key ... "t"\nDETAIL:  Key (user_id)=(@alice:hs1.example.org) already exists.\n'
+    )
+    assert logged("synapse.storage.txn", "retrying: %s", error) == (
+        'retrying: duplicate key ... "t"\nDETAIL: <values>'
+    )
 
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
