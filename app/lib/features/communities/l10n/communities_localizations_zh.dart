@@ -627,12 +627,6 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesLook => '看图片';
 
   @override
-  String get communitiesFilesSave => '另存到手机';
-
-  @override
-  String get communitiesFilesSaved => '已经另存到手机';
-
-  @override
   String communitiesFilesDeleteTitle(String name) {
     return '删除“$name”？';
   }

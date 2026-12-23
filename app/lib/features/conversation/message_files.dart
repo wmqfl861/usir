@@ -14,6 +14,7 @@ import 'attachments.dart';
 import 'conversation_host.dart';
 import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
+import 'outside.dart';
 import 'thumbnail.dart';
 import 'waveform.dart';
 
@@ -106,6 +107,14 @@ class _MessageImageState extends State<MessageImage> {
                         builder: (context, progress) =>
                             TransferWheel(progress: progress),
                       ),
+                    ),
+                  )
+                else
+                  IgnorePointer(
+                    child: _GoesOut(
+                      host: host,
+                      message: widget.message,
+                      child: const Center(child: TransferWheel(progress: null)),
                     ),
                   ),
               ],
@@ -364,7 +373,31 @@ String voiceLength(int? milliseconds, {bool begun = false}) {
   return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
 }
 
-/// A file: its name and size, how far it is, and what the user can do.
+/// Shows [child] while the file of [message] is on its way out of the app,
+/// and [otherwise] at all other times.
+class _GoesOut extends StatelessWidget {
+  const _GoesOut({
+    required this.host,
+    required this.message,
+    required this.child,
+    this.otherwise = const SizedBox.shrink(),
+  });
+
+  final ConversationHost host;
+  final MessageView message;
+  final Widget child;
+  final Widget otherwise;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: host.goesOut,
+    builder: (context, messageId, _) =>
+        messageId == message.messageId ? child : otherwise,
+  );
+}
+
+/// A file: its name and size, how far it is, and what the user can do. A tap
+/// does the next thing: it fetches the file, and then opens it.
 class MessageFile extends StatelessWidget {
   const MessageFile({
     super.key,
@@ -380,7 +413,7 @@ class MessageFile extends StatelessWidget {
   final AttachmentInfo file;
 
   /// The page around it.
-  final FileHost host;
+  final ConversationHost host;
 
   @override
   Widget build(BuildContext context) {
@@ -425,28 +458,70 @@ class MessageFile extends StatelessWidget {
         null,
       ),
     };
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: Gaps.s,
-      children: [
-        Icon(fileIcon(file.name), size: 32, color: colors.accent),
-        Flexible(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 120),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FileName(name: file.name, maxLines: 3),
-                below,
-              ],
-            ),
+    final (
+      String? hint,
+      void Function(MessageView message)? next,
+    ) = switch (file.state) {
+      AttachmentState_Local() => (
+        mayOpen(message) ? texts.conversationOpen : texts.conversationSave,
+        host.openFile,
+      ),
+      AttachmentState_Remote() || AttachmentState_Failed() when !leaving => (
+        texts.conversationDownload,
+        host.download,
+      ),
+      _ => (null, null),
+    };
+    return Semantics(
+      button: next != null,
+      onTapHint: hint,
+      child: InkWell(
+        key: const Key('message.file'),
+        onTap: next == null ? null : () => next(message),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: minTapHeight),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: Gaps.s,
+            children: [
+              _GoesOut(
+                host: host,
+                message: message,
+                otherwise: Icon(
+                  fileIcon(file.name),
+                  size: _iconSize,
+                  color: colors.accent,
+                ),
+                child: const SizedBox.square(
+                  dimension: _iconSize,
+                  child: Padding(
+                    padding: EdgeInsets.all(Gaps.xs),
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 120),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FileName(name: file.name, maxLines: 3),
+                      below,
+                    ],
+                  ),
+                ),
+              ),
+              ?button,
+            ],
           ),
         ),
-        ?button,
-      ],
+      ),
     );
   }
+
+  static const _iconSize = 32.0;
 
   Widget _download(ConversationLocalizations texts) => IconButton(
     key: const Key('message.download'),

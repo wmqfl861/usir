@@ -7,10 +7,14 @@ import '../../design/design.dart';
 import '../common/common.dart';
 import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
+import 'outside.dart';
 
 /// What the user can do with a message.
 enum MessageChoice {
   copy,
+  open,
+  keep,
+  toPhotos,
   quote,
   forward,
   sendNow,
@@ -56,6 +60,24 @@ Future<Object?> chooseForMessage(
         value: MessageChoice.copy,
         label: texts.conversationCopy,
         icon: Icons.copy,
+      ),
+    if (mayOpen(message))
+      Choice(
+        value: MessageChoice.open,
+        label: texts.conversationOpen,
+        icon: Icons.open_in_new,
+      ),
+    if (message.content is MessageContent_File && isKeptHere(message))
+      Choice(
+        value: MessageChoice.keep,
+        label: texts.conversationSave,
+        icon: Icons.save_outlined,
+      ),
+    if (message.content is MessageContent_Image && isKeptHere(message))
+      Choice(
+        value: MessageChoice.toPhotos,
+        label: texts.conversationToPhotos,
+        icon: Icons.save_alt,
       ),
     if (can(MessageAction.quote))
       Choice(

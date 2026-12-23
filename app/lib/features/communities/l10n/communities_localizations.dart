@@ -1197,18 +1197,6 @@ abstract class CommunitiesLocalizations {
   /// **'看图片'**
   String get communitiesFilesLook;
 
-  /// Lets the user keep a copy of a group file outside of the app, in the dialog of the phone.
-  ///
-  /// In zh, this message translates to:
-  /// **'另存到手机'**
-  String get communitiesFilesSave;
-
-  /// Shown for a moment after communitiesFilesSave.
-  ///
-  /// In zh, this message translates to:
-  /// **'已经另存到手机'**
-  String get communitiesFilesSaved;
-
   /// Asks before a group file is deleted for everyone.
   ///
   /// In zh, this message translates to:
