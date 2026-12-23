@@ -20,6 +20,12 @@ pub const IDENTITY_NOT_SET_UP: &str = "USIR_COMMUNITY_IDENTITY_NOT_SET_UP";
 /// same call goes on.
 pub const IDENTITY_CHANGED: &str = "USIR_COMMUNITY_IDENTITY_CHANGED";
 
+/// This device has lost who its private chat with the account was with
+/// (`Conflict`), so it cannot tell whether the account's encryption identity
+/// is still the same. Ask the user as for [`IDENTITY_CHANGED`], but do not
+/// say that it changed.
+pub const IDENTITY_NO_RECORD: &str = "USIR_COMMUNITY_IDENTITY_NO_RECORD";
+
 /// A key identity that has not declared its encryption identity, so only
 /// the servers vouch for it (`Conflict`). It passes once it has, or once the
 /// user verified it in person.

@@ -79,6 +79,11 @@
 //!   The app says so, advises to ask them in person or by phone, and once the
 //!   user goes ahead calls [`Community::confirm_identity`] and then the same
 //!   function again.
+//! - `USIR_COMMUNITY_IDENTITY_NO_RECORD` (`Conflict`): there is a private
+//!   chat with the account, but this device has lost who it was with, for
+//!   example after a restore. Nothing says that the identity changed, only
+//!   that this device cannot tell. The app says that, and goes on as with
+//!   `_CHANGED`.
 //! - `USIR_COMMUNITY_IDENTITY_NOT_SET_UP` (`Conflict`): the account has none
 //!   yet. Its app sets one up when the person logs in.
 //! - `USIR_COMMUNITY_IDENTITY_UPDATING` (`Unavailable`): a key identity that
@@ -1027,13 +1032,14 @@ impl Community {
         Err(self.not_yet())
     }
 
-    /// The user confirms that the changed encryption identity of `user_id`
-    /// is the person's own, after an approval, an invitation or a
-    /// completion ended with `USIR_COMMUNITY_IDENTITY_CHANGED`. Calling the
-    /// same function again then goes on. Fails with that code when it
-    /// changed once more since: call the function again and ask again. Fails
-    /// with `USIR_CLIENT_NOT_FOUND` when nothing asked about this account
-    /// since the app started, or it was answered already.
+    /// The user confirms that the encryption identity of `user_id` is the
+    /// person's own, after an approval, an invitation or a completion ended
+    /// with `USIR_COMMUNITY_IDENTITY_CHANGED` or
+    /// `USIR_COMMUNITY_IDENTITY_NO_RECORD`. Calling the same function again
+    /// then goes on. Fails with the first of these codes when it changed
+    /// (once more) since: call the function again and ask again. Fails with
+    /// `USIR_CLIENT_NOT_FOUND` when nothing asked about this account since
+    /// the app started, or it was answered already.
     pub async fn confirm_identity(&self, user_id: String) -> Result<(), UsirError> {
         let _ = user_id;
         Err(self.not_yet())

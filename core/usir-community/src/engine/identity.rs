@@ -14,25 +14,30 @@
 //!   key that its account ID stands for. No server can change that. Without
 //!   a declaration, or with one that does not hold, it is not invited.
 //! - For any other account only the servers vouch. This device notices when
-//!   the account uses another master key than the one a direct chat
-//!   registered, or than the one of its invitations that are still going
-//!   out, and asks.
+//!   the account uses another master key than the one the user confirmed or
+//!   saw on its owner's phone, a direct chat registered, or its invitations
+//!   that are still going out were for, and asks.
 //!
 //! The master key that passed goes along with every invitation: the gateway
 //! hands the keys only to devices it vouches for
 //! ([`MatrixGateway::invite_with_history`]), whatever the servers say by
 //! then. The engine keeps it with the member until all invitations went out
-//! ([`Invitee`]), so that it stands after a restart as well.
+//! ([`Invitee`]), so that it stands after a restart as well. Before it goes
+//! on with them by itself it looks again who they are: the user may have
+//! met them since.
 //!
 //! In an open community there is nothing to hand over, and everyone may
 //! join: nobody is checked.
 //!
 //! [`MatrixGateway::invite_with_history`]: usir_types::MatrixGateway::invite_with_history
 
+use async_trait::async_trait;
 use usir_types::identity::{ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict, Registration};
 
 use super::*;
-use crate::codes::{IDENTITY_CHANGED, IDENTITY_NOT_SET_UP, IDENTITY_UNPROVEN, IDENTITY_UPDATING, IDENTITY_WARNING};
+use crate::codes::{
+    IDENTITY_CHANGED, IDENTITY_NO_RECORD, IDENTITY_NOT_SET_UP, IDENTITY_UNPROVEN, IDENTITY_UPDATING, IDENTITY_WARNING,
+};
 
 /// How long a declaration may name another master key than the one the
 /// account uses before that counts as a warning: after a reset the
@@ -52,31 +57,47 @@ pub(super) fn identity_changed() -> UsirError {
     refused(IDENTITY_CHANGED, "the account's encryption identity changed")
 }
 
-/// What this device knows an account by, besides what the servers say now.
-enum Known {
+/// What this device knows an account by, besides what the servers say now
+/// ([`DirectContacts`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Registered {
     /// Nothing: the first time.
     Nothing,
-    /// This master key.
+    /// This master key: of a direct chat with the account, also one that is
+    /// gone by now, or of a request from it that still waits for the user's
+    /// answer; or the one that the user confirmed or saw on the account's
+    /// own phone, whether they chat or not. The latest of these.
     Key(MasterKey),
-    /// A direct chat whose registration is lost.
+    /// There was a chat with the account, but which master key it went by
+    /// is lost.
     Lost,
+}
+
+/// The direct chats of this account, which register who their peers are
+/// (WP5). `usir-core` puts the engine of the direct chats behind it.
+#[async_trait]
+pub trait DirectContacts: Send + Sync {
+    /// What the direct chats know `user` by. Asks no server. What the user
+    /// told the [`IdentityProvider`] before the call counts. While the chats
+    /// are not read from the archive yet it waits, and does not say
+    /// [`Registered::Nothing`].
+    async fn registered(&self, user: &UserId) -> Result<Registered>;
 }
 
 impl Engine {
     /// The user confirms the encryption identity of `user` that a call asked
-    /// about ([`IDENTITY_CHANGED`]): the same call then goes on, as
-    /// long as the account still uses it. Fails with that code when a later
-    /// check found something else: then the call asks again. Fails with
-    /// `ErrorKind::NotFound` when no call asked since the engine was made.
-    /// After any other error the user can confirm once more.
+    /// about ([`IDENTITY_CHANGED`], [`IDENTITY_NO_RECORD`]): the same call
+    /// then goes on, as long as the account still uses it. Fails with the
+    /// first of these codes when a later check found something else: then
+    /// the call asks again. Fails with `ErrorKind::NotFound` when no call
+    /// asked since the engine was made. After any other error the user can
+    /// confirm once more.
     pub async fn confirm_identity(&self, user: &UserId) -> Result<()> {
         let shown = self.lock().asked.get(user).cloned();
         let shown = shown.ok_or_else(|| UsirError::not_found("no question about this account"))?;
         match self.identity.confirm_contact(user, &shown).await {
             Ok(_) => {
-                let mut inner = self.lock();
-                inner.asked.remove(user);
-                inner.confirmed.insert(user.clone(), shown.master_key);
+                self.lock().asked.remove(user);
                 Ok(())
             }
             Err(e) if e.kind == ErrorKind::Conflict => {
@@ -98,16 +119,11 @@ impl Engine {
         let Some(master_key) = check.master_key.clone() else {
             return Err(refused(IDENTITY_NOT_SET_UP, "the account has no master key"));
         };
-        // Seen on the contact's own phone, it needs no comparing.
-        let known = if check.verified_in_person {
-            Known::Nothing
-        } else {
-            self.known(space, user).await?
-        };
+        let known = self.known(space, user).await?;
         let registration = match &known {
-            Known::Nothing => Registration::None,
-            Known::Key(key) => Registration::Key(key),
-            Known::Lost => Registration::Lost,
+            Registered::Nothing => Registration::None,
+            Registered::Key(key) => Registration::Key(key),
+            Registered::Lost => Registration::Lost,
         };
         match check.action(registration) {
             ContactAction::Proceed => {
@@ -117,6 +133,10 @@ impl Engine {
             ContactAction::Ask => {
                 if let Some(shown) = check.shown() {
                     self.lock().asked.insert(user.clone(), shown);
+                }
+                if known == Registered::Lost && check.verdict() != IdentityVerdict::Changed {
+                    let detail = "who the direct chat with the account was with is lost";
+                    return Err(refused(IDENTITY_NO_RECORD, detail));
                 }
                 Err(identity_changed())
             }
@@ -154,36 +174,16 @@ impl Engine {
         }
     }
 
-    /// What this device knows `user` by: the master key the user confirmed,
-    /// or else the one of their invitations in `space` that are still going
-    /// out, or else the one of the latest direct chat with them.
-    async fn known(&self, space: &RoomId, user: &UserId) -> Result<Known> {
-        let invited = {
-            let inner = self.lock();
-            let invitee = inner.followed.get(space).and_then(|f| f.inviting.get(user));
-            let confirmed = inner.confirmed.get(user).cloned();
-            confirmed.or_else(|| invitee.map(|i| i.master_key.clone()))
-        };
-        if let Some(key) = invited {
-            return Ok(Known::Key(key));
+    /// What this device knows `user` by: what the direct chats do, or else
+    /// the master key that their invitations in `space` which are still going
+    /// out were for.
+    async fn known(&self, space: &RoomId, user: &UserId) -> Result<Registered> {
+        let registered = self.contacts.registered(user).await?;
+        if registered != Registered::Nothing {
+            return Ok(registered);
         }
-        let mut lost = false;
-        for chat in self.archive.conversations().await? {
-            let Some(room) = chat.room_id.filter(|_| chat.kind == ConversationKind::Direct) else {
-                continue;
-            };
-            match self.matrix.key_rule(&room) {
-                Some(KeyRule::Direct { peer, master_key }) if peer == *user => return Ok(Known::Key(master_key)),
-                Some(KeyRule::Direct { .. }) => {}
-                // Nobody is registered there: the record of who is cannot be
-                // read, or was not yet.
-                _ => match self.matrix.members(&room).await {
-                    Ok(members) => lost |= members.iter().any(|m| m.user_id == *user),
-                    Err(e) if e.kind.is_retryable() => return Err(e),
-                    Err(_) => {}
-                },
-            }
-        }
-        Ok(if lost { Known::Lost } else { Known::Nothing })
+        let inner = self.lock();
+        let invitee = inner.followed.get(space).and_then(|f| f.inviting.get(user));
+        Ok(invitee.map_or(registered, |i| Registered::Key(i.master_key.clone())))
     }
 }
