@@ -13,6 +13,7 @@ export 'notice.dart';
 export 'page.dart';
 export 'placeholder.dart';
 export 'progress.dart';
+export 'qr_code.dart';
 export 'section.dart';
 export 'theme.dart';
 export 'tokens.dart';

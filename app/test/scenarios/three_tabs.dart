@@ -26,8 +26,8 @@ Future<void> visitTabs(WidgetTester tester, UsirApp core) async {
   expect(find.text('还没有私聊'), findsNothing);
 
   await tester.tap(find.byKey(const Key('tab.me')));
-  await pumpUntilFound(tester, find.textContaining('已登录'));
-  expect(find.text('核心库 ${core.coreVersion()}'), findsOneWidget);
+  await pumpUntilFound(tester, find.byKey(const Key('me.profile')));
+  expect(find.text('我的二维码'), findsOneWidget);
 
   await tester.tap(find.byKey(const Key('tab.messages')));
   await pumpUntilFound(tester, find.text('还没有私聊'));

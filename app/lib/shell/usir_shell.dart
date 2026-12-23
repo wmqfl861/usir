@@ -14,6 +14,7 @@ import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
 import 'core_scope.dart';
+import 'core_values.dart';
 import 'languages.dart';
 import 'opened_links.dart';
 import 'session_gate.dart';
@@ -38,7 +39,8 @@ class UsirShell extends StatefulWidget {
   /// What the phone does for the pages.
   final SystemServices system;
 
-  /// The language; by default the one of the phone, see [chooseLocale].
+  /// The language; by default the one that the user chose in the settings,
+  /// or else the one of the phone, see [chooseLocale].
   final Locale? locale;
 
   /// Light or dark; by default as the phone is set.
@@ -76,10 +78,13 @@ class _UsirShellState extends State<UsirShell> {
     child: SystemScope(
       system: widget.system,
       child: OpenedLinks(
-        child: UsirFrame(
-          locale: widget.locale,
-          themeMode: widget.themeMode,
-          home: widget.home,
+        child: CoreValue(
+          stream: (core) => core.settings().settings(),
+          builder: (context, settings) => UsirFrame(
+            locale: widget.locale ?? localeOf(settings?.language),
+            themeMode: widget.themeMode,
+            home: widget.home,
+          ),
         ),
       ),
     ),
