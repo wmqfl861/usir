@@ -255,7 +255,7 @@ abstract class MeLocalizations {
   /// In place of the QR code while this phone does not hold the encryption identity of the account
   ///
   /// In zh, this message translates to:
-  /// **'这部手机上还没有这个账号的加密密钥，所以现在没有二维码。'**
+  /// **'这台手机上还没有这个账号的加密密钥，所以现在没有二维码。'**
   String get meCodeNotHeld;
 
   /// In place of the QR code after somebody else used the key of a key identity

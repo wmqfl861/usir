@@ -15,7 +15,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityLockedTitle => 'U社 已锁定';
 
   @override
-  String get securityLockedText => '用这部手机的指纹、面容或者锁屏密码打开。';
+  String get securityLockedText => '用这台手机的指纹、面容或者锁屏密码打开。';
 
   @override
   String get securityUnlock => '解锁';
@@ -24,7 +24,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityUnlockReason => '解锁 U社';
 
   @override
-  String get securityLockUseless => '这部手机没有设锁屏密码，App 锁现在不起作用。';
+  String get securityLockUseless => '这台手机没有设锁屏密码，App 锁现在不起作用。';
 
   @override
   String get securityAppLock => 'App 锁';
@@ -43,7 +43,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityNoScreenLockText =>
-      'App 锁用的就是手机自己的锁屏密码、指纹或者面容，这部手机还没有设。请在手机的设置里设好，再来打开 App 锁。';
+      'App 锁用的就是手机自己的锁屏密码、指纹或者面容，这台手机还没有设。请在手机的设置里设好，再来打开 App 锁。';
 
   @override
   String get securityAccount => '账号与备份';
@@ -147,14 +147,14 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityRecoveryMissing => '没有恢复密钥';
 
   @override
-  String get securityRecoveryMissingText => '这部手机要是丢了，聊天记录就找不回来了，谁也没有办法替你恢复。';
+  String get securityRecoveryMissingText => '这台手机要是丢了，聊天记录就找不回来了，谁也没有办法替你恢复。';
 
   @override
   String get securityRecoverySetUp => '去设置';
 
   @override
   String get securityRecoveryNotHeld =>
-      '这部手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。';
+      '这台手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。';
 
   @override
   String get securityIdentityBackup => '身份备份';
@@ -188,6 +188,9 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String securityDeviceSeen(String time) {
     return '最近在线：$time';
   }
+
+  @override
+  String get securityDeviceNotSeen => '最近在线：没有记录';
 
   @override
   String get securityDeviceSeenTitle => '最近在线';
@@ -325,7 +328,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityDeleteLeaves => '退出所有的设备、聊天和社群';
 
   @override
-  String get securityDeleteLeavesText => '昵称和头像也会清空。';
+  String get securityDeleteLeavesText => '名字和头像也会清空。';
 
   @override
   String get securityDeleteStays => '发过的消息还在';
