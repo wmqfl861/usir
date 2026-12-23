@@ -1,0 +1,740 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/app.dart';
+import '../../core_api/generated/api/conversation.dart';
+import '../../core_api/generated/api/error.dart';
+import '../../design/design.dart';
+import '../../shell/core_scope.dart';
+import '../../shell/navigation.dart';
+import '../../shell/user_action.dart';
+import '../common/common.dart';
+import 'anchored_list.dart';
+import 'composer.dart';
+import 'conversation_host.dart';
+import 'input_bar.dart';
+import 'l10n/conversation_localizations.dart';
+import 'loaded_window.dart';
+import 'message_menu.dart';
+import 'message_row.dart';
+import 'message_texts.dart';
+import 'text_page.dart';
+import 'timeline.dart';
+import 'timeline_lines.dart';
+
+/// The messages of a private chat or a channel, with the field for writing
+/// below them: the body of a page.
+///
+/// It opens the conversation when it appears and disposes of it when it goes,
+/// so a page that shows another one gives the view another key.
+class ConversationView extends StatefulWidget {
+  const ConversationView({
+    super.key,
+    required this.id,
+    required this.open,
+    this.start = const WindowStart.firstUnread(),
+    this.showsSenders = false,
+    this.describe = errorText,
+    this.notices,
+    this.panel,
+  });
+
+  /// Names the conversation among all of them.
+  final String id;
+
+  /// Opens it.
+  final Future<Conversation> Function(UsirApp core) open;
+
+  /// Where the user starts to read.
+  final WindowStart start;
+
+  /// Whether each message says who sent it, as in a channel.
+  final bool showsSenders;
+
+  /// What to tell the user about an error.
+  final DescribeError describe;
+
+  /// What goes above the messages, such as a warning; `null` for nothing.
+  final Widget? Function(BuildContext context, ConversationState state)?
+  notices;
+
+  /// What goes in place of the field for writing while the user cannot
+  /// write; `null` for a line that says why.
+  final Widget? Function(BuildContext context, NoSendReason reason)? panel;
+
+  @override
+  State<ConversationView> createState() => _ConversationViewState();
+}
+
+class _ConversationViewState extends State<ConversationView> {
+  UsirApp? _core;
+  Conversation? _conversation;
+  UsirError? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final core = CoreScope.of(context);
+    if (identical(core, _core)) return;
+    _core = core;
+    _open();
+  }
+
+  Future<void> _open() async {
+    final core = _core!;
+    _conversation?.dispose();
+    _conversation = _error = null;
+    try {
+      final conversation = await widget.open(core);
+      if (!mounted || !identical(core, _core)) return conversation.dispose();
+      setState(() => _conversation = conversation);
+    } on UsirError catch (error) {
+      if (mounted && identical(core, _core)) setState(() => _error = error);
+    }
+  }
+
+  @override
+  void dispose() {
+    _conversation?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => switch ((_conversation, _error)) {
+    (final conversation?, _) => _Opened(
+      key: ObjectKey(conversation),
+      conversation: conversation,
+      view: widget,
+    ),
+    (_, final error?) => PageError(
+      error: error,
+      text: widget.describe(context, error),
+      onRetry: () {
+        _open();
+        setState(() {});
+      },
+    ),
+    _ => const PageLoading(),
+  };
+}
+
+/// The view of a conversation that is open.
+class _Opened extends StatefulWidget {
+  const _Opened({super.key, required this.conversation, required this.view});
+
+  final Conversation conversation;
+  final ConversationView view;
+
+  @override
+  State<_Opened> createState() => _OpenedState();
+}
+
+class _OpenedState extends State<_Opened>
+    with WidgetsBindingObserver
+    implements ConversationHost {
+  late final StreamSubscription<ConversationState> _states;
+  ConversationState? _state;
+
+  /// The messages, and the list that shows them. Going far away opens a new
+  /// window with a new list.
+  LoadedWindow? _window;
+  GlobalKey<AnchoredListState> _list = GlobalKey();
+  UsirError? _windowError;
+
+  /// Counts the windows that were asked for: only the last one counts.
+  int _turn = 0;
+  bool _opening = false;
+
+  late final _composer = Composer(
+    conversation,
+    find: (messageId) => _window?.message(messageId),
+  );
+  final _input = GlobalKey<InputBarState>();
+
+  /// What the user does with a message.
+  final _action = UserAction();
+
+  final _atEnd = ValueNotifier(true);
+
+  /// The message that the user just went to, for a moment.
+  String? _highlighted;
+  Timer? _highlight;
+
+  /// The message up to which the user has read, as far as the core library
+  /// knows.
+  String? _read;
+  Timer? _reading;
+  bool _resumed = true;
+  bool _onTop = true;
+
+  static const _highlightTime = Duration(milliseconds: 1500);
+
+  /// How long a message is on the screen before it counts as read. Scrolling
+  /// past many tells the core library once.
+  static const _readingTime = Duration(milliseconds: 300);
+
+  @override
+  Conversation get conversation => widget.conversation;
+
+  @override
+  String get conversationId => widget.view.id;
+
+  @override
+  bool get showsSenders => widget.view.showsSenders;
+
+  @override
+  void initState() {
+    super.initState();
+    _states = conversation.state().listen((state) {
+      setState(() => _state = state);
+      _noteRead();
+    });
+    final state = WidgetsBinding.instance.lifecycleState;
+    _resumed = state == null || state == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    _composer;
+    _go(widget.view.start);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onTop = ModalRoute.isCurrentOf(context) ?? true;
+    _noteRead();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    // The day may be another one since.
+    if (_resumed) setState(() {});
+    if (!_resumed) _composer.save();
+    _noteRead();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _turn++;
+    _highlight?.cancel();
+    if (_reading?.isActive ?? false) _markRead();
+    _composer
+      ..save()
+      ..dispose();
+    _states.cancel();
+    _window?.dispose();
+    _action.dispose();
+    _atEnd.dispose();
+    super.dispose();
+  }
+
+  // Where the user is.
+
+  /// Opens a window at [start] in place of the one that is there. With
+  /// [mark] the message it opens at stands out for a moment.
+  Future<void> _go(WindowStart start, {bool mark = false}) async {
+    final turn = ++_turn;
+    setState(() {
+      _opening = true;
+      _windowError = null;
+    });
+    LoadedWindow? window;
+    UsirError? failure;
+    try {
+      window = LoadedWindow(await conversation.openWindow(start: start));
+      if (turn == _turn) await window.ready;
+    } on UsirError catch (error) {
+      failure = error;
+    }
+    if (turn != _turn) return window?.dispose();
+    setState(() {
+      _opening = false;
+      if (failure != null) {
+        _windowError = failure;
+        return;
+      }
+      _window?.dispose();
+      _window = window;
+      _list = GlobalKey();
+    });
+    if (failure != null) return _tellNotThere(failure);
+    if (mark) _mark(window?.place.messageId);
+  }
+
+  /// While the messages are there an error of another window does not take
+  /// their place.
+  void _tellNotThere(UsirError error) {
+    if (_window == null) return;
+    toast(
+      context,
+      error.kind == ErrorKind.notFound
+          ? ConversationLocalizations.of(context).conversationMessageGone
+          : describe(context, error),
+    );
+  }
+
+  void _mark(String? messageId) {
+    _highlight?.cancel();
+    setState(() => _highlighted = messageId);
+    _highlight = Timer(
+      _highlightTime,
+      () => setState(() => _highlighted = null),
+    );
+  }
+
+  void _toEnd() {
+    if (_window?.complete ?? false) {
+      _list.currentState?.toEnd();
+    } else {
+      _go(const WindowStart.latest());
+    }
+  }
+
+  @override
+  void goTo(String messageId) {
+    if (_window?.message(messageId) == null) {
+      _go(WindowStart.message(messageId: messageId), mark: true);
+      return;
+    }
+    _list.currentState?.show(
+      ListPlace.item(messageRowId(messageId), fromTop: 0.3),
+    );
+    _mark(messageId);
+  }
+
+  // What the user has read.
+
+  void _look(LoadedWindow window, SeenItems seen) {
+    if (window != _window) return;
+    window.look(seen);
+    _atEnd.value = seen.atEnd && window.complete;
+    _noteRead();
+  }
+
+  void _noteRead() {
+    if (_reading?.isActive ?? false) return;
+    // Behind another page or another app the user reads nothing.
+    if (!_resumed || !_onTop) return;
+    if ((_state?.unread ?? 0) == 0) return;
+    final seen = _window?.lastSeen?.messageId;
+    if (seen == null || seen == _read) return;
+    _reading = Timer(_readingTime, _markRead);
+  }
+
+  void _markRead() {
+    _reading?.cancel();
+    final seen = _window?.lastSeen?.messageId;
+    if (seen == null || seen == _read) return;
+    _read = seen;
+    unawaited(
+      conversation
+          .markRead(messageId: seen)
+          // It went meanwhile; the next one counts.
+          .onError<UsirError>((error, stack) {}),
+    );
+  }
+
+  // What the user does with a message.
+
+  @override
+  String describe(BuildContext context, UsirError error) =>
+      widget.view.describe(context, error);
+
+  @override
+  Future<void> openMenu(MessageView message) async {
+    final choice = await chooseForMessage(context, message);
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case MessageChoice.copy:
+        if (message.content case MessageContent_Text(:final text)) {
+          await copyText(context, text);
+        }
+      case MessageChoice.quote:
+        _composer.answer(message);
+        _input.currentState?.focus();
+      case MessageChoice.sendNow:
+        sendNow(message);
+      case MessageChoice.allowServer:
+        answer(message, allow: true);
+      case MessageChoice.recall:
+        if (!await confirmRecall(context, message)) return;
+        _do(() => conversation.recall(messageId: message.messageId));
+      case MessageChoice.delete:
+        if (!await confirmDelete(context)) return;
+        _do(() => conversation.delete(messageId: message.messageId));
+    }
+  }
+
+  void _do(Future<void> Function() action) => unawaited(_action.run(action));
+
+  @override
+  void answer(MessageView message, {required bool allow}) => _do(
+    () => conversation.answerServerQuestion(
+      messageId: message.messageId,
+      allow: allow,
+    ),
+  );
+
+  @override
+  void sendNow(MessageView message) =>
+      _do(() => conversation.sendNow(messageId: message.messageId));
+
+  @override
+  void download(MessageView message) =>
+      _do(() => conversation.download(messageId: message.messageId));
+
+  @override
+  void cancelDownload(MessageView message) =>
+      _do(() => conversation.cancelDownload(messageId: message.messageId));
+
+  @override
+  void fillGap(String gapId) => _window?.fillGap(gapId);
+
+  @override
+  void openText(MessageView message) =>
+      openPage<void>(context, MessageTextPage(message: message));
+
+  @override
+  void openImage(MessageView message) {}
+
+  // What it looks like.
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _state;
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          if (state != null)
+            if (widget.view.notices?.call(context, state) case final notices?)
+              ConstrainedBox(
+                // The messages keep some room below many long warnings.
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight * 0.4,
+                ),
+                child: SingleChildScrollView(child: notices),
+              ),
+          Expanded(child: _messages(context)),
+          _Problem(action: _action, describe: describe),
+          if (state != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.6,
+              ),
+              child: _bottom(context, state),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bottom(BuildContext context, ConversationState state) {
+    final reason = state.noSend;
+    if (reason == null) {
+      return InputBar(
+        key: _input,
+        composer: _composer,
+        host: this,
+        onSent: _toEnd,
+      );
+    }
+    return SingleChildScrollView(
+      child:
+          widget.view.panel?.call(context, reason) ??
+          ClosedPanel(text: noSendText(context, reason)),
+    );
+  }
+
+  Widget _messages(BuildContext context) {
+    final window = _window;
+    if (window == null) {
+      return switch (_windowError) {
+        null => const PageLoading(),
+        final error => PageError(
+          error: error,
+          text: describe(context, error),
+          onRetry: () => _go(widget.view.start),
+        ),
+      };
+    }
+    return Stack(
+      children: [
+        ListenableBuilder(
+          listenable: window,
+          builder: (context, _) => window.rows.isEmpty
+              ? _nothing(context, window)
+              : _timeline(context, window),
+        ),
+        if (_opening)
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+        PositionedDirectional(
+          end: Gaps.m,
+          bottom: Gaps.m,
+          child: _Jumps(
+            atEnd: _atEnd,
+            unread: _state?.unread ?? 0,
+            mentions: _state?.unreadMentions ?? 0,
+            toEnd: _toEnd,
+            toMention: () => _go(const WindowStart.firstMention(), mark: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _timeline(BuildContext context, LoadedWindow window) => AnchoredList(
+    key: _list,
+    ids: window.ids,
+    start: switch (window.place.messageId) {
+      null => const ListPlace.end(),
+      final id => ListPlace.item(messageRowId(id)),
+    },
+    follow: window.complete,
+    above: _older(context, window),
+    below: _newer(context, window),
+    onSeen: (seen) => _look(window, seen),
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    itemBuilder: (context, index) {
+      final row = window.rows[index];
+      return TimelineRowView(
+        row: row,
+        host: this,
+        highlighted:
+            _highlighted != null && row.id == messageRowId(_highlighted!),
+      );
+    },
+  );
+
+  /// In place of the messages when there are none.
+  Widget _nothing(BuildContext context, LoadedWindow window) =>
+      switch (window.older) {
+        WindowEdge_More() || WindowEdge_Loading() => const PageLoading(),
+        WindowEdge_Failed(:final error) => PageError(
+          error: error,
+          text: describe(context, error),
+          onRetry: window.loadOlder,
+        ),
+        WindowEdge_End(:final start) => PagePlaceholder(
+          icon: Icons.chat_bubble_outline,
+          title: ConversationLocalizations.of(context).conversationEmpty,
+          text: switch (start) {
+            null || HistoryStart_Beginning() => null,
+            final start => historyStartText(context, start),
+          },
+        ),
+      };
+
+  Widget _older(BuildContext context, LoadedWindow window) =>
+      switch (window.older) {
+        WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
+        WindowEdge_Failed() => TimelineLine(
+          key: const Key('timeline.older'),
+          text: ConversationLocalizations.of(context).conversationOlderFailed,
+          icon: Icons.refresh,
+          onTap: window.loadOlder,
+        ),
+        WindowEdge_End(:final start) => Padding(
+          padding: const EdgeInsets.only(top: Gaps.m),
+          child: TimelineLine(
+            text: historyStartText(
+              context,
+              start ?? const HistoryStart.beginning(),
+            ),
+          ),
+        ),
+      };
+
+  Widget _newer(BuildContext context, LoadedWindow window) =>
+      switch (window.newer) {
+        WindowEdge_More() || WindowEdge_Loading() => const _MoreComes(),
+        WindowEdge_Failed() => TimelineLine(
+          key: const Key('timeline.newer'),
+          text: ConversationLocalizations.of(context).conversationNewerFailed,
+          icon: Icons.refresh,
+          onTap: window.loadNewer,
+        ),
+        WindowEdge_End() => const SizedBox(height: Gaps.s),
+      };
+}
+
+/// More messages are on their way.
+class _MoreComes extends StatelessWidget {
+  const _MoreComes();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.all(Gaps.m),
+    child: Center(
+      child: SizedBox.square(
+        dimension: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+    ),
+  );
+}
+
+/// Why what the user did with a message did not work, until they close it.
+class _Problem extends StatelessWidget {
+  const _Problem({required this.action, required this.describe});
+
+  final UserAction action;
+  final DescribeError describe;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: action,
+    builder: (context, _) => switch (action.error) {
+      null => const SizedBox.shrink(),
+      final error => ContentWidth(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Gaps.m, 0, Gaps.m, Gaps.s),
+          child: ErrorNotice(
+            error: error,
+            text: describe(context, error),
+            actions: [
+              UsirButton(
+                key: const Key('conversation.closeError'),
+                label: MaterialLocalizations.of(context).okButtonLabel,
+                rank: ButtonRank.plain,
+                expand: false,
+                onPressed: action.clear,
+              ),
+            ],
+          ),
+        ),
+      ),
+    },
+  );
+}
+
+/// The ways to what the user has not seen: a message that mentions them, and
+/// the end.
+class _Jumps extends StatelessWidget {
+  const _Jumps({
+    required this.atEnd,
+    required this.unread,
+    required this.mentions,
+    required this.toEnd,
+    required this.toMention,
+  });
+
+  final ValueListenable<bool> atEnd;
+  final int unread;
+  final int mentions;
+  final VoidCallback toEnd;
+  final VoidCallback toMention;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: atEnd,
+    builder: (context, atEnd, _) {
+      if (atEnd) return const SizedBox.shrink();
+      final texts = ConversationLocalizations.of(context);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: Gaps.s,
+        children: [
+          if (mentions > 0)
+            _JumpButton(
+              key: const Key('conversation.toMention'),
+              icon: Icons.alternate_email,
+              label: texts.conversationToMention,
+              count: mentions,
+              onPressed: toMention,
+            ),
+          _JumpButton(
+            key: const Key('conversation.toEnd'),
+            icon: Icons.keyboard_arrow_down,
+            label: unread == 0
+                ? texts.conversationToEnd
+                : texts.conversationToEndUnread(unread),
+            count: unread,
+            onPressed: toEnd,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _JumpButton extends StatelessWidget {
+  const _JumpButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.topCenter,
+      children: [
+        Material(
+          color: colors.surface,
+          elevation: 2,
+          shape: const CircleBorder(),
+          child: IconButton(
+            tooltip: label,
+            icon: Icon(icon, color: colors.accent),
+            onPressed: onPressed,
+          ),
+        ),
+        Positioned(
+          top: -8,
+          child: IgnorePointer(
+            child: ExcludeSemantics(child: CountBadge(count: count)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A line in place of the field for writing.
+class ClosedPanel extends StatelessWidget {
+  const ClosedPanel({super.key, required this.text});
+
+  /// Why the user cannot write.
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    return Material(
+      color: colors.surface,
+      child: SafeArea(
+        top: false,
+        child: ContentWidth(
+          child: Padding(
+            padding: const EdgeInsets.all(Gaps.l),
+            child: Text(
+              text,
+              key: const Key('conversation.closed'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium!
+                  .copyWith(color: colors.muted),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

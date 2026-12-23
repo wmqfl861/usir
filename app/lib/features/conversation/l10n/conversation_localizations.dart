@@ -123,6 +123,12 @@ abstract class ConversationLocalizations {
   /// **'会话从这里开始'**
   String get conversationBeginning;
 
+  /// In place of the messages of a conversation without any.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有消息'**
+  String get conversationEmpty;
+
   /// Above the oldest message that is left.
   ///
   /// In zh, this message translates to:
@@ -507,6 +513,12 @@ abstract class ConversationLocalizations {
   /// **'允许这一条'**
   String get conversationAllow;
 
+  /// Button and menu entry of a message that waits because the user chose never to use the server: an exception for this one.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许这一条经服务器'**
+  String get conversationAllowServer;
+
   /// Button that keeps one message on the phone until the other phone can be reached.
   ///
   /// In zh, this message translates to:
@@ -627,6 +639,42 @@ abstract class ConversationLocalizations {
   /// **'退格'**
   String get conversationBackspace;
 
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'表情和手势'**
+  String get conversationEmojiFaces;
+
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'动物和自然'**
+  String get conversationEmojiNature;
+
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'食物和饮料'**
+  String get conversationEmojiFood;
+
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'活动和出行'**
+  String get conversationEmojiActivity;
+
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'物品'**
+  String get conversationEmojiObjects;
+
+  /// Name of a group of emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'符号'**
+  String get conversationEmojiSymbols;
+
   /// Above the field for writing, when the text is too long to send.
   ///
   /// In zh, this message translates to:
@@ -639,17 +687,17 @@ abstract class ConversationLocalizations {
   /// **'回复 {name}'**
   String conversationReplyTo(String name);
 
-  /// Above the field for writing, in a private chat: the user answers a message of the other one.
-  ///
-  /// In zh, this message translates to:
-  /// **'回复对方'**
-  String get conversationReplyToPeer;
-
   /// Above the field for writing: the user answers an own message.
   ///
   /// In zh, this message translates to:
   /// **'回复自己'**
   String get conversationReplyToSelf;
+
+  /// Above the field for writing: the user answers a message that is not loaded.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复一条消息'**
+  String get conversationReplyToUnknown;
 
   /// Button that stops answering a message; what the user wrote stays.
   ///
@@ -663,7 +711,7 @@ abstract class ConversationLocalizations {
   /// **'我'**
   String get conversationMe;
 
-  /// In place of the name of the other one in a private chat, above a quoted message.
+  /// In place of the name of the other one in a private chat who has none.
   ///
   /// In zh, this message translates to:
   /// **'对方'**
