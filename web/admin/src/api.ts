@@ -30,6 +30,13 @@ export class ApiError extends Error {
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+/** An answer that is a file (viewMedia). */
+export interface FileAnswer {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** The report the module kept it for; null when it is the file as it is now. */
+  keptFor: string | null;
+}
+
 export class AdminApi {
   readonly #fetch: Fetch;
 
@@ -41,11 +48,14 @@ export class AdminApi {
     return (await readJson(await this.#send(method, path, body))) as T;
   }
 
-  /** The bytes of an answer that is a file; an aborted ``signal`` ends the transfer. */
-  async file(path: string, body: unknown, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+  /** An answer that is a file; an aborted ``signal`` ends the transfer. */
+  async file(path: string, body: unknown, signal: AbortSignal): Promise<FileAnswer> {
     const response = await this.#send("POST", path, body, signal);
     try {
-      return new Uint8Array(await response.arrayBuffer());
+      return {
+        bytes: new Uint8Array(await response.arrayBuffer()),
+        keptFor: response.headers.get("Usir-Kept-For-Report"),
+      };
     } catch {
       throw new ApiError(0, "NETWORK"); // it broke off
     }

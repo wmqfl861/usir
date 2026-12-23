@@ -32,6 +32,7 @@ Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for
 | A full community (5000 people, 30 channels), on whichever server it was created, as long as someone on yours is in it | About 2.5 GB |
 | A channel of 5000 people on your server with 1000 messages a day | About 4 GB |
 | Files that people upload | No more than the storage limits you set |
+| Files in reported messages, kept with the report | No more than 1 GB for each account that reports, unless you change it in the console |
 | The backups made before upgrades | The newest 2 are kept, each with the database and all files, so on a server with many files plan for three times their size |
 
 ## Installing {#install}

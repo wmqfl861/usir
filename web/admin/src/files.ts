@@ -44,7 +44,9 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 
 /**
  * The files of a message, the ones an edit puts in their place too. A message can name one
- * both ways, encrypted and not: apps differ in which they show, so both are listed.
+ * both ways, encrypted and not: apps differ in which they show, so both are listed. The
+ * module looks in the same places for the files it keeps with a report (kept.py); both
+ * are tested with contracts/testvectors/report/attachments.json.
  */
 export function attachmentsOf(content: Record<string, unknown> | undefined): Attachment[] {
   const found = new Map<string, Attachment>();

@@ -7,7 +7,7 @@ specification defines it, and against values of vodozemac, the implementation in
 app; HKDF (RFC 5869) from the standard library, the fields of a message with Google's
 protobuf library, signatures with libsodium (PyNaCl) and CBC by hand. `check` is a
 second reading of what MegolmEvidence in contracts/http/client-governance.yaml says the
-server checks.
+server checks, and `files_of` one of where a message names files.
 """
 
 import base64
@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "tools" / "testvectors"))
 
 from wp10 import megolm_ref as ref  # noqa: E402
 
-CHECKED_FILES = ["report/megolm-evidence.json"]
+CHECKED_FILES = ["report/megolm-evidence.json", "report/attachments.json"]
 
 DATA = json.loads((VECTORS / CHECKED_FILES[0]).read_text(encoding="utf-8"))
 SESSION = DATA["session"]
@@ -336,3 +336,51 @@ def test_ids_are_unique() -> None:
         assert len(ids) == len(set(ids)), section
     events = [c["event"]["event_id"] for c in DATA["checks"]]
     assert len(events) == len(set(events))
+
+
+# ---- report/attachments.json ----------------------------------------------------------
+
+ATTACHMENTS = json.loads((VECTORS / CHECKED_FILES[1]).read_text(encoding="utf-8"))["messages"]
+PARAMETERS = yaml.safe_load((ROOT / SCHEMAS.format("admin-governance")).read_text(encoding="utf-8"))[
+    "components"
+]["parameters"]
+
+
+def _takes(parameter: str, value: str) -> bool:
+    """Whether viewMedia takes the value in its path."""
+    schema = PARAMETERS[parameter]["schema"]
+    return len(value) <= 255 and re.fullmatch(schema["pattern"].strip("^$"), value) is not None
+
+
+def file_at(address: object) -> dict | None:
+    parts = address.split("/") if isinstance(address, str) else []
+    if len(parts) != 4 or parts[:2] != ["mxc:", ""]:
+        return None
+    server_name, media_id = parts[2:]
+    if not _takes("MediaServerName", server_name) or not _takes("MediaId", media_id):
+        return None
+    return {"server_name": server_name, "media_id": media_id}
+
+
+def files_of(content: dict) -> list[dict]:
+    def part(message: dict, name: str) -> dict:
+        return message[name] if isinstance(message.get(name), dict) else {}
+
+    found: list[dict] = []
+    for message in (content, part(content, "m.new_content")):
+        info = part(message, "info")
+        for named in (
+            *(message.get(name) for name in ("file", "url", "avatar_url")),
+            *(info.get(name) for name in ("thumbnail_file", "thumbnail_url")),
+        ):
+            file = file_at(named.get("url") if isinstance(named, dict) else named)
+            if file is not None and file not in found:
+                found.append(file)
+    return found
+
+
+def test_the_files_that_messages_name() -> None:
+    ids = [case["id"] for case in ATTACHMENTS]
+    assert len(ids) == len(set(ids))
+    for case in ATTACHMENTS:
+        assert files_of(case["content"]) == case["files"], case["id"]

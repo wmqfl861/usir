@@ -71,27 +71,81 @@ def req(base, method, path, body=None, token=None, raw=False, cookie=None):
             return e.code, {"raw": content[:200].decode(errors="replace")}
 
 
-def upload(base, token, content, content_type):
-    """Uploads a file; its mxc:// address."""
-    r = urllib.request.Request(
-        base + "/_matrix/media/v3/upload?filename=dot.png",
-        data=content,
-        method="POST",
-        headers={"Content-Type": content_type, "Authorization": f"Bearer {token}"},
-    )
+def _answer(request):
+    """The status, the headers and the body, whatever the status is."""
     try:
-        with urllib.request.urlopen(r, timeout=60) as resp:
-            return json.loads(resp.read())["content_uri"]
+        with urllib.request.urlopen(request, timeout=60) as resp:
+            return resp.status, resp.headers, resp.read()
     except urllib.error.HTTPError as e:
-        raise SystemExit(f"set-up step failed: upload: http {e.code}") from None
+        return e.code, e.headers, e.read()
 
 
-def look(base, cookie, uri, *, fetch=False):
-    """What an operator gets to see of a file: the bytes, or the status and the error."""
-    body = {"v": 1, "fetch": True} if fetch else {"v": 1}
-    path = f"{ADMIN}/media/{uri.removeprefix('mxc://')}/view"
-    st, res = req(base, "POST", path, body, raw=True, cookie=cookie)
-    return res if st == 200 else (st, res.get("errcode"))
+def upload(base, token, content, content_type, to=None):
+    """Uploads a file, to an address reserved for it if one is given; its mxc:// address."""
+    path = "upload?filename=dot.png" if to is None else f"upload/{to.removeprefix('mxc://')}"
+    headers = {"Content-Type": content_type, "Authorization": f"Bearer {token}"}
+    st, _, answer = _answer(
+        urllib.request.Request(
+            f"{base}/_matrix/media/v3/{path}",
+            data=content,
+            method="POST" if to is None else "PUT",
+            headers=headers,
+        )
+    )
+    if st != 200:
+        raise SystemExit(f"set-up step failed: upload: http {st}")
+    return to or json.loads(answer)["content_uri"]
+
+
+def upload_for_chat(base, token, content):
+    """Uploads a file for a private chat the way the app does, which declares it first; its
+    address and its claim. Once that is confirmed, the file goes with its message."""
+    st, reserved = req(base, "POST", "/_matrix/media/v1/create", {}, token)
+    need("reserve an address", st, reserved)
+    uri = reserved["content_uri"]
+    body = {"v": 1, "mxc_uri": uri, "kind": "dm", "size": len(content)}
+    st, claim = req(base, "POST", "/_usir/client/v1/media/declare", body, token)
+    need("declare a file", st, claim)
+    return upload(base, token, content, "application/octet-stream", to=uri), claim["claim_id"]
+
+
+def confirm_file(base, token, claim_id, room, event_id):
+    body = {"v": 1, "claim_id": claim_id, "room_id": room, "event_id": event_id}
+    st, res = req(base, "POST", "/_usir/client/v1/media/confirm", body, token)
+    need("confirm a file", st, res)
+
+
+def download(base, token, uri):
+    """What a user gets of a file: the bytes, or the status."""
+    path = f"/_matrix/client/v1/media/download/{uri.removeprefix('mxc://')}"
+    headers = {"Authorization": f"Bearer {token}"}
+    st, _, content = _answer(urllib.request.Request(base + path, headers=headers))
+    return content if st == 200 else st
+
+
+def view(base, cookie, uri, **asked):
+    """The answer to an operator who looks at a file: status, headers and body."""
+    r = urllib.request.Request(
+        f"{base}{ADMIN}/media/{uri.removeprefix('mxc://')}/view",
+        data=json.dumps({"v": 1, **asked}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    if cookie:
+        r.add_header("Cookie", f"{ADMIN_COOKIE}={cookie}")
+    return _answer(r)
+
+
+def look(base, cookie, uri, **asked):
+    """What the operator gets to see of it: the bytes, or the status and the error."""
+    st, _, content = view(base, cookie, uri, **asked)
+    return content if st == 200 else (st, json.loads(content).get("errcode"))
+
+
+def look_kept(base, cookie, uri, **asked):
+    """The same with the report that the file was kept for, None for one that was not."""
+    st, headers, content = view(base, cookie, uri, **asked)
+    return (content if st == 200 else st), headers.get("Usir-Kept-For-Report")
 
 
 class _Ingress(http.client.HTTPSConnection):
@@ -184,6 +238,13 @@ def send(base, token, room, body):
     )
     need("send", st, res)
     return res["event_id"]
+
+
+def redact(base, token, room, event_id):
+    """Deletes a message."""
+    path = f"/_matrix/client/v3/rooms/{q(room)}/redact/{q(event_id)}/t{time.time_ns()}"
+    st, res = req(base, "PUT", path, {}, token)
+    need("delete a message", st, res)
 
 
 def create_room(base, token, **extra):
