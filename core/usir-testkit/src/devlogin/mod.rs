@@ -27,6 +27,10 @@
 //! [`DevServer::google_login`] registers an account with the Google
 //! stand-in instead, for tests of a second verification
 //! ([`DevServer::google_reauth`]).
+//!
+//! For tests that log in as a user does, [`DevServer::mail_code`] and
+//! [`DevServer::sms_code`] read the code that the server sent, and
+//! [`DevServer::id_token`] is what a login service gives the app.
 
 use std::time::Duration;
 
@@ -48,8 +52,10 @@ pub const DEFAULT_SECOND_HOMESERVER: &str = "http://127.0.0.1:8009";
 /// server.
 pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
 
+mod codes;
 mod google;
 
+pub use codes::{DEFAULT_MAILPIT, MAILPIT_ENV};
 pub use google::{DEFAULT_FAKES, FAKES_ENV, GoogleAccount};
 
 const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
@@ -86,6 +92,8 @@ pub struct DevServer {
     homeserver_url: String,
     /// The stand-ins of the development environment (`fakes`).
     fakes_url: String,
+    /// Its mail inbox.
+    mailpit_url: String,
     http: reqwest::Client,
 }
 
@@ -106,10 +114,14 @@ impl DevServer {
         // reqwest uses the process-wide TLS provider; tests in one process
         // install it again and again, so the result is ignored.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let fakes_url = std::env::var(FAKES_ENV).unwrap_or_else(|_| DEFAULT_FAKES.to_owned());
+        let from_env = |name: &str, default: &str| {
+            let url = std::env::var(name).unwrap_or_else(|_| default.to_owned());
+            url.trim_end_matches('/').to_owned()
+        };
         Self {
             homeserver_url: homeserver_url.into().trim_end_matches('/').to_owned(),
-            fakes_url: fakes_url.trim_end_matches('/').to_owned(),
+            fakes_url: from_env(FAKES_ENV, DEFAULT_FAKES),
+            mailpit_url: from_env(MAILPIT_ENV, DEFAULT_MAILPIT),
             http: reqwest::Client::new(),
         }
     }

@@ -71,61 +71,43 @@ class _ScanPageState extends State<ScanPage> {
     final texts = ScanLocalizations.of(context);
     return UsirPage.custom(
       title: texts.scanTitle,
-      body: LayoutBuilder(
-        builder: (context, space) => Column(
+      body: ScannerBody(
+        scanner: CodeScanner(
+          active: !_busy,
+          onCode: (text) => _follow(text, const LinkEntry.scan()),
+        ),
+        below: Column(
+          spacing: Gaps.m,
           children: [
-            Expanded(
-              child: CodeScanner(
-                active: !_busy,
-                onCode: (text) => _follow(text, const LinkEntry.scan()),
-              ),
+            Text(
+              texts.scanHint,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium!
+                  .copyWith(color: UsirColors.of(context).muted),
             ),
-            ConstrainedBox(
-              // Large texts scroll instead of pushing out the picture.
-              constraints: BoxConstraints(maxHeight: space.maxHeight / 2),
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  Gaps.l,
-                  Gaps.l,
-                  Gaps.l,
-                  Gaps.l + MediaQuery.paddingOf(context).bottom,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: Gaps.m,
+              runSpacing: Gaps.s,
+              children: [
+                UsirButton(
+                  key: const Key('scan.paste'),
+                  label: texts.scanPaste,
+                  icon: Icons.content_paste,
+                  rank: ButtonRank.secondary,
+                  expand: false,
+                  onPressed: _paste,
                 ),
-                child: Column(
-                  spacing: Gaps.m,
-                  children: [
-                    Text(
-                      texts.scanHint,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium!
-                          .copyWith(color: UsirColors.of(context).muted),
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: Gaps.m,
-                      runSpacing: Gaps.s,
-                      children: [
-                        UsirButton(
-                          key: const Key('scan.paste'),
-                          label: texts.scanPaste,
-                          icon: Icons.content_paste,
-                          rank: ButtonRank.secondary,
-                          expand: false,
-                          onPressed: _paste,
-                        ),
-                        UsirButton(
-                          key: const Key('scan.ownCode'),
-                          label: MeLocalizations.of(context).meCode,
-                          icon: Icons.qr_code_2,
-                          rank: ButtonRank.secondary,
-                          expand: false,
-                          onPressed: () =>
-                              replacePage<void>(context, const OwnCodePage()),
-                        ),
-                      ],
-                    ),
-                  ],
+                UsirButton(
+                  key: const Key('scan.ownCode'),
+                  label: MeLocalizations.of(context).meCode,
+                  icon: Icons.qr_code_2,
+                  rank: ButtonRank.secondary,
+                  expand: false,
+                  onPressed: () =>
+                      replacePage<void>(context, const OwnCodePage()),
                 ),
-              ),
+              ],
             ),
           ],
         ),

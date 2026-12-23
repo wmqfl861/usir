@@ -30,6 +30,7 @@ import 'own_code_page.dart';
 import 'own_server_page.dart';
 import 'privacy_page.dart';
 import 'profile_page.dart';
+import 'storage_page.dart';
 
 /// The Me tab: the account, the settings, and the server.
 class MePage extends StatelessWidget {
@@ -90,6 +91,12 @@ class MePage extends StatelessWidget {
                       ? null
                       : languageName(texts, settings.language),
                   onTap: () => openPage<void>(context, const LanguagePage()),
+                ),
+                SectionRow(
+                  key: const Key('me.storage'),
+                  leading: const Icon(Icons.sd_storage_outlined),
+                  title: texts.meStorage,
+                  onTap: () => openPage<void>(context, const StoragePage()),
                 ),
                 AppLockSwitch(
                   key: const Key('me.appLock'),

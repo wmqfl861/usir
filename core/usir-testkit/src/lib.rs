@@ -10,6 +10,7 @@
 //! | --- | --- | --- |
 //! | [`matrix`] | `FakeMatrix` and the Matrix conformance suite | WP3 |
 //! | [`archive`] | `MemoryArchive` and the archive conformance suite | WP3 |
+//! | [`server_api`] | `FakeServer`, `FakeServers` and the conformance suite of the server modules | WP3 |
 //! | [`clock`] | `ManualClock` | WP3 |
 //! | [`platform`] | `SeededRng`, `MemorySecretStore`, `ManualConnectivity`, `ManualLifecycle` | WP3 |
 //! | [`transport`] | `LoopbackTransport` | WP5 |
@@ -32,6 +33,7 @@ pub mod devlogin;
 pub mod identity;
 pub mod matrix;
 pub mod platform;
+pub mod server_api;
 pub mod signaling;
 pub mod transport;
 

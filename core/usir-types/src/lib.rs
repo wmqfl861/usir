@@ -73,7 +73,7 @@ pub use matrix::MatrixGateway;
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
 pub use secret_store::{SecretBytes, SecretStore};
-pub use server_api::ServerApi;
+pub use server_api::{ServerApi, Servers};
 pub use signaling::Signaling;
 pub use time::Timestamp;
 pub use transport::{ConnectionKind, Transport};

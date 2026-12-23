@@ -28,6 +28,7 @@ domain=$(setting USIR_DOMAIN)
 tls=$(setting USIR_TLS)
 public_ip=$(setting USIR_PUBLIC_IP)
 relay_ip=$(setting USIR_RELAY_IP)
+directory_domain=$(setting USIR_DIRECTORY_DOMAIN)
 push_domain=$(setting USIR_PUSH_DOMAIN)
 push_apps=""
 if [ -n "$push_domain" ]; then
@@ -46,6 +47,19 @@ fi
 
 compose=(docker compose --project-directory "$home" -f "$home/compose.yaml")
 
+# Why the community directory on this server finds no listings of it, in the directory's own
+# words; nothing when it finds them. Asked once the certificates are there.
+directory_problem=""
+ask_directory() {
+  [ -n "$directory_domain" ] || return 0
+  if directory_problem=$("${compose[@]}" exec -T directory \
+    /usr/local/bin/usir-directory --probe "$domain" 2>&1 </dev/null); then
+    directory_problem=""
+  else
+    directory_problem=${directory_problem:-no answer}
+  fi
+}
+
 # check [plant]: one run of selfcheck.py. It gets what the ingress proxy last logged about
 # certificates it did not get, to say why one is missing.
 check() {
@@ -60,6 +74,8 @@ check() {
     -e USIR_CHECK_PUBLIC_IP="$public_ip" \
     -e USIR_CHECK_PUSH_DOMAIN="$push_domain" \
     -e USIR_CHECK_PUSH_APPS="$push_apps" \
+    -e USIR_CHECK_DIRECTORY_DOMAIN="$directory_domain" \
+    -e USIR_CHECK_DIRECTORY_PROBLEM="$directory_problem" \
     -e USIR_CHECK_REFUSALS="$refusals" \
     -e USIR_CHECK_LOGS=stdin \
     synapse python -I -c "$(cat "$here/selfcheck.py")" "$@"
@@ -69,4 +85,5 @@ check() {
 # the checks, with the logs of every container (those requests' included) on
 # standard input: none of the addresses may turn up in them or in the database.
 check plant </dev/null
+ask_directory
 "${compose[@]}" logs --no-color 2>&1 | check

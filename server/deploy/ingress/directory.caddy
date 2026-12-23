@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The community directory of the official server (docs/adr/0024-official-directory.md)
+# under a name of its own, USIR_DIRECTORY_DOMAIN. install.sh puts this file into
+# config/ when there is one (--directory-domain), else a file with only a comment; the
+# Caddyfile imports it. Open are the API for servers and the one for the backend of
+# this server, which wants an assertion with every request. No access log here either:
+# the directory gets the caller's address for its rate limits, in X-Forwarded-For, and
+# keeps it in memory only. Caddy sets that header itself, whatever the client sent.
+http://{$USIR_DIRECTORY_DOMAIN} {
+	import to_https
+}
+
+{$USIR_DIRECTORY_DOMAIN} {
+	import port443
+	import tls_{$USIR_TLS}
+
+	@api path /v1/* /admin/v1/*
+	handle @api {
+		request_body {
+			max_size 1MiB
+		}
+		reverse_proxy 127.0.0.1:8090 {
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Host
+			header_up -Forwarded
+			header_up -X-Real-IP
+		}
+	}
+
+	handle {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+}

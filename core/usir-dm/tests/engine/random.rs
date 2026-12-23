@@ -1,29 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Property tests: three phones start, answer, end and block chats, write to
-//! each other and change their delivery settings in any order while calls
-//! fail before or after the server did what they asked, or hang, phones lose
-//! the network or change it, disks are full, messages come before their keys
-//! or are gone before they come, some phones do not reach each other but
-//! through relays or not at all, users put the app away or move to new
-//! phones, and apps end in the middle of whatever they do.
+//! each other, change their delivery settings and make exceptions from them
+//! in any order while calls fail before or after the server did what they
+//! asked, or hang, phones lose the network or change it, disks are full,
+//! messages come before their keys or are gone before they come, some phones
+//! do not reach each other but through relays or not at all, or have no
+//! relay, users put the app away or move to new phones, and apps end in the
+//! middle of whatever they do.
 //!
 //! Along the way:
 //!
 //! - no chat is active that the invited user did not accept, and no request
 //!   of a blocked account shows;
 //! - no message goes to the server that either side keeps off it, as far as
-//!   the app shows;
+//!   the app shows, but one that its writer made an exception for while only
+//!   its own side does;
 //! - no phone says that it is online to an account whose chat its user did
-//!   not accept or that it blocked, nor what its address is while its user
-//!   hides that; no channel goes past the relays then, and an app that is
-//!   not open has none;
+//!   not accept or that it blocked, nor what its address is in a chat where
+//!   its user hides that; no channel goes past the relays then, and an app
+//!   that is not open has none;
 //! - a phone shows only what one of the two wrote, keeps everything its user
-//!   wrote, and says that a message was delivered only when the peer's phone
-//!   keeps it.
+//!   wrote, says that a message was delivered only when the peer's phone
+//!   keeps it, and says of all others how far they are, right after every
+//!   change.
 //!
 //! Once everything works again:
 //!
+//! - what still waits on a phone does so because of what the two sides chose,
+//!   as the app says;
 //! - every message arrives while both apps are open, whatever may not go
 //!   through the server;
 //! - every call has ended;
@@ -50,8 +55,8 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::strategy::Union;
 use serde_json::{Value, json};
-use usir_dm::delivery::{MSG, OutgoingState};
-use usir_dm::engine::{ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, StartChat};
+use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus};
+use usir_dm::engine::{ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat, WaitsFor};
 use usir_dm::events::{POLICY, RECEIPT};
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
@@ -66,7 +71,7 @@ use usir_types::{
 };
 
 use crate::network::{Call, Disk, Fault, Gate};
-use crate::world::{Begun, Phone, World, body_of, raw_offer, room_of, start_with};
+use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -76,7 +81,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Clone, Debug)]
 enum Op {
     Start(usize, usize),
-    Accept(usize, Index),
+    /// Accept, with "hide IP" for the chat or without.
+    Accept(usize, Index, bool),
     Decline(usize, Index),
     Delete(usize, Index),
     /// The user opens a chat and leaves the one that was open.
@@ -86,7 +92,12 @@ enum Op {
     /// So many messages that a sync does not bring all of them.
     SendMany(usize, Index, usize),
     MarkRead(usize, Index),
+    /// The user says whether a message that has not arrived may go through
+    /// the server.
+    Allow(usize, Index, Index, bool),
+    SendNow(usize, Index, Index),
     SetNeverServer(usize, Index, Option<bool>),
+    SetHideIp(usize, Index, Option<bool>),
     /// The same for the chats without a choice of their own.
     SetDefault(usize, bool),
     HideIp(usize, bool),
@@ -102,6 +113,8 @@ enum Op {
     ShowApp(usize, bool),
     /// Which paths there are between two phones from now on.
     Route(usize, usize, FakeRoute),
+    /// Whether the server of a phone has a relay from now on.
+    Relay(usize, bool),
     /// How long a direct path takes from now on.
     Slow(Duration),
     SetFull(usize, bool),
@@ -171,7 +184,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     let chat = || (phone(), any::<Index>());
     let mut ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
         (8, pair().prop_map(|(i, j)| Op::Start(i, j)).boxed()),
-        (8, chat().prop_map(|(i, chat)| Op::Accept(i, chat)).boxed()),
+        (
+            8,
+            (chat(), prop::bool::weighted(0.2))
+                .prop_map(|((i, chat), hides)| Op::Accept(i, chat, hides))
+                .boxed(),
+        ),
         (2, chat().prop_map(|(i, chat)| Op::Decline(i, chat)).boxed()),
         (4, chat().prop_map(|(i, chat)| Op::Delete(i, chat)).boxed()),
         (6, chat().prop_map(|(i, chat)| Op::Open(i, chat)).boxed()),
@@ -186,9 +204,27 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         (1, Just(Op::RefuseGaps).boxed()),
         (2, chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)).boxed()),
         (
-            2,
+            4,
+            (chat(), any::<Index>(), prop::bool::weighted(0.7))
+                .prop_map(|((i, chat), message, allow)| Op::Allow(i, chat, message, allow))
+                .boxed(),
+        ),
+        (
+            1,
+            (chat(), any::<Index>())
+                .prop_map(|((i, chat), message)| Op::SendNow(i, chat, message))
+                .boxed(),
+        ),
+        (
+            3,
             (chat(), prop::option::of(any::<bool>()))
                 .prop_map(|((i, chat), choice)| Op::SetNeverServer(i, chat, choice))
+                .boxed(),
+        ),
+        (
+            2,
+            (chat(), prop::option::of(any::<bool>()))
+                .prop_map(|((i, chat), choice)| Op::SetHideIp(i, chat, choice))
                 .boxed(),
         ),
         (
@@ -198,8 +234,14 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .boxed(),
         ),
         (
-            2,
+            1,
             (phone(), any::<bool>()).prop_map(|(i, on)| Op::HideIp(i, on)).boxed(),
+        ),
+        (
+            1,
+            (phone(), prop::bool::weighted(0.4))
+                .prop_map(|(i, has)| Op::Relay(i, has))
+                .boxed(),
         ),
         (1, pair().prop_map(|(i, j)| Op::Block(i, j)).boxed()),
         (1, pair().prop_map(|(i, j)| Op::Unblock(i, j)).boxed()),
@@ -294,6 +336,7 @@ struct Backup {
     chats: Vec<(ConversationId, Value)>,
     around: Vec<String>,
     read: BTreeMap<ConversationId, Option<usize>>,
+    allowed: BTreeMap<MessageId, bool>,
 }
 
 /// The world and what the test knows about it.
@@ -302,6 +345,8 @@ struct Run {
     phones: Vec<Phone>,
     /// The chat on the screen of each phone.
     open: [Option<OpenChat>; 3],
+    /// The one that its app follows the messages of.
+    followed: [Option<(ConversationId, Following)>; 3],
     shown: [bool; 3],
     /// The chats with accounts that each phone's user had blocked at the
     /// last check.
@@ -331,6 +376,9 @@ struct Run {
     /// How many messages of the peer each phone had when its user last read
     /// a chat; `None` when the phone could not keep that.
     read: [BTreeMap<ConversationId, Option<usize>>; 3],
+    /// The messages of each phone that its user made an exception for, and
+    /// whether the phone could keep that.
+    allowed: [BTreeMap<MessageId, bool>; 3],
     backups: [Option<Backup>; 3],
     /// Messages that a user lost with a phone.
     gone: BTreeSet<MessageId>,
@@ -351,6 +399,7 @@ impl Run {
             world,
             phones,
             open: Default::default(),
+            followed: Default::default(),
             shown: [shown; 3],
             were_blocked: Default::default(),
             full: [false; 3],
@@ -366,6 +415,7 @@ impl Run {
             sent: BTreeMap::new(),
             forged: BTreeMap::new(),
             read: Default::default(),
+            allowed: Default::default(),
             backups: Default::default(),
             gone: BTreeSet::new(),
             impostors: Vec::new(),
@@ -402,6 +452,16 @@ impl Run {
         (!chats.is_empty()).then(|| index.get(&chats).clone())
     }
 
+    /// A message of phone `i` in an active chat that has not arrived yet, as
+    /// far as the phone knows.
+    fn pick_message(&mut self, i: usize, chat: Index, message: Index) -> Option<(ChatView, MessageId)> {
+        let chat = self.pick_active(i, chat)?;
+        let mut followed = self.world.follow(&self.phones[i], &chat.id);
+        let messages = followed.messages();
+        let id = (!messages.is_empty()).then(|| message.get(messages).id.clone())?;
+        Some((chat, id))
+    }
+
     fn step(&mut self, op: Op) {
         match op {
             Op::Start(i, j) => {
@@ -411,12 +471,13 @@ impl Run {
                 };
                 self.call(i, async move |engine| engine.start_chat(start).await.map(drop));
             }
-            Op::Accept(i, index) => {
+            Op::Accept(i, index, hides) => {
                 if let Some(chat) = self.pick(i, index) {
-                    if chat.state == ChatState::Incoming {
+                    let can = !hides || self.phones[i].has_relay();
+                    if can && chat.state == ChatState::Incoming {
                         self.accepted.insert(chat.id.clone());
                     }
-                    self.call(i, async move |engine| engine.accept(&chat.id).await);
+                    self.call(i, async move |engine| engine.accept(&chat.id, hides).await);
                 }
             }
             Op::Decline(i, index) => {
@@ -431,9 +492,11 @@ impl Run {
             }
             Op::Open(i, index) => {
                 if let Some(chat) = self.pick(i, index) {
-                    let engine = self.phones[i].engine();
-                    let opened = self.world.call(async move { engine.open(&chat.id).await });
+                    let (engine, id) = (self.phones[i].engine(), chat.id.clone());
+                    let opened = self.world.call(async move { engine.open(&id).await });
                     self.open[i] = Some(opened.unwrap());
+                    let followed = self.world.follow(&self.phones[i], &chat.id);
+                    self.followed[i] = Some((chat.id, followed));
                 }
             }
             Op::Leave(i) => {
@@ -457,6 +520,22 @@ impl Run {
                     self.read[i].insert(chat.id, count);
                 }
             }
+            Op::Allow(i, index, message, allow) => {
+                if let Some((chat, id)) = self.pick_message(i, index, message) {
+                    self.allow(i, &chat, id, allow);
+                }
+            }
+            Op::SendNow(i, index, message) => {
+                if let Some((chat, id)) = self.pick_message(i, index, message) {
+                    self.call(i, async move |engine| engine.send_now(&chat.id, &id).await);
+                }
+            }
+            Op::SetHideIp(i, index, choice) => {
+                if let Some(chat) = self.pick(i, index) {
+                    self.call(i, async move |engine| engine.set_hide_ip(&chat.id, choice).await);
+                }
+            }
+            Op::Relay(i, has) => self.world.set_relay(&self.phones[i], has),
             Op::SetNeverServer(i, index, choice) => {
                 if let Some(chat) = self.pick(i, index) {
                     self.call(i, async move |engine| engine.set_never_server(&chat.id, choice).await);
@@ -547,8 +626,28 @@ impl Run {
         }
     }
 
+    /// The user of phone `i` says whether a message may go through the
+    /// server.
+    fn allow(&mut self, i: usize, chat: &ChatView, id: MessageId, allow: bool) {
+        let answer = self.world.allow(&self.phones[i], &chat.id, &id, allow);
+        let allowed = &mut self.allowed[i];
+        match answer {
+            Ok(()) if allow => drop(allowed.insert(id, true)),
+            Ok(()) => drop(allowed.remove(&id)),
+            // What the disk has no room for goes along with the next thing
+            // that it has.
+            Err(_) if self.full[i] && allow => drop(allowed.entry(id).or_insert(false)),
+            Err(_) if self.full[i] => drop(allowed.entry(id).and_modify(|kept| *kept = false)),
+            Err(error) => {
+                let may = !chat.blocked && chat.settings.peer_never_server != Some(true);
+                assert!(allow && !may, "{error}");
+            }
+        }
+    }
+
     fn restart(&mut self, i: usize) {
         self.open[i] = None;
+        self.followed[i] = None;
         self.world.restart(&mut self.phones[i]);
         let phone = &self.phones[i];
         let leaving = self.world.kept(phone, "leaving/");
@@ -594,6 +693,7 @@ impl Run {
                 .filter(|key| !of_messages(key))
                 .collect(),
             read: self.read[i].clone(),
+            allowed: self.allowed[i].clone(),
         }
     }
 
@@ -614,6 +714,7 @@ impl Run {
         let after = self.kept_messages(i, &ids);
         self.gone.extend(before.difference(&after).cloned());
         self.read[i] = backup.read;
+        self.allowed[i] = backup.allowed;
         self.full[i] = false;
     }
 
@@ -735,9 +836,11 @@ impl Run {
         for i in 0..PEOPLE.len() {
             self.check_posts(i);
             self.check_signals(i);
+            self.check_choices(i);
             for chat in self.phones[i].chats() {
                 self.check_messages(i, &chat);
             }
+            self.check_followed(i);
         }
     }
 
@@ -745,18 +848,56 @@ impl Run {
     /// it.
     fn check_posts(&self, i: usize) {
         let phone = &self.phones[i];
-        let let_through: BTreeSet<_> = phone.take_let_through().iter().map(room_of).collect();
-        for room in phone.network.take_posts() {
-            assert!(let_through.contains(&room), "{} posts in {room}", phone.user);
+        let let_through = phone.take_let_through();
+        for (room, message) in phone.network.take_posts() {
+            let id = ConversationId::new(format!("dm/{room}"));
+            let may = match let_through.get(&id) {
+                Some(Lets::Everything) => true,
+                Some(Lets::Exceptions) => self.allowed[i].contains_key(&message),
+                Some(Lets::Nothing) | None => false,
+            };
+            assert!(may, "{} posts {message} in {room}", phone.user);
+        }
+    }
+
+    /// Every chat of a phone goes by its own choice or by the default.
+    fn check_choices(&mut self, i: usize) {
+        let [never_server, hide_ip] = [NEVER_SERVER, HIDE_IP].map(|key| {
+            let disk = self.phones[i].disk.clone();
+            let setting = self.world.call(async move { disk.setting(key).await.unwrap() });
+            setting.is_some_and(|value| value == true)
+        });
+        for chat in self.phones[i].chats() {
+            let settings = &chat.settings;
+            let on = [settings.never_server_on, settings.hide_ip_on];
+            let chosen = [
+                settings.never_server.unwrap_or(never_server),
+                settings.hide_ip.unwrap_or(hide_ip),
+            ];
+            assert_eq!(on, chosen, "{} in {}", self.phones[i].user, chat.id);
+        }
+    }
+
+    /// The app heard of every change of the messages that it follows.
+    fn check_followed(&mut self, i: usize) {
+        let Some((id, followed)) = self.followed[i].as_mut() else {
+            return;
+        };
+        let mut now = self.world.follow(&self.phones[i], id);
+        assert_eq!(followed.is_over(), now.is_over(), "{id}");
+        if !now.is_over() {
+            assert_eq!(followed.messages(), now.messages(), "{id}");
         }
     }
 
     /// Nobody heard of this phone since the last time who was not to, nor its
     /// address.
     fn check_signals(&mut self, i: usize) {
-        let hides = self.hides(i);
         let phone = &self.phones[i];
-        let blocked = phone.chats().into_iter().filter(|chat| chat.blocked);
+        let chats = phone.chats();
+        let hidden = |chat: &&ChatView| chat.settings.hide_ip_on;
+        let hidden: BTreeSet<_> = chats.iter().filter(hidden).map(|chat| chat.id.clone()).collect();
+        let blocked = chats.into_iter().filter(|chat| chat.blocked);
         let blocked = blocked.map(|chat| chat.id).collect();
         let were_blocked = std::mem::replace(&mut self.were_blocked[i], blocked);
         for (kind, content) in phone.network.take_to_devices() {
@@ -769,30 +910,57 @@ impl Run {
             let still_blocked = were_blocked.contains(&id) && self.were_blocked[i].contains(&id);
             assert!(!still_blocked, "{} sends {kind} to a blocked account", phone.user);
             let candidates = content["candidates"].as_array().into_iter().flatten();
-            for candidate in candidates.filter(|_| hides) {
+            for candidate in candidates.filter(|_| hidden.contains(&id)) {
                 let candidate = candidate.as_str().unwrap();
                 assert!(candidate.contains(" typ relay "), "{} shows its address", phone.user);
             }
         }
     }
 
-    /// Whether the user of phone `i` hides the address.
-    fn hides(&mut self, i: usize) -> bool {
-        let disk = self.phones[i].disk.clone();
-        let setting = self.world.call(async move { disk.setting(HIDE_IP).await.unwrap() });
-        setting.is_some_and(|value| value == true)
+    /// What holds of the channels when nothing has happened for a moment.
+    fn check_channels(&self) {
+        for (i, phone) in self.phones.iter().enumerate() {
+            let open = !self.world.channels(phone).is_empty();
+            assert!(!open || self.shown[i], "the app of {} is not open", phone.user);
+            let chats = phone.chats().into_iter();
+            // Who hides the address does so in every chat with that person.
+            for chat in chats.filter(|chat| chat.state == ChatState::Active && chat.settings.hide_ip_on) {
+                let peer = &self.phones[self.place(&chat.peer)];
+                for channel in self.world.channels_between(phone, peer) {
+                    let kind = channel.connection_kind();
+                    assert_eq!(kind, ConnectionKind::Relayed, "{} shows its address", phone.user);
+                }
+            }
+        }
     }
 
-    /// What holds of the channels when nothing has happened for a moment.
-    fn check_channels(&mut self) {
+    /// Once nothing has happened for days, only what the two sides chose
+    /// keeps a message on its phone.
+    fn check_waiting(&mut self) {
         for i in 0..PEOPLE.len() {
-            let hides = self.hides(i);
-            let channels = self.world.channels(&self.phones[i]);
-            let user = &self.phones[i].user;
-            assert!(channels.is_empty() || self.shown[i], "the app of {user} is not open");
-            let kinds: Vec<_> = channels.iter().map(|channel| channel.connection_kind()).collect();
-            if hides {
-                assert!(!kinds.contains(&ConnectionKind::Direct), "a peer sees where {user} is");
+            for chat in self.phones[i].chats() {
+                let mut followed = self.world.follow(&self.phones[i], &chat.id);
+                let (own, peer) = (chat.settings.never_server_on, chat.settings.peer_never_server);
+                for message in followed.messages() {
+                    let allowed = self.allowed[i].get(&message.id) == Some(&true);
+                    let fits = match &message.progress {
+                        Progress::Sent | Progress::NotReceived => true,
+                        Progress::Leaving => false,
+                        Progress::AsksForServer | Progress::Waits(WaitsFor::MyChoice) => {
+                            own && peer == Some(false) && !allowed
+                        }
+                        Progress::Waits(WaitsFor::PeerChoice) => !own && peer == Some(true),
+                        Progress::Waits(WaitsFor::BothChoices) => own && peer == Some(true),
+                        Progress::Waits(WaitsFor::PeerChoiceUnknown) => peer.is_none(),
+                        Progress::Waits(WaitsFor::Network | WaitsFor::PeerIdentity) => false,
+                        Progress::Failed(error) => match &*error.code {
+                            codes::PEER_BLOCKED => chat.blocked,
+                            codes::WRONG_STATE => chat.state != ChatState::Active,
+                            _ => false,
+                        },
+                    };
+                    assert!(fits, "{message:?} of {} in {chat:?}", self.phones[i].user);
+                }
             }
         }
     }
@@ -812,6 +980,7 @@ impl Run {
         let trusted = self.trusted.get(&(i, chat.peer.clone()));
         let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
         let mut own = BTreeSet::new();
+        let mut on_their_way = Vec::new();
         for message in &messages {
             let text = body_of(message);
             if let Some(which) = self.forged.get(&text) {
@@ -826,6 +995,9 @@ impl Run {
             if sent.by == i {
                 own.insert(&message.id);
                 let status = self.world.outgoing(phone, &chat.id, &message.id);
+                if status.state != OutgoingState::Delivered {
+                    on_their_way.push((message.id.clone(), status.clone()));
+                }
                 let kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
                 assert!(
                     status.state != OutgoingState::Delivered || kept || self.impostors.iter().any(trusts),
@@ -838,6 +1010,30 @@ impl Run {
             let kept = own.contains(&sent.id) || self.gone.contains(&sent.id);
             assert!(kept, "{} lost a message of its own", phone.user);
         }
+        if !self.was_full[i] {
+            self.check_progress(i, &chat.id, on_their_way);
+        }
+    }
+
+    /// What the app says of the messages that have not arrived is what the
+    /// archive says.
+    fn check_progress(&mut self, i: usize, chat: &ConversationId, mut expected: Vec<(MessageId, OutgoingStatus)>) {
+        let mut followed = self.world.follow(&self.phones[i], chat);
+        let states = followed.messages().iter().map(|message| {
+            let state = match message.progress {
+                Progress::Sent => OutgoingState::Sent,
+                Progress::NotReceived => OutgoingState::NotReceived,
+                _ => OutgoingState::Pending,
+            };
+            let paths = message.paths.clone();
+            (message.id.clone(), OutgoingStatus { state, paths })
+        });
+        let mut states: Vec<_> = states.collect();
+        // Those of an older epoch come first here.
+        for list in [&mut states, &mut expected] {
+            list.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        assert_eq!(states, expected, "{} in {chat}", self.phones[i].user);
     }
 
     /// What holds at any time however the server lies about identities.
@@ -948,6 +1144,9 @@ impl Run {
     /// All users have the app open for as long as an offer may take to come.
     fn meet(&mut self) {
         self.world.p2p.set_config(FakeP2pConfig::default());
+        for phone in &self.phones {
+            self.world.set_relay(phone, true);
+        }
         for (i, phone) in self.phones.iter().enumerate() {
             for other in &self.phones[i + 1..] {
                 self.world
@@ -1005,6 +1204,7 @@ impl Run {
         self.sync_all();
         self.check();
         self.check_channels();
+        self.check_waiting();
     }
 
     /// What the phones and the server have once everything worked for days.
@@ -1013,7 +1213,8 @@ impl Run {
             let answer = call.answer().expect("the call ended");
             if let Err(error) = answer {
                 let odd = [codes::PEER_UNAVAILABLE, codes::NOTE_UNCONFIRMED].contains(&error.code.as_str())
-                    || matches!(error.kind, ErrorKind::Forbidden | ErrorKind::InvalidInput);
+                    || (error.code != codes::NO_RELAY
+                        && matches!(error.kind, ErrorKind::Forbidden | ErrorKind::InvalidInput));
                 assert!(!odd, "{error}");
             }
         }

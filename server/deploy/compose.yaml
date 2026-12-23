@@ -3,27 +3,28 @@
 # An installed U社 server: Synapse with the U社 module, PostgreSQL, the ingress
 # proxy (Caddy), the relay (coturn), the relay's statistics (Valkey) and, on port
 # 443, which the ingress proxy and the relay share, HAProxy; on the official
-# server also the push gateway (Sygnal). install.sh copies this file to
-# USIR_HOME (default /opt/usir) next to the .env file and the config/,
-# secrets/ and data/ directories it writes, and starts it there; after that
-# `docker compose` works in that directory (ps, logs, restart). README.md next
-# to this file describes the layout.
+# server also the push gateway (Sygnal) and the community directory with its own
+# PostgreSQL. install.sh copies this file to USIR_HOME (default /opt/usir) next to
+# the .env file and the config/, secrets/ and data/ directories it writes, and
+# starts it there; after that `docker compose` works in that directory (ps, logs,
+# restart). README.md next to this file describes the layout.
 #
-# Every container but the push gateway uses the host's network. The ingress
-# proxy then sees the real address of IPv4 and IPv6 clients (Docker's port
-# publishing hides IPv6 clients behind an address of its own), and the relay
+# Every container but the push gateway and the directory uses the host's network.
+# The ingress proxy then sees the real address of IPv4 and IPv6 clients (Docker's
+# port publishing hides IPv6 clients behind an address of its own), and the relay
 # needs a large port range. Synapse, PostgreSQL, the relay's statistics, the
-# relay's command line and the push gateway listen on 127.0.0.1 only; from
-# outside, only the ingress proxy (TCP 80 and 443) and the relay (UDP and TCP
-# 3478, TCP 443, UDP 49152-49999) can be reached. Every program on the machine
-# reaches 127.0.0.1, so PostgreSQL, the statistics and the command line want a
-# password there.
+# relay's command line, the push gateway and the directory listen on 127.0.0.1
+# only; from outside, only the ingress proxy (TCP 80 and 443) and the relay (UDP
+# and TCP 3478, TCP 443, UDP 49152-49999) can be reached. Every program on the
+# machine reaches 127.0.0.1, so PostgreSQL, the statistics and the command line
+# want a password there.
 #
 # No secret is in this file, in .env or under config/: they are files under
 # secrets/, made by install.sh and readable only by the container that needs
 # them. Images are
-# pinned by digest, the same as in the dev environment; the Synapse image is
-# built by install.sh (synapse/Dockerfile) and named in .env.
+# pinned by digest, the same as in the dev environment; those of Synapse and of the
+# directory are built by install.sh (synapse/Dockerfile, server/directory/Dockerfile)
+# and named in .env.
 
 name: usir
 
@@ -90,6 +91,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Its own directory, where there is one, is on this machine, and not every machine
+    # gets through to its own public address. Without one the name is localhost.
+    extra_hosts: ["${USIR_DIRECTORY_DOMAIN:-localhost}:127.0.0.1"]
     # /start.py drops to uid 991 before starting Synapse; data/synapse and
     # secrets/synapse belong to it. The configuration baseline comes first, the
     # server's own file last.
@@ -125,9 +129,11 @@ services:
       USIR_DOMAIN: ${USIR_DOMAIN:?run install.sh}
       USIR_TLS: ${USIR_TLS:-acme}
       USIR_PUSH_DOMAIN: ${USIR_PUSH_DOMAIN:-}
+      USIR_DIRECTORY_DOMAIN: ${USIR_DIRECTORY_DOMAIN:-}
     volumes:
       - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./config/push.caddy:/etc/caddy/push.caddy:ro
+      - ./config/directory.caddy:/etc/caddy/directory.caddy:ro
       # Certificates and the ACME account.
       - ./data/caddy:/data
       - ./data/caddy-config:/config
@@ -251,8 +257,92 @@ services:
       timeout: 3s
       retries: 30
 
+  # The community directory (server/directory, docs/adr/0024-official-directory.md),
+  # where install.sh was given --directory-domain: it then turns on the profile. Every
+  # U社 server that uses it asks it through the ingress proxy; it asks those servers for
+  # what they list, over the internet. That is where its requests go when a server says
+  # so, so like the push gateway it is in a network of its own.
+  directory:
+    # Built by install.sh; without the profile there is none.
+    image: ${USIR_DIRECTORY_IMAGE:-usir-directory}
+    profiles: [directory]
+    networks: [directory]
+    ports: ["127.0.0.1:8090:8090"]
+    # This machine, for the way to the server on it ([fetch.own_server]).
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      directory-db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/directory.toml:/etc/usir-directory/config.toml:ro
+      - directory-socket:/var/run/postgresql:ro
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/usir-directory", "--health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # The directory's database. What anyone may find in the app is in it, not what is
+  # Synapse's, so it is a PostgreSQL of its own. It has no network: the directory opens
+  # it over the socket that the two share (config/directory-pg_hba.conf), so it needs
+  # no password.
+  directory-db:
+    image: postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    profiles: [directory]
+    network_mode: none
+    # postgres in the image, not root, which its entrypoint would start as.
+    user: "70:70"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    command:
+      - postgres
+      - -c
+      - listen_addresses=
+      - -c
+      - hba_file=/etc/usir/pg_hba.conf
+      # The last three as for db above.
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
+    environment:
+      # The image wants a password or this word for its own pg_hba.conf, which is not used.
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    volumes:
+      - ./data/directory-db:/var/lib/postgresql
+      - ./config/directory-pg_hba.conf:/etc/usir/pg_hba.conf:ro
+      # Run once, when data/directory-db is still empty.
+      - ./config/directory-init.sql:/docker-entrypoint-initdb.d/directory.sql:ro
+      - directory-socket:/var/run/postgresql
+    restart: unless-stopped
+    stop_grace_period: 1m
+    logging: *logging
+    # On the first start the image runs a server only to make the database: that one is
+    # not the container's first process.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          [ "$$(head -n 1 "$$PGDATA/postmaster.pid")" = 1 ] &&
+          pg_isready -U directory -d directory
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
 networks:
   push: {}
+  directory: {}
 
 volumes:
   port443: {}
+  directory-socket: {}

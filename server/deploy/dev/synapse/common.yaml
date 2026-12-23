@@ -71,15 +71,17 @@ modules:
       # from the host and count under the address of the dev network's gateway.
       client_address_header: X-Usir-Client-Address
       trusted_proxies: ["10.231.0.10", "10.231.0.20"]
-      # The module's defaults, with two exceptions. Registrations per client
-      # address are raised from 5 an hour (WP1): every request from the host
-      # counts under the gateway's address, and tests register many accounts.
+      # The module's defaults, with three exceptions. Registrations and codes per
+      # client address are raised from 5 and 10 an hour (WP1): every request from
+      # the host counts under the gateway's address, and tests register many
+      # accounts, some of them with a mail or a text message (usir-core).
       # In the loose mode the module does not count messages either (WP1, #84:
       # 12 a minute per account after a burst of 10), which limits-loose.yaml
       # cannot turn off, so that tests can send in bursts. The baseline mode
       # keeps the module's count.
       tunables:
         auth.registrations_per_hour: 1000
+        auth.code_sends_per_address_per_hour: 1000
         common.messages_per_minute: 0  # @limits=loose@
       auth:
         # Email addresses, phone numbers and codes are kept only as hashes keyed

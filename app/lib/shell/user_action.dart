@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/error.dart';
+import '../core_api/generated/api/task.dart';
 import '../features/common/common.dart';
 
 /// Something the user starts with a tap and the core library carries out.
@@ -78,6 +81,10 @@ class UserAction extends ChangeNotifier {
   void _update({required bool running, required UsirError? error}) {
     _running = running;
     _error = error;
+    _notify();
+  }
+
+  void _notify() {
     // The page may be gone by the time the core library answers.
     if (!_disposed) notifyListeners();
   }
@@ -94,6 +101,72 @@ class UserAction extends ChangeNotifier {
     code: 'USIR_APP_UNEXPECTED',
     message: 'uncaught error in the app',
   );
+}
+
+/// A [UserAction] that takes a while: the core library gives a task object
+/// for it, which says how far it is and can be stopped.
+///
+/// ```dart
+/// final _export = UserTask();
+///
+/// final went = await _export.run(() async {
+///   final task = await core.backup().exportBackup(...);
+///   report = await _export.follow(
+///     task.wait(),
+///     progress: task.progress(),
+///     stop: task.cancel,
+///   );
+/// });
+/// ```
+class UserTask extends UserAction {
+  TaskProgress? _progress;
+  Future<void> Function()? _stop;
+
+  /// How far it is; null while nothing runs, and until the core library has
+  /// said so.
+  TaskProgress? get progress => _progress;
+
+  /// How much of it is done, from 0 to 1; null while nobody knows.
+  double? get part => switch (_progress) {
+    TaskProgress(:final done, :final total?) when total > BigInt.zero =>
+      done / total,
+    _ => null,
+  };
+
+  /// Whether [stop] can end it now.
+  bool get canStop => _stop != null;
+
+  /// Waits for the [outcome] of the task that [run] has started, and tells
+  /// the page of its [progress] meanwhile. [stop] asks the task to end.
+  Future<T> follow<T>(
+    Future<T> outcome, {
+    required Stream<TaskProgress> progress,
+    required Future<void> Function() stop,
+  }) async {
+    _stop = stop;
+    _notify();
+    final updates = progress.listen((progress) {
+      _progress = progress;
+      _notify();
+    });
+    try {
+      return await outcome;
+    } finally {
+      _progress = null;
+      _stop = null;
+      unawaited(updates.cancel());
+    }
+  }
+
+  /// Asks the task to end, which then counts as cancelled. What it has done
+  /// stays.
+  Future<void> stop() async {
+    final stop = _stop;
+    // It is on its way out, and asking again changes nothing.
+    _stop = null;
+    _notify();
+    await stop?.call();
+  }
 }
 
 /// The error of [action], for as long as it has one.

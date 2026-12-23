@@ -304,6 +304,8 @@ def usage(user: User, space_id: str) -> tuple[int, int]:
 
 #: The account on each server that the checks after a restart use.
 BEACON = "federation-beacon"
+#: Where ``back_up`` puts the database, in its container.
+BACKUP = "/tmp/usir-e2e.dump"  # noqa: S108 - the container is the test's own
 
 
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -429,6 +431,67 @@ def sql(server: Homeserver, statement: str) -> str:
     return done.stdout.strip()
 
 
+def ask_as(
+    asking: Homeserver, asked: Homeserver, *requests: tuple[str, str, Any]
+) -> list[tuple[int, Any]]:
+    """What a server answers to requests (method, path, body) that the other one signs."""
+    with (Path(__file__).parent / "signed_requests.py").open("rb") as script:
+        done = subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "docker", "compose", "-f", str(COMPOSE_FILE), "exec", "-T", "--user", "991",
+                asking.service, "python", "-", asked.name, json.dumps(requests),
+            ],
+            stdin=script,
+            capture_output=True,
+            text=True,
+            check=False,
+        )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-4000:]
+    return [(status, answer) for status, answer in json.loads(done.stdout)]
+
+
+def back_up(server: Homeserver) -> None:
+    """Export the server's database, as ``server/deploy/backup.sh`` does."""
+    compose(
+        "exec", "-T", server.db_service, "pg_dump", "-U", "synapse", "-d", "synapse",
+        "--format=custom", f"--file={BACKUP}",
+    )  # fmt: skip
+
+
+def bring_back(server: Homeserver) -> None:
+    """Start the server on its database as ``back_up`` exported it, prepared as ``install.sh
+    --restore`` does. What happened on it since then, it does not know."""
+
+    def on_the_database(*command: str, script: str | None = None) -> None:
+        subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "docker", "compose", "-f", str(COMPOSE_FILE), "exec", "-T", server.db_service,
+                *command,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            input=script,
+        )  # fmt: skip
+
+    compose("stop", server.service)
+    on_the_database("dropdb", "-U", "synapse", "--force", "synapse")
+    on_the_database(
+        "createdb", "-U", "synapse", "--template=template0", "--encoding=UTF8",
+        "--lc-collate=C", "--lc-ctype=C", "synapse",
+    )  # fmt: skip
+    on_the_database(
+        "pg_restore", "-U", "synapse", "-d", "synapse", "--exit-on-error",
+        "--single-transaction", BACKUP,
+    )  # fmt: skip
+    prepare = ROOT / "server" / "deploy" / "postgres" / "after-restore.sql"
+    on_the_database(
+        "psql", "-U", "synapse", "-d", "synapse", "-q", "-v", "ON_ERROR_STOP=1",
+        script=prepare.read_text(encoding="utf-8"),
+    )  # fmt: skip
+    start(server)
+
+
 class WriteLock:
     """Nobody writes into the table of the server's database until ``release``. Who wants to
     waits, and keeps meanwhile what they have taken; reading goes on."""
@@ -478,6 +541,12 @@ def set_tunable(server: Homeserver, key: str, value: Any) -> None:
 
 def set_tunables(server: Homeserver, values: dict[str, Any]) -> None:
     """Store tunables (None: back to the default) and restart the server once."""
+    store_tunables(server, values)
+    restart(server)
+
+
+def store_tunables(server: Homeserver, values: dict[str, Any]) -> None:
+    """Store tunables (None: back to the default). The server reads them when it starts."""
     for key, value in values.items():
         if value is None:
             sql(server, f"DELETE FROM usir_common_tunables WHERE name = '{key}'")
@@ -489,4 +558,3 @@ def set_tunables(server: Homeserver, values: dict[str, Any]) -> None:
                 f" VALUES ('{key}', '{encoded}', {now_ms()})"
                 " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
             )
-    restart(server)

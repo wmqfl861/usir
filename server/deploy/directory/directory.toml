@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The community directory of the official server (server/directory,
+# docs/adr/0024-official-directory.md). install.sh copies this file to
+# config/directory.toml and adds what depends on the server. What is not set here
+# has the default of server/directory/config/example.toml. No secret is in it.
+
+[server]
+# In a network of its own, open on 127.0.0.1:8090 of this machine only
+# (compose.yaml). The ingress proxy in front says who calls.
+listen = "0.0.0.0:8090"
+trusted_proxy_hops = 1
+
+[database]
+# Over the socket that this container and its database share.
+url = "postgres://directory@localhost/directory?host=/var/run/postgresql"
+
+[limits]
+# This server's module, which forwards the searches of all its users: it reaches the
+# ingress proxy over 127.0.0.1 (extra_hosts of synapse in compose.yaml).
+unlimited_callers = ["127.0.0.1"]

@@ -19,15 +19,18 @@ use serde_json::{Map, Value};
 use usir_types::archive::Mutation;
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
-use usir_types::{ConversationId, DeviceKey, EventId, MasterKey, MessageId, Result, RoomId, Timestamp, UserId};
+use usir_types::{
+    ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::calls::peer_blocked;
 use super::incoming::surplus;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use super::{HIDE_IP, NEVER_SERVER};
-use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher};
-use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, Step, ack_from_content};
+use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
+use crate::codes;
+use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
 use crate::events::{POLICY, Policy, PolicyMessage, RECEIPT, clock_after};
 use crate::frame::Body;
 
@@ -217,13 +220,11 @@ impl Core {
 
     pub fn align_line(&mut self, id: &ConversationId) {
         let proceeds = self.chats[id].standing == Standing::Proceed;
-        let open = self.may_use_server(id);
+        let server = self.server_use(id);
         if !proceeds && !self.lines[id].is_held() {
             self.deliver(id, |line, _| line.peer_identity_changed());
         }
-        if !open {
-            self.close_server(id);
-        }
+        self.close_server(id, server);
         if proceeds && let Some(phone) = self.phone(id).map(|(_, phone)| phone.device_id.clone()) {
             if self.lines[id].peer_device() != Some(&phone) {
                 self.deliver(id, |line, now| line.set_peer_device(phone, now));
@@ -234,8 +235,8 @@ impl Core {
         }
         // To the device above, and before the server gets what waits.
         self.align_channel(id);
-        if open && !self.lines[id].is_server_allowed() {
-            self.open_server(id);
+        if server > self.lines[id].server_use() {
+            self.open_server(id, server);
         }
         let now = self.now();
         if self.lines[id].next_expiry().is_some_and(|expiry| expiry <= now) {
@@ -286,9 +287,9 @@ impl Core {
         }
     }
 
-    /// Messages and receipts of a chat go through the server from now on.
-    fn open_server(&mut self, id: &ConversationId) {
-        self.deliver(id, |line, _| line.set_server_allowed(true));
+    /// More of a chat goes through the server from now on.
+    fn open_server(&mut self, id: &ConversationId, server: ServerUse) {
+        self.deliver(id, |line, _| line.set_server_use(server));
         let now = self.now();
         for task in [Task::Post(id.clone()), Task::SendReceipt(id.clone())] {
             // It may have failed for what kept the server closed since.
@@ -298,16 +299,17 @@ impl Core {
         }
     }
 
-    /// Nothing of a chat goes through the server from now on. What is under
-    /// way ends as it does.
-    fn close_server(&mut self, id: &ConversationId) {
+    /// No more of a chat than `server` says goes through the server from now
+    /// on. What is under way ends as it does.
+    fn close_server(&mut self, id: &ConversationId, server: ServerUse) {
         if let Some(post) = self.lines[id].posting()
+            && !server.takes(post.exception)
             && !self.tasks.is_running(&Task::Post(id.clone()))
         {
             self.deliver(id, |line, _| line.server_send_failed(&post.id, post.attempt));
         }
-        if self.lines[id].is_server_allowed() {
-            self.deliver(id, |line, _| line.set_server_allowed(false));
+        if server < self.lines[id].server_use() {
+            self.deliver(id, |line, _| line.set_server_use(server));
         }
     }
 
@@ -381,7 +383,7 @@ impl Core {
     /// their way that it would not name yet, it waits for them.
     pub fn due_receipt(&self, id: &ConversationId) -> Option<Value> {
         let receipt = self.lines.get(id)?.owed_receipt()?;
-        (self.may_use_server(id) && !self.is_filling(id)).then_some(receipt)
+        (self.server_use(id) != ServerUse::Nothing && !self.is_filling(id)).then_some(receipt)
     }
 
     /// Whether this phone sends the peer anything at all.
@@ -394,22 +396,24 @@ impl Core {
         chat.state == ChatState::Active && self.talks_in(chat)
     }
 
-    /// Whether messages and receipts of a chat may go through the server
-    /// now: it is live, both sides allow it as far as this phone heard, it
-    /// knows whom it sends to, and they do not wait for a channel.
-    pub fn may_use_server(&self, id: &ConversationId) -> bool {
-        let Some(chat) = self.chats.get(id) else {
-            return false;
+    /// What of a chat may go through the server now. Nothing, unless it is
+    /// live, this phone knows whom it sends to and what both sides want, and
+    /// the messages do not wait for a channel.
+    pub fn server_use(&self, id: &ConversationId) -> ServerUse {
+        let Some(chat) = self.chats.get(id).filter(|chat| self.is_live(chat)) else {
+            return ServerUse::Nothing;
         };
-        let allows = |policy: &Policy| !policy.never_server;
-        self.is_live(chat)
-            && !self.defaults_due
-            && allows(&chat.policy)
-            && chat.peer_policy.as_ref().is_some_and(allows)
-            && chat.told.is_none()
+        let ready = !self.defaults_due
             && !self.rules_due.contains(id)
             && !self.waits_for_channel(id)
-            && self.phone(id).is_some()
+            && self.phone(id).is_some();
+        match (chat.policy.never_server, peer_never_server(chat)) {
+            _ if !ready => ServerUse::Nothing,
+            (_, None) => ServerUse::Nothing,
+            (_, Some(true)) => ServerUse::Receipts,
+            (true, Some(false)) => ServerUse::Exceptions,
+            (false, Some(false)) => ServerUse::Everything,
+        }
     }
 
     // --- The peer's phone --------------------------------------------------
@@ -531,11 +535,7 @@ impl Core {
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
     ) -> Result<MessageId> {
-        let chat = self.chat(id)?;
-        chat.require(ChatState::Active)?;
-        if self.blocks.contains_key(&chat.peer) {
-            return Err(peer_blocked());
-        }
+        self.may_send(id)?;
         let content = Value::Object(content);
         check_encryptable(MSG, &content)?;
         let Value::Object(content) = content else {
@@ -558,6 +558,64 @@ impl Core {
         self.send_frames(id, step.actions);
         self.show(&BTreeSet::from([Kept::Chat(id.clone())]));
         Ok(message)
+    }
+
+    /// Whether the user can send something in a chat.
+    fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
+        let chat = self.chat(id)?;
+        chat.require(ChatState::Active)?;
+        if self.blocks.contains_key(&chat.peer) {
+            return Err(peer_blocked());
+        }
+        Ok(chat)
+    }
+
+    /// Whether the peer's phone still has to confirm a message. Fails when it
+    /// is none of this side's.
+    async fn is_under_way(&self, id: &ConversationId, message: &MessageId) -> Result<bool> {
+        self.chat(id)?;
+        let mut unconfirmed = self.lines.get(id).into_iter().flat_map(Delivery::unconfirmed);
+        if unconfirmed.any(|sent| sent.id == *message) {
+            return Ok(true);
+        }
+        let key = Delivery::outgoing_key(id, message);
+        match self.deps.archive.record(RECORD_MODULE, &key).await? {
+            Some(_) => Ok(false),
+            None => Err(UsirError::not_found("no such message of this account")),
+        }
+    }
+
+    /// The user says whether a message may go through the server although
+    /// this side keeps its messages off it.
+    pub async fn answer_server_question(
+        &mut self,
+        id: &ConversationId,
+        message: &MessageId,
+        allow: bool,
+    ) -> Result<()> {
+        if !self.is_under_way(id, message).await? {
+            return Ok(());
+        }
+        // An exception widens this side's limits, not the peer's.
+        if allow && peer_never_server(self.may_send(id)?) == Some(true) {
+            return Err(wrong_state());
+        }
+        self.deliver(id, |line, _| line.set_exception(message, allow));
+        Ok(())
+    }
+
+    /// The user wants a message to go now that did not.
+    pub async fn send_now(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
+        if !self.is_under_way(id, message).await? {
+            return Ok(());
+        }
+        let (peer, now) = (self.may_send(id)?.peer.clone(), self.now());
+        for task in [Task::FindPhones(peer), Task::Post(id.clone())] {
+            if !self.tasks.is_running(&task) {
+                self.tasks.start_over(&task, now);
+            }
+        }
+        Ok(())
     }
 
     /// The user has seen the messages of a chat.
@@ -999,11 +1057,34 @@ impl Core {
 
     // --- The settings of this side -----------------------------------------
 
-    /// Sets the choice of one chat; `None` follows the default.
+    /// Sets the choice of one chat for "never through the server"; `None`
+    /// follows the default.
     pub fn set_never_server(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
+        self.choose(id, |chat| chat.never_server = choice)
+    }
+
+    /// The same for "hide IP", but for every chat with the peer: the two have
+    /// more than one when both asked at the same time, and each of them could
+    /// show the address.
+    pub fn set_hide_ip(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
+        let peer = self.chat(id)?.peer.clone();
+        if choice == Some(true) && !(self.deps.has_relay)() {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::NO_RELAY,
+                "the server of the account has no relay",
+            ));
+        }
+        for id in self.with_peer(&peer) {
+            self.choose(&id, |chat| chat.hide_ip = choice)?;
+        }
+        Ok(())
+    }
+
+    fn choose(&mut self, id: &ConversationId, choice: impl FnOnce(&mut Chat)) -> Result<()> {
         self.chat(id)?;
         if let Some(chat) = self.chats.get_mut(id) {
-            chat.never_server = choice;
+            choice(chat);
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
         self.apply_settings(id);
@@ -1042,7 +1123,7 @@ impl Core {
             return;
         };
         let never_server = chat.never_server.unwrap_or(defaults.never_server);
-        let hide_ip = defaults.hide_ip;
+        let hide_ip = chat.hide_ip.unwrap_or(defaults.hide_ip);
         if (chat.policy.never_server, chat.policy.hide_ip) != (never_server, hide_ip) {
             chat.policy = Policy {
                 never_server,
@@ -1054,6 +1135,13 @@ impl Core {
             self.send_frame(id, Body::Policy(policy));
         }
     }
+}
+
+/// Whether the peer keeps its messages off the server; `None` while this
+/// phone cannot tell.
+pub(super) fn peer_never_server(chat: &Chat) -> Option<bool> {
+    let known = chat.peer_policy.as_ref().filter(|_| chat.told.is_none());
+    known.map(|policy| policy.never_server)
 }
 
 /// The settings that `note` tells, if it does.

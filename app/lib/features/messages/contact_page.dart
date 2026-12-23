@@ -64,6 +64,7 @@ class ContactPage extends StatelessWidget {
                   ),
                 IdentityPanel(
                   contact: ContactRef.chat(chatId: chatId),
+                  name: chat.peerName,
                   // Back to the chat, where the field for writing is again.
                   onConfirmed: () => closePage(context),
                 ),
