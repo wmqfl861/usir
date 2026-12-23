@@ -9,7 +9,8 @@
 //!   room key is shared with, to the recipients of the room's rule;
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
-//!   refuses the save when one of those devices is not allowed;
+//!   refuses the save when one of those devices is not allowed, for which it
+//!   reads the members of a community's space in the state store itself;
 //! - [`KeyRuleCryptoStore`] answers `get_inbound_group_sessions_by_room_id`,
 //!   which the SDK only uses to build the key bundle of a history invite,
 //!   with the sessions [`crate::history`] lets through, and notes as used
@@ -108,7 +109,7 @@ impl StateStore for KeyRuleStateStore {
         memberships: RoomMemberships,
     ) -> Result<Vec<OwnedUserId>, Self::Error> {
         let users = self.inner.get_user_ids(room_id, memberships).await?;
-        Ok(self.rules.narrow(room_id, users))
+        self.rules.narrow(room_id, users, self.inner.as_ref()).await
     }
 
     async fn get_kv_data(&self, key: StateStoreDataKey<'_>) -> Result<Option<StateStoreDataValue>, Self::Error> {
@@ -467,6 +468,8 @@ async fn as_given_by_its_sender(session: InboundGroupSession) -> Result<InboundG
 /// and [`HandedOut`].
 pub(crate) struct KeyRuleCryptoStore {
     inner: Arc<DynCryptoStore>,
+    /// The state store without its wrapper, for the key rules.
+    state: Arc<DynStateStore>,
     rules: Arc<KeyRules>,
     history: Arc<History>,
     pause: Arc<RotationPause>,
@@ -476,6 +479,7 @@ pub(crate) struct KeyRuleCryptoStore {
 impl KeyRuleCryptoStore {
     pub(crate) fn new(
         inner: Arc<DynCryptoStore>,
+        state: Arc<DynStateStore>,
         rules: Arc<KeyRules>,
         history: Arc<History>,
         pause: Arc<RotationPause>,
@@ -483,6 +487,7 @@ impl KeyRuleCryptoStore {
     ) -> Self {
         Self {
             inner,
+            state,
             rules,
             history,
             pause,
@@ -557,7 +562,11 @@ impl CryptoStore for KeyRuleCryptoStore {
     /// devices sent are left out while none may be taken.
     async fn save_changes(&self, mut changes: Changes) -> Result<(), Self::Error> {
         self.rules
-            .check_outbound(&changes.outbound_group_sessions, self.inner.as_ref())
+            .check_outbound(
+                &changes.outbound_group_sessions,
+                self.inner.as_ref(),
+                self.state.as_ref(),
+            )
             .await?;
         let mut used_now = bundled(&changes.inbound_group_sessions);
         used_now.extend(sending(&changes.outbound_group_sessions));
@@ -888,6 +897,7 @@ mod tests {
     use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
     use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
     use matrix_sdk_base::crypto::vodozemac::megolm::{GroupSession, SessionConfig};
+    use matrix_sdk_base::store::IntoStateStore;
     use usir_testkit::clock::ManualClock;
     use usir_types::{Clock, Timestamp};
 
@@ -918,7 +928,8 @@ mod tests {
 
     /// A crypto store on `inner` with no key rules.
     fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
-        KeyRuleCryptoStore::new(Arc::clone(inner), Arc::default(), history, pause, Arc::default())
+        let state = matrix_sdk_base::store::MemoryStore::new().into_state_store();
+        KeyRuleCryptoStore::new(Arc::clone(inner), state, Arc::default(), history, pause, Arc::default())
     }
 
     /// matrix-sdk keeps the session ID that came with a room key from a key

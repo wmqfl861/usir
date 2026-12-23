@@ -22,7 +22,7 @@ use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde_json::Value;
-use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
+use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
 use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
 
 use crate::history::Gap;
@@ -245,18 +245,36 @@ pub(crate) fn state_event(room: &RoomId, json: &Value) -> Option<RoomEvent> {
 }
 
 fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> Option<RoomEvent> {
+    // State events are never encrypted. A state key in a decrypted message is
+    // one that its sender wrote there, for it to pass as the room's state.
+    let state_key = json["state_key"]
+        .as_str()
+        .filter(|_| encryption == EventEncryption::Plain);
     Some(RoomEvent {
         room_id,
         event_id: EventId::new(json["event_id"].as_str()?),
         sender: UserId::new(json["sender"].as_str()?),
         event_type: json["type"].as_str()?.to_owned(),
-        state_key: json["state_key"].as_str().map(ToOwned::to_owned),
+        state_key: state_key.map(ToOwned::to_owned),
         origin_server_ts: Timestamp::from_millis(json["origin_server_ts"].as_i64().unwrap_or_default()),
         content: json
             .get("content")
             .cloned()
             .unwrap_or(Value::Object(Default::default())),
         encryption,
+        replaces: state_key.and_then(|_| replaced(json)),
+    })
+}
+
+/// What a state event took the place of, as the account's server added it.
+fn replaced(json: &Value) -> Option<ReplacedState> {
+    let unsigned = &json["unsigned"];
+    Some(ReplacedState {
+        event_id: EventId::new(unsigned["replaces_state"].as_str()?),
+        content: unsigned
+            .get("prev_content")
+            .filter(|content| content.is_object())
+            .cloned(),
     })
 }
 
@@ -669,6 +687,56 @@ mod tests {
         assert_eq!(got.origin_server_ts, Timestamp::from_millis(1_767_225_600_000));
         assert_eq!(got.content, json!({ "v": 1 }));
         assert_eq!(got.encryption, EventEncryption::Plain);
+    }
+
+    #[test]
+    fn state_events_say_what_they_replaced() {
+        let room = owned_room_id!("!room:hs1.usir.test");
+        let replaces = |unsigned: Value| {
+            let mut event = sent("$event", "m.room.member", Some("@alice:hs1.usir.test"));
+            event["unsigned"] = unsigned;
+            let event = TimelineEvent::from_plaintext(raw(event));
+            let got = room_event(&room, &event, &Senders::default());
+            got.expect("readable").replaces
+        };
+        let before = |content: Option<Value>| {
+            let event_id = EventId::new("$before");
+            Some(ReplacedState { event_id, content })
+        };
+        let content = json!({ "membership": "invite" });
+        assert_eq!(
+            replaces(json!({ "replaces_state": "$before", "prev_content": content })),
+            before(Some(content.clone()))
+        );
+        assert_eq!(replaces(json!({ "replaces_state": "$before" })), before(None));
+        assert_eq!(replaces(json!({ "prev_content": content })), None, "the first one");
+    }
+
+    /// Only the server can say what the state of a room is. A member writes
+    /// what they like into an encrypted message, and the SDK passes it on.
+    #[test]
+    fn encrypted_messages_are_no_state_events() {
+        let room = owned_room_id!("!room:hs1.usir.test");
+        let mut event = sent("$event", "m.room.member", Some("@bob:hs1.usir.test"));
+        event["content"] = json!({ "membership": "leave" });
+        event["unsigned"] = json!({ "replaces_state": "$before", "prev_content": { "membership": "join" } });
+        let decrypted = TimelineEvent::from_decrypted(
+            DecryptedRoomEvent {
+                event: raw(event.clone()),
+                encryption_info: Arc::new(olm_info()),
+                unsigned_encryption_info: None,
+            },
+            None,
+        );
+        let info = UnableToDecryptInfo {
+            session_id: None,
+            reason: UnableToDecryptReason::MissingMegolmSession { withheld_code: None },
+        };
+        for event in [decrypted, TimelineEvent::from_utd(raw(event), info)] {
+            let got = room_event(&room, &event, &Senders::default()).expect("readable");
+            assert_ne!(got.encryption, EventEncryption::Plain);
+            assert_eq!((got.state_key, got.replaces), (None, None));
+        }
     }
 
     #[test]

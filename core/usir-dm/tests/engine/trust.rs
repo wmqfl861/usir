@@ -380,6 +380,7 @@ fn only_a_message_that_is_missing_is_asked_for() {
             event_type: event_type.to_owned(),
             state_key: None,
             content,
+            replaces: None,
             encryption: EventEncryption::Decrypted {
                 sender_device: None,
                 sender_master_key: identity.cloned(),
