@@ -24,8 +24,10 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+from synapse.api.constants import MAX_DEPTH, Direction
 from synapse.api.errors import NotFoundError
 from synapse.module_api.errors import Codes, SynapseError
+from synapse.types import RoomStreamToken
 from synapse.util.clock import Clock
 from twisted.internet import task
 
@@ -40,6 +42,21 @@ MEMBER = "m.room.member"
 
 
 @dataclass
+class FakeMetadata:
+    #: The order in which this server stored its events.
+    stream_ordering: int | None = None
+    #: Not part of the room's history: nothing is built on it.
+    soft_failed: bool = False
+    #: Written without knowledge of the end of the history at that time, which stays one.
+    beside: bool = False
+    #: Not shown as part of the timeline: state that a purge went over.
+    outlier: bool = False
+
+    def is_soft_failed(self) -> bool:
+        return self.soft_failed
+
+
+@dataclass
 class FakeEvent:
     event_id: str
     room_id: str
@@ -51,10 +68,10 @@ class FakeEvent:
     state_key: str | None = None
     #: ``replaces_state``: the state event it replaced, as Synapse records it.
     unsigned: dict[str, Any] = field(default_factory=dict)
-    #: ``stream_ordering``: the order in which this server stored its events.
-    internal_metadata: SimpleNamespace = field(
-        default_factory=lambda: SimpleNamespace(stream_ordering=None)
-    )
+    internal_metadata: FakeMetadata = field(default_factory=FakeMetadata)
+    #: When this server got it (``FakeRoom.arrivals``); below zero for what it fetched
+    #: later from the past of the room, the last such event first.
+    received_ts: int = 0
 
     def get_state_key(self) -> str | None:
         return self.state_key
@@ -94,6 +111,35 @@ class FakeRoom:
     creator: str
     state: dict[tuple[str, str], FakeEvent] = field(default_factory=dict)
     timeline: list[FakeEvent] = field(default_factory=list)
+
+    def history(self) -> list[FakeEvent]:
+        """What the next event builds on: not what this server soft-failed."""
+        return [e for e in self.timeline if not e.internal_metadata.is_soft_failed()]
+
+    def ends(self) -> list[FakeEvent]:
+        """What the next event follows."""
+        ends = []
+        for event in reversed(self.history()):
+            ends.append(event)
+            if not event.internal_metadata.beside:
+                break
+        return ends
+
+    def depth(self) -> int:
+        return max((e.depth for e in self.ends()), default=0)
+
+    def arrivals(self) -> list[tuple[int, FakeEvent]]:
+        """The timeline in the order of arrival, with a time that is in the same order: a
+        test sends its old messages after it created the room, so what is before them came
+        no later than they did."""
+        arrivals, later = [], None
+        for event in reversed(self.timeline):
+            at = event.received_ts
+            if at >= 0:
+                at = later = at if later is None else min(at, later)
+            arrivals.append((at, event))
+        kept = [(at, e) for at, e in reversed(arrivals) if not e.internal_metadata.outlier]
+        return sorted(kept, key=lambda arrival: arrival[0])
 
     def content(self, event_type: str, state_key: str = "") -> dict[str, Any] | None:
         event = self.state.get((event_type, state_key))
@@ -239,7 +285,11 @@ class FakeStore:
         self.unsubscribed |= user_ids - shared
 
     async def get_event(
-        self, event_id: str, check_room_id: str | None = None, allow_none: bool = False
+        self,
+        event_id: str,
+        check_room_id: str | None = None,
+        redact_behaviour: Any = None,
+        allow_none: bool = False,
     ) -> FakeEvent | None:
         event = self._server.stored_events.get(event_id)
         if event is None or check_room_id not in (None, event.room_id):
@@ -248,8 +298,65 @@ class FakeStore:
             return None
         return event
 
-    async def get_events(self, event_ids: Iterable[str]) -> dict[str, FakeEvent]:
+    async def get_events(
+        self, event_ids: Iterable[str], redact_behaviour: Any = None
+    ) -> dict[str, FakeEvent]:
         return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
+
+    async def expire_event(self, event_id: str) -> None:
+        self._server.stored_events[event_id].content = {}
+
+    # The order of arrival is told by the time here (``FakeRoom.arrivals``).
+
+    async def get_forward_extremities_for_room(
+        self, room_id: str
+    ) -> list[tuple[str, int, int, int]]:
+        """Where the room's history ends: event ID, state group, depth, time of arrival."""
+        ends = self._server.rooms[room_id].ends()
+        return [(end.event_id, 1, end.depth, end.received_ts) for end in ends]
+
+    async def find_first_stream_ordering_after_ts(self, ts: int) -> int:
+        return ts
+
+    async def paginate_room_events_by_stream_ordering(
+        self, *, room_id: str, from_key: Any, to_key: Any, direction: Direction, limit: int
+    ) -> tuple[list[FakeEvent], RoomStreamToken, bool]:
+        assert direction is Direction.FORWARDS
+        arrivals = self._server.rooms[room_id].arrivals()
+        found = [(at, e) for at, e in arrivals if from_key.stream < at <= to_key.stream]
+        page = found[:limit]
+        place = RoomStreamToken(stream=page[-1][0]) if page else to_key
+        return [event for _, event in page], place, len(found) > limit
+
+    @property
+    def db_pool(self) -> SimpleNamespace:
+        async def run(description: str, function: Callable[..., Any], *args: Any) -> Any:
+            return function(None, *args)
+
+        return SimpleNamespace(runInteraction=run)
+
+    def _paginate_room_events_by_topological_ordering_txn(
+        self, txn: None, room_id: str, from_key: Any, to_key: Any, direction: Direction, limit: int
+    ) -> tuple[list[SimpleNamespace], RoomStreamToken, bool]:
+        assert direction is Direction.FORWARDS
+        after, until = (from_key.topological, from_key.stream), (to_key.topological, to_key.stream)
+        places = [((e.depth, at), e) for at, e in self._server.rooms[room_id].arrivals()]
+        found = sorted(
+            ((place, e.event_id) for place, e in places if after < place <= until),
+            key=lambda row: row[0],
+        )
+        page = [
+            SimpleNamespace(topological_ordering=depth, stream_ordering=at, event_id=event_id)
+            for (depth, at), event_id in found[:limit]
+        ]
+        place = (
+            RoomStreamToken(
+                topological=page[-1].topological_ordering, stream=page[-1].stream_ordering
+            )
+            if page
+            else to_key
+        )
+        return page, place, len(found) > limit
 
 
 class FakeEventContext:
@@ -285,11 +392,18 @@ class FakeEventRules:
 
 
 class FakePaginationHandler:
-    """Deletes rooms with whoever is in them; ``failures`` runs out first."""
+    """Deletes rooms with whoever is in them; ``failures`` runs out first. Purges the
+    history of rooms."""
 
     def __init__(self, server: RoomServer) -> None:
         self.server = server
         self.failures: list[Exception] = []
+        #: (room ID, token of the cut) of every purge started.
+        self.purges: list[tuple[str, str]] = []
+        #: How a purge ends: nothing goes unless it is complete.
+        self.outcome = "complete"
+        #: The IDs of those that failed on their own.
+        self.failed_purges: set[str] = set()
 
     async def purge_room(self, room_id: str, force: bool) -> None:
         assert force
@@ -297,6 +411,31 @@ class FakePaginationHandler:
             raise self.failures.pop(0)
         self.server.rooms.pop(room_id, None)
         self.server.deleted_rooms.append(room_id)
+
+    async def start_purge_history(
+        self, room_id: str, token: str, delete_local_events: bool = False
+    ) -> str:
+        """Like Synapse: every message less deep than the cut goes (this server's only with
+        ``delete_local_events``), state stays. With a cut deeper than where the room's
+        history ends the purge ends as failed and nothing goes."""
+        self.purges.append((room_id, token))
+        purge_id = f"purge{len(self.purges)}"
+        room, cut = self.server.rooms[room_id], int(token.removeprefix("t").split("-")[0])
+        if cut > room.depth():
+            self.failed_purges.add(purge_id)
+        if purge_id in self.failed_purges or self.outcome != "complete":
+            return purge_id
+        for event in room.timeline:
+            if event.depth < cut and event.state_key is not None:
+                event.internal_metadata.outlier = True
+        room.timeline = [
+            e
+            for e in room.timeline
+            if e.depth >= cut
+            or e.state_key is not None
+            or (self.server.is_mine(e.sender) and not delete_local_events)
+        ]
+        return purge_id
 
 
 class FakeHomeServer:
@@ -411,7 +550,7 @@ class RoomServer(FakeModuleApi):
             sender=sender,
             content=copy.deepcopy(content),
             origin_server_ts=self.clock.now_ms,
-            depth=len(room.timeline) + 1,
+            depth=min(room.depth() + 1, MAX_DEPTH),
             state_key=state_key,
         )
 
@@ -449,6 +588,7 @@ class RoomServer(FakeModuleApi):
             event.unsigned["replaces_state"] = before[(event.type, event.state_key)].event_id
         self._stored += 1
         event.internal_metadata.stream_ordering = self._stored
+        event.received_ts = event.origin_server_ts
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)
@@ -674,14 +814,51 @@ class RoomServer(FakeModuleApi):
 
     # -- messages and copies of other servers' rooms ---------------------------
 
-    def message(self, sender: str, room_id: str, *, ts: int | None = None) -> FakeEvent:
+    def message(
+        self,
+        sender: str,
+        room_id: str,
+        *,
+        ts: int | None = None,
+        depth: int | None = None,
+        beside: bool = False,
+    ) -> FakeEvent:
         """An encrypted message, sent here or (another server's user) arriving over
-        federation; ``ts`` is its ``origin_server_ts``, now by default."""
+        federation; ``ts`` is its ``origin_server_ts``, now by default. ``depth``: how deep
+        that server says that it lies. ``beside``: it does not follow the last event."""
         room = self.rooms[room_id]
         event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
+        event.depth = depth if depth is not None else event.depth
+        event.internal_metadata.beside = beside
         if ts is not None:
             event.origin_server_ts = ts
         return self._persist(room, event, local=self.is_mine(sender))
+
+    def refused_message(
+        self, sender: str, room_id: str, *, ts: int, depth: int | None = None
+    ) -> FakeEvent:
+        """A message from another server that ``check_event_for_spam`` refused. Synapse
+        stores it without its content and builds nothing on it."""
+        room = self.rooms[room_id]
+        event = self._event(room, "m.room.encrypted", sender, {}, None)
+        event.depth = depth if depth is not None else event.depth
+        event.origin_server_ts, event.received_ts = ts, self.clock.now_ms
+        event.internal_metadata.soft_failed = True
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
+        return event
+
+    def fetched_message(self, sender: str, room_id: str, *, ts: int, depth: int) -> FakeEvent:
+        """A message from before this server came into the room, which it fetched because one
+        of its users looked at what is there from before (backfill)."""
+        room = self.rooms[room_id]
+        event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
+        earliest = min((e.received_ts for e in room.timeline), default=0)
+        event.depth, event.origin_server_ts = depth, ts
+        event.received_ts = min(earliest, 0) - 1
+        room.timeline.insert(0, event)
+        self.stored_events[event.event_id] = event
+        return event
 
     def redact(self, sender: str, room_id: str, event_id: str) -> FakeEvent:
         """A user of any server deletes an event. Like Synapse: a user of this server
@@ -756,11 +933,6 @@ class RoomAdminApi(FakeAdminApi):
 
     - ``GET /v1/rooms``: every room by room ID, with its creator (``noted_creators``) and the
       number of this server's joined members, in pages of offsets.
-    - ``POST /v1/purge_history``: like Synapse with ``purge_up_to_ts`` (the fake uses
-      ``origin_server_ts`` for the time Synapse received an event): the last event
-      before the time is the cut and stays, every message before it goes (this
-      server's only with ``delete_local_events``), state stays; 404 ``M_NOT_FOUND``
-      when nothing lies before the time.
     - ``DELETE /v2/rooms`` without ``purge``: this server's users leave the room.
     - ``GET /v1/rooms/<room>/members``: the joined members; 404 for a room that is gone,
       but not for one that this server is no longer in.
@@ -771,12 +943,22 @@ class RoomAdminApi(FakeAdminApi):
     def __init__(self, api: RoomServer) -> None:
         super().__init__(api)
         self.room_api = api
-        #: (room ID, purge_up_to_ts) of every purge started.
-        self.purges: list[tuple[str, int]] = []
-        self.purge_status = "complete"
         #: Rooms that this server's users were taken out of through the admin API, in order.
         self.shut_down: list[str] = []
         self.delete_status = "complete"
+
+    @property
+    def purges(self) -> list[tuple[str, str]]:
+        """(room ID, token of the cut) of every purge started."""
+        return self.room_api._hs.pagination.purges
+
+    @property
+    def purge_status(self) -> str:
+        return self.room_api._hs.pagination.outcome
+
+    @purge_status.setter
+    def purge_status(self, status: str) -> None:
+        self.room_api._hs.pagination.outcome = status
 
     def _builtin(self, method: str, path: str, body: Any, admin: str) -> HttpResponse:
         api = self.room_api
@@ -797,26 +979,10 @@ class RoomAdminApi(FakeAdminApi):
             if start + limit < len(ids):
                 answer["next_batch"] = start + limit
             return _answer(200, answer)
-        match = re.fullmatch(r"/v1/purge_history/([^/]+)", path)
-        if match and method == "POST":
-            room = api.rooms.get(unquote(match.group(1)))
-            before = int(body["purge_up_to_ts"])
-            timeline = room.timeline if room is not None else []
-            older = [e for e in timeline if e.origin_server_ts < before]
-            if room is None or not older:
-                return _answer(404, {"errcode": "M_NOT_FOUND", "error": "nothing to purge"})
-            self.purges.append((room.room_id, before))
-            cut = room.timeline.index(older[-1])
-            room.timeline = [
-                e
-                for i, e in enumerate(room.timeline)
-                if i >= cut
-                or e.state_key is not None
-                or (api.is_mine(e.sender) and not body.get("delete_local_events"))
-            ]
-            return _answer(200, {"purge_id": f"purge{len(self.purges)}"})
-        if re.fullmatch(r"/v1/purge_history_status/[^/]+", path) and method == "GET":
-            return _answer(200, {"status": self.purge_status})
+        match = re.fullmatch(r"/v1/purge_history_status/([^/]+)", path)
+        if match and method == "GET":
+            failed = match.group(1) in api._hs.pagination.failed_purges
+            return _answer(200, {"status": "failed" if failed else self.purge_status})
         match = re.fullmatch(r"/v2/rooms/([^/?]+)", path)
         if match and method == "DELETE":
             room_id = unquote(match.group(1))
