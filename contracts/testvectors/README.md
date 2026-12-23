@@ -17,6 +17,7 @@
 | `p2p/frames.json` | 直连协议控制通道的帧：proto3 JSON 的写法和字节互相对应，以及收的一方应当跳过的帧（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |
+| `report/attachments.json` | 被举报的消息指着哪些文件：每个位置、每种写法，包括不算地址的（WP10） | [admin-governance.yaml](../http/admin-governance.yaml) 的 `viewMedia` |
 | `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 
 ## 文件的写法

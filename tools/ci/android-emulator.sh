@@ -7,8 +7,9 @@
 #   tools/ci/android-emulator.sh stop
 #
 # The emulator is emulator-5554. Its log goes to $EMULATOR_LOG (default
-# $RUNNER_TEMP/emulator.log); when it exits or does not boot in 10 minutes,
-# start prints the end of the log and fails.
+# $RUNNER_TEMP/emulator.log); when it exits or has not booted after
+# $EMULATOR_BOOT_LIMIT seconds (default 600), start prints the end of the log
+# and fails.
 
 set -euo pipefail
 
@@ -20,8 +21,13 @@ AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 EMULATOR="$SDK/emulator/emulator"
 ADB="$SDK/platform-tools/adb"
 LOG="${EMULATOR_LOG:-${RUNNER_TEMP:-/tmp}/emulator.log}"
+BOOT_LIMIT="${EMULATOR_BOOT_LIMIT:-600}" # seconds
 PORT=5554
 SERIAL="emulator-$PORT"
+
+# on_device <seconds> <command...>: an adb shell hangs at times while the
+# emulator starts, so each one has a limit.
+on_device() { timeout "$1" "$ADB" -s "$SERIAL" shell "${@:2}" | tr -d '\r'; }
 
 fail() {
   echo "error: $1, the end of $LOG:" >&2
@@ -65,18 +71,18 @@ start() {
 
   # Polls instead of `adb wait-for-device`, which waits for ever when the
   # emulator has already exited.
-  local waited=0
-  until [ "$("$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+  local begin=$SECONDS
+  until [ "$(on_device 10 getprop sys.boot_completed 2>/dev/null)" = "1" ]; do
     kill -0 "$pid" 2>/dev/null || fail "the emulator exited"
-    [ "$waited" -lt 600 ] || fail "the emulator did not boot in 10 minutes"
+    [ $((SECONDS - begin)) -lt "$BOOT_LIMIT" ] || fail "the emulator did not boot in $BOOT_LIMIT seconds"
     sleep 5
-    waited=$((waited + 5))
   done
+  local waited=$((SECONDS - begin))
   # Animations only slow the tests down.
   for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-    "$ADB" -s "$SERIAL" shell settings put global "$setting" 0
+    on_device 60 settings put global "$setting" 0
   done
-  echo "$SERIAL booted in about ${waited}s: Android $("$ADB" -s "$SERIAL" shell getprop ro.build.version.release | tr -d '\r') (API $API)"
+  echo "$SERIAL booted in about ${waited}s: Android $(on_device 60 getprop ro.build.version.release) (API $API)"
 }
 
 stop() {
