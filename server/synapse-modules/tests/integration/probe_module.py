@@ -22,6 +22,9 @@ number, which has its own tests, so that a test can log in twice without the wai
 A Matrix login whose device is to be called ``SLOW_LOGIN`` stops between the login check of
 ``usir_synapse.auth``, which is loaded before the probe, and Synapse creating the device,
 until the test lets it go on.
+
+With ``ask_for_updates_every_ms`` the module looks for a newer version that often, not once
+a day.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes
 
 from usir_synapse.auth import service as auth_service
+from usir_synapse.auth import updates
 from usir_synapse.common import room_state
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
@@ -236,6 +240,9 @@ class ProbeModule:
 
     @staticmethod
     def parse_config(config: dict[str, Any]) -> dict[str, Any]:
+        if "ask_for_updates_every_ms" in config:  # Synapse calls this before it makes any module
+            updates.TICK_MS = config["ask_for_updates_every_ms"]
+            updates.CHECK_EVERY_MS = updates.RETRY_MS = 0
         return config
 
     async def _hold_login(

@@ -27,6 +27,8 @@ dependencies:
   clock: ^1.1.2
   # The data and cache directories handed to the core library.
   path_provider: ^2.1.6
+  # Works out the squares of a QR code; design/qr_code.dart draws them.
+  qr: ^4.0.1
   # Builds core/usir-ffi into the app with cargokit.
   usir_rust_builder:
     path: rust_builder

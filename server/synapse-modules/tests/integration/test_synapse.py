@@ -9,6 +9,7 @@ and ``probe_module.ProbeModule``, then talks HTTP to it. Takes about ten seconds
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -26,6 +27,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +43,8 @@ from probe_module import (
 
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
-from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
+from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
+from usir_synapse.auth.updates import MAX_BYTES, installed_release
 from usir_synapse.common.migrations import split_statements
 
 pytestmark = pytest.mark.integration
@@ -64,6 +67,7 @@ SMS_TOKEN = "integration-sms-token"
 #: China Mobile's service number, the usual example; the SMS goes to the test's webhook.
 PHONE = "+8613800138000"
 TURN_URIS = ["turn:127.0.0.1:3478?transport=udp", "turns:127.0.0.1:443?transport=tcp"]
+OPERATOR = "integration.operator@example.org"
 #: The app's client ID at each stand-in identity provider.
 OIDC_CLIENT_IDS = {"google": "integration.apps.googleusercontent.com", "apple": "org.usir.app"}
 
@@ -112,6 +116,7 @@ def write_config(
     sms_port: int | None = None,
     idp: str | None = None,
     traffic: tuple[int, int] | None = None,
+    releases: str | None = None,
 ) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
@@ -214,6 +219,11 @@ def write_config(
                 "issuer": f"{idp}/oidc/{provider}",
                 "jwks_uri": f"{idp}/oidc/{provider}/jwks",
             }
+    if releases is not None:
+        usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
+        usir["config"]["auth"]["updates"] = {"url": releases, "email": OPERATOR}
+        probe = next(m for m in config["modules"] if m["module"] == "probe_module.ProbeModule")
+        probe["config"]["ask_for_updates_every_ms"] = 1000
     path = directory / "homeserver.yaml"
     path.write_text(json.dumps(config))  # JSON is YAML
     return path
@@ -298,6 +308,51 @@ def idp() -> str:
             time.sleep(0.05)
 
 
+class Releases:
+    """The project's file with the newest release. Answers as GitHub does: compressed, for
+    Synapse's client asks for that."""
+
+    def __init__(self) -> None:
+        self.body = json.dumps(
+            {"release": installed_release().release, "security": 0, "date": "2027-02-01"}
+        ).encode()
+        #: The request line and the headers of each request.
+        self.requests: list[tuple[str, dict[str, str]]] = []
+        releases = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                releases.requests.append((self.requestline, dict(self.headers)))
+                body = gzip.compress(releases.body)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/release.json"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def answer(self, body: bytes) -> None:
+        """From now on; returns when the module is done with it: it asks again only then."""
+        self.body = body
+        asked = len(self.requests)
+        wait_until("the server to ask", lambda: len(self.requests) >= asked + 2, 15)
+
+
+@pytest.fixture(scope="module")
+def releases() -> Iterator[Releases]:
+    files = Releases()
+    yield files
+    files.server.shutdown()
+    files.server.server_close()
+
+
 @pytest.fixture(scope="module")
 def valkey() -> Iterator[FakeValkey]:
     stats = FakeValkey()
@@ -320,11 +375,18 @@ def server(
     idp: str,
     valkey: FakeValkey,
     turn_cli: FakeCli,
+    releases: Releases,
 ) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
     config = write_config(
-        directory, port, smtp.port, sms.port, idp, traffic=(valkey.port, turn_cli.port)
+        directory,
+        port,
+        smtp.port,
+        sms.port,
+        idp,
+        traffic=(valkey.port, turn_cli.port),
+        releases=releases.url,
     )
     with run_synapse(directory, port, [config]) as srv:
         yield srv
@@ -1184,6 +1246,57 @@ def test_admin_command_line(server: Server) -> None:
     finally:
         database.close()
     assert rows == [(0,)]
+
+
+def test_the_operator_hears_of_a_security_update(
+    server: Server, smtp: SmtpSink, releases: Releases
+) -> None:
+    from email import message_from_bytes
+
+    def updates() -> dict[str, Any]:
+        status, _, body = server.request("GET", "/_usir/admin/v1/updates", headers=cookie)
+        assert status == 200, body
+        return dict(body)
+
+    def emails() -> list[bytes]:
+        return [envelope.data for envelope in smtp.received if envelope.rcpt_to == [OPERATOR]]
+
+    cookie = admin_cookie(server)
+    own = installed_release()
+    latest = releases.body
+    releases.answer(latest)
+    known = updates()
+    assert known.pop("checked_ts") > 0
+    assert known == {"v": 1, "release": own.release, "date": own.date, "checking": True}
+
+    newest = own.release + 1
+    newer = json.dumps({"release": newest, "security": newest, "date": "2027-02-01"}).encode()
+    releases.answer(newer + b" " * MAX_BYTES)
+    assert "newer" not in updates()
+    assert emails() == []
+    assert "no answer about newer versions: ResponseTooLarge" in server.log.read_text()
+
+    releases.answer(newer)
+    assert updates()["newer"] == {"release": newest, "date": "2027-02-01", "security": True}
+    (data,) = emails()
+    message = message_from_bytes(data)
+    text = message.get_payload(decode=True).decode(message.get_content_charset())
+    assert "sudo bash install.sh" in text
+    assert OPERATOR not in server.log.read_text()
+
+    # What the project's host gets to see: nothing that says whose request it is.
+    seen = {(line, *sorted(headers.items())) for line, headers in releases.requests}
+    host = urllib.parse.urlsplit(releases.url).netloc
+    assert seen == {
+        (
+            "GET /release.json HTTP/1.1",
+            ("Accept", "application/json"),
+            ("Accept-Encoding", "gzip"),
+            ("Host", host),
+            ("User-Agent", "usir-server"),
+        )
+    }
+    releases.answer(latest)
 
 
 def test_a_login_passphrase(server: Server, smtp: SmtpSink) -> None:

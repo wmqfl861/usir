@@ -3,6 +3,7 @@
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/shell/languages.dart';
 
 void main() {
@@ -33,5 +34,10 @@ void main() {
 
   test('its languages have tags for the servers', () {
     expect(supportedLocales.map(languageTag), ['zh-Hans', 'en']);
+  });
+
+  test('every language of the settings is one that the app has', () {
+    expect(AppLanguage.values.map(localeOf).toSet(), supportedLocales.toSet());
+    expect(localeOf(null), isNull);
   });
 }

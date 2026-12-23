@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/me/about_page.dart';
+import 'package:usir_app/features/me/language_page.dart';
+import 'package:usir_app/features/me/me_page.dart';
+import 'package:usir_app/features/me/notifications_page.dart';
+import 'package:usir_app/features/me/own_announcements_page.dart';
+import 'package:usir_app/features/me/own_code_page.dart';
+import 'package:usir_app/features/me/own_server_page.dart';
+import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/features/me/profile_page.dart';
+
+import '../../support/fake_system.dart';
+import '../../support/page_goldens.dart';
+import '../../support/taps.dart';
+import 'pages.dart';
+
+void main() {
+  setUpGoldens();
+
+  pageGolden('me', opened: false, core: demoCore, page: () => const MePage());
+
+  pageGolden('about', core: demoCore, page: () => const AboutPage());
+
+  testWidgets('every row opens its page', (tester) async {
+    await showOn(tester, demoPhone(), const MePage());
+    for (final (row, page) in [
+      ('me.profile', ProfilePage),
+      ('me.code', OwnCodePage),
+      ('me.privacy', PrivacyPage),
+      ('me.notifications', NotificationsPage),
+      ('me.language', LanguagePage),
+      ('me.server', OwnServerPage),
+      ('me.announcements', OwnAnnouncementsPage),
+      ('me.about', AboutPage),
+    ]) {
+      await tapOn(tester, key(row));
+      expect(find.byType(page), findsOneWidget, reason: row);
+      await goBack(tester);
+      expect(find.byType(page), findsNothing, reason: row);
+    }
+  });
+
+  testWidgets('the rules and the privacy notice open in the browser', (
+    tester,
+  ) async {
+    await showOn(tester, demoPhone(), const MePage());
+    await tapOn(tester, key('me.rules'));
+    await tapOn(tester, key('me.privacyNotice'));
+    expect(systemOf(tester).opened, [
+      'https://usir.example/rules',
+      'https://usir.example/privacy',
+    ]);
+  });
+
+  testWidgets('counts the new announcements until the user has seen them', (
+    tester,
+  ) async {
+    final phone = demoPhone();
+    await showOn(tester, phone, const MePage());
+    final badge = find.descendant(
+      of: key('me.announcements'),
+      matching: find.byType(CountBadge),
+    );
+    expect(tester.widget<CountBadge>(badge).count, 1);
+
+    await tapOn(tester, key('me.announcements'));
+    expect(find.text('周六凌晨升级服务器'), findsOneWidget);
+    await goBack(tester);
+    expect(badge, findsNothing);
+    expect(
+      phone.ownServer!.info.value.announcements.where((one) => one.unread),
+      isEmpty,
+    );
+  });
+
+  testWidgets('says when the account can only be read', (tester) async {
+    final phone = MockPhone.regular();
+    await showOn(tester, phone, const MePage());
+    expect(find.byType(StatusBanner), findsNothing);
+    phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(find.byType(StatusBanner), findsOneWidget);
+    // Everything can still be looked at.
+    await tapOn(tester, key('me.profile'));
+    expect(find.byType(ProfilePage), findsOneWidget);
+  });
+
+  testWidgets('shows the licences of what is in the app', (tester) async {
+    await showOn(tester, demoPhone(), const AboutPage());
+    expect(find.text('核心库 mock'), findsOneWidget);
+    await tapOn(tester, key('about.licences'));
+    expect(find.byType(LicensePage), findsOneWidget);
+  });
+}

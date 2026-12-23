@@ -63,7 +63,10 @@ hs1=hs1.usir.test hs2=hs2.usir.test
 least=(--cpus 1 --memory 2g --memory-swap 2g)
 synapse_image=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$root/server/deploy/synapse/Dockerfile")
 caddy_image=$(sed -n 's/^ *image: \(caddy:[^ ]*\)$/\1/p' "$root/server/deploy/compose.yaml")
+# The newest version, which every server asks for once a day.
+release_file=$(sed -n 's/^RELEASE_FILE=//p' "$root/server/deploy/install.sh")
 work=$(mktemp -d /tmp/usir-two-servers.XXXXXX)
+raw=$work/internet/raw/wmqfl861/usir/main
 started=$SECONDS
 
 say() { printf '%4d s  %s\n' "$((SECONDS - started))" "$*"; }
@@ -112,13 +115,15 @@ diagnose() {
 # ---- The stand-ins --------------------------------------------------------------
 
 start_internet() {
-  local sha site=$work/internet
+  local sha file site=$work/internet
   # A commit of this checkout with its uncommitted changes, on no branch.
   sha=$(git -C "$root" -c user.name=usir -c user.email=usir@usir.test stash create)
   sha=${sha:-$(git -C "$root" rev-parse HEAD)}
-  mkdir -p "$site"/{raw/wmqfl861/usir/main/server/deploy,api/repos/wmqfl861/usir/commits,codeload/wmqfl861/usir/tar.gz}
-  git -C "$root" show "$sha:server/deploy/install.sh" \
-    >"$site/raw/wmqfl861/usir/main/server/deploy/install.sh"
+  mkdir -p "$site"/{api/repos/wmqfl861/usir/commits,codeload/wmqfl861/usir/tar.gz}
+  for file in server/deploy/install.sh "$release_file"; do
+    mkdir -p "$raw/$(dirname "$file")"
+    git -C "$root" show "$sha:$file" >"$raw/$file"
+  done
   echo "$sha" >"$site/api/repos/wmqfl861/usir/commits/main"
   git -C "$root" archive --format=tar.gz --prefix="usir-$sha/" -o "$site/codeload/wmqfl861/usir/tar.gz/$sha" "$sha"
   cat >"$site/Caddyfile" <<'EOF'
@@ -269,6 +274,8 @@ check_again() {
   for machine in "$@"; do
     docker exec "$name-$machine" /opt/usir/bin/selfcheck >"$work/out/$machine-again.txt" 2>&1 ||
       fail "用过以后 $machine 的自检没有通过"
+    grep -q '^通过  版本：.*，是最新的$' "$work/out/$machine-again.txt" ||
+      fail "$machine 的自检没有说这是不是最新的版本"
     # Its kind only: the statement and the values in it can be anyone's.
     log=$work/out/$machine-database.txt
     docker exec -w /opt/usir "$name-$machine" sh -c '
@@ -290,6 +297,15 @@ check_again() {
     [ "$killed" = 0 ] || fail "$machine 的内存不够，有 ${killed:-?} 个进程被杀掉"
   done
   printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错和请求写坏时，日志里只有错误的种类；内存够用"
+}
+
+# A version that closes a hole comes out: the self-check tells the operator.
+check_newer() {
+  local log=$work/out/$1-newer.txt
+  echo '{"v": 1, "release": 999999, "security": 999999, "date": "2030-01-01"}' >"$raw/$release_file"
+  docker exec "$name-$1" /opt/usir/bin/selfcheck >"$log" 2>&1 || fail "有安全更新时 $1 的自检没有通过"
+  grep -q '^注意  有安全更新：第 999999 版' "$log" || fail "$1 的自检没有说有安全更新"
+  printf '        通过  %s\n' "发布安全更新以后，自检提示升级"
 }
 
 # ---- The run ----------------------------------------------------------------------
@@ -332,4 +348,5 @@ docker cp -q "$work/backup_key" "$name-m3:/root/"
 run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 没有恢复"
 outside moved
 check_again m1 m3
+check_newer m1
 say "全部通过"

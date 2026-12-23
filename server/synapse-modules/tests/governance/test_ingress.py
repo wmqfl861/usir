@@ -31,6 +31,7 @@ from usir_synapse.common.testing import (
     started,
 )
 from usir_synapse.governance import PROBE_TIMEOUT_MS
+from usir_synapse.governance.federation import SMALL_ANSWER_BYTES
 from usir_synapse.governance.ingress import PATH, FederationCheck, origins
 
 HERE = "hs1.usir.test"
@@ -293,13 +294,12 @@ def test_an_unblocked_server_is_told_with_a_signed_request() -> None:
     server.block("spam.example")
     assert server.federation.calls == []
     server.unblock("spam.example")
-    assert server.federation.calls == [
-        (
-            "spam.example",
-            "/_matrix/federation/v1/version",
-            {"timeout": PROBE_TIMEOUT_MS, "ignore_backoff": True},
-        )
-    ]
+    assert len(server.federation.calls) == 1
+    destination, path, kwargs = server.federation.calls[0]
+    assert (destination, path) == ("spam.example", "/_matrix/federation/v1/version")
+    assert kwargs["timeout"] == PROBE_TIMEOUT_MS and kwargs["ignore_backoff"] is True
+    # Read with a size limit: the wake answer is small.
+    assert kwargs["parser"].MAX_RESPONSE_SIZE == SMALL_ANSWER_BYTES
 
 
 def test_nobody_is_told_when_no_server_is_named_or_it_is_still_blocked() -> None:

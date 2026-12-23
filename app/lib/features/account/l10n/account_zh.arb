@@ -130,13 +130,13 @@
   "@accountServerInviteFree": {
     "description": "Row about a server: signing up needs no invite code."
   },
-  "accountServerPrivateDays": "私聊消息在服务器上保留",
+  "accountServerPrivateDays": "私聊消息",
   "@accountServerPrivateDays": {
-    "description": "Row about a server: for how long it keeps private messages that went through it."
+    "description": "Label of how long a server keeps private messages"
   },
-  "accountServerCommunityDays": "社群消息在服务器上保留",
+  "accountServerCommunityDays": "社群消息",
   "@accountServerCommunityDays": {
-    "description": "Row about a server: for how long it keeps the messages of a community."
+    "description": "Label of how long a server keeps the messages of communities"
   },
   "accountServerCommunityDaysHint": "默认值，群主可以改成 {min} 到 {max} 天",
   "@accountServerCommunityDaysHint": {
@@ -613,5 +613,13 @@
   "accountServiceOtherWay": "换一种方式",
   "@accountServiceOtherWay": {
     "description": "Button that goes back to the first page, where the user chooses how to log in."
+  },
+  "accountServerKeeps": "消息在服务器上保留多久",
+  "@accountServerKeeps": {
+    "description": "Title of how long a server keeps messages"
+  },
+  "accountServerKeepsText": "到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。",
+  "@accountServerKeepsText": {
+    "description": "Below how long the server keeps messages"
   }
 }

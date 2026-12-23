@@ -18,28 +18,210 @@ class MeLocalizationsEn extends MeLocalizations {
   String get meTitle => 'Me';
 
   @override
-  String get meSessionLoading => 'Reading the account state';
+  String get meNoName => 'No name';
 
   @override
-  String get meSignedOut => 'Not signed in';
-
-  @override
-  String meSignedIn(String userId) {
-    return 'Signed in as $userId';
+  String meOnServer(String server) {
+    return 'Account on $server';
   }
 
   @override
-  String get meTakeoverPending => 'Taking over, waiting for the old device';
+  String get meCode => 'My QR code';
 
   @override
-  String get meReadOnly => 'Read-only: this device can no longer send';
+  String get meSettings => 'Settings';
 
   @override
-  String get meArchiveUnavailable =>
-      'The messages on this phone cannot be opened';
+  String get mePrivacy => 'Private chats and privacy';
+
+  @override
+  String get meNotifications => 'Notifications';
+
+  @override
+  String get meLanguage => 'Language';
+
+  @override
+  String get meServer => 'About the server';
+
+  @override
+  String meUnreadAnnouncements(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new',
+      one: '1 new',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get meAbout => 'About U社';
+
+  @override
+  String get meProfile => 'Profile';
+
+  @override
+  String get meName => 'Name';
+
+  @override
+  String get meNameWho =>
+      'Everyone who knows your account can see this name. You can use another one in each community.';
+
+  @override
+  String get meNameKeyIdentity =>
+      'A key identity has no name at first. Once you choose one, everyone who knows your account can see it. You can use another one in each community.';
+
+  @override
+  String get meNameHeading => 'Your name';
+
+  @override
+  String get meNameHelper => 'At most 64 characters. You can leave it empty.';
+
+  @override
+  String get meNameTooLong => 'Too long: at most 64 characters.';
+
+  @override
+  String get meSave => 'Save';
+
+  @override
+  String get meAccountId => 'Account ID';
+
+  @override
+  String get meAccountIdText =>
+      'Made when you signed up; it can’t be changed. A QR code or a link is an easier way for others to find you.';
+
+  @override
+  String get meCodeHint =>
+      'Whoever scans it with U社 can start a private chat with you. When they scan it off your phone in person, they can also verify that it’s you.';
+
+  @override
+  String get meCodeCopy => 'Copy link';
+
+  @override
+  String get meCodeLink =>
+      'For someone who isn’t with you. Whoever has the link can only send you a request; you chat once you accept it.';
+
+  @override
+  String get meCodeNotReady =>
+      'The encryption of this account is still being set up, which needs the server. The QR code and the link appear here once that is done.';
+
+  @override
+  String get meCodeNotHeld =>
+      'This phone doesn’t have the encryption keys of this account yet, so there is no QR code.';
+
+  @override
+  String get meCodeLeaked =>
+      'Somebody else may have your key. Replace it before you show your QR code to anyone.';
+
+  @override
+  String get meCodeReplaced =>
+      'The encryption keys of this account were replaced somewhere else. Nobody should scan your QR code until you know what happened.';
+
+  @override
+  String get meCodeUnderWay =>
+      'Your key is being replaced. The new QR code appears here once that is done.';
+
+  @override
+  String get meCodeRenewing =>
+      'The QR code is being renewed. This takes a moment.';
+
+  @override
+  String get meDeliveryAll =>
+      'For all private chats. To make one of them different, change it in the details of that chat.';
+
+  @override
+  String get meReach => 'Who can reach you';
+
+  @override
+  String get meNudges => 'Let others ask me to come online';
+
+  @override
+  String get meNudgesText =>
+      'When somebody writes to you while you are offline, they can send a reminder that asks you to open the app. It says nothing about the message, and it goes through the servers and your phone’s push service.';
+
+  @override
+  String get meFromCommunities =>
+      'Members of my communities can start private chats';
+
+  @override
+  String get meFromCommunitiesText =>
+      'When this is off, requests from member lists are declined without disturbing you. Whoever scanned your QR code or has your link can still send you one.';
+
+  @override
+  String get meNotificationContent => 'What notifications show';
+
+  @override
+  String get meNotificationName => 'Only the name of the chat or channel';
+
+  @override
+  String get meNotificationText => 'Who wrote, and how the message begins';
+
+  @override
+  String get meNotificationNote =>
+      'This goes for the lock screen, too. Either way, push notifications carry nothing of the message: your phone gets a signal, fetches the message itself and then shows it.';
+
+  @override
+  String get meLanguagePhone => 'Same as the phone';
+
+  @override
+  String get meLanguageChinese => '简体中文';
+
+  @override
+  String get meLanguageEnglish => 'English';
+
+  @override
+  String get meServerName => 'Server name';
+
+  @override
+  String get meServerLimits => 'Limits';
+
+  @override
+  String get meServerOwned => 'Communities you can own';
+
+  @override
+  String get meServerJoined => 'Communities you can be in';
+
+  @override
+  String get meServerMembers => 'Members in a community';
+
+  @override
+  String get meServerChannels => 'Channels in a community';
+
+  @override
+  String get meServerRelayFile => 'A file through the relay';
+
+  @override
+  String meServerCount(int count) {
+    return 'At most $count';
+  }
+
+  @override
+  String meServerPeople(int count) {
+    return 'At most $count';
+  }
+
+  @override
+  String meServerSize(String size) {
+    return 'At most $size';
+  }
+
+  @override
+  String get meServerNewKey =>
+      'A new key identity may have lower limits for its first days.';
+
+  @override
+  String get meServerUnknown =>
+      'This phone hasn’t reached the server yet. How long it keeps messages and its limits appear here once it has.';
 
   @override
   String meCoreVersion(String version) {
     return 'Core library $version';
   }
+
+  @override
+  String get meOpenSource =>
+      'U社 is open source. Its code is available under the AGPL-3.0 licence.';
+
+  @override
+  String get meLicences => 'Open-source software in this app';
 }

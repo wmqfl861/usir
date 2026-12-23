@@ -37,7 +37,7 @@ def test_a_server_without_them_has_none_of_it(tmp_path: Path) -> None:
     done = configure(tmp_path)
     assert done.returncode == 0, done.stderr
     config = module(tmp_path)
-    assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path"}
+    assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path", "updates"}
     assert "directory" not in config
     assert set(config["governance"]) == {"admin_ui_dir", "evidence_key_path"}
     assert not (tmp_path / "secrets/synapse/directory_assertion_key").exists()
@@ -84,7 +84,7 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
     off = ("--google-client-ids", "", "--apple-client-ids", "", "--sms-url", "")
     assert configure(home, *off, "--directory-url", "").returncode == 0
     without = module(home)
-    assert set(without["auth"]) == {"identity_key_path", "admin_link_key_path"}
+    assert set(without["auth"]) == {"identity_key_path", "admin_link_key_path", "updates"}
     assert "directory" not in without
     assert "directory_assertion_key_path" not in without["governance"]
     assert not (secrets / "sms_token").exists()

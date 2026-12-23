@@ -115,12 +115,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountServerInviteFree => 'Need no invite code';
 
   @override
-  String get accountServerPrivateDays =>
-      'Private messages stay on the server for';
+  String get accountServerPrivateDays => 'Private messages';
 
   @override
-  String get accountServerCommunityDays =>
-      'Community messages stay on the server for';
+  String get accountServerCommunityDays => 'Community messages';
 
   @override
   String accountServerCommunityDaysHint(int min, int max) {
@@ -481,4 +479,11 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountServiceOtherWay => 'Use another way';
+
+  @override
+  String get accountServerKeeps => 'How long the server keeps messages';
+
+  @override
+  String get accountServerKeepsText =>
+      'After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time.';
 }

@@ -109,10 +109,10 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountServerInviteFree => '不要邀请码';
 
   @override
-  String get accountServerPrivateDays => '私聊消息在服务器上保留';
+  String get accountServerPrivateDays => '私聊消息';
 
   @override
-  String get accountServerCommunityDays => '社群消息在服务器上保留';
+  String get accountServerCommunityDays => '社群消息';
 
   @override
   String accountServerCommunityDaysHint(int min, int max) {
@@ -446,4 +446,11 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountServiceOtherWay => '换一种方式';
+
+  @override
+  String get accountServerKeeps => '消息在服务器上保留多久';
+
+  @override
+  String get accountServerKeepsText =>
+      '到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。';
 }
