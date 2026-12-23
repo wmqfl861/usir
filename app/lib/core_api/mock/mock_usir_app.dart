@@ -99,7 +99,9 @@ class MockUsirApp with MockOpaque implements UsirApp {
     settingsApi
       ..phone = this.phone
       ..chats = chatsApi;
-    securityApi.phone = this.phone;
+    securityApi
+      ..phone = this.phone
+      ..onTrusted = chatsApi.trustPeer;
     backupApi.phone = this.phone;
   }
 

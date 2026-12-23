@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The retention tables (``migrations/``): copies of other servers' communities and
-which of those communities were dissolved. Each method is one transaction."""
+"""The retention tables (``migrations/``): copies of other servers' communities, which of
+those communities were dissolved, and the hours in which rooms got events. Each method is
+one transaction."""
 
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ from usir_synapse.common.migrations import DatabaseRunner
 class Store:
     def __init__(self, db: DatabaseRunner) -> None:
         self._db = db
+        #: Copies this process wrote down: a server that joins a big community is told of
+        #: every removal there ever was, hundreds at once, and each names the same rooms.
+        self._written: dict[str, str] = {}
 
     async def copies(self) -> dict[str, str]:
         """Room ID -> space ID of every copy written down."""
@@ -24,6 +28,9 @@ class Store:
         return await self._db.run_db_interaction("usir_retention_copies", txn)
 
     async def add_copy(self, room_id: str, space_id: str, now: int) -> None:
+        if self._written.get(room_id) == space_id:
+            return
+
         def txn(t: Any) -> None:
             t.execute(
                 "INSERT INTO usir_retention_copies (room_id, space_id, seen_ts) VALUES (?, ?, ?)"
@@ -31,12 +38,19 @@ class Store:
                 (room_id, space_id, now),
             )
 
-        await self._db.run_db_interaction("usir_retention_add_copy", txn)
+        self._written[room_id] = space_id
+        try:
+            await self._db.run_db_interaction("usir_retention_add_copy", txn)
+        except BaseException:
+            self._written.pop(room_id, None)
+            raise
 
     async def forget_copies(self, room_ids: Iterable[str]) -> None:
         rows = [(room_id,) for room_id in room_ids]
         if not rows:
             return
+        for (room_id,) in rows:
+            self._written.pop(room_id, None)
 
         def txn(t: Any) -> None:
             for row in rows:
@@ -73,3 +87,34 @@ class Store:
                 t.execute("DELETE FROM usir_retention_dissolved WHERE space_id = ?", row)
 
         await self._db.run_db_interaction("usir_retention_forget_dissolved", txn)
+
+    async def add_hour(self, room_id: str, hour: int) -> None:
+        def txn(t: Any) -> None:
+            t.execute(
+                "INSERT INTO usir_retention_hours (room_id, hour) VALUES (?, ?)"
+                " ON CONFLICT (room_id, hour) DO NOTHING",
+                (room_id, hour),
+            )
+
+        await self._db.run_db_interaction("usir_retention_add_hour", txn)
+
+    async def oldest_hours(self) -> dict[str, int]:
+        """Room ID -> the oldest hour written down."""
+
+        def txn(t: Any) -> dict[str, int]:
+            t.execute("SELECT room_id, MIN(hour) FROM usir_retention_hours GROUP BY room_id")
+            return {str(room_id): int(hour) for room_id, hour in t.fetchall()}
+
+        return await self._db.run_db_interaction("usir_retention_oldest_hours", txn)
+
+    async def forget_hours(self, room_ids: Iterable[str], up_to: int) -> None:
+        """Forget these rooms' hours up to this one, itself included."""
+        rows = [(room_id, up_to) for room_id in room_ids]
+        if not rows:
+            return
+
+        def txn(t: Any) -> None:
+            for row in rows:
+                t.execute("DELETE FROM usir_retention_hours WHERE room_id = ? AND hour <= ?", row)
+
+        await self._db.run_db_interaction("usir_retention_forget_hours", txn)

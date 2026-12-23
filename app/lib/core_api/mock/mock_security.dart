@@ -996,6 +996,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The accounts whose QR code does not fit what the servers show.
   final Set<String> impostors = {};
 
+  /// Takes every account that the user confirmed or verified in person;
+  /// [MockUsirApp] lets the private chats with it go on.
+  void Function(String userId)? onTrusted;
+
   /// The new key that waits.
   MockNewKey? replacementKey;
 
@@ -1059,11 +1063,18 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       verifiedInPerson: true,
       linkMismatch: false,
     );
+    _trust(userId, inPerson: true);
+  }
+
+  /// Nothing is wrong any more with the account [userId], whatever the app
+  /// asks for it by.
+  void _trust(String userId, {required bool inPerson}) {
     contacts.updateAll(
       (contact, known) => userId == (accounts[contact] ?? known.userId)
-          ? _fine(known, inPerson: true)
+          ? _fine(known, inPerson: inPerson)
           : known,
     );
+    onTrusted?.call(userId);
   }
 
   static ContactIdentity _fine(
@@ -1309,7 +1320,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final known = _contact(contact);
     if (known.shown == null) throw MockSecurityErrors.notConfirmable;
     if (known.shown != shown) throw MockSecurityErrors.checkChanged;
-    return contacts[contact] = _fine(known, inPerson: false);
+    contacts[contact] = _fine(known, inPerson: false);
+    final userId = accounts[contact] ?? known.userId;
+    if (userId != null) _trust(userId, inPerson: false);
+    return contacts[contact]!;
   }
 
   /// The key of the account that is logged in.

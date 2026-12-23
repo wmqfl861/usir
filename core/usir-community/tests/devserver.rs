@@ -11,8 +11,9 @@
 //! bundles, MSC4268), also by an admin who joined later and by an approver
 //! whose phone lost the network halfway and went on after a restart; the
 //! check of who an applicant is with a key identity on the other server
-//! (WP4's provider); and the sync of a member who was away while much
-//! happened.
+//! (WP4's provider); the names that the servers write into the rooms, on
+//! joining and when the global one changes, and the nickname over them; and
+//! the sync of a member who was away while much happened.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -50,8 +51,8 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
-    ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, RoomProfile, Session,
+    StateEvent, SyncItem, ToDeviceReport,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Rng, RoomId, Timestamp, UserId,
@@ -394,6 +395,9 @@ impl MatrixGateway for CutOff {
     }
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<()> {
         self.inner.set_room_account_data(room, event_type, content).await
+    }
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> usir_types::Result<()> {
+        self.inner.set_own_room_profile(room, profile).await
     }
     async fn profile_field(&self, user: &UserId, field: &str) -> usir_types::Result<Option<Value>> {
         self.inner.profile_field(user, field).await
@@ -830,6 +834,156 @@ fn a_member_who_was_away_catches_up_with_the_space() {
             .until(&space, "the last name", |v| v.name == "第 15 个名字")
             .await;
         assert_eq!(view.description.as_deref(), Some("新的简介"));
+    });
+}
+
+impl Device {
+    /// The account takes another name in its global profile. Its server
+    /// writes it into every room the account is in.
+    async fn takes_global_name(&self, name: &str) {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let path = format!("/_matrix/client/v3/profile/{}/displayname", encode(self.id.as_str()));
+        let set = self
+            .server
+            .put_json(&path, &token, &json!({ "displayname": name }))
+            .await;
+        set.expect("set the global name");
+    }
+
+    /// How `user` shows in `room` on this device's server, and which name
+    /// that replaced.
+    async fn name_of(&self, room: &RoomId, user: &UserId) -> [Option<String>; 2] {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let room = format!("/_matrix/client/v3/rooms/{}", encode(room.as_str()));
+        let get = async |path: String| {
+            let event = self.server.get_json(&format!("{room}/{path}"), &token).await;
+            event.unwrap_or_default()
+        };
+        let name = |event: &Value| {
+            let content = &event["content"];
+            let name = content["displayname"].as_str();
+            name.filter(|_| content["membership"] == "join").map(ToOwned::to_owned)
+        };
+        let now = get(format!("state/m.room.member/{}?format=event", encode(user.as_str()))).await;
+        let before = match now["unsigned"]["replaces_state"].as_str() {
+            Some(before) => name(&get(format!("event/{}", encode(before))).await),
+            None => None,
+        };
+        [name(&now), before]
+    }
+
+    /// Goes on syncing until each observer's server shows this account by the
+    /// name given with it in all of its rooms, there in place of `before` if
+    /// that is given.
+    async fn until_named(&self, shown: &[(&Device, &[RoomId], &str)], before: Option<&str>) {
+        let deadline = self.clock.now().saturating_add(STEP);
+        loop {
+            let mut other = Vec::new();
+            for (observer, rooms, name) in shown {
+                for room in *rooms {
+                    let names = observer.name_of(room, &self.id).await;
+                    let replaced = before.is_none_or(|before| names[1].as_deref() == Some(before));
+                    if names[0].as_deref() != Some(*name) || !replaced {
+                        other.push((*name, room, names));
+                    }
+                }
+            }
+            if other.is_empty() {
+                return;
+            }
+            assert!(
+                self.clock.now() < deadline,
+                "{} waited {STEP:?} for its names in the rooms: {other:#?}",
+                self.id
+            );
+            self.step().await;
+        }
+    }
+}
+
+/// R04-18: an account has another name in each community, in the space and
+/// in every channel, for the members on both servers. A new global name,
+/// which its server writes into every room, does not replace them for long,
+/// and shows where the account has no nickname. Its other devices know the
+/// nickname, and it is back when the account leaves and returns.
+#[test]
+fn an_account_shows_with_another_name_in_each_community() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let mut communities = Vec::new();
+        for name in ["读书会", "跑步团", "没有昵称的社群"] {
+            let community = world.create_community(&owner, name, "open").await;
+            owner.engine.adopt(community.clone()).await.expect("follow");
+            let space = community.space_id.clone();
+            let view = owner.until(&space, "the default channels", settled(&owner)).await;
+            let everywhere: Vec<RoomId> = std::iter::once(space).chain(rooms(&view)).collect();
+            communities.push((community, everywhere));
+        }
+        let [(books, in_books), (running, in_running), (third, in_third)] = communities.try_into().expect("three");
+        let nicknames = [(&books, "书虫"), (&running, "飞毛腿")];
+        let shown = [
+            (&owner, &in_books[..], "书虫"),
+            (&owner, &in_running[..], "飞毛腿"),
+            (&owner, &in_third[..], "爱丽丝"),
+        ];
+
+        let sets_them = async |member: &Device| {
+            member.takes_global_name("爱丽丝").await;
+            for community in [&books, &running, &third] {
+                member.engine.join(community.clone()).await.expect("join");
+                member.until(&community.space_id, "the channels", settled(member)).await;
+            }
+            for (community, nickname) in nicknames {
+                let set = member.engine.set_nickname(&community.space_id, Some(nickname)).await;
+                set.expect("set a nickname");
+                assert_eq!(member.view(&community.space_id).nickname.as_deref(), Some(nickname));
+            }
+            member.until_named(&shown, None).await;
+        };
+        let members = [world.device(&world.first).await, world.device(&world.second).await];
+        futures::join!(sets_them(&members[0]), sets_them(&members[1]));
+        for (community, nickname) in nicknames {
+            let space = &community.space_id;
+            let listed = async || {
+                let shown = owner.engine.members(space).expect("followed");
+                members.iter().all(|member| {
+                    let entry = shown.iter().find(|m| m.user_id.as_ref() == Some(&member.id));
+                    entry.is_some_and(|m| m.display_name.as_deref() == Some(nickname))
+                })
+            };
+            owner.until_true("the nicknames in the member list", listed).await;
+        }
+
+        let keeps_them = async |member: &Device| {
+            member.takes_global_name("爱丽丝二").await;
+            member
+                .until_named(&[(&owner, &in_third, "爱丽丝二")], Some("爱丽丝"))
+                .await;
+            member.until_named(&shown[..2], Some("爱丽丝二")).await;
+
+            // Another device knows it from the account alone.
+            let phone = world.another_device(member).await;
+            for (community, nickname) in nicknames {
+                let known = |view: &CommunityView| view.nickname.as_deref() == Some(nickname);
+                phone.until(&community.space_id, "the nickname", known).await;
+            }
+
+            // The server fills the global name in again for one who returns.
+            member.engine.leave(&books.space_id).await.expect("leave");
+            for room in &in_books {
+                left_at(&owner, room, &member.id).await;
+            }
+            member.engine.join(books.clone()).await.expect("join again");
+            assert_eq!(member.view(&books.space_id).nickname.as_deref(), Some("书虫"));
+            member.until(&books.space_id, "the channels", settled(member)).await;
+            member.until_named(&shown[..1], None).await;
+
+            let set = member.engine.set_nickname(&books.space_id, None).await;
+            set.expect("take the nickname away");
+            member.until_named(&[(&owner, &in_books, "爱丽丝二")], None).await;
+        };
+        futures::join!(keeps_them(&members[0]), keeps_them(&members[1]));
     });
 }
 

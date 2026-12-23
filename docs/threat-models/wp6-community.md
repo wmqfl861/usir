@@ -68,7 +68,8 @@
 | T16 | 交历史的人和服务器合起来，编出加入之前的消息，写成别人说的 | A、C | 历史密钥包里的会话只查得到是谁转交的，查不到原来是谁的设备（R6）。计划：界面统一标明加入之前的消息是由谁交来的 | 计划 |
 | T17 | 普通成员从 App 里拿到别人的账号 ID | C | 成员列表给不透明的句柄，账号 ID 只给群主和管理员。只约束官方 App，协议里看得到（R7） | `view.rs` 的 `ordinary_members_get_no_account_ids` |
 | T18 | 账号 ID、社群和频道的名称、入群问题的答案进了日志 | A、E | 引擎不写日志，它自己的错误说明是固定的文字，不带这些内容 | `errors_name_no_account_and_no_room` |
-| T19 | 编一个社群的样子邀请人：名称、头像、加入方式写成别的社群的，或者让 App 把它当成不加密的；发很多邀请，把用户的列表塞满 | A、D | 没加入之前，App 看到的只有随邀请或申请带来的几条状态，谁也没有签名，只拿来显示：不设密钥规则，也不进任何频道；界面在用户决定要不要接受的地方说明这些是对方说的（C1 的 `CommunityView`）。加入以后，带来的设置马上作废，读到空间自己的状态之前按还不知道算；社群在哪台服务器以空间的建房者为准。从来没有加入过的社群，邀请一结束就从列表和存档里删掉，拒绝了就什么也不留下 | `made_up_settings_do_not_count_once_the_user_is_in`、`a_declined_invitation_leaves_nothing_behind`、`an_invitation_that_ends_elsewhere_leaves_nothing_behind`、`invitations_to_other_rooms_list_no_community` |
+| T19 | 编一个社群的样子邀请人：名称、头像、加入方式写成别的社群的，或者让 App 把它当成不加密的；在头像上做记号，看谁在什么时候看了邀请；发很多邀请，把用户的列表塞满 | A、D | 没加入之前，App 看到的只有随邀请或申请带来的几条状态，谁也没有签名，只拿来显示：不设密钥规则，也不进任何频道；界面在用户决定要不要接受的地方说明这些是对方说的（C1 的 `CommunityView`）。邀请里的头像不给界面，取它就等于告诉存着它的服务器有人在看，接受以后才有；申请过的社群，用户在申请之前就看过头像，照常显示。加入以后，带来的设置马上作废，读到空间自己的状态之前按还不知道算；社群在哪台服务器以空间的建房者为准。从来没有加入过的社群，邀请一结束就从列表和存档里删掉，拒绝了就什么也不留下 | `an_invitation_lists_the_community_with_what_came_along`、`made_up_settings_do_not_count_once_the_user_is_in`、`a_declined_invitation_leaves_nothing_behind`、`an_invitation_that_ends_elsewhere_leaves_nothing_behind`、`invitations_to_other_rooms_list_no_community` |
+| T20 | 把别的社群的频道或用户的私聊列成这个社群的，让 App 把用户在这个社群的昵称写到那里去，那里的人因此知道他在这边叫什么 | A、B | 昵称只写进这个社群的空间和确认属于它的频道，和 T4 用同一个检查；分不出归谁的不写。知道账号 ID 又同在一个社群的人本来就看得到他在那里的昵称（R7） | `no_other_room_gets_the_nickname` |
 
 ## 三件必须写明的事
 

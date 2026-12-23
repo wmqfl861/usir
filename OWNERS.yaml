@@ -50,6 +50,10 @@ paths:
   - pattern: contracts/events/community/
     owner: wp2
     consumers: [wp3, wp6, wp8, wp10]
+  - pattern: contracts/events/community/org.usir.community.profile.schema.json
+    owner: wp6
+    consumers: [wp2]
+    note: 群内昵称存在账号数据里，只有自己的 App 读写；对账器看到的是成员资料
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]
@@ -336,6 +340,8 @@ paths:
   - pattern: app/lib/core_api/demo/demo_chats.dart
     owner: wp8
   - pattern: app/lib/core_api/demo/demo_communities.dart
+    owner: wp8
+  - pattern: app/lib/core_api/demo/demo_contacts.dart
     owner: wp8
   - pattern: app/lib/core_api/demo/demo_conversations.dart
     owner: wp8

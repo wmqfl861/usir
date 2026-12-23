@@ -1012,6 +1012,57 @@ void main() {
     expect(api.chats.single.muted, isFalse);
   });
 
+  test('trusting the peer ends the alerts about its identity', () async {
+    final api = MockChatsApi(
+      chats: [
+        _active(
+          'a',
+          _alice,
+          alerts: [ChatAlert.extraAccount, ChatAlert.identityChanged],
+        ),
+        _active('b', _bob, alerts: [ChatAlert.identityRefused]),
+      ],
+    );
+    await api.openConversation(chatId: 'a');
+    api.trustPeer(_alice);
+    expect(api.chats.map((chat) => chat.alerts), [
+      [ChatAlert.extraAccount],
+      [ChatAlert.identityRefused],
+    ]);
+    expect(api.conversations['a']!.current.noSend, isNull);
+  });
+
+  test('the chat goes on with the peer that the user chose', () async {
+    final api = MockChatsApi(
+      chats: [
+        _active('a', _bob, alerts: [ChatAlert.peerChoiceNeeded]),
+      ],
+      names: {_alice: 'Alice'},
+    );
+    api.conversations['a'] = MockConversation(
+      'a',
+      state: const ConversationState(
+        unread: 2,
+        unreadMentions: 0,
+        mute: MuteState(muted: false),
+        mayMentionEveryone: false,
+        otherAccounts: [
+          RoomAccount(userId: _alice, name: 'Alice'),
+          RoomAccount(userId: _bob),
+        ],
+      ),
+    );
+    final conversation = await api.openConversation(chatId: 'a');
+    await conversation.choosePeer(userId: _alice);
+    final chat = api.chats.single;
+    expect((chat.peerUserId, chat.peerName), (_alice, 'Alice'));
+    expect(chat.alerts, isEmpty);
+    expect(api.conversations['a']!.current.noSend, isNull);
+    // Blocking the peer blocks this account from now on.
+    await api.blockPeer(chatId: 'a');
+    expect(api.blockedUserIds, {_alice});
+  });
+
   test('the list shows what was read and muted in a conversation', () async {
     final api = MockChatsApi(chats: [_active('a', _alice)]);
     final conversation = await api.openConversation(chatId: 'a');

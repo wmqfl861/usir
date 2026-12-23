@@ -327,6 +327,18 @@ pub struct Member {
     pub display_name: Option<String>,
 }
 
+/// How an account shows in one room, in place of its global profile
+/// ([`MatrixGateway::set_own_room_profile`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomProfile {
+    /// The name; `None`: the one of the global profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displayname: Option<String>,
+    /// The picture, an `mxc://` URI; `None`: the one of the global profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
 /// A logged-in device. The caller keeps it in the [`crate::SecretStore`]
 /// and passes it to [`MatrixGateway::restore_session`] after a restart.
 /// `Debug` hides the tokens.
@@ -1074,6 +1086,25 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
+
+    /// Shows the logged-in account in `room` as `profile` says: writes its
+    /// member event there anew, for which the server fills in what `profile`
+    /// leaves to the global profile. When the room shows it so already, no
+    /// new event comes of it.
+    ///
+    /// It does not last: when the global profile changes, the server writes
+    /// that over the member events of all rooms of the account, whatever this
+    /// set. The sync brings the new event, and the caller sets it again.
+    ///
+    /// Fails with `Forbidden` and writes nothing when the server has the
+    /// account not in the room (any more). Between that look and the write
+    /// the account can still be taken out. The write then is a join, which
+    /// the join rule of the room may let through: Matrix has one event for
+    /// both.
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        let _ = (room, profile);
+        Err(UsirError::unsupported("set_own_room_profile"))
+    }
 
     /// The value of `field` in the profile of `user`, asked of the server
     /// each time; for an account of another server, the server asks that

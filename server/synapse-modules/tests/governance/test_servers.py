@@ -22,6 +22,7 @@ from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.governance import PROBE_TIMEOUT_MS, Governance, federation_version_fetcher
 from usir_synapse.governance.causes import CAUSE_FIELD
+from usir_synapse.governance.federation import SMALL_ANSWER_BYTES
 from usir_synapse.governance.guard import NOT_SPAM, ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -357,13 +358,12 @@ def test_other_sub_packages_ask_from_memory_or_find_out_first() -> None:
 def test_the_probe_asks_version_over_federation_without_waiting_for_backoff() -> None:
     probe, client = probe_through(USIR_ANSWER)
     assert resolve(probe.probe("u.example")) is True
-    assert client.calls == [
-        (
-            "u.example",
-            "/_usir/public/v1/version",
-            {"timeout": PROBE_TIMEOUT_MS, "ignore_backoff": True},
-        )
-    ]
+    assert len(client.calls) == 1
+    destination, path, kwargs = client.calls[0]
+    assert (destination, path) == ("u.example", "/_usir/public/v1/version")
+    assert kwargs["timeout"] == PROBE_TIMEOUT_MS and kwargs["ignore_backoff"] is True
+    # Read with a size limit: a server cannot answer /version with a huge body.
+    assert kwargs["parser"].MAX_RESPONSE_SIZE == SMALL_ANSWER_BYTES
 
 
 @pytest.mark.parametrize("code", [400, 401, 403, 404, 405])
@@ -392,7 +392,8 @@ def test_the_private_federation_client_still_looks_as_expected() -> None:
     # Not part of the module API: fails here first when an upgrade of Synapse changes it.
     assert callable(HomeServer.get_federation_http_client)
     parameters = inspect.signature(MatrixFederationHttpClient.get_json).parameters
-    assert {"destination", "path", "timeout", "ignore_backoff"} <= parameters.keys()
+    # ``parser`` is how governance.federation caps the read (see its test for POST).
+    assert {"destination", "path", "timeout", "ignore_backoff", "parser"} <= parameters.keys()
 
 
 # ---- Synapse's callbacks ----------------------------------------------------------------

@@ -123,7 +123,11 @@ impl Engine {
             followed.is_some_and(|f| f.space.service.is_some())
         };
         // Of a community that this device read before, it knows more.
-        let came_along = if read { None } else { self.came_along(space).await };
+        let came_along = if read {
+            None
+        } else {
+            self.came_along(space, membership).await
+        };
         {
             let mut inner = self.lock();
             if membership == Membership::Knock {
@@ -159,14 +163,22 @@ impl Engine {
     /// What came with the invitation to `room` or the application to it, if
     /// that is a community's space: the server of the account that created
     /// it, which is the community's, and what the community shows.
-    async fn came_along(&self, room: &RoomId) -> Option<(String, Vec<StateEntry>)> {
+    ///
+    /// An invitation gives no picture: anybody can send one, and the server
+    /// that has the picture would learn that somebody looks at it. Who
+    /// applied saw it before.
+    async fn came_along(&self, room: &RoomId, membership: Membership) -> Option<(String, Vec<StateEntry>)> {
         if !self.is_space(room).await.ok()? {
             return None;
         }
         let creator = self.matrix.room_creator(room).await.ok()??;
         let server_name = creator.server_name()?.to_owned();
+        let picture = (membership == Membership::Knock).then_some("m.room.avatar");
         let mut state = Vec::new();
-        for event_type in [events::SETTINGS, "m.room.name", "m.room.avatar", "m.room.topic"] {
+        for event_type in [events::SETTINGS, "m.room.name", "m.room.topic"]
+            .into_iter()
+            .chain(picture)
+        {
             if let Some(content) = self.matrix.state(room, event_type, "").await.ok()? {
                 state.push(StateEntry {
                     event_type: event_type.to_owned(),

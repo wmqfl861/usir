@@ -7,6 +7,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/list_changes.dart';
 
@@ -40,6 +41,31 @@ void main() {
         ?chat.lastMessage?.sentAtMs ?? chat.request?.sentAtMs,
     ];
     expect(times, [...times]..sort((a, b) => b.compareTo(a)));
+  });
+
+  test('what the phone knows of the people fits the alerts', () async {
+    final core = demoCore();
+    for (final chat in demoChats()) {
+      final contact = ContactRef.chat(chatId: chat.chatId);
+      // The user has to say first who that is.
+      if (chat.alerts.contains(ChatAlert.peerChoiceNeeded)) {
+        expect(core.securityApi.contacts, isNot(contains(contact)));
+        continue;
+      }
+      final identity = await core.security().contactIdentity(contact: contact);
+      final alert = switch (identity.state) {
+        ContactIdentityState_Fine() => null,
+        ContactIdentityState_Changed() => ChatAlert.identityChanged,
+        ContactIdentityState_Unconfirmed() => ChatAlert.peerUnconfirmed,
+        ContactIdentityState_Updating() => ChatAlert.identityUpdating,
+        ContactIdentityState_NotSetUp() ||
+        ContactIdentityState_Unproven() ||
+        ContactIdentityState_Warning() => ChatAlert.identityRefused,
+      };
+      expect(chat.alerts.where((alert) => alert != ChatAlert.extraAccount), [
+        ?alert,
+      ], reason: chat.chatId);
+    }
   });
 
   test('there is a community in every state, role and way to join', () {

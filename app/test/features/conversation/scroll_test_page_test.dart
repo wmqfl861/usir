@@ -148,11 +148,19 @@ void main() {
 }
 
 /// Lets the images that the list asked for arrive, which takes real time.
+///
+/// In that time the times of the frames that were really drawn arrive too.
+/// They say how busy this computer is, so the page does not get them: it has
+/// those of [frame] only.
 Future<void> _imagesArrive(WidgetTester tester) => tester.runAsync(() async {
+  final dispatcher = tester.platformDispatcher;
+  final report = dispatcher.onReportTimings;
+  dispatcher.onReportTimings = null;
   final images = PaintingBinding.instance.imageCache;
   for (var tries = 0; images.pendingImageCount > 0 && tries < 100; tries++) {
     await Future<void>.delayed(const Duration(milliseconds: 2));
   }
+  dispatcher.onReportTimings = report;
 });
 
 Widget _reportPage(ScrollTestResult result) => UsirPage(

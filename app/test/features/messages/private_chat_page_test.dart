@@ -9,14 +9,18 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/input_bar.dart';
 import 'package:usir_app/features/messages/chat_info_page.dart';
 import 'package:usir_app/features/messages/chat_texts.dart';
+import 'package:usir_app/features/messages/choose_peer_page.dart';
 import 'package:usir_app/features/messages/compose_request_page.dart';
+import 'package:usir_app/features/messages/contact_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
 
@@ -31,6 +35,7 @@ MockUsirApp _core(
   ChatSummary chat, {
   SessionPhase phase = SessionPhase.signedIn,
   List<RoomAccount> others = const [],
+  ContactIdentity? identity,
 }) {
   final readOnly = phase == SessionPhase.readOnly;
   final chats = MockChatsApi(chats: [chat]);
@@ -49,7 +54,13 @@ MockUsirApp _core(
       otherAccounts: others,
     ),
   );
-  return signedIn(chats, phase: phase);
+  return signedIn(
+    chats,
+    phase: phase,
+    security: MockSecurityApi(
+      contacts: {const ContactRef.chat(chatId: 'chat'): ?identity},
+    ),
+  );
 }
 
 TimelineItem _message(String id, String text, {required bool outgoing}) =>
@@ -249,6 +260,58 @@ void main() {
     }
   });
 
+  testWidgets('leads from an alert to what the user can do', (tester) async {
+    for (final (alert, page) in [
+      (ChatAlert.identityChanged, ContactPage),
+      (ChatAlert.identityRefused, ContactPage),
+      (ChatAlert.peerUnconfirmed, ContactPage),
+      (ChatAlert.peerChoiceNeeded, ChoosePeerPage),
+    ]) {
+      final chat = chatWith(alerts: [alert]);
+      await pumpPage(tester, _core(chat), _page);
+      await tapOn(tester, key('alert.${alert.name}.open'));
+      expect(find.byType(page), findsOneWidget, reason: alert.name);
+    }
+  });
+
+  testWidgets('the chat goes on once the user confirmed the peer', (
+    tester,
+  ) async {
+    final chat = chatWith(alerts: [ChatAlert.identityChanged]);
+    await pumpPage(tester, _core(chat, identity: identityOf(wasReset)), _page);
+    expect(_input, findsNothing);
+    await tapOn(tester, key('alert.identityChanged.open'));
+    await tapOn(tester, key('contact.confirm'));
+    await tapOn(tester, agree);
+    expect(find.byType(ContactPage), findsNothing);
+    expect(key('alert.identityChanged'), findsNothing);
+    expect(_input, findsOneWidget);
+  });
+
+  testWidgets('the chat goes on once the user chose the peer', (tester) async {
+    final chat = chatWith(
+      name: null,
+      user: null,
+      alerts: [ChatAlert.peerChoiceNeeded],
+    );
+    await pumpPage(
+      tester,
+      _core(
+        chat,
+        others: [
+          _stranger,
+          const RoomAccount(userId: ada),
+        ],
+      ),
+      _page,
+    );
+    await tapOn(tester, key('alert.peerChoiceNeeded.open'));
+    await tapOn(tester, key('choose.$ada'));
+    await tapOn(tester, agree);
+    expect(find.byType(ChoosePeerPage), findsNothing);
+    expect(_input, findsOneWidget);
+  });
+
   testWidgets('names an account that was added, and lets the user write', (
     tester,
   ) async {
@@ -283,7 +346,29 @@ void main() {
       await tester.scrollUntilVisible(card, 100);
       expect(card, findsOneWidget);
     }
+    // Which account the peer is comes before who that is.
+    await tapOn(tester, key('alert.identityRefused.open'));
+    expect(find.byType(ChoosePeerPage), findsOneWidget);
   });
+
+  testWidgets(
+    'nothing to do about an alert while the account can only be read',
+    (tester) async {
+      await pumpPage(
+        tester,
+        _core(
+          chatWith(
+            state: ChatState.requested,
+            alerts: [ChatAlert.identityChanged],
+          ),
+          phase: SessionPhase.readOnly,
+        ),
+        _page,
+      );
+      expect(key('alert.identityChanged'), findsOneWidget);
+      expect(key('alert.identityChanged.open'), findsNothing);
+    },
+  );
 
   testWidgets('a request of somebody else shows with its answers', (
     tester,
