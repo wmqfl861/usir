@@ -34,11 +34,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.service import HttpSender
 from usir_synapse.directory.client import DirectoryClient
 from usir_synapse.directory.forwarder import Forwarder
-from usir_synapse.directory.http import TimedHttpSender
 from usir_synapse.directory.listing import ListingEndpoint, Listings, ModuleSpaces, Spaces
 from usir_synapse.directory.submitter import SUBMIT_TICK_MS, SubmissionStore, Submitter
 

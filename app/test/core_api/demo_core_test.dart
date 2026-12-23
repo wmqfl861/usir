@@ -7,6 +7,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/list_changes.dart';
 
 /// The account IDs that U社 gives out (contracts/formats/account-id.md).
@@ -87,7 +88,43 @@ void main() {
             contains(notice.subjectId),
           );
         case NoticeKind.operatorAnnouncement:
-          break;
+          expect(
+            demoAnnouncements().where((a) => a.unread).map((a) => a.id),
+            contains(notice.subjectId),
+          );
+      }
+    }
+  });
+
+  test('its account is on the first of two servers', () async {
+    final core = demoCore();
+    final server = await core.settings().server().first;
+    expect(server!.serverName, DemoPerson.me.server);
+    expect(server.announcements.map((a) => a.unread), [true, false]);
+    final profile = await core.settings().ownProfile().first;
+    expect(profile!.name, DemoPerson.me.nickname);
+    expect(await core.auth().loginIdentity(), demoIdentity);
+    final other = await core.auth().serverInfo(server: 'community.example');
+    expect(other.inviteCodeRequired, isTrue);
+  });
+
+  test('the conversations that take up space are among the others', () async {
+    final storage = await demoCore().settings().storageUse();
+    final chats = demoChats().map((chat) => chat.chatId);
+    final sizes = [
+      for (final conversation in storage.conversations)
+        conversation.picturesBytes + conversation.filesBytes,
+    ];
+    expect(sizes, [...sizes]..sort((a, b) => b.compareTo(a)));
+    for (final conversation in storage.conversations) {
+      switch (conversation.kind) {
+        case StoredKind.chat:
+          expect(chats, contains(conversation.conversationId));
+        case StoredKind.channel:
+          expect(
+            DemoCommunity.values.map((community) => community.title),
+            contains(conversation.communityName),
+          );
       }
     }
   });

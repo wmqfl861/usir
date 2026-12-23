@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:typed_data';
+
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
 import '../generated/api/backup.dart';
 import '../generated/api/chats.dart';
 import '../generated/api/communities.dart';
+import '../generated/api/community.dart';
 import '../generated/api/diagnostics.dart';
 import '../generated/api/directory.dart';
 import '../generated/api/error.dart';
@@ -45,10 +48,11 @@ abstract final class MockLinkErrors {
 /// of every interface object; tests change the state through [session],
 /// [noticeList] and the mocks' own fields.
 ///
-/// Who is logged in, how safe the account is and the backup files belong to
-/// [phone], which the mocks of [auth], [security] and [backup] share, so
-/// that logging in with one of them shows in the others. A test that needs
-/// more than a [SessionState] gives a [MockPhone].
+/// Who is logged in, how safe the account is, the settings, the backup files
+/// and the servers belong to [phone], which the mocks of [auth], [settings],
+/// [security] and [backup] share, so that logging in with one of them shows
+/// in the others. A test that needs more than a [SessionState] gives a
+/// [MockPhone].
 class MockUsirApp with MockOpaque implements UsirApp {
   MockUsirApp({
     SessionState? session,
@@ -85,7 +89,16 @@ class MockUsirApp with MockOpaque implements UsirApp {
        backupApi = backup ?? MockBackupApi(),
        pushApi = push ?? MockPushApi(),
        diagnosticsApi = diagnostics ?? MockDiagnosticsApi() {
-    authApi.phone = this.phone;
+    authApi
+      ..phone = this.phone
+      ..ownsCommunities = () => communitiesApi.communities.any(
+        (view) =>
+            view.role == CommunityRole.owner &&
+            view.state is! CommunityState_Dissolved,
+      );
+    settingsApi
+      ..phone = this.phone
+      ..chats = chatsApi;
     securityApi.phone = this.phone;
     backupApi.phone = this.phone;
   }
@@ -93,18 +106,32 @@ class MockUsirApp with MockOpaque implements UsirApp {
   /// The version the mock core reports.
   static const version = 'mock';
 
-  /// What [authApi], [securityApi] and [backupApi] share.
+  /// What [authApi], [settingsApi], [securityApi] and [backupApi] share.
   final MockPhone phone;
 
   /// What [sessionState] streams.
   MockValue<SessionState> get session => phone.session;
 
+  /// What [connection] streams.
+  late final connectionNow = MockValue(
+    phone.session.value.phase == SessionPhase.signedIn
+        ? Connection.connected
+        : Connection.idle,
+  );
+
   /// What [notices] streams.
   final MockValue<List<Notice>> noticeList;
+
+  /// The pictures that [picture] gives, by address.
+  final Map<String, Uint8List> pictures = {};
 
   /// The links and QR codes of ours that [openLink] knows, by what they
   /// open where they belong.
   final Map<String, LinkTarget> links;
+
+  /// What [openLink] fails with, by link: for example
+  /// [MockLoginErrors.serviceFailed] for the answer of a login service.
+  final Map<String, UsirError> linkErrors = {};
 
   /// What the app last told the core with [setForeground].
   bool foreground = true;
@@ -130,7 +157,14 @@ class MockUsirApp with MockOpaque implements UsirApp {
   Stream<SessionState> sessionState() => session.stream();
 
   @override
+  Stream<Connection> connection() => connectionNow.stream();
+
+  @override
   Stream<List<Notice>> notices() => noticeList.stream();
+
+  @override
+  Future<Uint8List> picture({required String uri, required int size}) async =>
+      pictures[uri] ?? (throw MockErrors.notFound);
 
   /// Takes links as `contracts/formats/links.md` ("入口") says: what a link
   /// in [links] does depends on [entry], of others only `http` and `https`
@@ -141,6 +175,8 @@ class MockUsirApp with MockOpaque implements UsirApp {
     required LinkEntry entry,
   }) async {
     final text = link.trim();
+    final error = linkErrors[text];
+    if (error != null) throw error;
     final known = links[text];
     if (known == null && text.startsWith('usir:')) {
       throw MockLinkErrors.malformed;
@@ -172,7 +208,10 @@ class MockUsirApp with MockOpaque implements UsirApp {
         phone.throwServerError();
         backupApi.migrationLinks.add(text);
         return target;
-      case (LinkEntry_Opened(), LinkTarget_LoginCallback()):
+      case (LinkEntry_Opened(), LinkTarget_LoginCallback(:final email))
+          when phone.serviceCheck != null:
+        phone.serviceCheck!.answer = phone.serviceCheck!.identity(email);
+        return target;
       case (
         LinkEntry_Scan() || LinkEntry_Opened() || LinkEntry_Paste(),
         LinkTarget_User() || LinkTarget_Community() || LinkTarget_Web(),

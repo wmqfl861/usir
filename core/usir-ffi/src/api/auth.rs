@@ -5,6 +5,88 @@
 //! Defined and implemented by WP3（密钥身份的部分由 WP4 提供）, which adds the functions with their
 //! mock in `app/lib/core_api/mock/`.
 //!
+//! # Signing up and logging in
+//!
+//! With an email address, a phone number, a Google or an Apple account the
+//! two are one and the same: whoever has an account on the server gets into
+//! it, and whoever has none gets a new one. Only the result says which it
+//! was ([`LoginOutcome`]), and the app tells the user, since a new account
+//! where they expected their own means another address or another server
+//! than last time.
+//!
+//! 1. [`AuthApi::server_info`] for the server that the user chose, the
+//!    official one at first. The other functions take the `server_name` of
+//!    its answer as `server`.
+//! 2. [`AuthApi::prepare_human_check`] once the user has chosen how, so that
+//!    they wait less later.
+//! 3. With an email address or a phone number [`AuthApi::send_login_code`]
+//!    and [`AuthApi::log_in_with_code`]; with a Google or an Apple account
+//!    [`AuthApi::start_service_login`] and
+//!    [`AuthApi::log_in_with_service`]; with a key identity as below.
+//! 4. From here on the app follows `UsirApp::session_state`. When the account
+//!    is in use on another phone, this one takes it over
+//!    (`SessionPhase::TakeoverPending`): the user brings the messages over in
+//!    one of the ways of [`crate::api::backup`], or goes on without, and the
+//!    app calls [`AuthApi::complete_takeover`].
+//!
+//! One login is under way at a time: starting another one drops the one
+//! before.
+//!
+//! All of this is for a phone without an account (`SessionPhase::SignedOut`),
+//! and for one whose account has to log in again
+//! (`SessionPhase::ReadOnly`): there the app offers to log in the way the
+//! user did before ([`AuthApi::login_identity`]), and the messages on this
+//! phone go on where they stopped. To use another account the user first
+//! removes this one from the phone ([`AuthApi::log_out`]), after exporting a
+//! backup, which the app can then open as a read-only archive.
+//!
+//! Error codes besides those of every module (`USIR_CLIENT_*`):
+//!
+//! - `USIR_LOGIN_SERVER_UNSUPPORTED` (`Unsupported`): something answers at
+//!   that name, and it is not a server that this app can use.
+//! - `USIR_LOGIN_SERVER_MISMATCH` (`Conflict`): the server calls itself by
+//!   another name than the one the user chose. The core library goes no
+//!   further and does not say which: its operator has made a mistake, or it
+//!   wants to pass for another server.
+//! - `USIR_LOGIN_ADDRESS_INVALID` (`InvalidInput`): this is not an email
+//!   address, or not a phone number with its country code that can get an
+//!   SMS (a landline cannot).
+//! - `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`): Google or Apple sent the
+//!   user back without having logged them in, for example because they
+//!   cancelled there. From `UsirApp::open_link`.
+//! - `USIR_LOGIN_OTHER_ACCOUNT` (`Conflict`): the login was for another
+//!   account than the one that is on this phone, and nothing changed here.
+//!   When the user logged in the way they did before, their old account has
+//!   been deleted since.
+//!
+//! The server's codes pass through:
+//!
+//! - `USIR_AUTH_METHOD_DISABLED` (`Forbidden`): the server does not take this
+//!   way of logging in, or takes no new accounts with it.
+//! - `USIR_AUTH_INVITE_CODE_REQUIRED` and `USIR_AUTH_INVITE_CODE_INVALID`
+//!   (`Forbidden`): a new account needs an invite code; the one given does
+//!   not exist, has expired or is used up.
+//! - `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` (`RateLimited`): too many codes to
+//!   this address, from this network or on this server; `retry_after_ms`
+//!   says when the next one can go. `USIR_AUTH_DELIVERY_FAILED`
+//!   (`Unavailable`): the code could not be sent.
+//! - `USIR_AUTH_CODE_INVALID` (`InvalidInput`): the code is wrong, and there
+//!   are more tries. `USIR_AUTH_CODE_EXPIRED` (`InvalidInput`): it is over 10
+//!   minutes old or was wrong five times; the user needs a new one.
+//! - `USIR_AUTH_LOGIN_GUARD_REQUIRED` (`Unauthorized`): the code is right,
+//!   and the account has a login passphrase. The app asks for it and calls
+//!   again with the same code, which is not used up.
+//! - `USIR_AUTH_LOGIN_GUARD_INVALID` (`Unauthorized`): the passphrase is
+//!   wrong, or cannot be tried again yet: `retry_after_ms` says when. Who
+//!   forgot it changes it on a phone that is logged in
+//!   ([`AuthApi::set_login_guard`]), or asks the operator of the server.
+//! - `USIR_AUTH_OIDC_TOKEN_INVALID` and `USIR_AUTH_OIDC_NONCE_MISMATCH`
+//!   (`Unauthorized`): the answer of Google or Apple is not for this login,
+//!   or it took longer than 10 minutes. The user starts again.
+//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted.
+//! - `M_LIMIT_EXCEEDED` (`RateLimited`): too many tries or too many new
+//!   accounts from this network.
+//!
 //! # Key identities (WP4)
 //!
 //! A key identity is an account without an email address or a phone
@@ -55,19 +137,291 @@ use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
 use crate::api::security::NewKey;
+use crate::api::task::TaskHandle;
 use crate::core::Core;
 
+/// A way of signing up and logging in. An account has the one it signed up
+/// with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginMethod {
+    /// A code sent to an email address.
+    Email,
+    /// A code sent to a phone number.
+    Phone,
+    /// A Google account.
+    Google,
+    /// An Apple account.
+    Apple,
+    /// A key identity.
+    Key,
+}
+
+/// A login service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginService {
+    /// Google.
+    Google,
+    /// Apple.
+    Apple,
+}
+
+/// Where a login code goes.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CodeAddress {
+    /// An email address.
+    Email {
+        /// The address as the user typed it.
+        address: String,
+    },
+    /// A phone number.
+    Phone {
+        /// The number with its country code, such as `+8613800138000`.
+        /// Spaces, hyphens and brackets do not matter.
+        number: String,
+    },
+}
+
+/// How the account on this phone logs in. This phone remembers it from the
+/// login, in its archive only: the server cannot tell, as it keeps no
+/// address, only a keyed hash of it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum LoginIdentity {
+    /// With codes sent to this email address.
+    Email {
+        /// The address.
+        address: String,
+    },
+    /// With codes sent to this phone number.
+    Phone {
+        /// The number with its country code, such as `+8613800138000`.
+        number: String,
+    },
+    /// With a Google account.
+    Google {
+        /// Its email address, if Google gave it.
+        email: Option<String>,
+    },
+    /// With an Apple account.
+    Apple {
+        /// The email address that Apple gave, if any: it can be one that
+        /// Apple made up for this app.
+        email: Option<String>,
+    },
+    /// With the key of a key identity.
+    Key,
+}
+
+/// What a server says about itself, to choose it by and to look up later.
+/// The numbers are the operator's settings; `None` where the server does
+/// not say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Its name: the one that the user chose, in lower case. The functions
+    /// that log in take it as `server`, and the IDs of its accounts end with
+    /// it. It is never the server's own word: when that is another name,
+    /// there is no answer at all (`USIR_LOGIN_SERVER_MISMATCH`).
+    pub server_name: String,
+    /// The version of the server's software, to show.
+    pub version: String,
+    /// The ways to log in, those of [`Self::sign_up_methods`] included. The
+    /// app offers no others.
+    pub login_methods: Vec<LoginMethod>,
+    /// The ways to sign up. One that is only in [`Self::login_methods`] is
+    /// for those who have an account already, which the app says.
+    pub sign_up_methods: Vec<LoginMethod>,
+    /// A new account needs an invite code from the operator.
+    pub invite_code_required: bool,
+    /// How long it keeps the messages that went through it.
+    pub retention: ServerRetention,
+    /// How much an account and a community may have on it.
+    pub limits: ServerLimits,
+    /// Whether it has a relay, which "hide IP" needs, and which helps two
+    /// phones that do not reach each other directly.
+    pub relay_available: bool,
+    /// The largest file that goes through the relay, in bytes.
+    pub relay_max_file_bytes: Option<i64>,
+    /// What its operator announces, the newest first, for example that the
+    /// server will be shut down. The app shows them before the user signs
+    /// up, too.
+    pub announcements: Vec<Announcement>,
+}
+
+/// How long a server keeps messages, in days. It says nothing about the
+/// phones, which keep what they have, nor about the other server in a chat
+/// or a community across two.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerRetention {
+    /// Private messages that went through it.
+    pub private_days: Option<u32>,
+    /// Chat channels of a new community, unless its owner chooses another
+    /// value.
+    pub community_days_default: Option<u32>,
+    /// The least that the owner of a community can choose.
+    pub community_days_min: Option<u32>,
+    /// The most that the owner of a community can choose.
+    pub community_days_max: Option<u32>,
+}
+
+/// How much an account and a community may have on a server. A new key
+/// identity may have less for its first days.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerLimits {
+    /// Communities that one account may own.
+    pub owned_communities: Option<u32>,
+    /// Communities that one account may be in, those of other servers
+    /// included.
+    pub joined_communities: Option<u32>,
+    /// Members of one community, its owner included.
+    pub members: Option<u32>,
+    /// Channels of one community, announcements and group files included.
+    pub channels: Option<u32>,
+}
+
+/// An announcement of a server's operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Announcement {
+    /// Opaque, stable identifier; stays the same when the operator changes
+    /// the announcement.
+    pub id: String,
+    /// The title, if it has one.
+    pub title: Option<String>,
+    /// The text: plain, with line breaks, at most 10000 characters. The app
+    /// shows it as it is.
+    pub body: String,
+    /// Its language, a BCP 47 tag, if the operator gave it.
+    pub language: Option<String>,
+    /// When it was published or last changed, milliseconds since the Unix
+    /// epoch.
+    pub updated_at_ms: i64,
+    /// The user has not seen it as it is now
+    /// (`SettingsApi::mark_announcement_read`). Always `false` where the
+    /// server is not that of the account on this phone.
+    pub unread: bool,
+}
+
+/// A code is on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeSent {
+    /// For how long it can be used, from now on.
+    pub valid_ms: u32,
+    /// How long the user has to wait before asking for another one.
+    pub resend_after_ms: u32,
+}
+
+/// What the user gets a login service's answer with.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServicePrompt {
+    /// For the system's own component, on phones that have one for this
+    /// service: the app hands it this nonce and gets an identity token.
+    pub nonce: String,
+    /// For all others: the page of the login service. The app opens it in
+    /// the browser, and hands the link that comes back to
+    /// `UsirApp::open_link`, which answers `LinkTarget::LoginCallback`.
+    /// `None` when there is no such page for this service; the app then
+    /// asks the user to log in another way.
+    pub url: Option<String>,
+}
+
+/// What logging in ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginOutcome {
+    /// There was no account, and this is a new one. The app says so.
+    NewAccount,
+    /// The user got into their account.
+    ExistingAccount,
+}
+
+/// The login passphrase of an account that logs in with codes. Whoever gets
+/// hold of the phone number or the mailbox, for example because the
+/// operator gave the number to somebody else, still cannot log in without
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginGuard {
+    /// Whether the account can have one: only one that logs in with an email
+    /// address or a phone number. The app shows nothing of it to the others.
+    pub available: bool,
+    /// Whether it has one.
+    pub enabled: bool,
+    /// When it was set or last changed, milliseconds since the Unix epoch.
+    pub set_at_ms: Option<i64>,
+    /// How often somebody has given a right code and a wrong passphrase
+    /// since the last right one. Above 0 the app warns the user, unless that
+    /// was them: somebody reads the codes that are meant for them.
+    pub wrong_attempts: u32,
+    /// The last of those times, milliseconds since the Unix epoch.
+    pub last_wrong_at_ms: Option<i64>,
+}
+
 /// The second verification: before something that cannot be taken back, the
-/// user shows once more that the account is theirs, in one of the ways they
-/// log in with. The function that starts such an operation gives this
-/// object, such as `SecurityApi::remove_device`; once the user is verified,
-/// the core library goes on with that operation.
+/// user shows once more that the account is theirs, the way they log in.
+/// The function that starts such an operation gives this object, such as
+/// `SecurityApi::remove_device`; once the user is verified, the core
+/// library goes on with that operation. Nothing happens when the app drops
+/// the object before that.
 ///
-/// WP7 drafts its functions, and WP3 implements them.
+/// The page says what the user is about to confirm; so does the message
+/// with the code. Key identities have none of this: their key signs, and
+/// the app asks before it calls the function that starts the operation.
 #[frb(opaque)]
 pub struct Reauth {
     #[allow(dead_code, reason = "used once WP3 implements it")]
     core: Arc<Core>,
+    identity: LoginIdentity,
+}
+
+impl Reauth {
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("the second verification is not implemented yet")
+    }
+
+    /// How the user verifies, never [`LoginIdentity::Key`]: with a code to
+    /// this address ([`Self::send_code`], [`Self::verify_code`]), or with
+    /// this Google or Apple account ([`Self::start_service`],
+    /// [`Self::verify_with_service`]).
+    #[frb(sync)]
+    pub fn identity(&self) -> LoginIdentity {
+        self.identity.clone()
+    }
+
+    /// Sends a code to the address the account logs in with, as
+    /// [`AuthApi::send_login_code`] does, with the same errors.
+    pub async fn send_code(&self) -> Result<CodeSent, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// The user typed `code`: verifies it and does what the verification is
+    /// for. `login_guard` is the login passphrase once it has been asked for
+    /// (`USIR_AUTH_LOGIN_GUARD_REQUIRED`), which only deleting the account
+    /// does.
+    ///
+    /// Fails like [`AuthApi::log_in_with_code`], and with what the operation
+    /// itself can fail with. In the latter case the user stays verified for
+    /// 10 minutes: called again, this only tries the operation again.
+    pub async fn verify_code(&self, code: String, login_guard: Option<String>) -> Result<(), UsirError> {
+        let _ = (code, login_guard);
+        Err(self.not_yet())
+    }
+
+    /// What the user logs in to the Google or Apple account with, as
+    /// [`AuthApi::start_service_login`] gives it.
+    pub async fn start_service(&self) -> Result<ServicePrompt, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// The user logged in to the Google or Apple account: verifies that it is
+    /// the one of this account and does what the verification is for.
+    /// `id_token` as in [`AuthApi::log_in_with_service`].
+    ///
+    /// Fails with `USIR_AUTH_REAUTH_WRONG_ACCOUNT` (`Forbidden`) for another
+    /// Google or Apple account, after which the user starts again with the
+    /// right one, with the other errors of
+    /// [`AuthApi::log_in_with_service`], and with what the operation
+    /// itself can fail with, as [`Self::verify_code`].
+    pub async fn verify_with_service(&self, id_token: Option<String>) -> Result<(), UsirError> {
+        let _ = id_token;
+        Err(self.not_yet())
+    }
 }
 
 /// The word list of the 12 words of a key identity.
@@ -123,6 +477,223 @@ pub struct AuthApi {
 impl AuthApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
+    }
+
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("logging in is not implemented yet")
+    }
+
+    /// What `server` says about itself, for the page on which the user
+    /// chooses it. `server` is its name as they typed it, such as
+    /// `chat.example.org`: capitals and white space around it do not matter.
+    /// The address of a web page is no server name.
+    ///
+    /// Fails with `USIR_CLIENT_INVALID_INPUT` when this is not a server
+    /// name, with `USIR_CLIENT_NETWORK` when nothing answers there, and with
+    /// `USIR_LOGIN_SERVER_UNSUPPORTED` and `USIR_LOGIN_SERVER_MISMATCH`.
+    pub async fn server_info(&self, server: String) -> Result<ServerInfo, UsirError> {
+        let _ = server;
+        Err(self.not_yet())
+    }
+
+    /// Solves a puzzle of `server` ahead of time, with which it keeps
+    /// programs from signing up in masses: about a second of computing on a
+    /// mid-range phone, more for a key identity or when the operator has
+    /// raised it. The app starts it when the user has chosen `method`. The
+    /// solution waits in the core library for the function that needs it:
+    /// [`Self::send_login_code`], [`Self::log_in_with_service`] or
+    /// [`Self::register_key_identity`]. They wait for one that is being
+    /// solved, and solve one themselves when there is none, so the app needs
+    /// this only for a shorter wait and for the progress.
+    ///
+    /// The progress counts tries: `total` is how many it takes on average,
+    /// and `done` can go past it; `stage` is `human_check`. While a puzzle
+    /// for the same `server` and `method` is being solved, or its solution
+    /// waits, this gives a handle on that one. Dropping the handle does not
+    /// stop it. Fails with `USIR_AUTH_METHOD_DISABLED`.
+    pub async fn prepare_human_check(&self, server: String, method: LoginMethod) -> Result<TaskHandle, UsirError> {
+        let _ = (server, method);
+        Err(self.not_yet())
+    }
+
+    /// Sends a code of six digits to an email address or a phone number, to
+    /// log in to its account on `server` or to sign up with it. The server
+    /// answers the same for every address, so that nobody can ask it who
+    /// has an account. `invite_code` where new accounts need one
+    /// ([`ServerInfo::invite_code_required`]): the app asks for it together
+    /// with the address and says that whoever has an account can leave it
+    /// out, because without it a new user would need another code.
+    ///
+    /// Called again for the same address this sends another code, and those
+    /// before it can still be used until they expire. Takes a second or more
+    /// unless [`Self::prepare_human_check`] has done its part.
+    ///
+    /// Fails with `USIR_LOGIN_ADDRESS_INVALID`, `USIR_AUTH_METHOD_DISABLED`,
+    /// `USIR_AUTH_INVITE_CODE_INVALID`,
+    /// `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` and `USIR_AUTH_DELIVERY_FAILED`.
+    pub async fn send_login_code(
+        &self,
+        server: String,
+        to: CodeAddress,
+        invite_code: Option<String>,
+    ) -> Result<CodeSent, UsirError> {
+        let _ = (server, to, invite_code);
+        Err(self.not_yet())
+    }
+
+    /// Logs in with the code that [`Self::send_login_code`] sent, or signs
+    /// up. `login_guard` is the account's login passphrase, as the user
+    /// typed it, once this has failed with `USIR_AUTH_LOGIN_GUARD_REQUIRED`.
+    ///
+    /// Fails with `USIR_AUTH_CODE_INVALID`, `USIR_AUTH_CODE_EXPIRED`,
+    /// `USIR_AUTH_LOGIN_GUARD_REQUIRED` and `USIR_AUTH_LOGIN_GUARD_INVALID`;
+    /// for a new account with `USIR_AUTH_METHOD_DISABLED`,
+    /// `USIR_AUTH_INVITE_CODE_REQUIRED` and `USIR_AUTH_INVITE_CODE_INVALID`,
+    /// after which the user needs another code; with `M_USER_DEACTIVATED`,
+    /// `M_LIMIT_EXCEEDED` and `USIR_LOGIN_OTHER_ACCOUNT`; and with
+    /// `USIR_CLIENT_INVALID_INPUT` when no code was sent.
+    pub async fn log_in_with_code(&self, code: String, login_guard: Option<String>) -> Result<LoginOutcome, UsirError> {
+        let _ = (code, login_guard);
+        Err(self.not_yet())
+    }
+
+    /// Starts logging in to `server` with a Google or an Apple account: gives
+    /// what the user logs in there with, for which they have 10 minutes.
+    /// Fails with `USIR_AUTH_METHOD_DISABLED`.
+    pub async fn start_service_login(&self, server: String, service: LoginService) -> Result<ServicePrompt, UsirError> {
+        let _ = (server, service);
+        Err(self.not_yet())
+    }
+
+    /// Logs in with the Google or Apple account that the user has logged in
+    /// to there, or signs up. `id_token` is the identity token that the
+    /// system's component gave; `None` for the answer that came with a link
+    /// (`LinkTarget::LoginCallback`). Before that one the app shows which
+    /// account it is for, and asks: a link can bring somebody else's.
+    /// `invite_code` as in [`Self::send_login_code`].
+    ///
+    /// Fails with `USIR_AUTH_OIDC_TOKEN_INVALID` and
+    /// `USIR_AUTH_OIDC_NONCE_MISMATCH`; for a new account with
+    /// `USIR_AUTH_METHOD_DISABLED`, `USIR_AUTH_INVITE_CODE_REQUIRED` and
+    /// `USIR_AUTH_INVITE_CODE_INVALID`, after which the app can call it again
+    /// with the right code; with `M_USER_DEACTIVATED`, `M_LIMIT_EXCEEDED` and
+    /// `USIR_LOGIN_OTHER_ACCOUNT`; and with `USIR_CLIENT_INVALID_INPUT` when
+    /// no such login is under way or no answer has come.
+    pub async fn log_in_with_service(
+        &self,
+        id_token: Option<String>,
+        invite_code: Option<String>,
+    ) -> Result<LoginOutcome, UsirError> {
+        let _ = (id_token, invite_code);
+        Err(self.not_yet())
+    }
+
+    /// How the account on this phone logs in, for the user to look up, and
+    /// for logging in again; `None` without an account. When the archive
+    /// cannot be opened (`SessionPhase::ArchiveUnavailable`), this is
+    /// [`LoginIdentity::Key`] as long as the phone still has the key of a
+    /// key identity, which is not in the archive, and `None` otherwise.
+    pub async fn login_identity(&self) -> Result<Option<LoginIdentity>, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Ends the takeover on the new phone (`SessionPhase::TakeoverPending`):
+    /// from now on the account is on this phone, and the old one is logged
+    /// out, whether it can be reached or not. The app calls it as soon as
+    /// the messages are here, or when the user goes on without them, and
+    /// says before that what the old phone still has: nothing more can come
+    /// from there afterwards.
+    ///
+    /// Until then the core library keeps the takeover from timing out as
+    /// long as the app is open. When it was closed for 10 minutes, or the
+    /// user stopped the login on the old phone, the takeover is over
+    /// (`SessionReason::TakeoverEnded`), which this fails with, too:
+    /// `USIR_AUTH_TAKEOVER_NOT_FOUND`.
+    pub async fn complete_takeover(&self) -> Result<(), UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Logs out. With `keep_messages` they stay on this phone, to read and
+    /// to export (`SessionPhase::ReadOnly`), until the user logs in again or
+    /// calls this without it; else everything of the account is deleted
+    /// from this phone, messages, keys and settings
+    /// (`SessionPhase::SignedOut`). The key of a key identity leaves the
+    /// phone either way.
+    ///
+    /// The app says first what the user could lose: without the 12 words or
+    /// the key file a key identity is gone, so it offers to check them now
+    /// (`SecurityApi::check_mnemonic_backup`, `SecurityApi::check_key_file`);
+    /// without a recovery key and a backup file nobody can read what the
+    /// server keeps of a regular account; and private messages that went
+    /// from phone to phone are nowhere else. The user of a key identity who
+    /// wants a backup file exports it before: with the key gone, a file
+    /// written from the messages that stayed can only be read, and never be
+    /// imported.
+    ///
+    /// While a takeover is pending (`SessionPhase::TakeoverPending`), this
+    /// gives it up, and the account stays on the old phone. A phone that had
+    /// no messages of the account before has none again, whatever
+    /// `keep_messages` says; one that had them keeps them with it, and what
+    /// has come over (`SessionReason::TakeoverEnded`).
+    ///
+    /// Also for an account that cannot be used any more, to delete what is
+    /// left of it on this phone. Does not wait for the server: when it
+    /// cannot be reached, it still lists this phone until the user logs in
+    /// somewhere.
+    pub async fn log_out(&self, keep_messages: bool) -> Result<(), UsirError> {
+        let _ = keep_messages;
+        Err(self.not_yet())
+    }
+
+    /// Deletes the account on its server for good. `keep_messages` is about
+    /// this phone, as in [`Self::log_out`]. Before that the app
+    ///
+    /// - shows the communities that the account owns: they have to be handed
+    ///   over or dissolved first;
+    /// - says that the account ID can never be used again, by nobody, and
+    ///   that messages on other servers and phones stay there;
+    /// - for a key identity, which gets `None`, asks for the app lock, or
+    ///   for what unlocks the phone, as [`crate::api::security`] says under
+    ///   "The app lock": there is no second verification that would stop
+    ///   whoever has the unlocked phone in their hands. Then it asks once
+    ///   more, since after this it is done.
+    ///
+    /// Gives the second verification that the user has to pass first, after
+    /// which the core library does the rest. That, or this function for a
+    /// key identity, fails with `USIR_AUTH_OWNS_COMMUNITIES` (`Conflict`)
+    /// while the account owns a community.
+    pub async fn delete_account(&self, keep_messages: bool) -> Result<Option<Reauth>, UsirError> {
+        let _ = keep_messages;
+        Err(self.not_yet())
+    }
+
+    /// The account's login passphrase, as the server has it now.
+    pub async fn login_guard(&self) -> Result<LoginGuard, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Sets or changes the login passphrase. With the app lock on, the app
+    /// asks for it first: else whoever has the unlocked phone in their hands
+    /// could set one that the user does not know. Another phone that is
+    /// taking the account over right now is logged out by it, which is how
+    /// the user stops a login that is not theirs (`SessionState::new_phone`).
+    ///
+    /// `None`: it is set. Changing one needs the second verification, but
+    /// not the old passphrase, so this is also the way back for whoever
+    /// forgot it. Fails with `M_WEAK_PASSWORD` (`InvalidInput`) when it has
+    /// fewer than 8 characters or fewer than three different ones, or is one
+    /// that everybody tries first, such as `12345678` or the account's own
+    /// address; and with `M_FORBIDDEN` for an account that cannot have one.
+    pub async fn set_login_guard(&self, passphrase: String) -> Result<Option<Reauth>, UsirError> {
+        let _ = passphrase;
+        Err(self.not_yet())
+    }
+
+    /// Takes the login passphrase away, after the second verification;
+    /// `None` when there was none.
+    pub async fn remove_login_guard(&self) -> Result<Option<Reauth>, UsirError> {
+        Err(self.not_yet())
     }
 }
 
@@ -205,6 +776,32 @@ impl AuthApi {
     /// `USIR_SECURITY_NO_KEY_IDENTITY` when none waits.
     pub async fn register_key_identity(&self, invite_code: Option<String>) -> Result<(), UsirError> {
         let _ = invite_code;
+        Err(self.no_key_identities_yet())
+    }
+
+    /// Logs in again to the key identity of this phone with the key that is
+    /// still here, so that nobody has to look for their 12 words, or loses
+    /// the account because this key is all they have of it. Only
+    ///
+    /// - when the user just has to log in once more
+    ///   (`SessionReason::LogInAgain`): the messages are here and go on;
+    /// - when nobody can read the archive any more
+    ///   (`SessionReason::ArchiveDamaged`,
+    ///   `SessionReason::ArchiveKeyMissing`): what is left of it is deleted
+    ///   once the server has let the phone in, and the messages can be
+    ///   brought back as on a new phone. The server may still count on the
+    ///   phone as it was before; the login then ends in
+    ///   `SessionPhase::TakeoverPending`, and that phone is this one.
+    ///
+    /// A phone that lost the account in another way does not get it back
+    /// without the backup: fails with `USIR_SECURITY_NO_KEY_IDENTITY` then,
+    /// and when the key is not here. Fails with `USIR_AUTH_KEY_SUPERSEDED`
+    /// when the account has replaced this key; and with
+    /// `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when what damaged the rest
+    /// damaged the key as well: the app asks the user, calls
+    /// [`Self::discard_key_identity`], and they log in with the backup. An
+    /// error changes nothing on this phone.
+    pub async fn log_in_again_with_key(&self) -> Result<(), UsirError> {
         Err(self.no_key_identities_yet())
     }
 

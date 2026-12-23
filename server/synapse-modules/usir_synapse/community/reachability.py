@@ -28,15 +28,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from synapse.api.errors import HttpResponseException, RequestSendFailed
-from synapse.module_api import make_deferred_yieldable
 from synapse.module_api.errors import Codes, SynapseError
-from twisted.internet.defer import DeferredLock
 
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.policy import Policy
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Call
+from usir_synapse.common.shared import SharedCalls
 from usir_synapse.community.events import is_server_name
 
 VERSION_PATH = "/_matrix/federation/v1/version"
@@ -86,7 +85,7 @@ class ReachabilityEndpoint:
         self._server_name = server_name
         self._clock_ms = clock_ms
         self._seen: dict[str, Seen] = {}
-        self._locks: dict[str, DeferredLock] = {}
+        self._probes: SharedCalls[str, Seen] = SharedCalls()
 
     async def __call__(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id = call.user_id
@@ -104,24 +103,22 @@ class ReachabilityEndpoint:
         return 200, (await self._fresh(server_name)).answer()
 
     async def _fresh(self, server_name: str) -> Seen:
-        """The last result if it is fresh; otherwise a new probe, one at a time."""
-        lock = self._locks.setdefault(server_name, DeferredLock())
-        await make_deferred_yieldable(lock.acquire())
-        try:
-            seen = self._seen.get(server_name)
-            if seen is not None and self._clock_ms() - seen.checked_ts < FRESH_MS:
-                return seen
-            success = seen.last_success_ts if seen is not None else None
-            failure = seen.last_failure_ts if seen is not None else None
-            reachable = await self.probe(server_name)
-            now = self._clock_ms()
-            seen = Seen(now, True, now, failure) if reachable else Seen(now, False, success, now)
-            self._remember(server_name, seen)
+        """The last result if it is fresh; otherwise that of a new probe, or of the one that
+        is running."""
+        seen = self._seen.get(server_name)
+        if seen is not None and self._clock_ms() - seen.checked_ts < FRESH_MS:
             return seen
-        finally:
-            lock.release()
-            if not lock.locked and not lock.waiting:
-                self._locks.pop(server_name, None)
+        return await self._probes.run(server_name, lambda: self._probe_now(server_name))
+
+    async def _probe_now(self, server_name: str) -> Seen:
+        reachable = await self.probe(server_name)
+        now = self._clock_ms()
+        last = self._seen.get(server_name)
+        success = last.last_success_ts if last is not None else None
+        failure = last.last_failure_ts if last is not None else None
+        seen = Seen(now, True, now, failure) if reachable else Seen(now, False, success, now)
+        self._remember(server_name, seen)
+        return seen
 
     def _remember(self, server_name: str, seen: Seen) -> None:
         if server_name not in self._seen and len(self._seen) >= MAX_KEPT:

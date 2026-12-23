@@ -5,11 +5,13 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_task.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
@@ -59,6 +61,8 @@ void main() {
           'usir://oidc#state': const LinkTarget.loginCallback(),
         },
       );
+      // The user is logging in with Google.
+      core.phone.serviceCheck = MockServiceCheck(LoginService.google);
     });
 
     test('by the kind of link and the entry', () async {

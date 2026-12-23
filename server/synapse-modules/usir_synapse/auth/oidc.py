@@ -24,9 +24,10 @@ Nothing else of the token is kept or logged: not the token, the email or a name.
 Keys are fetched from ``jwks_uri`` when first needed, again when the set is older than
 ``KEYS_MAX_AGE_MS``, and when a token names a key that is not in the set; fetches are at
 least ``REFETCH_SPACING_MS`` apart, so tokens with made-up ``kid`` values cannot make the
-server fetch. When a fetch fails, the last set serves until it is ``KEYS_MAX_STALE_MS``
-old; after that, or before a first set could be fetched, logins with that provider get
-a 502 (``KeysUnavailableError``).
+server fetch. A fetch takes at most ``FETCH_TIMEOUT_MS``; logins that need its keys wait
+for it. When it fails, the last set serves until it is ``KEYS_MAX_STALE_MS`` old; after
+that, or before a first set could be fetched, logins with that provider get a 502
+(``KeysUnavailableError``).
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from usir_synapse.common.service import HttpResponse, HttpSender
+from usir_synapse.common.shared import SharedCalls
 from usir_synapse.common.signing import b64url, b64url_decode
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,8 @@ MIN_RSA_BITS = 2048
 KEYS_MAX_AGE_MS = 60 * 60 * 1000
 KEYS_MAX_STALE_MS = 24 * 60 * 60 * 1000
 REFETCH_SPACING_MS = 60 * 1000
+#: Someone is waiting to log in.
+FETCH_TIMEOUT_MS = 10 * 1000
 
 
 @dataclass(frozen=True)
@@ -348,22 +352,37 @@ class ProviderKeys:
         self._keys: dict[str, rsa.RSAPublicKey] | None = None
         self._fetched_ms = 0
         self._attempt_ms: int | None = None
+        self._fetches: SharedCalls[str, None] = SharedCalls()
 
     async def key(self, kid: str) -> rsa.RSAPublicKey | None:
-        """The key named ``kid``; None if the provider has no such key."""
-        now = self._clock_ms()
-        old = self._keys is None or now - self._fetched_ms >= KEYS_MAX_AGE_MS
-        unknown = self._keys is not None and kid not in self._keys
-        if (old or unknown) and (
-            self._attempt_ms is None or now - self._attempt_ms >= REFETCH_SPACING_MS
-        ):
-            await self._refresh(now)
-        if self._keys is None or self._clock_ms() - self._fetched_ms >= KEYS_MAX_STALE_MS:
+        """The key named ``kid``; None if the provider has no such key.
+
+        One fetch at a time. Logins that come during it and cannot do with the set at
+        hand wait for the new one: the first login after a start, or after the provider
+        changed its keys, need not be alone."""
+        if self._due(kid) and not (self._fetches.running(self._uri) and self._serves(kid)):
+            await self._fetches.run(self._uri, self._refresh)
+        if self._keys is None or self._stale():
             raise KeysUnavailableError(self._name)
         return self._keys.get(kid)
 
-    async def _refresh(self, now: int) -> None:
-        self._attempt_ms = now
+    def _due(self, kid: str) -> bool:
+        """Whether to fetch the set for a token that names ``kid``."""
+        now = self._clock_ms()
+        if self._attempt_ms is not None and now - self._attempt_ms < REFETCH_SPACING_MS:
+            return False
+        return (
+            self._keys is None or kid not in self._keys or now - self._fetched_ms >= KEYS_MAX_AGE_MS
+        )
+
+    def _serves(self, kid: str) -> bool:
+        return self._keys is not None and kid in self._keys and not self._stale()
+
+    def _stale(self) -> bool:
+        return self._clock_ms() - self._fetched_ms >= KEYS_MAX_STALE_MS
+
+    async def _refresh(self) -> None:
+        now = self._clock_ms()
         try:
             response = await self._fetch(self._uri)
             if response.code != 200:
@@ -372,6 +391,9 @@ class ProviderKeys:
         except Exception as e:  # the network, the provider, its JSON: keep the last set
             logger.warning("could not fetch the %s signing keys: %s", self._name, e)
             return
+        finally:
+            # Not before the end: until then a fetch is due, and logins wait for this one.
+            self._attempt_ms = self._clock_ms()
         self._keys, self._fetched_ms = keys, now
         logger.info("fetched %d %s signing keys", len(keys), self._name)
 

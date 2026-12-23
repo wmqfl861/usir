@@ -41,7 +41,7 @@ def test_the_name_and_the_heading_go_with_the_number(tmp_path: Path) -> None:
 
 
 def test_the_index_is_compared_with_the_records(tmp_path: Path) -> None:
-    record(tmp_path, "0001-first.md", "0001", "第一份", "已采纳")
+    record(tmp_path, "0001-first.md", "0001", "第一份", "已采纳（“影响”里的一处改由 [0002](0002-second.md) 决定）")
     record(tmp_path, "0002-second.md", "0002", "第二份：甲 | 乙")
     records, errors = read_records(tmp_path)
     assert errors == []

@@ -59,7 +59,8 @@ def read_records(adr_dir: Path = ADR_DIR) -> tuple[list[Record], list[str]]:
             continue
         if heading[1] != name[1]:
             errors.append(f"{path.name}: the heading has the number {heading[1]}")
-        records.append(Record(path.name, name[1], heading[2].strip(), status[1].strip()))
+        # "已采纳（第 3 条改由 0016 决定）" is 已采纳 in the index.
+        records.append(Record(path.name, name[1], heading[2].strip(), status[1].split("（")[0].strip()))
 
     by_number: dict[str, list[str]] = {}
     for record in records:

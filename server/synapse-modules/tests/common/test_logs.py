@@ -1,28 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Log records lose their network addresses and push keys (usir_synapse.common.logs).
+"""Log records lose their network addresses, their push keys, the values that a database
+error quotes and what else is quoted in them (usir_synapse.common.logs).
 
 The addresses are documentation addresses (RFC 5737, RFC 3849), never real ones.
 """
 
 from __future__ import annotations
 
+import ast
 import io
 import logging
 import logging.config
 import re
+from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import synapse.push
+from synapse.api.errors import SynapseError
+from synapse.http.servlet import parse_json_object_from_request
 
 from usir_synapse.common.logs import (
+    CONTENT,
     PUSHER,
     PUSHER_LOGGERS,
+    QUOTING,
     REDACTED,
     RedactAddresses,
+    RedactContent,
+    RedactDatabaseErrors,
     RedactPushers,
     redact_addresses,
 )
+from usir_synapse.common.testing import FakeRequest
 
 A = REDACTED
 
@@ -51,13 +62,15 @@ def test_redact_addresses(text: str, expected: str | None) -> None:
     assert redact_addresses(text) == (text if expected is None else expected)
 
 
-def logged(**config_extra: object) -> tuple[logging.Logger, io.StringIO]:
+def logged(
+    redacting: logging.Filter | None = None, name: str = "tests.common.test_logs"
+) -> tuple[logging.Logger, io.StringIO]:
     stream = io.StringIO()
-    logger = logging.getLogger("tests.common.test_logs")
+    logger = logging.getLogger(name)
     logger.handlers.clear()
     logger.propagate = False
     handler = logging.StreamHandler(stream)
-    handler.addFilter(RedactAddresses())
+    handler.addFilter(redacting or RedactAddresses())
     handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
@@ -149,3 +162,156 @@ def test_synapse_logs_pushers_in_those_loggers_only() -> None:
             if re.search(r"pushkey|self\.name|\bpk\b", call):
                 found.add(f"synapse.push.{path.stem}")
     assert found == set(PUSHER_LOGGERS)
+
+
+def test_a_request_that_is_no_json_is_not_written_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "synapse.http.servlet"
+    monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+    monkeypatch.setattr(logging.getLogger(name), "propagate", False)
+    _, stream = logged(RedactContent(), name)
+    path = "/_matrix/client/v3/rooms/r/send/m.room.message/1"
+    request = FakeRequest("PUT", path, body=b'{"body": "private')
+    with pytest.raises(SynapseError):
+        parse_json_object_from_request(request)  # type: ignore[arg-type]
+    text = stream.getvalue()
+    assert text.startswith(f"WARNING Unable to parse JSON from PUT {path} response: Unterminated")
+    assert text.endswith(f"({CONTENT})\n") and "private" not in text
+
+
+def test_the_other_warnings_that_quote() -> None:
+    def left(name: str, message: str, *args: object) -> str:
+        record = logging.LogRecord(name, logging.WARNING, __file__, 1, message, args, None)
+        assert RedactContent().filter(record) is True
+        return record.getMessage()
+
+    warning = "unknown 3pid identifier medium %s, address %r"
+    assert left("synapse.handlers.auth", warning, "email", "a@example.invalid") == (
+        f"unknown 3pid identifier medium email, address '{CONTENT}'"
+    )
+    # A client that asks for a user name gets an email address now and then.
+    unknown = "Attempted to login as %s but they do not exist"
+    assert left("synapse.handlers.auth", unknown, "@a@example.invalid:hs1.usir.test") == (
+        f"Attempted to login as {CONTENT} but they do not exist"
+    )
+    # logging keeps a single mapping as the arguments themselves.
+    content = {"msgtype": "m.text", "body": "private"}
+    assert left("synapse.handlers.message", "Failed to encode content: %r", content) == (
+        f"Failed to encode content: '{CONTENT}'"
+    )
+    # The other warnings of these loggers stay as they are, and so do other loggers.
+    assert left("synapse.handlers.auth", "Failed to run %s", "x") == "Failed to run x"
+    assert (
+        left("synapse.x", warning, "email", "x")
+        == "unknown 3pid identifier medium email, address 'x'"
+    )
+
+
+#: What an argument is called that can hold what people wrote, sent or are reached at.
+PERSONAL = re.compile(
+    r"content|body|address|email|msisdn|phone|token|password|secret|push_?key|threepid|3pid"
+)
+#: Loggers whose warnings only sound like it.
+HARMLESS = {
+    # "Tokens" are positions in a stream.
+    "synapse.handlers.appservice",
+    "synapse.handlers.presence",
+    "synapse.handlers.sliding_sync.extensions",
+    "synapse.notifier",
+    "synapse.replication.tcp.client",
+    "synapse.streams.events",
+    # Public keys that another server gave out.
+    "synapse.handlers.e2e_keys",
+    # Synapse sends no email here and has no single sign-on.
+    "synapse.handlers.identity",
+    "synapse.handlers.sso",
+}
+
+
+def warnings_of_synapse() -> Iterator[tuple[str, str, list[str]]]:
+    """The logger, the message and the arguments of every warning and error in its source."""
+    root = Path(synapse.__file__).parent
+    for path in root.rglob("*.py"):
+        name = ".".join(("synapse", *path.relative_to(root).with_suffix("").parts))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            match node:
+                case ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="logger"),
+                        attr="warning" | "error" | "exception" | "critical",
+                    ),
+                    args=[ast.Constant(value=str(message)), *args],
+                ):
+                    yield name, message, [ast.unparse(arg) for arg in args]
+
+
+def test_every_warning_of_synapse_that_quotes_is_known() -> None:
+    """Fails when a new version of Synapse writes something personal into a warning: look at
+    it, and add its logger to ``QUOTING`` or to ``HARMLESS``."""
+    personal = defaultdict(list)
+    replaced = set()
+    for name, message, args in warnings_of_synapse():
+        named = [bool(PERSONAL.search(arg)) for arg in args]
+        for start in QUOTING.get(name, ()):
+            if message.startswith(start):
+                replaced.add((name, start))
+                assert not any(named[:-1]), "only the last argument is replaced"
+        if any(named):
+            personal[name].append(message)
+    assert replaced == {(name, start) for name, starts in QUOTING.items() for start in starts}
+    assert set(personal) == set(QUOTING) | set(PUSHER_LOGGERS) | HARMLESS
+    for name, starts in QUOTING.items():
+        assert all(message.startswith(starts) for message in personal[name]), name
+
+
+#: What psycopg2 says for errors of PostgreSQL 18, with ``private`` where the values are.
+DATABASE_ERRORS = {
+    "a key that is taken": (
+        'duplicate key value violates unique constraint "t_pkey"\n'
+        "DETAIL:  Key (a)=(private) already exists.\n"
+    ),
+    "a row without a value": (
+        'null value in column "b" of relation "t" violates not-null constraint\n'
+        "DETAIL:  Failing row contains (private, null, private\nprivate).\n"
+    ),
+    "a wrong statement": (
+        "syntax error at or near \"SELEC\"\nLINE 1: SELEC 'private'\n        ^\n"
+    ),
+    "json": (
+        "invalid input syntax for type json\n"
+        'LINE 1: SELECT CAST(\'{"body": "private" x}\' AS JSONB)\n                    ^\n'
+        'DETAIL:  Token "x" is invalid.\n'
+        'CONTEXT:  JSON data, line 1: {"body": "private" x...\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("error", DATABASE_ERRORS.values(), ids=DATABASE_ERRORS)
+def test_database_errors_quote_no_values(error: str) -> None:
+    logger, stream = logged(RedactDatabaseErrors())
+    # As a text, as Synapse does when it tries again, and as a repr.
+    logger.warning("IntegrityError when upserting into %s; retrying: %s", "t", error)
+    logger.warning("failed: %r", Exception(error))
+    # In a traceback, also when another error came of it.
+    try:
+        try:
+            raise Exception(error)
+        except Exception as e:
+            raise ValueError("the second error") from e
+    except ValueError:
+        logger.exception("a request failed")
+    text = stream.getvalue()
+    first_line = error.split("\n")[0]
+    assert "private" not in text
+    assert text.count(first_line) == 3
+    assert "The above exception was the direct cause of the following exception" in text
+    assert text.endswith("ValueError: the second error\n")
+
+
+def test_other_errors_stay_as_they_are() -> None:
+    logger, stream = logged(RedactDatabaseErrors())
+    logger.warning("could not serialize access due to concurrent update\n")
+    logger.warning("LINE 1: and DETAIL: in a sentence")
+    assert stream.getvalue() == (
+        "WARNING could not serialize access due to concurrent update\n\n"
+        "WARNING LINE 1: and DETAIL: in a sentence\n"
+    )

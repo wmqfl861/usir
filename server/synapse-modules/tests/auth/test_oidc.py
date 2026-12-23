@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from synapse.module_api.errors import SynapseError
+from twisted.internet import defer
 
 from tests.auth.harness import (
     APPLE_CLIENT_IDS,
@@ -23,6 +24,7 @@ from tests.auth.oidc_provider import FakeProvider, JwksSender, b64url, jwk_of, r
 from usir_synapse.auth import oidc
 from usir_synapse.auth.service import INVITE_REQUIRED, registration_tunable
 from usir_synapse.common import signing
+from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import resolve
 
@@ -225,6 +227,35 @@ def test_registration_rules(server: Server) -> None:
     assert server.post("/auth/oidc/google", body)["new_account"] is True
     taken = resolve(server.auth.invites.get(invite.code))
     assert taken is not None and taken.uses == 1
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["fresh", "interrupted before"])
+def test_two_registrations_of_one_account_at_the_same_moment(server: Server, claimed: bool) -> None:
+    """Two taps on the button. The second request arrives while Synapse creates the account
+    for the first one, and gets the same account."""
+    set_tunable(server, INVITE_REQUIRED, True)
+    if claimed:
+        digest = server.auth.identity_key().digest("google", ALICE)
+        user_id = server.api.get_qualified_user_id("uaaaaaaaaaaaaaaaa")
+        resolve(server.auth.identities.claim("google", digest, user_id))
+    invites = [resolve(server.auth.invites.create(max_uses=1)).code for _ in range(2)]
+    bodies = [{**server.oidc_body("google", sub=ALICE), "invite_code": code} for code in invites]
+    creating: defer.Deferred[None] = defer.Deferred()
+    creates = server.api.register_user
+
+    async def register_user(localpart: str) -> str:
+        await creating
+        return await creates(localpart)
+
+    server.api.register_user = register_user  # type: ignore[assignment, method-assign]
+    waiting = [server.under_way("POST", "/auth/oidc/google", body) for body in bodies]
+    assert not any(d.called for d in waiting)
+    creating.callback(None)
+    first, second = (resolve(d)[1] for d in waiting)
+    assert first["user_id"] == second["user_id"] and first["user_id"] in server.api.users
+    assert (first["new_account"], second["new_account"]) == (True, False)
+    # Only the first one's invite code is spent.
+    assert [resolve(server.auth.invites.get(code)).uses for code in invites] == [1, 0]
 
 
 def test_a_deactivated_account(server: Server) -> None:
@@ -456,6 +487,74 @@ def test_the_last_keys_serve_for_a_day_when_fetches_fail(server: Server) -> None
     server.jwks.fail = 0
     server.api.clock.advance(oidc.REFETCH_SPACING_MS)
     server.oidc_login("google", sub=ALICE, register=False)
+
+
+def test_logins_during_the_first_fetch_wait_for_it(server: Server) -> None:
+    """The server has just started, and several people log in."""
+    set_tunable(server, "auth.registrations_per_hour", 100)
+    server.jwks.pending = defer.Deferred()
+    subjects = [f"10834576229851643{i}" for i in range(3)]
+    bodies = [server.oidc_body("google", sub=sub) for sub in subjects]
+    waiting = [server.under_way("POST", "/auth/oidc/google", body) for body in bodies]
+    assert not any(d.called for d in waiting)
+    server.jwks.pending.callback(None)
+    answers = [resolve(d) for d in waiting]
+    assert [(status, answer["new_account"]) for status, answer in answers] == [(200, True)] * 3
+    assert len(server.jwks.fetches) == 1
+
+
+def test_logins_while_the_provider_changes_its_keys(server: Server) -> None:
+    """Those with the new key wait for the fetch, those with the old one do not."""
+    server.oidc_login("google", sub=ALICE)
+    old = server.oidc_body("google", register=False, sub=ALICE)
+    server.providers["google"].rotate(2)
+    new = [server.oidc_body("google", register=False, sub=ALICE) for _ in range(2)]
+    server.api.clock.advance(oidc.REFETCH_SPACING_MS)
+    server.jwks.pending = defer.Deferred()
+    waiting = [server.under_way("POST", "/auth/oidc/google", body) for body in new]
+    assert not any(d.called for d in waiting)
+    assert server.post("/auth/oidc/google", old)["new_account"] is False
+    server.jwks.pending.callback(None)
+    assert [resolve(d)[0] for d in waiting] == [200, 200]
+    assert len(server.jwks.fetches) == 2
+
+
+def test_logins_while_the_keys_are_renewed(server: Server) -> None:
+    """After an hour one login fetches them again; the others go on with those at hand."""
+    server.oidc_login("google", sub=ALICE)
+    server.api.clock.advance(oidc.KEYS_MAX_AGE_MS)
+    renewing, other = (server.oidc_body("google", register=False, sub=ALICE) for _ in range(2))
+    server.jwks.pending = defer.Deferred()
+    waiting = server.under_way("POST", "/auth/oidc/google", renewing)
+    assert server.post("/auth/oidc/google", other)["new_account"] is False
+    assert not waiting.called
+    server.jwks.pending.callback(None)
+    assert resolve(waiting)[0] == 200 and len(server.jwks.fetches) == 2
+
+
+def test_a_failed_fetch_answers_everybody_who_waited(server: Server) -> None:
+    bodies = [server.oidc_body("google", sub=sub) for sub in (ALICE, BOB)]
+    server.jwks.pending, server.jwks.fail = defer.Deferred(), 1
+    waiting = [server.under_way("POST", "/auth/oidc/google", body) for body in bodies]
+    # The minute until the next try counts from the end of this one.
+    server.api.clock.advance(oidc.FETCH_TIMEOUT_MS)
+    server.jwks.pending.callback(None)
+    for d in waiting:
+        with pytest.raises(SynapseError) as raised:
+            resolve(d)
+        assert raised.value.code == 502
+    server.api.clock.advance(oidc.REFETCH_SPACING_MS - 1)
+    assert server.fails("POST", "/auth/oidc/google", bodies[0]).code == 502
+    assert len(server.jwks.fetches) == 1
+    server.api.clock.advance(1)
+    assert server.post("/auth/oidc/google", bodies[0])["new_account"] is True
+
+
+def test_a_fetch_has_limits() -> None:
+    """Logins wait for it: a provider that does not answer must not hold them for long."""
+    sender = make_server(_config()).auth.oidc.sender
+    assert isinstance(sender, TimedHttpSender)
+    assert (sender.timeout_ms, sender.max_bytes) == (10_000, oidc.MAX_JWKS_BYTES)
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse inside a real Synapse 1.167.0, on SQLite.
+"""usir_synapse inside a real Synapse 1.167, on SQLite.
 
 Starts a homeserver in a subprocess with ``UsirModule``, the development login module
 and ``probe_module.ProbeModule``, then talks HTTP to it. Takes about ten seconds;

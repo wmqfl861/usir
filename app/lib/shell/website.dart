@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../design/design.dart';
+import '../features/common/common.dart';
+import '../generated/usir_constants.g.dart';
+import 'system_services.dart';
+
+/// The pages of the website that the app links to (`web/site/`).
+enum WebsitePage {
+  /// The rules of use.
+  rules,
+
+  /// The privacy notice.
+  privacy,
+}
+
+/// The address of [page] in the language of the app.
+String websiteAddress(BuildContext context, WebsitePage page) {
+  final chinese = Localizations.localeOf(context).languageCode == 'zh';
+  return Uri.https(
+    UsirConstants.websiteDomain,
+    chinese ? '/${page.name}' : '/en/${page.name}',
+  ).toString();
+}
+
+/// Opens [page] in the user's browser, or says where it is when the phone
+/// has none.
+Future<void> openWebsite(BuildContext context, WebsitePage page) async {
+  final url = websiteAddress(context, page);
+  final opened = await SystemScope.of(context).openInBrowser(url);
+  if (opened || !context.mounted) return;
+  await tell(
+    context,
+    title: CommonLocalizations.of(context).commonNoBrowser,
+    text: url,
+  );
+}

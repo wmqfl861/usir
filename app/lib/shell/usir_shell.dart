@@ -4,28 +4,34 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
 import '../design/design.dart';
+import '../features/account/l10n/account_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import 'core_scope.dart';
-import 'home_tabs.dart';
 import 'languages.dart';
+import 'session_gate.dart';
+import 'system_services.dart';
 
-/// The app: its pages on the core library [core]. It tells the core library
-/// when the app goes to the background and back.
+/// The app: its pages on the core library [core] and the phone [system]. It
+/// tells the core library when the app goes to the background and back.
 class UsirShell extends StatefulWidget {
   const UsirShell({
     super.key,
     required this.core,
+    this.system = const NoSystemServices(),
     this.locale,
     this.themeMode = ThemeMode.system,
-    this.home = const HomeTabs(),
+    this.home = const SessionGate(),
   });
 
   /// The core library, real or mock.
   final UsirApp core;
+
+  /// What the phone does for the pages.
+  final SystemServices system;
 
   /// The language; by default the one of the phone, see [chooseLocale].
   final Locale? locale;
@@ -62,10 +68,13 @@ class _UsirShellState extends State<UsirShell> {
   @override
   Widget build(BuildContext context) => CoreScope(
     core: widget.core,
-    child: UsirFrame(
-      locale: widget.locale,
-      themeMode: widget.themeMode,
-      home: widget.home,
+    child: SystemScope(
+      system: widget.system,
+      child: UsirFrame(
+        locale: widget.locale,
+        themeMode: widget.themeMode,
+        home: widget.home,
+      ),
     ),
   );
 }
@@ -94,6 +103,7 @@ class UsirFrame extends StatelessWidget {
   static const localizationsDelegates = [
     ...GlobalMaterialLocalizations.delegates,
     CommonLocalizations.delegate,
+    AccountLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
     ConversationLocalizations.delegate,
