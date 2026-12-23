@@ -301,6 +301,10 @@ def usage(user: User, space_id: str) -> tuple[int, int]:
 # The containers
 
 
+#: The account on each server that the checks after a restart use.
+BEACON = "federation-beacon"
+
+
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
         ["docker", "compose", "-f", str(COMPOSE_FILE), *args],  # noqa: S607
@@ -320,6 +324,10 @@ def wait_healthy(server: Homeserver, timeout_s: float = 120) -> None:
     )
 
 
+def other_than(server: Homeserver) -> Homeserver:
+    return HS2 if server.name == HS1.name else HS1
+
+
 def clear_backoff(restarted: Homeserver) -> None:
     """Undo what the restart did to federation between the two servers.
 
@@ -328,19 +336,40 @@ def clear_backoff(restarted: Homeserver) -> None:
     ``destination_min_retry_interval``: joins over federation fail at once in that
     time. A request that ignores the backoff and succeeds clears it, as a profile
     lookup does; both ways round, in case the restarted server had failed too."""
-    other = HS2 if restarted.name == HS1.name else HS1
+    other = other_than(restarted)
     for asking, answering in ((other, restarted), (restarted, other)):
-        target = answering.login("federation-beacon")
-        viewer = asking.login("federation-beacon")
+        target = answering.login(BEACON)
+        viewer = asking.login(BEACON)
         status, body = viewer.call("GET", f"/_matrix/client/v3/profile/{q(target.user_id)}")
         if status != 200:
             raise RequestFailed("GET", "profile", status, body)
+
+
+def wait_for_deliveries(restarted: Homeserver) -> None:
+    """Wait until what the other server sends arrives here without delay again.
+
+    Synapse sends one transaction after another, and does not give one up that failed: it
+    sends it again after about 4 seconds, then after 16. If the other server had something
+    to say while this one was down, everything else waits behind that, and a message
+    written now would be here only 20 seconds later. A message to a device goes the same way
+    as events do, and needs no room."""
+    sender = other_than(restarted).login(BEACON)
+    receiver = restarted.login(BEACON)
+    marker = f"beacon{time.monotonic_ns()}"
+    path = f"/_matrix/client/v3/sendToDevice/org.usir.e2e.beacon/{marker}"
+    sender.ok("PUT", path, {"messages": {receiver.user_id: {"*": {"marker": marker}}}})
+    arrived = (
+        f"SELECT count(*) FROM device_inbox WHERE user_id = '{receiver.user_id}'"
+        f" AND message_json LIKE '%{marker}%'"
+    )
+    wait_for("the other server's messages", lambda: int(sql(restarted, arrived)) > 0, 120)
 
 
 def restart(server: Homeserver) -> None:
     compose("restart", server.service)
     wait_healthy(server)
     clear_backoff(server)
+    wait_for_deliveries(server)
 
 
 def kill(server: Homeserver) -> None:
