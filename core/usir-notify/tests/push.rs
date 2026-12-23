@@ -538,10 +538,10 @@ fn a_login_that_is_over_is_reported() {
         "logged out",
     )));
     app.set_target(Some(web_push(GOOGLE)));
-    app.settle();
-    let mut states = app.account.states();
-    let over = app.runtime.block_on(states.wait_for(|state| state.login.is_none()));
-    assert_eq!(over.unwrap().phase, Phase::ReadOnly);
+    // The account changes on a thread of its own.
+    let mut states = app.states.clone();
+    app.pool.run_until(states.wait_for(|state| !state.registered)).unwrap();
+    assert_eq!(app.account.state().phase, Phase::ReadOnly);
     let asked = app.asked();
     app.pass(3600);
     assert_eq!(app.settle(), (Some(PushWay::Google), false));
