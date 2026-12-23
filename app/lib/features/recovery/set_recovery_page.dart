@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
@@ -9,6 +10,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
+import '../account/reauth.dart';
 import '../backup/backup_texts.dart';
 import '../backup/made_up_secret.dart';
 import '../backup/new_password.dart';
@@ -22,7 +24,12 @@ import 'l10n/recovery_localizations.dart';
 /// The app asks for the app lock or for what unlocks the phone before it
 /// opens this page or [RecoveryPasswordPage], except right after signing up.
 class RecoveryKeyPage extends StatefulWidget {
-  const RecoveryKeyPage({super.key});
+  const RecoveryKeyPage({super.key, this.startsOver = false});
+
+  /// Whether the account gets new encryption keys with it
+  /// (`SecurityApi.resetIdentity`), for which the user shows once more that
+  /// it is theirs.
+  final bool startsOver;
 
   @override
   State<RecoveryKeyPage> createState() => _RecoveryKeyPageState();
@@ -51,6 +58,7 @@ class _RecoveryKeyPageState extends State<RecoveryKeyPage> {
     return ListenableBuilder(
       listenable: _end,
       builder: (context, _) => _SetRecoveryPage(
+        startsOver: widget.startsOver,
         heading: texts.recoveryKeyHeading,
         intro: texts.recoveryKeyIntro,
         secret: _end.text.trim() == TypeBackField.endOf(made) ? made : null,
@@ -79,7 +87,10 @@ class _RecoveryKeyPageState extends State<RecoveryKeyPage> {
 /// Sets up a recovery password that the user makes up, in place of the
 /// recovery key or password that the account has. Closes with true then.
 class RecoveryPasswordPage extends StatefulWidget {
-  const RecoveryPasswordPage({super.key});
+  const RecoveryPasswordPage({super.key, this.startsOver = false});
+
+  /// The same as with [RecoveryKeyPage.startsOver].
+  final bool startsOver;
 
   @override
   State<RecoveryPasswordPage> createState() => _RecoveryPasswordPageState();
@@ -107,6 +118,7 @@ class _RecoveryPasswordPageState extends State<RecoveryPasswordPage> {
     return ListenableBuilder(
       listenable: password,
       builder: (context, _) => _SetRecoveryPage(
+        startsOver: widget.startsOver,
         heading: texts.recoveryPasswordHeading,
         intro: texts.recoveryPasswordIntro,
         secret: password.value,
@@ -125,11 +137,14 @@ class _RecoveryPasswordPageState extends State<RecoveryPasswordPage> {
 /// when it can do so, and what went wrong.
 class _SetRecoveryPage extends StatefulWidget {
   const _SetRecoveryPage({
+    required this.startsOver,
     required this.heading,
     required this.intro,
     required this.secret,
     required this.fields,
   });
+
+  final bool startsOver;
 
   final String heading;
   final String intro;
@@ -156,8 +171,27 @@ class _SetRecoveryPageState extends State<_SetRecoveryPage> {
 
   Future<void> _go(String secret) async {
     final security = CoreScope.of(context).security();
-    final isSet = await _set.run(() => security.setRecovery(secret: secret));
-    if (isSet && mounted) closePage(context, true);
+    Reauth? reauth;
+    final went = await _set.run(
+      () async => widget.startsOver
+          ? reauth = await security.resetIdentity(secret: secret)
+          : await security.setRecovery(secret: secret),
+    );
+    if (!went || !mounted) return;
+    if (reauth case final reauth?) {
+      final texts = RecoveryLocalizations.of(context);
+      final isDone = await verifyAgain(
+        context,
+        reauth: reauth,
+        texts: ReauthTexts(
+          heading: texts.recoveryReset,
+          intro: texts.recoveryResetVerify,
+          action: texts.recoveryResetGo,
+        ),
+      );
+      if (!isDone || !mounted) return;
+    }
+    closePageOf(context, true);
   }
 
   @override
@@ -167,10 +201,12 @@ class _SetRecoveryPageState extends State<_SetRecoveryPage> {
       builder: (context, state) => ListenableBuilder(
         listenable: _set,
         builder: (context, _) {
+          final common = CommonLocalizations.of(context);
           final secret = widget.secret;
           // The core library makes the encryption identity of a new account
           // on its own, as soon as it reaches the server.
-          final isReady = state?.encryption == EncryptionState.ready;
+          final isReady =
+              widget.startsOver || state?.encryption == EncryptionState.ready;
           return PopScope(
             // Whoever leaves in between does not learn whether the secret
             // counts now or the one before it still does.
@@ -181,7 +217,9 @@ class _SetRecoveryPageState extends State<_SetRecoveryPage> {
               actions: [
                 UsirButton(
                   key: const Key('recovery.set'),
-                  label: CommonLocalizations.of(context).commonDone,
+                  label: widget.startsOver
+                      ? common.commonNext
+                      : common.commonDone,
                   busy: _set.running,
                   onPressed: isReady && secret != null
                       ? () => _go(secret)

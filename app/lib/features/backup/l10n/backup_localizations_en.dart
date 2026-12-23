@@ -87,4 +87,8 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupErrorUnreadable =>
       'This file can’t be read. If it’s in cloud storage, download it to the phone first, then choose it again.';
+
+  @override
+  String get backupErrorSecretReused =>
+      'This is the recovery password you have now. Choose a new one.';
 }

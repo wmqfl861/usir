@@ -327,15 +327,13 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysBackupEarlier =>
-      '这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。';
+      '这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份。';
 
   @override
-  String get keysBackupOtherWords =>
-      '这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。';
+  String get keysBackupOtherWords => '这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。';
 
   @override
-  String get keysBackupOtherFile =>
-      '这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。';
+  String get keysBackupOtherFile => '这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。';
 
   @override
   String get keysCheckWallet => '只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。';
@@ -525,4 +523,7 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysReplaceRowHalf => '换到一半';
+
+  @override
+  String get keysBackupSaveAnother => '对的那一份找不到了，就在这台手机上再存一份密钥文件。';
 }

@@ -60,12 +60,15 @@ class _DevicesPageState extends State<DevicesPage> {
     });
   }
 
-  Future<void> _open(AccountDevice device) async {
-    final isRemoved = await openPage<bool>(context, DevicePage(device: device));
-    if (isRemoved != true || !mounted) return;
-    toast(context, SecurityLocalizations.of(context).securityDeviceRemoved);
+  void _open(AccountDevice device) => openPage<void>(
+    context,
+    DevicePage(device: device, onRemoved: () => _onRemoved(device)),
+  );
+
+  void _onRemoved(AccountDevice device) {
+    if (!mounted) return;
     setState(() => _devices = [...?_devices]..remove(device));
-    await _reload();
+    _reload();
   }
 
   @override

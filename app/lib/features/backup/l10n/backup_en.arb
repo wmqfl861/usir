@@ -21,5 +21,6 @@
   "backupErrorNewer": "A newer version of the app wrote this file. Update the app to open it.",
   "backupErrorNoKey": "There is no key of a key identity in this file.",
   "backupErrorWeak": "This password is too easy to guess. Choose another one.",
-  "backupErrorUnreadable": "This file can’t be read. If it’s in cloud storage, download it to the phone first, then choose it again."
+  "backupErrorUnreadable": "This file can’t be read. If it’s in cloud storage, download it to the phone first, then choose it again.",
+  "backupErrorSecretReused": "This is the recovery password you have now. Choose a new one."
 }

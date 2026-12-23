@@ -6,6 +6,7 @@ import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../scan/l10n/scan_localizations.dart';
 import '../scan/scan_page.dart';
@@ -37,6 +38,8 @@ class OwnCodePage extends StatelessWidget {
         final link = own.link;
         return UsirPage(
           title: texts.meCode,
+          // It leads to what brings the code back.
+          banner: const AccountBanner(),
           actions: [
             IconButton(
               key: const Key('code.scan'),
