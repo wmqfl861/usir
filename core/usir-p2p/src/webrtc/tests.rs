@@ -8,8 +8,10 @@
 use std::future::Future;
 use std::net::Ipv4Addr;
 use std::pin::pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::future::{Either, join, select};
+use tokio::net::UdpSocket;
 use tokio::sync::Notify;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::platform::SeededRng;
@@ -17,9 +19,10 @@ use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, f
 use usir_types::error::codes as common_codes;
 use usir_types::signaling::{Bye, Candidates, SignalingConfig};
 use usir_types::transport::MAX_FRAME_LEN;
-use usir_types::{ConnectionKind, DeviceId, UserId};
-use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType};
+use usir_types::{ConnectionKind, DeviceId, Transport, UserId};
+use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType, RTCPeerConnectionState};
 
+use super::channel::{RawChannel, watch};
 use super::peer::{hiding_related_address, kind_of, remote_candidate_allowed, without_candidates};
 use super::*;
 use crate::session::Fingerprint;
@@ -421,12 +424,28 @@ async fn an_attempt_says_nothing_more_once_the_chat_is_over() {
     within(10, answering.connected()).await.expect("bob's channel");
 }
 
-/// Tells that somebody asks, and answers once the test lets it: there are no
-/// servers.
-#[derive(Default)]
+/// Tells that somebody asks, and answers once the test lets it. Counts how
+/// often the relay did not work.
 struct SlowServers {
+    servers: Vec<IceServer>,
     asked: Notify,
     answer: Notify,
+    complaints: AtomicUsize,
+}
+
+impl SlowServers {
+    fn new(servers: Vec<IceServer>) -> Arc<Self> {
+        Arc::new(Self {
+            servers,
+            asked: Notify::new(),
+            answer: Notify::new(),
+            complaints: AtomicUsize::new(0),
+        })
+    }
+
+    fn complaints(&self) -> usize {
+        self.complaints.load(Ordering::SeqCst)
+    }
 }
 
 #[async_trait]
@@ -434,7 +453,11 @@ impl IceServerSource for SlowServers {
     async fn ice_servers(&self) -> Result<Vec<IceServer>> {
         self.asked.notify_one();
         self.answer.notified().await;
-        Ok(Vec::new())
+        Ok(self.servers.clone())
+    }
+
+    fn did_not_work(&self) {
+        self.complaints.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -443,42 +466,165 @@ async fn a_call_that_is_not_through_sends_nothing_once_the_chat_is_over() {
     let clock = Arc::new(ManualClock::default());
     let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
     let alice = Phone::new(&network, &clock, target("alice", "PHONE"), 1);
-    let servers = Arc::new(SlowServers::default());
-    let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, servers.clone());
+    // Only an attempt that may use relays only waits for the servers.
+    let with = |servers: Vec<IceServer>, seed| {
+        let source = SlowServers::new(servers);
+        let bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), seed, source.clone());
+        (bob, source)
+    };
+    let (mut bob, relay) = with(vec![silent_relay()], 2);
+    let (without, nothing) = with(Vec::new(), 3);
     alice.connector.connect(request(&bob.device, false)).await.unwrap();
     let offer = bob.next_offer().await;
     let registered = fake_master_key(&offer.sender);
 
-    // The one that wants a relay fails for lack of one, and says nothing
-    // about that either.
-    for (relay_only, code) in [(false, common_codes::CANCELLED), (true, codes::CONNECT_FAILED)] {
+    // The one that fails for lack of a relay says nothing about that either.
+    let cases = [
+        (&bob, &relay, common_codes::CANCELLED),
+        (&without, &nothing, codes::CONNECT_FAILED),
+    ];
+    for (phone, source, code) in cases {
         let over = async {
-            servers.asked.notified().await;
-            bob.connector.forget(&room());
-            servers.answer.notify_one();
+            source.asked.notified().await;
+            phone.connector.forget(&room());
+            source.answer.notify_one();
         };
-        let accepting = bob.connector.accept(&offer, &registered, relay_only);
+        let accepting = phone.connector.accept(&offer, &registered, true);
         let (accepted, ()) = within(10, join(accepting, over)).await;
         assert_eq!(error_of(accepted).code, code);
     }
     let over = async {
-        servers.asked.notified().await;
+        relay.asked.notified().await;
         bob.connector.forget(&room());
-        servers.answer.notify_one();
+        relay.answer.notify_one();
     };
-    let calling = bob.connector.connect(request(&alice.device, false));
+    let calling = bob.connector.connect(request(&alice.device, true));
     let (called, ()) = within(10, join(calling, over)).await;
     assert_eq!(error_of(called).code, common_codes::CANCELLED);
     let from_bob = || network.sent().iter().filter(|record| record.from == bob.device).count();
     assert_eq!(from_bob(), 0);
 
     // The user wants the chat after all, and the offer still stands.
-    servers.answer.notify_one();
     let answering = within(10, bob.connector.accept(&offer, &registered, false))
         .await
         .unwrap();
     assert_ne!(from_bob(), 0);
     answering.cancel(ByeReason::CANCELLED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_peer_does_not_wait_for_the_servers() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let (hers, his) = (SlowServers::new(Vec::new()), SlowServers::new(Vec::new()));
+    let alice = Phone::with_source(&network, &clock, target("alice", "PHONE"), 1, hers.clone());
+    let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, his.clone());
+    let calling = within(10, alice.connector.connect(request(&bob.device, false)))
+        .await
+        .unwrap();
+    let offer = bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+    let answering = within(10, bob.connector.accept(&offer, &registered, false))
+        .await
+        .unwrap();
+    within(10, calling.answered()).await.unwrap();
+    // Both have been asked for by now, and nobody has a candidate yet.
+    within(10, join(hers.asked.notified(), his.asked.notified())).await;
+    pause(Duration::from_millis(300)).await;
+    let session = calling.session_id();
+    let sent = |from: &DeviceTarget| sent_by(&network, from, &session).len();
+    assert_eq!((sent(&alice.device), sent(&bob.device)), (1, 1));
+
+    hers.answer.notify_one();
+    his.answer.notify_one();
+    within(10, calling.connected()).await.expect("alice's channel");
+    within(10, answering.connected()).await.expect("bob's channel");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_ends_before_the_servers_are_known_sends_no_candidate() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let (hers, his) = (SlowServers::new(Vec::new()), SlowServers::new(Vec::new()));
+    let alice = Phone::with_source(&network, &clock, target("alice", "PHONE"), 1, hers.clone());
+    let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, his.clone());
+    let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+    let answering = bob.connector.accept(&offer, &registered, false).await.unwrap();
+    within(10, calling.answered()).await.unwrap();
+    for (phone, source, attempt) in [(&alice, &hers, &calling), (&bob, &his, &answering)] {
+        phone.connector.forget(&room());
+        source.answer.notify_one();
+        let ended = error_of(within(10, attempt.connected()).await);
+        assert_eq!(ended.code, common_codes::CANCELLED);
+        assert_eq!(sent_by(&network, &phone.device, &calling.session_id()).len(), 1);
+    }
+}
+
+/// A TURN server that refuses everybody: the account has as many
+/// allocations as it may have.
+async fn full_relay() -> IceServer {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut request = [0; 1500];
+        while let Ok((_, from)) = socket.recv_from(&mut request).await {
+            // An error of the method, with the transaction of the request,
+            // and the attribute ERROR-CODE: 486.
+            let mut answer = vec![request[0] | 0x01, request[1] | 0x10, 0x00, 0x08];
+            answer.extend_from_slice(&request[4..20]);
+            answer.extend_from_slice(&[0x00, 0x09, 0x00, 0x04, 0x00, 0x00, 0x04, 86]);
+            let _ = socket.send_to(&answer, from).await;
+        }
+    });
+    IceServer {
+        urls: vec![format!("turn:{address}?transport=udp")],
+        ..silent_relay()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_that_gives_nothing_is_reported_to_its_source() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let full = SlowServers::new(vec![full_relay().await]);
+    let silent = SlowServers::new(vec![silent_relay()]);
+    let alice = Phone::with_source(&network, &clock, target("alice", "PHONE"), 1, full.clone());
+    let mut bob = Phone::with_source(&network, &clock, target("bob", "PHONE"), 2, silent.clone());
+    full.answer.notify_one();
+    silent.answer.notify_one();
+    let calling = alice.connector.connect(request(&bob.device, true)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+    let answering = bob.connector.accept(&offer, &registered, false).await.unwrap();
+    let failed = error_of(within(10, calling.connected()).await);
+    assert_eq!(failed.code, codes::CONNECT_FAILED);
+    let left = error_of(within(10, answering.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    // Bob's phone was still waiting for its own.
+    assert_eq!((full.complaints(), silent.complaints()), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relay_that_breaks_is_reported_to_its_source() {
+    use RTCPeerConnectionState::{Closed, Disconnected, Failed};
+    for (kind, state, complaints) in [
+        (ConnectionKind::Relayed, Failed, 1),
+        (ConnectionKind::Relayed, Closed, 0),
+        (ConnectionKind::Direct, Failed, 0),
+    ] {
+        let source = SlowServers::new(Vec::new());
+        let (peer, _events) = Peer::new(&loopback_settings(), false).await.unwrap();
+        let channel = Arc::new(RawChannel::new(peer, kind));
+        let (events, receiver) = mpsc::unbounded_channel();
+        for state in [Disconnected, state] {
+            events.send(PeerEvent::State(state)).unwrap();
+        }
+        within(10, watch(Arc::downgrade(&channel), receiver, source.clone())).await;
+        assert_eq!(source.complaints(), complaints, "{kind:?} {state:?}");
+        assert!(!channel.is_open());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -587,7 +733,7 @@ async fn a_caller_without_a_relay_gives_up_when_the_peer_asks_for_relays_only() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_peer_connection_binds_every_interface_and_offers_a_data_channel() {
-    let (peer, _events) = Peer::new(&Settings::default(), Vec::new(), false).await.unwrap();
+    let (peer, _events) = Peer::new(&Settings::default(), false).await.unwrap();
     let offer = peer.offer().await.unwrap();
     assert!(offer.contains("m=application") && offer.contains("webrtc-datachannel"));
     assert!(peer::fingerprint(&offer).is_some());
