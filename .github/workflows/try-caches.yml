@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A look at the caches of this repository, on this branch only; not to be merged.
+name: try-caches
+on:
+  push:
+    branches: [claude/wp0-try-caches-1798065197]
+permissions:
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: usage
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage"
+      - name: caches
+        run: |
+          for page in 1 2 3 4; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page&sort=last_accessed_at&direction=desc" \
+              --jq '.actions_caches[]|[(.size_in_bytes/1048576|floor),.last_accessed_at[0:19],.created_at[0:19],.ref,.key]|@tsv'
+          done
