@@ -29,9 +29,11 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    WriteLock,
     invitations,
     now_ms,
     q,
+    sql,
     timed,
     unanswering,
     wait_for,
@@ -176,6 +178,34 @@ def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_serv
     assert owner.act(space_id, "kick", rita.user_id)[0] == 200
     wait_for("rita out of everything on hs2", lambda: not rita.joined_rooms(), SETTLE_S)
     assert memberships(owner, channels, rita.user_id) == {"leave"}
+
+
+def test_a_message_sent_while_a_channel_is_completed_does_not_wait_for_the_next(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """After a join on hs1, hs2 fetches the rest of the channel's state in the background.
+    Storing it takes seconds in a big community, and is made to take as long here. What
+    rita writes in another channel meanwhile must not stay on hs2 until something else
+    happens there (usir_synapse/community/held_back.py)."""
+    owner, space_id, channels = community(hs1, stamp)
+    joined, joining = channels["general"], channels["announcements"]
+    rita = hs2.login(f"rita{stamp}")
+    assert rita.join(space_id, hs1.name)[0] == 200
+    wait_for("her invitations", lambda: set(channels.values()) <= invitations(rita), SETTLE_S)
+    assert rita.join(joined, hs1.name)[0] == 200
+    partial = "SELECT count(*) FROM partial_state_rooms WHERE room_id IN"
+    known = f"{partial} ('{space_id}', '{joined}')"
+    wait_for("hs2 to know both rooms", lambda: int(sql(hs2, known)) == 0, SETTLE_S)
+
+    with WriteLock(hs2, "un_partial_stated_event_stream") as fetching:
+        assert rita.join(joining, hs1.name)[0] == 200
+        with WriteLock(hs2, "current_state_events") as storing:
+            fetching.release()
+            wait_for("hs2 to store the state", storing.awaited, SETTLE_S)
+            status, sent = rita.send_text(joined, "收到了吗")
+            assert status == 200, sent
+    path = f"/_matrix/client/v3/rooms/{q(joined)}/event/{q(sent['event_id'])}"
+    wait_for("her message on hs1", lambda: owner.call("GET", path)[0] == 200, 10)
 
 
 def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(

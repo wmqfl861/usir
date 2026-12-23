@@ -429,6 +429,41 @@ def sql(server: Homeserver, statement: str) -> str:
     return done.stdout.strip()
 
 
+class WriteLock:
+    """Nobody writes into the table of the server's database until ``release``. Who wants to
+    waits, and keeps meanwhile what they have taken; reading goes on."""
+
+    def __init__(self, server: Homeserver, table: str) -> None:
+        self._server, self._table = server, table
+        self._psql = subprocess.Popen(  # noqa: S603
+            [  # noqa: S607
+                "docker", "compose", "-f", str(COMPOSE_FILE), "exec", "-T", server.db_service,
+                "psql", "-U", "synapse", "-d", "synapse", "-qAt",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )  # fmt: skip
+        assert self._psql.stdin is not None and self._psql.stdout is not None
+        self._psql.stdin.write(f"BEGIN; LOCK TABLE {table} IN SHARE MODE; SELECT 'locked';\n")
+        self._psql.stdin.flush()
+        assert self._psql.stdout.readline().strip() == "locked"
+
+    def __enter__(self) -> WriteLock:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+    def release(self) -> None:
+        if self._psql.returncode is None:
+            self._psql.communicate("ROLLBACK;\n")
+
+    def awaited(self) -> bool:
+        query = f"SELECT count(*) FROM pg_locks WHERE relation = '{self._table}'::regclass"
+        return int(sql(self._server, f"{query} AND NOT granted")) > 0
+
+
 def invitations(user: User) -> set[str]:
     """The rooms the user is invited to, on their own server. Not asked by ``sync``: for two
     minutes Synapse answers the same request with what it answered before."""

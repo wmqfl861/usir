@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+import queue_places
 from canonicaljson import encode_canonical_json
 from event_reads import logged
 from unpaddedbase64 import encode_base64
@@ -40,7 +41,8 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def synapse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Synapse]:
-    with running(tmp_path_factory.mktemp("synapse-community")) as srv:
+    directory = tmp_path_factory.mktemp("synapse-community")
+    with running(directory, probes=("queue_places.QueuePlaces",)) as srv:
         yield srv
 
 
@@ -372,13 +374,37 @@ def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: 
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
-def sync(user: User, since: str | None) -> dict[str, Any]:
-    path = "/_matrix/client/v3/sync?timeout=0"
+def sync(user: User, since: str | None, timeout_ms: int = 0) -> dict[str, Any]:
+    path = f"/_matrix/client/v3/sync?timeout={timeout_ms}"
     if since is not None:
         path += f"&since={q(since)}"
     status, body = user.call("GET", path)
     assert status == 200, body
     return dict(body)
+
+
+def test_a_message_waits_for_its_turn_and_no_longer(synapse: Synapse) -> None:
+    """Something else that is under way and ends without an event of its own must not keep
+    it from the others until the next event on this server (``community/held_back.py``)."""
+    writer, reader = login(synapse, "writer"), login(synapse, "waiting")
+    space_id, channels = create(writer)
+    assert reader.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+    room_id = channels["general"]
+    wait_for("the reader in the channel", lambda: room_id in reader.joined_rooms() or None)
+    since = sync(reader, None)["next_batch"]
+
+    asked = time.monotonic()
+    assert synapse.request("POST", queue_places.PATH, {"seconds": 2})[0] == 200
+    assert writer.send_text(room_id, "轮到我了吗")[0] == 200
+    received: list[str | None] = []
+    while "轮到我了吗" not in received:
+        # A sync that nobody wakes looks for news by itself when its time is up.
+        body = sync(reader, since, timeout_ms=20_000)
+        since = body["next_batch"]
+        news = body.get("rooms", {}).get("join", {}).get(room_id, {})
+        events = news.get("timeline", {}).get("events", [])
+        received += [event["content"].get("body") for event in events]
+    assert 2 <= time.monotonic() - asked < 10
 
 
 def test_a_phone_that_was_off_learns_that_the_community_is_over(synapse: Synapse) -> None:
