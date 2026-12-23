@@ -12,7 +12,7 @@ from wp2_fakes import SERVICE, Server, start_server
 
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
-from usir_synapse.community import plan
+from usir_synapse.community import matrix, plan
 from usir_synapse.community.crossings import JOIN_MS
 from usir_synapse.community.joins import KIND_STATE
 from usir_synapse.community.matrix import ActionFailed, StateEvent
@@ -515,6 +515,98 @@ def test_a_new_channel_takes_in_everyone_at_once() -> None:
     # Founders of the new channel are not waiting for it.
     status = server.api.room(space_id).content(ev.STATUS)
     assert all("books" not in entry["channels"] for entry in status.get("pending_invites", []))
+
+
+def rename(server: Server, room_id: str, user: str, name: str) -> None:
+    """Someone shows with another name in a room from now on, as Synapse writes it into every
+    room of a user whose profile changes, and the app for a nickname in a community."""
+    if server.api.is_mine(user):
+        change = server.api.update_room_membership
+        resolve(change(user, user, room_id, "join", {"displayname": name}))
+    else:
+        server.api.remote(user, user, room_id, "join", displayname=name)
+
+
+def test_a_new_name_does_not_undo_that_someone_left_a_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    bob, kim = member_join(server, space_id, "bob"), "@kim:hs2.usir.test"
+    server.api.remote(kim, kim, space_id, "join")
+    server.settle()
+    general = server.api.room(channels(server, space_id)["general"])
+    server.api.remote(kim, kim, general.room_id, "join")
+    resolve(server.api.update_room_membership(bob, bob, general.room_id, "leave"))
+    server.api.remote(kim, kim, general.room_id, "leave")
+    for name in ("新名字", "又一个"):
+        server.api.clock.advance(MINUTE)
+        rename(server, space_id, bob, name)
+        rename(server, space_id, kim, name)
+        server.settle()
+        assert (general.membership(bob), general.membership(kim)) == ("leave", "leave")
+    restarted = server.restart()
+    restarted.settle()
+    assert (general.membership(bob), general.membership(kim)) == ("leave", "leave")
+    # Whoever comes back into the community gets all channels again.
+    resolve(restarted.api.update_room_membership(bob, bob, space_id, "leave"))
+    restarted.settle()
+    member_join(restarted, space_id, "bob")
+    rename(restarted, space_id, bob, "回来了")
+    restarted.settle()
+    assert general.membership(bob) == "join"
+
+
+def test_nobody_has_the_reconciler_look_back_over_names_without_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = start_server()
+    space_id, kim = server.create_community("owner"), "@kim:hs2.usir.test"
+    joined = server.api.remote(kim, kim, space_id, "join")
+    for number in range(5):
+        rename(server, space_id, kim, str(number))
+    rooms, key = server.community.rooms, (plan.MEMBER, kim)
+    latest = resolve(rooms.state(space_id, [key]))[key]
+    assert resolve(rooms.entered(latest)).event_id == joined.event_id
+    monkeypatch.setattr(matrix, "MAX_NAMES", 3)
+    assert resolve(rooms.entered(latest)).content["displayname"] == "1"
+
+
+def test_a_new_name_starts_no_new_wait_for_an_invitation() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="approval")
+    judy = member_join(server, space_id, "judy")
+    server.settle()
+    space = server.api.room(space_id)
+
+    def waiting() -> list[dict[str, Any]]:
+        entries = space.content(ev.STATUS)["pending_invites"]
+        return [entry for entry in entries if entry["user_id"] == judy]
+
+    before = waiting()
+    assert len(before) == 1
+    server.api.clock.advance(MINUTE)
+    rename(server, space_id, judy, "新名字")
+    server.settle()
+    assert waiting() == before
+
+    # She is there before the next channel is, so she waits for nobody to get into it, also
+    # when she changes her name before it is her turn.
+    def renamed_before(_sender: str, target: str, room_id: str, change: str) -> bool:
+        if (target, change) != (judy, "join") or room_id == space_id:
+            return False
+        server.api.clock.advance(1000)
+        rename(server, space_id, judy, "又一个")
+        return True
+
+    server.api.membership_failures.append((renamed_before, SynapseError(500, "busy", "M_UNKNOWN")))
+    room_id, _ = add_channel(server, space_id, "books")
+    assert server.api.membership_failures == []
+    books = server.api.room(room_id)
+    assert books.membership(judy) == "join"
+    assert books.content(plan.MEMBER, judy)["displayname"] == "又一个"
+    assert books.content(plan.MEMBER, judy)[ev.CAUSE_FIELD] == ev.cause(
+        space.state[(ev.CHANNELS, "")].event_id
+    )
+    assert waiting() == before
 
 
 MINUTE = 60_000

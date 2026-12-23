@@ -165,6 +165,37 @@ def test_members_follow_the_space_and_a_mute_silences_them(synapse: Synapse) -> 
     )
 
 
+def test_a_new_name_does_not_undo_that_someone_left_a_channel(synapse: Synapse) -> None:
+    """Synapse writes it into every room of the user, as another join event."""
+    owner = login(synapse, "curator")
+    space_id, channels = create(owner)
+    general = channels["general"]
+
+    def let_in(name: str) -> User:
+        user = login(synapse, name)
+        status, body = user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+        assert status == 200, body
+        everywhere = f"{name} in every channel"
+        wait_for(everywhere, lambda: set(channels.values()) <= user.joined_rooms() or None)
+        return user
+
+    visitor = let_in("visitor")
+    status, body = visitor.call("POST", f"/_matrix/client/v3/rooms/{q(general)}/leave", {})
+    assert status == 200, body
+    profile = f"/_matrix/client/v3/profile/{q(visitor.user_id)}/displayname"
+
+    def shown() -> str:
+        member = owner.state(space_id)[("m.room.member", visitor.user_id)]
+        return str(member["content"].get("displayname"))
+
+    for name in ("新名字", "又一个"):
+        status, body = visitor.call("PUT", profile, {"displayname": name})
+        assert status == 200, body
+        wait_for("the new name in the space", lambda name=name: shown() == name or None)
+    let_in("neighbour")  # whoever is to come in after a pass does so in turn
+    assert visitor.joined_rooms() == {space_id, *channels.values()} - {general}
+
+
 def test_the_reconcilers_joins_and_invites_are_not_rate_limited(synapse: Synapse) -> None:
     # By approval: the service account invites the owner into the space.
     owner = login(synapse, "warden")

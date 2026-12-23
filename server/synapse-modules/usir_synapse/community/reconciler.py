@@ -793,6 +793,31 @@ class Reconciler:
             in_space = _by_user(await self._rooms.state(space_id, wanted))
         actions: list[_Action] = []
         waiting: dict[str, tuple[int, set[str]]] = {}
+        #: The join with which they came into the space, of those for whom it matters.
+        entered: dict[str, StateEvent] = {}
+
+        async def decide(
+            user: str,
+            in_space: StateEvent | None,
+            in_channel: StateEvent | None,
+            room: plan.ChannelRoom,
+        ) -> plan.Decision:
+            def going_by(in_space: StateEvent | None) -> plan.Decision:
+                return plan.channel_membership(
+                    user,
+                    _member(in_space),
+                    _member(in_channel),
+                    room,
+                    encrypted=desired.encrypted,
+                    local=self._rooms.is_mine(user),
+                )
+
+            decision = going_by(entered.get(user, in_space))
+            if decision.by_entry and in_space is not None and user not in entered:
+                entered[user] = await self._rooms.entered(in_space)
+                decision = going_by(entered[user])
+            return decision
+
         for room in channels:
             if users is None:
                 there = settled[room.room_id]
@@ -806,16 +831,9 @@ class Reconciler:
                     continue
                 space_event = in_space.get(user)
                 channel_event = in_channel.get(user)
-                decision = plan.channel_membership(
-                    user,
-                    _member(space_event),
-                    _member(channel_event),
-                    room,
-                    encrypted=desired.encrypted,
-                    local=self._rooms.is_mine(user),
-                )
-                if decision.pending and space_event is not None:
-                    since = space_event.origin_server_ts
+                decision = await decide(user, space_event, channel_event, room)
+                if decision.pending:
+                    since = entered[user].origin_server_ts
                     waiting.setdefault(user, (since, set()))[1].add(room.key)
                 elif decision.op is not None and decision.cause is not None:
                     source = channel_event if decision.op is plan.Op.KICK else space_event
