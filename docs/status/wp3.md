@@ -5,6 +5,15 @@
 
 ## 做到哪一步
 
+社群的消息只给社群的成员，建房信息由房间 ID 证明（PR #PRN，WP6 和安全评审提出）。
+
+- 原来的漏洞有三处。服务器可以把一个账号只加进频道、不加进空间，App 的成员列表取自空间，看不到它，它却收得到房间密钥；服务器可以说频道是别的账号建的，服务账号就成了普通成员；频道里的成员可以在加密的消息里自己写 `state_key`，一条 `m.room.member` 就能让别人的 App 以为第三个人退出了频道（matrix-sdk 照原样交出）。
+- 接口（C2，`core/usir-types/src/matrix.rs`）：`KeyRule::Community { space }`，收件人要既在频道里又在空间里；`room_creation` 用服务器给的建房事件重算房间 ID，对得上才给（`core/usir-types/src/room_creation.rs`，和 `server/directory` 的算法一样）；`complete_members` 给出先补齐了的成员名单；`CreateRoom::creation_content`；`RoomEvent::replaces` 说明一个状态事件换下了哪一条，WP6 用它分清改名和加入；加密的消息没有 `state_key`。
+- 真实实现（`core/usir-matrix`）：两个存储的包装按空间的名单收窄和核对，发之前先把两份名单补齐，有人只在频道里时再问一次服务器；同步里看到有人离开空间，就换掉各频道的房间密钥，因为他可能已经从历史密钥包里拿到了当前那把。空间和频道的差别每 5 分钟比一次，超过 10 分钟的报告给用户。做法、理由和升级 SDK 时要核对的见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
+- 实测：5000 人的空间和频道，每条消息多读几次名单，每次约 11 毫秒（开发机，发布构建），所以不缓存。
+- 假实现照做，房间都是版本 12，ID 是算出来的。WP6 的引擎给频道设规则时写上空间（一个频道有几个社群认领时，先写加密的那个）；WP5 的引擎不用改行为。
+- 测试：一致性测试新增 8 个（`core/usir-testkit/src/matrix/conformance/community.rs`），假实现和本地 Synapse 都跑，其中说谎的建房事件由测试里的网关改写。故意把每一处改回去，对应的测试都失败（ADR 0008 里有表）。
+
 错误带着服务器给的参数，410 有了自己的种类（PR #653，#403、#404）。
 
 - `UsirError` 多了 `params`（`core/usir-types/src/error.rs` 的 `ErrorParams`）：登记表里文案用得上的几个，例如验证码还能再试几次、碰到的是哪一条社群上限。C1 照样映射给 Dart。`USIR_` 的码多久以后可以重试（`retry_in_ms`）原来丢了，现在放进 `retry_after_ms`。

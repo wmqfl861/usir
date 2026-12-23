@@ -20,12 +20,24 @@ async fn community(harness: &dyn MatrixHarness, operator: &TestAccount, members:
     for member in members {
         invite_and_join(harness, operator, member, &space).await;
     }
+    let channel = channel_of(harness, operator, &space, members).await;
+    (space, channel)
+}
+
+/// An encrypted channel of the community with `space` that `operator`
+/// creates. The `members` are in it and have set its rule.
+async fn channel_of(
+    harness: &dyn MatrixHarness,
+    operator: &TestAccount,
+    space: &RoomId,
+    members: &[&TestAccount],
+) -> RoomId {
     let channel = encrypted_room(harness, operator, members).await;
     for member in members {
         let space = space.clone();
         set_rule(harness, member, &channel, KeyRule::Community { space }).await;
     }
-    (space, channel)
+    channel
 }
 
 /// `account` syncs until it sees that `member` has `membership` in `room`.
@@ -199,39 +211,51 @@ pub async fn history_goes_only_to_members_of_the_space(harness: &dyn MatrixHarne
 /// Whoever leaves the community gets no later room key, also while the server
 /// keeps them in a channel: the next message starts a new one. That goes for
 /// a room key too that they got with the history of an invite, from another
-/// member than the one who sends with it, as `dave` got `carol`'s here. And
-/// they send nothing there any more.
+/// member than the one who sends with it, as `dave` got `carol`'s here. It
+/// goes for every channel of the community. And they send nothing there any
+/// more.
 pub async fn leaving_the_space_ends_the_room_keys(harness: &dyn MatrixHarness) {
     let operator = harness.new_account().await;
     let bob = cross_signed_account(harness).await;
     let carol = cross_signed_account(harness).await;
     let dave = cross_signed_account(harness).await;
     let (space, channel) = community(harness, &operator, &[&bob, &carol]).await;
-    let first = send_text(&carol, &channel, "first").await;
-    let since = sees(harness, &bob, &first).await.origin_server_ts;
+    let other = channel_of(harness, &operator, &space, &[&bob, &carol]).await;
+    let session = async |room: &RoomId, event: &EventId| harness.session_of(&carol, room, event).await;
 
     let invited = bob.matrix.invite(&space, &dave.user_id).await;
     invited.expect("invite to the space");
-    let invite = bob.matrix.invite_with_history(&channel, &dave.user_id, since, None);
-    invite.await.expect("invite with history");
-    join_after_invite(harness, &dave, &channel).await;
     dave.matrix.join(&space).await.expect("join the space");
-    fetches(&dave, &channel, &first, "first").await;
+    let mut handed_over = Vec::new();
+    for room in [&channel, &other] {
+        let first = send_text(&carol, room, "first").await;
+        let since = sees(harness, &bob, &first).await.origin_server_ts;
+        let invite = bob.matrix.invite_with_history(room, &dave.user_id, since, None);
+        invite.await.expect("invite with history");
+        join_after_invite(harness, &dave, room).await;
+        fetches(&dave, room, &first, "first").await;
+        handed_over.push(session(room, &first).await);
+    }
     sees_member(harness, &carol, &space, &dave, "join").await;
 
     dave.matrix.leave(&space).await.expect("leave the space");
     sees_member(harness, &carol, &space, &dave, "leave").await;
-    let second = send_text(&carol, &channel, "second").await;
-    let session = async |event: &EventId| harness.session_of(&carol, &channel, event).await;
-    assert_ne!(session(&second).await, session(&first).await);
-    reads(harness, &bob, &second, "second").await;
-    cannot_read(harness, &dave, &[&second]).await;
+    // For the first of the two the server is asked who is in the space, which
+    // alone makes the SDK start a new room key. For the second it is not.
+    let mut later = Vec::new();
+    for (room, handed_over) in [&channel, &other].into_iter().zip(handed_over) {
+        let second = send_text(&carol, room, "second").await;
+        assert_ne!(session(room, &second).await, handed_over, "in {room}");
+        reads(harness, &bob, &second, "second").await;
+        later.push(second);
+    }
+    cannot_read(harness, &dave, &[&later[0], &later[1]]).await;
 
     // Bob has the room key from Carol herself.
     bob.matrix.leave(&space).await.expect("leave the space");
     sees_member(harness, &carol, &space, &bob, "leave").await;
     let third = send_text(&carol, &channel, "third").await;
-    assert_ne!(session(&third).await, session(&second).await);
+    assert_ne!(session(&channel, &third).await, session(&channel, &later[0]).await);
     cannot_read(harness, &bob, &[&third]).await;
     let refused = refused_text(&bob, &channel).await;
     assert_eq!(
