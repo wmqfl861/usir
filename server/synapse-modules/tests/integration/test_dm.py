@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The DM rules (``usir_synapse.dm``) inside a real Synapse 1.167.0, on SQLite.
+"""The DM rules (``usir_synapse.dm``) inside a real Synapse 1.167, on SQLite.
 
 One server with every sub-package and the development package's switch on for both
 rules, as on a release server: the template at /createRoom, two accounts in a DM,

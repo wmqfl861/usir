@@ -127,6 +127,51 @@ def test_a_rotated_key_is_superseded(server: Server) -> None:
     )
 
 
+def test_a_key_another_account_rotated_to_registers_nothing(server: Server) -> None:
+    """Also when the request names the account ID that this key would have as a root key."""
+    server.key_login(KEY1)
+    server.api.db.query(
+        "INSERT INTO usir_auth_keys (public_key, user_id, position, statement, created_ts)"
+        " VALUES (?, ?, 1, '{}', 0)",
+        (signing.b64url(signing.public_key_of(KEY2)), KEY1_ID),
+    )
+    accounts = set(server.api.users)
+    body = server.key_body(KEY2, user_id=KEY2_ID)
+    assert verify_fails(server, body) == (401, INVALID)
+    assert set(server.api.users) == accounts
+
+
+def test_two_registrations_with_one_key_at_the_same_moment(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app sends its request again because the answer takes long."""
+    body = server.key_body(KEY1)
+    faster: list[dict[str, Any]] = []
+    looks_up = server.auth.keys.account
+
+    async def account(user_id: str) -> Any:
+        found = await looks_up(user_id)
+        monkeypatch.undo()
+        faster.append(server.key_login(KEY1))
+        return found
+
+    monkeypatch.setattr(server.auth.keys, "account", account)
+    result = server.post("/auth/key/verify", body)
+    assert (faster[0]["user_id"], faster[0]["new_account"]) == (KEY1_ID, True)
+    assert (result["user_id"], result["new_account"]) == (KEY1_ID, False)
+    assert len(server.api.db.query("SELECT 1 FROM usir_auth_keys")) == 1
+
+
+def test_the_root_key_is_recorded_once(server: Server) -> None:
+    root = signing.public_key_of(KEY1)
+    resolve(server.auth.keys.add_root(KEY1_ID, root))
+    recorded = server.api.db.query("SELECT * FROM usir_auth_keys")
+    server.api.clock.advance(1)
+    resolve(server.auth.keys.add_root(KEY1_ID, root))
+    assert server.api.db.query("SELECT * FROM usir_auth_keys") == recorded
+    assert len(recorded) == 1
+
+
 def test_registration_needs_proof_of_work_first(server: Server) -> None:
     body = server.key_body(KEY1, register=False)
     assert verify_fails(server, body) == (400, "USIR_AUTH_CHALLENGE_REQUIRED")

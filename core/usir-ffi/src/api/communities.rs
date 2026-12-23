@@ -122,9 +122,8 @@ pub struct NewCommunity {
     /// How people join.
     pub join_mode: JoinMode,
     /// How many days the server keeps chat channel messages, within the
-    /// range the account's server allows (`retention` of its `ServerInfo`,
-    /// which C1 does not hand the app yet); `None` takes the server's
-    /// default.
+    /// range the account's server allows (`ServerInfo::retention`, from
+    /// `SettingsApi::server`); `None` takes the server's default.
     pub retention_days: Option<u32>,
 }
 

@@ -17,6 +17,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from twisted.internet import defer
 
 from usir_synapse.auth import oidc
 from usir_synapse.common.service import HttpResponse
@@ -135,6 +136,8 @@ class JwksSender:
     status: int = 503
     #: Answer this body instead of the key set (bad JSON and the like).
     body: bytes | None = None
+    #: Answers wait for this one.
+    pending: defer.Deferred[None] | None = None
     fetches: list[str] = field(default_factory=list)
 
     async def send(
@@ -142,6 +145,8 @@ class JwksSender:
     ) -> HttpResponse:
         assert method == "GET" and body is None
         self.fetches.append(url)
+        if self.pending is not None:
+            await self.pending
         if self.fail:
             self.fail -= 1
             if self.status == 0:

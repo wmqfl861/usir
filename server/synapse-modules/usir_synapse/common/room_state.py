@@ -17,7 +17,7 @@ a ``LazyState`` where Synapse promises the state, and asks for what it needs:
 
 If another module on the server registers such a callback as well, it counts on the whole
 state: then Synapse's own version runs for all of them, and ``state_of`` picks from what
-Synapse read. Written against Synapse 1.167.0: ``tests/common/test_room_state.py`` compares
+Synapse read. Written against Synapse 1.167.1: ``tests/common/test_room_state.py`` compares
 it with Synapse's version, ``tests/community/test_synapse_community.py`` checks on a real
 server that nothing reads every member.
 """

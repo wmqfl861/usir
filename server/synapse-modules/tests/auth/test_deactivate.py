@@ -10,6 +10,7 @@ from synapse.module_api.errors import SynapseError
 
 from tests.auth.harness import Server, errcode, make_server, seed_of
 from usir_synapse.auth.deactivate import GIVE_UP_MS, SWEEP_AFTER_MS
+from usir_synapse.auth.logouts import REPEAT_MS
 from usir_synapse.auth.service import RESEND_AFTER_MS, AuthService
 from usir_synapse.common.error_codes import USIR_AUTH_OWNS_COMMUNITIES
 from usir_synapse.common.errors import UsirError
@@ -90,6 +91,53 @@ def test_what_the_module_kept_goes(server: Server) -> None:
         "usir_auth_deactivations",
     ):
         assert db.query(f"SELECT COUNT(*) FROM {table}") == [(0,)], table  # noqa: S608
+    # For a minute it still knows that the account ended: see the next test.
+    assert db.query("SELECT user_id, device_id FROM usir_auth_logouts") == [(user_id, "")]
+    server.api.clock.advance(REPEAT_MS)
+    server.run_sweep()
+    assert db.query("SELECT COUNT(*) FROM usir_auth_logouts") == [(0,)]
+
+
+@pytest.mark.parametrize("who", ["the owner", "the operator"])
+def test_a_login_while_the_account_is_deactivated(server: Server, who: str) -> None:
+    """Synapse logs the devices out before it marks the account, and the login check lets
+    one more through in between. Nobody could log its device out any more."""
+    user_id = key_account(server)
+    credential = server.reauth_key(seed_of("key1"), user_id)["credential"]
+    login = server.key_login(seed_of("key1"), register=False)
+    used = server.auth.logins.check_login(user_id, login["device_id"], None, [], "usir")
+    assert resolve(used) == "NOT_SPAM"
+    tokens: list[str] = []
+    logs_out = server.api.delete_device
+
+    def delete_device(user_id: str, device_id: str) -> None:
+        logs_out(user_id, device_id)
+        if not tokens:  # one device comes before the mark, the other one long after it
+            tokens.append(resolve(server.api.register_device(user_id, "EARLY"))[1])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(server.api, "delete_device", delete_device)
+        if who == "the owner":
+            deactivate(server, credential)
+        else:
+            resolve(server.api.deactivate_account(user_id, by_admin=True))
+    assert server.api.devices(user_id) == set()
+    tokens.append(resolve(server.api.register_device(user_id, login["device_id"]))[1])
+    server.run_sweep()
+    assert server.api.devices(user_id) == set()
+    assert not set(tokens) & set(server.api.access_tokens)
+
+
+def test_a_reactivated_account_can_log_in(server: Server) -> None:
+    """The operator took it back within the minute."""
+    user_id = email_account(server)
+    resolve(server.api.deactivate_account(user_id, by_admin=True))
+    resolve(server.api.reactivate_account(user_id))
+    login = server.email_login(ALICE)
+    token = server.matrix_login(login)
+    server.run_sweep()
+    assert server.api.devices(user_id) == {login["device_id"]}
+    assert token in server.api.access_tokens
 
 
 def listen_for_deactivations(server: Server) -> list[str]:
@@ -258,6 +306,42 @@ def test_the_sweep_finishes_an_interrupted_deactivation(server: Server) -> None:
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(0,)]
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_deactivations") == [(0,)]
     assert heard == [user_id]
+
+
+def test_the_sweep_logs_out_what_synapse_did_not(server: Server) -> None:
+    """The process stopped between Synapse's mark and its callback."""
+    user_id = email_account(server)
+    resolve(server.auth.deactivation.marks.mark(user_id))
+    server.api.users[user_id].deactivated = True
+    assert len(server.api.devices(user_id)) == 1
+    server.api.clock.advance(SWEEP_AFTER_MS)
+    server.run_sweep()
+    assert server.api.devices(user_id) == set()
+
+
+def test_one_interrupted_deactivation_does_not_hold_up_the_others(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accounts = [email_account(server), key_account(server)]
+    for user_id in accounts:
+        resolve(server.auth.deactivation.marks.mark(user_id))
+        resolve(server.api.deactivate_account(user_id, by_admin=True))
+        server.api.clock.advance(1)
+    drops = server.auth.keys.forget
+
+    async def forget(user_id: str) -> None:
+        if user_id == accounts[0]:
+            raise ConnectionError("the database is restarting")
+        await drops(user_id)
+
+    server.api.clock.advance(SWEEP_AFTER_MS)
+    marks = "SELECT user_id FROM usir_auth_deactivations"
+    with monkeypatch.context() as patch:
+        patch.setattr(server.auth.keys, "forget", forget)
+        server.run_sweep()
+    assert server.api.db.query(marks) == [(accounts[0],)]
+    server.run_sweep()
+    assert server.api.db.query(marks) == []
 
 
 def test_the_sweep_keeps_the_address_of_a_suspended_account(server: Server) -> None:

@@ -13,7 +13,8 @@ Every Matrix login, whatever its type, reaches Synapse's ``check_login_for_spam`
 a device is created; ``check_login`` refuses all of them except a token this module
 issued (``auth_provider_id`` "usir") together with an unused grant for that account and
 device. The grant is used up in the same transaction that finds it, so a grant logs in
-one device once. Passwords, other login types, tokens from anywhere else, credentials
+one device once, and that transaction also begins the takeover when the account has other
+devices (takeover.py). Passwords, other login types, tokens from anywhere else, credentials
 of the second verification (``org.usir.reauth``), and replays all end with HTTP 403
 ``USIR_AUTH_LOGIN_NOT_ALLOWED``. So does the service account, which never logs in
 through the API.
@@ -41,7 +42,9 @@ from synapse.module_api.errors import Codes
 
 from usir_synapse.auth.ids import new_device_id
 from usir_synapse.auth.keys import hold_current_txn, record_device_txn
-from usir_synapse.auth.takeover import Takeovers
+from usir_synapse.auth.logouts import Logouts
+from usir_synapse.auth.payload import is_text
+from usir_synapse.auth.takeover import Takeovers, begin_txn
 from usir_synapse.common.error_codes import USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_LOGIN_NOT_ALLOWED
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.service import ServiceAccount, SynapseAdminClient
@@ -86,6 +89,14 @@ class Grant:
     kind: str
 
 
+@dataclass(frozen=True)
+class LetIn:
+    """A login that passed the check."""
+
+    #: The new device of the takeover it put an end to, to be logged out.
+    replaced: str | None = None
+
+
 class Logins:
     """Issues login grants and checks every Matrix login against them.
 
@@ -98,6 +109,7 @@ class Logins:
         service: ServiceAccount,
         admin: SynapseAdminClient,
         takeovers: Takeovers,
+        logouts: Logouts,
         clock_ms: Callable[[], int],
         token_lifetime_ms: int = DEFAULT_TOKEN_LIFETIME_MS,
     ) -> None:
@@ -105,6 +117,7 @@ class Logins:
         self._service = service
         self._admin = admin
         self._takeovers = takeovers
+        self._logouts = logouts
         self._clock_ms = clock_ms
         self.token_lifetime_ms = token_lifetime_ms
 
@@ -164,18 +177,28 @@ class Logins:
         if auth_provider_id != AUTH_PROVIDER_ID or self._service.is_service(user_id):
             logger.info("refused a login that the module did not grant")
             return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
-        grant = await self._api.run_db_interaction(
-            "usir_auth_grant_consume", _consume_txn, user_id, device_id, self._clock_ms()
+        if device_id is not None and not (isinstance(device_id, str) and is_text(device_id)):
+            # Synapse hands on whatever JSON the client wrote; the database would not take it.
+            logger.info("refused a login whose device ID is none")
+            return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
+        others = False
+        if device_id is not None:
+            others = bool(await self._admin.list_devices(user_id))
+        now = self._clock_ms()
+        let_in = await self._api.run_db_interaction(
+            "usir_auth_login_let_in",
+            _let_in_txn,
+            user_id,
+            device_id,
+            now,
+            self._takeovers.deadline(now) if others else None,
         )
-        if grant is None:
+        if let_in is None:
             logger.info("refused a login token without an unused grant")
             return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
-        if grant.kind != "dev" and device_id is not None:
-            others = [d for d in await self._admin.list_devices(user_id) if d != device_id]
-            if others:
-                await self._takeovers.begin(user_id, device_id)
-            else:
-                await self._takeovers.forget(user_id)
+        if let_in.replaced is not None:
+            logger.info("a takeover was replaced by a newer login")
+            await self._logouts.log_out(user_id, [let_in.replaced])
         return NOT_SPAM
 
     async def forget(self, user_id: str) -> None:
@@ -199,6 +222,20 @@ def _issue_txn(txn: Any, grant: Grant, expires_ts: int, key_position: int | None
         (grant.grant_id, grant.user_id, grant.device_id, grant.kind, expires_ts),
     )
     return True
+
+
+def _let_in_txn(
+    txn: Any, user_id: str, device_id: str | None, now: int, deadline_ts: int | None
+) -> LetIn | None:
+    """Use the login's grant up and begin its takeover (``takeover.begin_txn``), or
+    ``None`` without a grant. In one transaction: a login passphrase that is being set
+    finds the grant or the takeover, and ends either (login_guard.py)."""
+    grant = _consume_txn(txn, user_id, device_id, now)
+    if grant is None:
+        return None
+    if grant.kind == "dev" or device_id is None:
+        return LetIn()
+    return LetIn(begin_txn(txn, user_id, device_id, now, deadline_ts))
 
 
 def _consume_txn(txn: Any, user_id: str, device_id: str | None, now: int) -> Grant | None:

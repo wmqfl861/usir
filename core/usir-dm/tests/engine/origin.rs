@@ -120,6 +120,7 @@ fn a_new_chat_takes_no_room_that_was_there_before() {
     let chat = world.chat(&alice, &bob);
     let before = alice.chats();
     let general = channel(&mut world, &service, &[&alice]);
+    world.sync(&alice);
 
     for room in [room_of(&chat), general] {
         alice.network.give_room(room.clone());

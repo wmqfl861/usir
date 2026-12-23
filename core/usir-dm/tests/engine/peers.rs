@@ -379,7 +379,7 @@ fn undeclared_phone(world: &mut World) -> Phone {
 }
 
 /// The same with its declaration published.
-fn key_phone(world: &mut World) -> Phone {
+pub fn key_phone(world: &mut World) -> Phone {
     let phone = undeclared_phone(world);
     declare(world, &phone);
     phone

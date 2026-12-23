@@ -22,7 +22,7 @@ import 'security.dart';
 import 'settings.dart';
 part 'app.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<UsirApp>>
 abstract class UsirApp implements RustOpaqueInterface {
@@ -37,6 +37,10 @@ abstract class UsirApp implements RustOpaqueInterface {
 
   /// The communities the account belongs to.
   CommunitiesApi communities();
+
+  /// Whether this phone reaches the account's server: how it is now
+  /// first, then every change.
+  Stream<Connection> connection();
 
   /// The version of the core library.
   String coreVersion();
@@ -53,6 +57,14 @@ abstract class UsirApp implements RustOpaqueInterface {
 
   /// Opens the core library. Fails if the data directory does not exist,
   /// and on Android if the library was loaded without its Kotlin side.
+  ///
+  /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
+  /// process holds the archive, and with `USIR_ARCHIVE_STORAGE_FULL`
+  /// (`Conflict`) when the phone has no space left. Nothing is wrong
+  /// with the archive then: the app says why, tries again when the user
+  /// asks, and never offers to start over. An archive that cannot be
+  /// opened at all is no failure of this
+  /// ([`SessionPhase::ArchiveUnavailable`]).
   static Future<UsirApp> open({
     required AppConfig config,
     required HostServices host,
@@ -75,10 +87,20 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
   /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
   /// (`Unsupported`) for the QR code of a new phone whose app is newer or
-  /// older: the app asks the user to update both; and with
+  /// older: the app asks the user to update both; with
   /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
-  /// from is gone.
+  /// from is gone; and with `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`)
+  /// when the login service that the user is logging in with right now
+  /// sent them back without an answer.
   Future<LinkTarget> openLink({required String link, required LinkEntry entry});
+
+  /// The picture behind `uri`, an `mxc://` URI such as
+  /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
+  /// image file, at least `size` pixels wide and high where the original
+  /// is. From this phone where it is here already, else from the account's
+  /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
+  /// more): the app shows what it shows without a picture.
+  Future<Uint8List> picture({required String uri, required int size});
 
   /// Push registration.
   PushApi push();
@@ -104,7 +126,9 @@ class AppConfig {
   /// The app's version, as shown to users.
   final String appVersion;
 
-  /// The user interface language, a BCP 47 tag such as `zh-Hans` or `en`.
+  /// The language of the phone as far as the app speaks it, a BCP 47 tag:
+  /// `zh-Hans` or `en`. The app is in this one unless the user has chosen
+  /// another (`Settings::language`).
   final String locale;
 
   const AppConfig({required this.appVersion, required this.locale});
@@ -119,6 +143,27 @@ class AppConfig {
           runtimeType == other.runtimeType &&
           appVersion == other.appVersion &&
           locale == other.locale;
+}
+
+/// Whether this phone reaches the account's server.
+enum Connection {
+  /// It need not: there is no account on this phone, or its login has
+  /// ended.
+  idle,
+
+  /// It is at it: at the start, when the app comes back, or on another
+  /// network. What came in meanwhile is not all here yet.
+  connecting,
+
+  /// Connected, and everything up to now is here.
+  connected,
+
+  /// The phone has no network.
+  noNetwork,
+
+  /// The phone has a network, and the server does not answer. The core
+  /// library keeps trying.
+  serverUnreachable,
 }
 
 /// What the platform gives the core library when it opens: the file paths,
@@ -272,9 +317,15 @@ sealed class LinkTarget with _$LinkTarget {
   }) = LinkTarget_Migration;
 
   /// [`LinkEntry::Opened`] only: the answer of the login service that the
-  /// user is logging in with right now. The core library has it; the app
-  /// returns to the login page, which goes on with it.
-  const factory LinkTarget.loginCallback() = LinkTarget_LoginCallback;
+  /// user is logging in or verifying with right now. The core library
+  /// keeps it. The app returns to the page that waits for it, which shows
+  /// whose answer it is and goes on when the user agrees
+  /// (`AuthApi::log_in_with_service`, `Reauth::verify_with_service`).
+  const factory LinkTarget.loginCallback({
+    /// The email address of the Google or Apple account it is for, if it
+    /// has one: Apple gives none this way.
+    String? email,
+  }) = LinkTarget_LoginCallback;
 
   /// The address of a page that is not ours, `http` or `https`. The app
   /// shows the whole of it, with `host` standing out, and opens it in the
@@ -312,6 +363,30 @@ enum NetworkKind {
 
   /// Connected, kind not known.
   unknown,
+}
+
+/// Another phone of the account.
+class NewPhone {
+  /// Its identifier, which it shows as well (`MigrationQrCode::device_id`)
+  /// and with which `SecurityApi::remove_device` logs it out.
+  final String deviceId;
+
+  /// The name it gave itself, such as its model, if any. It proves
+  /// nothing.
+  final String? name;
+
+  const NewPhone({required this.deviceId, this.name});
+
+  @override
+  int get hashCode => deviceId.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewPhone &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          name == other.name;
 }
 
 /// Something that waits for the user.
@@ -382,6 +457,71 @@ enum SessionPhase {
   /// The account is readable but cannot send, for example after it was
   /// logged in on another device.
   readOnly,
+
+  /// There is an account on this device, and its archive cannot be opened;
+  /// [`SessionState::reason`] says why. Nothing else works. The app shows
+  /// that instead of the pages, and offers to start over, which deletes
+  /// what is left (`AuthApi::log_out`), where nothing else helps. That
+  /// deletes the key of a key identity, too, which is not in the archive
+  /// and may be all the user has of the account: where it is still here
+  /// (`AuthApi::login_identity`), the app first offers to go on with it
+  /// (`AuthApi::log_in_again_with_key`).
+  archiveUnavailable,
+}
+
+/// Why the account cannot be used on this phone, or not as it was.
+enum SessionReason {
+  /// The user logged out here and kept the messages.
+  /// [`SessionPhase::ReadOnly`].
+  loggedOut,
+
+  /// The user has to log in once more: the operator of the server made
+  /// every phone do that, for example after a break-in, or what this phone
+  /// was logged in with is damaged, though its messages are not. The app
+  /// names both. It asks the user to log in the way they did before
+  /// (`AuthApi::login_identity`), and not to delete the app: the messages
+  /// stay here and go on afterwards. [`SessionPhase::ReadOnly`].
+  logInAgain,
+
+  /// The server does not know this phone any more. It does not say why:
+  /// another phone took the account over, which is the usual reason, or
+  /// somebody removed this phone, replaced the key on another one or
+  /// deleted the account. The app names all of these. The user can log in
+  /// again. [`SessionPhase::ReadOnly`].
+  deviceGone,
+
+  /// The account was deleted: on this phone, or the server said so when
+  /// the user logged in again. [`SessionPhase::ReadOnly`].
+  accountDeleted,
+
+  /// The operator suspended the account: it still gets messages, and can
+  /// send nothing and join nothing. The app says how to appeal, for how
+  /// long that is possible, and not to delete the account meanwhile.
+  /// Logging in again does not help. [`SessionPhase::ReadOnly`].
+  accountSuspended,
+
+  /// The takeover ended before it was completed, because the app was
+  /// closed for too long, or the user stopped the login on the old phone or
+  /// gave it up here (`AuthApi::log_out`). The account still is on the old
+  /// phone. Until the next login.
+  ///
+  /// A phone that had no messages of the account has none again: what had
+  /// come over is deleted, [`SessionPhase::SignedOut`]. One that had them,
+  /// where the user was logging in again, keeps them together with what
+  /// had come over: [`SessionPhase::ReadOnly`].
+  takeoverEnded,
+
+  /// The key of the archive is gone from this phone's secure storage, as
+  /// after the system brought the app's files to another phone. Nobody
+  /// can read the archive any more. [`SessionPhase::ArchiveUnavailable`].
+  archiveKeyMissing,
+
+  /// The archive is damaged. [`SessionPhase::ArchiveUnavailable`].
+  archiveDamaged,
+
+  /// A newer version of the app wrote the archive: the user updates it, and
+  /// nothing is deleted. [`SessionPhase::ArchiveUnavailable`].
+  archiveTooNew,
 }
 
 /// The session as the app shows it.
@@ -392,10 +532,29 @@ class SessionState {
   /// The account, once logged in.
   final String? userId;
 
-  const SessionState({required this.phase, this.userId});
+  /// What the app explains to the user about [`Self::phase`]; `None` while
+  /// there is nothing to explain.
+  final SessionReason? reason;
+
+  /// The phone that is taking the account over from this one right now,
+  /// only with [`SessionPhase::SignedIn`]. The app says on every page that
+  /// another phone is logging in. If that is the user, they go on there
+  /// and scan its QR code here; if not, they stop it here: with a login
+  /// passphrase (`AuthApi::set_login_guard`), a new key
+  /// (`SecurityApi::prepare_key_replacement`), or by logging the phone out
+  /// (`SecurityApi::remove_device`).
+  final NewPhone? newPhone;
+
+  const SessionState({
+    required this.phase,
+    this.userId,
+    this.reason,
+    this.newPhone,
+  });
 
   @override
-  int get hashCode => phase.hashCode ^ userId.hashCode;
+  int get hashCode =>
+      phase.hashCode ^ userId.hashCode ^ reason.hashCode ^ newPhone.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -403,5 +562,7 @@ class SessionState {
       other is SessionState &&
           runtimeType == other.runtimeType &&
           phase == other.phase &&
-          userId == other.userId;
+          userId == other.userId &&
+          reason == other.reason &&
+          newPhone == other.newPhone;
 }

@@ -10,7 +10,6 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
-import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -153,7 +152,8 @@ void main() {
   test(
     'the server may refuse to register, and it can be tried again',
     () async {
-      final core = MockUsirApp(auth: MockAuthApi()..inviteCodes = {'welcome'});
+      final core = MockUsirApp();
+      core.phone.servers[_server]!.inviteCodes = {'welcome'};
       final key = await _create(core) as MockNewKey;
       await key.answerQuiz(words: key.quizAnswer);
       await expectLater(

@@ -15,7 +15,7 @@ use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId, UsirError};
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Chat, ChatRequest, ChatState, Registration, Standing};
-use crate::events::Request;
+use crate::events::{POLICY, Policy, PolicyMessage, Request};
 
 /// How long a request waits for its invitation, which may take its own way
 /// between servers.
@@ -64,6 +64,9 @@ pub(super) struct Waiting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<MasterKey>,
     pub request: ChatRequest,
+    /// The sender's delivery settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<FailedChecks>,
 }
@@ -140,7 +143,26 @@ impl Core {
             return;
         };
         let (room, sender) = (request.room_id, event.sender.clone());
-        if sender == self.me || self.blocks.contains_key(&sender) || self.knows(&room) {
+        if self.knows(&room) {
+            // A new phone that got the chat from a backup is sent the
+            // request again. The settings may have changed since.
+            if let Some(policy) = request.policy {
+                let have = None;
+                let content = PolicyMessage {
+                    room_id: room,
+                    policy,
+                    have,
+                }
+                .to_content();
+                self.on_note(ToDeviceEvent {
+                    event_type: POLICY.to_owned(),
+                    content,
+                    ..event.clone()
+                });
+            }
+            return;
+        }
+        if sender == self.me || self.blocks.contains_key(&sender) {
             return;
         }
         let waiting = Waiting {
@@ -153,6 +175,7 @@ impl Core {
                 source: request.source,
                 at: self.now(),
             },
+            policy: request.policy,
             failed: self.failed_checks(&sender),
         };
         self.unsaved.insert(Kept::Request(room.clone(), sender.clone()));
@@ -246,7 +269,10 @@ impl Core {
         }
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
-        let mut chat = Chat::new(room, sender, ChatState::Incoming, registration, checked.request);
+        let (state, policy) = (ChatState::Incoming, self.new_policy());
+        let mut chat = Chat::new(room, sender, state, registration, checked.request, policy);
+        chat.peer_policy = checked.policy;
+        chat.requested.insert(checked.device);
         let overdue = self.is_overdue(&check.user_id);
         chat.standing = Standing::of(check, Some(&chat.registration.master_key), overdue);
         chat.checked = self.now();
@@ -283,7 +309,7 @@ impl Core {
 
 /// The oldest entries beyond `each` of those that are the `same`, and beyond
 /// `all` in total.
-fn surplus<K: Clone + Ord, T>(
+pub(super) fn surplus<K: Clone + Ord, T>(
     entries: &BTreeMap<K, T>,
     at: impl Fn(&T) -> Timestamp,
     same: impl Fn(&T) -> bool,

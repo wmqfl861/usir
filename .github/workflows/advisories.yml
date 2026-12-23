@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Daily look for new security advisories against the locked Rust dependencies on
-# main. The core and directory pipelines make the same check, but only when a
-# change triggers them: on quiet days nobody would hear of a new advisory, and
-# then it turns an unrelated PR red. A finding opens an issue for the integration
-# on-call and the owner of the dependencies, and no second one while it is open.
+# Daily look for security holes that became known in what main uses:
+#
+#   rust     advisories against the locked Rust dependencies. The core and directory
+#            pipelines make the same check, but only when a change triggers them: on
+#            quiet days nobody would hear of a new advisory, and then it turns an
+#            unrelated PR red.
+#   servers  security updates of the programs that a server runs next to our own code:
+#            Synapse, PostgreSQL, Caddy, coturn, Valkey, Sygnal (tools/ci/upstreams.py).
+#
+# A finding opens an issue for the integration on-call and the owner, and no second
+# one: rust while the first is open, servers also after it was closed.
 #
 # Every deny.toml of the repository has a step here
 # (tools/tests/test_ci_workflow.py).
@@ -59,11 +65,34 @@ jobs:
         working-directory: server/directory
         run: cargo deny --locked check advisories
 
+  servers:
+    name: servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml==6.0.5
+      # Fails when an author could not be asked, not when there is an update.
+      - name: ask the authors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # On a branch it only prints the issues.
+          if [ "$GITHUB_REF" = refs/heads/main ]; then create=(--create); else create=(); fi
+          python3 tools/ci/upstreams.py check --repo "$GITHUB_REPOSITORY" "${create[@]}"
+
   report:
     name: report
-    needs: rust
+    needs: [rust, servers]
     # A job that ran into its time limit ends as cancelled, not failed.
-    if: ${{ !cancelled() && needs.rust.result != 'success' }}
+    if: ${{ !cancelled() && (needs.rust.result != 'success' || needs.servers.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -73,6 +102,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUST: ${{ needs.rust.result }}
+          SERVERS: ${{ needs.servers.result }}
           CORE: ${{ needs.rust.outputs.core }}
           DIRECTORY: ${{ needs.rust.outputs.directory }}
         run: |
@@ -93,6 +124,9 @@ jobs:
           if [ "$DIRECTORY" = failure ]; then
             report '依赖的安全公告检查没过：server/directory' "$found" wp10
           fi
-          if [ "$CORE" != failure ] && [ "$DIRECTORY" != failure ]; then
+          if [ "$RUST" != success ] && [ "$CORE" != failure ] && [ "$DIRECTORY" != failure ]; then
             report '依赖的安全公告检查没有跑完' '检查之前的步骤失败了，请集成值守看一下。'
+          fi
+          if [ "$SERVERS" != success ]; then
+            report '服务器组件的安全更新没有查完' '有一个组件的上游没有问到，或者回答读不懂（见运行记录里的 error），请集成值守看一下。'
           fi

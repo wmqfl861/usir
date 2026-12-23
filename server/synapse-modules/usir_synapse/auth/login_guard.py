@@ -389,15 +389,7 @@ class LoginGuard:
             raise UsirError(USIR_AUTH_REAUTH_INVALID)
         logger.info("an account set a login passphrase")
         if change.stopped is not None:
-            try:
-                await self.ctx.admin.logout_devices(user_id, [change.stopped])
-            except Exception as e:
-                # The takeover is over all the same, and the sweep logs the device out.
-                logger.warning(
-                    "could not log out the new device of a takeover that a login passphrase"
-                    " ended (%s); the sweep tries again",
-                    type(e).__name__,
-                )
+            await self.service.logouts.log_out(user_id, [change.stopped])
         return 200, {"v": 1}
 
     def _recognizes(self, own: Mapping[str, str]) -> Callable[[str, str], bool]:

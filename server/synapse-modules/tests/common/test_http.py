@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The HTTP sender for the directory: a time limit and a size limit (AC5)."""
+"""The HTTP sender with a time limit and a size limit (the directory's AC5)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from twisted.python.failure import Failure
 from twisted.web.client import ResponseDone
 from twisted.web.iweb import UNKNOWN_LENGTH
 
+from usir_synapse.common.http import HttpTimeout, ResponseTooLarge, TimedHttpSender
 from usir_synapse.common.testing import FakeModuleApi, resolve, started
-from usir_synapse.directory.http import HttpTimeout, ResponseTooLarge, TimedHttpSender
 
 
 class FakeTransport:

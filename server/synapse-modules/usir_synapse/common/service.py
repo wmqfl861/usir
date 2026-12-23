@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -59,8 +60,9 @@ class RoomSummary:
     """A room as ``GET /_synapse/admin/v1/rooms`` lists it."""
 
     room_id: str
-    #: The sender of the create event. Synapse records it for remote rooms too once
-    #: joined; it is "" for a room this server only holds an invite to.
+    #: No evidence of who made a room of another server: Synapse writes down what that
+    #: server says when someone here tries to join, and only then checks it (#569, #620).
+    #: The create event in the room's state says it. "" with nothing but an invite.
     creator: str
     joined_local_members: int
 
@@ -156,9 +158,16 @@ class SynapseHttpSender:
         return HttpResponse(response.code, data)
 
 
+#: A path segment that is an account, a room or an event: ``@``, ``!``, ``#`` or ``$``.
+_ID_SEGMENT_RE = re.compile(r"%(?:40|21|23|24)[^/]*")
+
+
 class AdminApiError(Exception):
+    """The message is made for the logs, so the IDs in the path are left out of it."""
+
     def __init__(self, code: int, errcode: str | None, path: str) -> None:
-        super().__init__(f"Synapse admin API {path} answered {code} {errcode or ''}".strip())
+        shown = _ID_SEGMENT_RE.sub("<id>", path)
+        super().__init__(f"Synapse admin API {shown} answered {code} {errcode or ''}".strip())
         self.code = code
         self.errcode = errcode
 

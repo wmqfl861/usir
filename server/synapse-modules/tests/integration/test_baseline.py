@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The configuration baseline inside a real Synapse 1.167.0, on SQLite.
+"""The configuration baseline inside a real Synapse 1.167, on SQLite.
 
 Synapse loads server/deploy/dev/synapse/baseline.yaml first and the integration test's
 own configuration after it, which sets no rate limit but ``rc_login``, so every other

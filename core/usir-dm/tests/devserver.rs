@@ -19,8 +19,12 @@
 //! The invite comes from that side's own client: the same event the server
 //! can make up in the side's name. The development environment gives tests
 //! no admin account, and the admin API would only add another account. The
-//! direct-chat engine turns the alerts into the conversations' states once
-//! it exists; the restores of item 18 come with it.
+//! direct-chat engine turns the alerts into the conversations' states; it
+//! runs against the real servers once `usir-core` puts it together with the
+//! rest, and the restores of item 18 come with that.
+//!
+//! Another test sends the longest message of a direct chat from one server
+//! to the other.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -35,12 +39,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
-use serde_json::json;
+use serde_json::{Map, Value, json};
+use usir_dm::delivery::{Action, Chat, Delivery, DeliveryConfig, MAX_CONTENT_LEN, MSG};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, KeyRuleAlert, Membership, StateEvent, SyncItem};
-use usir_types::{Clock, CryptoGateway, ErrorKind, EventId, MatrixGateway, Rng, RoomId, UserId};
+use usir_types::{
+    Clock, ConversationId, CryptoGateway, ErrorKind, EventId, MatrixGateway, MessageId, Rng, RoomId, UserId,
+};
 
 /// How long one step may take: federation between the two servers takes a
 /// few seconds.
@@ -85,24 +92,7 @@ async fn third_account_gets_nothing(world: &World, peer_server: &DevServer) {
     let alice = world.phone(&world.first).await;
     let bob = world.phone(peer_server).await;
     let carol = world.phone(&world.first).await;
-
-    // The direct chat as the engine creates it: WP1's template, each side
-    // registered as the other's peer with its current master key.
-    let room = alice
-        .matrix
-        .create_room(CreateRoom {
-            invite: vec![bob.id.clone()],
-            is_direct: true,
-            initial_state: vec![StateEvent::new("org.usir.dm", json!({ "v": 1 }))],
-            ..CreateRoom::default()
-        })
-        .await
-        .expect("create a direct chat from the template");
-    bob.until("the invite", |item| invited(item, &room)).await;
-    bob.matrix.join(&room).await.expect("bob joins");
-    alice.until("bob's join", |item| joined(item, &room, &bob.id)).await;
-    alice.register(&bob, &room).await;
-    bob.register(&alice, &room).await;
+    let room = direct_chat(&alice, &bob).await;
     let early_alice = alice.say(&room, "from alice, before").await;
     let early_bob = bob.say(&room, "from bob, before").await;
     bob.reads(&room, &early_alice, "from alice, before").await;
@@ -165,6 +155,71 @@ async fn third_account_gets_nothing(world: &World, peer_server: &DevServer) {
     for side in [&alice, &bob] {
         side.never_shows(&room, &carol.id, &[&for_alice, &for_bob]).await;
     }
+}
+
+/// The longest message that the engine takes, with a quote: encrypted, it
+/// still fits in a room event of either server.
+#[test]
+fn the_longest_message_goes_through_both_servers() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = world.phone(&world.first).await;
+        let bob = world.phone(&world.second).await;
+        let room = direct_chat(&alice, &bob).await;
+
+        let chat = Chat {
+            conversation: ConversationId::new(format!("dm/{room}")),
+            room_id: room.clone(),
+            me: alice.id.clone(),
+            device: alice.matrix.session().expect("logged in").device_id,
+            peer: bob.id.clone(),
+        };
+        let (rng, now) = (SeededRng::new(1), DevClock.now());
+        let mut delivery = Delivery::new(chat, DeliveryConfig::default(), now);
+        let _ = delivery.set_server_allowed(true);
+        let empty = text("");
+        let length = serde_json::to_vec(&empty).expect("it is JSON").len();
+        let body = "x".repeat(MAX_CONTENT_LEN - length);
+        let quoted = MessageId::generate(now, &rng);
+        let (_, step) = delivery
+            .send(text(&body), Some(quoted), now, &rng)
+            .expect("the longest message");
+        let [Action::Post(post)] = &step.actions[..] else {
+            panic!("it goes to the server: {:?}", step.actions);
+        };
+        let sent = alice.matrix.send_message(&room, MSG, post.content.clone());
+        let event = sent.await.expect("the first server takes it");
+        bob.reads(&room, &event, &body).await;
+    });
+}
+
+fn text(body: &str) -> Map<String, Value> {
+    let content = [("msgtype", "m.text"), ("body", body)];
+    content
+        .map(|(key, value)| (key.to_owned(), value.into()))
+        .into_iter()
+        .collect()
+}
+
+/// A direct chat as the engine creates it: WP1's template, each side
+/// registered as the other's peer with its current master key.
+async fn direct_chat(alice: &Phone, bob: &Phone) -> RoomId {
+    let room = alice
+        .matrix
+        .create_room(CreateRoom {
+            invite: vec![bob.id.clone()],
+            is_direct: true,
+            initial_state: vec![StateEvent::new("org.usir.dm", json!({ "v": 1 }))],
+            ..CreateRoom::default()
+        })
+        .await
+        .expect("create a direct chat from the template");
+    bob.until("the invite", |item| invited(item, &room)).await;
+    bob.matrix.join(&room).await.expect("bob joins");
+    alice.until("bob's join", |item| joined(item, &room, &bob.id)).await;
+    alice.register(bob, &room).await;
+    bob.register(alice, &room).await;
+    room
 }
 
 /// The two servers and the stores of the devices.

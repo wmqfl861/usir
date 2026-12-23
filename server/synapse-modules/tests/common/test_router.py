@@ -297,6 +297,9 @@ def test_user_routes_need_a_valid_access_token(api: FakeModuleApi, router: Route
     assert (e.code, e.errcode) == (401, "M_MISSING_TOKEN")
     e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/me", access_token="nope"))
     assert (e.code, e.errcode) == (401, "M_UNKNOWN_TOKEN")
+    # Synapse reads the header as ASCII.
+    e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/me", access_token="é"))
+    assert (e.code, e.errcode) == (401, "M_UNKNOWN_TOKEN")
     assert handler.calls == []
 
     token = api.login("alice")

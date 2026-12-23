@@ -5,7 +5,7 @@
 Verification 01 ("登录架构", docs/verification/01-login-architecture.md): the login
 methods of phase 1, token login, the login check, single-device takeover, the second
 verification, deactivation and the login passphrase, on hs1 of ``tools/dev/env.sh up``
-(Synapse 1.167.0 on PostgreSQL behind the module). Each run uses fresh addresses and keys:
+(Synapse 1.167 on PostgreSQL behind the module). Each run uses fresh addresses and keys:
 
 1. email: a code from Mailpit registers an account, ``m.login.token`` with the granted
    device ID logs it in; the account sets a login passphrase, without which the code of
@@ -30,7 +30,9 @@ verification, deactivation and the login passphrase, on hs1 of ``tools/dev/env.s
 6. the login passphrase is changed with a code sent to the address, not without one;
 7. phone, with codes from the SMS stand-in: a second login with the code alone is under
    way when the first device sets a passphrase, which logs the second one out;
-8. with ``--database``: the operator's command removes the passphrase, and neither the
+8. at the same moment: of three logins of one account one is left, whose device completes
+   the takeover, and no login outlives the deactivation of its account;
+9. with ``--database``: the operator's command removes the passphrase, and neither the
    addresses, the number, the codes nor the passphrases are in hs1's database dump or
    its log.
 
@@ -58,11 +60,14 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +127,19 @@ def refused(
         (got, answer.get("errcode") if isinstance(answer, dict) else None) == (status, errcode),
         f"{method} {path}: expected {status} {errcode}, got {got}: {answer}",
     )
+
+
+def at_once(*calls: tuple[float, Callable[[], tuple[int, Any]]]) -> list[tuple[int, Any]]:
+    """The answers of calls that each start so many seconds after the same moment."""
+    moment = threading.Barrier(len(calls))
+
+    def started(delay_s: float, call: Callable[[], tuple[int, Any]]) -> tuple[int, Any]:
+        moment.wait()
+        time.sleep(delay_s)
+        return call()
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(started, *zip(*calls, strict=True)))
 
 
 def poll(fetch: Callable[[], Any], timeout_s: float, what: str) -> Any:
@@ -579,6 +597,69 @@ def deactivation_by_key(seed: bytes, user_id: str, token: str) -> None:
     )
 
 
+def new_key_account() -> tuple[bytes, str, str, list[dict[str, Any]]]:
+    """A key identity with one device: its seed, account ID and access token, and three
+    more logins that are verified and have not reached Matrix's ``/login`` yet."""
+    seed = secrets.token_bytes(32)
+    result = call("POST", f"{AUTH}/key/verify", key_body(seed, register=True))
+    token = logged_in(result)
+    verified = [
+        call("POST", f"{AUTH}/key/verify", key_body(seed, register=False)) for _ in range(3)
+    ]
+    return seed, str(result["user_id"]), token, verified
+
+
+def logins_at_once() -> tuple[str, str, list[str]]:
+    """Three logins of one account. The access tokens of its first device, of the one that
+    the first is told of, and of the other two, which are to go."""
+    _, _, first, verified = new_key_account()
+    answers = at_once(*((0, partial(token_login, login)) for login in verified))
+    statuses = [status for status, _ in answers]
+    check(statuses == [200] * 3, f"logins at the same moment gave {statuses}")
+    takeover = call("GET", f"{AUTH}/takeover/status", token=first)
+    tokens = {str(answer["device_id"]): str(answer["access_token"]) for _, answer in answers}
+    check(takeover.get("new_device_id") in tokens, f"the first device sees {takeover}")
+    return first, tokens.pop(takeover["new_device_id"]), list(tokens.values())
+
+
+def logins_during_a_deactivation() -> list[str]:
+    """Synapse logs the devices out first and marks the account deactivated about a tenth
+    of a second later; logins that come in between. All access tokens of the account."""
+    seed, user_id, token, verified = new_key_account()
+    body = {"v": 1, "credential": key_reauth(seed, user_id, "deactivate")}
+    delays = (0.03, 0.06, 0.09)
+    (status, answer), *logins = at_once(
+        (0, partial(http, "POST", f"{AUTH}/deactivate", body)),
+        *(
+            (delay, partial(token_login, login))
+            for delay, login in zip(delays, verified, strict=True)
+        ),
+    )
+    check((status, answer) == (200, {"v": 1}), f"deactivate gave {status}: {answer}")
+    statuses = [status for status, _ in logins]
+    check(set(statuses) <= {200, 403, 404}, f"logins during the deactivation gave {statuses}")
+    return [token, *(str(answer["access_token"]) for status, answer in logins if status == 200)]
+
+
+def no_device_is_left_over() -> None:
+    first, pending, others = logins_at_once()
+    others += logins_during_a_deactivation()
+    # What Synapse creates after its logout goes with the module's next sweep, twice a minute.
+    poll(
+        lambda: all(http("GET", WHOAMI, None, token)[0] == 401 for token in others),
+        40,
+        "the end of the logins that lost",
+    )
+    call("GET", WHOAMI, token=first)
+    call("POST", f"{AUTH}/takeover/complete", {"v": 1}, token=pending)
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=first)
+    call("GET", WHOAMI, token=pending)
+    ok(
+        "at the same moment: one of three logins is left and takes over,"
+        " no login outlives the deactivation of its account"
+    )
+
+
 def nothing_personal_kept(texts: list[str], codes: list[str]) -> None:
     compose = ["docker", "compose", "-f", str(COMPOSE)]
     dump = subprocess.run(  # noqa: S603
@@ -667,6 +748,7 @@ def main() -> int:
         ended_takeover(number, phone_token, passphrase)
         codes = [deactivation_by_email(deactivated, leaving["user_id"], leaving_token, passphrase)]
         deactivation_by_key(seed, key_user, key_token)
+        no_device_is_left_over()
         codes.append(changed_passphrase(taken_over, first["user_id"], token, changed))
         if args.database:
             operator_removes_passphrase(first["user_id"], token)

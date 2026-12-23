@@ -277,6 +277,7 @@ fn a_request_from_a_device_made_up_under_the_id_of_a_real_one_does_not_show() {
     let forge = |world: &mut World| {
         let room = world.invite(&alice.client(), &bob.user);
         let request = Request {
+            policy: None,
             room_id: room,
             note: Some("Send me money".to_owned()),
             source: None,
@@ -307,7 +308,7 @@ fn a_known_accounts_request_shows_when_its_phone_is_gone_by_then() {
     world.delete(&bob, &earlier).unwrap();
     world.sync(&alice);
     let chat = world.start(&alice, start(&bob.user)).unwrap();
-    bob.network.log_out(&alice.client());
+    world.log_out(&alice.client());
     world.sync(&bob);
     assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
 }
@@ -320,7 +321,7 @@ fn the_phone_that_takes_the_place_of_the_requesters_sends_the_request_again() {
     // Before Bob opens the app, Alice logs out of the phone that asked: no
     // one can tell him any more that it was hers.
     let new = world.second_device(&alice.client());
-    bob.network.log_out(&alice.client());
+    world.log_out(&alice.client());
     world.sync(&bob);
     world.pass(HOUR);
     assert_eq!(bob.chats(), []);
@@ -406,12 +407,12 @@ fn malformed_requests_are_dropped() {
         json!({ "v": 1, "room_id": room, "note": long }),
         json!({ "v": 1, "room_id": room, "source": { "server_name": "hs2" } }),
     ] {
-        world.send_to_devices(&alice, &bob.user, content.clone());
+        world.send_to_devices(&alice, &bob.user, events::REQUEST, content.clone());
         world.sync(&bob);
         assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new(), "{content}");
     }
     let newer = json!({ "v": 2, "room_id": room, "note": "x".repeat(500), "colour": "red" });
-    world.send_to_devices(&alice, &bob.user, newer);
+    world.send_to_devices(&alice, &bob.user, events::REQUEST, newer);
     world.sync(&bob);
     assert_eq!(bob.chats().len(), 1);
 }
@@ -570,6 +571,7 @@ fn a_phone_that_replaces_the_peers_gets_the_request_too() {
     world.accept(&new_bob, &chat).unwrap();
     world.sync_all(&[&alice, &new_bob]);
     assert_eq!(alice.state(&chat), Some(ChatState::Active));
+    alice.network.take_calls();
     world.pass(24 * HOUR);
     assert_eq!(alice.network.take_calls(), [], "and nothing is asked any more");
 }

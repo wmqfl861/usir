@@ -11,7 +11,7 @@ use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, Ide
 use usir_types::matrix::{Member, Membership};
 use usir_types::{ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
 
-use crate::events::{CommunityRef, PeerRecord};
+use crate::events::{CommunityRef, PeerRecord, Policy};
 
 /// The version of [`Chat`] in the archive.
 const VERSION: u32 = 1;
@@ -173,6 +173,15 @@ pub(crate) enum Change {
     Deserted,
 }
 
+/// Settings that a device told in the peer's name. It can be a new phone of
+/// the peer's or one that a server made up. Until this phone has looked for
+/// it, they only make it more careful: nothing goes through the server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Told {
+    pub by: DeviceKey,
+    pub policy: Policy,
+}
+
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
@@ -202,7 +211,8 @@ pub(crate) struct Chat {
     pub updating: Option<Timestamp>,
     #[serde(default)]
     pub extra_account: bool,
-    /// The peer's devices that have the request.
+    /// The peer's devices that have the request, or for an incoming one the
+    /// device that sent it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub requested: BTreeSet<DeviceKey>,
     /// The device of this account that sent it.
@@ -220,6 +230,26 @@ pub(crate) struct Chat {
     /// The peer record on the server is older than the registration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_due: bool,
+    /// This chat's own choice for "never through the server"; `None` follows
+    /// the default of all chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_server: Option<bool>,
+    /// The delivery settings of this side, by its own choices and the
+    /// defaults.
+    pub policy: Policy,
+    /// The peer does not have them yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub policy_due: bool,
+    /// The device of the peer that got them last. They are due again once
+    /// the chat sends to another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_at: Option<DeviceKey>,
+    /// The peer's delivery settings, once it told them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_policy: Option<Policy>,
+    /// Later ones, from a device that this phone cannot place yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
     pub last_activity: Timestamp,
 }
 
@@ -232,6 +262,7 @@ impl Chat {
         state: ChatState,
         registration: Registration,
         request: ChatRequest,
+        policy: Policy,
     ) -> Self {
         Self {
             v: VERSION,
@@ -254,6 +285,12 @@ impl Chat {
             looked: None,
             accepted: false,
             record_due: false,
+            never_server: None,
+            policy,
+            policy_due: false,
+            policy_at: None,
+            peer_policy: None,
+            told: None,
         }
     }
 
@@ -299,19 +336,18 @@ impl Chat {
     /// a wait or the chat; that this account is in the room never accepts a
     /// request, which only the user does.
     pub fn change(&self, me: &UserId, members: &[Member]) -> Change {
-        let membership = |user: &UserId| members.iter().find(|m| m.user_id == *user).map(|m| m.membership);
-        let gone = |membership| matches!(membership, Some(Membership::Leave | Membership::Ban));
-        let (mine, peer) = (membership(me), membership(&self.peer));
+        let joined = |user: &UserId| membership(members, user) == Some(Membership::Join);
+        let (me_gone, peer_gone) = (has_left(me, members), has_left(&self.peer, members));
         match self.state {
-            ChatState::Incoming if gone(mine) => Change::Withdrawn,
-            ChatState::Incoming if gone(peer) && (self.accepted || mine == Some(Membership::Join)) => Change::Deserted,
+            ChatState::Incoming if me_gone => Change::Withdrawn,
+            ChatState::Incoming if peer_gone && (self.accepted || joined(me)) => Change::Deserted,
             // Turning the invitation down would show the server of the peer
             // that this phone is online.
-            ChatState::Incoming if gone(peer) => Change::Withdrawn,
-            ChatState::Requested if gone(mine) || gone(peer) => Change::Declined,
-            ChatState::Requested if peer == Some(Membership::Join) => Change::Joined,
-            ChatState::Active if gone(mine) || gone(peer) => Change::Left,
-            ChatState::PeerLeft if mine == Some(Membership::Join) && peer == Some(Membership::Join) => Change::Joined,
+            ChatState::Incoming if peer_gone => Change::Withdrawn,
+            ChatState::Requested if me_gone || peer_gone => Change::Declined,
+            ChatState::Requested if joined(&self.peer) => Change::Joined,
+            ChatState::Active if me_gone || peer_gone => Change::Left,
+            ChatState::PeerLeft if joined(me) && joined(&self.peer) => Change::Joined,
             _ => Change::None,
         }
     }
@@ -345,6 +381,16 @@ pub(crate) fn has_extra(members: &[Member], both: [&UserId; 2]) -> bool {
     active.any(|member| !both.contains(&&member.user_id))
 }
 
+fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
+    members.iter().find(|m| m.user_id == *user).map(|m| m.membership)
+}
+
+/// Whether `user` was in the room of `members`, or invited to it, and is not
+/// any more.
+pub(crate) fn has_left(user: &UserId, members: &[Member]) -> bool {
+    matches!(membership(members, user), Some(Membership::Leave | Membership::Ban))
+}
+
 fn wrong_state() -> UsirError {
     UsirError::new(
         usir_types::ErrorKind::Conflict,
@@ -373,7 +419,12 @@ mod tests {
         };
         let change = |state, accepted, mine: Option<Membership>, theirs: Option<Membership>| {
             let room = RoomId::new("!room:hs1.usir.test");
-            let mut chat = Chat::new(room, peer.clone(), state, registration.clone(), request.clone());
+            let policy = Policy {
+                never_server: false,
+                hide_ip: false,
+                clock: Timestamp::UNIX_EPOCH,
+            };
+            let mut chat = Chat::new(room, peer.clone(), state, registration.clone(), request.clone(), policy);
             chat.accepted = accepted;
             let listed = [(&me, mine), (&peer, theirs)];
             let members: Vec<_> = listed
