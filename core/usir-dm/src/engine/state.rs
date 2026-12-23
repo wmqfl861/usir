@@ -12,6 +12,7 @@ use futures::channel::mpsc;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
+use usir_types::error::codes::NOT_FOUND;
 use usir_types::identity::IdentityCheck;
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{Session, codes as matrix_codes};
@@ -538,7 +539,8 @@ impl Core {
                 remote.post(chat.room_id.clone(), post).boxed()
             }
             Task::SendReceipt(id) => {
-                let chat = self.chats.get(id).filter(|_| self.may_use_server(id))?;
+                let may = self.may_use_server(id) && !self.is_filling(id);
+                let chat = self.chats.get(id).filter(|_| may)?;
                 let (_, phone) = self.phone(id)?;
                 let receipt = self.lines.get(id)?.owed_receipt()?;
                 let registered = chat.registration.master_key.clone();
@@ -576,6 +578,10 @@ impl Core {
                     .send_online(watcher.clone(), phone.clone(), registered, room)
                     .boxed()
             }
+            Task::FillGap(id, gap) => {
+                let gap = self.next_gap(id).filter(|next| *next == gap)?;
+                remote.fill_gap(self.chats[id].room_id.clone(), gap.clone()).boxed()
+            }
             Task::Fetch(id, event) => {
                 self.later.get(&(id.clone(), event.clone()))?;
                 let chat = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming)?;
@@ -595,6 +601,10 @@ impl Core {
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
             Done::Task(run, Outcome { check, result }) => match result {
+                Ok(Finding::Page(page)) => self.on_page(&run, page).await,
+                Ok(Finding::Message(event)) if self.is_sealed(&event).await => {
+                    self.on_failure(&run, &sealed()).await;
+                }
                 Ok(finding) if self.tasks.done(&run) => {
                     self.on_finding(&run.task, finding, check).await;
                 }
@@ -695,6 +705,10 @@ impl Core {
                 }
                 self.drop_old_later();
             }
+            (Task::FillGap(id, gap), failed) if failed == Failed::GivenUp || error.kind == ErrorKind::NotFound => {
+                self.tasks.cancel(&run.task);
+                self.keep_gap(id, gap, None);
+            }
             // The user hears why and decides anew. After a restart nobody
             // waits for the answer, and the engine goes on trying.
             (Task::Accept(id), _) if self.accepting.contains_key(id) || !error.is_retryable() => {
@@ -733,7 +747,8 @@ impl Core {
             | Task::Accept(_)
             | Task::CheckPeer(_)
             | Task::Leave(_)
-            | Task::Fetch(..) => false,
+            | Task::Fetch(..)
+            | Task::FillGap(..) => false,
         }
     }
 
@@ -802,6 +817,12 @@ fn record<T: Serialize>(prefix: &str, name: impl std::fmt::Display, value: Optio
         key: format!("{prefix}{name}"),
         value: value.map(|value| serde_json::to_vec(value).expect("the record serializes")),
     }
+}
+
+/// Why this phone gets a message again later.
+fn sealed() -> UsirError {
+    let message = "the key of the message is not here yet";
+    UsirError::new(ErrorKind::Unavailable, NOT_FOUND, message)
 }
 
 /// The keys of the entries that match.

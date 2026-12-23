@@ -89,6 +89,11 @@ impl Later {
     pub fn key(&self) -> (ConversationId, EventId) {
         (self.chat.clone(), self.event.clone())
     }
+
+    /// The step that gets the message again.
+    pub fn task(&self) -> Task {
+        Task::Fetch(self.chat.clone(), self.event.clone())
+    }
 }
 
 /// Something that a device of the peer sent to this one.
@@ -308,12 +313,15 @@ impl Core {
 
     /// Schedules what a chat owes the network, unless it is scheduled.
     fn schedule_due(&mut self, id: &ConversationId) {
+        let now = self.now();
+        if let Some(gap) = self.next_gap(id).cloned() {
+            self.tasks.ensure(Task::FillGap(id.clone(), gap), now);
+        }
         let chat = &self.chats[id];
         let tells = self.tells_settings(id);
         if !self.talks_in(chat) || !(tells || chat.state == ChatState::Active) {
             return;
         }
-        let now = self.now();
         let some_time = now.saturating_add(ASK_AGAIN);
         let watch_due = chat
             .watch
@@ -341,7 +349,7 @@ impl Core {
             if line.posting().is_some() {
                 self.tasks.ensure(Task::Post(id.clone()), now);
             }
-            if line.owed_receipt().is_some() {
+            if line.owed_receipt().is_some() && !self.is_filling(id) {
                 self.tasks.ensure(Task::SendReceipt(id.clone()), now);
             }
         }
@@ -594,29 +602,23 @@ impl Core {
         };
         let registered = &chat.registration.master_key;
         match &event.encryption {
-            EventEncryption::Decrypted { .. } if event.event_type != MSG => {
-                return self.forget_later(&id, &event.event_id);
+            // The server can write such a one itself.
+            EventEncryption::Plain => return,
+            _ if self.is_sealed(event).await => {
+                self.wait_for(&id, &event.event_id);
+                let task = Task::Fetch(id, event.event_id.clone());
+                return self.tasks.ensure(task, self.now().saturating_add(FETCH_AFTER));
             }
             EventEncryption::Decrypted {
                 sender_master_key: Some(master_key),
                 ..
-            } => {
+            } if event.event_type == MSG => {
                 if master_key != registered {
                     // Once the user confirms that identity.
                     return self.wait_for(&id, &event.event_id);
                 }
             }
-            EventEncryption::Decrypted {
-                sender_master_key: None,
-                ..
-            }
-            | EventEncryption::UnableToDecrypt => {
-                self.wait_for(&id, &event.event_id);
-                let task = Task::Fetch(id, event.event_id.clone());
-                return self.tasks.ensure(task, self.now().saturating_add(FETCH_AFTER));
-            }
-            // The server can write such a one itself.
-            EventEncryption::Plain => return,
+            _ => return self.forget_later(&id, &event.event_id),
         }
         if chat.state == ChatState::Declined {
             // It accepted, wrote this and left while this phone was away.
@@ -659,6 +661,29 @@ impl Core {
         }
     }
 
+    /// Whether an event of the peer is no use yet: this phone cannot open it
+    /// or does not know the device that wrote it, and it may be a message
+    /// that this phone does not have.
+    pub async fn is_sealed(&self, event: &RoomEvent) -> bool {
+        let id = Chat::id_of(&event.room_id);
+        if self.chats.get(&id).is_none_or(|chat| chat.peer != event.sender) {
+            return false;
+        }
+        match &event.encryption {
+            EventEncryption::UnableToDecrypt => true,
+            // The key came from the backup, which does not say whose it is,
+            // or the device is new.
+            EventEncryption::Decrypted {
+                sender_master_key: None,
+                ..
+            } => match IncomingMsg::from_room_event(event) {
+                Ok(msg) => !self.has_message(&id, &msg.id).await,
+                Err(_) => false,
+            },
+            EventEncryption::Decrypted { .. } | EventEncryption::Plain => false,
+        }
+    }
+
     async fn has_message(&self, id: &ConversationId, message: &MessageId) -> bool {
         let mut writes = self.writes.get(id).into_iter().flatten();
         writes.any(|mutation| matches!(mutation, Mutation::InsertMessage(waiting) if waiting.id == *message))
@@ -666,6 +691,13 @@ impl Core {
     }
 
     // --- Messages for later ------------------------------------------------
+
+    /// The messages of a chat that wait.
+    pub fn later_of(&self, id: &ConversationId) -> impl Iterator<Item = &Later> {
+        let from = (id.clone(), EventId::new(""));
+        let of_chat = self.later.range(from..).map(|(_, later)| later);
+        of_chat.take_while(move |later| later.chat == *id)
+    }
 
     fn wait_for(&mut self, id: &ConversationId, event: &EventId) {
         let later = Later {
@@ -700,8 +732,8 @@ impl Core {
     }
 
     pub fn forget_later(&mut self, id: &ConversationId, event: &EventId) {
-        if self.later.remove(&(id.clone(), event.clone())).is_some() {
-            self.tasks.cancel(&Task::Fetch(id.clone(), event.clone()));
+        if let Some(later) = self.later.remove(&(id.clone(), event.clone())) {
+            self.tasks.cancel(&later.task());
             self.unsaved.insert(Kept::Later(id.clone(), event.clone()));
         }
     }
@@ -726,8 +758,8 @@ impl Core {
     /// Something changed that the messages of a chat may have waited for.
     pub fn take_up_later(&mut self, id: &ConversationId) {
         let now = self.now();
-        for (chat, event) in keys_where(&self.later, |later| later.chat == *id) {
-            self.tasks.schedule(Task::Fetch(chat, event), now);
+        for task in self.later_of(id).map(Later::task).collect::<Vec<_>>() {
+            self.tasks.schedule(task, now);
         }
     }
 

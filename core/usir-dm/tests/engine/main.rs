@@ -6,6 +6,7 @@
 
 mod channels;
 mod faults;
+mod gaps;
 mod messages;
 mod moving;
 mod network;

@@ -55,7 +55,7 @@ use usir_dm::engine::{ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Star
 use usir_dm::events::{POLICY, RECEIPT};
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
-use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
@@ -83,6 +83,8 @@ enum Op {
     Open(usize, Index),
     Leave(usize),
     Send(usize, Index),
+    /// So many messages that a sync does not bring all of them.
+    SendMany(usize, Index, usize),
     MarkRead(usize, Index),
     SetNeverServer(usize, Index, Option<bool>),
     /// The same for the chats without a choice of their own.
@@ -112,6 +114,8 @@ enum Op {
     /// From now on the server deletes messages before the phone gets them,
     /// or it does so no longer.
     Expire(usize, bool),
+    /// It does not give what earlier syncs left out any more.
+    RefuseGaps,
     BackUp(usize),
     /// The user moves to a new phone, with the last backup if there is one
     /// that has the same chats.
@@ -149,6 +153,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::CreateRoom,
         Call::Devices,
         Call::Event,
+        Call::FillGap,
         Call::Join,
         Call::Kick,
         Call::Leave,
@@ -172,6 +177,13 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         (6, chat().prop_map(|(i, chat)| Op::Open(i, chat)).boxed()),
         (2, phone().prop_map(Op::Leave).boxed()),
         (12, chat().prop_map(|(i, chat)| Op::Send(i, chat)).boxed()),
+        (
+            2,
+            (chat(), TIMELINE_LIMIT..2 * TIMELINE_LIMIT)
+                .prop_map(|((i, chat), many)| Op::SendMany(i, chat, many))
+                .boxed(),
+        ),
+        (1, Just(Op::RefuseGaps).boxed()),
         (2, chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)).boxed()),
         (
             2,
@@ -433,6 +445,11 @@ impl Run {
                     self.write(i, &chat);
                 }
             }
+            Op::SendMany(i, index, many) => {
+                if let Some(chat) = self.pick_active(i, index) {
+                    (0..many).for_each(|_| self.write(i, &chat));
+                }
+            }
             Op::MarkRead(i, index) => {
                 if let Some(chat) = self.pick_active(i, index) {
                     let read = self.world.mark_read(&self.phones[i], &chat.id);
@@ -498,6 +515,7 @@ impl Run {
             Op::HoldKeys(i, true) => self.phones[i].network.hold_keys(),
             Op::HoldKeys(i, false) => self.phones[i].network.bring_keys(),
             Op::Expire(i, expire) => self.phones[i].network.expire_messages(expire),
+            Op::RefuseGaps => self.world.server.refuse_gaps(),
             Op::BackUp(i) => self.backups[i] = Some(self.back_up(i)),
             Op::NewPhone(i) => self.replace(i),
             Op::Swap(i) => {

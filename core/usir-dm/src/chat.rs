@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{ConversationKind, ConversationRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
-use usir_types::matrix::{Member, Membership};
+use usir_types::matrix::{Member, Membership, TimelineGap};
 use usir_types::{ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::events::{CommunityRef, PeerRecord, Policy};
@@ -279,6 +279,10 @@ pub(crate) struct Chat {
     /// The peer's asked this phone the same, and has no answer yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher: Option<Watcher>,
+    /// What the server has of the room's timeline and this phone does not,
+    /// the latest part last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<TimelineGap>,
     pub last_activity: Timestamp,
 }
 
@@ -322,6 +326,7 @@ impl Chat {
             told: None,
             watch: None,
             watcher: None,
+            gaps: Vec::new(),
         }
     }
 

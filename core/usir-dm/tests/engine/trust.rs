@@ -112,6 +112,9 @@ fn a_new_phone_gets_what_the_old_one_did_not_confirm() {
     world.sync_all(&[&alice, &bob]);
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "one"), ("alice", "two")]));
     assert_eq!(world.unread(&bob, &chat), 2);
+    // The receipt gives the keys of what went to the old phone a moment.
+    world.pass(MINUTE);
+    world.sync(&alice);
     for id in [first, second] {
         let status = world.outgoing(&alice, &chat, &id);
         assert_eq!(status, through_server(OutgoingState::Delivered));

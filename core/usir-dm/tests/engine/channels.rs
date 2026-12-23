@@ -909,6 +909,7 @@ fn a_blocked_peer_gets_no_answer() {
 /// a phone that has nothing more to do with the peer.
 #[test]
 fn a_late_answer_gets_no_word_once_the_chat_is_over() {
+    type Ends = fn(&mut World, &Phone, &Phone, &ConversationId);
     let none = |_: &mut World, _: &Phone, _: &Phone, _: &ConversationId| {};
     let blocks = |world: &mut World, alice: &Phone, bob: &Phone, _: &ConversationId| {
         world.block(alice, &bob.user).unwrap();
@@ -919,8 +920,7 @@ fn a_late_answer_gets_no_word_once_the_chat_is_over() {
     let is_left = |world: &mut World, _: &Phone, bob: &Phone, chat: &ConversationId| {
         world.delete(bob, chat).unwrap();
     };
-    let cases: [(fn(&mut World, &Phone, &Phone, &ConversationId), &[&str]); 4] =
-        [(none, &["bye"]), (blocks, &[]), (leaves, &[]), (is_left, &[])];
+    let cases: [(Ends, &[&str]); 4] = [(none, &["bye"]), (blocks, &[]), (leaves, &[]), (is_left, &[])];
     for (case, (ends, answer)) in cases.into_iter().enumerate() {
         let (mut world, alice, bob, chat) = talking();
         clear(&[&alice]);

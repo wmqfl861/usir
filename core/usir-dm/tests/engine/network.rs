@@ -25,8 +25,8 @@ use usir_types::identity::{
     RecordOutcome, RecordedIdentity, ScannedIdentity, ShownIdentity, Unsealed,
 };
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
-    ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
+    SyncItem, TimelineGap, ToDeviceReport,
 };
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
@@ -40,6 +40,7 @@ pub enum Call {
     CreateRoom,
     Devices,
     Event,
+    FillGap,
     Join,
     Kick,
     Leave,
@@ -93,7 +94,7 @@ impl Gate {
     }
 }
 
-/// What becomes of the messages that a sync brings.
+/// What becomes of the messages that the server gives.
 #[derive(Debug, Default)]
 struct Mail {
     /// The server deletes them before the phone gets them.
@@ -106,17 +107,23 @@ struct Mail {
 
 impl Mail {
     fn on_sync(&mut self, item: SyncItem) -> Option<SyncItem> {
-        let SyncItem::Timeline(event) = item else {
-            return Some(item);
-        };
+        match item {
+            SyncItem::Timeline(event) => self.deliver(event).map(SyncItem::Timeline),
+            item => Some(item),
+        }
+    }
+
+    fn deliver(&mut self, event: RoomEvent) -> Option<RoomEvent> {
         if self.expires && event.event_type == MSG {
-            self.expired.insert(event.event_id);
+            self.expired.insert(event.event_id.clone());
+        }
+        if self.expired.contains(&event.event_id) {
             return None;
         }
         if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
             self.without_key.insert(event.event_id.clone());
         }
-        Some(SyncItem::Timeline(self.open(event)))
+        Some(self.open(event))
     }
 
     /// The event as the phone can read it.
@@ -215,6 +222,11 @@ impl Network {
     /// From now on messages come before their keys.
     pub fn hold_keys(&self) {
         lock(&self.mail).locked = true;
+    }
+
+    /// The keys of the messages so far never come. Those of later ones do.
+    pub fn lose_keys(&self) {
+        lock(&self.mail).locked = false;
     }
 
     /// The keys of all messages are there.
@@ -458,6 +470,15 @@ impl MatrixGateway for Network {
             return Err(UsirError::not_found("the server deleted it"));
         }
         Ok(mail.open(found))
+    }
+
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        self.require_known(room)?;
+        let mut page = self.pass(Call::FillGap, self.matrix.fill_gap(room, gap, limit)).await?;
+        let mut mail = lock(&self.mail);
+        let events = page.events.into_iter();
+        page.events = events.filter_map(|event| mail.deliver(event)).collect();
+        Ok(page)
     }
 
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {

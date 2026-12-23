@@ -8,7 +8,6 @@ use serde_json::json;
 use usir_dm::codes;
 use usir_dm::delivery::{Delivery, MAX_CONTENT_LEN, OutgoingState, RECORD_MODULE};
 use usir_dm::engine::{ChatState, HIDE_IP};
-use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem, codes as matrix_codes};
@@ -184,27 +183,6 @@ fn a_message_whose_answer_gets_lost_shows_once() {
 }
 
 #[test]
-fn more_messages_than_a_sync_gives_arrive_in_the_end() {
-    let (mut world, alice, bob, chat) = talking();
-    let count = TIMELINE_LIMIT + 7;
-    let ids: Vec<_> = (0..count)
-        .map(|n| world.send(&alice, &chat, &n.to_string()).unwrap())
-        .collect();
-    world.pass(2 * MINUTE);
-    world.sync(&bob);
-    assert_eq!(world.messages(&bob, &chat).len(), TIMELINE_LIMIT);
-    // The receipt says which are missing.
-    world.sync_all(&[&alice, &bob]);
-    let everything: Vec<_> = (0..count).map(|n| ("alice".to_owned(), n.to_string())).collect();
-    assert_eq!(world.messages(&bob, &chat), everything, "and in the right order");
-    assert_eq!(world.unread(&bob, &chat), u32::try_from(count).unwrap());
-    for id in &ids {
-        let status = world.outgoing(&alice, &chat, id);
-        assert_eq!(status, through_server(OutgoingState::Delivered));
-    }
-}
-
-#[test]
 fn what_the_server_deleted_comes_again_once_the_peer_is_there() {
     for writes in [true, false] {
         deleted_by_the_server(writes);
@@ -277,9 +255,9 @@ fn a_message_that_never_opens_is_forgotten_with_the_servers_copy() {
     let id = world.send(&alice, &chat, "Hello").unwrap();
     world.sync(&bob);
     bob.network.take_calls();
-    world.pass(3 * DAY + 2 * HOUR);
+    world.pass(3 * DAY + 7 * HOUR);
     let tries = bob.network.take_calls().len();
-    assert!((60..100).contains(&tries), "{tries} tries");
+    assert!((20..30).contains(&tries), "{tries} tries");
     assert_eq!(world.kept(&bob, "later/"), Vec::<String>::new());
     assert_eq!(world.messages(&bob, &chat), []);
 

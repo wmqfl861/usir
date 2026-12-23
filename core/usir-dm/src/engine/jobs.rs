@@ -8,15 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
-use usir_types::error::codes::NOT_FOUND;
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption, MatrixGateway, RoomEvent, ToDeviceReport};
+use usir_types::matrix::{DeviceInfo, DeviceTarget, GapPage, MatrixGateway, RoomEvent, TimelineGap, ToDeviceReport};
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
     DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
 };
 
 use super::StartChat;
+use super::gaps::PAGE;
 use super::incoming::Waiting;
 use super::messages::Phones;
 use super::peers::UPDATE_TIME;
@@ -74,8 +74,10 @@ pub(super) enum Finding {
     Watched(DeviceKey),
     /// `Task::SendOnline`: this watch is answered.
     Online(Watcher),
-    /// `Task::Fetch`: the event opens now, and says who wrote it.
+    /// `Task::Fetch`: the event as this phone can read it now.
     Message(Box<RoomEvent>),
+    /// `Task::FillGap`: a part of what was missing.
+    Page(GapPage),
 }
 
 /// The gateways of the network steps.
@@ -294,29 +296,14 @@ impl Remote {
         .await
     }
 
-    /// Gets a message of the peer from the server again. Fails, to be tried
-    /// again later, while this phone cannot open it or does not know the
-    /// device that wrote it.
+    /// Gets the latest part of what a sync left out of a chat.
+    pub async fn fill_gap(self, room: RoomId, gap: TimelineGap) -> Outcome<Finding> {
+        unchecked(async { Ok(Finding::Page(self.matrix.fill_gap(&room, &gap, PAGE).await?)) }).await
+    }
+
+    /// Gets a message of the peer from the server again.
     pub async fn fetch(self, room: RoomId, event: EventId) -> Outcome<Finding> {
-        unchecked(async {
-            let event = self.matrix.event(&room, &event).await?;
-            let opens = match &event.encryption {
-                EventEncryption::Plain => true,
-                EventEncryption::Decrypted { sender_master_key, .. } => sender_master_key.is_some(),
-                EventEncryption::UnableToDecrypt => false,
-            };
-            if opens {
-                Ok(Finding::Message(Box::new(event)))
-            } else {
-                let kind = ErrorKind::Unavailable;
-                Err(UsirError::new(
-                    kind,
-                    NOT_FOUND,
-                    "the key of the message is not here yet",
-                ))
-            }
-        })
-        .await
+        unchecked(async { Ok(Finding::Message(Box::new(self.matrix.event(&room, &event).await?))) }).await
     }
 
     /// Sends `phone`, a device of the registered peer, an encrypted

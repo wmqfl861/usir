@@ -64,6 +64,10 @@
 //!   device. What another identity wrote waits until the user confirms that
 //!   identity. What does not open yet, or comes from a device that this phone
 //!   cannot place, is looked at again for as long as the server keeps it.
+//! - What a sync left out, because this phone was away for long, it gets from
+//!   the server page by page, the latest first. The receipt waits meanwhile,
+//!   as the peer sends again what it does not name. What the server has not
+//!   or what does not open in time comes that way.
 //! - The settings go to the peer's phone in encrypted to-device messages and
 //!   with the request, never into a room or into account data. Each side also
 //!   says which version of the other's settings it has, so a phone that went
@@ -73,7 +77,6 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
-//!
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
 //!   its address. While the app is open, this phone tries to have one to the
@@ -89,6 +92,7 @@
 
 mod calls;
 mod channels;
+mod gaps;
 mod incoming;
 mod jobs;
 mod link;

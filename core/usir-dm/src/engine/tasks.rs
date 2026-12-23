@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use usir_types::matrix::TimelineGap;
 use usir_types::{ConversationId, ErrorKind, EventId, RoomId, Timestamp, UserId, UsirError};
 
 /// The wait after the first failure; it doubles with every further one.
@@ -14,14 +15,16 @@ const FIRST_WAIT: Duration = Duration::from_secs(5);
 /// The longest wait between two tries.
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 /// The same for a [`Task::Fetch`]: what it waits for may never come.
-const LONGEST_FETCH_WAIT: Duration = Duration::from_secs(60 * 60);
+const LONGEST_FETCH_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a task is tried when it fails for a reason that waiting does
 /// not seem to mend.
 const MAX_REFUSALS: u32 = 5;
+/// How many failures in a row may be a matter of moments.
+const PASSING: u32 = 2;
 /// How many tasks run at the same time.
 const MAX_RUNNING: usize = 4;
-/// How many of them are a [`Task::Fetch`]: there may be hundreds, and what
-/// the user sends does not wait for them.
+/// How many of them get messages: there may be hundreds, and what the user
+/// sends does not wait for them.
 const MAX_FETCHES: usize = 2;
 
 /// A step the engine owes.
@@ -53,11 +56,13 @@ pub(super) enum Task {
     SendOnline(ConversationId),
     /// Get a message of the peer again that was no use when it came.
     Fetch(ConversationId, EventId),
+    /// Get the messages of a chat that a sync left out.
+    FillGap(ConversationId, TimelineGap),
 }
 
 impl Task {
     fn is_fetch(&self) -> bool {
-        matches!(self, Self::Fetch(..))
+        matches!(self, Self::Fetch(..) | Self::FillGap(..))
     }
 }
 
@@ -175,6 +180,11 @@ impl Tasks {
         self.entries.contains_key(task)
     }
 
+    /// Whether the task is there, and seems to go through soon.
+    pub fn goes_well(&self, task: &Task) -> bool {
+        self.entries.get(task).is_some_and(|entry| entry.failures <= PASSING)
+    }
+
     /// Whether the task runs now.
     pub fn is_running(&self, task: &Task) -> bool {
         self.entries.get(task).is_some_and(|entry| entry.running.is_some())
@@ -242,7 +252,7 @@ impl Tasks {
         if let Some(wait) = error.retry_after_ms {
             entry.not_before = now.saturating_add(Duration::from_millis(wait));
         }
-        let longest = if run.task.is_fetch() {
+        let longest = if matches!(run.task, Task::Fetch(..)) {
             LONGEST_FETCH_WAIT
         } else {
             LONGEST_WAIT
@@ -250,6 +260,11 @@ impl Tasks {
         let due = now.saturating_add(wait_after(entry.failures).min(longest));
         entry.due = entry.again.map_or(due, |again| again.min(due)).max(entry.not_before);
         Failed::Again
+    }
+
+    /// What the run was for is not there yet: it is tried again a few times.
+    pub fn not_yet(&mut self, run: &Run, now: Timestamp) -> Failed {
+        self.failed(run, &UsirError::not_found("not there yet"), now)
     }
 
     /// When the next task is due; `None` when none waits or enough are
@@ -385,14 +400,32 @@ mod tests {
         tasks.schedule(fetch(0), at(0));
         let mut now = at(0);
         let mut waits = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..15 {
             let run = start(&mut tasks, now);
             assert_eq!(tasks.failed(&run, &down(), now), Failed::Again);
             let next = tasks.next_due().unwrap();
             waits.push(next.saturating_duration_since(now).as_secs());
             now = next;
         }
-        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 320, 640, 1_280, 2_560, 3_600, 3_600]);
+        assert_eq!(waits[..3], [5, 10, 20]);
+        assert_eq!(waits[10..], [5_120, 10_240, 20_480, 21_600, 21_600]);
+    }
+
+    #[test]
+    fn a_page_that_does_not_open_comes_again_four_times() {
+        let mut tasks = Tasks::default();
+        let task = Task::FillGap(ConversationId::new("dm/!1:s"), TimelineGap::new("gap"));
+        assert!(!tasks.goes_well(&task));
+        tasks.ensure(task.clone(), at(0));
+        let mut tries = Vec::new();
+        while let Some(now) = tasks.next_due() {
+            assert_eq!(tasks.goes_well(&task), tries.len() < 3);
+            let run = start(&mut tasks, now);
+            tries.push((now, tasks.not_yet(&run, now)));
+        }
+        let again = [0, 5, 15, 35].map(|second| (at(second), Failed::Again));
+        assert_eq!(tries, [again.as_slice(), &[(at(75), Failed::GivenUp)]].concat());
+        assert!(!tasks.goes_well(&task));
     }
 
     #[test]
