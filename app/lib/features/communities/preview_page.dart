@@ -12,6 +12,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../directory/card_tags.dart';
 import '../me/own_code_page.dart';
@@ -127,9 +128,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
     required bool readOnly,
   }) {
     final texts = CommunitiesLocalizations.of(context);
-    final banner = readOnly
-        ? StatusBanner(text: texts.communitiesReadOnly)
-        : null;
+    const banner = AccountBanner();
     if (!loaded) {
       return UsirPage.custom(
         title: texts.communitiesCommunity,

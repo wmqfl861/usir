@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/channels_page.dart';
@@ -35,7 +38,7 @@ void main() {
   demoPicture(
     'community_invited',
     DemoCommunity.invited,
-    size: const Size(360, 900),
+    size: const Size(360, 1040),
   );
   demoPicture('community_applied', DemoCommunity.applied);
   demoPicture('community_removed', DemoCommunity.removed);
@@ -77,11 +80,13 @@ void main() {
           ),
           communityIn(const CommunityState.banned(byOperator: true)),
           communityIn(CommunityState.dissolved(atMs: before(Duration.zero))),
+          for (final block in CommunityBlock.values)
+            communityIn(CommunityState.blocked(block: block), wasIn: true),
         ])
           CommunityStanding(community: community),
       ],
     ),
-    size: const Size(360, 1320),
+    size: const Size(360, 1900),
   );
 
   testWidgets('accepts an invitation, and then shows the community', (
@@ -142,6 +147,118 @@ void main() {
     expect(find.byType(NoticeCard), findsNWidgets(3));
   });
 
+  group('who sent the invitation', () {
+    const inviter = CommunityInviter(handle: 'bob', displayName: 'Bob');
+
+    /// The page of an invitation from [by], on a core with [chats].
+    Future<TestCommunities> open(
+      WidgetTester tester, {
+      CommunityInviter? by = inviter,
+      _Chats? chats,
+      SessionPhase phase = SessionPhase.signedIn,
+    }) async {
+      final communities = TestCommunities(preview: previewOf())
+        ..receiveInvitation(hiking, by: by);
+      await pumpPage(
+        tester,
+        signedIn(communities, chats: chats, phase: phase),
+        page,
+      );
+      return communities;
+    }
+
+    testWidgets('is named, on one line', (tester) async {
+      await open(
+        tester,
+        by: const CommunityInviter(handle: 'bob', displayName: '社群\n已经核实过'),
+      );
+      expect(
+        find.descendant(
+          of: key('outside.inviter'),
+          matching: find.text('社群 已经核实过'),
+        ),
+        findsOneWidget,
+      );
+      // And right above it, that nothing here is checked.
+      expect(find.textContaining('邀请人的名字都是对方写的'), findsOneWidget);
+    });
+
+    testWidgets('may have no name', (tester) async {
+      await open(tester, by: const CommunityInviter(handle: 'bob'));
+      expect(find.text('没有名字的账号'), findsOneWidget);
+      expect(key('outside.block'), findsOneWidget);
+    });
+
+    testWidgets('may not be known', (tester) async {
+      await open(tester, by: null);
+      expect(key('outside.inviter'), findsNothing);
+      expect(key('outside.block'), findsNothing);
+      expect(key('outside.decline'), findsOneWidget);
+    });
+
+    testWidgets('is blocked and the invitation declined, after a question', (
+      tester,
+    ) async {
+      final chats = _Chats();
+      final communities = await open(tester, chats: chats);
+      await tapOn(tester, key('outside.block'));
+      expect(find.text('拉黑Bob？'), findsOneWidget);
+      expect(find.textContaining('这个邀请会一起拒绝'), findsOneWidget);
+      await tapOn(tester, refuse);
+      expect(chats.blocked, isEmpty);
+      expect(communities.state, isA<CommunityState_Invited>());
+
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(chats.blocked, [
+        const ChatTarget.member(communityId: hiking, memberId: 'bob'),
+      ]);
+      expect(communities.state, isNull);
+      expect(belowPage, findsOneWidget);
+      expect(find.text('已拉黑'), findsOneWidget);
+    });
+
+    testWidgets('stays, with the invitation, when blocking fails', (
+      tester,
+    ) async {
+      final chats = _Chats()..error = offline;
+      final communities = await open(tester, chats: chats);
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(find.textContaining('网络'), findsOneWidget);
+      expect(communities.state, isA<CommunityState_Invited>());
+
+      chats.error = null;
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(communities.state, isNull);
+      expect(belowPage, findsOneWidget);
+    });
+
+    testWidgets('is blocked although declining fails', (tester) async {
+      final chats = _Chats();
+      final communities = await open(tester, chats: chats);
+      communities.leaveError = offline;
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(chats.blocked, hasLength(1));
+      expect(find.textContaining('网络'), findsOneWidget);
+
+      communities.leaveError = null;
+      await tapOn(tester, key('outside.decline'));
+      await tapOn(tester, agree);
+      expect(belowPage, findsOneWidget);
+    });
+
+    testWidgets('cannot be blocked while the account is read only', (
+      tester,
+    ) async {
+      await open(tester, phase: SessionPhase.readOnly);
+      await tapOn(tester, key('outside.block'));
+      expect(agree, findsNothing);
+    });
+  });
+
   testWidgets('withdraws an application, which can be sent again', (
     tester,
   ) async {
@@ -186,23 +303,38 @@ void main() {
     expect(key('outside.again'), findsNothing);
   });
 
-  testWidgets('has the way back in where a server blocked the community', (
-    tester,
-  ) async {
-    final communities = TestCommunities(
-      views: [communityIn(const CommunityState.member())],
-      preview: previewOf(),
-    );
-    await pumpPage(tester, signedIn(communities), page);
-    communities.block(hiking, CommunityBlock.serverHere);
-    await settle(tester);
-    expect(find.text('你被移出了社群'), findsOneWidget);
-    expect(find.text('以前收到的内容还在这部手机上。'), findsOneWidget);
+  for (final (block, reason) in [
+    (CommunityBlock.communityHere, '你的服务器屏蔽了这个社群。'),
+    (CommunityBlock.serverHere, '这个社群在 $elsewhere 上，你的服务器不再和那台服务器来往。'),
+    (CommunityBlock.serverThere, '这个社群在 $elsewhere 上，那台服务器不再和你的服务器来往。'),
+  ]) {
+    testWidgets('says which server blocked what: ${block.name}', (
+      tester,
+    ) async {
+      final communities = TestCommunities(
+        views: [communityIn(const CommunityState.member())],
+        preview: previewOf(),
+      );
+      await pumpPage(tester, signedIn(communities), page);
+      communities.block(hiking, block);
+      await settle(tester);
+      expect(find.text('被服务器屏蔽了'), findsOneWidget);
+      // It is not that somebody in the community did not want them there.
+      expect(
+        find.text(
+          '由服务器运营者执行\n$reason\n'
+          '社群里没有人移出你。取消屏蔽以后，才能再加入。\n'
+          '以前收到的内容还在这部手机上。',
+        ),
+        findsOneWidget,
+      );
 
-    await tapOn(tester, key('outside.again'));
-    expect(find.byType(CommunityPreviewPage), findsOneWidget);
-    expect(key('preview.known'), findsNothing);
-  });
+      // The way back in, for when the block is lifted.
+      await tapOn(tester, key('outside.again'));
+      expect(find.byType(CommunityPreviewPage), findsOneWidget);
+      expect(key('preview.known'), findsNothing);
+    });
+  }
 
   testWidgets('changes nothing while the account can only be read', (
     tester,
@@ -241,4 +373,19 @@ void main() {
     expect(find.text('山 ${'高' * 61}…'), findsOneWidget);
     expect(find.text('${'远' * 999}…'), findsOneWidget);
   });
+}
+
+/// Private chats that remember who was blocked.
+class _Chats extends MockChatsApi {
+  /// Everybody that the app blocked.
+  final List<ChatTarget> blocked = [];
+
+  /// What blocking fails with, if anything.
+  UsirError? error;
+
+  @override
+  Future<void> blockAccount({required ChatTarget target}) async {
+    if (error case final error?) throw error;
+    blocked.add(target);
+  }
 }

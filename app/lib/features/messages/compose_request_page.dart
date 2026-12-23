@@ -11,6 +11,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import 'blocked_page.dart';
 import 'chat_texts.dart';
@@ -137,9 +138,7 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
             final over = _length - ComposeRequestPage.maxNoteLength;
             return UsirPage(
               title: texts.messagesComposeTitle,
-              banner: readOnly
-                  ? StatusBanner(text: texts.messagesReadOnly)
-                  : null,
+              banner: const AccountBanner(),
               children: [
                 _Target(page: widget),
                 Text(

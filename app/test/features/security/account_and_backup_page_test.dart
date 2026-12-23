@@ -15,6 +15,7 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/keys/key_file_check_page.dart';
 import 'package:usir_app/features/keys/key_file_page.dart';
 import 'package:usir_app/features/keys/key_words_check_page.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/login_guard_page.dart';
@@ -130,6 +131,7 @@ void main() {
       ('account.checkWords', KeyWordsCheckPage),
       ('account.checkFile', KeyFileCheckPage),
       ('account.saveFile', KeyFilePage),
+      ('account.replaceKey', ReplaceKeyPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);

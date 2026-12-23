@@ -7,6 +7,7 @@ import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../directory/directory_entry.dart';
 import '../scan/scan_page.dart';
@@ -42,9 +43,7 @@ class CommunitiesPage extends StatelessWidget {
               onPressed: create,
             ),
           ],
-          banner: readOnly
-              ? StatusBanner(text: texts.communitiesReadOnly)
-              : null,
+          banner: const AccountBanner(),
           body: CommunitiesValue(
             builder: (context, communities) => ContentWidth(
               child: CustomScrollView(

@@ -6,7 +6,9 @@ import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
+import '../messages/chat_texts.dart';
 import 'channels_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -26,8 +28,10 @@ class OutsidePage extends StatelessWidget {
     required this.readOnly,
     required this.join,
     required this.leave,
+    required this.block,
     required this.onAccept,
     required this.onDecline,
+    required this.onBlock,
     required this.onWithdraw,
   });
 
@@ -43,8 +47,14 @@ class OutsidePage extends StatelessWidget {
   /// Declining the invitation, or withdrawing the application.
   final UserAction leave;
 
+  /// Blocking who sent the invitation.
+  final UserAction block;
+
   final VoidCallback onAccept;
   final VoidCallback onDecline;
+
+  /// Blocks who sent the invitation, and declines it.
+  final ValueChanged<CommunityInviter> onBlock;
   final VoidCallback onWithdraw;
 
   @override
@@ -54,7 +64,7 @@ class OutsidePage extends StatelessWidget {
     final description = community.description?.trim() ?? '';
     return UsirPage(
       title: texts.communitiesCommunity,
-      banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
+      banner: const AccountBanner(),
       children: [
         CommunityHeader(community: community),
         CommunityStanding(community: community),
@@ -89,7 +99,7 @@ class OutsidePage extends StatelessWidget {
             ],
           ),
         ListenableBuilder(
-          listenable: Listenable.merge([join, leave]),
+          listenable: Listenable.merge([join, leave, block]),
           builder: (context, _) => Column(
             spacing: Gaps.m,
             children: [
@@ -97,7 +107,9 @@ class OutsidePage extends StatelessWidget {
                 ErrorNotice(
                   error: error,
                   text: communityErrorText(context, error),
-                ),
+                )
+              else if (block.error case final error?)
+                ErrorNotice(error: error, text: chatErrorText(context, error)),
               ..._buttons(context),
             ],
           ),
@@ -109,6 +121,12 @@ class OutsidePage extends StatelessWidget {
   List<Widget> _rows(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
     return [
+      if (community.invitedBy case final inviter?)
+        SectionRow(
+          key: const Key('outside.inviter'),
+          title: texts.communitiesInviter,
+          value: inviterName(context, inviter),
+        ),
       if (community.joinMode case final mode?
           when community.state is CommunityState_Invited ||
               community.state is CommunityState_Applied)
@@ -132,21 +150,32 @@ class OutsidePage extends StatelessWidget {
       label: label,
       onPressed: readOnly ? null : () => _again(context),
     );
+    // One thing at a time.
+    final off = readOnly || join.running || leave.running || block.running;
     return switch (community.state) {
       CommunityState_Invited() => [
         UsirButton(
           key: const Key('outside.accept'),
           label: texts.communitiesAccept,
           busy: join.running,
-          onPressed: readOnly || leave.running ? null : onAccept,
+          onPressed: off ? null : onAccept,
         ),
         UsirButton(
           key: const Key('outside.decline'),
           label: texts.communitiesDecline,
           rank: ButtonRank.secondary,
           busy: leave.running,
-          onPressed: readOnly || join.running ? null : onDecline,
+          onPressed: off ? null : onDecline,
         ),
+        if (community.invitedBy case final inviter?)
+          UsirButton(
+            key: const Key('outside.block'),
+            label: texts.communitiesBlockInviter,
+            rank: ButtonRank.plain,
+            danger: true,
+            busy: block.running,
+            onPressed: off ? null : () => onBlock(inviter),
+          ),
       ],
       CommunityState_Applied() => [
         UsirButton(
@@ -236,7 +265,23 @@ class CommunityStanding extends StatelessWidget {
           if (wasIn) texts.communitiesKept,
         ],
       ),
-      CommunityState_Blocked() => (Tone.warning, [texts.communitiesKept]),
+      CommunityState_Blocked(:final block) => (
+        Tone.warning,
+        [
+          texts.communitiesByOperator,
+          switch (block) {
+            CommunityBlock.communityHere => texts.communitiesBlockedHere,
+            CommunityBlock.serverHere => texts.communitiesBlockedServerHere(
+              community.serverName,
+            ),
+            CommunityBlock.serverThere => texts.communitiesBlockedServerThere(
+              community.serverName,
+            ),
+          },
+          texts.communitiesBlockedText,
+          if (wasIn) texts.communitiesKept,
+        ],
+      ),
       CommunityState_Dissolved() => (
         Tone.info,
         [texts.communitiesDissolvedText, if (wasIn) texts.communitiesKept],

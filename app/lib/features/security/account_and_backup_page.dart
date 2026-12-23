@@ -16,6 +16,7 @@ import '../keys/key_file_check_page.dart';
 import '../keys/key_file_page.dart';
 import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
+import '../keys/replace_key_page.dart';
 import '../recovery/recovery_page.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_page.dart';
@@ -46,7 +47,10 @@ class AccountAndBackupPage extends StatelessWidget {
             // a key identity has left the phone.
             if (!readOnly && security != null)
               ...security.keyIdentity
-                  ? [const _IdentityBackupSection()]
+                  ? [
+                      const _IdentityBackupSection(),
+                      _ReplaceKeySection(security.keyReplacement),
+                    ]
                   : _recovery(context, security),
           ],
         ),
@@ -189,6 +193,33 @@ class _IdentityBackupSection extends StatelessWidget {
           key: const Key('account.saveFile'),
           title: keyTexts.keysFileAnother,
           onTap: () => _saveFile(context),
+        ),
+      ],
+    );
+  }
+}
+
+/// The way to a new key for a key identity, and how far one has come.
+class _ReplaceKeySection extends StatelessWidget {
+  const _ReplaceKeySection(this.now);
+
+  final KeyReplacement now;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = KeysLocalizations.of(context);
+    return Section(
+      children: [
+        SectionRow(
+          key: const Key('account.replaceKey'),
+          title: texts.keysReplace,
+          subtitle: texts.keysReplaceRowText,
+          value: switch (now) {
+            KeyReplacement.none => null,
+            KeyReplacement.prepared => texts.keysReplaceRowWaiting,
+            KeyReplacement.underWay => texts.keysReplaceRowHalf,
+          },
+          onTap: () => openPage<void>(context, const ReplaceKeyPage()),
         ),
       ],
     );

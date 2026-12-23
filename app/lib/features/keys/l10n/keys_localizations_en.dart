@@ -376,4 +376,200 @@ class KeysLocalizationsEn extends KeysLocalizations {
   @override
   String get keysErrorOtherAccount =>
       'This backup is of another account. The phone still has the messages of the one before, so log in with the backup of that one.';
+
+  @override
+  String get keysReplace => 'Replace the key';
+
+  @override
+  String get keysReplaceIntro =>
+      'If somebody else may have seen the 12 words or a key file, put a new key in the place of this one. The account stays the same, and so do the chats on this phone.';
+
+  @override
+  String get keysReplaceAfter => 'Once it is done';
+
+  @override
+  String get keysReplaceOld => 'Old backups stop working';
+
+  @override
+  String get keysReplaceOldText =>
+      'The old 12 words and key files no longer log in. Old backup files only give back the chats in them, so make a new one.';
+
+  @override
+  String get keysReplacePhones => 'Other phones are logged out';
+
+  @override
+  String get keysReplacePhonesText =>
+      'To go on using the account there, log in with the new backup.';
+
+  @override
+  String get keysReplaceContacts => 'Contacts have to confirm you again';
+
+  @override
+  String get keysReplaceContactsText =>
+      'The app tells them. Whoever has checked your code in person has to do that again.';
+
+  @override
+  String get keysReplaceLimits => 'What a new key cannot do';
+
+  @override
+  String get keysReplaceTaken => 'Bring back an account that was taken over';
+
+  @override
+  String get keysReplaceTakenText =>
+      'If whoever has the old key was first to replace it, the account is theirs.';
+
+  @override
+  String get keysReplaceElsewhere => 'Stop the old key on other servers';
+
+  @override
+  String get keysReplaceElsewhereText =>
+      'They can still register the same identity there. Contacts who have seen your new key get a warning. Those who have not cannot tell.';
+
+  @override
+  String get keysReplaceAltered => 'Find out whether a contact was swapped';
+
+  @override
+  String get keysReplaceAlteredText =>
+      'They may have changed who your contacts are in the records of this account. Afterwards, check the contacts that matter in person.';
+
+  @override
+  String get keysReplaceUpdate => 'Update the app first';
+
+  @override
+  String get keysReplaceUpdateText =>
+      'This account has been used with a newer version of the app. If you replace the key without updating, a new phone will not get back some earlier messages.';
+
+  @override
+  String get keysReplaceMake => 'Make a new key';
+
+  @override
+  String get keysReplaceBackupHeading => 'Back up the new key';
+
+  @override
+  String get keysReplaceBackupIntro =>
+      'It can go in place once you have made a backup and checked it. Choose one of the two ways. Keep the old backup for now, and put the date on both so that you do not mix them up.';
+
+  @override
+  String get keysReplaceWaiting => 'The new key is not in place yet';
+
+  @override
+  String get keysReplaceWaitingText =>
+      'It is only on this phone, and the account still uses the old one. Once you have made a backup of the new key and checked it, it can go in place.';
+
+  @override
+  String get keysReplaceDrop => 'Keep the old key';
+
+  @override
+  String get keysReplaceDropTitle => 'Drop the new key?';
+
+  @override
+  String get keysReplaceDropText =>
+      'The account goes on with the old key. If you have made a backup of the new one, destroy it: it opens nothing, and you could mix it up with the old one.';
+
+  @override
+  String get keysReplaceDropped => 'Nothing was replaced. The old key stays';
+
+  @override
+  String get keysReplaceReady => 'Put the new key in place';
+
+  @override
+  String get keysReplaceReadyText =>
+      'The backup is good. From here on there is no way back.';
+
+  @override
+  String get keysReplaceKeepOld => 'Keep the old backup a little longer';
+
+  @override
+  String get keysReplaceKeepOldText =>
+      'While it is half done, nobody can say which of the two logs in. Destroy the old one when this page says that it is done.';
+
+  @override
+  String get keysReplaceGo => 'Put it in place now';
+
+  @override
+  String get keysReplacing => 'Replacing the key';
+
+  @override
+  String get keysReplacingText =>
+      'It can take a few minutes. Stay online and keep the app open. Until it is done, this phone cannot send encrypted messages.';
+
+  @override
+  String get keysReplacingSubmit => 'Telling the server';
+
+  @override
+  String get keysReplacingIdentity => 'Setting up encryption anew';
+
+  @override
+  String get keysReplacingMessages => 'Moving earlier messages to the new key';
+
+  @override
+  String get keysReplacePause => 'Pause';
+
+  @override
+  String get keysReplaceHalf => 'The key is half replaced';
+
+  @override
+  String get keysReplaceHalfText =>
+      'The server may have got it already, so there is no way back, only on. Until it is done, this phone cannot send encrypted messages. Keep both the new backup and the old one.';
+
+  @override
+  String get keysReplaceGoOn => 'Go on';
+
+  @override
+  String get keysReplaced => 'The new key is in place';
+
+  @override
+  String get keysReplacedText =>
+      'Now only the new backup logs in to this account.';
+
+  @override
+  String get keysReplacedNext => 'What to do next';
+
+  @override
+  String get keysReplacedOld => 'Destroy the old backup';
+
+  @override
+  String get keysReplacedOldText =>
+      'The old 12 words and key files open nothing any more.';
+
+  @override
+  String get keysReplacedFile => 'Make a new backup file';
+
+  @override
+  String get keysReplacedFileText =>
+      'If you have made backup files before, delete them once you have a new one.';
+
+  @override
+  String get keysReplacedContacts => 'Check important contacts in person';
+
+  @override
+  String get keysReplacedContactsText =>
+      'When you meet, scan each other’s codes. Then you both know that nobody is posing as the other.';
+
+  @override
+  String get keysReplaceConflict => 'Somebody was first to replace the key';
+
+  @override
+  String get keysReplaceConflictText =>
+      'The account is theirs now, and nobody can bring it back. The chats on this phone can still be read, so keep what matters. Then tell your contacts some other way that this account is no longer you.';
+
+  @override
+  String get keysReplaceConflictYou => 'Was it you?';
+
+  @override
+  String get keysReplaceConflictYouText =>
+      'Then log out on this phone and log in again with the backup that you made that time.';
+
+  @override
+  String get keysErrorChainFull =>
+      'The key of this account has been replaced 64 times and cannot be replaced again. If you are still worried, only a new account helps.';
+
+  @override
+  String get keysReplaceRowText => 'If somebody may have seen a backup';
+
+  @override
+  String get keysReplaceRowWaiting => 'Not in place yet';
+
+  @override
+  String get keysReplaceRowHalf => 'Half done';
 }

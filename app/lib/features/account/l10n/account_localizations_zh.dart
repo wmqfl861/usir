@@ -639,4 +639,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
     });
     return '这台服务器不再接受$_temp0登录，这个账号又没有别的登录方式。请联系服务器的运营者。';
   }
+
+  @override
+  String get accountNoticeKeyReplacement => '密钥换到一半，发不了加密的消息';
 }
