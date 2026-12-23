@@ -195,5 +195,9 @@
   "commonNoSettings": "打不开手机的设置，请自己到设置里找到 U社。",
   "@commonNoSettings": {
     "description": "After commonOpenSettings, when the settings did not open"
+  },
+  "commonErrorFileNotWritten": "文件没有存成。再试一次，或者换个地方存。",
+  "@commonErrorFileNotWritten": {
+    "description": "The phone could not write a file, though there is room for it: a copy that the user wants to keep somewhere, for example on a memory card."
   }
 }

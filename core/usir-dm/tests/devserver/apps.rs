@@ -335,7 +335,7 @@ impl App {
                 for item in &items {
                     identity.handle(item).await.expect("the provider takes the item");
                 }
-                synced.synced();
+                drop(synced.synced());
             }
         });
         let runs = tokio::spawn(async move { runner.run().await.expect("the engine runs") });

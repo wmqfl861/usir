@@ -559,7 +559,7 @@ check_parts() {
   local -a odd
   for part in "${PARTS[@]}"; do
     [ -e "$HOME_DIR/$part" ] || [ -L "$HOME_DIR/$part" ] ||
-      die "$HOME_DIR/$part 不见了，做不出完整的备份：先用 install.sh 再运行一次。它在另一块磁盘上（它上面的目录是指向那块磁盘的链接）时，先看那块磁盘挂上了没有"
+      die "$HOME_DIR/$part 不见了，做不出完整的备份：先运行一次 sudo usir-admin upgrade。它在另一块磁盘上（它上面的目录是指向那块磁盘的链接）时，先看那块磁盘挂上了没有"
   done
   mapfile -t odd < <(cd "$HOME_DIR" && find "${PARTS[@]}" -path 'secrets/backup_key*' -prune -o \
     ! -type d ! -type f ! -type s -print0 | one_per_line)
@@ -630,7 +630,7 @@ backup() {
   DIRECTORY=$(setting USIR_DIRECTORY_DOMAIN)
   SITE=$(setting USIR_SITE_DOMAIN)
   RECIPIENTS=$HOME_DIR/secrets/backup_recipient
-  [ -s "$RECIPIENTS" ] || die "没有备份用的公钥 $RECIPIENTS：先用新版本的 install.sh 再运行一次"
+  [ -s "$RECIPIENTS" ] || die "没有备份用的公钥 $RECIPIENTS：先运行一次 sudo usir-admin upgrade"
   local own=$HOME_DIR/backups
   install -d -m 0700 "$own"
   own=$(cd "$own" && pwd -P)

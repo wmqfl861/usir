@@ -149,6 +149,15 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'If the account was never registered, the words you have written down are worth nothing.';
 
   @override
+  String keysHereText(String server) {
+    return 'Your account is on $server. Log in with this key; you do not need the 12 words.';
+  }
+
+  @override
+  String get keysHereDropText =>
+      'The account is registered, and this may be the only phone with its key. Without the 12 words, the key file or a backup file, the account is lost once you delete it.';
+
+  @override
   String get keysUnreadableTitle => 'There is a key here that cannot be read';
 
   @override
@@ -230,17 +239,17 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysErrorWaiting =>
-      'There is a key identity on this phone that is not registered yet. Go back to the first page to continue with it or delete it.';
+      'A key is still waiting on this phone. Go back to the first page and continue with it or delete it, then try again.';
 
   @override
-  String get keysArchiveTitle => 'The account’s key is still on this phone';
+  String get keysHereTitle => 'The account’s key is still on this phone';
 
   @override
   String get keysArchiveText =>
       'Log in with it, and the account is yours as before. The messages that cannot be opened are deleted from this phone then, and you get back what a backup file or the server still has.';
 
   @override
-  String get keysArchiveLogIn => 'Log in with this key';
+  String get keysHereLogIn => 'Log in with this key';
 
   @override
   String get keysArchiveStartOver =>
@@ -252,7 +261,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysErrorStoredUnreadable =>
-      'The key on this phone is damaged, too. Log in with your 12 words, your key file or a backup file.';
+      'The key on this phone is damaged. Log in with your 12 words, your key file or a backup file.';
 
   @override
   String get keysBackupFile => 'Save a key file';

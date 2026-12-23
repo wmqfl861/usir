@@ -1620,14 +1620,16 @@ def test_the_way_back_after_a_failed_upgrade(tmp_path: Path) -> None:
     assert moved is not None
     moved_to = moved.group(1)
     assert re.fullmatch(rf"{at}\.failed-\d{{8}}T\d{{6}}Z", moved_to)
-    # In a subshell: the shell stays where install.sh was downloaded.
+    # In a subshell: the shell does not stay in the directory that moves. And with the
+    # script that the upgrade has put there: nobody has to download one (ADR 0022, item 4).
     assert hint == [
-        "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复"
-        "（第二条命令在下载 install.sh 的目录里运行）",
+        "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复",
         f"  (cd {home} && docker compose down) && mv {home} {moved_to}",
-        f"  sudo bash install.sh --restore {moved_to}/backups/before-upgrade/"
+        f"  sudo {moved_to}/bin/upgrade --restore {moved_to}/backups/before-upgrade/"
         f"usir-backup-{DOMAIN}-20261217T040000Z.tar.age \\",
         f"    --backup-key {moved_to}/secrets/backup_key --home {home} --ref {OLD}",
+        "  运行时会提示这一版没有签名，不要紧：装回来的就是升级前的那个提交，"
+        "编号是这台服务器自己记下的",
     ]
     # A version before that cannot restore, or no commit: no --ref, and a note.
     for can_restore, installed in (("0", OLD), ("1", f"{OLD}-modified")):
@@ -2414,7 +2416,7 @@ def test_the_closing_notes_after_new_secrets(tmp_path: Path) -> None:
         (tmp_path / "secrets" / name).write_text("x")
     made = closing_notes(NEW_SECRETS="1", LOGOUT_ALL="1", HOME_DIR=str(tmp_path))
     assert (
-        "再把新的交给 install.sh：SMTP 密码（--smtp-password-file）、"
+        "再把新的交给 sudo usir-admin upgrade：SMTP 密码（--smtp-password-file）、"
         "短信网关的令牌（--sms-token-file）、苹果推送的密钥（--push-apns-key-file）\n"
     ) in made
     assert "旧的密钥解得开" not in made and "logout-all" not in made

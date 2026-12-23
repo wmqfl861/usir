@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
@@ -45,7 +46,9 @@ class AppLockSwitch extends StatelessWidget {
     return SettingSwitch(
       leading: const Icon(Icons.lock_outline),
       title: texts.securityAppLock,
-      subtitle: texts.securityAppLockText,
+      subtitle: defaultTargetPlatform == TargetPlatform.android
+          ? texts.securityAppLockTextAndroid
+          : texts.securityAppLockText,
       value: value ?? false,
       mayChange: (on) => _mayChange(context, on),
       onChange: value == null ? null : (on) => settings.setAppLock(value: on),

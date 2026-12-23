@@ -43,16 +43,16 @@ describe("the notice", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe(
       `${U.missing} ${U.missingWhy(1, 2, "2027-01-10")}`,
     );
-    expect(root.querySelector("details pre")?.textContent).toBe(U.commands);
+    expect(root.querySelector("details pre")?.textContent).toBe(U.command);
     const link = root.querySelector("a");
     expect(link?.href).toBe(U.releasesUrl);
     expect(link?.target).toBe("_blank");
     expect(link?.rel).toBe("noreferrer");
   });
 
-  it("gives the steps and the address of the server's letter to its operator", () => {
+  it("gives the command and the address of the server's letter to its operator", () => {
     const letter = readFileSync(LETTER, "utf8");
-    expect(letter).toContain(`\n${U.commands}\n`);
+    expect(letter).toContain(`\n${U.command}\n`);
     expect(letter).toContain(`\n${U.releasesUrl}\n`);
   });
 

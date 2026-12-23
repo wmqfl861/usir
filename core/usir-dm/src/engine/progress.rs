@@ -149,7 +149,7 @@ impl Core {
         if !self.network.is_online() {
             return Progress::Waits(WaitsFor::Network);
         }
-        if self.defaults_due || self.waits_for_channel(&id) {
+        if self.settings_due || self.waits_for_channel(&id) {
             return Progress::Leaving;
         }
         let no_phone = match self.phones_of(chat) {

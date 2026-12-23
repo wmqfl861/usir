@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
@@ -186,13 +185,10 @@ def test_the_list_of_releases_ends_with_this_one() -> None:
 
 def test_the_email_leads_to_what_is_there() -> None:
     texts = REPO / Path(RELEASE_FILE).parent / "auth" / "texts"
-    links: dict[str, Any] = {}
     for language in ("zh", "en"):
         text = (texts / f"update_email.{language}.txt").read_text(encoding="utf-8")
-        links[language] = re.findall(r"https://\S+", text)
-        assert "\ncurl -fsSLO " in text and "\nsudo bash install.sh\n" in text
-    expected = [f"{RAW}server/deploy/install.sh", f"{PAGE}server/deploy/RELEASES.md"]
-    assert links == {"zh": expected, "en": expected}
-    for link in expected:
-        path = link.removeprefix(RAW).removeprefix(PAGE)
-        assert (REPO / path).is_file()
+        # The one on the server, which knows the keys of the next release. Nobody is sent to
+        # download a script, which would bring keys of its own (ADR 0022, item 4).
+        assert "\n\nsudo usir-admin upgrade\n\n" in text
+        assert re.findall(r"https://\S+", text) == [f"{PAGE}server/deploy/RELEASES.md"]
+    assert (REPO / "server/deploy/RELEASES.md").is_file()

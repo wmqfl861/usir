@@ -123,10 +123,16 @@ class _WelcomePageState extends State<WelcomePage> {
     if (method == LoginMethod.key) await _waitingKey?.look();
   }
 
-  /// Goes on with a key that was made here and is not registered yet, on
-  /// the server that it is for.
+  /// Goes on with the key that waits on this phone, on the server that it is
+  /// for: where its account is there already, that is one login away, and
+  /// otherwise it is registered.
   Future<void> _continueWithWaitingKey(NewKey key) async {
     final auth = CoreScope.of(context).auth();
+    if (key.registered()) {
+      final onLoggedIn = widget.onLoggedIn;
+      await auth.registerKeyIdentity();
+      return onLoggedIn(const LoggedIn(LoginOutcome.existingAccount));
+    }
     final server = await auth.serverInfo(server: key.serverName());
     final backedUp = await key.backedUp();
     if (!mounted) return;

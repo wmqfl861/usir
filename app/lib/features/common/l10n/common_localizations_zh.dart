@@ -137,4 +137,7 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonNoSettings => '打不开手机的设置，请自己到设置里找到 U社。';
+
+  @override
+  String get commonErrorFileNotWritten => '文件没有存成。再试一次，或者换个地方存。';
 }

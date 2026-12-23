@@ -277,9 +277,9 @@ main() {
   DOMAIN=$(value "$HOME_DIR/.env" USIR_DOMAIN)
   SITE_DOMAIN=$(value "$HOME_DIR/.env" USIR_SITE_DOMAIN)
   IMAGE=$(value "$HOME_DIR/.env" USIR_SITE_IMAGE)
-  [ -n "$SITE_DOMAIN" ] || die "这台服务器上没有官网。装上：install.sh --site-domain <域名>" 2
+  [ -n "$SITE_DOMAIN" ] || die "这台服务器上没有官网。装上：sudo usir-admin upgrade --site-domain <域名>" 2
   docker image inspect "$IMAGE" >/dev/null 2>&1 ||
-    die "这台机器上没有构建官网用的镜像${IMAGE:+ $IMAGE}：把 install.sh 再运行一次"
+    die "这台机器上没有构建官网用的镜像${IMAGE:+ $IMAGE}：再运行一次 sudo usir-admin upgrade"
   local site=$HOME_DIR/data/site
   GIVEN=$site/given WWW=$site/www
   exec 9>"$site/.lock"

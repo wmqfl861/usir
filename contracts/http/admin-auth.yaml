@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes, configuration, login passphrases and updates
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -330,9 +330,10 @@ paths:
       description: >
         Nobody else tells the operator of a self-hosted server that a hole was closed
         (docs/adr/0019-newer-versions.md), so the backend shows it on every page while
-        newer.security is true, together with how to upgrade: run install.sh again. It
-        may show any other newer version less prominently. The server asks once a day, so
-        the answer is up to a day old, and it does not ask again because of this call.
+        newer.security is true, together with how to upgrade: sudo usir-admin upgrade, on
+        the server itself. It may show any other newer version less prominently. The
+        server asks once a day, so the answer is up to a day old, and it does not ask
+        again because of this call.
       security: [{adminSession: []}]
       responses:
         '200':
