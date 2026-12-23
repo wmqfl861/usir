@@ -449,6 +449,13 @@ impl FakeServer {
         user
     }
 
+    /// Test control: lets the owner of `user` in, as at the end of a login:
+    /// for tests that are not about how somebody logs in. Makes the account
+    /// when it is not there.
+    pub fn let_in(&self, user: &UserId) -> LoginResult {
+        self.api(None).log_in(user, false)
+    }
+
     /// Test control: `user` owns `count` communities, which keep the account
     /// from being deleted.
     pub fn set_owned_communities(&self, user: &UserId, count: i64) {

@@ -15,7 +15,8 @@ use super::*;
 use crate::SystemClock;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, BOB, Phone, Then, World, by_mail, devices_of, eventually, has_note, list, stands, take_note,
+    ALICE, BOB, KEY, KEY_NAME, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
+    stands, take_note,
 };
 
 /// The server's word that the login of `account` is over.
@@ -107,7 +108,7 @@ async fn logging_out_keeps_the_messages_or_nothing() {
     assert_eq!(stands(&account), (Phase::SignedOut, None));
     assert_eq!(account.state().account, None);
     assert_eq!(phone.places(), (0, 0, 0));
-    let nothing = json!({ "v": 1, "account": null, "ended": null, "devices": [] });
+    let nothing = json!({ "v": 1, "account": null, "ended": null, "devices": [], "forget_key": null });
     assert_eq!(phone.written(), nothing);
 
     // From a login everything goes at once, and it goes without the server.
@@ -449,6 +450,98 @@ async fn a_deleted_account_says_so() {
     assert!(has_note(&account).await);
 }
 
+/// A phone with a key identity: its key is there, and messages.
+async fn keys_phone(world: &World) -> (Phone, Account) {
+    let phone = Phone::new(world);
+    let account = phone.open().await;
+    phone.put_key(KEY).await;
+    let granted = world.grant_key();
+    let entered = account.enter(&world.address(), &granted, &LoginIdentity::Key).await;
+    entered.unwrap();
+    take_note(&account).await;
+    (phone, account)
+}
+
+#[tokio::test]
+async fn the_key_of_a_key_identity_leaves_the_phone_with_the_login() {
+    for keep in [false, true] {
+        let world = World::new();
+        let (phone, account) = keys_phone(&world).await;
+        assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
+        let after = match keep {
+            true => (Phase::ReadOnly, Some(Reason::LoggedOut)),
+            false => (Phase::SignedOut, None),
+        };
+        account.log_out(keep).await.unwrap();
+        assert_eq!((stands(&account), phone.key().await), (after, None));
+
+        // The secure storage does not do it at first.
+        let (phone, account) = keys_phone(&World::new()).await;
+        phone.fail_at("delete identity.key");
+        account.log_out(keep).await.unwrap_err();
+        let its_key = Some(key_identity(KEY));
+        assert_eq!((stands(&account), phone.key().await), (after, its_key.clone()));
+        phone.close(account).await;
+        let account = phone.open().await;
+        assert_eq!((stands(&account), phone.key().await), (after, its_key));
+        phone.close(account).await;
+        phone.drop_hook();
+        let account = phone.open().await;
+        assert_eq!((stands(&account), phone.key().await), (after, None));
+
+        // Once it is done, it is not done to the next key.
+        phone.close(account).await;
+        phone.put_key(KEY).await;
+        phone.open().await;
+        assert!(phone.key().await.is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_is_over_can_still_be_logged_out() {
+    let world = World::new();
+    let (phone, account) = keys_phone(&world).await;
+    let (device, refusal) = {
+        world.server.matrix().expire_logins(&key_identity(KEY));
+        refusal(&account).await
+    };
+    account.refused(&device, &refusal).await;
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    // The server alone does not take the key away: it may be all there is.
+    assert!(phone.key().await.is_some());
+    account.log_out(true).await.unwrap();
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
+    assert_eq!((phone.key().await, phone.places()), (None, (1, 0, 1)));
+    assert!(has_note(&account).await);
+}
+
+#[tokio::test]
+async fn only_the_key_of_the_account_goes_with_it() {
+    // Made for a new account, and then the user logged in another way.
+    let world = World::new();
+    let other = [8; 16];
+    let (phone, account) = alices_phone(&world).await;
+    phone.put_key(other).await;
+    account.log_out(false).await.unwrap();
+    assert_eq!(phone.key().await, Some(key_identity(other)));
+    let (phone, account) = keys_phone(&world).await;
+    phone.put_key(other).await;
+    account.log_out(false).await.unwrap();
+    assert_eq!(phone.key().await, Some(key_identity(other)));
+
+    // The same one again, before the old one has been deleted.
+    let (phone, account) = keys_phone(&world).await;
+    phone.fail_at("delete identity.key");
+    account.log_out(false).await.unwrap_err();
+    phone.drop_hook();
+    let granted = world.grant_key();
+    let entered = account.enter(&world.address(), &granted, &LoginIdentity::Key).await;
+    entered.unwrap();
+    phone.close(account).await;
+    assert_eq!(stands(&phone.open().await).0, Phase::SignedIn);
+    assert_eq!(phone.key().await, Some(key_identity(KEY)));
+}
+
 /// What can happen to the data of an account, and what this phone says then.
 type Damage = (&'static str, fn(&Phone), Reason, /* The account is known. */ bool);
 
@@ -513,7 +606,7 @@ const DAMAGES: [Damage; 7] = [
 async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
     for (what, damage, reason, known) in DAMAGES {
         let world = World::new();
-        let (phone, account) = alices_phone(&world).await;
+        let (phone, account) = keys_phone(&world).await;
         let before = account.state().account;
         phone.close(account).await;
         damage(&phone);
@@ -523,7 +616,9 @@ async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
         let unavailable = (Phase::ArchiveUnavailable, Some(reason));
         assert_eq!(stands(&account), unavailable, "{what}");
         assert_eq!(account.state().account, before.filter(|_| known), "{what}");
-        assert_eq!(account.login_identity().await.unwrap(), None, "{what}");
+        // Its key is not in the archive.
+        let identity = account.login_identity().await.unwrap();
+        assert_eq!(identity, Some(LoginIdentity::Key), "{what}");
         account.log_out(true).await.unwrap();
         let refused = world.log_in(&account, ALICE).await.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::InvalidInput, "{what}");
@@ -532,16 +627,15 @@ async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
         let account = phone.open().await;
         assert_eq!(stands(&account), unavailable, "{what}");
 
-        // The key of a key identity is not in the archive. The user goes on
-        // with it, and what is left goes only then.
-        let granted = world.grant(ALICE).await;
+        // The user goes on with it, and what is left goes only then.
+        let granted = world.grant_key();
         phone.fail_at("put matrix.");
         let entered = account.enter(&world.address(), &granted, &LoginIdentity::Key).await;
         assert!(entered.is_err(), "{what}");
         assert_eq!(stands(&account), unavailable, "{what}");
         assert_eq!(phone.places(), places, "{what}");
         phone.drop_hook();
-        let granted = world.grant(ALICE).await;
+        let granted = world.grant_key();
         let entered = account.enter(&world.address(), &granted, &LoginIdentity::Key).await;
         if reason == Reason::ArchiveTooNew {
             assert_eq!(entered.unwrap_err().kind, ErrorKind::InvalidInput, "{what}");
@@ -553,7 +647,7 @@ async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
             let expected = if known { Phase::SignedIn } else { Phase::TakeoverPending };
             assert_eq!(stands(&account), (expected, None), "{what}");
             assert!(!has_note(&account).await, "{what}");
-            eventually(|| phone.places() == (1, 1, 2)).await;
+            eventually(|| phone.places() == (1, 1, 3)).await;
         }
 
         // Or they start over.
@@ -563,6 +657,21 @@ async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
         phone.close(account).await;
         assert_eq!(phone.open().await.state().phase, Phase::SignedOut, "{what}");
     }
+
+    // Whether they can go on with the key.
+    let world = World::new();
+    let (phone, account) = keys_phone(&world).await;
+    phone.close(account).await;
+    lose_secret(&phone, "archive");
+    let account = phone.open().await;
+    phone.put_key([8; 16]).await;
+    assert_eq!(account.login_identity().await.unwrap(), None);
+    // One that cannot be read shows that when it is used.
+    let damaged = SecretBytes::new(b"?".to_vec());
+    phone.edge.secrets.put(KEY_NAME, damaged).await.unwrap();
+    assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
+    phone.edge.secrets.delete(KEY_NAME).await.unwrap();
+    assert_eq!(account.login_identity().await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -792,7 +901,7 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
         let mut steps = Vec::new();
         loop {
             let world = World::new();
-            let (phone, account) = alices_phone(&world).await;
+            let (phone, account) = keys_phone(&world).await;
             let log_out = {
                 let account = account.clone();
                 async move { account.log_out(keep).await }
@@ -801,6 +910,7 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
                 break;
             };
             let account = cut.open().await;
+            assert_eq!(cut.key().await, None, "{step}");
             if keep {
                 assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)), "{step}");
                 assert!(has_note(&account).await, "{step}");
@@ -811,6 +921,6 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        assert_eq!(steps.len(), if keep { 2 } else { 4 }, "{steps:?}");
+        assert_eq!(steps.len(), if keep { 4 } else { 6 }, "{steps:?}");
     }
 }

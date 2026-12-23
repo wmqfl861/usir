@@ -30,6 +30,16 @@ pub(super) struct AccountFile {
     /// count on them; the latest is at the end. A login of this phone does
     /// not take the account over from one of these.
     pub(super) devices: Vec<DeviceId>,
+    /// The user has logged out, and the key of their key identity is still to
+    /// be deleted.
+    pub(super) forget_key: Option<KeyToForget>,
+}
+
+/// A key in the secure storage that is to go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct KeyToForget {
+    /// Whose it is; `None` when nobody could tell any more, and any key goes.
+    pub(super) user_id: Option<UserId>,
 }
 
 /// The account on this phone.
@@ -133,6 +143,7 @@ mod tests {
             }),
             ended: None,
             devices: vec![DeviceId::new("ABCDEFGH")],
+            forget_key: None,
         }
     }
 
@@ -149,9 +160,23 @@ mod tests {
             },
             "ended": null,
             "devices": ["ABCDEFGH"],
+            "forget_key": null,
         });
         assert_eq!(serde_json::from_slice::<Value>(&file().to_json()).unwrap(), written);
         assert_eq!(AccountFile::from_json(&file().to_json()), Ok(file()));
+
+        for user_id in [None, Some("@k:example.org")] {
+            let logged_out = AccountFile {
+                forget_key: Some(KeyToForget {
+                    user_id: user_id.map(UserId::new),
+                }),
+                ..AccountFile::default()
+            };
+            let written = json!({
+                "v": 1, "account": null, "ended": null, "devices": [], "forget_key": { "user_id": user_id },
+            });
+            assert_eq!(serde_json::from_slice::<Value>(&logged_out.to_json()).unwrap(), written);
+        }
 
         for (reason, name) in [
             (Reason::LoggedOut, "logged_out"),
@@ -164,7 +189,7 @@ mod tests {
                 ended: Some(reason),
                 ..AccountFile::default()
             };
-            let written = json!({ "v": 1, "account": null, "ended": name, "devices": [] });
+            let written = json!({ "v": 1, "account": null, "ended": name, "devices": [], "forget_key": null });
             assert_eq!(serde_json::from_slice::<Value>(&ended.to_json()).unwrap(), written);
         }
     }

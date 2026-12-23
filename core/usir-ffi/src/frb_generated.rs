@@ -9239,6 +9239,7 @@ const _: fn() = || {
         let _: Option<i64> = ErrorParams.limit_bytes;
         let _: Option<i64> = ErrorParams.used_bytes;
         let _: Option<i64> = ErrorParams.max_bytes;
+        let _: Option<bool> = ErrorParams.soft_logout;
     }
     {
         let UsirError = None::<crate::api::error::UsirError>.unwrap();
@@ -11358,6 +11359,7 @@ impl SseDecode for crate::api::error::ErrorParams {
         let mut var_limitBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_usedBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_maxBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_softLogout = <Option<bool>>::sse_decode(deserializer);
         return crate::api::error::ErrorParams {
             limit: var_limit,
             max: var_max,
@@ -11367,6 +11369,7 @@ impl SseDecode for crate::api::error::ErrorParams {
             limit_bytes: var_limitBytes,
             used_bytes: var_usedBytes,
             max_bytes: var_maxBytes,
+            soft_logout: var_softLogout,
         };
     }
 }
@@ -16149,6 +16152,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::error::ErrorParams
             self.0.limit_bytes.into_into_dart().into_dart(),
             self.0.used_bytes.into_into_dart().into_dart(),
             self.0.max_bytes.into_into_dart().into_dart(),
+            self.0.soft_logout.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -20049,6 +20053,7 @@ impl SseEncode for crate::api::error::ErrorParams {
         <Option<i64>>::sse_encode(self.limit_bytes, serializer);
         <Option<i64>>::sse_encode(self.used_bytes, serializer);
         <Option<i64>>::sse_encode(self.max_bytes, serializer);
+        <Option<bool>>::sse_encode(self.soft_logout, serializer);
     }
 }
 

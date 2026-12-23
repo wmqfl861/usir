@@ -11,9 +11,9 @@
 //! come from it and the defining work packages fill in their functions.
 //! The rules for writing them are in [`api`]. Everything outside `api` is
 //! invisible to the bindings: [`selfcheck`] behind the self-check function,
-//! `core` with the state the interface objects share, `task` with the
-//! inside of a task handle, `measure` behind the diagnostics. Owned by wp0
-//! until 0B is done, then by WP3.
+//! `core` with the state the interface objects share, `session` between the
+//! login in `usir-core` and that of C1, `task` with the inside of a task
+//! handle, `measure` behind the diagnostics. Owned by WP3.
 
 pub mod api;
 mod core;
@@ -21,4 +21,5 @@ mod core;
 mod frb_generated;
 mod measure;
 pub mod selfcheck;
+mod session;
 mod task;

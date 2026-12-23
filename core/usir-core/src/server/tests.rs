@@ -659,11 +659,19 @@ async fn what_a_server_says_about_itself() {
     about["retention"] = json!({ "community_days_default": 90, "community_days_min": -1, "dm_days": "ten" });
     about["limits"] = json!({ "members": 5000, "channels": 1.5, "of_a_newer_server": 1 });
     about["relay"] = json!({ "available": true, "max_file_bytes": 209_715_200 });
-    about["announcements"] = json!([
-        { "id": "second", "ts": 2, "title": "Title", "body": "Text", "lang": "zh" },
-        { "id": "without a text", "ts": 2 },
-        { "id": "first", "ts": 1, "body": "Text" },
-    ]);
+    let id = |n: usize| format!("{n:022}");
+    let mut announcements = vec![
+        json!({ "id": id(1), "ts": 20, "title": "Title", "body": "Text", "lang": "zh" }),
+        json!({ "id": id(2), "ts": 19 }),
+        json!({ "id": "no id of ours", "ts": 18, "body": "Text" }),
+        json!({
+            "id": id(3), "ts": 17, "title": "T\u{7}itle\n".repeat(100), "lang": "z\u{301}",
+            "body": format!("One\r\n\tTwo\u{1b}[1m{}", "\u{7532}".repeat(10_000)),
+        }),
+        json!({ "id": id(4), "ts": 16, "title": "\n", "body": "Text" }),
+    ];
+    announcements.extend((5..30).map(|n| json!({ "id": id(n), "ts": 1, "body": "Text" })));
+    about["announcements"] = json!(announcements);
     let server = TestServer::always(reply(200, about)).await;
     let info = server.api(None).server_info().await.unwrap();
     assert_eq!(info.version.len(), 64);
@@ -684,9 +692,17 @@ async fn what_a_server_says_about_itself() {
         (Some(90), None, None)
     );
     assert_eq!((info.limits.members, info.limits.channels), (Some(5000), None));
-    let announcements: Vec<_> = info.announcements.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(announcements, ["second", "first"]);
-    assert_eq!(info.announcements[0].language.as_deref(), Some("zh"));
+    let ids: Vec<_> = info.announcements.iter().map(|a| a.id.clone()).collect();
+    assert_eq!(ids, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(id));
+    let [plain, long, untitled, ..] = &info.announcements[..] else {
+        panic!("{ids:?}");
+    };
+    assert_eq!((plain.title.as_deref(), plain.body.as_str()), (Some("Title"), "Text"));
+    assert_eq!(plain.language.as_deref(), Some("zh"));
+    assert_eq!(long.title.as_ref().unwrap(), &"Title".repeat(40));
+    assert!(long.body.starts_with("One\n\tTwo[1m\u{7532}"), "{}", long.body);
+    assert_eq!((long.body.chars().count(), &long.language), (10_000, &None));
+    assert_eq!(untitled.title, None);
 
     // It has moved, and somebody else is there now.
     let server = TestServer::always(reply(200, self::info("other.example.org"))).await;

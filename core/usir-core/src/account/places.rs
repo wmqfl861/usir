@@ -21,18 +21,18 @@
 //! as a new installation, which starts by deleting every secret
 //! (docs/adr/0018).
 
-use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use usir_store::{ArchiveConfig, SqlArchive};
-use usir_types::archive::codes;
-use usir_types::{ErrorKind, Result, Rng, SecretStore, UsirError};
+use usir_types::{Result, Rng, SecretStore};
 
 use super::Reason;
 use super::file::AccountFile;
+use crate::disk::{blocking, replace};
 
 /// The file that says which account is here.
 const FILE: &str = "account.json";
@@ -195,11 +195,10 @@ impl Places {
         }
     }
 
-    /// Replaces `account.json`. After a power cut there is the old one or the
-    /// new one, and after this has succeeded always the new one.
+    /// Replaces `account.json`, in one step.
     pub(super) async fn write(&self, file: &AccountFile) -> Result<()> {
         let (path, bytes) = (self.data_dir.join(FILE), file.to_json());
-        blocking("write the account down", move || replace(&path, &bytes, File::create)).await
+        blocking("write the account down", move || replace(&path, &bytes)).await
     }
 
     /// Removes `place` and all that is in it.
@@ -251,41 +250,5 @@ impl Places {
             Ok(places)
         })
         .await
-    }
-}
-
-/// Runs what waits for the disk where that holds nothing up.
-pub(crate) async fn blocking<T: Send + 'static>(
-    step: &'static str,
-    work: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> Result<T> {
-    let done = tokio::task::spawn_blocking(work).await;
-    match done.map_err(|_| UsirError::internal(format!("{step}: stopped")))? {
-        Ok(done) => Ok(done),
-        // As the archive says it, which the app has a text for.
-        Err(e) if e.kind() == io::ErrorKind::StorageFull => Err(UsirError::new(
-            ErrorKind::Conflict,
-            codes::STORAGE_FULL,
-            format!("{step}: no space left"),
-        )),
-        // The path stays out.
-        Err(e) => Err(UsirError::internal(format!("{step}: {}", e.kind()))),
-    }
-}
-
-/// Puts `bytes` in the place of the file at `path`, in one step: first a new
-/// file beside it, which `create` makes, and once that is on the disk it gets
-/// the name.
-pub(crate) fn replace(path: &Path, bytes: &[u8], create: fn(PathBuf) -> io::Result<File>) -> io::Result<()> {
-    let new = path.with_extension("new");
-    let mut file = create(new.clone())?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&new, path)?;
-    // The name is in the directory.
-    match path.parent() {
-        Some(dir) => File::open(dir)?.sync_all(),
-        None => Ok(()),
     }
 }

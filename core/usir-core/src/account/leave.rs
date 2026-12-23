@@ -5,11 +5,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use usir_security::stored_key;
 use usir_types::clock::timeout;
 use usir_types::{DeviceId, Result, UsirError};
 
-use super::file::AccountFile;
-use super::{Inner, Login, Phase, Reason, State};
+use super::file::{AccountFile, KeyToForget};
+use super::{Inner, Known, Login, Phase, Reason, State};
 
 /// How long the server has for taking note that this phone has logged out.
 const LOG_OUT_LIMIT: Duration = Duration::from_secs(30);
@@ -22,15 +23,20 @@ impl Inner {
         let taking_over = now.phase == Phase::TakeoverPending;
         let keep = match now.phase {
             Phase::SignedOut => return Ok(()),
-            // The login is over already, and nothing is to be deleted.
-            Phase::ReadOnly | Phase::ArchiveUnavailable if keep_messages => return Ok(()),
-            Phase::ReadOnly | Phase::ArchiveUnavailable => false,
+            // There is nothing to read, and nothing is to be deleted.
+            Phase::ArchiveUnavailable if keep_messages => return Ok(()),
             // What has come over so far stays only with what was here.
             Phase::TakeoverPending => keep_messages && had_messages(held.as_ref()),
-            Phase::SignedIn => keep_messages,
+            Phase::SignedIn | Phase::ReadOnly | Phase::ArchiveUnavailable => keep_messages,
         };
 
         let mut file = held.clone().unwrap_or_default();
+        // Where nobody can tell any more which account it was, it may have
+        // been one with a key.
+        if now.account.as_ref().is_none_or(Known::is_key_identity) {
+            let user_id = now.account.as_ref().map(|known| known.user_id.clone());
+            file.forget_key = Some(KeyToForget { user_id });
+        }
         let login = match (now.login.clone(), &file.account) {
             // The server still has this phone.
             (None, Some(entry)) if now.reason == Some(Reason::LogInAgain) => match &entry.device {
@@ -41,6 +47,8 @@ impl Inner {
         };
         file.ended = match (taking_over, keep) {
             (true, _) => Some(Reason::TakeoverEnded),
+            // Logging out does not bring it back.
+            (false, true) if now.reason == Some(Reason::AccountDeleted) => now.reason,
             (false, true) => Some(Reason::LoggedOut),
             (false, false) => None,
         };
@@ -59,7 +67,19 @@ impl Inner {
         if let Some(login) = login {
             self.log_out_at_server(login);
         }
-        self.places.sweep(&file).await
+        let forgotten = self.forget_key(&mut held).await;
+        self.places.sweep(&file).await.and(forgotten)
+    }
+
+    /// Deletes the key of a user who has logged out, if that is still to be
+    /// done.
+    pub(super) async fn forget_key(&self, held: &mut Option<AccountFile>) -> Result<()> {
+        let Some(mut file) = held.clone() else { return Ok(()) };
+        let Some(key) = file.forget_key.take() else {
+            return Ok(());
+        };
+        stored_key::delete(&*self.secrets, key.user_id.as_ref()).await?;
+        self.commit(held, file).await
     }
 
     /// See [`super::Account::refused`].

@@ -11,6 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use usir_security::seed::IdentitySeed;
+use usir_security::{account_id, stored_key};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
@@ -18,7 +20,7 @@ use usir_testkit::server_api::{FakeServer, FakeServers, solve};
 use usir_types::archive::Mutation;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
-use usir_types::{Archive, Clock, DeviceId, Result, SecretBytes, SecretStore, ServerApi, Servers, UsirError};
+use usir_types::{Archive, Clock, DeviceId, Result, SecretBytes, SecretStore, ServerApi, Servers, UserId, UsirError};
 
 use crate::SystemClock;
 use crate::account::{Account, Login, LoginIdentity, Parts, Phase, Reason};
@@ -70,6 +72,11 @@ impl World {
         api.verify_code(&sent.session, &code, None).await.unwrap()
     }
 
+    /// The server lets the key identity of [`Phone::put_key`] in.
+    pub(crate) fn grant_key(&self) -> LoginResult {
+        self.server.let_in(&key_identity(KEY))
+    }
+
     /// Logs the phone of `account` in as the owner of `email`.
     pub(crate) async fn log_in(&self, account: &Account, email: &str) -> Result<()> {
         let granted = self.grant(email).await;
@@ -81,6 +88,18 @@ pub(crate) fn by_mail(email: &str) -> LoginIdentity {
     LoginIdentity::Email {
         address: email.to_owned(),
     }
+}
+
+/// The seed of a key identity.
+pub(crate) const KEY: [u8; 16] = [7; 16];
+
+/// Where its key is in the secure storage.
+pub(crate) const KEY_NAME: &str = "identity.key";
+
+/// The account of the key identity with that seed.
+pub(crate) fn key_identity(seed: [u8; 16]) -> UserId {
+    let key = IdentitySeed::from_bytes(seed).identity_key().public_key();
+    UserId::new(account_id::user_id(&account_id::key_localpart(&key), NAME).unwrap())
 }
 
 /// What a test makes of a step that the phone takes: before and after each
@@ -232,6 +251,20 @@ impl Phone {
 
     pub(crate) fn written(&self) -> Value {
         serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
+    }
+
+    /// Puts the key of the key identity `seed` into the secure storage.
+    pub(crate) async fn put_key(&self, seed: [u8; 16]) {
+        let public = json!({ "chain": [], "user_id": key_identity(seed) });
+        let key = [&[1], &seed[..], public.to_string().as_bytes()].concat();
+        let kept = self.edge.secrets.put(KEY_NAME, SecretBytes::new(key)).await;
+        kept.unwrap();
+        assert_eq!(self.key().await, Some(key_identity(seed)));
+    }
+
+    /// Whose key is in the secure storage.
+    pub(crate) async fn key(&self) -> Option<UserId> {
+        stored_key::account(&*self.edge).await.unwrap()
     }
 
     /// The one place of `kind`, and the name of its secret.

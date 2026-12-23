@@ -9,7 +9,7 @@ use std::sync::Arc;
 use usir_types::archive::Mutation;
 use usir_types::error::codes as error_codes;
 use usir_types::server_api::{LoginResult, ServerAddress};
-use usir_types::{Archive, ErrorKind, Result, UsirError};
+use usir_types::{Archive, ErrorKind, Result, UserId, UsirError};
 
 use super::file::{AccountFile, DeviceEntry, Entry, PendingTakeover};
 use super::places::{Kind, Place};
@@ -25,28 +25,31 @@ struct Entered {
 }
 
 impl State {
-    /// Whether somebody can log in to an account on `server` here, as
-    /// `identity`: see [`super::Account::enter`].
-    pub(super) fn may_enter(&self, server: &ServerAddress, identity: &LoginIdentity) -> Result<()> {
+    /// See [`super::Account::may_enter`].
+    pub(super) fn may_enter(
+        &self,
+        server: &ServerAddress,
+        user_id: Option<&UserId>,
+        identity: &LoginIdentity,
+    ) -> Result<()> {
         match (self.phase, self.reason) {
             (Phase::SignedOut | Phase::ReadOnly, _) => {}
             (Phase::ArchiveUnavailable, Some(Reason::ArchiveKeyMissing | Reason::ArchiveDamaged))
                 if *identity == LoginIdentity::Key => {}
             _ => return Err(UsirError::invalid_input("there is an account on this phone")),
         }
-        match &self.account {
-            Some(known) if known.server.name != server.name => Err(other_account()),
-            _ => Ok(()),
+        let is_other = |known: &Known| {
+            known.server.name != server.name || user_id.is_some_and(|user_id| *user_id != known.user_id)
+        };
+        match self.account.as_ref().is_some_and(is_other) {
+            true => Err(UsirError::new(
+                ErrorKind::Conflict,
+                codes::OTHER_ACCOUNT,
+                "the login is for another account than the one on this phone",
+            )),
+            false => Ok(()),
         }
     }
-}
-
-fn other_account() -> UsirError {
-    UsirError::new(
-        ErrorKind::Conflict,
-        codes::OTHER_ACCOUNT,
-        "the login is for another account than the one on this phone",
-    )
 }
 
 impl Inner {
@@ -59,20 +62,15 @@ impl Inner {
     ) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        now.may_enter(&server, &identity)?;
-        if now
-            .account
-            .as_ref()
-            .is_some_and(|known| known.user_id != granted.user_id)
-        {
-            return Err(other_account());
-        }
+        now.may_enter(&server, Some(&granted.user_id), &identity)?;
 
         // Should the app be stopped before the login is complete, the server
         // has a device that is nobody else's. A file that cannot be read
         // stays as it is until then.
         let mut file = held.clone().unwrap_or_default();
         file.remember(&granted.device_id);
+        // The key that is here now is that of this login.
+        file.forget_key.take_if(|_| identity == LoginIdentity::Key);
         if held.is_some() {
             self.commit(&mut held, file.clone()).await?;
         }

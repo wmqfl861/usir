@@ -196,7 +196,7 @@ async fn key_login(h: &dyn ServerHarness, key: &dyn TestKey) -> KeyLogin {
 }
 
 /// Makes the account of `key`.
-async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = KeyLogin {
         answer: Some(solved(h, LoginMethod::Key).await),
         ..key_login(h, key).await
@@ -207,7 +207,7 @@ async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResu
 }
 
 /// Another login to the account of `key`.
-async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = key_login(h, key).await;
     let result = h.server().verify_key(&login).await.expect("an account");
     assert!(!result.new_account);

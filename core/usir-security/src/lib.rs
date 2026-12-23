@@ -34,7 +34,8 @@
 //!   wrote one (`backup.md`).
 //!
 //! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
-//! signed-in device.
+//! signed-in device; [`stored_key`] is about its key where there is no such
+//! device.
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,
@@ -66,6 +67,7 @@ pub mod sealed;
 pub mod seed;
 mod signed;
 pub mod signing;
+pub mod stored_key;
 
 /// Canonical JSON. It is in `usir-types`, because `usir-matrix` reads the
 /// transition secret of a key rotation with it too.

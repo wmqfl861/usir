@@ -4,13 +4,16 @@
 //! ([`HttpServers`]) and the server modules of the local development server:
 //! real puzzles, real signatures, codes from the mail inbox and from the
 //! stand-in for text messages, identity tokens from those for Google and
-//! Apple, and Matrix devices that log in with the result.
+//! Apple, and Matrix devices that log in with the result. And the account on a
+//! phone ([`account`]) with that server.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 //! `USIR_DEV_HOMESERVER`, `USIR_DEV_FAKES` and `USIR_DEV_MAILPIT` point the
 //! tests elsewhere. Every test uses new accounts, because the server keeps
 //! its data.
+
+mod account;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};

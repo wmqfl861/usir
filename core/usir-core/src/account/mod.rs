@@ -30,6 +30,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, Notify, watch};
+use usir_security::account_id::{self, AccountKind};
+use usir_security::stored_key;
 use usir_store::SqlArchive;
 use usir_types::archive::codes as archive_codes;
 use usir_types::matrix::{Device, Devices};
@@ -124,6 +126,12 @@ pub struct Known {
     pub server: ServerAddress,
     /// The account.
     pub user_id: UserId,
+}
+
+impl Known {
+    fn is_key_identity(&self) -> bool {
+        account_id::parse(self.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key)
+    }
 }
 
 /// A login of this phone: it holds as long as [`State::login`] has it.
@@ -264,15 +272,17 @@ impl Account {
             awake: Arc::default(),
         });
         let mut held = inner.file.lock().await;
-        match inner.places.read().await? {
+        let state = match inner.places.read().await? {
             Ok(file) => {
-                inner.state.send_replace(inner.look_at(&file).await?);
+                let state = inner.look_at(&file).await?;
                 *held = Some(file);
+                // When this fails, the next start tries again.
+                let _ = inner.forget_key(&mut held).await;
+                state
             }
-            Err(reason) => {
-                inner.state.send_replace(State::unavailable(None, reason));
-            }
-        }
+            Err(reason) => State::unavailable(None, reason),
+        };
+        inner.state.send_replace(state);
         drop(held);
         inner.sweep_soon();
         inner.hold_takeover(false);
@@ -303,10 +313,25 @@ impl Account {
         move || inner.strong_count() == 0
     }
 
-    /// How the account logs in; `None` when there is none, and when its
-    /// archive cannot be opened.
+    /// How the account logs in; `None` when there is none. When its archive
+    /// cannot be opened, this is [`LoginIdentity::Key`] as long as the phone
+    /// still has the key of its key identity, and `None` otherwise.
     pub async fn login_identity(&self) -> Result<Option<LoginIdentity>> {
-        let archive = self.inner.state.borrow().archive.clone();
+        let State {
+            phase,
+            account,
+            archive,
+            ..
+        } = self.state();
+        if phase == Phase::ArchiveUnavailable {
+            let is_its_key = match stored_key::account(&*self.inner.secrets).await {
+                Ok(Some(owner)) => account.is_none_or(|known| known.user_id == owner),
+                Ok(None) => false,
+                // It is here, and logging in with it says what is wrong.
+                Err(_) => account.is_none_or(|known| known.is_key_identity()),
+            };
+            return Ok(is_its_key.then_some(LoginIdentity::Key));
+        }
         let Some(archive) = archive else { return Ok(None) };
         let written = archive.setting(LOGIN_IDENTITY).await?;
         Ok(written.and_then(|written| serde_json::from_value(written).ok()))
@@ -314,10 +339,10 @@ impl Account {
 
     /// Whether [`Self::enter`] is open to an account on `server` with
     /// `identity`, as far as that can be told before the login; fails as it
-    /// does. To be asked before something that counts only once is used, such
-    /// as a code.
-    pub fn may_enter(&self, server: &ServerAddress, identity: &LoginIdentity) -> Result<()> {
-        self.inner.state.borrow().may_enter(server, identity)
+    /// does. `user_id` is the account, where that is known already. To be
+    /// asked before something that counts only once is used, such as a code.
+    pub fn may_enter(&self, server: &ServerAddress, user_id: Option<&UserId>, identity: &LoginIdentity) -> Result<()> {
+        self.inner.state.borrow().may_enter(server, user_id, identity)
     }
 
     /// Logs this phone in with what `server` gave for it, and makes the

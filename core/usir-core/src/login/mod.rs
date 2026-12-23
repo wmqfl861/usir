@@ -177,19 +177,22 @@ impl Logins {
     /// Does `request`, which goes with the answer to a puzzle of `server` for
     /// `method`: the one that waits, else one that is solved now. When the
     /// server does not take that one any more, once more with another.
-    pub async fn with_human_check<T>(
+    pub async fn with_human_check<T, F>(
         &self,
         server: &dyn ServerApi,
         method: LoginMethod,
-        request: impl AsyncFn(&ChallengeAnswer) -> Result<T>,
-    ) -> Result<T> {
+        request: impl Fn(ChallengeAnswer) -> F,
+    ) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
         let mut again = true;
         loop {
             let check = self.human_check(server, method).await?;
             let answer = check.answer().await?;
             // Nobody else gets the same one meanwhile.
             self.state().human_check.take_if(|waiting| waiting.is(&check));
-            let result = request(&answer).await;
+            let result = request(answer).await;
             let Err(error) = &result else { return result };
             match error.code.as_str() {
                 USIR_AUTH_CHALLENGE_INVALID if again => again = false,
@@ -214,15 +217,13 @@ impl Logins {
         let server = self.server(server).await?;
         let invite_code = invite_code.map(str::trim).filter(|code| !code.is_empty());
         let asked = self.inner.clock.now();
-        let sent = self
-            .with_human_check(&*server, to.method(), async |answer| {
-                server.send_code(&to, answer, invite_code).await
-            })
-            .await
-            .map_err(|error| match error.code.as_str() {
-                error_codes::M_INVALID_PARAM => address::invalid(),
-                _ => error,
-            })?;
+        let (api, address) = (&*server, &to);
+        let request = |answer| async move { api.send_code(address, &answer, invite_code).await };
+        let sent = self.with_human_check(api, to.method(), request).await;
+        let sent = sent.map_err(|error| match error.code.as_str() {
+            error_codes::M_INVALID_PARAM => address::invalid(),
+            _ => error,
+        })?;
         let login = {
             let mut state = self.state();
             let same = state
@@ -261,7 +262,7 @@ impl Logins {
             CodeAddress::Email(address) => LoginIdentity::Email { address },
             CodeAddress::Phone(number) => LoginIdentity::Phone { number },
         };
-        self.inner.account.may_enter(address, &identity)?;
+        self.inner.account.may_enter(address, None, &identity)?;
 
         let mut progress = login.progress.lock().await;
         let now = self.inner.clock.now();
