@@ -12946,6 +12946,7 @@ impl SseDecode for crate::api::selfcheck::SelfcheckReport {
         let mut var_sqlcipherMs = <u64>::sse_decode(deserializer);
         let mut var_matrixMs = <u64>::sse_decode(deserializer);
         let mut var_webrtcMs = <u64>::sse_decode(deserializer);
+        let mut var_secretsMs = <Option<u64>>::sse_decode(deserializer);
         let mut var_serverMs = <Option<u64>>::sse_decode(deserializer);
         return crate::api::selfcheck::SelfcheckReport {
             core_version: var_coreVersion,
@@ -12956,6 +12957,7 @@ impl SseDecode for crate::api::selfcheck::SelfcheckReport {
             sqlcipher_ms: var_sqlcipherMs,
             matrix_ms: var_matrixMs,
             webrtc_ms: var_webrtcMs,
+            secrets_ms: var_secretsMs,
             server_ms: var_serverMs,
         };
     }
@@ -16886,6 +16888,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::selfcheck::SelfcheckReport {
             self.sqlcipher_ms.into_into_dart().into_dart(),
             self.matrix_ms.into_into_dart().into_dart(),
             self.webrtc_ms.into_into_dart().into_dart(),
+            self.secrets_ms.into_into_dart().into_dart(),
             self.server_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -21197,6 +21200,7 @@ impl SseEncode for crate::api::selfcheck::SelfcheckReport {
         <u64>::sse_encode(self.sqlcipher_ms, serializer);
         <u64>::sse_encode(self.matrix_ms, serializer);
         <u64>::sse_encode(self.webrtc_ms, serializer);
+        <Option<u64>>::sse_encode(self.secrets_ms, serializer);
         <Option<u64>>::sse_encode(self.server_ms, serializer);
     }
 }

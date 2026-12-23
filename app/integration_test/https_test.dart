@@ -9,10 +9,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/platform/data_directory.dart';
 
 /// The machine the emulator runs on.
 const _host = '10.0.2.2';
@@ -38,9 +38,7 @@ void main() {
   late String dir;
   setUpAll(() async {
     await loadCoreLibrary();
-    final data = await getApplicationSupportDirectory();
-    await data.create(recursive: true);
-    dir = data.path;
+    dir = await coreDataDirectory();
   });
 
   Future<SelfcheckReport> ask(int port) =>

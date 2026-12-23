@@ -36,8 +36,10 @@ flutter_rust_bridge.workspace = true
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
+async-trait.workspace = true
 futures.workspace = true
 tempfile.workspace = true
+usir-testkit.workspace = true
 
 [lints]
 workspace = true
