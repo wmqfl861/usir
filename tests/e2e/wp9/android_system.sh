@@ -214,6 +214,8 @@ do_step() {
 }
 
 put_picture red usir-test.png
+# No steps from an earlier run.
+: >"$log"
 (cd "$root/app" && exec ../tools/ci/device-test.sh "$serial" integration_test/system_test.dart "$log") &
 test=$!
 done=0
