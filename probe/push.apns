@@ -1,0 +1,2 @@
+{"aps": {"alert": {"title": "original", "body": "text"}, "sound": "default", "mutable-content": 1},
+ "room_id": "!room:example.org", "event_id": "$event"}
