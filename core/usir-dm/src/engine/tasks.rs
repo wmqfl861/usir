@@ -98,6 +98,15 @@ pub(super) enum Failed {
     Cancelled,
 }
 
+/// What keeps a task from going through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trouble<'a> {
+    /// The last try got no answer.
+    NoAnswer,
+    /// It was given up for this, and is tried once more much later.
+    GivenUp(&'a UsirError),
+}
+
 /// The tasks and when each is due.
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
@@ -111,8 +120,10 @@ struct Entry {
     /// The server asked not to try before.
     not_before: Timestamp,
     failures: u32,
-    /// The last failure was the network's.
-    offline: bool,
+    /// Why the last run failed.
+    error: Option<UsirError>,
+    /// It was given up for that, and nobody asked for it since.
+    given_up: bool,
     /// The number of the run under way.
     running: Option<u64>,
     /// Asked for again while it ran, and for when.
@@ -125,10 +136,15 @@ impl Entry {
             due,
             not_before: Timestamp::UNIX_EPOCH,
             failures: 0,
-            offline: false,
+            error: None,
+            given_up: false,
             running: None,
             again: None,
         }
+    }
+
+    fn failed_for(&self, kind: ErrorKind) -> bool {
+        self.error.as_ref().is_some_and(|error| error.kind == kind)
     }
 }
 
@@ -144,6 +160,7 @@ impl Tasks {
             Some(entry) => {
                 entry.due = entry.due.min(due).max(entry.not_before);
                 entry.failures = 0;
+                entry.given_up = false;
             }
             None => {
                 self.entries.insert(task, Entry::new(due));
@@ -157,12 +174,13 @@ impl Tasks {
         self.entries.entry(task).or_insert_with(|| Entry::new(due));
     }
 
-    /// Tries a task that was given up once more at `due`; when that fails
-    /// as well, it is given up again.
-    pub fn once_more(&mut self, task: Task, due: Timestamp) {
-        let failures = MAX_REFUSALS - 1;
+    /// Tries a task that was given up for `error` once more at `due`; when
+    /// that fails as well, it is given up again.
+    pub fn once_more(&mut self, task: Task, error: UsirError, due: Timestamp) {
         let entry = Entry {
-            failures,
+            failures: MAX_REFUSALS - 1,
+            error: Some(error),
+            given_up: true,
             ..Entry::new(due)
         };
         self.entries.insert(task, entry);
@@ -196,6 +214,17 @@ impl Tasks {
     /// Whether the task is there, and seems to go through soon.
     pub fn goes_well(&self, task: &Task) -> bool {
         self.entries.get(task).is_some_and(|entry| entry.failures <= PASSING)
+    }
+
+    /// What keeps the task from going through, as far as its last run shows.
+    pub fn trouble(&self, task: &Task) -> Option<Trouble<'_>> {
+        let entry = self.entries.get(task)?;
+        let error = entry.error.as_ref()?;
+        match error.kind {
+            _ if entry.given_up => Some(Trouble::GivenUp(error)),
+            ErrorKind::Network | ErrorKind::Unavailable => Some(Trouble::NoAnswer),
+            _ => None,
+        }
     }
 
     /// Whether the task runs now.
@@ -261,7 +290,7 @@ impl Tasks {
             self.entries.remove(&run.task);
             return Failed::GivenUp;
         }
-        entry.offline = error.kind == ErrorKind::Network;
+        entry.error = Some(error.clone());
         if let Some(wait) = error.retry_after_ms {
             entry.not_before = now.saturating_add(Duration::from_millis(wait));
         }
@@ -289,7 +318,7 @@ impl Tasks {
     /// The network is back: what failed for want of it is due now.
     pub fn back_online(&mut self, now: Timestamp) {
         for entry in self.entries.values_mut() {
-            if entry.offline && entry.running.is_none() {
+            if entry.failed_for(ErrorKind::Network) && entry.running.is_none() {
                 entry.due = entry.due.min(now);
                 entry.failures = 0;
             }
@@ -381,10 +410,46 @@ mod tests {
         }
         assert_eq!(outcomes, [[Failed::Again; 4].as_slice(), &[Failed::GivenUp]].concat());
 
-        tasks.once_more(leave(0), at(9_000));
+        tasks.once_more(leave(0), refused.clone(), at(9_000));
         assert_eq!(tasks.next_due(), Some(at(9_000)));
         let run = start(&mut tasks, at(9_000));
         assert_eq!(tasks.failed(&run, &refused, at(9_000)), Failed::GivenUp);
+    }
+
+    #[test]
+    fn a_task_says_what_keeps_it() {
+        let refused = UsirError::new(ErrorKind::Forbidden, "M_FORBIDDEN", "no");
+        let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429");
+        let busy = UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "503");
+        let cases = [
+            (down(), Some(Trouble::NoAnswer)),
+            (busy, Some(Trouble::NoAnswer)),
+            // Those two answered, and it may go through the next time.
+            (limited, None),
+            (refused.clone(), None),
+        ];
+        for (error, trouble) in cases {
+            let mut tasks = Tasks::default();
+            assert_eq!(tasks.trouble(&leave(0)), None, "there is none");
+            tasks.schedule(leave(0), at(0));
+            assert_eq!(tasks.trouble(&leave(0)), None, "it did not begin");
+            let run = start(&mut tasks, at(0));
+            tasks.failed(&run, &error, at(0));
+            assert_eq!(tasks.trouble(&leave(0)), trouble);
+            let again = start(&mut tasks, at(5));
+            assert_eq!(tasks.trouble(&leave(0)), trouble, "while it is tried again");
+            tasks.failed(&again, &error, at(5));
+            tasks.start_over(&leave(0), at(6));
+            assert_eq!(tasks.trouble(&leave(0)), None, "that was before");
+        }
+
+        let mut tasks = Tasks::default();
+        tasks.once_more(leave(0), refused.clone(), at(9_000));
+        assert_eq!(tasks.trouble(&leave(0)), Some(Trouble::GivenUp(&refused)));
+        tasks.ensure(leave(0), at(0));
+        assert_eq!(tasks.trouble(&leave(0)), Some(Trouble::GivenUp(&refused)));
+        tasks.schedule(leave(0), at(1));
+        assert_eq!(tasks.trouble(&leave(0)), None, "somebody asks for it");
     }
 
     fn fetch(n: u32) -> Task {

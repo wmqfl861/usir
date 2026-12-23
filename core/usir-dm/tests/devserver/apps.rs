@@ -8,7 +8,8 @@
 //!   side hides its address, through the relays of the two servers. With
 //!   "never through the server" on, neither server gets another event in the
 //!   room (acceptance item 5), and what waited goes as soon as the peer opens
-//!   its app (item 9).
+//!   its app (item 9). A message that the user makes an exception for is the
+//!   only new event of the room on both.
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -21,13 +22,13 @@ use futures::StreamExt;
 use futures::future::{Either, select};
 use tokio::task::JoinHandle;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
-use usir_dm::engine::{ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, HIDE_IP, LinkConfig, StartChat};
+use usir_dm::engine::{ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, LinkConfig, Progress, StartChat};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{IceServer, StaticIceServers, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
-use usir_types::archive::{Mutation, Window};
+use usir_types::archive::Window;
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::DeviceTarget;
@@ -46,16 +47,14 @@ fn two_open_apps_talk_through_the_relays_of_both_servers() {
     usir_testkit::block_on(async { talk_past_both_servers(Path::Relayed).await });
 }
 
-/// The path through relays comes of Bob, who hides his address.
+/// The path through relays comes of Bob, who hides his address from the
+/// moment that he accepts.
 async fn talk_past_both_servers(path: Path) {
     let world = World::new();
     let relays = path == Path::Relayed;
     let alice = App::new(&world, &world.first, relays).await;
     let bob = App::new(&world, &world.second, relays).await;
-    if relays {
-        bob.hides_its_address().await;
-    }
-    let chat = start_chat(&alice, &bob).await;
+    let chat = start_chat(&alice, &bob, relays).await;
 
     // The apps are closed.
     for (app, body) in [(&alice, "1"), (&bob, "2")] {
@@ -67,7 +66,7 @@ async fn talk_past_both_servers(path: Path) {
     choice.expect("never through the server");
     let told = |view: &ChatView| view.settings.peer_never_server == Some(true);
     alice.until(&chat, "Bob's choice", told).await;
-    let before = [alice.events(&chat).await, bob.events(&chat).await];
+    let before = alice.events(&chat).await;
 
     // Alice's message waits for Bob to open his app.
     alice.lifecycle.set(LifecycleState::Foreground);
@@ -83,7 +82,47 @@ async fn talk_past_both_servers(path: Path) {
     for app in [&alice, &bob] {
         assert_eq!(app.texts(&chat).await, ["1", "2", "3", "4"]);
     }
-    assert_eq!([alice.events(&chat).await, bob.events(&chat).await], before);
+    assert_eq!(alice.events(&chat).await, before);
+    bob.has_events(&chat, &before).await;
+}
+
+#[test]
+fn what_the_user_allows_is_all_that_the_servers_get() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first, false).await;
+        let bob = App::new(&world, &world.second, false).await;
+        let chat = start_chat(&alice, &bob, false).await;
+        let choice = alice.engine.set_never_server(&chat, Some(true)).await;
+        choice.expect("never through the server");
+        let before = alice.events(&chat).await;
+
+        // Nobody has the app open.
+        let asks = Progress::AsksForServer;
+        let mut sent = Vec::new();
+        for body in ["1", "2", "3"] {
+            sent.push(alice.send(&chat, body).await);
+        }
+        alice.until_progress(&chat, &vec![asks.clone(); 3]).await;
+        let allowed = alice.engine.answer_server_question(&chat, &sent[1], true).await;
+        allowed.expect("the exception");
+        assert_eq!(alice.delivered(&chat, &sent[1]).await, BTreeSet::from([Path::Server]));
+        alice.until_progress(&chat, &[asks.clone(), asks]).await;
+        assert_eq!(bob.texts(&chat).await, ["2"]);
+
+        for app in [&alice, &bob] {
+            app.lifecycle.set(LifecycleState::Foreground);
+        }
+        for id in [&sent[0], &sent[2]] {
+            assert_eq!(alice.delivered(&chat, id).await, BTreeSet::from([Path::Direct]));
+        }
+        alice.until_progress(&chat, &[]).await;
+        assert_eq!(bob.texts(&chat).await, ["1", "2", "3"]);
+        let after = alice.events(&chat).await;
+        let new = after.difference(&before);
+        assert_eq!(new.count(), 1, "the one that Alice allowed");
+        bob.has_events(&chat, &after).await;
+    });
 }
 
 #[test]
@@ -94,7 +133,7 @@ fn both_conversations_tell_of_a_third_account() {
         let alice = App::new(&world, &world.first, false).await;
         let bob = App::new(&world, &world.second, false).await;
         let carol = world.phone(&world.first).await;
-        let chat = start_chat(&alice, &bob).await;
+        let chat = start_chat(&alice, &bob, false).await;
         let room = room_of(&chat);
 
         // The operator of Alice's server has Carol join in Alice's name.
@@ -199,6 +238,7 @@ impl App {
             lifecycle: lifecycle.clone(),
             signaling,
             connector: Arc::new(connector),
+            has_relay: Arc::new(|| true),
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
         })
@@ -224,12 +264,6 @@ impl App {
         }
     }
 
-    async fn hides_its_address(&self) {
-        let (key, value) = (HIDE_IP.to_owned(), Some(json!(true)));
-        let set = self.archive.commit(vec![Mutation::SetSetting { key, value }]).await;
-        set.expect("the setting");
-    }
-
     /// Waits until this phone shows `chat` as `done` wants it.
     async fn until(&self, chat: &ConversationId, what: &str, done: impl Fn(&ChatView) -> bool) {
         let mut changes = self.engine.chats();
@@ -247,6 +281,23 @@ impl App {
         };
         if let Either::Right(_) = select(pin!(shows), DevClock.sleep(STEP)).await {
             panic!("{} waited {STEP:?} for {what}", self.phone.id);
+        }
+    }
+
+    /// Waits until the messages of a chat that the peer has not confirmed
+    /// are as far as `expected` says.
+    async fn until_progress(&self, chat: &ConversationId, expected: &[Progress]) {
+        let mut changes = self.engine.progress(chat);
+        let gets_there = async {
+            loop {
+                let messages = changes.next().await.expect("the chat is there");
+                if messages.iter().map(|message| &message.progress).eq(expected) {
+                    return;
+                }
+            }
+        };
+        if let Either::Right(_) = select(pin!(gets_there), DevClock.sleep(STEP)).await {
+            panic!("{} waited {STEP:?} for {expected:?}", self.phone.id);
         }
     }
 
@@ -283,7 +334,8 @@ impl App {
         messages.iter().map(|message| body(&message.content)).collect()
     }
 
-    /// Every event of the room on this side's server.
+    /// Every event of the room on this side's server. One that joined the
+    /// room later has the older events only after a while.
     async fn events(&self, chat: &ConversationId) -> BTreeSet<String> {
         let room = encode(room_of(chat).as_str());
         let path = format!("/_matrix/client/v3/rooms/{room}/messages?dir=b&limit=100");
@@ -293,6 +345,30 @@ impl App {
         assert!(events.len() < 100, "it was one page");
         let id = |event: &Value| event["event_id"].as_str().expect("an ID").to_owned();
         events.iter().map(id).collect()
+    }
+
+    /// Waits until this side's server has the events of the other one, and
+    /// checks that it has no others.
+    async fn has_events(&self, chat: &ConversationId, expected: &BTreeSet<String>) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let events = self.events(chat).await;
+            let surplus: Vec<_> = events.difference(expected).collect();
+            assert!(
+                surplus.is_empty(),
+                "the server of {} also has {surplus:?}",
+                self.phone.id
+            );
+            if events == *expected {
+                return;
+            }
+            assert!(
+                DevClock.now() < deadline,
+                "the server of {} lacks events",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(200)).await;
+        }
     }
 }
 
@@ -311,8 +387,9 @@ impl Phone {
     }
 }
 
-/// Alice asks, Bob accepts, and both know how the other wants its messages.
-async fn start_chat(alice: &App, bob: &App) -> ConversationId {
+/// Alice asks, Bob accepts and may hide his address in the chat, and both
+/// know how the other wants its messages.
+async fn start_chat(alice: &App, bob: &App, hides: bool) -> ConversationId {
     let request = StartChat {
         peer: bob.phone.id.clone(),
         name: None,
@@ -326,7 +403,7 @@ async fn start_chat(alice: &App, bob: &App) -> ConversationId {
         view.state == ChatState::Incoming && note == Some("It is Alice")
     };
     bob.until(&chat, "the request", asked).await;
-    bob.engine.accept(&chat).await.expect("accept");
+    bob.engine.accept(&chat, hides).await.expect("accept");
     for app in [alice, bob] {
         let ready = |view: &ChatView| view.state == ChatState::Active && view.settings.peer_never_server == Some(false);
         app.until(&chat, "the other side's settings", ready).await;
