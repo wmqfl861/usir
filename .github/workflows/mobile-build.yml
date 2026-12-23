@@ -6,10 +6,11 @@
 #
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core
-#            (app/integration_test/) and requests to HTTPS servers with good
-#            and bad certificates (tests/e2e/wp9/), then release packages for
-#            arm64-v8a and x86_64 and a check that nothing was stripped from
-#            them that the core library needs
+#            (app/integration_test/), and from tests/e2e/wp9/ what Android's
+#            backups take of the app and requests to HTTPS servers with good
+#            and bad certificates; then release packages for arm64-v8a and
+#            x86_64 and a check that nothing was stripped from them that the
+#            core library needs
 #   ios      the self-check and the smoke test on an Apple silicon simulator
 #            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
 #            the simulator package, then an unsigned release build for
@@ -131,6 +132,10 @@ jobs:
         timeout-minutes: 45
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: backup test on the emulator
+        # Installs the package the smoke test was built into.
+        timeout-minutes: 10
+        run: tests/e2e/wp9/android_backup.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
       - name: HTTPS test on the emulator
         # The last one on the emulator: it adds certificate authorities.
         timeout-minutes: 45

@@ -9,24 +9,33 @@
 //!   library (`org.usir.core.CoreLibrary` in `app/rust_builder/`) and hands
 //!   over the application context (`android.rs`) before anything else uses it.
 //! - iOS: nothing to set up; its certificate checks are a C interface.
-//!
-//! The native `SecretStore` (C2) comes here next.
+//! - Both: the native `SecretStore` (C2), [`secret_store`]. Android keeps the
+//!   secrets in files that only the phone's secure hardware can decrypt, iOS
+//!   in its keychain.
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "ios")]
+mod ios;
 
 use usir_types::Result;
+
+/// The phone's own [`SecretStore`](usir_types::SecretStore). Needs a tokio
+/// runtime: each call runs on a thread that may block.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn secret_store() -> std::sync::Arc<dyn usir_types::SecretStore> {
+    #[cfg(target_os = "android")]
+    return std::sync::Arc::new(android::secrets::SecretFiles);
+    #[cfg(target_os = "ios")]
+    return std::sync::Arc::new(ios::Keychain);
+}
 
 /// Fails when the library runs on Android without its Kotlin side, where the
 /// first HTTPS connection would panic. Called when the library opens, so that
 /// a missing set-up shows at once.
 pub fn check_ready() -> Result<()> {
     #[cfg(target_os = "android")]
-    if !android::is_ready() {
-        return Err(usir_types::UsirError::internal(
-            "the Android side is not set up: load the library with org.usir.core.CoreLibrary",
-        ));
-    }
+    android::get()?;
     Ok(())
 }
 

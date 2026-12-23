@@ -98,7 +98,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesIdentityRefusedText =>
-      'Somebody may be posing as them, for example with a key they have replaced. Meet them and scan the QR code on their phone. Until then, nothing is sent to them.';
+      'Somebody may be posing as them, for example with a key they have replaced. Or this app is too old to read the proof of who they are. Until that is settled, nothing is sent to them.';
 
   @override
   String get messagesPeerChoice =>
@@ -295,7 +295,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesErrorIdentityRefused =>
-      'Their identity could not be checked: their server shows no proof for it, or somebody is posing as them. Meet them and scan the QR code on their phone; you can chat after that.';
+      'Their identity could not be checked: the servers show no proof for it, or somebody is posing as them. Meet them and scan the QR code on their phone; you can chat after that.';
 
   @override
   String messagesErrorRequestLimit(String wait) {
@@ -440,6 +440,258 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesWithdrawnToast => 'Request withdrawn';
+
+  @override
+  String get messagesContact => 'Their identity';
+
+  @override
+  String get messagesContactRow =>
+      'How this phone knows them, and how to verify them in person';
+
+  @override
+  String get messagesContactVerified => 'Verified in person';
+
+  @override
+  String get messagesContactVerifiedText =>
+      'You scanned the QR code on their phone, and it matched what the servers show.';
+
+  @override
+  String get messagesContactWatch =>
+      'Your phone tells you if this identity ever changes.';
+
+  @override
+  String get messagesContactFine => 'Nothing looks wrong';
+
+  @override
+  String get messagesContactFineText =>
+      'So far only the servers say who they are. When you meet, scan the QR code on their phone to be sure that the servers tell the truth.';
+
+  @override
+  String get messagesContactFineKey =>
+      'Their own key proves this identity. The phone cannot know, though, whether the person who has the key is the one you know. When you meet, scan the QR code on their phone to be sure.';
+
+  @override
+  String get messagesContactFineOther =>
+      'This is not a U社 account. Only its own server says who they are, and the phone cannot check that.';
+
+  @override
+  String get messagesContactNotSetUp => 'Their encryption is not set up yet';
+
+  @override
+  String get messagesContactNotSetUpText =>
+      'Nothing can be sent to them now. Their app sets it up by itself when they log in. There is nothing for you to do.';
+
+  @override
+  String get messagesContactReset => 'Their encryption identity changed';
+
+  @override
+  String get messagesContactResetText =>
+      'They may have set up encryption anew, for example after losing a phone without a backup. Or a server put one of its own in place. Both look the same on your phone.';
+
+  @override
+  String get messagesContactResetKey =>
+      'They may have set up encryption anew, for example after losing a phone. Their key proves the new identity, so no server did this, but somebody who got hold of the key could have.';
+
+  @override
+  String get messagesContactKeyReplaced => 'Their identity key was replaced';
+
+  @override
+  String get messagesContactKeyReplacedText =>
+      'The key from before vouches for the new one. They may have replaced it themselves, or somebody who got hold of the old key did. Both look the same on your phone.';
+
+  @override
+  String get messagesContactOtherAccount => 'They are on another account';
+
+  @override
+  String get messagesContactOtherAccountText =>
+      'Your phone knows this key identity from another account. They may have moved to another server, or somebody who got hold of their key registered on this one. Both look the same on your phone.';
+
+  @override
+  String get messagesContactOtherUnchecked =>
+      'The other account cannot be looked up right now. If they have replaced the key there, it does not show here.';
+
+  @override
+  String get messagesContactMeetAgain =>
+      'You had verified the identity from before in person. It is best to meet again and scan the new QR code on their phone.';
+
+  @override
+  String get messagesContactAsk =>
+      'Ask them in person or by phone first, not in a chat: whoever has the new identity answers there. Until you confirm, nothing is sent to them.';
+
+  @override
+  String get messagesContactUnconfirmed => 'Not confirmed on this phone';
+
+  @override
+  String get messagesContactUnconfirmedText =>
+      'The chats on this phone were restored from the server, and it does not remember the identity they had before. It has only the servers\' word for who they are.';
+
+  @override
+  String get messagesContactUnconfirmedAsk =>
+      'It is best to meet them and scan the QR code on their phone; you can also ask them by phone and then confirm. Until you confirm, nothing is sent to them.';
+
+  @override
+  String get messagesContactUpdating => 'They are changing their key';
+
+  @override
+  String get messagesContactUpdatingText =>
+      'This usually takes seconds. This page looks again in a minute. There is nothing for you to do.';
+
+  @override
+  String get messagesContactUnproven => 'No proof of their identity yet';
+
+  @override
+  String get messagesContactUnprovenText =>
+      'They use a key identity, which their own key should prove, but the servers have no such proof.';
+
+  @override
+  String get messagesContactUnprovenAsk =>
+      'Scan the QR code on their phone in person first; only then can you chat with them in private or invite them to a community. Their app adds the proof when it is online, so you can also look again later.';
+
+  @override
+  String get messagesContactUnprovenVerified =>
+      'As you verified them in person, you can chat as usual.';
+
+  @override
+  String get messagesContactUpdateNeeded => 'Their proof cannot be read';
+
+  @override
+  String get messagesContactUpdateNeededText =>
+      'Their app may be newer than yours, or somebody tampered with the proof. Update U社 first.';
+
+  @override
+  String get messagesContactAfterUpdate =>
+      'Look again after that. Until then, nothing is sent to them.';
+
+  @override
+  String get messagesContactKeyLeaked => 'One of their keys has leaked';
+
+  @override
+  String get messagesContactKeyLeakedText =>
+      'One of their earlier keys was replaced with two different ones, so somebody else had it too. The identity that your phone knew before may not be theirs either.';
+
+  @override
+  String get messagesContactNotRight => 'Their identity failed its check';
+
+  @override
+  String get messagesContactNotRightText =>
+      'The proof that the servers show is not right: it may be gone, its signature may not fit, or it may be an earlier one. Somebody may be posing as them.';
+
+  @override
+  String get messagesContactScanOnline =>
+      'Meet them and scan the QR code on their phone while it is online. Until then, nothing is sent to them.';
+
+  @override
+  String get messagesContactScan =>
+      'Meet them and scan the QR code on their phone. Until then, nothing is sent to them.';
+
+  @override
+  String get messagesContactLink => 'The link and the servers do not agree';
+
+  @override
+  String get messagesContactLinkText =>
+      'The identity in the link is not the one that the servers show. The link may be old, or the link or a server may be lying. Ask them for a new link, or meet them and scan the QR code on their phone.';
+
+  @override
+  String messagesContactDetail(String detail) {
+    return 'For support: $detail';
+  }
+
+  @override
+  String get messagesContactConfirm => 'Confirm that it is them';
+
+  @override
+  String get messagesContactConfirmTitle => 'Is this really them?';
+
+  @override
+  String get messagesContactConfirmText =>
+      'Once you confirm, messages go to the identity as it is now. If you have not asked them in person or by phone, do not confirm yet.';
+
+  @override
+  String get messagesContactConfirmed => 'Confirmed';
+
+  @override
+  String get messagesContactChangedAgain =>
+      'Their identity changed once more while you were looking. Below is how it is now. Please look at it again.';
+
+  @override
+  String get messagesContactNotConfirmable =>
+      'This identity cannot simply be confirmed. Verify it in person.';
+
+  @override
+  String get messagesContactGone =>
+      'There is no such account, or this phone has not checked them yet.';
+
+  @override
+  String messagesContactUnknown(String reason) {
+    return 'Their identity cannot be looked up right now. That says nothing about them. $reason';
+  }
+
+  @override
+  String get messagesContactCheck => 'Look and confirm';
+
+  @override
+  String get messagesContactWhy => 'See why';
+
+  @override
+  String get messagesChoose => 'Choose who it is';
+
+  @override
+  String get messagesChooseText =>
+      'This chat was restored from the server, and the phone cannot tell which account you were chatting with. Accounts choose their own names, and anybody can take the same one, so look at the account ID. It is best to meet them and scan the QR code on their phone first.';
+
+  @override
+  String get messagesChooseTitle => 'Is this account the person you know?';
+
+  @override
+  String messagesChooseConfirmText(String account) {
+    return '$account\n\nThe chat then goes on with this account alone, and you cannot change it later. If it is the wrong one, your messages go to somebody else.';
+  }
+
+  @override
+  String get messagesChooseConfirm => 'It is them';
+
+  @override
+  String get messagesChosen => 'Done. You can go on chatting';
+
+  @override
+  String get messagesChooseGone => 'This account is not in the chat any more.';
+
+  @override
+  String get messagesChooseSettled => 'This is settled already';
+
+  @override
+  String get messagesPerson => 'Account';
+
+  @override
+  String get messagesPersonServer => 'Server';
+
+  @override
+  String get messagesPersonAsk => 'They are on another server';
+
+  @override
+  String messagesPersonAskText(String server) {
+    return 'To check their identity, the app has to ask $server. That server learns that somebody opened this link and which server that person uses. If the link was made for you alone, it knows that it was you.';
+  }
+
+  @override
+  String get messagesPersonGoOn => 'Go on';
+
+  @override
+  String get messagesPersonChat => 'Start a private chat';
+
+  @override
+  String get messagesPersonOpen => 'Open the chat';
+
+  @override
+  String get messagesPersonAnyway => 'Start a private chat anyway';
+
+  @override
+  String get messagesPersonAnywayTitle =>
+      'The link does not fit. Start a chat anyway?';
+
+  @override
+  String get messagesPersonAnywayText =>
+      'Whoever gets your messages may not be the person who gave you the link.';
 
   @override
   String get messagesBlockedTitle => 'Blocked accounts';

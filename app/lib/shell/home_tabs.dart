@@ -8,6 +8,7 @@ import '../features/me/l10n/me_localizations.dart';
 import '../features/me/me_page.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/messages/messages_page.dart';
+import 'follow_link.dart';
 
 /// The three tabs at the bottom: Messages, Communities, Me. A tab is built
 /// when it is opened for the first time and keeps its state from then on.
@@ -30,7 +31,10 @@ class _HomeTabsState extends State<HomeTabs> {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FollowOpenedLinks(child: _tabs(context));
+
+  Widget _tabs(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _index,

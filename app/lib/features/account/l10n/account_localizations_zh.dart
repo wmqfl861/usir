@@ -453,4 +453,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   @override
   String get accountServerKeepsText =>
       '到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。';
+
+  @override
+  String get accountLinkWaits => '登录或注册以后，会接着打开你刚才点的链接。';
 }

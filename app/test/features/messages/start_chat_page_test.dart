@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/features/messages/compose_request_page.dart';
+import 'package:usir_app/features/messages/person_page.dart';
 import 'package:usir_app/features/messages/start_chat_page.dart';
 
 import '../../support/page_goldens.dart';
@@ -60,10 +61,9 @@ void main() {
   testWidgets('goes on with a link', (tester) async {
     await pumpPage(tester, signedIn(MockChatsApi(), links: _links), _page);
     await _next(tester, 'link of Ben');
-    final page = tester.widget<ComposeRequestPage>(
-      find.byType(ComposeRequestPage),
-    );
-    expect(page.userId, ben);
+    final page = tester.widget<PersonPage>(find.byType(PersonPage));
+    expect(page.link, 'link of Ben');
+    expect(page.target, _links['link of Ben']);
   });
 
   testWidgets('pastes', (tester) async {
@@ -82,7 +82,7 @@ void main() {
     await pumpPage(tester, signedIn(MockChatsApi(), links: _links), _page);
     await tapOn(tester, key('start.paste'));
     await tapOn(tester, key('start.next'));
-    expect(find.byType(ComposeRequestPage), findsOneWidget);
+    expect(find.byType(PersonPage), findsOneWidget);
   });
 
   testWidgets('says what is wrong with other input', (tester) async {
@@ -99,7 +99,7 @@ void main() {
     ]) {
       await _next(tester, input);
       expect(find.text(problem), findsOneWidget, reason: input);
-      expect(find.byType(ComposeRequestPage), findsNothing);
+      expect(find.byType(StartChatPage), findsOneWidget);
 
       // It goes with the next letter.
       await tester.enterText(key('start.input'), '$input!');

@@ -824,6 +824,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。'**
   String get accountServerKeepsText;
+
+  /// On the first page: the user opened a link to a person or a community before logging in.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录或注册以后，会接着打开你刚才点的链接。'**
+  String get accountLinkWaits;
 }
 
 class _AccountLocalizationsDelegate

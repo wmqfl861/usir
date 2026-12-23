@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<plist version="1.0">
+<dict>
+	<!-- The files that the notification extension shares with the app:
+	     app/rust_builder/ios/Classes/SharedStorage.swift. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.org.usir.app</string>
+	</array>
+</dict>
+</plist>

@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core_api/generated/api/app.dart';
 import 'core_api/library.dart';
+import 'platform/data_directory.dart';
 import 'shell/languages.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
@@ -33,8 +34,7 @@ void main() {
 /// directories.
 Future<UsirApp> openCore() async {
   await loadCoreLibrary();
-  final data = await getApplicationSupportDirectory();
-  await data.create(recursive: true);
+  final data = await coreDataDirectory();
   final cache = await getApplicationCacheDirectory();
   await cache.create(recursive: true);
   final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -44,7 +44,7 @@ Future<UsirApp> openCore() async {
       locale: languageTag(chooseLocale(PlatformDispatcher.instance.locales)),
     ),
     host: HostServices(
-      dataDir: data.path,
+      dataDir: data,
       cacheDir: cache.path,
       foreground: lifecycle == null || lifecycle == AppLifecycleState.resumed,
       // Network changes come from the platform layer (WP9) through

@@ -2,11 +2,13 @@
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 /// A phone that has everything, and remembers what the app asked it for.
@@ -69,6 +71,17 @@ class FakeSystem implements SystemServices {
   UsirError? fileError;
 
   int _newFiles = 0;
+
+  CameraState _camera = CameraState.running;
+
+  /// The camera that the app has open, if any.
+  FakeCamera? openedCamera;
+
+  /// Whether the phone opens the settings of the app.
+  bool hasAppSettings = true;
+
+  /// How often the app opened its settings.
+  int appSettingsOpened = 0;
 
   @override
   Future<bool> openInBrowser(String url) async {
@@ -139,9 +152,77 @@ class FakeSystem implements SystemServices {
     return true;
   }
 
+  /// What becomes of the camera when the app opens it, and of the one that is
+  /// open now.
+  CameraState get camera => _camera;
+  set camera(CameraState state) {
+    _camera = state;
+    openedCamera?.state.value = state;
+  }
+
+  /// The camera sees a QR code with [text]. The app must have the camera on;
+  /// nothing happens while the scanner takes a break.
+  void showCode(String text) {
+    final camera = openedCamera;
+    if (camera == null || camera.state.value != CameraState.running) {
+      throw StateError('the camera is not on: no page is scanning');
+    }
+    camera._see(text);
+  }
+
+  @override
+  CodeCamera openCamera() {
+    if (openedCamera != null) throw StateError('the camera is on already');
+    return openedCamera = FakeCamera._(this);
+  }
+
+  @override
+  Future<bool> openAppSettings() async {
+    if (hasAppSettings) appSettingsOpened++;
+    return hasAppSettings;
+  }
+
   void _throwFileError() {
     final error = fileError;
     if (error != null) throw error;
+  }
+}
+
+/// The camera of a [FakeSystem], which sees what [FakeSystem.showCode] shows
+/// it.
+class FakeCamera implements CodeCamera {
+  FakeCamera._(this._system) : state = ValueNotifier(_system.camera);
+
+  final FakeSystem _system;
+  final _codes = StreamController<String>.broadcast(sync: true);
+
+  /// Whether the scanner takes a break.
+  bool paused = false;
+
+  @override
+  final ValueNotifier<CameraState> state;
+
+  @override
+  Stream<String> get codes => _codes.stream;
+
+  @override
+  Widget get picture => const ColoredBox(color: Color(0xff3b4a5c));
+
+  void _see(String text) {
+    if (!paused) _codes.add(text);
+  }
+
+  @override
+  void pause() => paused = true;
+
+  @override
+  void resume() => paused = false;
+
+  @override
+  void close() {
+    _system.openedCamera = null;
+    _codes.close();
+    state.dispose();
   }
 }
 

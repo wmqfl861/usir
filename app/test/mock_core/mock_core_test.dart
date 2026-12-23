@@ -6,10 +6,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_task.dart';
@@ -200,6 +202,64 @@ void main() {
         expect(identity.verifiedInPerson, isTrue);
         expect(identity.state, const ContactIdentityState.fine());
       }
+    });
+
+    test('a chat goes on once the user trusts its peer', () async {
+      ChatSummary chat(String id, String peer) => ChatSummary(
+        chatId: id,
+        peerUserId: peer,
+        state: ChatState.active,
+        unreadCount: 0,
+        muted: false,
+        blocked: false,
+        alerts: const [ChatAlert.identityChanged],
+      );
+      ContactIdentity changed(String userId) => ContactIdentity(
+        userId: userId,
+        kind: AccountKind.regular,
+        state: const ContactIdentityState.changed(
+          change: IdentityChange.reset(),
+          wasVerifiedInPerson: false,
+        ),
+        verifiedInPerson: false,
+        linkMismatch: false,
+        shown: 'now',
+      );
+      const alice = '@alice:usir.test';
+      const bob = '@bob:usir.test';
+      const bobsChat = ContactRef.chat(chatId: 'b');
+      const bobHimself = ContactRef.user(userId: bob);
+      final chats = MockChatsApi(chats: [chat('a', alice), chat('b', bob)]);
+      final core = MockUsirApp(
+        phone: MockPhone.regular(),
+        chats: chats,
+        links: {
+          'usir://u#alice': const LinkTarget.user(
+            userId: alice,
+            serverName: 'usir.test',
+            askFirst: false,
+          ),
+        },
+        security: MockSecurityApi(
+          contacts: {bobsChat: changed(bob), bobHimself: changed(bob)},
+        ),
+      );
+      List<int> alerts() => [
+        for (final chat in chats.chats) chat.alerts.length,
+      ];
+      expect(alerts(), [1, 1]);
+
+      await core.security().confirmContact(contact: bobsChat, shown: 'now');
+      expect(alerts(), [1, 0]);
+      // It is the same account, however the app asks for it.
+      final contacts = core.securityApi.contacts;
+      expect(contacts[bobHimself]!.state, const ContactIdentityState.fine());
+
+      await core.openLink(
+        link: 'usir://u#alice',
+        entry: const LinkEntry.inPersonScan(),
+      );
+      expect(alerts(), [0, 0]);
     });
 
     test('the code of another account verifies nobody', () async {

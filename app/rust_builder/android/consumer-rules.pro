@@ -9,6 +9,13 @@
     native <methods>;
 }
 
+# core/usir-platform/src/android/secrets.rs
+-keep class org.usir.core.SecretFiles {
+    public static *** get(...);
+    public static *** put(...);
+    public static *** delete(...);
+}
+
 # The Rust crate rustls-platform-verifier, src/verification/android.rs
 -keep class org.rustls.platformverifier.CertificateVerifier {
     public static *** verifyCertificateChain(...);

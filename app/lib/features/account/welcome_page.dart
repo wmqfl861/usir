@@ -9,6 +9,7 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
+import '../../shell/opened_links.dart';
 import '../../shell/user_action.dart';
 import '../../shell/website.dart';
 import '../common/common.dart';
@@ -162,6 +163,19 @@ class _WelcomePageState extends State<WelcomePage> {
                         ),
                         const SizedBox(height: Gaps.l),
                       ],
+                      ValueListenableBuilder(
+                        valueListenable: OpenedLinks.waitingOf(context),
+                        builder: (context, link, _) => link == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: Gaps.l),
+                                child: NoticeCard(
+                                  key: const Key('welcome.link'),
+                                  text: AccountLocalizations.of(context)
+                                      .accountLinkWaits,
+                                ),
+                              ),
+                      ),
                       ListenableBuilder(
                         listenable: Listenable.merge([_lookUp, _waitingKey]),
                         builder: (context, _) => Column(
