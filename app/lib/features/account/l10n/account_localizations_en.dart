@@ -306,11 +306,8 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String accountErrorInviteRequired(String method) {
     String _temp0 = intl.Intl.selectLogic(method, {
-      'email': 'email address',
       'phone': 'phone number',
-      'google': 'Google account',
-      'apple': 'Apple account',
-      'other': 'login',
+      'other': 'email address',
     });
     return 'There is no account with this $_temp0 on this server yet, and a new one needs an invite code. Go back and enter it.';
   }
@@ -414,11 +411,77 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNewUnexpected =>
-      'Did you want to get into an account you had? Then the email address, phone number or server was another one last time. You can log out under “Me” and log in again with the right one.';
+      'Did you want to get into an account you had? Then you used another email address, phone number, Google or Apple account, or another server last time. You can log out under “Me” and log in again with the right one.';
 
   @override
   String get accountNewGo => 'Start';
 
   @override
   String get accountWithKey => 'Continue with a key identity';
+
+  @override
+  String get accountServiceGoogle => 'Google';
+
+  @override
+  String get accountServiceApple => 'Apple';
+
+  @override
+  String accountWithService(String service) {
+    return 'Continue with $service';
+  }
+
+  @override
+  String accountServiceIntro(String service) {
+    return 'You log in with $service, and it tells the server who you are. The server keeps neither your email address nor your name, only a value computed from the account’s number that finds your account when you log in. $service learns that you logged in to U社.';
+  }
+
+  @override
+  String accountServiceInBrowser(String service) {
+    return 'Log in to $service in the browser. You’ll come back here after that. If its page is closed or doesn’t open, you can open it again or use another way.';
+  }
+
+  @override
+  String get accountServiceOpenAgain => 'Open the login page again';
+
+  @override
+  String get accountServiceAskHeading => 'Log in to this account?';
+
+  @override
+  String get accountServiceAsk =>
+      'If this isn’t the account you just logged in with, stop here: it would be somebody else’s account, and they could read whatever you write in it.';
+
+  @override
+  String accountServiceUnknown(String service) {
+    return '$service didn’t say which account this is. If it turns out not to be yours once you’re in, log out and try another way.';
+  }
+
+  @override
+  String get accountServiceNotMine => 'Not my account';
+
+  @override
+  String accountServiceNoWay(String service) {
+    return '$service login doesn’t work on this phone. Please use another way.';
+  }
+
+  @override
+  String accountErrorServiceFailed(String service) {
+    return '$service didn’t let you in, or the login was cancelled. Try again, or go back and choose another way.';
+  }
+
+  @override
+  String accountErrorServiceAnswer(String service) {
+    return 'The server didn’t accept $service’s answer. Log in there once more. If that doesn’t help, go back and choose another way.';
+  }
+
+  @override
+  String get accountErrorServiceExpired =>
+      'That took too long, and the login has expired. Please start again.';
+
+  @override
+  String accountErrorServiceInvite(String service) {
+    return 'There is no account with this $service account on this server yet. A new one needs an invite code: enter it and go on.';
+  }
+
+  @override
+  String get accountServiceOtherWay => 'Use another way';
 }

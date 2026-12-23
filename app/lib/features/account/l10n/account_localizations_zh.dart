@@ -282,11 +282,8 @@ class AccountLocalizationsZh extends AccountLocalizations {
   @override
   String accountErrorInviteRequired(String method) {
     String _temp0 = intl.Intl.selectLogic(method, {
-      'email': '这个邮箱',
       'phone': '这个手机号',
-      'google': '这个 Google 账号',
-      'apple': '这个 Apple 账号',
-      'other': '它',
+      'other': '这个邮箱',
     });
     return '$_temp0在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。';
   }
@@ -381,11 +378,75 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountNewUnexpected =>
-      '本来想登录原来的账号？那就是这次用的邮箱、手机号或者服务器和上次不一样。可以在“我的”里退出登录，再用原来的登录一次。';
+      '本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。';
 
   @override
   String get accountNewGo => '开始使用';
 
   @override
   String get accountWithKey => '用密钥身份继续';
+
+  @override
+  String get accountServiceGoogle => 'Google';
+
+  @override
+  String get accountServiceApple => 'Apple';
+
+  @override
+  String accountWithService(String service) {
+    return '用 $service 账号继续';
+  }
+
+  @override
+  String accountServiceIntro(String service) {
+    return '在 $service 那里登录，由它告诉服务器你是谁。服务器不保存你的邮箱和名字，只保存由账号编号算出来的一个值，用来在登录时认出账号。$service 会知道你登录了 U社。';
+  }
+
+  @override
+  String accountServiceInBrowser(String service) {
+    return '请在打开的网页上登录 $service，登录完会回到这里。网页关掉了或者打不开，可以再打开一次，也可以换一种方式。';
+  }
+
+  @override
+  String get accountServiceOpenAgain => '再打开一次登录页';
+
+  @override
+  String get accountServiceAskHeading => '登录这个账号？';
+
+  @override
+  String get accountServiceAsk => '不是你刚才登录的账号，就不要继续：登进去会是别人的账号，你在里面写的，那个人都看得到。';
+
+  @override
+  String accountServiceUnknown(String service) {
+    return '$service 没有说是哪个账号。登录以后要是发现不是你的，就退出登录，换一种方式再试。';
+  }
+
+  @override
+  String get accountServiceNotMine => '不是我的账号';
+
+  @override
+  String accountServiceNoWay(String service) {
+    return '这台手机上用不了 $service 登录，请换一种方式。';
+  }
+
+  @override
+  String accountErrorServiceFailed(String service) {
+    return '$service 没有让你登录，也可能是登录取消了。可以再试一次，或者返回换一种方式。';
+  }
+
+  @override
+  String accountErrorServiceAnswer(String service) {
+    return '服务器不认 $service 的答复。请再登录一次；还是不行的话，返回换一种方式。';
+  }
+
+  @override
+  String get accountErrorServiceExpired => '隔得太久，这次登录过期了。请再来一次。';
+
+  @override
+  String accountErrorServiceInvite(String service) {
+    return '这个 $service 账号在这台服务器上还没有账号。注册新账号要邀请码，请填好再继续。';
+  }
+
+  @override
+  String get accountServiceOtherWay => '换一种方式';
 }

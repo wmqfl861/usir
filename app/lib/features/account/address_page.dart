@@ -156,7 +156,7 @@ class _AddressPageState extends State<AddressPage> {
             if (_send.error case final error?)
               ErrorNotice(
                 error: error,
-                text: sendCodeErrorText(context, error, widget.method),
+                text: startErrorText(context, error, widget.method),
               ),
             if (_humanCheck?.done case final done? when _send.running)
               ProgressLine(label: texts.accountHumanCheck, value: done),
