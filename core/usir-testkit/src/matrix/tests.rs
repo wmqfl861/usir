@@ -682,3 +682,68 @@ fn resets_without_an_answer_are_submitted_again() {
         assert!(own.has_private_keys && own.device_signed, "{own:?}");
     });
 }
+
+/// A client that keeps running learns that the server deleted a room
+/// (`FakeMatrix::delete_room`) within an hour and a sync, and nothing is left
+/// of the room; the gaps it was given before `FakeMatrix::refuse_gaps` are
+/// refused, later ones are not.
+#[test]
+fn deleted_rooms_and_refused_gaps_can_be_played() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let mut rooms = Vec::new();
+        for _ in 0..2 {
+            let request = CreateRoom {
+                encrypted: false,
+                invite: vec![UserId::new("@bob:fake.usir.test")],
+                ..Default::default()
+            };
+            let room = alice.create_room(request).await.unwrap();
+            alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+            bob.join(&room).await.unwrap();
+            rooms.push(room);
+        }
+        let [deleted, kept] = &rooms[..] else {
+            panic!("two rooms");
+        };
+        sync().await;
+        assert_eq!(sync().await, [], "compared, and all is there");
+
+        let hello = || json!({ "body": "hello" });
+        alice.send_message(deleted, "m.room.message", hello()).await.unwrap();
+        server.delete_room(deleted).unwrap();
+        assert_eq!(server.delete_room(deleted).unwrap_err().kind, ErrorKind::Forbidden);
+        assert_eq!(sync().await, [], "compared a moment ago");
+        clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(sync().await, [], "the first sync after an hour does not compare");
+        let gone = SyncItem::Gone {
+            room_id: deleted.clone(),
+        };
+        assert_eq!(sync().await, [gone]);
+        assert_eq!(sync().await, []);
+
+        let gap = async || {
+            for _ in 0..TIMELINE_LIMIT + 5 {
+                alice.send_message(kept, "m.room.message", hello()).await.unwrap();
+            }
+            sync().await.into_iter().find_map(|item| match item {
+                SyncItem::Gap { gap, .. } => Some(gap),
+                _ => None,
+            })
+        };
+        let early = gap().await.expect("messages are missing");
+        assert_eq!(bob.fill_gap(kept, &early, 100).await.unwrap().events.len(), 5);
+        server.refuse_gaps();
+        let refused = bob.fill_gap(kept, &early, 100).await.unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::NotFound, matrix_codes::GAP_REFUSED)
+        );
+        let later = gap().await.expect("messages are missing");
+        assert_eq!(bob.fill_gap(kept, &later, 100).await.unwrap().events.len(), 5);
+    });
+}

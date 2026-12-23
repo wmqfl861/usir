@@ -36,6 +36,8 @@ never keeps users' IP addresses. So far:
 - ``media``: looking at and quarantining files, this server's and its copies of other
   servers', and deleting this server's, through the admin API (``hooks.media_deleted``
   tells WP2); ``files`` reads them from Synapse's media repository.
+- ``kept``: the files of reported messages, kept until the content of the report is
+  deleted, whatever becomes of the message and of the file itself.
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
 - ``assertions``: on the official server, the short-lived signed assertions with which
@@ -108,6 +110,8 @@ from usir_synapse.governance.handover import (
 )
 from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK_PATH
 from usir_synapse.governance.ingress import FederationCheck
+from usir_synapse.governance.kept import KeptFiles
+from usir_synapse.governance.kept import define_tunables as define_kept_tunables
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
@@ -250,6 +254,7 @@ class Governance:
         define_usage_tunables(ctx.tunables)
         define_account_tunables(ctx.tunables)
         define_report_tunables(ctx.tunables)
+        define_kept_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
@@ -284,8 +289,10 @@ class Governance:
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
+        files = Files(ctx.api)
+        self.kept = KeptFiles(ctx.api, files, ctx.tunables)
         self.media_admin = MediaAdmin(
-            ctx.admin, Files(ctx.api), ctx.hooks, self.log, ctx.api.server_name
+            ctx.admin, files, self.kept, ctx.hooks, self.log, ctx.api.server_name
         )
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
@@ -332,6 +339,7 @@ class Governance:
             clock_ms=ctx.clock_ms,
             directory_host=directory_host(ctx),
             allowed_now=self.servers.allowed_now,
+            files=self.kept,
         )
         directory = directory_url(ctx)
         federation = SynapseFederation(ctx.api)

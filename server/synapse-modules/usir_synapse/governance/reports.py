@@ -19,7 +19,8 @@ report from a user of this server. Before it answers, the module
   check;
 - keeps the report in ``usir_governance_reports``: the check results in the clear, what
   they revealed sealed with the evidence key (``evidence.EvidenceKey``). Without a
-  configured key only the results are kept.
+  configured key only the results are kept;
+- keeps the files that the content names, as far as they are here (``kept``).
 
 The answer lists the recipients: this server always; the community's server or the
 other account's server unless ``forward`` is false, and only when this server deals
@@ -39,8 +40,9 @@ Each account may report ``governance.reports_per_day`` times a day (429
 The admin API (admin-governance.yaml) lists reports, shows one without the content of
 its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts`` and in
 the governance log), records an outcome and takes it back. The content of a report
-resolved for ``governance.report_retention_days`` is deleted; the results stay. Logs
-carry report IDs and counts, never accounts, rooms, comments or content.
+resolved for ``governance.report_retention_days`` is deleted, and the files with it; the
+results stay. Logs carry report IDs and counts, never accounts, rooms, comments or
+content.
 """
 
 from __future__ import annotations
@@ -705,6 +707,14 @@ class HandoverPlanner(Protocol):
         """Announce what is due, soon."""
 
 
+class FileKeeper(Protocol):
+    """``kept.KeptFiles``: the files of a report's messages."""
+
+    async def keep(self, report: Report, contents: Iterable[Mapping[str, Any]]) -> None: ...
+
+    async def tidy(self) -> None: ...
+
+
 def keys_of(entries: Iterable[Submission]) -> list[MessageKey | None]:
     """The message key behind each result of ``check_evidence``, in its order."""
     keys: list[MessageKey | None] = []
@@ -735,6 +745,7 @@ class Reports:
         directory_host: str | None,
         handovers: HandoverPlanner | None = None,
         allowed_now: Callable[[str], Awaitable[bool]] | None = None,
+        files: FileKeeper | None = None,
     ) -> None:
         self._server_name = server_name
         self.store = store
@@ -750,6 +761,7 @@ class Reports:
         self.handovers = handovers
         #: ``servers.ServerPolicy.allowed_now``, for the preview; without it, memory only.
         self._allowed_now = allowed_now
+        self._files = files
 
     def _limit(self) -> Limit:
         per_day = int(self._tunables.get(REPORTS_PER_DAY))
@@ -806,6 +818,7 @@ class Reports:
             # The message keys go on, in memory only, to the server holding the room.
             rows = self.handovers.plan(report, keys_of(entries))
         await self.store.insert(report, rows)
+        await self.keep_files(report, checked)
         if rows and self.handovers is not None:
             self.handovers.kick()
         verified = sum(1 for c in checked if c.status == "verified")
@@ -835,6 +848,16 @@ class Reports:
         if self.key is None or all(item is None for item in items):
             return None
         return self.key.seal(report_id, items)
+
+    async def keep_files(self, report: Report, checked: Iterable[Checked]) -> None:
+        """Keeps the files that a report's content names, once the report is stored: it is
+        taken, whatever becomes of them."""
+        if self._files is None or report.content is None:
+            return
+        try:
+            await self._files.keep(report, [c.sealed.content for c in checked if c.sealed])
+        except Exception:
+            logger.exception("could not keep the files of report %s", report.report_id)
 
     async def preview(self, call: Call) -> tuple[int, dict[str, Any]]:
         """``previewReportRecipients``: the recipients ``submit`` would list for this
@@ -909,11 +932,14 @@ class Reports:
         return items
 
     async def purge(self) -> int:
-        """Deletes the content of reports resolved for the retention period."""
+        """Deletes the content of reports resolved for the retention period, and the files
+        kept with it."""
         days = int(self._tunables.get(REPORT_RETENTION_DAYS))
         deleted = await self.store.delete_content(self._clock_ms() - days * DAY_MS)
         if deleted:
             logger.info("deleted the evidence content of %d resolved reports", deleted)
+        if self._files is not None:
+            await self._files.tidy()
         return deleted
 
 

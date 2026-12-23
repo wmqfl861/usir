@@ -11,14 +11,16 @@
 // then deactivated, the other owns a community that is closed and uploads a file that
 // is quarantined, released and deleted. A third one, registered by email
 // (accounts.mjs), has a login passphrase, which the operator removes as for an owner
-// who forgot it, and posts two files in the community, which its owner reports: an
-// encrypted picture, and a web page that says it is a picture. The operator signs in
+// who forgot it, and posts three files in the community, which its owner reports: two
+// encrypted pictures, and a web page that says it is a picture. It then deletes the
+// message with the second picture, and the picture goes with it. The operator signs in
 // with a one-time link and works only in the pages; beside them the accounts' own calls
 // show what each step did: the suspended account's message is refused and the restored
 // one's goes through, the deactivated account's token no longer works, the third account
 // has no passphrase any more, the closed community's owner is removed, the quarantined
 // file is not served, the released one is and the deleted one is gone. The page decrypts
-// the reported picture and shows it, also once it is quarantined; the web page it only
+// the reported picture and shows it, also once it is quarantined; the deleted one too, as
+// hs1 kept it with the report, until the operator deletes it as well; the web page it only
 // saves, under a name that nothing opens. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The appeal period is set to 0 before the deactivation through a
@@ -140,17 +142,24 @@ function message(user, room, content = { msgtype: "m.text", body: "governance ch
   });
 }
 
-async function upload(user, file, type) {
-  const answer = await call("POST", "/_matrix/media/v3/upload", {
+/** Uploads a file, to an address reserved for it if there is one; its address. */
+async function upload(user, file, type, reserved) {
+  const [method, address] =
+    reserved === undefined ? ["POST", ""] : ["PUT", reserved.replace("mxc://", "/")];
+  const answer = await call(method, `/_matrix/media/v3/upload${address}`, {
     body: file,
     raw: type,
     token: user.token,
   });
-  return need("upload", answer).content_uri;
+  const { content_uri: uri } = need("upload", answer);
+  return reserved ?? uri;
 }
 
-/** ``file`` as an app uploads it in an encrypted chat; returns the `file` of its message. */
-async function uploadEncrypted(user, file) {
+/**
+ * ``file`` as an app uploads it in an encrypted chat, to an address reserved for it if there
+ * is one; returns the `file` of its message.
+ */
+async function uploadEncrypted(user, file, reserved) {
   const key = randomBytes(32);
   const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
   const cipher = createCipheriv("aes-256-ctr", key, iv);
@@ -158,7 +167,7 @@ async function uploadEncrypted(user, file) {
   const unpadded = (bytes) => bytes.toString("base64").replace(/=+$/, "");
   return {
     v: "v2",
-    url: await upload(user, stored, "application/octet-stream"),
+    url: await upload(user, stored, "application/octet-stream", reserved),
     key: {
       kty: "oct",
       alg: "A256CTR",
@@ -169,6 +178,24 @@ async function uploadEncrypted(user, file) {
     iv: unpadded(iv),
     hashes: { sha256: unpadded(createHash("sha256").update(stored).digest()) },
   };
+}
+
+/** Posts what ``contentOf`` makes of a file declared for the channel, which goes with it. */
+async function postDeclared(user, { space, channel, size }, contentOf) {
+  const { token } = user;
+  const post = async (path, body) =>
+    need(path, await call("POST", path, { body: { v: 1, ...body }, token }));
+  const { content_uri: uri } = await post("/_matrix/media/v1/create", {});
+  const { claim_id } = await post("/_usir/client/v1/media/declare", {
+    mxc_uri: uri,
+    kind: "community",
+    community: { space_id: space },
+    channel_key: "general",
+    size,
+  });
+  const { event_id } = need("post a file", await message(user, channel, await contentOf(uri)));
+  await post("/_usir/client/v1/media/confirm", { claim_id, room_id: channel, event_id });
+  return { uri, event_id };
 }
 
 /** The status of an account's download, or "other bytes" when they are not the picture's. */
@@ -263,7 +290,7 @@ const space = need(
 ).space_id;
 const mxc = await upload(owner, PNG, "image/png");
 
-// The two files that forgetful posts in the community, and the owner's report of them.
+// The files that forgetful posts in the community, and the owner's report of them.
 const channel = await eventually(async () => {
   const path = `/_matrix/client/v3/rooms/${q(space)}/state/org.usir.community.status`;
   return (await call("GET", path, { token: owner.token })).json.channels?.general;
@@ -272,14 +299,20 @@ need("join", await call("POST", `/_matrix/client/v3/join/${q(space)}`, { token: 
 await eventually(async () => (await joined(forgetful, channel)) === "joined");
 const encrypted = await uploadEncrypted(forgetful, PNG);
 const disguised = await upload(forgetful, PAGE, "image/png");
-const posted = [
-  { msgtype: "m.image", body: "dot.png", info: { mimetype: "image/png" }, file: encrypted },
-  { msgtype: "m.image", body: "cat.png", info: { mimetype: "image/png" }, url: disguised },
-];
+const image = { msgtype: "m.image", body: "dot.png", info: { mimetype: "image/png" } };
 const events = [];
-for (const content of posted) {
+for (const content of [
+  { ...image, file: encrypted },
+  { ...image, body: "cat.png", url: disguised },
+]) {
   events.push(need("post a file", await message(forgetful, channel, content)).event_id);
 }
+const withdrawn = await postDeclared(
+  forgetful,
+  { space, channel, size: PNG.length },
+  async (uri) => ({ ...image, file: await uploadEncrypted(forgetful, PNG, uri) }),
+);
+events.push(withdrawn.event_id);
 need(
   "report",
   await call("POST", "/_usir/client/v1/reports", {
@@ -291,6 +324,15 @@ need(
     },
     token: owner.token,
   }),
+);
+const wasServed = await download(owner, withdrawn.uri);
+need(
+  "delete a message",
+  await call(
+    "PUT",
+    `/_matrix/client/v3/rooms/${q(channel)}/redact/${q(withdrawn.event_id)}/r${Date.now()}`,
+    { body: {}, token: forgetful.token },
+  ),
 );
 
 const browser = await chromium.launch(
@@ -428,14 +470,15 @@ try {
   await report.getByRole("button", { name: "查看证据内容", exact: true }).click();
   await report.getByRole("button", { name: "查看", exact: true }).click();
   const attached = report.locator(".evidence > ol > li .attachments > ul > li");
-  const [picture, notPicture] = [attached.nth(0), attached.nth(1)];
-  await notPicture.waitFor({ timeout: WAIT_MS });
+  const [picture, notPicture, deleted] = [attached.nth(0), attached.nth(1), attached.nth(2)];
+  await deleted.waitFor({ timeout: WAIT_MS });
   const looks = () => requests.filter((r) => r.path.endsWith("/view")).length;
   check(
-    "the evidence names the two files in the messages, and the page fetches neither by itself",
-    (await attached.count()) === 2 &&
+    "the evidence names the three files in the messages, and the page fetches none by itself",
+    (await attached.count()) === 3 &&
       (await picture.innerText()).includes(encrypted.url) &&
       (await notPicture.innerText()).includes(disguised) &&
+      (await deleted.innerText()).includes(withdrawn.uri) &&
       (await report.locator("img").count()) === 0 &&
       looks() === 0,
   );
@@ -495,6 +538,26 @@ try {
   check(
     "quarantined beside the message, the members no longer get it and the operator still does",
     put === 0 && (await download(owner, encrypted.url)) === 404 && (await shown(picture)) === "3x2",
+  );
+  const gone = await eventually(() => download(owner, withdrawn.uri), 404);
+  await look(deleted);
+  check(
+    "a picture whose message was deleted is gone for the members, and kept for the operator",
+    wasServed === "other bytes" &&
+      gone === 404 &&
+      (await shown(deleted)) === "3x2" &&
+      (await deleted.getByText("这是收到举报时留下的那一份").isVisible()),
+  );
+  await deleted.getByRole("button", { name: "删除", exact: true }).click();
+  await deleted.getByRole("button", { name: "确认删除", exact: true }).click();
+  await deleted.getByText("已经删除。").waitFor({ timeout: WAIT_MS });
+  const viewed = await call("POST", `${ADMIN}/media/${withdrawn.uri.slice("mxc://".length)}/view`, {
+    body: { v: 1 },
+    cookie,
+  });
+  check(
+    "until the operator deletes it in the page",
+    viewed.status === 404 && (await deleted.locator("img").count()) === 0 && (await quiet(page)),
   );
   await report.getByRole("button", { name: "处理完", exact: true }).click();
   await report.getByText("已经处理（在备注里写明做了什么）").click();
@@ -621,15 +684,21 @@ try {
   );
 
   await page.locator("main .filters select").selectOption("media");
-  await logEntries.first().getByText("查看文件的内容").waitFor({ timeout: WAIT_MS });
-  const onPicture = (await logEntries.allInnerTexts()).filter((s) => s.includes(encrypted.url));
+  await logEntries.first().getByText("删除文件").waitFor({ timeout: WAIT_MS });
+  const onFiles = await logEntries.allInnerTexts();
+  /** Whether what was done to a file is this, the last thing first. */
+  const didTo = (uri, ...titles) => {
+    const entries = onFiles.filter((s) => s.includes(uri));
+    return entries.length === titles.length && titles.every((t, i) => entries[i].startsWith(t));
+  };
   check(
     "filtered by files, it has each look at the reported picture, and the quarantine between them",
-    onPicture.length === 3 &&
-      ["查看文件的内容", "隔离文件", "查看文件的内容"].every((title, i) =>
-        onPicture[i].startsWith(title),
-      ) &&
-      onPicture[1].includes(notes.evidence),
+    didTo(encrypted.url, "查看文件的内容", "隔离文件", "查看文件的内容") &&
+      onFiles.some((s) => s.startsWith("隔离文件") && s.includes(notes.evidence)),
+  );
+  check(
+    "and of the picture that was kept, the look and the deletion",
+    didTo(withdrawn.uri, "删除文件", "查看文件的内容"),
   );
 
   // -- what the page did not do ------------------------------------------------------

@@ -5,6 +5,14 @@
 
 ## 做到哪一步
 
+同步漏掉的消息，服务器删掉的房间（PR #622，WP5 要的补取，#526）。
+
+- 接口（C2，`core/usir-types/src/matrix.rs`）：`SyncItem::Gap` 告诉调用方一个房间的时间线前面缺一段，`fill_gap` 从新到旧一页一页补，给出的消息和同步里的一样。`SyncItem::Gone` 告诉调用方服务器已经把房间连同里面的人一起删了：Synapse 删房间不通知任何人，在线的手机也不知道。
+- 真实实现：缺口是时间线的 `prev_batch` 到这次同步的起点，和带历史的邀请往回翻的是同一段（`core/usir-matrix/src/history.rs`）；补取走 SDK 的 `Room::messages`，每页一个请求。`Gone` 比的是 `/joined_rooms`：名单在同步之前要，名单里没有、同步也没提到的才算；缺了房间的那次同步不等新消息。启动后的第一次同步不比，新消息不会因此晚到。
+- `leave` 收到 404 时在本机记成已离开：SDK 只认 403，服务器删掉了的房间，它的邀请原来拒绝不了。
+- 假实现照做。开发包多了一个删房间的接口（WP1 的 `usir_synapse_dev`，C3 `http/dev.yaml`），走的就是对账器删频道的 `common/deletion.py`，真服务器上的测试用它。
+- 测试：一致性测试新增 6 个（`core/usir-testkit/src/matrix/conformance/gaps.rs`），假实现和本地 Synapse 都跑：离线时来了 25 条，补完一条不多、一条不少、次序不变；新加入的人和新登录的设备一直补到建房；看不到的历史、私聊里第三个账号的事件不会从缺口里出来；服务器不认的缺口；删掉的房间只告诉一次，被移出的房间不算。多久比一次名单由 `core/usir-matrix/tests/requests.rs` 的 `rooms_missing_from_the_servers_list_are_gone` 查。
+
 更换密钥的方法重做（PR #560，WP4 的 #474 和 #539 是步骤，C7 `identity.md`）。
 
 - 原来的三个分步方法把每个旧的秘密先在新密钥下面加一份，违反“旧值一个也不写到新密钥下面”，去掉了。现在旧值只有一处：过渡秘密 `org.usir.key_rotation`，装着更换声明和旧的备份密钥。它的格式和读法在 `core/usir-types/src/key_rotation.rs`，真实客户端和假客户端共用，对照 C7 的 `own-chain.json`；规范 JSON 的读写（WP4 写的）因此移到 `core/usir-types/src/canonical_json.rs`。
@@ -122,7 +130,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展和备份文件要用）、导出和导入（WP4 的备份文件要用）、占用空间的统计和归还；Linux 的 SecretStore。
 2. C2 里房间密钥、交叉签名私钥和备份密钥的导出和导入（WP4 的备份文件在等，也给换手机的验证用）；导入走 `recover` 的同一段：三个公钥都对得上才改，先清掉以前的信任。
-3. 举报时每条消息只交一把密钥（#519）；同步的缺口标记和补取（WP5）；核对过的建房信息（WP6）；服务器已经没有的房间（#526）。
+3. 举报时每条消息只交一把密钥（#519）；核对过的建房信息（WP6）；`RoomEvent` 带上状态事件换掉的那一条（WP6）。
 4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
 5. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
 6. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。

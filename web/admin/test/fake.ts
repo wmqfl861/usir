@@ -11,19 +11,31 @@ export interface Recorded {
   body: unknown;
 }
 
-type Answer = { status: number; body?: unknown } | (() => never);
+interface Given {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+type Answer = Given | (() => never);
 
 export class FakeServer {
   readonly calls: Recorded[] = [];
   readonly #answers = new Map<string, Answer>();
   readonly #queued = new Map<string, Answer[]>();
 
-  answer(method: string, path: string, status: number, body?: unknown): void {
-    this.#answers.set(`${method} ${path}`, { status, body });
+  answer(
+    method: string,
+    path: string,
+    status: number,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): void {
+    this.#answers.set(`${method} ${path}`, { status, body, headers });
   }
 
   /** Answers the next calls in turn, before the fixed answer of `answer`. */
-  queue(method: string, path: string, ...answers: { status: number; body?: unknown }[]): void {
+  queue(method: string, path: string, ...answers: Given[]): void {
     this.#queued.set(`${method} ${path}`, [
       ...(this.#queued.get(`${method} ${path}`) ?? []),
       ...answers,
@@ -51,12 +63,13 @@ export class FakeServer {
       return new Response(JSON.stringify({ errcode: "M_UNRECOGNIZED" }), { status: 404 });
     }
     if (typeof answer === "function") {
-      answer();
+      return answer();
     }
-    const { status, body: payload } = answer as { status: number; body?: unknown };
+    const { status, body: payload, headers = {} } = answer;
     if (payload instanceof Uint8Array) {
-      return new Response(payload as Uint8Array<ArrayBuffer>, { status });
+      return new Response(payload as Uint8Array<ArrayBuffer>, { status, headers });
     }
-    return new Response(payload === undefined ? "" : JSON.stringify(payload), { status });
+    const json = payload === undefined ? "" : JSON.stringify(payload);
+    return new Response(json, { status, headers });
   };
 }
