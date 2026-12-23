@@ -4926,7 +4926,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "usir-matrix",
+ "usir-p2p",
+ "usir-security",
  "usir-testkit",
  "usir-types",
 ]

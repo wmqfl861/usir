@@ -57,14 +57,14 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{
-    Bye, ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, Signal, SignalBody, Signaling,
+    ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, Signal, SignalBody, Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector, codes};
 use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, UsirError};
 
 use self::attempt::{Attempt, Offered, Role, Running};
 use self::peer::{Peer, fingerprint};
-use crate::session::{Binding, Endpoint};
+use crate::session::{Binding, Endpoint, Fingerprint};
 
 /// How long an attempt may take from its start until the channel is up,
 /// handshake included: 30 seconds, as in `FakeP2pConfig`.
@@ -182,18 +182,12 @@ struct Inner {
 struct Sessions {
     /// Attempts that are not over.
     live: HashMap<SessionId, Arc<Attempt>>,
-    /// Offers that expired unanswered, until when they are remembered.
-    expired: HashMap<SessionId, Expired>,
+    /// Attempts whose offer expired unanswered, until when they are
+    /// remembered.
+    expired: HashMap<SessionId, (Arc<Attempt>, Timestamp)>,
     /// Offers this side accepted whose attempt is over, until when they are
     /// remembered.
     accepted: HashMap<SessionId, Timestamp>,
-}
-
-struct Expired {
-    peer: DeviceTarget,
-    master_key: MasterKey,
-    room_id: RoomId,
-    until: Timestamp,
 }
 
 impl Sessions {
@@ -208,27 +202,16 @@ impl Sessions {
     /// unanswered, for a late answer; an offer this side accepted, so that
     /// it is not accepted again.
     fn end(&mut self, attempt: &Attempt, remember_until: Option<Timestamp>, now: Timestamp) {
-        self.live.remove(&attempt.session_id);
-        self.expired.retain(|_, expired| expired.until > now);
+        let ended = self.live.remove(&attempt.session_id);
+        self.expired.retain(|_, (_, until)| *until > now);
         self.accepted.retain(|_, until| *until > now);
-        let Some(until) = remember_until else {
+        let (Some(ended), Some(until)) = (ended, remember_until) else {
             return;
         };
-        match attempt.role {
-            Role::Offerer => {
-                self.expired.insert(
-                    attempt.session_id.clone(),
-                    Expired {
-                        peer: attempt.peer.clone(),
-                        master_key: attempt.master_key.clone(),
-                        room_id: attempt.room_id.clone(),
-                        until,
-                    },
-                );
-            }
-            Role::Answerer => {
-                self.accepted.insert(attempt.session_id.clone(), until);
-            }
+        let session_id = ended.session_id.clone();
+        match ended.role {
+            Role::Offerer => drop(self.expired.insert(session_id, (ended, until))),
+            Role::Answerer => drop(self.accepted.insert(session_id, until)),
         }
     }
 }
@@ -312,53 +295,28 @@ impl Inner {
         if matches!(body, SignalBody::Offer(_)) {
             return;
         }
-        let is_from = |peer: &DeviceTarget, master_key: &MasterKey, room: &RoomId| {
-            *peer == from && signer.as_ref() == Some(master_key) && *room == room_id
+        let theirs = |attempt: &Attempt| {
+            attempt.peer == from && signer.as_ref() == Some(&attempt.master_key) && attempt.room_id == room_id
         };
         let late = {
             let mut sessions = lock(&self.sessions);
             if let Some(attempt) = sessions.live.get(&session_id) {
-                if is_from(&attempt.peer, &attempt.master_key, &attempt.room_id) {
+                if theirs(attempt) {
                     attempt.deliver(body);
                 }
                 return;
             }
             // An answer to an offer that expired unanswered: say so once.
-            let late = matches!(body, SignalBody::Answer(_))
-                && sessions
-                    .expired
-                    .get(&session_id)
-                    .is_some_and(|expired| is_from(&expired.peer, &expired.master_key, &expired.room_id));
-            if late {
-                sessions.expired.remove(&session_id)
-            } else {
-                None
+            let expired = sessions.expired.get(&session_id);
+            let late = expired.is_some_and(|(attempt, _)| theirs(attempt)) && matches!(body, SignalBody::Answer(_));
+            if !late {
+                return;
             }
+            sessions.expired.remove(&session_id)
         };
-        if let Some(Expired { peer, master_key, .. }) = late {
-            self.bye(&peer, &master_key, &room_id, &session_id, ByeReason::TIMEOUT)
-                .await;
+        if let Some((attempt, _)) = late {
+            attempt.bye(ByeReason::TIMEOUT).await;
         }
-    }
-
-    /// Ends a session that is not up with a bye. Best effort: the peer's
-    /// attempt times out anyway.
-    async fn bye(
-        &self,
-        peer: &DeviceTarget,
-        master_key: &MasterKey,
-        room_id: &RoomId,
-        session_id: &SessionId,
-        reason: ByeReason,
-    ) {
-        let body = SignalBody::Bye(Bye {
-            session_id: session_id.clone(),
-            reason,
-        });
-        let _ = self
-            .signaling
-            .send(std::slice::from_ref(peer), master_key, room_id, body)
-            .await;
     }
 
     /// The STUN and TURN servers for an attempt. Without a TURN server an
@@ -382,10 +340,10 @@ impl Inner {
         true
     }
 
-    /// Forgets an attempt that never started, without remembering its
+    /// Drops an attempt that never started, without remembering its
     /// session: an offer whose answer could not be sent can be accepted
     /// again.
-    fn forget(&self, attempt: &Attempt) {
+    fn drop_early(&self, attempt: &Attempt) {
         lock(&self.sessions).end(attempt, None, self.clock.now());
     }
 
@@ -396,9 +354,9 @@ impl Inner {
         room_id: RoomId,
         peer: DeviceTarget,
         master_key: MasterKey,
-    ) -> (Attempt, mpsc::UnboundedReceiver<SignalBody>) {
+    ) -> (Arc<Attempt>, mpsc::UnboundedReceiver<SignalBody>) {
         let started = self.clock.now();
-        Attempt::new(
+        let (attempt, inputs) = Attempt::new(
             role,
             session_id,
             room_id,
@@ -409,9 +367,139 @@ impl Inner {
             self.clock.clone(),
             self.signaling.clone(),
             Arc::downgrade(&self.sessions),
-        )
+        );
+        (Arc::new(attempt), inputs)
+    }
+
+    /// This device with the certificate of `fingerprint`.
+    fn endpoint(&self, fingerprint: Fingerprint) -> Endpoint {
+        Endpoint {
+            user_id: self.me.user_id.clone(),
+            device_id: self.me.device_id.clone(),
+            fingerprint,
+        }
+    }
+
+    /// Sends the offer of `attempt` and starts it.
+    async fn offer(
+        &self,
+        attempt: &Arc<Attempt>,
+        inputs: mpsc::UnboundedReceiver<SignalBody>,
+        relay_only: bool,
+    ) -> Result<()> {
+        let servers = self.servers(relay_only).await?;
+        let (peer, events) = Peer::new(&self.settings, servers, relay_only).await?;
+        match self.send_offer(attempt, &peer, relay_only).await {
+            Ok(offered) => {
+                let task = attempt::offer(attempt.clone(), peer.clone(), events, inputs, offered, self.rng.clone());
+                attempt.start(peer, task);
+                Ok(())
+            }
+            Err(err) => {
+                peer.close().await;
+                Err(err)
+            }
+        }
+    }
+
+    async fn send_offer(&self, attempt: &Attempt, peer: &Peer, relay_only: bool) -> Result<Offered> {
+        let sdp = peer.offer().await?;
+        let own = fingerprint(&sdp).ok_or_else(|| connect_failed("the offer has no certificate fingerprint"))?;
+        let nonce = HandshakeNonce::generate(&*self.rng);
+        let body = SignalBody::Offer(SessionDescription {
+            session_id: attempt.session_id.clone(),
+            sdp: sdp.clone(),
+            nonce: nonce.clone(),
+            relay_only,
+        });
+        let sent = attempt.send(body).await?;
+        Ok(Offered {
+            sdp,
+            nonce,
+            own: self.endpoint(own),
+            relay_only,
+            answer_deadline: sent.signal.expires,
+            expired_memory: SESSION_MEMORY,
+            loopback: self.settings.loopback,
+        })
+    }
+
+    /// Answers `offer`, which `attempt` is about, and starts the attempt.
+    async fn answer(
+        &self,
+        attempt: &Arc<Attempt>,
+        inputs: mpsc::UnboundedReceiver<SignalBody>,
+        offer: &SessionDescription,
+        relay_only: bool,
+    ) -> std::result::Result<(), Refused> {
+        let Some(theirs) = fingerprint(&offer.sdp) else {
+            let err = UsirError::invalid_input("the offer has no usable certificate fingerprint");
+            return Err((err, Some(ByeReason::UNSUPPORTED)));
+        };
+        let failed = |err| (err, Some(ByeReason::FAILED));
+        let servers = self.servers(relay_only).await.map_err(failed)?;
+        let (peer, events) = Peer::new(&self.settings, servers, relay_only).await.map_err(failed)?;
+        let (own, nonce) = match self.send_answer(attempt, &peer, offer, relay_only).await {
+            Ok(sent) => sent,
+            Err(refused) => {
+                peer.close().await;
+                return Err(refused);
+            }
+        };
+        attempt.mark_answered();
+        let binding = Binding::WebRtc {
+            room_id: attempt.room_id.clone(),
+            session_id: attempt.session_id.clone(),
+            offerer: Endpoint {
+                user_id: attempt.peer.user_id.clone(),
+                device_id: attempt.peer.device_id.clone(),
+                fingerprint: theirs,
+            },
+            answerer: self.endpoint(own),
+            offer_nonce: offer.nonce.clone(),
+            answer_nonce: nonce,
+        };
+        let running = Running {
+            peer: peer.clone(),
+            events,
+            inputs,
+            relay_only,
+            binding,
+            early: Vec::new(),
+            loopback: self.settings.loopback,
+        };
+        attempt.start(peer, attempt::connect(attempt.clone(), running, self.rng.clone()));
+        Ok(())
+    }
+
+    /// Sends the answer; returns the fingerprint and the nonce in it.
+    async fn send_answer(
+        &self,
+        attempt: &Attempt,
+        peer: &Peer,
+        offer: &SessionDescription,
+        relay_only: bool,
+    ) -> std::result::Result<(Fingerprint, HandshakeNonce), Refused> {
+        let unsupported = |err| (err, Some(ByeReason::UNSUPPORTED));
+        let sdp = peer.answer(&offer.sdp).await.map_err(unsupported)?;
+        let Some(own) = fingerprint(&sdp) else {
+            let err = connect_failed("the answer has no certificate fingerprint");
+            return Err((err, Some(ByeReason::FAILED)));
+        };
+        let nonce = HandshakeNonce::generate(&*self.rng);
+        let body = SignalBody::Answer(SessionDescription {
+            session_id: attempt.session_id.clone(),
+            sdp,
+            nonce: nonce.clone(),
+            relay_only,
+        });
+        attempt.send(body).await.map_err(|err| (err, None))?;
+        Ok((own, nonce))
     }
 }
+
+/// Why an offer was not answered, and what to tell the peer about it.
+type Refused = (UsirError, Option<ByeReason>);
 
 fn connect_failed(what: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, codes::CONNECT_FAILED, what.to_owned())
@@ -429,86 +517,21 @@ fn unreachable(peer: &DeviceTarget) -> UsirError {
 impl Connector for WebRtcConnector {
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn ConnectAttempt>> {
         let inner = &self.inner;
-        let session_id = SessionId::generate(inner.clock.now(), &*inner.rng);
-        let nonce = HandshakeNonce::generate(&*inner.rng);
-        let servers = inner.servers(request.relay_only).await?;
-        let (peer, events) = Peer::new(&inner.settings, servers, request.relay_only).await?;
-        let offer_sdp = match peer.offer().await {
-            Ok(sdp) => sdp,
-            Err(err) => {
-                peer.close().await;
-                return Err(err);
-            }
-        };
-        let Some(own_fingerprint) = fingerprint(&offer_sdp) else {
-            peer.close().await;
-            return Err(connect_failed("the offer has no certificate fingerprint"));
-        };
         let (attempt, inputs) = inner.new_attempt(
             Role::Offerer,
-            session_id.clone(),
-            request.room_id.clone(),
-            request.peer.clone(),
-            request.master_key.clone(),
+            SessionId::generate(inner.clock.now(), &*inner.rng),
+            request.room_id,
+            request.peer,
+            request.master_key,
         );
-        let attempt = Arc::new(attempt);
         // Session IDs are random; a clash would be a broken generator.
         if !inner.register(&attempt) {
-            peer.close().await;
             return Err(UsirError::internal("the session ID is in use"));
         }
-        let body = SignalBody::Offer(SessionDescription {
-            session_id,
-            sdp: offer_sdp.clone(),
-            nonce: nonce.clone(),
-            relay_only: request.relay_only,
-        });
-        let sent = inner
-            .signaling
-            .send(
-                std::slice::from_ref(&request.peer),
-                &request.master_key,
-                &request.room_id,
-                body,
-            )
-            .await;
-        let sent = match sent {
-            Ok(sent) if !sent.report.failed.contains(&request.peer) => sent,
-            Ok(_) => {
-                inner.forget(&attempt);
-                attempt.settle(Err(unreachable(&request.peer)));
-                peer.close().await;
-                return Err(unreachable(&request.peer));
-            }
-            Err(err) => {
-                inner.forget(&attempt);
-                attempt.settle(Err(err.clone()));
-                peer.close().await;
-                return Err(err);
-            }
-        };
-        let offered = Offered {
-            sdp: offer_sdp,
-            nonce,
-            own: Endpoint {
-                user_id: inner.me.user_id.clone(),
-                device_id: inner.me.device_id.clone(),
-                fingerprint: own_fingerprint,
-            },
-            relay_only: request.relay_only,
-            answer_deadline: sent.signal.expires,
-            expired_memory: SESSION_MEMORY,
-            loopback: inner.settings.loopback,
-        };
-        let task = attempt::offer(
-            attempt.clone(),
-            peer.clone(),
-            events,
-            inputs,
-            offered,
-            inner.rng.clone(),
-        );
-        attempt.start(peer, task);
+        if let Err(err) = inner.offer(&attempt, inputs, request.relay_only).await {
+            inner.drop_early(&attempt);
+            return Err(err);
+        }
         Ok(attempt)
     }
 
@@ -526,116 +549,34 @@ impl Connector for WebRtcConnector {
             return Err(unreachable(&from));
         }
         let inner = &self.inner;
-        if lock(&inner.sessions).knows(&description.session_id, inner.clock.now()) {
-            return Err(UsirError::invalid_input("this offer was accepted already"));
-        }
-        let room_id = offer.signal.room_id.clone();
-        let session_id = description.session_id.clone();
-        let relay_only = relay_only || description.relay_only;
-        let Some(their_fingerprint) = fingerprint(&description.sdp) else {
-            inner
-                .bye(&from, master_key, &room_id, &session_id, ByeReason::UNSUPPORTED)
-                .await;
-            return Err(UsirError::invalid_input(
-                "the offer has no usable certificate fingerprint",
-            ));
-        };
-        let servers = match inner.servers(relay_only).await {
-            Ok(servers) => servers,
-            Err(err) => {
-                inner
-                    .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
-                    .await;
-                return Err(err);
-            }
-        };
-        let (peer, events) = match Peer::new(&inner.settings, servers, relay_only).await {
-            Ok(created) => created,
-            Err(err) => {
-                inner
-                    .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
-                    .await;
-                return Err(err);
-            }
-        };
-        let answer_sdp = match peer.answer(&description.sdp).await {
-            Ok(sdp) => sdp,
-            Err(err) => {
-                peer.close().await;
-                inner
-                    .bye(&from, master_key, &room_id, &session_id, ByeReason::UNSUPPORTED)
-                    .await;
-                return Err(err);
-            }
-        };
-        let Some(own_fingerprint) = fingerprint(&answer_sdp) else {
-            peer.close().await;
-            inner
-                .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
-                .await;
-            return Err(connect_failed("the answer has no certificate fingerprint"));
-        };
         let (attempt, inputs) = inner.new_attempt(
             Role::Answerer,
-            session_id.clone(),
-            room_id.clone(),
-            from.clone(),
+            description.session_id.clone(),
+            offer.signal.room_id.clone(),
+            from,
             master_key.clone(),
         );
-        let attempt = Arc::new(attempt);
         if !inner.register(&attempt) {
-            peer.close().await;
             return Err(UsirError::invalid_input("this offer was accepted already"));
         }
-        let nonce = HandshakeNonce::generate(&*inner.rng);
-        let body = SignalBody::Answer(SessionDescription {
-            session_id: session_id.clone(),
-            sdp: answer_sdp,
-            nonce: nonce.clone(),
-            relay_only,
-        });
-        let sent = inner
-            .signaling
-            .send(std::slice::from_ref(&from), master_key, &room_id, body)
-            .await;
-        let err = match sent {
-            Ok(sent) if !sent.report.failed.contains(&from) => None,
-            Ok(_) => Some(unreachable(&from)),
-            Err(err) => Some(err),
-        };
-        if let Some(err) = err {
-            inner.forget(&attempt);
-            attempt.settle(Err(err.clone()));
-            peer.close().await;
+        let relay_only = relay_only || description.relay_only;
+        if let Err((err, bye)) = inner.answer(&attempt, inputs, description, relay_only).await {
+            inner.drop_early(&attempt);
+            if let Some(reason) = bye {
+                attempt.bye(reason).await;
+            }
             return Err(err);
         }
-        attempt.mark_answered();
-        let binding = Binding::WebRtc {
-            room_id,
-            session_id,
-            offerer: Endpoint {
-                user_id: from.user_id,
-                device_id: from.device_id,
-                fingerprint: their_fingerprint,
-            },
-            answerer: Endpoint {
-                user_id: inner.me.user_id.clone(),
-                device_id: inner.me.device_id.clone(),
-                fingerprint: own_fingerprint,
-            },
-            offer_nonce: description.nonce.clone(),
-            answer_nonce: nonce,
-        };
-        let running = Running {
-            peer: peer.clone(),
-            events,
-            inputs,
-            relay_only,
-            binding,
-            early: Vec::new(),
-            loopback: inner.settings.loopback,
-        };
-        attempt.start(peer, attempt::connect(attempt.clone(), running, inner.rng.clone()));
         Ok(attempt)
+    }
+
+    fn forget(&self, room_id: &RoomId) {
+        let sessions = lock(&self.inner.sessions);
+        let expired = sessions.expired.values().map(|(attempt, _)| attempt);
+        for attempt in sessions.live.values().chain(expired) {
+            if attempt.room_id == *room_id {
+                attempt.fall_silent();
+            }
+        }
     }
 }
