@@ -3,10 +3,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
+import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../conversation/conversation_view.dart';
 import 'chat_actions.dart';
 import 'chat_info_page.dart';
 import 'chat_texts.dart';
@@ -15,11 +17,8 @@ import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'request_page.dart';
 
-/// A private chat: what is wrong with its safety at the top, the messages,
-/// and at the bottom why nothing can be sent, when that is so.
-///
-/// The messages and the field for writing come with `Conversation`
-/// (`core/usir-ffi/src/api/conversation.rs`).
+/// A private chat: its messages, with what is wrong about its safety above
+/// them, and below them the field for writing, or why nothing can be sent.
 class PrivateChatPage extends StatelessWidget {
   const PrivateChatPage({super.key, required this.chatId});
 
@@ -47,66 +46,114 @@ class PrivateChatPage extends StatelessWidget {
         if (chat.state == ChatState.incoming) {
           return RequestPage(chatId: chatId);
         }
-        return _Chat(chat: chat);
+        return UsirPage.custom(
+          title: chatName(context, chat),
+          actions: [
+            IconButton(
+              key: const Key('chat.info'),
+              tooltip: texts.messagesInfo,
+              icon: const Icon(Icons.more_horiz),
+              onPressed: () =>
+                  openPage<void>(context, ChatInfoPage(chatId: chatId)),
+            ),
+          ],
+          body: switch (chat.state) {
+            ChatState.active || ChatState.peerLeft => _messages(chat),
+            // There are none before the peer accepts.
+            _ => _OwnRequest(chat: chat),
+          },
+        );
       },
     );
   }
+
+  Widget _messages(ChatSummary chat) => ConversationView(
+    key: ValueKey(chatId),
+    id: chatId,
+    open: (core) => core.chats().openConversation(chatId: chatId),
+    describe: chatErrorText,
+    notices: (context, state) => _notices(context, chat, state.otherAccounts),
+    panel: (context, reason) => switch (reason) {
+      NoSendReason_ChatAlert(:final alert) => _AlertPanel(alert: alert),
+      NoSendReason_PeerBlocked() when chat.blocked => _Panel(chat: chat),
+      NoSendReason_ChatNotActive() when chat.state == ChatState.peerLeft =>
+        _Panel(chat: chat),
+      _ => null,
+    },
+  );
+
+  /// The alerts that stop nothing. One that does takes the place of the field
+  /// for writing.
+  Widget? _notices(
+    BuildContext context,
+    ChatSummary chat,
+    List<RoomAccount> others,
+  ) {
+    final texts = MessagesLocalizations.of(context);
+    final banners = [
+      for (final alert in chat.alerts)
+        if (!alert.stopsSending)
+          for (final (index, text) in [
+            if (alert == ChatAlert.extraAccount && others.isNotEmpty)
+              for (final account in others)
+                texts.messagesExtraAccountNamed(account.userId)
+            else
+              alert.title(context),
+          ].indexed)
+            StatusBanner(
+              key: Key('alert.${alert.name}${index == 0 ? '' : '.$index'}'),
+              tone: alert.tone,
+              text: text,
+              onTap: () => tell(
+                context,
+                title: alert.title(context),
+                text: alert.explanation(context),
+              ),
+            ),
+    ];
+    return banners.isEmpty ? null : Column(children: banners);
+  }
 }
 
-class _Chat extends StatelessWidget {
-  const _Chat({required this.chat});
+/// A request of the user that the peer has not accepted.
+class _OwnRequest extends StatelessWidget {
+  const _OwnRequest({required this.chat});
 
   final ChatSummary chat;
 
   @override
-  Widget build(BuildContext context) {
-    final texts = MessagesLocalizations.of(context);
-    return UsirPage.custom(
-      title: chatName(context, chat),
-      actions: [
-        IconButton(
-          key: const Key('chat.info'),
-          tooltip: texts.messagesInfo,
-          icon: const Icon(Icons.more_horiz),
-          onPressed: () =>
-              openPage<void>(context, ChatInfoPage(chatId: chat.chatId)),
+  Widget build(BuildContext context) => Column(
+    children: [
+      Expanded(
+        child: ContentWidth(
+          child: ListView(
+            padding: const EdgeInsets.all(Gaps.l),
+            children: [
+              for (final alert in chat.alerts)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Gaps.m),
+                  child: _AlertCard(alert: alert),
+                ),
+              if (chat.request?.note?.trim() case final note?
+                  when note.isNotEmpty)
+                _OwnNote(note: note),
+            ],
+          ),
         ),
-      ],
-      body: Column(
-        children: [
-          Expanded(
-            child: ContentWidth(
-              child: ListView(
-                padding: const EdgeInsets.all(Gaps.l),
-                children: [
-                  for (final alert in chat.alerts)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: Gaps.m),
-                      child: NoticeCard(
-                        key: Key('alert.${alert.name}'),
-                        tone: alert.tone,
-                        title: alert.title(context),
-                        text: alert.explanation(context),
-                      ),
-                    ),
-                  if (chat.request?.note?.trim() case final note?
-                      when note.isNotEmpty)
-                    _OwnNote(note: note),
-                ],
-              ),
-            ),
-          ),
-          ReadOnlyValue(
-            builder: (context, readOnly) =>
-                _BottomPanel(chat: chat, readOnly: readOnly),
-          ),
-        ],
       ),
-    );
-  }
+      ReadOnlyValue(
+        builder: (context, readOnly) => readOnly
+            ? ClosedPanel(
+                text: MessagesLocalizations.of(context).messagesReadOnly,
+              )
+            : _Panel(chat: chat),
+      ),
+    ],
+  );
 }
 
-/// The note that the user sent with the request, as the first message.
+/// The note that the user sent with the request. Once the peer accepts, it is
+/// the first message.
 class _OwnNote extends StatelessWidget {
   const _OwnNote({required this.note});
 
@@ -127,18 +174,53 @@ class _OwnNote extends StatelessWidget {
   );
 }
 
-/// Why nothing can be sent in the chat now, and what the user can do.
-class _BottomPanel extends StatefulWidget {
-  const _BottomPanel({required this.chat, required this.readOnly});
+/// What is wrong with the safety of the chat, and what the user can do.
+class _AlertCard extends StatelessWidget {
+  const _AlertCard({required this.alert});
 
-  final ChatSummary chat;
-  final bool readOnly;
+  final ChatAlert alert;
 
   @override
-  State<_BottomPanel> createState() => _BottomPanelState();
+  Widget build(BuildContext context) => NoticeCard(
+    key: Key('alert.${alert.name}'),
+    tone: alert.tone,
+    title: alert.title(context),
+    text: alert.explanation(context),
+  );
 }
 
-class _BottomPanelState extends State<_BottomPanel> {
+/// The alert that nothing can be sent for, in place of the field for writing.
+class _AlertPanel extends StatelessWidget {
+  const _AlertPanel({required this.alert});
+
+  final ChatAlert alert;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: UsirColors.of(context).surface,
+    child: SafeArea(
+      top: false,
+      child: ContentWidth(
+        child: Padding(
+          padding: const EdgeInsets.all(Gaps.m),
+          child: _AlertCard(alert: alert),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Why nothing can be sent in the chat as it is, and what the user can do.
+class _Panel extends StatefulWidget {
+  const _Panel({required this.chat});
+
+  final ChatSummary chat;
+
+  @override
+  State<_Panel> createState() => _PanelState();
+}
+
+class _PanelState extends State<_Panel> {
   final _action = UserAction();
 
   @override
@@ -167,7 +249,6 @@ class _BottomPanelState extends State<_BottomPanel> {
     final texts = MessagesLocalizations.of(context);
     final chat = widget.chat;
     final (text, button) = switch (chat) {
-      _ when widget.readOnly => (texts.messagesReadOnly, null),
       ChatSummary(blocked: true) => (
         texts.messagesBlockedPanel,
         _button(
@@ -188,41 +269,17 @@ class _BottomPanelState extends State<_BottomPanel> {
         texts.messagesDeclinedPanel,
         _askAgainButton(peerUserId),
       ),
-      ChatSummary(state: ChatState.peerLeft, :final peerUserId) => (
+      ChatSummary(:final peerUserId) => (
         texts.messagesPeerLeftPanel,
         _askAgainButton(peerUserId),
       ),
-      // The field for writing goes here.
-      _ => (null, null),
     };
-    if (text == null) return const SizedBox.shrink();
-    final colors = UsirColors.of(context);
-    return Material(
-      color: colors.surface,
-      child: SafeArea(
-        top: false,
-        child: ContentWidth(
-          child: Padding(
-            padding: const EdgeInsets.all(Gaps.l),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: Gaps.m,
-              children: [
-                Text(
-                  text,
-                  key: const Key('chat.panel'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium!
-                      .copyWith(color: colors.muted),
-                ),
-                ActionError(action: _action, describe: chatErrorText),
-                ?button,
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ClosedPanel(
+      text: text,
+      children: [
+        ActionError(action: _action, describe: chatErrorText),
+        ?button,
+      ],
     );
   }
 

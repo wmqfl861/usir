@@ -16,6 +16,10 @@
   "@conversationBeginning": {
     "description": "Above the first message of a conversation."
   },
+  "conversationEmpty": "还没有消息",
+  "@conversationEmpty": {
+    "description": "In place of the messages of a conversation without any."
+  },
   "conversationHistoryDeleted": "更早的消息过了保留期，服务器上已经没有了",
   "@conversationHistoryDeleted": {
     "description": "Above the oldest message that is left."
@@ -320,6 +324,10 @@
   "@conversationAllow": {
     "description": "Button that lets one message go through the server."
   },
+  "conversationAllowServer": "允许这一条经服务器",
+  "@conversationAllowServer": {
+    "description": "Button and menu entry of a message that waits because the user chose never to use the server: an exception for this one."
+  },
   "conversationKeepWaiting": "继续等",
   "@conversationKeepWaiting": {
     "description": "Button that keeps one message on the phone until the other phone can be reached."
@@ -339,6 +347,10 @@
   "conversationImageFailed": "没有取到图片，点这里再试",
   "@conversationImageFailed": {
     "description": "In place of an image."
+  },
+  "conversationImageBroken": "这张图片打不开",
+  "@conversationImageBroken": {
+    "description": "In place of an image whose file is damaged or of an unknown kind."
   },
   "conversationImageGone": "图片已经不在了",
   "@conversationImageGone": {
@@ -416,6 +428,30 @@
   "@conversationBackspace": {
     "description": "Button that deletes the character before the cursor."
   },
+  "conversationEmojiFaces": "表情和手势",
+  "@conversationEmojiFaces": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiNature": "动物和自然",
+  "@conversationEmojiNature": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiFood": "食物和饮料",
+  "@conversationEmojiFood": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiActivity": "活动和出行",
+  "@conversationEmojiActivity": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiObjects": "物品",
+  "@conversationEmojiObjects": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiSymbols": "符号",
+  "@conversationEmojiSymbols": {
+    "description": "Name of a group of emoji."
+  },
   "conversationTooLong": "最多 {max} 个字，现在多了 {over} 个。",
   "@conversationTooLong": {
     "description": "Above the field for writing, when the text is too long to send.",
@@ -440,13 +476,13 @@
       }
     }
   },
-  "conversationReplyToPeer": "回复对方",
-  "@conversationReplyToPeer": {
-    "description": "Above the field for writing, in a private chat: the user answers a message of the other one."
-  },
   "conversationReplyToSelf": "回复自己",
   "@conversationReplyToSelf": {
     "description": "Above the field for writing: the user answers an own message."
+  },
+  "conversationReplyToUnknown": "回复一条消息",
+  "@conversationReplyToUnknown": {
+    "description": "Above the field for writing: the user answers a message that is not loaded."
   },
   "conversationReplyCancel": "不引用",
   "@conversationReplyCancel": {
@@ -458,7 +494,7 @@
   },
   "conversationPeer": "对方",
   "@conversationPeer": {
-    "description": "In place of the name of the other one in a private chat, above a quoted message."
+    "description": "In place of the name of the other one in a private chat who has none."
   },
   "conversationCopy": "复制",
   "@conversationCopy": {

@@ -103,6 +103,11 @@ class MockMember {
 /// [peerErrors] says which accounts a chat cannot be opened with. A seeded
 /// chat that shows no account, a request through a member list, takes its
 /// account from [peers]; a seeded chat with `blocked` set blocks its peer.
+///
+/// An open conversation goes with its chat in the list: it says why nothing
+/// can be sent there, and the list takes the unread count and the
+/// notifications from it. A test that wants messages in one puts it into
+/// [conversations] before the app opens it.
 class MockChatsApi with MockOpaque implements ChatsApi {
   MockChatsApi({
     this.userId = '@me:usir.test',
@@ -360,8 +365,26 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   @override
   Future<Conversation> openConversation({required String chatId}) async {
-    _chat(chatId);
-    return conversations.putIfAbsent(chatId, () => MockConversation(chatId));
+    final chat = _chat(chatId);
+    final conversation = conversations.putIfAbsent(
+      chatId,
+      () => MockConversation(
+        chatId,
+        state: ConversationState(
+          unread: chat.summary.unreadCount,
+          unreadMentions: 0,
+          mute: MuteState(muted: chat.summary.muted),
+          mayMentionEveryone: false,
+          otherAccounts: const [],
+        ),
+      ),
+    );
+    if (!identical(chat.conversation, conversation)) {
+      chat.conversation = conversation;
+      _tellConversation(chat);
+      conversation.state().listen((state) => _onConversation(chat, state));
+    }
+    return conversation;
   }
 
   /// The account [from] asks for a private chat with this one: a new
@@ -435,6 +458,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     final before = chat.summary.lastMessage?.sentAtMs;
     final after = summary.lastMessage?.sentAtMs;
     chat.summary = summary;
+    _tellConversation(chat);
     if (index > 0 && after != null && (before == null || after > before)) {
       _chats
         ..removeAt(index)
@@ -478,6 +502,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   void _update(_MockChat chat, ChatSummary summary) {
     chat.summary = summary;
+    _tellConversation(chat);
     _changes.add([
       ChatListDiff.update(index: _chats.indexOf(chat), item: summary),
     ]);
@@ -524,6 +549,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     for (final (index, chat) in _chats.indexed) {
       if (!test(chat) || chat.summary.blocked == blocked) continue;
       chat.summary = _copy(chat.summary, blocked: blocked);
+      _tellConversation(chat);
       batch.add(ChatListDiff.update(index: index, item: chat.summary));
     }
     if (batch.isNotEmpty) _changes.add(batch);
@@ -547,11 +573,74 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     }
   }
 
+  /// The conversation of [chat] says why nothing can be sent there now. What
+  /// has nothing to do with the chat, such as an account that can only be
+  /// read, stays as a test set it.
+  void _tellConversation(_MockChat chat) {
+    final conversation = chat.conversation;
+    if (conversation == null) return;
+    final now = conversation.current;
+    switch (now.noSend) {
+      case null ||
+          NoSendReason_ChatNotActive() ||
+          NoSendReason_PeerBlocked() ||
+          NoSendReason_ChatAlert():
+        break;
+      default:
+        return;
+    }
+    final reason = _noSendIn(chat.summary);
+    if (reason == now.noSend) return;
+    conversation.current = ConversationState(
+      noSend: reason,
+      unread: now.unread,
+      unreadMentions: now.unreadMentions,
+      mute: now.mute,
+      mayMentionEveryone: now.mayMentionEveryone,
+      otherAccounts: now.otherAccounts,
+    );
+  }
+
+  static NoSendReason? _noSendIn(ChatSummary chat) {
+    if (chat.blocked) return const NoSendReason.peerBlocked();
+    if (chat.state != ChatState.active) {
+      return const NoSendReason.chatNotActive();
+    }
+    for (final alert in chat.alerts) {
+      switch (alert) {
+        case ChatAlert.extraAccount || ChatAlert.identityUpdating:
+          continue;
+        case ChatAlert.identityChanged ||
+            ChatAlert.identityRefused ||
+            ChatAlert.peerChoiceNeeded ||
+            ChatAlert.peerUnconfirmed:
+          return NoSendReason.chatAlert(alert: alert);
+      }
+    }
+    return null;
+  }
+
+  /// The list shows what the user did in the conversation of [chat].
+  void _onConversation(_MockChat chat, ConversationState state) {
+    final summary = chat.summary;
+    if (!_chats.contains(chat) ||
+        (summary.unreadCount == state.unread &&
+            summary.muted == state.mute.muted)) {
+      return;
+    }
+    _update(
+      chat,
+      _copy(summary, unreadCount: state.unread, muted: state.mute.muted),
+    );
+  }
+
   static ChatSummary _copy(
     ChatSummary summary, {
     ChatState? state,
     String? Function()? peerUserId,
     ChatRequest? Function()? request,
+    int? unreadCount,
+    bool? muted,
     bool? blocked,
   }) => ChatSummary(
     chatId: summary.chatId,
@@ -560,8 +649,8 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     state: state ?? summary.state,
     request: request == null ? summary.request : request(),
     lastMessage: summary.lastMessage,
-    unreadCount: summary.unreadCount,
-    muted: summary.muted,
+    unreadCount: unreadCount ?? summary.unreadCount,
+    muted: muted ?? summary.muted,
     blocked: blocked ?? summary.blocked,
     alerts: summary.alerts,
   );
@@ -583,6 +672,9 @@ class _MockChat {
 
   /// The settings stream, once someone listened.
   _MockSettings? settings;
+
+  /// The conversation, once the app opened it.
+  MockConversation? conversation;
 }
 
 /// The settings of one chat, streamed as [MockValue] does; the stream ends
