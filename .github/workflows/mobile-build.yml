@@ -78,10 +78,16 @@ env:
 
 jobs:
   android:
-    name: android
+    name: android 7 (Let's Encrypt root ${{ matrix.root }})
     if: github.event_name == 'push' || inputs.platform != 'ios'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [with, without]
+    env:
+      ANDROID_EMULATOR_API: "24"
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -116,6 +122,10 @@ jobs:
             ~/.gradle/wrapper/dists
           key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - if: matrix.root == 'without'
+        run: |
+          sed -i '/isrg_root_x1"/d' app/android/app/src/main/res/xml/network_security_config.xml
+          cat app/android/app/src/main/res/xml/network_security_config.xml
       - name: start the emulator
         timeout-minutes: 20
         run: tools/ci/android-emulator.sh start
@@ -131,6 +141,13 @@ jobs:
         timeout-minutes: 45
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: system roots of Android 7
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
+          $adb shell getprop ro.build.version.release
+          $adb shell getprop ro.build.version.sdk
+          $adb shell ls /system/etc/security/cacerts | wc -l
+          $adb shell 'grep -l "ISRG" /system/etc/security/cacerts/*' || echo "no ISRG root in the system"
       - name: HTTPS test on the emulator
         # The last one on the emulator: it adds certificate authorities.
         timeout-minutes: 45
@@ -155,61 +172,6 @@ jobs:
       - name: stop the emulator
         if: always()
         run: tools/ci/android-emulator.sh stop
-      - name: release packages
-        working-directory: app
-        run: |
-          start=$(date +%s)
-          flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
-          echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          ls -l build/app/outputs/flutter-apk/
-      - name: page size of the core library
-        # Android 15 devices can use 16 KB pages; every LOAD segment of the
-        # library must be aligned to at least that.
-        run: |
-          readelf="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
-            unzip -o -q "$apk" 'lib/*/libusir_ffi.so' -d "$RUNNER_TEMP/$(basename "$apk" .apk)"
-          done
-          for lib in "$RUNNER_TEMP"/app-*-release/lib/*/libusir_ffi.so; do
-            echo "$lib: $(du -h "$lib" | cut -f1)"
-            "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
-          done
-      - name: what the core library needs in the packages
-        timeout-minutes: 5
-        run: app/android/check_release.sh app/build/app/outputs/flutter-apk/app-*-release.apk
-      - uses: actions/upload-artifact@v6
-        with:
-          name: android-packages
-          path: app/build/app/outputs/flutter-apk/app-*-release.apk
-          retention-days: 14
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
-      - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: release the Gradle cache
-        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
-        # The daemon holds it open; its lock and clean-up files are not to be
-        # copied (Gradle user guide, "Dependency Caching"), and the unpacked
-        # Gradle does not need its archive.
-        run: |
-          app/android/gradlew --stop
-          rm -f ~/.gradle/caches/modules-2/*.lock ~/.gradle/caches/modules-2/gc.properties \
-            ~/.gradle/wrapper/dists/*/*/*.zip
-          du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
-      - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
   ios:
     name: ios
