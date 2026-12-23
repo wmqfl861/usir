@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Self-check for the app builds (G0 item 6): open the SDK's stores with a
-//! random key, restore a local session and write a record. Makes no network
-//! request.
+//! random key, restore a local session and write a record, without a network
+//! request; and, for the check of HTTPS on a device, ask a homeserver for its
+//! versions.
 
+use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk::{Client, SessionMeta, SessionTokens, SqliteStoreConfig};
 use usir_types::{Result, UsirError};
@@ -68,6 +72,32 @@ pub async fn selfcheck(dir: &Path, store_key: &[u8; 32]) -> Result<MatrixStoreRe
         .await
         .ok_or_else(|| UsirError::internal("selfcheck: the crypto store has no device keys"))?;
     Ok(MatrixStoreReport { device_ed25519 })
+}
+
+/// Asks the homeserver at `url` for the versions of Matrix it speaks, the
+/// first request of every login, with the HTTP client the SDK makes for
+/// [`crate::MatrixClient`] too. The error names what lies underneath, such as
+/// the fault of the server's certificate; errors of the app leave that out.
+pub async fn ask_versions(url: &str) -> Result<()> {
+    let client = Client::builder()
+        .homeserver_url(url)
+        .request_config(RequestConfig::new().disable_retry().timeout(Duration::from_secs(10)))
+        .build()
+        .await
+        .map_err(|e| fail("build client", e))?;
+    client
+        .fetch_server_versions(None)
+        .await
+        .map_err(|e| UsirError::network(format!("selfcheck server: {}", root_cause(&e))))?;
+    Ok(())
+}
+
+fn root_cause(err: &dyn Error) -> String {
+    let mut cause = err;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    cause.to_string()
 }
 
 fn fail(step: &str, err: impl std::fmt::Display) -> UsirError {

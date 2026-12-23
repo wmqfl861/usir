@@ -51,7 +51,8 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// every change.
   Stream<List<Notice>> notices();
 
-  /// Opens the core library. Fails if the data directory does not exist.
+  /// Opens the core library. Fails if the data directory does not exist,
+  /// and on Android if the library was loaded without its Kotlin side.
   static Future<UsirApp> open({
     required AppConfig config,
     required HostServices host,
