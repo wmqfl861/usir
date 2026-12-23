@@ -545,8 +545,8 @@ def test_a_trial_release_is_like_a_real_one(checkout: Path, tmp_path: Path) -> N
     now = server_package.release_at(checkout, "HEAD")["release"]
     for number, asked in ((now, None), (now + 1, now + 1)):
         folder = tmp_path / str(number)
-        manifest = trial_release.trial(checkout, folder, private, asked)
-        assert manifest["release"] == number and manifest["security"] <= number
+        manifest = trial_release.trial(checkout, folder, private, asked, security=asked is not None)
+        assert manifest["release"] == number and (manifest["security"] == number or asked is None)
         archive = folder / f"usir-server-{number}.tar.gz"
         assert {file.name for file in folder.iterdir()} == {"signed-release.json", archive.name, "install.sh"}
         assert manifest["archive_sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
