@@ -176,7 +176,7 @@ pub async fn key_rotations_leave_only_what_is_new(harness: &dyn MatrixHarness) {
     let from_alice = send_text(&alice, &room, "from alice").await;
     let from_bob = send_text(&bob, &room, "from bob").await;
     sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
-    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(harness, &alice, &room, &[&from_alice, &from_bob]).await;
     let old_backup = backed_up(harness, &alice, sessions).await;
     let phone = recovered_device(harness, &alice, &old).await;
     let crypto = &phone.crypto;
@@ -980,7 +980,7 @@ pub async fn later_copies_replace_no_restored_room_keys(harness: &dyn MatrixHarn
     tablet.crypto.recover(&old).await.expect("recover on the tablet");
     sees_signed(harness, &alice, &tablet).await;
     let second = send_text(&alice, &room, "to the tablet too").await;
-    let sessions = session_count(&alice, &room, &[&first, &second]).await;
+    let sessions = session_count(harness, &alice, &room, &[&first, &second]).await;
     assert_eq!(sessions, 1, "one session");
     // The first device syncs no more (see the module's notes).
     sees(harness, &tablet, &second).await;
@@ -1194,9 +1194,17 @@ pub async fn outbound_room_keys_can_be_discarded(harness: &dyn MatrixHarness) {
         .expect("discard the room keys");
     let third = send_text(&alice, &room, "third").await;
     reads(harness, &bob, &third, "third").await;
-    let before = session_of(&alice, &room, &second).await;
-    assert_eq!(session_of(&alice, &room, &first).await, before, "one session before");
-    assert_ne!(session_of(&alice, &room, &third).await, before, "a new one after");
+    let before = harness.session_of(&alice, &room, &second).await;
+    assert_eq!(
+        harness.session_of(&alice, &room, &first).await,
+        before,
+        "one session before"
+    );
+    assert_ne!(
+        harness.session_of(&alice, &room, &third).await,
+        before,
+        "a new one after"
+    );
 }
 
 /// After a key change (C7 `identity.md`), the messages of the phone that made

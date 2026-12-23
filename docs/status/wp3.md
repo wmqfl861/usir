@@ -5,6 +5,13 @@
 
 ## 做到哪一步
 
+备份文件用的密钥，举报只交一条消息的密钥（PR #603，#519）。
+
+- 接口（C2，`core/usir-types/src/crypto.rs`）：`export_private_keys` 给出本机持有的交叉签名的三把私钥和密钥备份的密钥，写法和密钥存储里一样；`import_private_keys` 收下它们，走 `recover` 的后半段：先向服务器问账号现在的身份，三把公钥都对得上才动手，清掉以前的信任，再写进本机、给本机签名。备份密钥只在它就是服务器现在那个版本的密钥时才要，而且要有三把私钥（一起带来的，或者本机本来就有）。更换密钥停着的时候两个都不做。`export_room_keys` 一把一把给出本机的全部房间密钥（Matrix 规范“Key exports”的 `ExportedSessionData`），`import_room_keys` 收下一批，答收下几把、读不出几把。从文件来的房间密钥没有人担保是谁发的，算没有备份过（接着传进密钥备份），带历史的邀请不交出去。文件是谁写的由 WP4 先认，见 C7 `backup.md`。
+- `message_keys(room, events)` 取代原来的 `export_room_keys(room, events)`：每条被举报的消息一把 32 字节的密钥，只打得开那一条（ADR 0003 的第 3 种做法）。整个会话的导出和棘轮不出 `core/usir-matrix/src/room_keys.rs`。
+- 测试：一致性测试假实现和本地 Synapse 都跑，新增 `private_keys_go_to_another_phone`、`private_keys_need_the_accounts_identity`、`backup_keys_need_the_current_key_backup`、`room_keys_go_to_another_phone`、`imported_room_keys_are_backed_up_but_not_handed_over`（`core/usir-testkit/src/matrix/conformance/backup_file.rs`）；`reported_messages_open_with_their_own_keys` 和 `reported_messages_need_a_session_known_from_there` 取代原来的 `room_key_exports` 两个，在 Synapse 上用密钥去验服务器存的那份密文。单元测试 `message_keys_match_the_test_vectors` 对照和服务器共用的 `contracts/testvectors/report/megolm-evidence.json`。
+- `export_room_keys` 现在一次读出全部房间密钥，再一把一把交出去：matrix-sdk 的加密存储没有分页的读法，只能按房间取，而房间 ID 存成了哈希，列不出有哪些房间。实测每把占 4.2 KB 内存，2 万把 85 MB（开发机，调试版，读 6.4 秒）；20 万把要 840 MB，手机多半撑不住。改成按房间分段读要自己记下有密钥的房间，方法的样子不变，记在下一步里。
+
 更换密钥的方法重做（PR #560，WP4 的 #474 和 #539 是步骤，C7 `identity.md`）。
 
 - 原来的三个分步方法把每个旧的秘密先在新密钥下面加一份，违反“旧值一个也不写到新密钥下面”，去掉了。现在旧值只有一处：过渡秘密 `org.usir.key_rotation`，装着更换声明和旧的备份密钥。它的格式和读法在 `core/usir-types/src/key_rotation.rs`，真实客户端和假客户端共用，对照 C7 的 `own-chain.json`；规范 JSON 的读写（WP4 写的）因此移到 `core/usir-types/src/canonical_json.rs`。
@@ -121,12 +128,12 @@ matrix-sdk 升到 0.20.1（安全修复）。
 ## 下一步
 
 1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展和备份文件要用）、导出和导入（WP4 的备份文件要用）、占用空间的统计和归还；Linux 的 SecretStore。
-2. C2 里房间密钥、交叉签名私钥和备份密钥的导出和导入（WP4 的备份文件在等，也给换手机的验证用）；导入走 `recover` 的同一段：三个公钥都对得上才改，先清掉以前的信任。
-3. 举报时每条消息只交一把密钥（#519）；同步的缺口标记和补取（WP5）；核对过的建房信息（WP6）；服务器已经没有的房间（#526）。
-4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-5. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
-6. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
-7. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+2. 同步的缺口标记和补取（WP5）；核对过的建房信息（WP6）；服务器已经没有的房间（#526）。
+   `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
+6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 

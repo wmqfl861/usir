@@ -41,8 +41,9 @@
 //! that hold the room keys sync no more.
 //!
 //! The cases of a key rotation and of a reset of cross-signing are in
-//! [`rotation`].
+//! [`rotation`], those of the keys in a backup file in [`backup_file`].
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,10 +66,10 @@ use usir_types::{
     UsirError,
 };
 
-use super::base64_unpadded;
-
+mod backup_file;
 mod rotation;
 
+pub use backup_file::*;
 pub use rotation::*;
 
 /// One logged-in device of a test account.
@@ -187,6 +188,15 @@ pub trait MatrixHarness: Send + Sync {
         content: Value,
     ) -> EventId;
 
+    /// The ID of the Megolm session that encrypted `event` in `room`, as the
+    /// server's copy of it names the session; `account` can fetch it.
+    async fn session_of(&self, account: &TestAccount, room: &RoomId, event: &EventId) -> String;
+
+    /// Whether `key` opens the server's copy of `event` in `room`, tried as
+    /// whoever reads a report does (C3 `MegolmMessageKey`); `account` can
+    /// fetch it.
+    async fn opens(&self, account: &TestAccount, room: &RoomId, event: &EventId, key: &SecretBytes) -> bool;
+
     /// A new account like [`Self::new_account`] that can also pass the
     /// second verification of C3 (`reauth/start`, `reauth/verify`). On the
     /// development server it registers with the Google stand-in of `fakes`.
@@ -280,8 +290,13 @@ macro_rules! matrix_conformance_tests {
             history_invites_hand_over_messages_just_sent,
             history_invites_need_a_community_rule,
             history_invites_go_only_to_the_expected_identity,
-            room_key_exports,
-            room_key_exports_need_the_earliest_index,
+            reported_messages_open_with_their_own_keys,
+            reported_messages_need_a_session_known_from_there,
+            private_keys_go_to_another_phone,
+            private_keys_need_the_accounts_identity,
+            backup_keys_need_the_current_key_backup,
+            room_keys_go_to_another_phone,
+            imported_room_keys_are_backed_up_but_not_handed_over,
             recovery_restores_cross_signing_on_a_new_device,
             recovery_keys_open_secret_storage,
             secret_storage_needs_the_app_parameters,
@@ -654,17 +669,6 @@ async fn sees_all(harness: &dyn MatrixHarness, reader: &TestAccount, events: &[&
         reader.user_id,
         harness.max_syncs()
     );
-}
-
-/// The ID of the Megolm session that encrypted `event`, which `account` can
-/// read.
-async fn session_of(account: &TestAccount, room: &RoomId, event: &EventId) -> String {
-    let exports = account
-        .crypto
-        .export_room_keys(room, std::slice::from_ref(event))
-        .await
-        .expect("export the session");
-    exports[0].session_id.clone()
 }
 
 /// `reader` sees `event` decrypted, with `body`.
@@ -1727,9 +1731,9 @@ pub async fn another_key_rule_starts_a_new_room_key(harness: &dyn MatrixHarness)
     let third = send_text(&alice, &room, "another rule").await;
     reads(harness, &bob, &third, "another rule").await;
 
-    let second_session = session_of(&alice, &room, &second).await;
-    assert_eq!(session_of(&alice, &room, &first).await, second_session);
-    assert_ne!(session_of(&alice, &room, &third).await, second_session);
+    let second_session = harness.session_of(&alice, &room, &second).await;
+    assert_eq!(harness.session_of(&alice, &room, &first).await, second_session);
+    assert_ne!(harness.session_of(&alice, &room, &third).await, second_session);
 }
 
 /// Even in an encrypted room matrix-sdk sends some types in the clear, and
@@ -2515,53 +2519,38 @@ pub async fn history_invites_go_only_to_the_expected_identity(harness: &dyn Matr
     fetches(&dave, &room, &earlier, "before the invite").await;
 }
 
-/// The sessions of reported messages: one export per session at its
-/// earliest message, the events in the order given, in the Megolm export
-/// format.
-pub async fn room_key_exports(harness: &dyn MatrixHarness) {
+/// The keys of reported messages (ADR 0003): one for each, in the order
+/// given. Each opens its own message and none of the others, in the same
+/// session as well, whichever device gives it.
+pub async fn reported_messages_open_with_their_own_keys(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let first = send_text(&alice, &room, "first").await;
     let second = send_text(&alice, &room, "second").await;
-    sees_all(harness, &bob, &[&first, &second]).await;
+    let third = send_text(&alice, &room, "third").await;
+    sees_all(harness, &bob, &[&first, &second, &third]).await;
+    let sessions = session_count(harness, &bob, &room, &[&first, &second, &third]).await;
+    assert_eq!(sessions, 1, "the three messages are in one session");
 
-    let exports = bob
+    let events = [second.clone(), first.clone()];
+    let keys = bob
         .crypto
-        .export_room_keys(&room, &[second.clone(), first.clone()])
+        .message_keys(&room, &events)
         .await
-        .expect("export both");
-    assert_eq!(exports.len(), 1, "both messages are in one session");
-    let export = &exports[0];
-    assert_eq!(
-        export.event_ids,
-        vec![second.clone(), first.clone()],
-        "in the order given"
-    );
-    assert_eq!(export.session_key.len(), 165);
-    assert_eq!(export.session_key[0], 1, "the version byte");
-    assert_eq!(
-        base64_unpadded(&export.session_key[133..]),
-        export.session_id,
-        "ends with the session's public key, which is its ID"
-    );
-    let index = |key: &[u8]| u32::from_be_bytes([key[1], key[2], key[3], key[4]]);
-    let at_first = bob
-        .crypto
-        .export_room_keys(&room, std::slice::from_ref(&first))
-        .await
-        .expect("export the first");
-    let at_second = bob
-        .crypto
-        .export_room_keys(&room, std::slice::from_ref(&second))
-        .await
-        .expect("export the second");
-    assert_eq!(at_first[0].session_key, export.session_key, "at the earliest message");
-    assert!(index(&at_first[0].session_key) < index(&at_second[0].session_key));
-    let own = alice
-        .crypto
-        .export_room_keys(&room, std::slice::from_ref(&first))
-        .await
-        .expect("the sender exports its own session");
-    assert_eq!(own[0].session_key, at_first[0].session_key);
+        .expect("the keys of two messages");
+    let of: Vec<&EventId> = keys.iter().map(|key| &key.event_id).collect();
+    assert_eq!(of, [&second, &first], "in the order given");
+    for key in &keys {
+        for event in [&first, &second, &third] {
+            assert_eq!(
+                harness.opens(&bob, &room, event, &key.key).await,
+                key.event_id == *event,
+                "the key of {} on {event}",
+                key.event_id
+            );
+        }
+    }
+    let own = alice.crypto.message_keys(&room, &events).await;
+    assert_eq!(own.expect("the sender has its own keys"), keys);
 
     let state = alice
         .matrix
@@ -2570,21 +2559,22 @@ pub async fn room_key_exports(harness: &dyn MatrixHarness) {
         .expect("a state event");
     let refused = bob
         .crypto
-        .export_room_keys(&room, &[first.clone(), state])
+        .message_keys(&room, &[first.clone(), state])
         .await
         .expect_err("a state event is not encrypted");
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
     let refused = bob
         .crypto
-        .export_room_keys(&room, &[EventId::new("$not-an-event-of-this-room")])
+        .message_keys(&room, &[EventId::new("$not-an-event-of-this-room")])
         .await
         .expect_err("an unknown event");
     assert_eq!(refused.kind, ErrorKind::NotFound);
 }
 
-/// A device that got a session after its first messages cannot export it
-/// at those messages, so it never hands over less than asked for.
-pub async fn room_key_exports_need_the_earliest_index(harness: &dyn MatrixHarness) {
+/// A device that got a session after its first messages has no keys for
+/// those, and gives none at all rather than fewer than asked for. With the
+/// room keys of a device that has it from the start it does.
+pub async fn reported_messages_need_a_session_known_from_there(harness: &dyn MatrixHarness) {
     let operator = harness.new_account().await;
     let bob = cross_signed_account(harness).await;
     let carol = cross_signed_account(harness).await;
@@ -2611,41 +2601,36 @@ pub async fn room_key_exports_need_the_earliest_index(harness: &dyn MatrixHarnes
     .await;
     let after = send_text(&bob, &room, "after carol").await;
     reads(harness, &carol, &after, "after carol").await;
+    let sessions = session_count(harness, &bob, &room, &[&before, &after]).await;
+    assert_eq!(sessions, 1, "carol's join started no new session");
 
-    for events in [vec![before.clone()], vec![before.clone(), after.clone()]] {
+    let both = [before.clone(), after.clone()];
+    for events in [&both[..1], &both[..]] {
         let refused = carol
             .crypto
-            .export_room_keys(&room, &events)
+            .message_keys(&room, events)
             .await
             .expect_err("carol has the session only from the later message");
         assert_eq!(refused.code, codes::ROOM_KEY_INDEX_UNAVAILABLE);
     }
-    let exports = carol
-        .crypto
-        .export_room_keys(&room, std::slice::from_ref(&after))
-        .await
-        .expect("the later message");
-    assert_eq!(exports.len(), 1);
-    assert_eq!(exports[0].event_ids, vec![after.clone()]);
-    let own = bob
-        .crypto
-        .export_room_keys(&room, &[before, after.clone()])
-        .await
-        .expect("bob has the session from the start");
-    assert_eq!(own.len(), 1, "carol's join started no new session");
-    assert_eq!(own[0].session_id, exports[0].session_id);
+    let bobs = bob.crypto.message_keys(&room, &both).await;
+    let bobs = bobs.expect("bob has the session from the start");
+    let carols = carol.crypto.message_keys(&room, &both[1..]).await;
+    assert_eq!(carols.expect("the later message"), bobs[1..]);
+
+    let room_keys = bob.crypto.export_room_keys().await.expect("export the room keys");
+    let imported = carol.crypto.import_room_keys(room_keys.collect().await).await;
+    assert_eq!(imported.expect("take the room keys").taken, 1, "from the start on");
+    let carols = carol.crypto.message_keys(&room, &both).await;
+    assert_eq!(carols.expect("both messages"), bobs);
 
     // After an invite of its own, the client loads the whole member list
     // again for its next message and starts a new session then.
     let dave = harness.new_account().await;
     bob.matrix.invite(&room, &dave.user_id).await.expect("bob invites dave");
     let later = send_text(&bob, &room, "after bob's invite").await;
-    let own = bob
-        .crypto
-        .export_room_keys(&room, &[after, later])
-        .await
-        .expect("bob exports both");
-    assert_eq!(own.len(), 2, "bob's invite started a new session");
+    let sessions = session_count(harness, &bob, &room, &[&after, &later]).await;
+    assert_eq!(sessions, 2, "bob's invite started a new session");
 }
 
 // -- secret storage and recovery -------------------------------------------------
@@ -3426,16 +3411,14 @@ async fn backed_up(harness: &dyn MatrixHarness, uploader: &TestAccount, count: u
     );
 }
 
-/// How many Megolm sessions encrypted `events` of `room`, from `holder`,
-/// which has them all.
-async fn session_count(holder: &TestAccount, room: &RoomId, events: &[&EventId]) -> u64 {
-    let events: Vec<EventId> = events.iter().map(|event| (*event).clone()).collect();
-    let exports = holder
-        .crypto
-        .export_room_keys(room, &events)
-        .await
-        .expect("export the sessions");
-    u64::try_from(exports.len()).expect("a count")
+/// How many Megolm sessions encrypted `events` of `room`, which `account`
+/// can fetch.
+async fn session_count(harness: &dyn MatrixHarness, account: &TestAccount, room: &RoomId, events: &[&EventId]) -> u64 {
+    let mut sessions = BTreeSet::new();
+    for event in events {
+        sessions.insert(harness.session_of(account, room, event).await);
+    }
+    u64::try_from(sessions.len()).expect("a count")
 }
 
 /// A new device of `account` that synced once and recovered the keys of
@@ -3507,7 +3490,7 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
     let from_alice = send_text(&alice, &room, "from alice").await;
     let from_bob = send_text(&bob, &room, "from bob").await;
     sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
-    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(harness, &alice, &room, &[&from_alice, &from_bob]).await;
     assert_eq!(sessions, 2, "a session of each sender");
     // A room that the account leaves before its next device logs in.
     let left = encrypted_room(harness, &alice, &[&bob]).await;
@@ -3652,7 +3635,7 @@ pub async fn restores_take_an_earlier_version_only_while_the_current_one_is_empt
     let from_alice = send_text(&alice, &room, "from alice").await;
     let from_bob = send_text(&bob, &room, "from bob").await;
     sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
-    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(harness, &alice, &room, &[&from_alice, &from_bob]).await;
     let first = backed_up(harness, &alice, sessions).await;
 
     // The second device holds the key of the first version; the first
@@ -3731,7 +3714,7 @@ pub async fn restores_take_earlier_message_indexes(harness: &dyn MatrixHarness) 
     sees_signed(harness, &alice, &second).await;
     let later = send_text(&alice, &room, "after the second device").await;
     assert_eq!(
-        session_count(&alice, &room, &[&first, &later]).await,
+        session_count(harness, &alice, &room, &[&first, &later]).await,
         1,
         "one session for both messages"
     );

@@ -71,8 +71,8 @@ pub mod codes {
     pub const RESTRICTED_JOIN_DENIED: &str = "USIR_MATRIX_RESTRICTED_JOIN_DENIED";
 
     /// This device knows the Megolm session of an event only from a later
-    /// message index than the event's, so it cannot export the session at
-    /// that event ([`crate::CryptoGateway::export_room_keys`]).
+    /// message index than the event's, so it cannot give the key of
+    /// that message ([`crate::CryptoGateway::message_keys`]).
     pub const ROOM_KEY_INDEX_UNAVAILABLE: &str = "USIR_MATRIX_ROOM_KEY_INDEX_UNAVAILABLE";
 
     /// The account has no secret storage that this app can use

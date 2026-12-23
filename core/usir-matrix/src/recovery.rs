@@ -67,7 +67,8 @@ use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
-    OwnCrossSigning, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, OwnCrossSigning, PrivateKeys, RecoveryOutcome, RecoverySecret, RecoveryState,
+    SECRET_NAMES_EVENT_TYPE, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -611,6 +612,26 @@ async fn belongs_to(private: &PrivateCrossSigningIdentity, public: &OwnUserIdent
         && private.user_signing_public_key().await.as_ref() == Some(public.user_signing_key())
 }
 
+/// The three private keys (master, self-signing, user-signing) of `private`
+/// as secret storage holds them.
+async fn private_texts(private: &PrivateCrossSigningIdentity) -> Option<Vec<Zeroizing<String>>> {
+    let mut keys = Vec::with_capacity(3);
+    for name in [
+        SecretName::CrossSigningMasterKey,
+        SecretName::CrossSigningSelfSigningKey,
+        SecretName::CrossSigningUserSigningKey,
+    ] {
+        keys.push(Zeroizing::new(private.export_secret(&name).await?));
+    }
+    Some(keys)
+}
+
+/// The text of a secret; `None` when it is not UTF-8.
+fn text(secret: &[u8]) -> Option<Zeroizing<String>> {
+    let text = std::str::from_utf8(secret).ok()?;
+    Some(Zeroizing::new(text.to_owned()))
+}
+
 /// The three private cross-signing keys that this device holds, those of the
 /// account's current identity on the server.
 pub(crate) struct HeldKeys {
@@ -789,18 +810,8 @@ impl Recovery<'_> {
         let Some((public, stored)) = self.held_identity().await? else {
             return Ok(None);
         };
-        let mut private = Vec::with_capacity(3);
-        for name in [
-            SecretName::CrossSigningMasterKey,
-            SecretName::CrossSigningSelfSigningKey,
-            SecretName::CrossSigningUserSigningKey,
-        ] {
-            match stored.export_secret(&name).await {
-                Some(key) => private.push(Zeroizing::new(key)),
-                None => return Ok(None),
-            }
-        }
-        Ok(Some(HeldKeys { public, private }))
+        let private = private_texts(&stored).await;
+        Ok(private.map(|private| HeldKeys { public, private }))
     }
 
     /// The three private cross-signing keys under `vault` (master,
@@ -1111,26 +1122,88 @@ impl Recovery<'_> {
         let candidates = candidates(self.client, &names).await?;
         let vault = open_first(self.client, &candidates, secret).await?;
         let keys = self.stored_cross_signing_keys(&vault).await?;
-        // The import below trusts the keys: they must be the account's
-        // current ones on the server.
-        self.fetch_own_identity().await?;
-        if !self.are_current(&keys).await? {
-            return Err(mismatch());
-        }
-
-        let current = self.current_backup().await?;
         // An unreadable backup key leaves only the key backup out.
         let stored_backup = vault
             .decrypt(BACKUP, &copies(self.client, BACKUP).await?)
             .unwrap_or(None);
-        let backup = match (current, stored_backup) {
-            (Some(current), Some(stored)) => std::str::from_utf8(&stored)
-                .ok()
-                .and_then(|text| BackupDecryptionKey::from_base64(text).ok())
-                .filter(|key| key.backup_key_matches(&current.info))
-                .map(|key| (key, current.version)),
-            _ => None,
+        let backup_key = stored_backup.and_then(|stored| text(&stored));
+        self.take_current(&keys, backup_key.as_slice()).await
+    }
+
+    /// The private keys of the account that this device holds, whoever has
+    /// changed them on the server since it last looked.
+    pub(crate) async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        self.check_not_paused()?;
+        let secret = |text: &Zeroizing<String>| SecretBytes::new(text.as_bytes().to_vec());
+        let cross_signing = match self.held_identity().await? {
+            Some((_, private)) => private_texts(&private).await,
+            None => None,
         };
+        let cross_signing = cross_signing.map(|keys| CrossSigningKeys {
+            master: secret(&keys[0]),
+            self_signing: secret(&keys[1]),
+            user_signing: secret(&keys[2]),
+        });
+        let held = self
+            .store
+            .load_backup_keys()
+            .await
+            .map_err(|e| store_error("read the backup key", e))?;
+        let key_backup = held.decryption_key.zip(held.backup_version);
+        Ok(PrivateKeys {
+            cross_signing,
+            key_backup: key_backup.map(|(key, version)| KeyBackupKey {
+                version,
+                key: secret(&Zeroizing::new(key.to_base64())),
+            }),
+        })
+    }
+
+    /// Takes the keys of a backup file, or of the account's other phone.
+    pub(crate) async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        self.check_not_paused()?;
+        let cross_signing = match &keys.cross_signing {
+            Some(keys) => [&keys.master, &keys.self_signing, &keys.user_signing]
+                .into_iter()
+                .map(|key| text(key.expose()).ok_or_else(mismatch))
+                .collect::<Result<_>>()?,
+            None => self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?.private,
+        };
+        let given = keys.key_backup.as_ref().and_then(|backup| text(backup.key.expose()));
+        // The one this device has already counts as well.
+        let held = self
+            .store
+            .load_backup_keys()
+            .await
+            .map_err(|e| store_error("read the backup key", e))?;
+        let held = held.decryption_key.map(|key| Zeroizing::new(key.to_base64()));
+        let backup_keys: Vec<Zeroizing<String>> = given.into_iter().chain(held).collect();
+        self.take_current(&cross_signing, &backup_keys).await
+    }
+
+    /// Takes `keys`, the private cross-signing keys (master, self-signing,
+    /// user-signing) that secret storage or a file holds, when they are the
+    /// account's current ones on the server, with the first of `backup_keys`
+    /// that is the key of its current key backup version.
+    async fn take_current(
+        &self,
+        keys: &[Zeroizing<String>],
+        backup_keys: &[Zeroizing<String>],
+    ) -> Result<RecoveryOutcome> {
+        // The import below trusts the keys: they must be the account's
+        // current ones on the server.
+        self.fetch_own_identity().await?;
+        if !self.are_current(keys).await? {
+            return Err(mismatch());
+        }
+
+        let backup = self.current_backup().await?.and_then(|current| {
+            backup_keys
+                .iter()
+                .filter_map(|text| BackupDecryptionKey::from_base64(text).ok())
+                .find(|key| key.backup_key_matches(&current.info))
+                .map(|key| (key, current.version))
+        });
         if let Some((_, version)) = &backup {
             let held = self
                 .store

@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Room keys that leave this device other than to the devices of a room, and
+//! those that come from a file: the key of a reported message (ADR 0003),
+//! and every room key for a backup file (C7 `backup.md`).
+
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
+use hkdf::Hkdf;
+use matrix_sdk_base::BaseClient;
+use matrix_sdk_base::crypto::RoomKeyImportResult;
+use matrix_sdk_base::crypto::olm::{ExportedRoomKey, InboundGroupSession};
+use matrix_sdk_base::crypto::store::DynCryptoStore;
+use serde_json::Value;
+use sha2::Sha256;
+use usir_types::crypto::RoomKeysImported;
+use usir_types::matrix::codes;
+use usir_types::{ErrorKind, Result, SecretBytes, UsirError};
+use zeroize::Zeroizing;
+
+use crate::history;
+use crate::recovery::store_error;
+
+/// Where an exported session has its message index and its ratchet: after
+/// the version byte, and before the public key of the session.
+const INDEX: std::ops::Range<usize> = 1..5;
+const RATCHET: std::ops::Range<usize> = 5..133;
+
+/// The key of the message that `session` encrypted at `index`
+/// ([`usir_types::crypto::MessageKey::key`]): what Megolm's HKDF extracts from
+/// the ratchet there. The ratchet itself decrypts every later message too, so
+/// it does not leave this function.
+pub(crate) async fn message_key(session: &InboundGroupSession, index: u32) -> Result<SecretBytes> {
+    let export = Zeroizing::new(session.export_at_index(index).await.session_key.to_bytes());
+    // matrix-sdk exports at the first index it knows when that is a later
+    // one.
+    if export.get(INDEX) != Some(&index.to_be_bytes()) {
+        return Err(UsirError::new(
+            ErrorKind::NotFound,
+            codes::ROOM_KEY_INDEX_UNAVAILABLE,
+            "this device knows the session only from a later message",
+        ));
+    }
+    let ratchet = export
+        .get(RATCHET)
+        .ok_or_else(|| UsirError::internal("a Megolm session was exported in another format"))?;
+    let (key, _) = Hkdf::<Sha256>::extract(None, ratchet);
+    Ok(SecretBytes::new(key.to_vec()))
+}
+
+/// Every room key in `store`, each at the first index it is known from.
+///
+/// matrix-sdk reads all sessions at once: there is no way to page through
+/// them, and the store keeps the room of a session only as a hash. They are
+/// exported one by one as the stream is read.
+pub(crate) async fn export_all(store: &DynCryptoStore) -> Result<BoxStream<'static, Value>> {
+    let sessions = store
+        .get_inbound_group_sessions()
+        .await
+        .map_err(|e| store_error("read the room keys", e))?;
+    let exported =
+        stream::iter(sessions).filter_map(|session| async move { serde_json::to_value(session.export().await).ok() });
+    Ok(exported.boxed())
+}
+
+/// Takes `room_keys`, each as [`export_all`] writes them.
+pub(crate) async fn import_all(base: &BaseClient, room_keys: Vec<Value>) -> Result<RoomKeysImported> {
+    let given = room_keys.len();
+    let read: Vec<ExportedRoomKey> = room_keys
+        .into_iter()
+        .filter_map(|room_key| serde_json::from_value(room_key).ok())
+        .collect();
+    let result = import(base, read).await?;
+    let count = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    Ok(RoomKeysImported {
+        taken: count(result.imported_count),
+        unreadable: count(given - result.total_count),
+    })
+}
+
+/// Imports `room_keys` as from a file: those this device does not have, or
+/// has only from a later message index. They count as not backed up, and get
+/// no time of use for later history invites (ADR 0009). The total of the
+/// result leaves out those that matrix-sdk cannot read.
+pub(crate) async fn import(base: &BaseClient, room_keys: Vec<ExportedRoomKey>) -> Result<RoomKeyImportResult> {
+    let machine = base.olm_machine().await;
+    let machine = machine
+        .as_ref()
+        .ok_or_else(|| UsirError::internal("import room keys: no crypto machine"))?;
+    history::importing(machine.store().import_exported_room_keys(room_keys, |_, _| {}))
+        .await
+        .map_err(|e| store_error("import room keys", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use matrix_sdk_base::crypto::vodozemac::megolm::{
+        GroupSession, InboundGroupSession as VodozemacSession, SessionConfig,
+    };
+    use serde_json::json;
+
+    /// The message keys of `contracts/testvectors/report/megolm-evidence.json`,
+    /// which the server's tests share.
+    #[tokio::test]
+    async fn message_keys_match_the_test_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/testvectors/report/megolm-evidence.json"
+        );
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let session = &vectors["session"];
+        let room_key: ExportedRoomKey = serde_json::from_value(json!({
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "room_id": session["room_id"],
+            "session_id": session["session_id"],
+            "session_key": session["session_export"],
+            "sender_key": "hWC4AiLRlzbKC3ZM+GNdOLZxjsMmg1M30xewNoTc5+U",
+            "sender_claimed_keys": { "ed25519": session["session_id"] },
+            "forwarding_curve25519_key_chain": [],
+        }))
+        .unwrap();
+        let session = InboundGroupSession::try_from(&room_key).unwrap();
+        let messages = vectors["messages"].as_array().unwrap();
+        assert!(messages.len() > 2);
+        for message in messages {
+            let index = u32::try_from(message["index"].as_u64().unwrap()).unwrap();
+            let key = message_key(&session, index).await.unwrap();
+            let key = URL_SAFE_NO_PAD.encode(key.expose());
+            assert_eq!(key, message["message_key"].as_str().unwrap(), "at index {index}");
+        }
+    }
+
+    /// A session known only from a later message on gives no key for an
+    /// earlier one, rather than the key of another message.
+    #[tokio::test]
+    async fn earlier_messages_have_no_key() {
+        let session = {
+            let mut outbound = GroupSession::default();
+            for _ in 0..3 {
+                outbound.encrypt("message");
+            }
+            let session = VodozemacSession::new(&outbound.session_key(), SessionConfig::version_1());
+            let room_key: ExportedRoomKey = serde_json::from_value(json!({
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "room_id": "!room:example.org",
+                "session_id": outbound.session_id(),
+                "session_key": session.export_at_first_known_index(),
+                "sender_key": "hWC4AiLRlzbKC3ZM+GNdOLZxjsMmg1M30xewNoTc5+U",
+                "sender_claimed_keys": { "ed25519": outbound.session_id() },
+                "forwarding_curve25519_key_chain": [],
+            }))
+            .unwrap();
+            InboundGroupSession::try_from(&room_key).unwrap()
+        };
+        assert_eq!(session.first_known_index(), 3);
+        assert!(message_key(&session, 3).await.is_ok());
+        let refused = message_key(&session, 2).await.unwrap_err();
+        assert_eq!(refused.code, codes::ROOM_KEY_INDEX_UNAVAILABLE);
+    }
+}

@@ -22,6 +22,10 @@ use std::thread;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use hkdf::Hkdf;
+use hkdf::hmac::{Hmac, KeyInit, Mac};
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
 use matrix_sdk::ruma::api::client::to_device::send_event_to_device;
 use matrix_sdk::ruma::events::EventContentFromType;
@@ -36,6 +40,7 @@ use matrix_sdk_base::crypto::store::{DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::{Curve25519PublicKey, Curve25519SecretKey};
 use matrix_sdk_base::crypto::{CollectStrategy, EncryptionSettings, LocalTrust, OlmMachine, OlmMachineBuilder};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
@@ -44,8 +49,8 @@ use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoverySecret};
 use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, codes};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
-    canonical_json,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
+    UsirError, canonical_json,
 };
 
 /// The directory and the key of a client's stores.
@@ -128,6 +133,18 @@ impl SynapseHarness {
         let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
         let sync = self.server.get_json(&path, &token).await.expect("raw sync");
         sync["to_device"]["events"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The server's copy of `event` in `room`, as `reader` fetches it.
+    async fn stored_event(&self, reader: &TestAccount, room: &RoomId, event: &EventId) -> Value {
+        let token = reader.matrix.session().expect("session").access_token;
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/event/{}",
+            encode(room.as_str()),
+            encode(event.as_str())
+        );
+        let stored = self.server.get_json(&path, &token).await;
+        stored.expect("fetch the event from the server")
     }
 
     fn new_store(&self) -> Store {
@@ -304,6 +321,18 @@ impl MatrixHarness for SynapseHarness {
             .expect("change the version");
     }
 
+    async fn session_of(&self, account: &TestAccount, room: &RoomId, event: &EventId) -> String {
+        let stored = self.stored_event(account, room, event).await;
+        let session = stored["content"]["session_id"].as_str();
+        session.expect("an encrypted event").to_owned()
+    }
+
+    async fn opens(&self, account: &TestAccount, room: &RoomId, event: &EventId, key: &SecretBytes) -> bool {
+        let stored = self.stored_event(account, room, event).await;
+        let ciphertext = stored["content"]["ciphertext"].as_str().expect("an encrypted event");
+        opens(ciphertext, key.expose())
+    }
+
     async fn send_plain_to_device(
         &self,
         sender: &TestAccount,
@@ -352,17 +381,7 @@ impl MatrixHarness for SynapseHarness {
     }
 
     async fn check_room_event_encrypted(&self, reader: &TestAccount, room: &RoomId, event: &EventId, plaintext: &str) {
-        let token = reader.matrix.session().expect("session").access_token;
-        let path = format!(
-            "/_matrix/client/v3/rooms/{}/event/{}",
-            encode(room.as_str()),
-            encode(event.as_str())
-        );
-        let stored = self
-            .server
-            .get_json(&path, &token)
-            .await
-            .expect("fetch the event from the server");
+        let stored = self.stored_event(reader, room, event).await;
         assert_eq!(
             stored["type"], "m.room.encrypted",
             "the server stores the event in the clear"
@@ -394,6 +413,24 @@ impl MatrixHarness for SynapseHarness {
             );
         }
     }
+}
+
+/// Whether `key` opens the Megolm message `ciphertext`, as the server tries
+/// the key of a reported one (C3 `MegolmMessageKey`): Megolm's HKDF expands it
+/// to the key of the message's MAC, among others. The MAC is the 8 bytes
+/// before the signature of 64, over all that comes before it.
+fn opens(ciphertext: &str, key: &[u8]) -> bool {
+    let message = STANDARD_NO_PAD.decode(ciphertext).expect("unpadded base64");
+    let (signed, _) = message.split_at(message.len() - 64);
+    let (body, tag) = signed.split_at(signed.len() - 8);
+    let mut keys = [0; 80];
+    Hkdf::<Sha256>::from_prk(key)
+        .expect("a key of 32 bytes")
+        .expand(b"MEGOLM_KEYS", &mut keys)
+        .expect("80 bytes");
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&keys[32..64]).expect("a key");
+    mac.update(body);
+    mac.finalize().as_bytes()[..8] == *tag
 }
 
 /// A device that a dishonest homeserver makes up under the account and the
@@ -919,16 +956,17 @@ impl EndingRotation {
             alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
         }
         // matrix-sdk starts new sessions until it has the room's members.
-        let mut first = send_text(&alice, &room, "before the phone").await;
+        let first = send_text(&alice, &room, "before the phone").await;
+        let mut session = harness.session_of(&alice, &room, &first).await;
         let mut sessions = 1;
         loop {
             alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
             let next = send_text(&alice, &room, "before the phone").await;
-            let keys = alice.crypto.export_room_keys(&room, &[first, next.clone()]).await;
-            first = next;
-            if keys.expect("the room keys").len() == 1 {
+            let next = harness.session_of(&alice, &room, &next).await;
+            if next == session {
                 break;
             }
+            session = next;
             sessions += 1;
         }
         while harness.key_backup(&alice, None).await.expect("the version").count < sessions {

@@ -95,12 +95,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::stream::BoxStream;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, OwnCrossSigning, PeerCrossSigning,
-    ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
@@ -608,6 +610,12 @@ impl FakeSession {
         bytes.extend((0..128).map(|i| self.public_key[i % 32] ^ index_bytes[i % 4] ^ (i as u8)));
         bytes.extend_from_slice(&self.public_key);
         bytes
+    }
+
+    /// The key of the message at `index`: made up as well, and a different
+    /// one for each message.
+    fn message_key(&self, index: u32) -> SecretBytes {
+        SecretBytes::new(self.export(index)[5..37].to_vec())
     }
 }
 
@@ -1354,6 +1362,16 @@ impl Server {
             Some(&position) if room.visible_to(user, position) => Ok(position),
             _ => Err(not_found("event not found")),
         }
+    }
+
+    /// What encrypted `event` in `room`, and the room; `user` must see the
+    /// event.
+    fn megolm_of(&self, user: &UserId, room: &RoomId, event: &EventId) -> Result<(&Room, &Megolm)> {
+        let position = self.visible_event(room, user, event)?;
+        let room = self.room(room)?;
+        let megolm = room.timeline[position].megolm.as_ref();
+        let megolm = megolm.ok_or_else(|| UsirError::invalid_input("the event is not encrypted with Megolm"))?;
+        Ok((room, megolm))
     }
 
     fn set_membership(&mut self, room: &RoomId, user: &UserId, sender: &UserId, membership: Membership) -> Result<()> {
@@ -2457,51 +2475,54 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(own.master_key.filter(|_| own.has_private_keys))
     }
 
-    async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
+    async fn message_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<MessageKey>> {
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        let holder = (me.clone(), device);
-        // (session, earliest index, position of that event, events) per
-        // session, as the real client gathers them.
-        let mut sessions: Vec<(usize, u32, usize, Vec<EventId>)> = Vec::new();
-        for (position, event) in events.iter().enumerate() {
-            let found = server.visible_event(room, &me, event)?;
-            let Some(megolm) = server.room(room)?.timeline[found].megolm.clone() else {
-                return Err(UsirError::invalid_input("the event is not encrypted with Megolm"));
-            };
-            match sessions.iter_mut().find(|(session, ..)| *session == megolm.session) {
-                Some((_, earliest, earliest_position, event_ids)) => {
-                    if megolm.index < *earliest {
-                        *earliest = megolm.index;
-                        *earliest_position = position;
-                    }
-                    event_ids.push(event.clone());
-                }
-                None => sessions.push((megolm.session, megolm.index, position, vec![event.clone()])),
-            }
-        }
-        sessions.sort_by_key(|(_, _, earliest_position, _)| *earliest_position);
-        let room = server.room(room)?;
-        let mut exports = Vec::with_capacity(sessions.len());
-        for (position, earliest, _, event_ids) in sessions {
-            let session = &room.sessions[position];
+        let holder = self.me(&server)?;
+        let mut keys = Vec::with_capacity(events.len());
+        for event in events {
+            let (room, megolm) = server.megolm_of(&holder.0, room, event)?;
+            let session = &room.sessions[megolm.session];
             match session.holders.get(&holder) {
                 None => return Err(not_found("this device does not know the session of the event")),
-                Some(first) if *first > earliest => {
+                Some(first) if *first > megolm.index => {
                     return Err(UsirError::new(
                         ErrorKind::NotFound,
                         matrix_codes::ROOM_KEY_INDEX_UNAVAILABLE,
                         "this device knows the session only from a later message",
                     ));
                 }
-                Some(_) => exports.push(RoomKeyExport {
-                    session_id: session.id(),
-                    event_ids,
-                    session_key: session.export(earliest),
+                Some(_) => keys.push(MessageKey {
+                    event_id: event.clone(),
+                    key: session.message_key(megolm.index),
                 }),
             }
         }
-        Ok(exports)
+        Ok(keys)
+    }
+
+    async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        let server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.export_private_keys(&me, &device)
+    }
+
+    async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.import_private_keys(&me, &device, keys)
+    }
+
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+        let server = self.server.lock();
+        let holder = self.me(&server)?;
+        let room_keys = server.export_room_keys(&holder);
+        Ok(stream::iter(room_keys).boxed())
+    }
+
+    async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {
+        let mut server = self.server.lock();
+        let holder = self.me(&server)?;
+        Ok(server.import_room_keys(&holder, &room_keys))
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
@@ -2844,6 +2865,26 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .delete_key_backup(&account.user_id, version)
             .expect("the version exists");
+    }
+
+    async fn session_of(&self, account: &conformance::TestAccount, room: &RoomId, event: &EventId) -> String {
+        let server = self.server.lock();
+        let found = server.megolm_of(&account.user_id, room, event);
+        let (room, megolm) = found.expect("an encrypted event that the account sees");
+        room.sessions[megolm.session].id()
+    }
+
+    async fn opens(
+        &self,
+        account: &conformance::TestAccount,
+        room: &RoomId,
+        event: &EventId,
+        key: &SecretBytes,
+    ) -> bool {
+        let server = self.server.lock();
+        let found = server.megolm_of(&account.user_id, room, event);
+        let (room, megolm) = found.expect("an encrypted event that the account sees");
+        room.sessions[megolm.session].message_key(megolm.index) == *key
     }
 
     async fn add_key_backup(&self, account: &conformance::TestAccount) -> String {

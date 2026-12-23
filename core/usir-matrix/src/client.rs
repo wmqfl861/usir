@@ -54,8 +54,9 @@ use matrix_sdk_base::{BaseClient, DmRoomDefinition, RoomInfoNotableUpdateReasons
 use serde_json::{Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, MessageKey, OldKeyBackups, OwnCrossSigning,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
@@ -74,6 +75,7 @@ use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of,
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
+use crate::room_keys;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Some events of one room, as the SDK made them.
@@ -1530,28 +1532,11 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.held_master_key().await
     }
 
-    async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
+    async fn message_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<MessageKey>> {
         let room_id = parse_room(room)?;
-        // (session, earliest index, events) per session, in the order of
-        // each session's first event; reordered below by earliest event.
-        let mut sessions: Vec<(String, u32, usize, Vec<EventId>)> = Vec::new();
-        for (position, event) in events.iter().enumerate() {
+        let mut keys = Vec::with_capacity(events.len());
+        for event in events {
             let (session_id, index) = self.megolm_position(&room_id, event).await?;
-            match sessions.iter_mut().find(|(id, ..)| *id == session_id) {
-                Some((_, earliest, earliest_position, event_ids)) => {
-                    if index < *earliest {
-                        *earliest = index;
-                        *earliest_position = position;
-                    }
-                    event_ids.push(event.clone());
-                }
-                None => sessions.push((session_id, index, position, vec![event.clone()])),
-            }
-        }
-        sessions.sort_by_key(|(_, _, earliest_position, _)| *earliest_position);
-
-        let mut exports = Vec::with_capacity(sessions.len());
-        for (session_id, earliest, _, event_ids) in sessions {
             let session = self
                 .crypto_store
                 .get_inbound_group_session(&room_id, &session_id)
@@ -1564,22 +1549,30 @@ impl CryptoGateway for MatrixClient {
                         "this device does not know the session of the event",
                     )
                 })?;
-            // The SDK would export at its first known index instead.
-            if session.first_known_index() > earliest {
-                return Err(UsirError::new(
-                    ErrorKind::NotFound,
-                    matrix_codes::ROOM_KEY_INDEX_UNAVAILABLE,
-                    "this device knows the session only from a later message",
-                ));
-            }
-            let session_key = session.export_at_index(earliest).await.session_key.to_bytes();
-            exports.push(RoomKeyExport {
-                session_id,
-                event_ids,
-                session_key,
+            keys.push(MessageKey {
+                event_id: event.clone(),
+                key: room_keys::message_key(&session, index).await?,
             });
         }
-        Ok(exports)
+        Ok(keys)
+    }
+
+    async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        self.recovery()?.export_private_keys().await
+    }
+
+    async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        self.recovery()?.import_private_keys(keys).await
+    }
+
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+        self.own_user()?;
+        room_keys::export_all(self.crypto_store.as_ref()).await
+    }
+
+    async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {
+        self.own_user()?;
+        room_keys::import_all(&self.base, room_keys).await
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
