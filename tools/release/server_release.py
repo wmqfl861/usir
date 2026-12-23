@@ -50,9 +50,11 @@ CONSTANTS = "contracts/constants.yaml"
 NOTES = "server/deploy/RELEASES.md"
 #: Many times a package. What is larger is not one.
 MAX_BYTES = 64 * 1024 * 1024
-#: What is looked through before a release is signed: what is in the package, what this check
-#: itself runs on, and the keys that it goes by.
-REVIEWED = (*package.CONTENTS, "tools/release/", "tools/testvectors/", CONSTANTS)
+#: What is looked through before a release is signed, besides what is in the package: what this
+#: check itself runs on, and the keys that it goes by.
+REVIEWED = ("tools/release/", "tools/testvectors/", CONSTANTS)
+#: Git's name for the tree without files.
+NOTHING = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 class ReleaseError(Exception):
@@ -181,10 +183,18 @@ def check(root: Path, release: int, tip: str, change: str | None = None) -> str:
         "the package on GitHub is what this commit packs to, and install.sh is its own",
     ]
     if earlier:
+        before, now = (dict(package.listed(root, of)) for of in (earlier["commit"], commit))
+        named = [name for name, wanted in now.items() if wanted]
         lines += [
             f"look through what has changed since release {earlier['release']}, the last one signed:",
-            f"    git diff {earlier['commit']} {commit} -- {' '.join(REVIEWED)}",
+            f"    git diff {earlier['commit']} {commit} -- {' '.join([*named, *REVIEWED])}",
         ]
+        # The repository may have had it for long.
+        if new := [name for name in {**before, **now} if now.get(name, True) and not before.get(name, False)]:
+            lines += [
+                "and through all of what was not in the package before:",
+                f"    git diff {NOTHING} {commit} -- {' '.join(new)}",
+            ]
     else:
         lines.append("no release is signed so far")
     return "\n".join([*lines, to_sign(unsigned(root, commit, archive, next_keys))])

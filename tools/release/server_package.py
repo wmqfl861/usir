@@ -33,21 +33,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_JSON = "server/synapse-modules/usir_synapse/release.json"
 INSTALL = "server/deploy/install.sh"
 
-#: What install.sh installs from. The package has it where the repository has it, ...
-CONTENTS = (
-    "LICENSE",
-    "core/usir-types/src/constants.rs",
-    "core/usir-types/src/error_codes.rs",
-    "server/deploy/",
-    "server/directory/",
-    "server/synapse-modules/usir_synapse/",
-    "web/admin/",
-    "web/shared/",
-)
-#: ... without the development environment and the tests, ...
-LEFT_OUT = ("server/deploy/dev/", "server/directory/config/", "server/directory/tests/", "web/admin/test/")
-#: ... except for the configuration that both environments start from.
-BASELINE = "server/deploy/dev/synapse/baseline.yaml"
+#: Names what is in the package, which has it where the repository has it.
+LIST = "tools/release/server_package.txt"
 
 MODES = {b"100644": 0o644, b"100755": 0o755}
 
@@ -76,18 +63,30 @@ def release_at(root: Path, commit: str) -> dict[str, Any]:
     return json.loads(read(root, commit, RELEASE_JSON))
 
 
+def listed(root: Path, commit: str) -> list[tuple[str, bool]]:
+    """What the list of a commit names, and whether that is in the package or left out."""
+    lines = read(root, commit, LIST).decode().splitlines()
+    return [(line.removeprefix("!"), not line.startswith("!")) for line in lines if line and not line.startswith("#")]
+
+
 def contents(root: Path, commit: str) -> Iterator[tuple[str, int, bytes]]:
     """Path, mode and content of every file of the package."""
+    names = listed(root, commit)
+    missing = {name for name, _ in names}
     chosen: list[tuple[str, int, bytes]] = []
-    for line in git(root, "ls-tree", "-r", "-z", "--full-tree", commit, *CONTENTS).split(b"\0")[:-1]:
-        about, _, name = line.partition(b"\t")
-        path = name.decode()
-        if path.startswith(LEFT_OUT) and path != BASELINE:
+    for entry in git(root, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0")[:-1]:
+        about, _, raw = entry.partition(b"\t")
+        path = raw.decode()
+        fitting = [(name, wanted) for name, wanted in names if path == name or (name[-1] == "/" and path.startswith(name))]
+        missing -= {name for name, _ in fitting}
+        if not fitting or not fitting[-1][1]:
             continue
         mode, _, blob = about.split()
         if mode not in MODES:
             raise PackageError(f"{path}: only files can be in the package, not links or other repositories")
         chosen.append((path, MODES[mode], blob))
+    if missing:
+        raise PackageError(f"{LIST} names what is not there: {', '.join(sorted(missing))}")
     answers = io.BytesIO(git(root, "cat-file", "--batch", given=b"".join(blob + b"\n" for *_, blob in chosen)))
     for path, permissions, _ in chosen:
         size = int(answers.readline().split()[2])

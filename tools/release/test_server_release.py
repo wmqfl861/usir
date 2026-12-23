@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import tarfile
 from pathlib import Path
@@ -43,6 +44,17 @@ FILES = {
     "web/admin/test/app.test.tsx": "a test\n",
     "web/shared/constants.ts": "export {};\n",
     "web/site/index.html": "the website\n",
+    server_package.LIST: """# The package.
+LICENSE
+
+server/deploy/
+!server/deploy/dev/
+server/deploy/dev/synapse/baseline.yaml
+server/synapse-modules/usir_synapse/
+web/admin/
+!web/admin/test/
+web/shared/
+""",
     # What `git archive` would leave out, fill in and convert.
     ".gitattributes": "compose.yaml export-ignore\ninstall.sh export-subst\n*.ts text eol=crlf\n",
 }
@@ -215,6 +227,15 @@ def test_only_files_can_be_in_it(repo: Repo, mode: str) -> None:
         server_package.pack(repo.root, "HEAD")
 
 
+@pytest.mark.parametrize("line", ["web/app/", "!web/admin/tests/", "web/shared"])
+def test_the_list_names_only_what_is_there(repo: Repo, line: str) -> None:
+    """A name that is wrong or has become wrong, and a directory that looks like a file."""
+    repo.put(server_package.LIST, FILES[server_package.LIST] + line + "\n")
+    repo.commit()
+    with pytest.raises(server_package.PackageError, match=f"names what is not there: {line.removeprefix('!')}$"):
+        server_package.pack(repo.root, "HEAD")
+
+
 def test_the_package_has_what_install_sh_names() -> None:
     """In this repository. The server pipeline installs a server from the package as well."""
     root = server_package.REPO_ROOT
@@ -292,6 +313,25 @@ def test_from_a_new_number_to_a_signed_release(repo: Repo) -> None:
     assert repo.verify().startswith("release 3 is signed")
     with pytest.raises(ReleaseError, match="release 3 is signed already"):
         repo.check(2)
+
+
+def test_a_change_of_the_list_is_one_of_the_next_release(waiting: Repo) -> None:
+    waiting.sign(waiting.check(2), "a1")
+    # The website has been in the repository all along, and so have the tests.
+    waiting.put(server_package.LIST, FILES[server_package.LIST].replace("!web/admin/test/\n", "") + "web/site/\n")
+    waiting.commit()
+    assert waiting.verify().startswith("release 2 is signed")
+
+    waiting.release(3, keys=["a1", "a2"])
+    waiting.publish()
+    since, whole = (
+        re.findall(r"^\+\+\+ b/(.*)", waiting.git(*shlex.split(line)[1:]), re.MULTILINE)
+        for line in server_release.check(waiting.root, 3, "HEAD").splitlines()
+        if "git diff" in line
+    )
+    assert server_package.LIST in since
+    # A comparison with the release before does not show what did not change.
+    assert whole == ["web/admin/test/app.test.tsx", "web/site/index.html"] and not {*since} & {*whole}
 
 
 def test_a_run_that_stopped_halfway_is_made_up_for(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
