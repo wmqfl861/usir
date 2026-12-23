@@ -486,6 +486,7 @@ class Reconciler:
                     service_user_id=self.service,
                     limits=limits,
                     membership=membership,
+                    now_ms=now,
                 )
             except Rejection as rejection:
                 logger.info("rejected %s %s: %s", event.type, event.event_id, rejection.reason)

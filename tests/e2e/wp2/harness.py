@@ -34,6 +34,7 @@ STATUS = f"{NS}.community.status"
 PL = "m.room.power_levels"
 MEMBER = "m.room.member"
 CREATE = "m.room.create"
+MEGOLM = "m.megolm.v1.aes-sha2"
 DAY_MS = 86_400_000
 
 
@@ -532,6 +533,24 @@ def invitations(user: User) -> set[str]:
     minutes Synapse answers the same request with what it answered before."""
     query = "SELECT room_id FROM local_current_membership WHERE membership = 'invite'"
     return set(sql(user.server, f"{query} AND user_id = '{user.user_id}'").splitlines())
+
+
+def new_device(user: User) -> str:
+    """The keys of the device the user just signed in on, for others to encrypt for it; the
+    servers pass them on without looking into them. Returns the device's ID."""
+    device_id = str(user.ok("GET", "/_matrix/client/v3/account/whoami")["device_id"])
+    keys = {f"{kind}:{device_id}": "A" * 43 for kind in ("curve25519", "ed25519")}
+    device = {"user_id": user.user_id, "device_id": device_id, "algorithms": [MEGOLM]}
+    body = {"device_keys": {**device, "keys": keys, "signatures": {}}}
+    user.ok("POST", "/_matrix/client/v3/keys/upload", body)
+    return device_id
+
+
+def devices(viewer: User, of: User) -> set[str]:
+    """The devices that the viewer's app would encrypt for."""
+    body = {"device_keys": {of.user_id: []}}
+    answer = viewer.ok("POST", "/_matrix/client/v3/keys/query", body)
+    return set(answer["device_keys"].get(of.user_id, {}))
 
 
 def set_tunable(server: Homeserver, key: str, value: Any) -> None:

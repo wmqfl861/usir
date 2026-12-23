@@ -115,9 +115,6 @@ def send_level(desired: Desired, kind: str) -> int:
 
 
 def channel_power_levels(desired: Desired, kind: str, now_ms: int) -> dict[str, Any]:
-    users = {desired.owner: int(Role.OWNER)}
-    users.update({admin: int(Role.ADMIN) for admin in sorted(desired.admins)})
-    users.update(dict.fromkeys(sorted(desired.active_mutes(now_ms)), -1))
     events: dict[str, int] = dict.fromkeys(_SERVICE_ONLY_TYPES, SERVICE_ONLY)
     events.update(
         {
@@ -132,7 +129,7 @@ def channel_power_levels(desired: Desired, kind: str, now_ms: int) -> dict[str, 
         }
     )
     return {
-        "users": users,
+        "users": desired.levels(now_ms),
         "users_default": 0,
         "events": events,
         "events_default": send_level(desired, kind),

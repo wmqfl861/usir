@@ -8,7 +8,8 @@ retention support only filters what clients get. Never decrypts anything.
 - ``rooms``: that answer for one room, with what its channel states.
 - ``purger``: the round over every room, each ``retention.interval_s`` (an hour), and
   the deletion of this server's copies of communities dissolved on their server: the
-  channels minutes later, the space after ``community.dissolved_days``.
+  channels minutes later, for which a round comes early, the space after
+  ``community.dissolved_days``.
 - ``copies``: which community each such copy belongs to and which communities were
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
@@ -195,9 +196,18 @@ class Retention:
         if last is None:
             due = now - self._started_ms >= min(interval_ms, FIRST_ROUND_MS)
         else:
-            due = now - last >= interval_ms
+            due = now - last >= interval_ms or self._channels_are_due(last, now)
         if due:
             await self.round()
+
+    def _channels_are_due(self, last: int, now: int) -> bool:
+        """Whether the time of a dissolved community's channels came after the last round.
+        They do not wait for the hour to end: the other servers delete theirs now, and tell
+        this one of no new devices of the people in them from then on, while what it knows of
+        those stays current for it as long as the channels are here (``common.devices``)."""
+        wait_ms = self.dissolved().channels_ms
+        known = self.store.known_dissolved.values()
+        return now - last >= wait_ms and any(last < since + wait_ms <= now for since in known)
 
     async def _ask(self) -> None:
         await self.existence.run()

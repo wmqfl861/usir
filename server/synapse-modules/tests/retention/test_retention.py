@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
@@ -400,6 +401,70 @@ def test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone(noted: 
     store = retention(hs2).store
     assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, {})
     assert set(told) == {space}
+
+
+def test_the_channels_of_a_dissolved_community_do_not_wait_for_the_hourly_round() -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space = rooms.pop(RoomKind.SPACE)
+    part = retention(hs2)
+
+    def tick(ms: int) -> int | None:
+        """How many rooms the round deleted, if one runs so many milliseconds from now."""
+        hs2.api.clock.advance(ms)
+        before = part.last_round
+        hs2.api.run_looping_call("usir_retention_round")
+        return None if part.last_round is before or not part.last_round else part.last_round.deleted
+
+    def dissolved() -> None:
+        now = hs2.api.clock.now_ms
+        arrive(hs2, space, ANN, DISSOLVED, {"v": 1, "dissolved_ts": now})
+        removed_by_the_community(hs1, hs2, [space])
+
+    assert tick(FIRST_ROUND_MS) == 0
+    assert tick(20 * MINUTE) is None
+    dissolved()
+    assert tick(10 * MINUTE - 1) is None
+    assert tick(1) == len(rooms)
+    # One is enough, and the hour begins with it.
+    assert tick(MINUTE) is None
+    assert tick(49 * MINUTE) is None
+    assert tick(10 * MINUTE) == 0
+    assert hs2.api.deleted_rooms and space not in hs2.api.deleted_rooms
+
+
+def test_nor_do_they_after_a_restart() -> None:
+    _, hs2, rooms = copied_community(**REAL_DAYS)
+    space = rooms.pop(RoomKind.SPACE)
+    arrive(hs2, space, ANN, DISSOLVED, {"v": 1, "dissolved_ts": hs2.api.clock.now_ms})
+    hs2 = hs2.restart()
+    ran = []
+    for _ in range(20):
+        hs2.api.clock.advance(MINUTE)
+        before = retention(hs2).last_round
+        hs2.api.run_looping_call("usir_retention_round")
+        if (stats := retention(hs2).last_round) is not None and stats is not before:
+            ran.append(stats.deleted)
+    assert ran == [0, len(rooms)]
+
+
+def test_rounds_for_dissolved_communities_keep_ten_minutes_apart() -> None:
+    """Another server can dissolve one community after another."""
+    hs2 = start(HS2, **REAL_DAYS)
+    part = retention(hs2)
+    rounds: list[int] = []
+
+    async def counted() -> None:
+        rounds.append(hs2.api.clock.now_ms)
+        part._last_round_ms = hs2.api.clock.now_ms
+        await part.store.dissolved()
+
+    part.round = counted  # type: ignore[assignment, method-assign]
+    for minute in range(100):
+        resolve(part.store.add_dissolved(f"!space{minute}", hs2.api.clock.now_ms))
+        hs2.api.clock.advance(MINUTE)
+        hs2.api.run_looping_call("usir_retention_round")
+    apart = {after - before for before, after in pairwise(rounds)}
+    assert len(rounds) == 10 and apart == {10 * MINUTE}
 
 
 def test_the_space_of_a_community_dissolved_here_is_not_purged() -> None:

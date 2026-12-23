@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.roles",
-  "description": "The list of admins. Only the owner may write it. The owner is not on it: when an admin becomes the owner, the service account writes the list again without them, so that they keep no rights once they hand the community on.",
+  "description": "The list of admins. Only the owner may write it. The owner is not on it: when an admin becomes the owner, the service account writes the list again without them, so that they keep no rights once they hand the community on. Every channel lists the admins in its power levels, an event of at most 64 KiB: more than fit in there are refused with USIR_COMMUNITY_LIMIT_EXCEEDED, whose limit is admins (several hundred fit).",
   "x-usir": {
     "owner": "wp2",
     "kind": "state",

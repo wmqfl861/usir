@@ -37,6 +37,9 @@ from wp2_synapse import (
     wait_for,
 )
 
+from usir_synapse.community import events as ev
+from usir_synapse.community import plan, rules
+
 pytestmark = pytest.mark.integration
 
 
@@ -303,6 +306,7 @@ def test_server_info_names_the_community_limits(synapse: Synapse) -> None:
         "joined_communities": 200,
         "members": 5000,
         "channels": 30,
+        "muted_members": 200,
     }
     assert info["retention"] == {
         "community_days_default": 90,
@@ -341,6 +345,33 @@ def test_what_a_limit_on_joining_refuses_fails_with_its_code(
         created = reader.call("POST", "/_usir/client/v1/communities", body)
         assert refused(created) == ("joined_communities", 2)
         assert module_errors(srv) == []
+
+
+def test_synapse_takes_the_levels_of_a_channel_with_as_many_muted_as_fit(
+    synapse: Synapse,
+) -> None:
+    """Every channel lists who is muted in one event, and Matrix allows an event 64 KiB:
+    ``rules.LEVELS_BYTES`` leaves enough of them for the rest of it."""
+    creator = login(synapse, "chair")
+    status, body = creator.call("POST", "/_matrix/client/v3/createRoom", {"room_version": "12"})
+    assert status == 200, body
+    room_id = body["room_id"]
+    now = int(time.time() * 1000)
+    longest = [f"@{n:0{254 - len(SERVER_NAME) - 1}d}:{SERVER_NAME}" for n in range(300)]
+    desired = rules.Desired(
+        # Not the room's creator, whom power levels must not list.
+        settings=ev.Settings(longest[0], "open", 90, True, "all"),
+        mutes={user: ev.Mute(now + 3_600_000) for user in longest[1:]},
+    )
+    levels = plan.channel_power_levels(desired, "announcement", now)
+    listed = len(levels["users"])
+    assert 200 < listed < 300
+    status, body = creator.put_state(room_id, "m.room.power_levels", "", levels)
+    assert status == 200, body
+    # Not much more would fit.
+    levels["users"].update(dict.fromkeys(longest[: listed + 20], -1))
+    status, body = creator.put_state(room_id, "m.room.power_levels", "", levels)
+    assert (status, body["errcode"]) == (413, "M_TOO_LARGE")
 
 
 def test_joins_and_messages_read_few_members(tmp_path_factory: pytest.TempPathFactory) -> None:

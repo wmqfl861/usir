@@ -7,6 +7,24 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第二十四批（第四阶段）：同时被禁言的人太多时，频道的权限还改得动（验证报告 04 的发现 20，安全更新）。
+
+- 问题（自己复查时发现）：每个频道的权限事件逐个列出群主、管理员和被禁言的人，一个事件最多 64 KiB。名单放不下以后，移出和拉黑照旧，禁言、全员禁言、任命和撤销管理员、转让在频道里都不再生效，被撤销的管理员在频道里还留着权限。
+- 一个社群同时最多禁言 200 人（`community.max_muted`，服务器可以改）。再禁言一个的，写入时拒绝；别的服务器上的管理员写的，由对账器改回。延长和解除不受影响。
+- 不管上限设成多少，名单都放得下：群主和管理员排在前面，剩下的地方才给被禁言的人。已经放不下的社群，升级以后自动恢复。
+- 接口约定：`USIR_COMMUNITY_LIMIT_EXCEEDED` 的 `limit` 多两种，`muted_members` 和 `admins`；`server_info.limits` 多一项 `muted_members`。App 遇到不认得的 `limit` 会说“到了服务器的上限，现在不行”，要写得更明白由 WP6、WP8 定。
+- 服务器的版本说明加第 6 版，安全更新。
+- 测试写在验证报告的发现 20 里；真实的 Synapse 上也确认过，原来的代码会这样。
+
+第二十三批（第四阶段）：加密的社群里，别的服务器的人换过手机以后进来，新手机读得到别人发的消息（验证报告 07 的发现 12）。
+
+- 问题：两台服务器只在有共同的房间时互相告知用户的新设备。一个社群解散以后，社群的服务器 10 到 20 分钟后删掉频道，别的服务器最多要 1 小时 10 分钟。这中间换的手机，先删的一方不再告知，后删的一方却以为名单还是最新的；两个人再在另一个加密的社群里遇到，新手机解不开收到的消息，直到自己发一条。私聊由 WP1 解决了（#542 的安全评审提出），社群还没有。
+- 别的服务器的人进社群的空间时，重新问一次他的设备（WP1 的公共函数 `common/devices.py`）。这个社群在哪台服务器上都一样；只问进来的这一个人，进各频道时不再问。
+- 名单会变旧的那段时间缩短到几分钟：社群的服务器每分钟看一次有没有到时间的频道，原来 10 分钟一次；别的服务器到了时间就提前做一轮清除，不等下一个整点，两轮至少隔 10 分钟。
+- 从备份恢复的服务器也会这样：别的服务器的人在备份之后换的手机，早就告知过，不会再说一遍。现在恢复时把记着的名单都标成要重新问，启动以后逐个问完（WP1 的 `server/deploy/postgres/after-restore.sql`）。
+- 留下的限制：本服务器的头一个用户进一个已经有很多人的社群时，不问里面的人，几千人要逐个问。写在 WP1 的威胁模型 R9。
+- 测试：`tests/community/test_devices.py`，`tests/retention/test_retention.py` 里“dissolved community”的三个；两台服务器上 `tests/e2e/wp2/test_federation.py::test_whoever_comes_from_the_other_server_has_their_devices_asked_for_anew` 和 `test_a_server_restored_from_a_backup_asks_for_the_devices_of_others_anew`，在原来的代码上都查不到新手机。
+
 第二十二批（第四阶段）：“建立社群”没有收到回答时再发一次，不会多建一个（WP6 提出）。
 
 - 问题：App 发出“建立社群”以后没有收到回答（断网，或者服务器正好重启），不知道建成了没有。再发一次就多建一个，也多占一个名额，每个账号最多 10 个。
@@ -189,14 +207,14 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. 第四阶段里不用等 G1 的：加密社群里，其他服务器的人进来时重新核对一次他的设备名单（用 WP1 的公共函数 `common/devices.py`）。
+2. 第四阶段里不用等 G1 的：社群所在的服务器从备份恢复以后，备份之后才进来的、别的服务器的成员会被移出频道，要先退出社群才能再进（2026-12-23 在两台服务器上查到，下一个 PR 修）。
 
 ## 已经达到的验收标准
 
 - 第 1 条（单台服务器）：空间和三个默认频道的权限等级、加入规则、标记事件和保留期事件。证据：`tests/community/test_reconciler.py::test_creating_a_community_sets_up_the_space_and_three_channels`；真实 Synapse 上的 `tests/community/test_synapse_community.py::test_a_new_community_has_its_space_and_three_channels`。
 - 第 2 条：30 个频道上的移出、拉黑、禁言、任命管理员、全员禁言和更改加入方式，宽松限速和配置基线下都在 2.5 秒内全部一致；执行到一半用 SIGKILL 杀掉进程，重启后 1.4 秒补齐。证据：[验证报告 04](../verification/04-community-consistency.md)、`tests/e2e/wp2/test_restart.py`、`test_reconciler.py::test_a_pass_stopped_half_way_is_completed_after_a_restart`、`test_reconciler.py::test_after_a_restart_unfinished_communities_come_first`。
 - 第 3 条：越权和格式不对的写入被拒绝；另一台服务器关掉检查后写入的对群主和管理员的禁言、格式不对的禁言，对账器不执行、写明原因并改回；群主不能直接改频道的权限和名称。证据：`tests/community/test_layer1.py`、`tests/e2e/wp2/test_federation.py::test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone`、`test_synapse_community.py::test_layer_one_refuses_with_the_contract_codes`。
-- 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。证据：`test_reconciler.py` 里的四个禁言测试、`tests/e2e/wp2/test_federation.py` 的禁言测试。
+- 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。同时被禁言的人再多，禁言和撤销管理员也照样在每个频道生效（报告 04 的发现 20）。证据：`test_reconciler.py` 里的禁言测试、`tests/e2e/wp2/test_federation.py` 和 `test_limits.py` 的禁言测试。
 - 第 5 条：转让后原群主在空间和全部频道都没有管理权限，7 种管理操作都被拒绝，新群主都能做，之后新建的频道也跟着新群主；两台服务器上看到的权限 1.2 秒内换好。证据：[验证报告 07](../verification/07-transfer-and-dissolve.md)、`tests/e2e/wp2/test_retention.py::test_after_a_transfer_the_old_owner_has_no_rights_left`、`test_reconciler.py::test_transferring_ownership_swaps_the_two_levels_everywhere`、`test_layer1.py::test_ownership_goes_only_to_members_of_this_server`。
 - 第 6 条：解散后全体成员移出社群、频道 10 分钟后删除、目录下架的钩子被调用；另一台服务器照样删除副本（包括群公告和群文件）、删除文件、归还额度。没有聊天内容的空间两边都留 7 天，让没有在同步的手机以后也能知道（#526）。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days`、`tests/retention/test_retention.py::test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。解散时停着的服务器、成员早已退出的服务器也一样：`tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking`。
 - 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
@@ -211,7 +229,7 @@
 ## 没有解决的问题
 
 - 5000 人、30 个频道的社群里，另一台服务器的头一个成员要将近 4 分钟才进完全部频道，慢在他的服务器取回 31 个房间各 5000 人的名单；新建频道要 11 分钟全体成员才全部进入，因为 Synapse 一个房间一次只处理一个成员事件。其余操作都在 16 秒以内（验证报告 04）。
-- Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 不等待任何操作，不再额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
+- Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 只在别的服务器的人进社群时等一次数据库，别的时候不等待任何操作，几乎不额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
 - 对账器的成员操作用到 Synapse 的内部对象（成员处理器），升级 Synapse 时要由 `test_synapse_community.py::test_the_reconcilers_joins_and_invites_are_not_rate_limited` 把关。
 - 成员的服务器用以前的备份恢复过，备份之后他被移出了社群：要等他在社群里写了什么，他的服务器才会知道。在这之前他又受到邀请的话，接受不起作用，要先退出、再加入。自己退出的不能由别人重复，要他自己再退出一次（验证报告 04 的发现 19）。
 - 服务器重启的那几秒里，另一台服务器发给它的请求失败，Synapse 就对它退避 10 分钟（`destination_min_retry_interval` 的默认值），这段时间里那台服务器的用户加入重启的服务器上的社群立刻失败（502）。重启的服务器恢复向它发送时退避就解除，所以正式环境里通常很快恢复；两台服务器的测试里用资料查询清掉。配置基线里要不要调短，由 WP1 定。

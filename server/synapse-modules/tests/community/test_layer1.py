@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from synapse.module_api.errors import SynapseError
-from test_reconciler import OWNER, channels, member_join, settings, write
+from test_reconciler import OWNER, channels, longest_names, member_join, settings, write
 from wp2_fakes import Server, start_server
 
 from usir_synapse.common.testing import resolve
@@ -57,6 +57,59 @@ def test_mutes_of_the_owner_or_an_admin_are_refused(community: tuple[Server, str
             ev.mute_state_key(target),
         )
         assert error.errcode == "USIR_COMMUNITY_INVALID_MUTE_TARGET"
+
+
+def test_only_so_many_members_are_muted_at_the_same_time() -> None:
+    server = start_server(**{"community.max_muted": 2})
+    space_id = server.create_community("owner")
+    ann, bea, cat = (member_join(server, space_id, name) for name in ("ann", "bea", "cat"))
+    now = server.api.clock.now_ms
+
+    def mute(user: str, minutes: int) -> tuple[dict, str]:
+        return {"v": 1, "until_ts": now + minutes * 60_000}, ev.mute_state_key(user)
+
+    write(server, OWNER, space_id, ev.MUTE, *mute(ann, 10))
+    write(server, OWNER, space_id, ev.MUTE, *mute(bea, 60))
+    error = refused(server, OWNER, space_id, ev.MUTE, *mute(cat, 60))
+    assert error.errcode == "USIR_COMMUNITY_LIMIT_EXCEEDED"
+    assert error.error_dict(None)["limit"] == "muted_members"
+    assert error.error_dict(None)["max"] == 2
+    # Those two can be muted for longer, and one that is over at once mutes nobody.
+    write(server, OWNER, space_id, ev.MUTE, *mute(ann, 20))
+    write(server, OWNER, space_id, ev.MUTE, *mute(cat, -1))
+    write(server, OWNER, space_id, ev.MUTE, {}, ev.mute_state_key(bea))
+    write(server, OWNER, space_id, ev.MUTE, *mute(cat, 60))
+    refused(server, OWNER, space_id, ev.MUTE, *mute(bea, 60))
+    server.api.advance(20 * 60_000 + 1)
+    write(server, OWNER, space_id, ev.MUTE, *mute(bea, 60))
+    # An admin is not muted: there is room for another.
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [cat]})
+    write(server, OWNER, space_id, ev.MUTE, *mute(ann, 60))
+
+
+def test_no_more_are_appointed_or_muted_than_an_event_can_list() -> None:
+    server = start_server(**{"community.max_muted": 1000})
+    space_id = server.create_community("owner")
+    people = longest_names(300)
+    for user in people[:240]:
+        server.api.remote(user, user, space_id, "join")
+    error = refused(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": people[:240]})
+    assert error.errcode == "USIR_COMMUNITY_LIMIT_EXCEEDED"
+    assert error.error_dict(None)["limit"] == "admins"
+    fit = error.error_dict(None)["max"]
+    assert 220 < fit < 240
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": people[:fit]})
+    server.settle()
+    until = {"v": 1, "until_ts": server.api.clock.now_ms + 3_600_000}
+    error = refused(server, OWNER, space_id, ev.MUTE, until, ev.mute_state_key(people[-1]))
+    assert error.error_dict(None)["limit"] == "muted_members"
+    assert error.error_dict(None)["max"] == 0
+    # Fewer admins are always possible, and make room for a mute.
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": people[1:fit]})
+    write(server, OWNER, space_id, ev.MUTE, until, ev.mute_state_key(people[-1]))
+    server.settle()
+    levels = server.api.room(channels(server, space_id)["general"]).content(plan.PL)["users"]
+    assert levels == {OWNER: 90, **dict.fromkeys(people[1:fit], 50), people[-1]: -1}
 
 
 def test_an_encrypted_community_cannot_become_open_again(community: tuple[Server, str]) -> None:
