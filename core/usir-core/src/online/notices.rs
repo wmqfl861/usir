@@ -114,12 +114,10 @@ async fn place_in(present: Present, room: &RoomId) -> Option<Place> {
     communities.into_iter().find_map(|view| {
         let mut channels = view.channels.into_iter();
         let channel = channels.find(|channel| channel.room.as_ref() == Some(room))?;
-        let community = CommunityRef {
-            server_name: view.community.server_name,
-            space_id: view.community.space_id,
-        };
-        let key = channel.key;
-        Some(Place::Channel { community, key })
+        Some(Place::Channel {
+            community: view.community,
+            key: channel.key,
+        })
     })
 }
 

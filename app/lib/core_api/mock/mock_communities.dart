@@ -122,10 +122,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         description > maxDescriptionLength) {
       throw MockErrors.invalidInput;
     }
-    // The core checks the retention against the server's range itself.
     final days = community.retentionDays ?? retentionDays.byDefault;
     if (days < retentionDays.min || days > retentionDays.max) {
-      throw MockErrors.invalidInput;
+      throw MockCommunityErrors.overLimit('retention_days', retentionDays.max);
     }
     final owned = _list.items.where(
       (v) =>

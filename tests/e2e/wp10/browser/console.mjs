@@ -28,7 +28,14 @@ const API = "/_usir/admin/v1/";
 const SESSION_COOKIE = "usir_admin_session";
 const WAIT_MS = 15_000;
 /** What the overview, the first page, reads each time it is shown (below API). */
-const OVERVIEW_READS = ["reports", "accounts", "blocked_servers", "blocked_communities", "config"];
+const OVERVIEW_READS = [
+  "reports",
+  "accounts",
+  "listed_communities",
+  "blocked_servers",
+  "blocked_communities",
+  "config",
+];
 
 const results = [];
 function check(name, ok) {
@@ -52,10 +59,13 @@ function watchTokens(page) {
   return carried;
 }
 
-/** An empty page of another origin; the browser counts every port of one host as one site. */
+/**
+ * An empty page of another origin; the browser counts every port of one host as one site.
+ * It names an empty icon, or the browser asks for one while the page's requests are counted.
+ */
 const siblingSite = createServer((_, response) => {
   response.writeHead(200, { "Content-Type": "text/html" });
-  response.end("<!doctype html><title>sibling</title>");
+  response.end('<!doctype html><link rel="icon" href="data:,"><title>sibling</title>');
 });
 
 const browser = await chromium.launch(
@@ -120,7 +130,7 @@ try {
   // hs1 has a directory assertion key, so each time the page loads it asks once
   // whether its backend manages the directory (going forward above loads it again), and
   // once whether a security update is missing. No directory page is opened here, so
-  // nothing goes to the directory. The first page is the overview, which reads four lists
+  // nothing goes to the directory. The first page is the overview, which reads five lists
   // and the tunables.
   const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
   const everyLoad = [`POST ${API}directory_assertion`, `GET ${API}updates`];

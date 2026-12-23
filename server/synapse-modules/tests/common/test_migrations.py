@@ -41,6 +41,7 @@ def test_repository_scripts_follow_the_rules() -> None:
         "001_tunables.sql",
         "002_service_account.sql",
         "003_service_token.sql",
+        "004_tunables_before.sql",
     ]
     for sub, scripts in migrations.items():
         for script in scripts:
@@ -52,7 +53,7 @@ def test_repository_scripts_follow_the_rules() -> None:
 def test_repository_scripts_run_on_sqlite() -> None:
     api = FakeModuleApi()
     versions = resolve(migrate(api, package_migrations()))
-    assert versions["common"] == 3
+    assert versions["common"] == 4
     assert "usir_common_tunables" in api.db.tables()
     assert resolve(migrate(api, package_migrations())) == versions  # nothing left to do
 

@@ -7,14 +7,14 @@ use std::collections::BTreeMap;
 use futures::future::{pending, ready};
 use futures::stream::{self, once};
 use serde_json::Value;
-use usir_community::{CommunityRef, Role};
+use usir_community::Role;
 use usir_dm::delivery::Path;
 use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
 use usir_types::server_api::{NewCommunity, ServerInfo};
-use usir_types::{Archive, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
+use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
 
 use super::*;
 use crate::SystemClock;
@@ -219,11 +219,12 @@ impl App {
             join_mode: JoinMode::Open,
             retention_days: None,
         };
-        let created = self.login().server.create_community(&new, "1").await.unwrap();
-        CommunityRef {
-            server_name: created.server_name,
-            space_id: created.space_id,
-        }
+        let created = self.online.with(|modules| async move {
+            let (community, updates) = modules.communities.engine().await.create(new).await?;
+            modules.communities.tell(updates);
+            Ok(community)
+        });
+        created.await.unwrap()
     }
 }
 
@@ -231,12 +232,9 @@ impl App {
 async fn the_communities_of_the_account_are_there() {
     let world = World::new();
     let app = App::set_up(&world, ALICE).await;
-    let community = app.create_community().await;
     let modules = app.modules().await;
     let mut updates = modules.communities.updates();
-    let engine = modules.communities.engine().await;
-    modules.communities.tell(engine.join(community.clone()).await.unwrap());
-    drop(engine);
+    let community = app.create_community().await;
     assert!(updates.next().await.is_some());
     let has_channels = |communities: Communities| {
         let space = community.space_id.clone();
@@ -299,17 +297,13 @@ async fn a_notice_leads_to_its_conversation() {
     let community = alice.create_community().await;
     let modules = alice.modules().await;
     let engine = modules.communities.engine().await;
-    engine.join(community.clone()).await.unwrap();
     let space = &community.space_id;
     in_time(&world, || ready(engine.view(space).unwrap().channels.len() == 3)).await;
     let channels = engine.view(space).unwrap().channels;
     drop((engine, modules));
     for channel in channels {
         let place = Place::Channel {
-            community: usir_types::CommunityRef {
-                server_name: community.server_name.clone(),
-                space_id: space.clone(),
-            },
+            community: community.clone(),
             key: channel.key,
         };
         assert_eq!(alice.online.place_of(&channel.room.unwrap()).await, Some(place));

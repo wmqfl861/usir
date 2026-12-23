@@ -21,6 +21,8 @@ use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
 use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
 use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
@@ -215,8 +217,26 @@ fn timeline_items(
     events: &[TimelineEvent],
     senders: &Senders,
 ) -> impl Iterator<Item = SyncItem> {
-    let events = events.iter().filter_map(|event| room_event(room_id, event, senders));
+    let events = events.iter().filter(|event| !is_deleted(event));
+    let events = events.filter_map(|event| room_event(room_id, event, senders));
     events.map(SyncItem::Timeline)
+}
+
+/// Whether `event` is a message that was deleted. The server gives what is
+/// left of it, its type and an empty content, and the deletion with it.
+pub(crate) fn is_deleted(event: &TimelineEvent) -> bool {
+    #[derive(Deserialize)]
+    struct Remains {
+        state_key: Option<IgnoredAny>,
+        #[serde(default)]
+        unsigned: Unsigned,
+    }
+    #[derive(Default, Deserialize)]
+    struct Unsigned {
+        redacted_because: Option<IgnoredAny>,
+    }
+    let remains = event.raw().deserialize_as_unchecked::<Remains>();
+    remains.is_ok_and(|event| event.state_key.is_none() && event.unsigned.redacted_because.is_some())
 }
 
 /// One timeline event; `None` if it cannot be read, for example when it has
@@ -523,6 +543,39 @@ mod tests {
                 "org.usir.test.ping",
             ]
         );
+    }
+
+    /// Of a deleted message the server still gives that there was one.
+    #[test]
+    fn deleted_messages_do_not_come() {
+        let deleted = |id: &str, event_type: &str, state_key: Option<&str>| {
+            let mut event = sent(id, event_type, state_key);
+            event["unsigned"] = json!({ "age": 5, "redacted_because": sent("$6", "m.room.redaction", None) });
+            event
+        };
+        let mut events = timeline(vec![
+            deleted("$1", "m.room.message", None),
+            // A state event keeps its place in the state.
+            deleted("$2", "m.room.topic", Some("")),
+            sent("$3", "m.room.message", None),
+            sent("$6", "m.room.redaction", None),
+        ]);
+        let info = UnableToDecryptInfo {
+            session_id: None,
+            reason: UnableToDecryptReason::MalformedEncryptedEvent,
+        };
+        let encrypted = raw(deleted("$4", "m.room.encrypted", None));
+        events.events.push(TimelineEvent::from_utd(encrypted, info));
+        let mut response = SyncResponse::default();
+        response.rooms.joined.insert(
+            owned_room_id!("!a:hs1.usir.test"),
+            JoinedRoomUpdate {
+                timeline: events,
+                ..Default::default()
+            },
+        );
+        let items = sync_items(OWN, &response, &HashSet::new(), None, &Senders::default());
+        assert_eq!(labels(&items), ["timeline $2", "timeline $3", "timeline $6"]);
     }
 
     #[test]

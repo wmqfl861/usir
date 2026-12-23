@@ -19,9 +19,9 @@
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 //! `USIR_DEV_HOMESERVER`, `USIR_DEV_SECOND_HOMESERVER` and `USIR_DEV_FAKES`
 //! point the tests at other servers. Every test uses new accounts with random
-//! names or keys, because the servers keep their data. Communities are
-//! created and key identities registered over C3 directly until WP3's
-//! `ServerApi` has the calls.
+//! names or keys, because the servers keep their data. What the engine asks
+//! the modules for goes over WP3's client; key identities are registered over
+//! C3 directly.
 
 use std::path::PathBuf;
 use std::pin::pin;
@@ -39,9 +39,10 @@ use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
 use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
-    Action, Change, ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, DirectContacts, Effect,
-    Engine, FileUploaders, HistoryAccess, JoinMode, Registered, Role, Waiting,
+    Action, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts, Effect, Engine,
+    FileUploaders, HistoryAccess, Parts, Registered, Role, Waiting,
 };
+use usir_core::HttpServers;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
@@ -55,9 +56,10 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, RoomProfile, Session,
     StateEvent, SyncItem, ToDeviceReport,
 };
+use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Rng, RoomCreation, RoomId, Timestamp,
-    UserId, UsirError,
+    Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, Rng,
+    RoomCreation, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 
 /// How long one step may take: federation, the reconciler and the
@@ -80,6 +82,7 @@ struct World {
     dir: tempfile::TempDir,
     next: AtomicU64,
     clock: Arc<DevClock>,
+    servers: HttpServers,
     http: reqwest::Client,
 }
 
@@ -88,13 +91,15 @@ impl World {
         // DevServer installs the process-wide TLS provider reqwest needs.
         let first = DevServer::from_env();
         let second = DevServer::second_from_env();
+        let clock = Arc::new(DevClock);
         Self {
             first,
             second,
             fakes: DevServer::new(std::env::var(FAKES_ENV).unwrap_or_else(|_| DEFAULT_FAKES.to_owned())),
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(1),
-            clock: Arc::new(DevClock),
+            servers: HttpServers::new(clock.clone()).expect("a client for the modules"),
+            clock,
             http: reqwest::Client::new(),
         }
     }
@@ -214,14 +219,13 @@ impl World {
     ) -> Device {
         let session = matrix.login_with_token(token, device_id).await.expect("log in");
         assert_eq!(session.user_id, *id);
-        Device::new(
-            server.clone(),
-            matrix,
-            stores,
-            self.clock.clone(),
-            self.http.clone(),
-            id.clone(),
-        )
+        let address = ServerAddress {
+            name: id.server_name().expect("an account").to_owned(),
+            url: server.homeserver_url().to_owned(),
+        };
+        let modules = self.servers.open(&address, Some(&session.access_token));
+        let (clock, http) = (self.clock.clone(), self.http.clone());
+        Device::new(server.clone(), modules, matrix, stores, clock, http, id.clone())
     }
 
     /// Posts to a C3 login endpoint, which takes no access token, and again
@@ -238,34 +242,6 @@ impl World {
                 }
                 answer => return answer.unwrap_or_else(|error| panic!("{path}: {error}")),
             }
-        }
-    }
-
-    /// Creates a community on the owner's server, as the app will through
-    /// WP3's `ServerApi` (C3 `createCommunity`).
-    async fn create_community(&self, owner: &Device, name: &str, join_mode: &str) -> CommunityRef {
-        let token = owner.matrix.session().expect("logged in").access_token;
-        let url = format!("{}/_usir/client/v1/communities", owner.server.homeserver_url());
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(token)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(json!({ "v": 1, "name": name, "join_mode": join_mode }).to_string())
-            .send()
-            .await
-            .expect("ask the server to create the community");
-        let status = response.status();
-        let bytes = response.bytes().await.expect("read the answer");
-        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        assert!(
-            status.is_success(),
-            "creating a community: HTTP {status} {}",
-            body["errcode"]
-        );
-        CommunityRef {
-            server_name: body["server_name"].as_str().expect("server_name").to_owned(),
-            space_id: RoomId::new(body["space_id"].as_str().expect("space_id")),
         }
     }
 }
@@ -447,6 +423,8 @@ impl DirectContacts for NoChats {
 /// it.
 struct Device {
     server: DevServer,
+    /// What the server's modules do for the account.
+    modules: Arc<dyn ServerApi>,
     matrix: Arc<MatrixClient>,
     identity: Arc<DeviceIdentity>,
     engine: Engine,
@@ -459,6 +437,7 @@ struct Device {
 impl Device {
     fn new(
         server: DevServer,
+        modules: Arc<dyn ServerApi>,
         matrix: Arc<MatrixClient>,
         stores: Stores,
         clock: Arc<DevClock>,
@@ -467,8 +446,9 @@ impl Device {
     ) -> Self {
         let identity = provider(&matrix, &stores, &clock);
         Self {
-            engine: Self::engine_on(matrix.clone(), &identity, &stores, &clock, &id),
+            engine: Self::engine_on(matrix.clone(), &modules, &identity, &stores, &id),
             server,
+            modules,
             matrix,
             identity,
             stores,
@@ -482,20 +462,34 @@ impl Device {
     /// in front of it.
     fn engine_on(
         matrix: Arc<dyn MatrixGateway>,
+        modules: &Arc<dyn ServerApi>,
         identity: &Arc<DeviceIdentity>,
         stores: &Stores,
-        clock: &Arc<DevClock>,
         me: &UserId,
     ) -> Engine {
-        Engine::new(
+        let parts = Parts {
             matrix,
-            identity.clone(),
-            Arc::new(NoChats),
-            stores.archive.clone(),
-            clock.clone(),
-            Arc::new(SeededRng::new(stores.seed)),
-            me.clone(),
-        )
+            server: modules.clone(),
+            identity: identity.clone(),
+            contacts: Arc::new(NoChats),
+            archive: stores.archive.clone(),
+            clock: Arc::new(DevClock),
+            rng: Arc::new(SeededRng::new(stores.seed)),
+        };
+        Engine::new(parts, me.clone())
+    }
+
+    /// Creates a community, which the engine follows from then on.
+    async fn creates(&self, name: &str, join_mode: JoinMode) -> CommunityRef {
+        let new = NewCommunity {
+            name: name.to_owned(),
+            description: None,
+            avatar: None,
+            join_mode,
+            retention_days: None,
+        };
+        let (community, _) = self.engine.create(new).await.expect("create a community");
+        community
     }
 
     /// Syncs and hands every item to the engine, running its timer when due,
@@ -637,29 +631,6 @@ impl Device {
         );
     }
 
-    /// Deletes a message. The gateway cannot yet (WP3's channel
-    /// conversations), so this is the plain client API as well.
-    async fn delete(&self, room: &RoomId, message: &EventId) {
-        let token = self.matrix.session().expect("logged in").access_token;
-        let url = format!(
-            "{}/_matrix/client/v3/rooms/{}/redact/{}/delete-{}",
-            self.server.homeserver_url(),
-            encode(room.as_str()),
-            encode(message.as_str()),
-            encode(message.as_str())
-        );
-        let request = self.http.put(url).bearer_auth(token);
-        let request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body("{}");
-        let response = request.send().await.expect("delete a message");
-        assert!(
-            response.status().is_success(),
-            "deleting a message: HTTP {}",
-            response.status()
-        );
-    }
-
     /// Waits until these announcements are pinned, the first one last.
     async fn until_pinned(&self, space: &RoomId, announcements: &[&EventId]) {
         self.until_true("the pinned announcements", async || {
@@ -681,7 +652,7 @@ impl Device {
             inner: self.matrix.clone(),
             history_invites: AtomicU32::new(history_invites),
         });
-        self.engine = Self::engine_on(matrix, &self.identity, &self.stores, &self.clock, &self.id);
+        self.engine = Self::engine_on(matrix, &self.modules, &self.identity, &self.stores, &self.id);
         self.engine.start().await.expect("start from the archive");
     }
 
@@ -692,6 +663,7 @@ impl Device {
         let session = self.matrix.session().expect("logged in");
         let Device {
             server,
+            modules,
             matrix,
             identity,
             engine,
@@ -704,7 +676,7 @@ impl Device {
         drop((engine, identity, matrix));
         let matrix = open(&server, &stores).await;
         matrix.restore_session(session).await.expect("restore the session");
-        Device::new(server, matrix, stores, clock, http, id)
+        Device::new(server, modules, matrix, stores, clock, http, id)
     }
 }
 
@@ -767,15 +739,10 @@ fn members_on_both_servers_join_an_open_community() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let community = world.create_community(&owner, "两台服务器的社群", "open").await;
+        let community = owner.creates("两台服务器的社群", JoinMode::Open).await;
         let space = community.space_id.clone();
         assert_eq!(Some(community.server_name.as_str()), owner.id.server_name());
 
-        owner
-            .engine
-            .adopt(community.clone())
-            .await
-            .expect("follow the new community");
         let view = owner.until(&space, "the default channels", settled(&owner)).await;
         assert_eq!(view.role, Role::Owner);
         assert_eq!(view.join_mode, Some(JoinMode::Open));
@@ -871,9 +838,8 @@ fn a_member_who_was_away_catches_up_with_the_space() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let community = world.create_community(&owner, "经常改名的社群", "open").await;
+        let community = owner.creates("经常改名的社群", JoinMode::Open).await;
         let space = community.space_id.clone();
-        owner.engine.adopt(community.clone()).await.expect("follow");
         owner.until(&space, "the default channels", settled(&owner)).await;
         let member = world.device(&world.first).await;
         member.engine.join(community).await.expect("join");
@@ -940,16 +906,15 @@ impl Device {
 /// A phone that was off when the community was dissolved shows it as
 /// dissolved, on both servers (#526): for some days by what the space says,
 /// and later, when the servers have deleted that as well, because it is gone.
-/// A phone that starts then with a backup from before never saw the rooms:
-/// it shows the community as left.
+/// A phone that starts then with a backup from before never saw the rooms,
+/// and asks its server.
 #[test]
 fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let community = world.create_community(&owner, "要解散的社群", "open").await;
+        let community = owner.creates("要解散的社群", JoinMode::Open).await;
         let space = community.space_id.clone();
-        owner.engine.adopt(community.clone()).await.expect("follow");
         let view = owner.until(&space, "the default channels", settled(&owner)).await;
         let everything: Vec<RoomId> = rooms(&view).into_iter().chain([space.clone()]).collect();
         let (channels, the_space) = everything.split_at(everything.len() - 1);
@@ -996,9 +961,11 @@ fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
             server.server_deletes(the_space).await;
         }
         let phone = world.new_phone(&late[0], backup).await;
-        phone.step().await;
-        let view = phone.view(&space);
-        assert_eq!((view.state, view.since), (CommunityState::Left, None));
+        let view = phone
+            .until(&space, "the server to say what happened", |view| {
+                view.state == CommunityState::Dissolved { at: None }
+            })
+            .await;
         assert_eq!(
             (view.name.as_str(), view.channels.len()),
             ("要解散的社群", channels.len())
@@ -1087,8 +1054,7 @@ fn an_account_shows_with_another_name_in_each_community() {
         let owner = world.device(&world.first).await;
         let mut communities = Vec::new();
         for name in ["读书会", "跑步团", "没有昵称的社群"] {
-            let community = world.create_community(&owner, name, "open").await;
-            owner.engine.adopt(community.clone()).await.expect("follow");
+            let community = owner.creates(name, JoinMode::Open).await;
             let space = community.space_id.clone();
             let view = owner.until(&space, "the default channels", settled(&owner)).await;
             let everywhere: Vec<RoomId> = std::iter::once(space).chain(rooms(&view)).collect();
@@ -1169,13 +1135,8 @@ fn the_owner_and_the_admins_manage_a_community() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let community = world.create_community(&owner, "起步的名字", "open").await;
+        let community = owner.creates("起步的名字", JoinMode::Open).await;
         let space = community.space_id.clone();
-        owner
-            .engine
-            .adopt(community.clone())
-            .await
-            .expect("follow the new community");
         owner.until(&space, "the default channels", settled(&owner)).await;
         let near = world.device(&world.first).await;
         let far = world.device(&world.second).await;
@@ -1329,9 +1290,9 @@ fn the_owner_and_the_admins_manage_a_community() {
         owner.engine.unpin(&space, &saturday).await.expect("unpin");
         near.until_pinned(&space, &[&sunday]).await;
         // What the engine knows a deleted one by, once ten are pinned.
-        owner.delete(&board, &sunday).await;
+        owner.matrix.redact(&board, &sunday).await.expect("delete");
         let deleted = owner.matrix.event(&board, &sunday).await;
-        assert_eq!(deleted.expect("the event stays").content, json!({}));
+        assert_eq!(deleted.expect_err("a deleted message").kind, ErrorKind::NotFound);
 
         // The directory, and the question applicants answer.
         owner
@@ -1446,7 +1407,7 @@ fn a_key_identity_gets_the_history_only_with_its_own_declaration() {
         let world = World::new();
         let owner = world.device(&world.first).await;
         owner.cross_sign().await;
-        let (community, view) = approval_community(&world, &owner, "只给本人").await;
+        let (community, view) = approval_community(&owner, "只给本人").await;
         let space = community.space_id.clone();
         let earlier = owner.say_in_each(&view, "申请之前的消息").await;
 
@@ -1509,13 +1470,8 @@ async fn left_at(observer: &Device, room: &RoomId, user: &UserId) -> Timestamp {
 }
 
 /// An approval community of `owner`'s, with its default channels.
-async fn approval_community(world: &World, owner: &Device, name: &str) -> (CommunityRef, CommunityView) {
-    let community = world.create_community(owner, name, "approval").await;
-    owner
-        .engine
-        .adopt(community.clone())
-        .await
-        .expect("follow the new community");
+async fn approval_community(owner: &Device, name: &str) -> (CommunityRef, CommunityView) {
+    let community = owner.creates(name, JoinMode::Approval).await;
     let view = owner
         .until(&community.space_id, "the default channels", settled(owner))
         .await;
@@ -1569,7 +1525,7 @@ fn an_application_from_the_other_server_is_approved() {
         let world = World::new();
         let owner = world.device(&world.first).await;
         owner.cross_sign().await;
-        let (community, view) = approval_community(&world, &owner, "要审核的社群").await;
+        let (community, view) = approval_community(&owner, "要审核的社群").await;
         let space = community.space_id.clone();
         let earlier = owner.say_in_each(&view, "申请之前的消息").await;
 
@@ -1632,7 +1588,7 @@ fn applications_are_turned_down_and_may_be_made_again() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let (community, _) = approval_community(&world, &owner, "名额有限的社群").await;
+        let (community, _) = approval_community(&owner, "名额有限的社群").await;
         let space = community.space_id.clone();
         let local = world.device(&world.first).await;
         let remote = world.device(&world.second).await;
@@ -1744,7 +1700,7 @@ fn every_device_shows_where_the_account_stands() {
         owner.cross_sign().await;
         owner.takes_global_name("老王").await;
         let name = "几台设备都看得到的社群";
-        let (community, _) = approval_community(&world, &owner, name).await;
+        let (community, _) = approval_community(&owner, name).await;
         let space = community.space_id.clone();
         let shows = |view: &CommunityView, state: CommunityState| {
             assert_eq!(view.name, name);
@@ -1893,7 +1849,7 @@ fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
         let world = World::new();
         let owner = world.device(&world.first).await;
         owner.cross_sign().await;
-        let (community, view) = approval_community(&world, &owner, "后来的管理员").await;
+        let (community, view) = approval_community(&owner, "后来的管理员").await;
         let space = community.space_id.clone();
         let earlier = owner.say_in_each(&view, "管理员加入之前的消息").await;
 
@@ -1999,7 +1955,7 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
         let world = World::new();
         let mut owner = world.device(&world.first).await;
         owner.cross_sign().await;
-        let (community, view) = approval_community(&world, &owner, "断网的审核人").await;
+        let (community, view) = approval_community(&owner, "断网的审核人").await;
         let space = community.space_id.clone();
         let earlier = owner.say_in_each(&view, "批准之前的消息").await;
 

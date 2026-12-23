@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes, configuration, login passphrases and updates
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -228,7 +228,8 @@ paths:
       description: >
         Retention periods, limits and other tunables, including the switch and the
         proof-of-work difficulty of each registration method and whether an invite
-        code is required. Every tunable that the sub-packages define is listed.
+        code is required. Every tunable that the sub-packages define is listed, but for
+        those that only tests change (such as the length of a day of retention).
       security: [{adminSession: []}]
       responses:
         '200':
@@ -240,12 +241,21 @@ paths:
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     patch:
       operationId: updateConfig
-      summary: Change tunable values; effective immediately without a restart
+      summary: Change tunable values, without a restart
       description: >
         All or nothing: when one value is unknown, of the wrong type, out of bounds or
         not among the choices, the answer is 400 M_INVALID_PARAM naming the key and no
-        value changes. An integer is accepted for a number. Changed values are kept
-        across restarts and win over the deployment's defaults in the module config.
+        value changes. An integer is accepted for a number. Changed values take effect at
+        once, are kept across restarts and win over the deployment's defaults in the
+        module config.
+
+
+        The entries with `lower_after_days` say how long something is kept. A lower value
+        deletes what is older, which cannot be undone, so it takes effect that many days
+        after the change. Until then `value` stays as it was, and `next_value` and
+        `next_from_ts` say what comes and when. Setting anything that is not below `value`
+        takes effect at once and takes the lower value back. A different lower value waits
+        from its own change on.
       security: [{adminSession: []}]
       requestBody:
         required: true
@@ -411,6 +421,20 @@ components:
               value:
                 description: The value in effect, of the entry's type.
                 type: [boolean, integer, number, string]
+              next_value:
+                description: >
+                  A lower value that was set and does not count yet, of the entry's type.
+                  Always together with `next_from_ts`.
+                type: [integer, number]
+              next_from_ts:
+                description: When `next_value` takes effect.
+                $ref: 'common.yaml#/components/schemas/TsMs'
+              lower_after_days:
+                description: >
+                  A value below the one in effect takes effect this many days after it is
+                  set: see `updateConfig`. Absent when every change takes effect at once.
+                type: integer
+                minimum: 1
               default:
                 description: The value without a change made here, of the entry's type.
                 type: [boolean, integer, number, string]
@@ -429,3 +453,6 @@ components:
                 description: For strings, the allowed values.
                 type: array
                 items: {type: string}
+            dependentRequired:
+              next_value: [next_from_ts, lower_after_days]
+              next_from_ts: [next_value]

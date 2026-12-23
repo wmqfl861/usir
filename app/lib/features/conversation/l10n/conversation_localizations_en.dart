@@ -166,6 +166,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationMention => 'Mention this person';
+
+  @override
   String get conversationOwner => 'Owner';
 
   @override
@@ -630,6 +633,21 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String conversationTooLong(int max, int over) {
     return 'At most $max characters. This is $over too many.';
   }
+
+  @override
+  String conversationTooMany(int max, int over) {
+    return 'At most $max people can be mentioned. This is $over too many.';
+  }
+
+  @override
+  String get conversationEveryone => 'everyone';
+
+  @override
+  String get conversationMentionEveryone => 'Mention everyone';
+
+  @override
+  String get conversationMentionMuted =>
+      'The community is end-to-end encrypted: people who muted it are not notified.';
 
   @override
   String conversationReplyTo(String name) {

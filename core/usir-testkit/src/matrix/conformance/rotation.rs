@@ -373,7 +373,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     let room = encrypted_room(harness, &alice, &[&bob]).await;
     register_peer(harness, &alice, &bob, &room).await;
     register_peer(harness, &bob, &alice, &room).await;
-    send_text(&alice, &room, "before the pause").await;
+    let before = send_text(&alice, &room, "before the pause").await;
     let old_backup = backed_up(harness, &alice, 1).await;
     let paused = |account: &TestAccount| account.crypto.paused_for_key_rotation().expect("the pause");
     alice
@@ -395,6 +395,7 @@ pub async fn paused_devices_hold_back_what_is_new(harness: &dyn MatrixHarness) {
     let plain = plain_room(&alice, Vec::new()).await;
     set_rule(harness, &alice, &plain, KeyRule::Unencrypted).await;
     send_text(&alice, &plain, "in a room without encryption").await;
+    alice.matrix.redact(&room, &before).await.expect("delete a message");
 
     // A new room key comes in and stays on the device.
     let during = send_text(&bob, &room, "from bob during the pause").await;

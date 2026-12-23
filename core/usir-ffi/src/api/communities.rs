@@ -44,6 +44,7 @@ use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
 use crate::api::community::{Community, CommunityView, JoinMode};
+use crate::communities;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -159,20 +160,31 @@ impl CommunitiesApi {
     /// server says so in `ask_first` of `LinkTarget::Community`: the app asks
     /// the user before it calls this.
     pub async fn preview_community(&self, community_id: String) -> Result<CommunityPreview, UsirError> {
-        let _ = community_id;
-        Err(self.not_yet())
+        let community = communities::named(&community_id)?;
+        let shown = self.core.ask_server(|server| {
+            let community = community.clone();
+            async move { server.preview_community(&community).await }
+        });
+        Ok(communities::preview(&community, shown.await?))
     }
 
     /// Creates a community on the account's server, with the account as
     /// its owner, and gives its `community_id`. The server sets up the
     /// announcements, the group files and a chat channel, and the
     /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
-    /// a name or description out of bounds or a retention outside the
-    /// range of the account's server, which the core checks before it asks
-    /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
-    /// owns as many communities as the server allows (dissolved ones do not
-    /// count) or is in as many, or when the server's range of the retention
-    /// changed since the core last read it.
+    /// a name or description out of bounds, which the core checks before it
+    /// asks the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the
+    /// account owns as many communities as the server allows (dissolved ones
+    /// do not count) or is in as many, or when the retention is outside the
+    /// server's range.
+    ///
+    /// The core asks again for up to half a minute when no answer comes.
+    /// After an error that may pass (`Network`, `Unavailable`,
+    /// `RateLimited`) nobody knows whether there is a community now. The
+    /// same call then goes on with it and never makes a second one, unless
+    /// something in `community` is different or the app was closed in
+    /// between. A community that the server did create shows in the list as
+    /// soon as the phone hears of it.
     pub async fn create_community(&self, community: NewCommunity) -> Result<String, UsirError> {
         let _ = community;
         Err(self.not_yet())

@@ -3,18 +3,34 @@
 
 from __future__ import annotations
 
-from wp10_directory_fakes import SERVER, FakeEvent, Server, space_id
+from typing import Any
 
-from usir_synapse.common.testing import resolve
+import pytest
+from wp10_directory_fakes import SERVER, FakeEvent, Server, said, space_id
+
+from usir_synapse.common.migrations import migrate, package_migrations
+from usir_synapse.common.testing import FakeModuleApi, resolve
 from usir_synapse.directory.listing import LISTING, NAME, SETTINGS, TOPIC
 from usir_synapse.directory.submitter import (
     BACKOFF_MIN_MS,
     DEBOUNCE_MS,
+    GIVE_UP_MS,
     MAX_PER_FLUSH,
     RESUBMIT_JITTER_MS,
     RESUBMIT_MS,
+    UNREACHABLE_MAX_MS,
     SubmissionStore,
 )
+
+STILL_TO_COME = (202, {"v": 1})
+
+
+def submit_when_due(server: Server, sid: str) -> int:
+    """Lets the time pass until the community is due again; says how long that was."""
+    waited = server.submission(sid).due_ts - server.api.clock.now_ms
+    server.api.clock.advance(waited)
+    server.tick()
+    return int(waited)
 
 
 def test_listing_a_community_submits_it_after_the_debounce() -> None:
@@ -155,7 +171,7 @@ def test_failures_back_off_and_recover() -> None:
     server = Server()
     sid = server.community(1, listed=False)
     server.directory_service.answer(
-        "/v1/submit", ConnectionRefusedError(), (503, {}), (400, {}), (202, {"v": 1})
+        "/v1/submit", ConnectionRefusedError(), (503, {}), (400, {}), said("taken")
     )
     server.list(sid)
     server.api.advance(DEBOUNCE_MS)
@@ -177,7 +193,9 @@ def test_too_many_requests_pauses_every_submission() -> None:
     server = Server()
     a, b = server.community(1, listed=False), server.community(2, listed=False)
     server.directory_service.answer(
-        "/v1/submit", (429, {"errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 120_000}), (202, {})
+        "/v1/submit",
+        (429, {"errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 120_000}),
+        said("taken"),
     )
     server.list(a)
     server.list(b)
@@ -204,9 +222,128 @@ def test_a_refusal_is_kept_with_its_reason() -> None:
     server.list(sid)
     server.api.advance(DEBOUNCE_MS)
     row = server.submission(sid)
-    assert (row.listed, row.failures, row.rejected_reason) == (True, 0, "not_usir_server")
+    assert (row.listed, row.failures, row.answer) == (True, 0, "refused")
+    assert row.rejected_reason == "not_usir_server"
     # Refused communities are submitted again the next day: refusals can be lifted.
     assert row.due_ts - server.api.clock.now_ms >= RESUBMIT_MS
+    server.directory_service.answer("/v1/submit", said("taken"))
+    submit_when_due(server, sid)
+    row = server.submission(sid)
+    assert (row.answer, row.rejected_reason) == ("taken", None)
+
+
+@pytest.mark.parametrize(
+    "reason", [None, 7, "", "Removed", "x" * 65, "two words", "<b>no</b>", "no\n"]
+)
+def test_only_words_are_kept_as_reasons(reason: Any) -> None:
+    """The reason ends up in the app and in the log."""
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.directory_service.answer(
+        "/v1/submit", (403, {"errcode": "USIR_DIRECTORY_REJECTED", "reason": reason})
+    )
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    row = server.submission(sid)
+    assert (row.answer, row.rejected_reason) == ("refused", None)
+
+
+def test_an_unreachable_server_hears_soon_that_it_is_reachable_again() -> None:
+    """The directory could not fetch: it is told again after as long as that has lasted,
+    from a minute to an hour, not the next day."""
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.directory_service.answer("/v1/submit", said("unreachable"))
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    since = server.submission(sid).answered_ts
+    waits = [submit_when_due(server, sid) for _ in range(12)]
+    row = server.submission(sid)
+    assert (row.answer, row.since_ts, row.failures) == ("unreachable", since, 0)
+    assert row.answered_ts == server.api.clock.now_ms > since
+    assert BACKOFF_MIN_MS <= waits[0] <= 1.1 * BACKOFF_MIN_MS + 1
+    lasted = waits[0]
+    for wait in waits[1:]:
+        expected = min(max(lasted, BACKOFF_MIN_MS), UNREACHABLE_MAX_MS)
+        assert expected <= wait <= expected + expected // 10 + 1
+        lasted += wait
+    assert waits[-1] >= UNREACHABLE_MAX_MS
+    server.directory_service.answer("/v1/submit", said("taken"))
+    assert submit_when_due(server, sid) <= 1.1 * UNREACHABLE_MAX_MS + 1
+    row = server.submission(sid)
+    assert (row.answer, row.since_ts) == ("taken", server.api.clock.now_ms)
+    assert row.due_ts - server.api.clock.now_ms >= RESUBMIT_MS
+
+
+def test_a_directory_that_gets_through_to_somebody_else() -> None:
+    """The name of this server leads to a machine that does not know the community."""
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.directory_service.answer("/v1/submit", said("not_listed"))
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    row = server.submission(sid)
+    assert (row.answer, row.listed) == ("unreachable", True)
+
+
+def test_a_pull_that_is_still_to_come_is_asked_about_again() -> None:
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.directory_service.answer("/v1/submit", STILL_TO_COME)
+    server.list(sid)
+    changed = server.api.clock.now_ms
+    server.api.advance(DEBOUNCE_MS)
+    row = server.submission(sid)
+    assert (row.answer, row.changed_ts, row.listed) == (None, changed, True)
+    waits = [submit_when_due(server, sid) for _ in range(15)]
+    assert waits[0] < 2 * BACKOFF_MIN_MS and waits[:9] == sorted(waits[:9])
+    assert RESUBMIT_MS <= waits[-1] <= RESUBMIT_MS * 1.1 + 1
+    # An unknown result says no more than none.
+    server.directory_service.answer("/v1/submit", said("held"), said("taken"))
+    submit_when_due(server, sid)
+    assert server.submission(sid).answer is None
+    submit_when_due(server, sid)
+    row = server.submission(sid)
+    assert (row.answer, row.changed_ts) == ("taken", None)
+    # Without a change since, what it said last stands, and it is asked the next day.
+    server.directory_service.answer("/v1/submit", STILL_TO_COME)
+    submit_when_due(server, sid)
+    row = server.submission(sid)
+    assert (row.answer, row.changed_ts) == ("taken", None)
+    assert row.due_ts - server.api.clock.now_ms >= RESUBMIT_MS
+
+
+@pytest.mark.parametrize("answer", [said("unreachable"), STILL_TO_COME, said("taken")])
+def test_a_delisted_community_is_submitted_until_the_directory_knows(answer: Any) -> None:
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    server.directory_service.answer("/v1/submit", answer)
+    server.list(sid, listed=False)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.submission(sid).listed
+    submit_when_due(server, sid)
+    assert server.submission(sid).listed
+    server.directory_service.answer("/v1/submit", said("not_listed"))
+    submit_when_due(server, sid)
+    assert server.submission(sid) is None
+
+
+@pytest.mark.parametrize("answer", [said("unreachable"), STILL_TO_COME])
+def test_a_delisted_community_is_not_submitted_for_ever(answer: Any) -> None:
+    """After seven days of not reaching this server the directory does not list it."""
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    server.directory_service.answer("/v1/submit", answer)
+    server.list(sid, listed=False)
+    server.api.advance(DEBOUNCE_MS)
+    began = server.api.clock.now_ms
+    while server.submission(sid) is not None:
+        submit_when_due(server, sid)
+    assert GIVE_UP_MS <= server.api.clock.now_ms - began <= GIVE_UP_MS + 2 * RESUBMIT_MS
 
 
 def test_a_change_during_a_submission_is_submitted_afterwards() -> None:
@@ -238,15 +375,42 @@ def test_a_full_batch_schedules_the_next_one() -> None:
     assert sorted(server.directory_service.submitted()) == sorted(ids)
 
 
+def test_what_was_told_before_the_answers_were_kept_is_told_again() -> None:
+    api = FakeModuleApi(SERVER)
+    scripts = package_migrations()
+    resolve(migrate(api, {**scripts, "directory": scripts["directory"][:1]}))
+    before = [
+        # space_id, listed, due_ts, failures, answered_ts, rejected_reason
+        ("!never", False, 7_000, 1, None, None),
+        ("!refused", True, 9_000, 0, 1_000, "removed"),
+        ("!told", True, 9_000, 0, 1_000, None),
+    ]
+
+    def insert(t: Any) -> None:
+        for row in before:
+            t.execute("INSERT INTO usir_directory_submissions VALUES (?, ?, ?, ?, ?, ?)", row)
+
+    resolve(api.run_db_interaction("test", insert))
+    resolve(migrate(api, scripts))
+
+    store = SubmissionStore(api)  # type: ignore[arg-type]
+    never, refused, told = resolve(store.page("", 10, problems=False))
+    assert (never.answer, never.changed_ts, never.due_ts) == (None, 7_000, 7_000)
+    assert (refused.answer, refused.rejected_reason) == ("refused", "removed")
+    assert (refused.since_ts, refused.changed_ts, refused.due_ts) == (1_000, None, 9_000)
+    assert (told.answer, told.changed_ts, told.due_ts) == (None, 1_000, 1_000)
+
+
 def test_a_row_is_claimed_once() -> None:
     """Two processes that see the same due row: only one submits it."""
     server = Server()
     store = SubmissionStore(server.api)  # type: ignore[arg-type]
-    resolve(store.mark("!a", 1000))
+    resolve(store.mark("!a", 500, 1000))
     assert resolve(store.claim("!a", 1000, 9000))
     assert not resolve(store.claim("!a", 1000, 9000))
     # A newer change is due earlier than the claim, and the answer leaves it be.
-    resolve(store.mark("!a", 2000))
-    resolve(store.answered("!a", 9000, listed=True, answered_ts=1, next_ts=99, reason=None))
+    resolve(store.mark("!a", 1500, 2000))
+    resolve(store.answered("!a", 9000, answer="taken", answered_ts=1, next_ts=99))
     row = resolve(store.get("!a"))
-    assert (row.due_ts, row.listed) == (2000, True)
+    assert (row.due_ts, row.listed, row.answer) == (2000, True, "taken")
+    assert row.changed_ts is not None

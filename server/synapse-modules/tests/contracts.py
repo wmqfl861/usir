@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The HTTP contracts of WP1 and WP2, and the module's answers held against them.
+"""The HTTP contracts of the module, and its answers held against them.
 
-The tests of the login, the relay and the development login send their requests through
-``dispatch``, and those of the communities and their files let ``check`` see every answer:
-whatever a test makes the module answer, the contract has to say too.
+The tests of the login, the relay, the development login and the directory send their
+requests through ``dispatch``, and those of the communities and their files let ``check``
+see every answer: whatever a test makes the module answer, the contract has to say too.
 """
 
 from __future__ import annotations
@@ -33,7 +33,12 @@ FILES = (
     "dev.yaml",
     "client-community.yaml",
     "public-community.yaml",
+    "client-governance.yaml",
+    "public-governance.yaml",
+    "admin-governance.yaml",
 )
+#: What the contracts refer to besides.
+SHARED = ("common.yaml", "directory.yaml")
 METHODS = ("get", "put", "post", "patch", "delete")
 BASE = "https://contracts.invalid/"
 
@@ -71,7 +76,7 @@ class Operation:
 def _operations() -> Iterator[Operation]:
     files = {
         path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in (CONTRACTS / "http" / name for name in (*FILES, "common.yaml"))
+        for path in (CONTRACTS / "http" / name for name in (*FILES, *SHARED))
     }
     defs = json.loads((CONTRACTS / "events" / "defs.schema.json").read_text(encoding="utf-8"))
     registry: Registry = Registry().with_resources(

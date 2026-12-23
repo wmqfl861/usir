@@ -48,7 +48,7 @@ fn message(body: &str, seq: u64) -> Value {
 }
 
 /// What `device` sends in the name of `user`; `identity` vouches for it.
-fn from_device(
+pub fn from_device(
     user: &UserId,
     device: &DeviceKey,
     identity: Option<&MasterKey>,
@@ -528,8 +528,11 @@ fn nothing_goes_to_a_new_identity_before_the_user_confirms_it() {
     alice.network.take_calls();
     let second = world.send(&alice, &chat, "two").unwrap();
     assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
-    let status = world.outgoing(&alice, &chat, &second);
-    assert_eq!(status, through_server(OutgoingState::Pending));
+    assert_eq!(
+        world.outgoing(&alice, &chat, &second),
+        waiting(),
+        "nothing left the phone"
+    );
     assert_eq!(posts(&alice), 1);
     world.send(&alice, &chat, "three").unwrap();
     world.pass(SECOND);

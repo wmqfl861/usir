@@ -48,7 +48,7 @@ describe("unitOf", () => {
     ["retention.dm_days", "days"],
     ["media.claim_ttl_s", "seconds"],
     ["auth.takeover_idle_minutes", "minutes"],
-    ["retention.day_ms", "ms"],
+    ["x.wait_ms", "ms"],
     ["governance.low_tier_percent", "percent"],
   ])("reads %s as %s", (key, unit) => {
     expect(unitOf(key)).toBe(unit);

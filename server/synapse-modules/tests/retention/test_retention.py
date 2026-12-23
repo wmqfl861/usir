@@ -22,6 +22,7 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
 from usir_synapse.common.service import AdminApiError
 from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.common.tunables import LOWER_WAIT_MS
 from usir_synapse.retention import FIRST_ROUND_MS, FULL_ROUND_MS, Retention, existence, history
 from usir_synapse.retention.hours import HOUR_MS
 from usir_synapse.retention.policy import DAY_MS
@@ -116,12 +117,29 @@ def test_the_channel_keeps_what_the_community_states_within_this_servers_range()
     resolve(retention(server).round())
     assert server.admin.purges == [cut(server, chat)]
     assert messages(server, chat) == [now - 6 * DAY, now - 4 * DAY]
-    # The operator narrows the range below what the community states.
-    resolve(server.module.ctx.tunables.update({"community.retention_max_days": 5}))
-    retention(server).policies.forget(chat)
+
+
+def test_a_shorter_range_deletes_nothing_for_a_week() -> None:
+    """Below what the community states. By then the operator who did not mean it, or whose
+    session somebody else has, may have taken it back."""
+    server = start(**REAL_DAYS)
+    space = server.create_community("ann", retention_days=90)
+    chat = rooms_by_kind(server, community_rooms(server, space))[RoomKind.CHAT]
+    sent = server.api.clock.now_ms
+    for age in (30, 1):
+        ts = sent - age * DAY_MS
+        server.api.message(ANN, chat, ts=ts)
+        resolve(retention(server).store.add_hour(chat, ts // HOUR_MS))
+    tunables = server.module.ctx.tunables
+    resolve(tunables.update({"community.retention_max_days": 10}))
+    for wait_ms in (0, LOWER_WAIT_MS - 1):
+        server.api.clock.advance(wait_ms)
+        resolve(retention(server).round())
+        assert server.admin.purges == []
+    server.api.clock.advance(1)
     resolve(retention(server).round())
-    assert server.admin.purges[1:] == [cut(server, chat)]
-    assert messages(server, chat) == [now - 4 * DAY]
+    assert server.admin.purges == [cut(server, chat)]
+    assert messages(server, chat) == [sent - DAY_MS]
 
 
 def test_rooms_that_are_not_community_rooms_keep_the_operators_default() -> None:

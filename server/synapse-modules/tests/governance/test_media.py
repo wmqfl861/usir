@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from synapse.api.errors import Codes, LimitExceededError, SynapseError
+from synapse.api.errors import Codes, SynapseError
 from synapse.media._base import ConsumerRequestedStopError, FileInfo, Responder
 from wp10_media_fakes import Browser
 
@@ -246,7 +246,7 @@ def test_another_server_is_asked_only_when_the_operator_says_so(admin: Admin) ->
         (SynapseError(502, "Failed to fetch remote media"), 502, "M_UNKNOWN"),
         (SynapseError(403, "Federation denied", Codes.FORBIDDEN), 502, "M_UNKNOWN"),
         (SynapseError(502, "Requested file is too large", Codes.TOO_LARGE), 502, "M_TOO_LARGE"),
-        (LimitExceededError("remote media"), 429, "M_LIMIT_EXCEEDED"),
+        (SynapseError(429, "exceeds ratelimits", Codes.LIMIT_EXCEEDED), 429, "M_LIMIT_EXCEEDED"),
     ],
 )
 def test_a_file_that_the_other_server_does_not_hand_out(

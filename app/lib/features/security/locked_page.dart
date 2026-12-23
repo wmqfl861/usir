@@ -66,23 +66,31 @@ class _LockedPageState extends State<LockedPage> {
   @override
   Widget build(BuildContext context) {
     final texts = SecurityLocalizations.of(context);
-    // What the pages below tell the user for a moment does not show up here.
-    return ScaffoldMessenger(
-      child: Scaffold(
-        // Without a title; it sees to the colours of the status bar.
-        appBar: AppBar(),
-        body: SafeArea(
-          top: false,
-          child: PagePlaceholder(
-            icon: Icons.lock_outline,
-            tone: Tone.info,
-            title: texts.securityLockedTitle,
-            text: texts.securityLockedText,
-            action: UsirButton(
-              key: const Key('locked.unlock'),
-              label: texts.securityUnlock,
-              expand: false,
-              onPressed: _ask,
+    // It is no route, but screen readers say that it is there as if it were.
+    return Semantics(
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: texts.securityLockedTitle,
+      // What the pages below tell the user for a moment does not show up
+      // here.
+      child: ScaffoldMessenger(
+        child: Scaffold(
+          // Without a title; it sees to the colours of the status bar.
+          appBar: AppBar(),
+          body: SafeArea(
+            top: false,
+            child: PagePlaceholder(
+              icon: Icons.lock_outline,
+              tone: Tone.info,
+              title: texts.securityLockedTitle,
+              text: texts.securityLockedText,
+              action: UsirButton(
+                key: const Key('locked.unlock'),
+                label: texts.securityUnlock,
+                expand: false,
+                onPressed: _ask,
+              ),
             ),
           ),
         ),

@@ -16,44 +16,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use usir_types::CommunityRef;
 use usir_types::matrix::RoomEvent;
-use usir_types::{EventId, RoomCreation, RoomId, Timestamp, UserId};
+use usir_types::{EventId, JoinMode, RoomCreation, RoomId, Timestamp, UserId};
 
 use crate::events::{
-    self, Blocked, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinMode, JoinUndone, Listing, Mute,
-    RejectReason, Settings, Status,
+    self, Blocked, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinUndone, Listing, Mute, RejectReason,
+    Settings, Status,
 };
 use crate::invites::{self, Membership, Waiting};
 use crate::roles::{self, Action, MemberAction, Role, Situation};
-
-/// A community: the server it was created on and the room ID of its space
-/// (room IDs of room version 12 carry no server name).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct CommunityRef {
-    /// The community's server.
-    pub server_name: String,
-    /// Its space.
-    pub space_id: RoomId,
-}
-
-impl CommunityRef {
-    /// The community as the one string by which C1 names it (its
-    /// `community_id`): `<server name>/<space ID>`.
-    pub fn id(&self) -> String {
-        format!("{}/{}", self.server_name, self.space_id)
-    }
-
-    /// The community that [`Self::id`] gave `id` for; `None` if it cannot
-    /// be one. A server name has no slash, a room ID may have one.
-    pub fn from_id(id: &str) -> Option<Self> {
-        let (server_name, space_id) = id.split_once('/')?;
-        let valid = !server_name.is_empty() && space_id.starts_with('!') && space_id.len() > 1;
-        valid.then(|| Self {
-            server_name: server_name.to_owned(),
-            space_id: RoomId::new(space_id),
-        })
-    }
-}
 
 /// One state event of a room, as the app reads it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -114,6 +86,21 @@ pub struct SpaceMember {
     /// The space is no longer there: see [`SpaceState::gone`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// They were in the space, or it was there, and nobody has said how that
+    /// ended. The community's server can: see [`SpaceState::explain`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unexplained: bool,
+}
+
+/// What a server says has become of a community that an account is out of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It was dissolved.
+    Dissolved,
+    /// The account's server does not deal with it any more.
+    Blocked(Blocked),
+    /// Neither: it goes on without the account.
+    Left,
 }
 
 /// The space of a community as the app reads it.
@@ -249,6 +236,7 @@ impl SpaceState {
                             previous,
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
                             gone: false,
+                            unexplained: false,
                         },
                     );
                 }
@@ -279,8 +267,9 @@ impl SpaceState {
     /// said why: whatever happened, it did while this device was off. A
     /// server deletes the space of a community days after the community was
     /// dissolved, and for no other reason unless its operator does so by
-    /// hand, so the community counts as dissolved. Until the account is in
-    /// the space again, or waits outside it.
+    /// hand, so the community counts as dissolved. Until a server knows
+    /// better ([`Self::explain`]), or the account is in the space again, or
+    /// waits outside it.
     pub fn gone(&mut self, user: &UserId) {
         self.lose(user, true);
     }
@@ -311,7 +300,33 @@ impl SpaceState {
             previous: Some(member.membership),
             undone: None,
             gone,
+            unexplained: gone || member.membership == Membership::Join,
         };
+    }
+
+    /// Whether nobody has said how the account `user` got out of the space.
+    pub fn is_unexplained(&self, user: &UserId) -> bool {
+        self.members.get(user).is_some_and(|m| m.unexplained)
+    }
+
+    /// Takes in what a server says about that; `None` when it does not know
+    /// the community, and then this shows as it did. Whatever comes with a
+    /// sync counts for more, also later.
+    pub fn explain(&mut self, user: &UserId, ended: Option<Ended>) {
+        let Some(member) = self.members.get_mut(user).filter(|m| m.unexplained) else {
+            return;
+        };
+        member.unexplained = false;
+        if let Some(ended) = ended {
+            member.gone = ended == Ended::Dissolved;
+            member.undone = match ended {
+                Ended::Blocked(blocked) => Some(JoinUndone {
+                    blocked: Some(blocked),
+                    ..JoinUndone::default()
+                }),
+                Ended::Dissolved | Ended::Left => None,
+            };
+        }
     }
 
     /// Takes in what came with an invitation to the space or an application:
@@ -1841,34 +1856,6 @@ mod tests {
         w.entries.retain(|e| e.event_type != events::DISSOLVED);
         w.entries.retain(|e| e.state_key != alice.as_str());
         assert_eq!(since(&w), None, "never seen");
-    }
-
-    #[test]
-    fn a_community_id_names_the_server_and_the_space() {
-        for (server, space) in [
-            ("hs1.usir.test", "!abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"),
-            ("hs1.usir.test:8448", "!old/style:hs2.usir.test"),
-            ("[2001:db8::1]:8448", "!s"),
-        ] {
-            let community = CommunityRef {
-                server_name: server.into(),
-                space_id: RoomId::new(space),
-            };
-            assert_eq!(community.id(), format!("{server}/{space}"));
-            assert_eq!(CommunityRef::from_id(&community.id()), Some(community));
-        }
-        for id in [
-            "",
-            "/",
-            "!space",
-            "/!space",
-            "hs1.usir.test",
-            "hs1.usir.test/",
-            "hs1.usir.test/!",
-            "hs1.usir.test/#a",
-        ] {
-            assert_eq!(CommunityRef::from_id(id), None, "{id:?}");
-        }
     }
 
     #[test]

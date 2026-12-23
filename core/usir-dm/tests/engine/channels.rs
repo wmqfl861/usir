@@ -18,7 +18,9 @@ use usir_types::transport::{ConnectRequest, Connector};
 use usir_types::{ConversationId, Transport, UsirError};
 
 use crate::network::{Call, Fault};
-use crate::world::{NOTICED, Phone, World, raw_answer, raw_offer, room_of, said, talking, through_server, waiting};
+use crate::world::{
+    NOTICED, Phone, World, raw_answer, raw_offer, room_of, said, status_of, talking, through_server, waiting,
+};
 
 pub const SECOND: Duration = Duration::from_secs(1);
 pub const MINUTE: Duration = Duration::from_secs(60);
@@ -71,10 +73,7 @@ pub fn signals(phone: &Phone) -> Vec<String> {
 
 /// How far a message is that only went over a channel.
 pub fn over(path: Path, state: OutgoingState) -> OutgoingStatus {
-    OutgoingStatus {
-        state,
-        paths: [path].into(),
-    }
+    status_of(state, [path].into())
 }
 
 /// When `phone` sends offers while `time` passes, in seconds from now.
@@ -285,10 +284,7 @@ fn a_message_waits_three_seconds_for_the_channel_which_comes_all_the_same() {
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "1")]));
     assert_eq!(
         world.outgoing(&alice, &chat, &first),
-        OutgoingStatus {
-            state: OutgoingState::Delivered,
-            paths: [Path::Server, Path::Direct].into()
-        }
+        status_of(OutgoingState::Delivered, [Path::Server, Path::Direct].into())
     );
     let second = world.send(&alice, &chat, "2").unwrap();
     assert_eq!(
@@ -432,10 +428,7 @@ fn what_was_on_a_channel_that_broke_goes_through_the_server() {
     world.pass(NOTICED);
     assert_eq!(world.outgoing(&alice, &chat, &id).state, OutgoingState::Pending);
     world.pass(SECOND * 2);
-    let both = OutgoingStatus {
-        state: OutgoingState::Sent,
-        paths: [Path::Server, Path::Direct].into(),
-    };
+    let both = status_of(OutgoingState::Sent, [Path::Server, Path::Direct].into());
     assert_eq!(world.outgoing(&alice, &chat, &id), both);
     world.open(&mut bob);
     world.sync_all(&[&alice, &bob]);

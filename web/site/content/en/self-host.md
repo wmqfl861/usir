@@ -77,7 +77,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
-| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet) |
+| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
@@ -128,6 +128,8 @@ The web console is at `https://<server name>/admin/`. The first time, sign in wi
 If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. Run `sudo /opt/usir/bin/logout-all`, which ends their session too, then issue a new link. The command makes every device sign in again, which affects nobody right after installing, while there are no users yet.
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
+
+Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the overview shows it, and you can take it back if it was a mistake or if it was not you.
 
 A browser that has opened the console uses only HTTPS for this server name for a year, on every port. If the machine also has pages that work over plain HTTP only, open those under another domain name or by the IP address.
 
@@ -185,9 +187,9 @@ This is what you can do:
 
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
-When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`.
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
 
-The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
+The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
 
 What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
 

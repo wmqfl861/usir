@@ -38,6 +38,9 @@ abstract interface class ConversationHost implements FileHost {
   /// Opens the page about who sent a message, where there is one.
   ValueChanged<MessageSender>? get onSender;
 
+  /// Mentions who sent a message in what the user writes, where they can.
+  ValueChanged<MessageSender>? get onMention;
+
   /// Shows what the user can do with [message].
   void openMenu(MessageView message);
 

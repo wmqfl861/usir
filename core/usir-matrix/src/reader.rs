@@ -76,7 +76,7 @@ use usir_types::matrix::{EventReader, KeyRule, RoomEvent, Session as AccountSess
 use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UsirError};
 use zeroize::Zeroizing;
 
-use crate::client::{MatrixConfig, parse_event, parse_room, parse_user};
+use crate::client::{MatrixConfig, not_shown, parse_event, parse_room, parse_user};
 use crate::convert::{self, Senders};
 use crate::key_rules::shows;
 use crate::store_version;
@@ -562,16 +562,15 @@ impl EventReader for MatrixReader {
         } else {
             TimelineEvent::from_plaintext(Raw::from_json(raw))
         };
+        if convert::is_deleted(&found) {
+            return Err(not_shown("the message was deleted"));
+        }
         let senders = Senders::of(self.crypto.as_ref(), &[(&room_id, std::slice::from_ref(&found))], &[]).await?;
         let found = convert::room_event(&room_id, &found, &senders)
             .filter(|found| found.event_id == *event)
             .ok_or_else(|| unreadable("rooms"))?;
         if !shows(rule, &self.user_id, &found.sender) {
-            return Err(UsirError::new(
-                ErrorKind::NotFound,
-                codes::M_NOT_FOUND,
-                "the event is not shown in this direct chat",
-            ));
+            return Err(not_shown("the event is not shown in this direct chat"));
         }
         Ok(found)
     }

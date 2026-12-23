@@ -47,7 +47,7 @@ Rust 的测试相对于 `server/directory/`，Python 的相对于 `server/synaps
 | --- | --- | --- | --- | --- |
 | T1 | 替别人的社群上架，或者把别人的社群说成自己的 | W、S | 提交里只有服务器名和空间编号，资料由目录自己去那台服务器取。建房事件的哈希要等于空间编号，建房的人要属于这台服务器 | `server/directory/tests/directory_loop.rs::foreign_servers_cannot_list_other_spaces`；`server/directory/src/event.rs::another_server_cannot_list_it`、`a_forged_sender_changes_the_hash`；`server/directory/tests/create_event_fixtures.rs::room_ids_match_synapse` |
 | T2 | 让别人的社群下架 | W | 替它提交，只会让目录再去取一次，结果不变。服务器连续 7 天连不上才下架，回来以后自动恢复 | `server/directory/tests/directory_loop.rs::daily_recheck_404_and_seven_days_unreachable`；`server/directory/src/worker.rs::seven_days_unreachable_delists_and_recovery_relists` |
-| T3 | 上架诈骗、违法的内容 | L | 名称、简介和标签先过关键词，命中的等人审核，不告诉提交的人；通过的是当时的内容，改了再审。上架以后可以被举报、下架 | `server/directory/tests/directory_loop.rs::keyword_hits_go_to_review`；`server/directory/src/text.rs::keyword_filter` |
+| T3 | 上架诈骗、违法的内容 | L | 名称、简介和标签先过关键词，命中的等人审核，回答和收录了的一样；通过的是当时的内容，改了再审。上架以后可以被举报、下架 | `server/directory/tests/directory_loop.rs::keyword_hits_go_to_review`；`server/directory/src/text.rs::keyword_filter` |
 | T4 | 下架、拒收以后换个写法又回来 | L、S | 下架的一直是下架的，直到运营者恢复。拒收一台服务器，管它的所有端口，`*.` 管整个域名；服务器名只收小写。已经在路上的提交也照新的决定算 | `server/directory/tests/admin.rs::a_refused_server_does_not_come_back_under_another_name`、`a_removed_community_stays_removed_when_its_server_is_let_in_again`；`server/directory/tests/directory_loop.rs::changes_reach_submissions_that_are_on_their_way` |
 | T5 | 借目录去连内网，包括同一台机器上的数据库和 Synapse | S | 只连公网地址，解析出来的每个地址都先过滤，跳转的每一跳也一样；取资料不跟随跳转；不走代理。例外只有同一台机器上的那台服务器，写死在配置里，别的名字指到那里也不连 | `server/directory/tests/fetch_safety.rs::internal_addresses_are_never_fetched`、`the_way_to_the_own_server_is_for_it_alone`、`large_and_redirected_answers_are_refused`；`server/directory/src/net.rs::public_addresses`、`no_redirect_leads_inside` |
 | T6 | 拖着不答、答得很大、套得很深，占住目录的内存和位置 | S | 每次拉取从头到尾有一个总的时限，应答和层数有上限；新的提交和每天的复查各有各的位置，上次没答的排在后面；举报的详情一次只拆一份 | `server/directory/tests/limits.rs::a_pull_has_one_time_limit_over_all_its_steps`、`slow_submissions_do_not_hold_up_the_daily_pulls`、`a_request_body_has_a_time_limit`；`server/directory/tests/fetch_safety.rs::slow_answers_are_cut_off`；`server/directory/src/canonical.rs::nesting_stops_at_128_levels` |
@@ -62,10 +62,13 @@ Rust 的测试相对于 `server/directory/`，Python 的相对于 `server/synaps
 | T15 | 目录被控制以后去骗各台服务器和它们的用户 | P | 每台服务器把目录的回答当外来的东西检查：不合格的条目和分类丢掉，被本服务器屏蔽的去掉。加入社群时走的是服务器之间的正常核对，和目录说了什么无关 | `directory/test_forwarder.py::test_cards_that_name_no_community_are_dropped`、`test_search_leaves_out_what_this_server_does_not_deal_with`、`test_categories_that_break_the_contract_are_not_served` |
 | T16 | 没有上架的社群被目录知道 | 目录的运营者 | 服务器只提交群主上架了的，别的社群连名字都不提；目录来问没有上架的，答的和不存在的一样 | `directory/test_submitter.py::test_communities_that_are_not_listed_are_never_named`；`directory/test_listing.py::test_listing_endpoint_answers_404_for_everything_else` |
 | T17 | 依赖或基础镜像里带进恶意代码 | 上游 | 依赖写死版本，流水线查漏洞公告、许可和来源；运行的镜像里没有 shell 和包管理器，按摘要固定；在官方服务器上从签过名的代码编译（[0022](../adr/0022-signed-server-releases.md)） | `directory` 流水线的 `cargo deny`；`deploy/test_images.py::test_an_image_is_named_after_all_it_is_built_from` |
+| T18 | 从提交的回答里看出不该看的：命中了哪个关键词，一个名字指到的内部地址上有没有东西 | W、S、L | 回答只说收下了、没有上架或者没有取到。留给人审核的和收录了的一样；不许连的地址和连不上的服务器一样。`taken` 和 `not_listed` 说的，谁都能直接去问那台服务器 | `server/directory/tests/directory_loop.rs::keyword_hits_go_to_review`；`server/directory/tests/fetch_safety.rs::internal_addresses_are_never_fetched` |
+| T19 | 不相干的人从自己的服务器问出一个社群有没有上架、为什么没有被收，或者一个空间在不在这台服务器上 | 自己服务器上的用户 | 目录的回答只告诉这个社群的群主，运营者在后台看；别的人不管问哪个空间，得到的都是同一个 403 | `directory/test_answers.py::test_only_the_owner_may_ask`、`test_operators_see_every_listed_community` |
+| T20 | 目录在回答里塞进别的东西，给群主和运营者看 | P | 原因只认约定的写法（小写字母、数字和下划线，最多 64 个字符），别的当作没有原因；App 和后台显示自己的话；不认识的原因，后台照原样写出这个词 | `directory/test_answers.py::test_the_owner_hears_why_the_directory_refused`；`directory/test_submitter.py::test_only_words_are_kept_as_reasons` |
 
 ## 接受的剩余风险
 
-- R1 名称、简介和头像由群主写，可以照着别的社群或者“官方”的样子写。关键词挡得住写明了的词，挡不住每一种冒充；靠举报和下架。App 里显示的服务器名是真的。
+- R1 名称、简介和头像由群主写，可以照着别的社群或者“官方”的样子写。关键词挡得住写明了的词，挡不住每一种冒充；靠举报和下架。App 里显示的服务器名是真的。目录收下了、又搜不到的，就是在等人审核，所以有自己服务器的人能一个词一个词地试出关键词；每小时的提交有上限，只是慢一些。
 - R2 成员数是社群自己的服务器报的，可以虚报，搜索的先后又看它。发现了就下架。
 - R3 “是不是 U社 服务器”只看它自己怎么答，可以伪造，所以它不是安全边界，只免得收进用不了的社群。
 - R4 举报队列里的内容没有像每台服务器上那样另外加密。能读到它的只有目录自己和它的数据库，这两个容器别的什么都不做；加密用的密钥也只能放在它们旁边，防不住控制了目录的人（P）。备份是加密的，处理完 90 天以后整条删掉。

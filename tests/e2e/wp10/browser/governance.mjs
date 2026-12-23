@@ -23,9 +23,10 @@
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
 // saves, under a name that nothing opens. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
-// server is affected. The appeal period is set to 0 before the deactivation through a
-// second admin session, and put back however the run ends. The page of the governance
-// log then shows what the operator did.
+// server is affected. The community is listed before it is closed: the page shows that the
+// directory took it, and no longer shows it once the directory knows that it is closed. The
+// appeal period lasts a week at least, so before the deactivation the run ends it in hs1's
+// database. The page of the governance log then shows what the operator did.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
 // web storage, never violates its content security policy, and that hs1's log has none
 // of the operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names
@@ -43,7 +44,6 @@ const HS1 = server.origin;
 const ADMIN = "/_usir/admin/v1";
 const COOKIE = "usir_admin_session";
 const GUARD = "/_usir/client/v1/auth/login_guard";
-const APPEAL = "governance.appeal_period_days";
 const WAIT_MS = 15_000;
 /** A red picture of 3x2 pixels: a browser that decodes it knows its size. */
 const PNG = Buffer.from(
@@ -115,7 +115,7 @@ async function account(localpart) {
   return { token: session.access_token, userId: session.user_id };
 }
 
-/** An admin session of hs1 for what the pages do not do yet (the appeal period). */
+/** An admin session of hs1 beside the pages, which puts back what the run blocked. */
 async function adminCookie() {
   const token = newLink(server).split("#link=")[1];
   const answer = await fetch(`${HS1}${ADMIN}/session`, {
@@ -253,13 +253,6 @@ const domain = `*.${uniqueWord()}.example`;
 const aheadSpace = `!${uniqueWord()}${"x".repeat(20)}`;
 
 const cookie = await adminCookie();
-const config = need("config", await call("GET", `${ADMIN}/config`, { cookie }));
-const appealDays = config.values[APPEAL].value;
-const setAppeal = async (days) =>
-  need(
-    "appeal period",
-    await call("PATCH", `${ADMIN}/config`, { body: { v: 1, values: { [APPEAL]: days } }, cookie }),
-  );
 
 const banned = await account(`gova${run}`);
 const owner = await account(`govb${run}`);
@@ -393,10 +386,11 @@ try {
     answer.status === 200 && (await quiet(page)),
   );
 
-  await setAppeal(0);
   await found.getByRole("button", { name: "暂停", exact: true }).click();
   await found.getByRole("button", { name: "暂停", exact: true }).click();
   await state("暂停中");
+  server.endAppeal(banned.userId);
+  await page.getByRole("button", { name: "查找", exact: true }).click();
   await found.getByRole("button", { name: "停用", exact: true }).click();
   const deactivate = found.getByRole("button", { name: "停用", exact: true });
   check("deactivating waits for the account ID typed again", await deactivate.isDisabled());
@@ -408,7 +402,6 @@ try {
     "deactivated in the page once the appeal period is over, its token no longer works",
     answer.status === 401 && (await quiet(page)),
   );
-  await setAppeal(appealDays);
 
   // -- an account whose owner forgot the login passphrase ------------------------------
   check("the third account has a login passphrase", (await guarded()) === true);
@@ -566,8 +559,42 @@ try {
   await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
   check("the report is resolved in the page, with a note", await quiet(page));
 
-  // -- the community: closed; a community of nowhere blocked ahead of time -------------
+  // -- the community: listed, closed; a community of nowhere blocked ahead of time -----
+  const listing = { v: 1, listed: true, category: "other", tags: ["检查"], lang: "zh-Hans" };
+  need(
+    "list the community",
+    await call("PUT", `/_matrix/client/v3/rooms/${q(space)}/state/org.usir.community.listing`, {
+      body: listing,
+      token: owner.token,
+    }),
+  );
   await open(page, "社群");
+  const directory = page.locator("main section.listed");
+  await directory.locator("select").selectOption("all");
+  const entries = directory.locator("article.entry");
+  /** What the page says of the community in the directory, read again; "" when it is not there. */
+  const inDirectory = async () => {
+    const answered = page.waitForResponse((r) => r.url().endsWith("/listed_communities"));
+    await directory.getByRole("button", { name: "刷新", exact: true }).click();
+    await answered;
+    await directory.locator(".state").waitFor({ state: "detached", timeout: WAIT_MS });
+    const more = directory.getByRole("button", { name: "再读一页", exact: true });
+    while (await more.isVisible()) {
+      const before = await entries.count();
+      await more.click();
+      await eventually(async () => (await entries.count()) > before || !(await more.isVisible()));
+    }
+    const entry = entries.filter({ hasText: space });
+    return (await entry.count()) === 0 ? "" : await entry.innerText();
+  };
+  const taken = await eventually(async () => {
+    const text = await inDirectory();
+    return text.includes("目录收下了") && text;
+  });
+  check(
+    "a listed community is shown with its name and that the directory took it",
+    taken && taken.includes("治理后台检查") && (await quiet(page)),
+  );
   const pick = async (spaceId) => {
     await page.locator("main form.add input").fill(spaceId);
     await page.getByRole("button", { name: "确定", exact: true }).click();
@@ -589,6 +616,10 @@ try {
   check(
     `closed in the communities page, its owner is removed (${left})`,
     left === "not joined" && (await quiet(page)),
+  );
+  check(
+    "and it is off the list once the directory knows",
+    (await eventually(async () => (await inDirectory()) === "", true)) && (await quiet(page)),
   );
 
   await pick(aheadSpace);
@@ -728,10 +759,6 @@ try {
 } finally {
   await browser.close();
   // Put back what the run changed, whatever happened.
-  await call("PATCH", `${ADMIN}/config`, {
-    body: { v: 1, values: { [APPEAL]: appealDays } },
-    cookie,
-  });
   await call("DELETE", `${ADMIN}/blocked_servers/${q(domain)}`, { cookie });
   await call("DELETE", `${ADMIN}/blocked_communities/${q(aheadSpace)}`, { cookie });
   await call("DELETE", `${ADMIN}/session`, { cookie });

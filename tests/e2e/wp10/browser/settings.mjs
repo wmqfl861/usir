@@ -15,10 +15,11 @@
 // registration line match the server's lists and tunables, and its last section the
 // version the server runs. While the server says that it lacks a security update (here
 // the browser changes its answer), every page says so and how to upgrade. On the
-// retention and storage
-// pages a value out of range is refused before anything is sent, a change is saved and
-// read back, and put back to its default in the page; a size is typed in GB and arrives
-// in bytes. The settings page lists every tunable, and dropped edits send nothing. On
+// retention page a value out of range is refused before anything is sent; a shorter period,
+// which would delete what is older, is saved but counts only a week later, which the page
+// and the overview say, and is taken back. On the storage page a change is saved and read
+// back, and put back to its default in the page; a size is typed in GB and arrives in
+// bytes. The settings page lists every tunable, and dropped edits send nothing. On
 // the invite codes page the invite requirement is switched (the overview says so) and
 // switched back, a code with two uses and an expiry is issued, listed and revoked. On
 // the announcements page (R01-09) one without a body is refused before anything is
@@ -49,6 +50,7 @@ const ADMIN = "/_usir/admin/v1";
 const MANAGES = `${ADMIN}/directory_assertion`;
 const COOKIE = "usir_admin_session";
 const WAIT_MS = 15_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const GB = 1024 ** 3;
 const TIME_ZONE = "Asia/Shanghai";
 const CODE = /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
@@ -180,8 +182,9 @@ async function quiet(page) {
 
 const cookie = await adminCookie();
 const before = need("config", await call("GET", "/config", cookie)).values;
-const valueOf = async (key) =>
-  need("config", await call("GET", "/config", cookie)).values[key]?.value;
+const entryOf = async (key) =>
+  need("config", await call("GET", "/config", cookie)).values[key] ?? {};
+const valueOf = async (key) => (await entryOf(key)).value;
 let issuedCode = null;
 let announcementId = null;
 const since = new Date().toISOString();
@@ -225,9 +228,9 @@ try {
   // -- the overview, the first page ---------------------------------------------------
   const counts = {};
   for (const name of ["reports", "accounts", "servers", "communities"]) {
-    const strong = page.locator(`main li[data-page="${name}"] strong`);
+    const strong = page.locator(`main li[data-count="${name}"] strong`);
     await page
-      .locator(`main li[data-page="${name}"] strong`, { hasText: /^(\d+( 以上)?|读不到)$/ })
+      .locator(`main li[data-count="${name}"] strong`, { hasText: /^(\d+( 以上)?|读不到)$/ })
       .waitFor({ timeout: WAIT_MS });
     counts[name] = await strong.textContent();
   }
@@ -333,21 +336,35 @@ try {
     "a retention period of 0 days is refused in the page, before anything is sent",
     (await save.isDisabled()) && patches().length === 0,
   );
-  const days = before[DM_DAYS].value + 1;
-  await row(DM_DAYS).locator("input").fill(String(days));
+  const days = before[DM_DAYS].value;
+  await row(DM_DAYS).locator("input").fill(String(days - 1));
+  await row(DM_DAYS).getByText("要过 7 天才生效").waitFor({ timeout: WAIT_MS });
   await save.click();
-  await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
+  await page.getByText("已经保存。改短的保存期要等几天才生效").waitFor({ timeout: WAIT_MS });
+  const shorter = await entryOf(DM_DAYS);
+  const inDays = (shorter.next_from_ts - Date.now()) / DAY_MS;
   check(
-    `the DM retention saved in the page is the server's (${days} days)`,
-    (await valueOf(DM_DAYS)) === days && (await quiet(page)),
+    `keeping messages for less time waits a week: ${days} days until then, ${days - 1} after`,
+    shorter.value === days && shorter.next_value === days - 1 && inDays > 6.9 && inDays <= 7,
   );
-  await row(DM_DAYS).getByRole("button", { name: "改回默认", exact: true }).click();
+  await open(page, "概况");
+  const waiting = page.locator("main section.waiting");
+  await waiting.waitFor({ timeout: WAIT_MS });
+  check(
+    "the overview says so too",
+    (await waiting.locator("li").textContent()).includes(`${days} 天改成 ${days - 1} 天`),
+  );
+  await waiting.getByRole("link").click();
+  await row(DM_DAYS)
+    .getByRole("button", { name: `收回，仍用 ${days} 天`, exact: true })
+    .click();
   await save.click();
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
-  await row(DM_DAYS).getByRole("button", { name: "改回默认" }).waitFor({ state: "detached" });
   check(
-    "put back to its default in the page, it is the default on the server",
-    (await valueOf(DM_DAYS)) === before[DM_DAYS].default,
+    "taken back in the page, nothing waits on the server any more",
+    (await valueOf(DM_DAYS)) === days &&
+      (await entryOf(DM_DAYS)).next_value === undefined &&
+      (await quiet(page)),
   );
 
   // -- storage --------------------------------------------------------------------------

@@ -8,12 +8,12 @@ use std::time::Duration;
 use serde_json::json;
 use usir_dm::codes;
 use usir_dm::engine::{ChatRequest, ChatState, NEVER_SERVER, StartChat};
-use usir_dm::events::{self, CommunityRef, MARKER, Request};
+use usir_dm::events::{self, MARKER, Request};
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Membership, StateEvent, SyncItem};
-use usir_types::{Archive, Clock, ConversationId, ErrorKind, RoomId, UserId};
+use usir_types::{Archive, Clock, CommunityRef, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
 use crate::world::{Phone, World, room_of, start, start_with, written};

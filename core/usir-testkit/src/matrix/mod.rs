@@ -45,9 +45,13 @@
 //! millisecond after the one with the same creator and content before it.
 //!
 //! Join rules (`public`, `invite`, `knock`, `restricted`,
-//! `knock_restricted`) hold for joins and knocks, and power levels for kicks
-//! and bans: as `m.room.power_levels` sets them, or without it 0 for
-//! everyone, 50 needed to kick or ban; the creators are above all levels.
+//! `knock_restricted`) hold for joins and knocks, and power levels for kicks,
+//! bans and deleting the messages of others: as `m.room.power_levels` sets
+//! them, or without it 0 for everyone, 50 needed for each of the three; the
+//! creators are above all levels.
+//!
+//! Of a deleted message ([`MatrixGateway::redact`]) only the event stays,
+//! without what it said, in the clear or encrypted.
 //!
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
@@ -153,6 +157,7 @@ use crate::broadcast::Subscribers;
 use crate::clock::ManualClock;
 
 const MEGOLM: &str = "m.megolm.v1.aes-sha2";
+const REDACTION: &str = "m.room.redaction";
 
 /// How many of a room's latest events a sync gives: what Synapse gives a
 /// client that asks for no other number, like the real one.
@@ -430,6 +435,8 @@ struct StoredEvent {
     replaces: Option<usize>,
     /// For an encrypted message: where its room key comes from.
     megolm: Option<Megolm>,
+    /// The devices that deleted the message; what it said is gone then.
+    deleted_by: BTreeSet<(UserId, DeviceId)>,
 }
 
 /// The Megolm session and message index of an encrypted message.
@@ -588,7 +595,7 @@ impl Room {
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
         let (event_type, content, encryption) = match &stored.megolm {
-            None if self.encrypted && stored.state_key.is_none() => (
+            None if self.encrypted && stored.state_key.is_none() && stored.event_type != REDACTION => (
                 "m.room.encrypted".to_owned(),
                 json!({ "algorithm": MEGOLM }),
                 EventEncryption::UnableToDecrypt,
@@ -640,6 +647,11 @@ impl Room {
                 }
             }),
         }
+    }
+
+    /// Whether the event at `position` is a message that was deleted.
+    fn is_deleted(&self, position: usize) -> bool {
+        !self.timeline[position].deleted_by.is_empty()
     }
 
     /// How a sync gives the events of `timeline`, positions of events since
@@ -949,8 +961,8 @@ impl Server {
         level.unwrap_or(0)
     }
 
-    /// The power level `room` asks for `action` (`kick`, `ban`): 50 unless
-    /// `m.room.power_levels` sets another.
+    /// The power level `room` asks for `action` (`kick`, `ban`, `redact`):
+    /// 50 unless `m.room.power_levels` sets another.
     fn required_level(&self, room: &RoomId, action: &str) -> i64 {
         self.state_content(room, "m.room.power_levels", "")
             .and_then(|levels| levels[action].as_i64())
@@ -1314,6 +1326,7 @@ impl Server {
             origin_server_ts,
             replaces,
             megolm,
+            deleted_by: BTreeSet::new(),
         });
         if let Some(state_key) = event.state_key {
             let entry = StateEntry {
@@ -1431,7 +1444,11 @@ impl Server {
         let mut open: BTreeSet<RoomId> = self.rooms.keys().cloned().collect();
         for index in (0..inbox.len()).rev() {
             let stays = match &inbox[index] {
-                SyncItem::Timeline(event) => !left_out[&event.room_id].contains(&event.event_id),
+                SyncItem::Timeline(event) => {
+                    let room = &self.rooms[&event.room_id];
+                    !left_out[&event.room_id].contains(&event.event_id)
+                        && !room.is_deleted(room.positions[&event.event_id])
+                }
                 SyncItem::Invited { room_id, .. } => {
                     self.has_membership(room_id, user, Membership::Invite) && open.remove(room_id)
                 }
@@ -2758,6 +2775,9 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         let position = server.visible_event(room, &me, event)?;
+        if server.room(room)?.is_deleted(position) {
+            return Err(not_found("the message was deleted"));
+        }
         let holder = (me.clone(), device);
         let mut found = server.room(room)?.event_for(room, position, &holder);
         only_id(&mut found.replaces);
@@ -2788,11 +2808,11 @@ impl MatrixGateway for FakeMatrixClient {
             ));
         }
         // As Synapse, which counts events that it then leaves out because
-        // the account may not see them.
+        // the account may not see them, and those that were deleted.
         let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
         let asked = server.room(room)?;
         let seen: Vec<usize> = (first..gap.end)
-            .filter(|position| asked.visible_to(&me.0, *position))
+            .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
             .collect();
         let mut events: Vec<RoomEvent> = seen
             .iter()
@@ -3007,6 +3027,42 @@ impl MatrixGateway for FakeMatrixClient {
             content,
         };
         server.send_event_keyed(room, &me, Some(&device), outgoing, None, &*keyed)
+    }
+
+    async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        server.require_joined(room, &me.0)?;
+        let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
+        let message = match server.room(room)?.positions.get(event) {
+            Some(&position) => &mut server.room_mut(room)?.timeline[position],
+            // Like Synapse, which does not look it up then.
+            None if may_any => return Ok(()),
+            None => return Err(not_found("event not found")),
+        };
+        if message.state_key.is_some() {
+            return Err(UsirError::invalid_input("only messages can be deleted"));
+        }
+        if message.sender != me.0 && !may_any {
+            return Err(forbidden(format!(
+                "{} may not delete a message of {}",
+                me.0, message.sender
+            )));
+        }
+        if !message.deleted_by.insert(me.clone()) {
+            // The server knows the repetition.
+            return Ok(());
+        }
+        message.content = json!({});
+        message.megolm = None;
+        let deletion = Outgoing {
+            event_type: REDACTION,
+            state_key: None,
+            content: json!({ "redacts": event }),
+        };
+        let devices = server.devices_in(room)?;
+        server.store_event(room, &me.0, deletion, None, &devices)?;
+        Ok(())
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {

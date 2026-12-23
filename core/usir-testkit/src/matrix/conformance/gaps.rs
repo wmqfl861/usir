@@ -7,7 +7,7 @@ use super::*;
 
 /// The gap in `room` among the items of one sync, which must come ahead of
 /// everything else there.
-fn gap_in(items: &[SyncItem], room: &RoomId) -> Option<TimelineGap> {
+pub(super) fn gap_in(items: &[SyncItem], room: &RoomId) -> Option<TimelineGap> {
     let mut of_room = items.iter().filter(|item| match item {
         SyncItem::Gap { room_id, .. } => room_id == room,
         SyncItem::State(event) | SyncItem::Timeline(event) => event.room_id == *room,
@@ -23,7 +23,7 @@ fn gap_in(items: &[SyncItem], room: &RoomId) -> Option<TimelineGap> {
 }
 
 /// The timeline of `room` among `items`.
-fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
+pub(super) fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
     let events = items.iter().filter_map(|item| match item {
         SyncItem::Timeline(event) if event.room_id == *room => Some(event.clone()),
         _ => None,
@@ -33,7 +33,7 @@ fn timeline_of(items: &[SyncItem], room: &RoomId) -> Vec<RoomEvent> {
 
 /// Everything that `account` gets for `gap`, asking for `limit` events at a
 /// time.
-async fn filled(account: &TestAccount, room: &RoomId, gap: TimelineGap, limit: usize) -> Vec<RoomEvent> {
+pub(super) async fn filled(account: &TestAccount, room: &RoomId, gap: TimelineGap, limit: usize) -> Vec<RoomEvent> {
     let mut events = Vec::new();
     let mut next = Some(gap);
     for _ in 0..50 {

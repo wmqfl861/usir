@@ -217,7 +217,7 @@ impl From<server_api::Announcement> for auth::Announcement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Mutex;
 
@@ -230,7 +230,7 @@ mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, CommunityRef, ErrorKind, JoinMode, Timestamp};
+    use usir_types::{Clock, ErrorKind, JoinMode, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
@@ -240,25 +240,26 @@ mod tests {
 
     const SERVER: &str = "fake.usir.test";
 
-    struct World {
+    /// A server and the phones of its accounts.
+    pub(crate) struct World {
         clock: ManualClock,
         matrix: FakeMatrix,
-        server: FakeServer,
+        pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
     }
 
     /// A phone with the app open.
-    struct Phone {
-        core: Arc<Core>,
-        auth: AuthApi,
+    pub(crate) struct Phone {
+        pub(crate) core: Arc<Core>,
+        pub(crate) auth: AuthApi,
         /// What the app has heard of the session.
         heard: Arc<Mutex<Vec<SessionState>>>,
         _dir: TempDir,
     }
 
     impl World {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let clock = ManualClock::default();
             let matrix = FakeMatrix::with_clock(SERVER, Arc::new(clock.clone()));
             let world = Self {
@@ -273,7 +274,7 @@ mod tests {
             world
         }
 
-        async fn phone(&self) -> Phone {
+        pub(crate) async fn phone(&self) -> Phone {
             let dir = tempfile::tempdir().unwrap();
             let parts = Parts {
                 data_dir: dir.path().to_owned(),
@@ -305,7 +306,7 @@ mod tests {
     impl Phone {
         /// Waits until the app has heard that the session is `state`. Files
         /// are written before it does.
-        async fn hears(&self, state: SessionState) {
+        pub(crate) async fn hears(&self, state: SessionState) {
             for _ in 0..2000 {
                 if self.heard.lock().unwrap().last() == Some(&state) {
                     return;
@@ -316,7 +317,7 @@ mod tests {
         }
 
         /// Logs in as the owner of `address`, and gives the account.
-        async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
+        pub(crate) async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
             world.clock.advance(Duration::from_secs(60));
             let to = auth::CodeAddress::Email {
                 address: address.to_owned(),
@@ -347,7 +348,7 @@ mod tests {
         }
     }
 
-    fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {
+    pub(crate) fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {
         SessionState {
             phase,
             user_id: user_id.map(str::to_owned),
@@ -437,23 +438,20 @@ mod tests {
             join_mode: JoinMode::Open,
             retention_days: None,
         };
-        let joined = phone.core.online.with(|modules| async move {
-            let CommunityRef { server_name, space_id } = modules.login.server.create_community(&new, "1").await?;
+        let created = phone.core.online.with(|modules| async move {
             let engine = modules.communities.engine().await;
-            engine
-                .join(usir_community::CommunityRef { server_name, space_id })
-                .await?;
+            let (community, _) = engine.create(new).await?;
             for _ in 0..2000 {
-                let views = engine.communities();
-                let mut channels = views[0].channels.iter();
+                let view = engine.view(&community.space_id).unwrap();
+                let mut channels = view.channels.into_iter();
                 if let Some(channel) = channels.find(|channel| channel.key == "general") {
-                    return Ok((views[0].community.id(), channel.room.clone().unwrap()));
+                    return Ok((community.id(), channel.room.unwrap()));
                 }
                 SystemClock.sleep(Duration::from_millis(5)).await;
             }
             panic!("the channels do not show");
         });
-        let (community_id, room) = joined.await.unwrap();
+        let (community_id, room) = created.await.unwrap();
         let place = push.place_of(room.into_string()).await.unwrap();
         let channel = NoticePlace::Channel {
             community_id,

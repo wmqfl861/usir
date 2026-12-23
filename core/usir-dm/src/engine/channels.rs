@@ -33,7 +33,7 @@ use super::messages::Note;
 use super::state::{Core, Kept};
 use super::tasks::Task;
 use crate::chat::{Chat, Watcher};
-use crate::delivery::{Action, IncomingMsg, Path};
+use crate::delivery::{Action, IncomingMsg, IncomingRecall, Path};
 use crate::events::Policy;
 use crate::frame::{self, Body, Hello, PROTOCOL_VERSION};
 
@@ -553,7 +553,7 @@ impl Core {
                     };
                     self.send_frame(id, Body::Hello(hello));
                 }
-                Action::Post(_) | Action::SendAck(_) => {}
+                Action::Post(_) | Action::SendRecall(_) | Action::SendAck(_) => {}
             }
         }
     }
@@ -603,13 +603,13 @@ impl Core {
                 let now = self.now();
                 self.close(id, |link| link.left(now));
             }
-            // Recalls and files come in a later version.
-            Body::Recall(_)
-            | Body::FileOffer(_)
-            | Body::FileAccept(_)
-            | Body::FileDone(_)
-            | Body::FileCancel(_)
-            | Body::Pong(_) => {}
+            Body::Recall(recall) => {
+                if let Ok(recall) = IncomingRecall::from_frame(&recall, &phone.device_id) {
+                    self.on_recall(id, &recall, path).await;
+                }
+            }
+            // Files come in a later version.
+            Body::FileOffer(_) | Body::FileAccept(_) | Body::FileDone(_) | Body::FileCancel(_) | Body::Pong(_) => {}
         }
     }
 

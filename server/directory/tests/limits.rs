@@ -142,7 +142,11 @@ async fn slow_servers_hold_only_their_callers_places() {
         .map(|s| dir.submitting(STRANGER, HS2, &s.id))
         .collect();
     eventually("two are being pulled", async || hs2.requests() == 2).await;
-    assert_eq!(dir.submit_from(STRANGER, HS2, &slow[2].id).await.0, 202);
+    // No result: nothing has been pulled yet.
+    assert_eq!(
+        dir.submit_from(STRANGER, HS2, &slow[2].id).await,
+        (202, json!({"v": 1}))
+    );
     assert_eq!(
         dir.status(HS2, &slow[2].id).await.as_deref(),
         Some("pending"),
@@ -152,7 +156,7 @@ async fn slow_servers_hold_only_their_callers_places() {
     // The third place is there for everybody else, with the reason of a refusal.
     let a = space(HS1, 11);
     hs1.list(&a, plain_card(&a, "围棋社"));
-    assert_eq!(dir.submit_from(HOME, HS1, &a.id).await.0, 202);
+    assert_eq!(dir.submit_from(HOME, HS1, &a.id).await, result("taken"));
     assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("listed"));
     let b = space(HS1, 12);
     hs1.answer(&b.id, Answer::Json(json!({"v": 1})));

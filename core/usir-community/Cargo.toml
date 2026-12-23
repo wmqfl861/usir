@@ -18,9 +18,9 @@ serde_json.workspace = true
 [dev-dependencies]
 usir-testkit = { workspace = true, features = ["devlogin"] }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
-# tests/devserver.rs: the engine on the real client and WP4's provider against
-# the development environment, creating communities and registering key
-# identities over C3 directly.
+# tests/devserver.rs: the engine on the real client, WP4's provider and WP3's
+# client for the server modules, against the development environment.
+usir-core.workspace = true
 usir-matrix.workspace = true
 usir-security.workspace = true
 base64.workspace = true

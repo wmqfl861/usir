@@ -36,7 +36,7 @@ use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId,
-    OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomId as MatrixRoomId,
+    OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId as MatrixRoomId,
 };
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
@@ -71,7 +71,7 @@ use usir_types::{
 };
 
 use crate::convert::{self, Senders};
-use crate::error::{http_error, join_error, sdk};
+use crate::error::{http_error, join_error, never_connected, not_sent, sdk};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Waiting};
@@ -822,6 +822,35 @@ impl MatrixClient {
         }
     }
 
+    /// Fails unless a message can go out in `room` now; otherwise whether it
+    /// has to be encrypted. What this asks the server has nothing of the
+    /// message.
+    async fn may_send(&self, room: &Room, event_type: &str, content: &Value) -> Result<bool> {
+        let must_be = |rule: KeyRule| rule != KeyRule::Unencrypted;
+        let must_be_encrypted = self.rules.rule(room.room_id()).is_some_and(must_be);
+        let encrypted = self.is_encrypted(room, must_be_encrypted).await?;
+        // The rule as it is now, not as it was before the server answered.
+        match self.rules.rule(room.room_id()) {
+            None => return Err(refusal_error(Refusal::NoRule)),
+            Some(_) if encrypted => {
+                if self.pause.is_paused() {
+                    return Err(pause::under_way());
+                }
+                check_encryptable(event_type, content)?;
+                self.check_key_rule(room).await?;
+            }
+            Some(KeyRule::Unencrypted) => record_encryption(room, None).await?,
+            Some(_) => {
+                return Err(UsirError::new(
+                    ErrorKind::Conflict,
+                    matrix_codes::ROOM_NOT_ENCRYPTED,
+                    "the server shows no encryption for a room that must be encrypted",
+                ));
+            }
+        }
+        Ok(encrypted)
+    }
+
     /// Whether `event` may reach callers.
     fn shows(&self, event: &RoomEvent, own_user: &OwnedUserId) -> bool {
         let rule = parse_room(&event.room_id).ok().and_then(|room| self.rules.rule(&room));
@@ -1066,6 +1095,11 @@ fn refusal_error(refusal: Refusal) -> UsirError {
             UsirError::internal(refusal.to_string())
         }
     }
+}
+
+/// An event that callers do not get, as if the server did not have it.
+pub(crate) fn not_shown(why: &str) -> UsirError {
+    UsirError::new(ErrorKind::NotFound, codes::M_NOT_FOUND, why)
 }
 
 /// One member event as a [`Member`]; `None` if it cannot be read.
@@ -1462,17 +1496,16 @@ impl MatrixGateway for MatrixClient {
             .event(&event_id, None)
             .await
             .map_err(|e| sdk("read event", e))?;
+        if convert::is_deleted(&timeline_event) {
+            return Err(not_shown("the message was deleted"));
+        }
         let timeline = [(sdk_room.room_id(), std::slice::from_ref(&timeline_event))];
         self.note_sessions_used(&timeline).await?;
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event, &senders)
             .ok_or_else(|| UsirError::internal("the server sent an event that cannot be read"))?;
         if !self.shows(&event, &own_user) {
-            return Err(UsirError::new(
-                ErrorKind::NotFound,
-                codes::M_NOT_FOUND,
-                "the event is not shown in this direct chat",
-            ));
+            return Err(not_shown("the event is not shown in this direct chat"));
         }
         Ok(event)
     }
@@ -1499,7 +1532,7 @@ impl MatrixGateway for MatrixClient {
         self.note_sessions_used(&timeline).await?;
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
-        let events = page.chunk.iter().rev();
+        let events = page.chunk.iter().rev().filter(|event| !convert::is_deleted(event));
         let mut events: Vec<RoomEvent> = events
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
@@ -1641,28 +1674,7 @@ impl MatrixGateway for MatrixClient {
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
         let room = self.room(room)?;
-        let must_be = |rule: KeyRule| rule != KeyRule::Unencrypted;
-        let must_be_encrypted = self.rules.rule(room.room_id()).is_some_and(must_be);
-        let encrypted = self.is_encrypted(&room, must_be_encrypted).await?;
-        // The rule as it is now, not as it was before the server answered.
-        match self.rules.rule(room.room_id()) {
-            None => return Err(refusal_error(Refusal::NoRule)),
-            Some(_) if encrypted => {
-                if self.pause.is_paused() {
-                    return Err(pause::under_way());
-                }
-                check_encryptable(event_type, &content)?;
-                self.check_key_rule(&room).await?;
-            }
-            Some(KeyRule::Unencrypted) => record_encryption(&room, None).await?,
-            Some(_) => {
-                return Err(UsirError::new(
-                    ErrorKind::Conflict,
-                    matrix_codes::ROOM_NOT_ENCRYPTED,
-                    "the server shows no encryption for a room that must be encrypted",
-                ));
-            }
-        }
+        let encrypted = self.may_send(&room, event_type, &content).await.map_err(not_sent)?;
         let mut again = true;
         loop {
             // A refusal left over from an earlier send says nothing about
@@ -1683,9 +1695,18 @@ impl MatrixGateway for MatrixClient {
                 // are not on its list any more.
                 Some(Refusal::OutsideSpace) if again => again = false,
                 Some(refusal) => return Err(refusal_error(refusal)),
+                None if never_connected(&failed) => return Err(not_sent(sdk("send message", failed))),
                 None => return Err(sdk("send message", failed)),
             }
         }
+    }
+
+    async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let event = parse_event(event)?;
+        // The server takes a repetition for the same deletion.
+        let transaction = OwnedTransactionId::from(format!("redact-{event}"));
+        let deleted = self.room(room)?.redact(&event, None, Some(transaction)).await;
+        deleted.map(drop).map_err(|e| http_error("delete message", &e))
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {

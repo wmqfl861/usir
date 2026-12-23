@@ -219,6 +219,83 @@ export const COMMUNITY_TEXT = {
   notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
 } as const;
 
+/** The communities that their owners list (listed-communities.tsx). */
+export const LISTED_TEXT = {
+  title: "上架的社群",
+  hint: (directory: string | undefined) =>
+    `群主上架了的社群，和社群目录${directory === undefined ? "" : ` ${directory} `}最近一次的回答。上架在这台服务器上马上生效，收不收由目录决定。`,
+  noDirectory: "这台服务器没有连接社群目录：用户不能搜索社群，群主也不能把社群上架。",
+  show: "显示",
+  problems: "目录没有收录的",
+  all: "全部",
+  noProblems: "没有。上架的社群，目录都收下了，或者正在告诉它。",
+  since: (state: string, time: string) => `${state}，${time} 起`,
+  answered: (time: string) => `目录上次回答：${time}`,
+  neverAnswered: "目录还没有回答过",
+  next: (time: string) => `下次告诉目录：${time}`,
+} as const;
+
+interface ListingState {
+  label: string;
+  hint?: string;
+}
+
+const WAITING: ListingState = { label: "正在告诉目录" };
+
+/** DirectoryListingState of client-governance.yaml. */
+const LISTING_STATES = new Map<string, ListingState>([
+  ["waiting", WAITING],
+  [
+    "no_answer",
+    {
+      label: "目录没有回答",
+      hint: "这台服务器连不上目录，或者目录出了错。服务器会自己再试。",
+    },
+  ],
+  [
+    "taken",
+    {
+      label: "目录收下了",
+      hint: "新上架或者刚改过的，可能要等目录的运营者看过，才搜得到。",
+    },
+  ],
+  [
+    "unreachable",
+    {
+      label: "目录取不到资料",
+      hint: "目录要从这台服务器取社群的资料，取不到。请用别的网络（例如手机的流量）打开这台服务器的 /_usir/public/v1/version：没有内容，就是从外面连不上。改好以后不用做别的，服务器会自己再试。",
+    },
+  ],
+  ["refused", { label: "目录没有收" }],
+]);
+
+/** What a state means to the operator; one that is not known here says as much as waiting. */
+export function listingState(state: string): ListingState {
+  return LISTING_STATES.get(state) ?? WAITING;
+}
+
+/** Rejected of directory.yaml: those that somebody can do something about. */
+const REFUSALS = new Map([
+  ["removed", "目录的运营者下架了它，只有他们能恢复。"],
+  ["server_rejected", "目录不收这台服务器上的社群。"],
+  [
+    "not_usir_server",
+    "目录认不出这是 U社 的服务器：从外面打开 /_usir/public/v1/version，应该有内容，里面写着 listing。",
+  ],
+  [
+    "card_invalid",
+    "社群的资料不合目录的要求，例如没有名称，或者标签里有重复的、空的。要群主来改。",
+  ],
+  ["invite_only", "仅限邀请的社群不能上架。"],
+]);
+
+/** Why the directory refused a community. */
+export function refusal(reason: string | undefined): string {
+  return reason === undefined
+    ? "目录没有说原因。"
+    : (REFUSALS.get(reason) ?? `目录给的原因：${reason}`);
+}
+
 export const MEDIA_TEXT = {
   find: "按地址处理一个文件",
   uriLabel: "文件的地址",
@@ -321,6 +398,14 @@ export const CONFIG_TEXT = {
   unitOf: (key: string) => `${key} 的单位`,
   changed: "已改",
   saved: "已经保存，立即生效，不用重启。",
+  savedForLater: "已经保存。改短的保存期要等几天才生效，日期写在那一项下面；别的改动立即生效。",
+  waiting: (next: string, from: string, now: string) =>
+    `已经改成 ${next}，${from} 起生效，那时会删掉更早的内容，收不回来。在那以前仍按 ${now}。`,
+  lowering: (days: number) =>
+    `改短以后会删掉更早的内容，收不回来，所以保存以后要过 ${days} 天才生效，这几天里可以改回来。`,
+  loweringCount: (n: number) =>
+    `有 ${n} 项把保存期改短了，到时候会删掉更早的内容，收不回来。什么时候生效，写在那一项下面。`,
+  takeBack: (value: string) => `收回，仍用 ${value}`,
   noChanges: "没有改动。",
   fixFirst: "有填得不对的地方，改好以后才能保存。",
   notType: "这里要填一个数。",
@@ -331,11 +416,11 @@ export const CONFIG_TEXT = {
   refused: "服务器没有接受这次修改，一项也没有改。请刷新后再看，可能别的运营者刚改过。",
   missing: "这台服务器没有这几项可调数值。",
   retentionIntro:
-    "这台服务器保存消息和文件多久。到期的消息从这台服务器上清除，手机上的聊天记录不受影响；保留期只管本服务器上的那一份，别的服务器上的由那台服务器决定。群主在这里允许的范围内自己定聊天频道的保留期，频道里的图片、语音和文件随消息一起到期；群公告和群文件保留到删除为止。保留期只针对消息，房间的设置和每个房间的最后一条消息不清除。",
+    "这台服务器保存消息和文件多久。到期的消息从这台服务器上清除，手机上的聊天记录不受影响；保留期只管本服务器上的那一份，别的服务器上的由那台服务器决定。群主在这里允许的范围内自己定聊天频道的保留期，频道里的图片、语音和文件随消息一起到期；群公告和群文件保留到删除为止。保留期只针对消息，房间的设置和每个房间的最后一条消息不清除。改长立即生效；改短会删掉更早的内容，收不回来，所以过几天才生效，这几天里可以改回来。",
   storageIntro:
     "每个账号、每个社群在这台服务器上能放多少文件，单个文件最大多少。上传前先按这几项检查，超出的被拒；改小以后已经存着的文件不受影响，只是不能再传。密钥身份的新账号在注册后的头几天按低档算，账号和成员的总量只有这里的一部分，天数和比例在“可调数值”里（governance.low_tier_days 和 governance.low_tier_percent）。经中继传送的文件不存在服务器上，这里只定单个文件的上限，经 server_info 告诉 App。",
   settingsIntro:
-    "模块的全部可调数值，按子包分组。改动立即生效，重启以后也保留，优先于部署时写在配置里的默认值。说明文字由定义它的子包给出。",
+    "模块的全部可调数值，按子包分组。改动立即生效，只有把保存期改短要过几天才生效，因为那会删掉更早的内容。改动重启以后也保留，优先于部署时写在配置里的默认值。说明文字由定义它的子包给出。",
 } as const;
 
 /**
@@ -426,6 +511,7 @@ export const OVERVIEW_TEXT = {
   suspended: "暂停中的账号",
   blockedServers: "屏蔽的服务器",
   blockedCommunities: "屏蔽的社群",
+  unlisted: "上架了、目录没有收录的社群",
   registration: "注册",
   count: (n: number, more: boolean) => (more ? `${n} 以上` : String(n)),
   methodsOn: (methods: string) => `开着的注册方式：${methods}`,
@@ -436,6 +522,11 @@ export const OVERVIEW_TEXT = {
   change: "改注册的设置",
   invites: "管理邀请码",
   unavailable: "读不到",
+  waiting: "改短了、还没有生效的保存期",
+  waitingHint: "到了时间就会删掉更早的内容，收不回来。不是你改的，或者改错了，现在还能收回。",
+  waitingLine: (label: string, now: string, next: string, from: string) =>
+    `${label}：${now}改成 ${next}，${from} 起生效`,
+  waitingOpen: "去看，或者收回",
 } as const;
 
 /**

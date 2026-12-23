@@ -37,7 +37,9 @@ function run(command, args) {
 /**
  * A server of the dev environment. ``origin`` is the backend's own, as the browser sees it;
  * ``api`` answers the checks; ``admin`` runs the server's admin command and returns what it
- * prints; ``logsSince`` returns Synapse's log; ``browserArgs`` go to Chromium.
+ * prints; ``logsSince`` returns Synapse's log; ``browserArgs`` go to Chromium. ``endAppeal``,
+ * of the dev environment only, makes the appeal period of a suspended account end now: it
+ * lasts a week at least, whatever the back end sets.
  */
 export function devServer(name) {
   const compose = ["compose", "-f", `${ROOT}server/deploy/dev/compose.yaml`];
@@ -47,6 +49,11 @@ export function devServer(name) {
     api: SYNAPSE[name],
     admin: (...args) => run(`${ROOT}tools/dev/env.sh`, ["admin", name, ...args]),
     logsSince: (since) => run("docker", [...compose, "logs", "--no-color", "--since", since, name]),
+    endAppeal: (userId) => {
+      const psql = ["exec", "-T", `${name}-db`, "psql", "-U", "synapse", "-d", "synapse", "-c"];
+      const over = "UPDATE usir_governance_accounts SET appeal_until_ts = suspended_ts";
+      run("docker", [...compose, ...psql, `${over} WHERE user_id = '${userId}'`]);
+    },
     browserArgs: [],
   };
 }

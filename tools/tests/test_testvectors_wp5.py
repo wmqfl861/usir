@@ -282,7 +282,8 @@ FRAME = {
                 6: ("body", BYTES), 7: ("reply_to", STR)}),
     3: ("ack", ACK),
     4: ("summary", SUMMARY),
-    5: ("recall", {1: ("message_id", STR)}),
+    5: ("recall", {1: ("message_id", STR), 2: ("seq", U64), 3: ("epoch", U64), 4: ("clock", U64),
+                   5: ("message_seq", U64)}),
     6: ("policy", POLICY),
     7: ("file_offer", {1: ("file_id", STR), 2: ("message_id", STR), 3: ("name", STR), 4: ("size", U64),
                        5: ("media_type", STR), 6: ("sha256", BYTES), 7: ("thumbnail", BYTES)}),
@@ -405,7 +406,7 @@ def test_numbers_stay_within_json_integers() -> None:
     limit = 2**53 - 1
     for case in FRAMES["frames"]:
         body = next(iter(case["frame"].values()))
-        for name in ("epoch", "seq", "clock", "acked_seq", "max_seq", "sent_max_seq"):
+        for name in ("epoch", "seq", "clock", "message_seq", "acked_seq", "max_seq", "sent_max_seq"):
             if name in body:
                 assert int(body[name]) <= limit, case["id"]
 

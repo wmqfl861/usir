@@ -19,7 +19,7 @@ from usir_synapse.auth.admin import (
 )
 from usir_synapse.common.signing import b64url, b64url_decode
 from usir_synapse.common.testing import resolve
-from usir_synapse.common.tunables import Tunables
+from usir_synapse.common.tunables import LOWER_WAIT_MS, Tunables
 
 KEY = AdminLinkKey.parse(ADMIN_LINK_KEY)
 OTHER = AdminLinkKey(b"\x09" * 32)
@@ -328,7 +328,8 @@ def test_reading_the_tunables(server: Server) -> None:
         "min": 0,
         "max": 24,
     }
-    assert set(values) == {t.key for t in server.module.ctx.tunables.definitions()}
+    definitions = server.module.ctx.tunables.definitions()
+    assert set(values) == {t.key for t in definitions if not t.tests_only}
     kinds = {entry["type"] for entry in values.values()}
     assert kinds <= {"boolean", "integer", "number", "string"}
 
@@ -338,9 +339,18 @@ def test_the_config_body_describes_each_kind() -> None:
     tunables.define("demo.mode", "slow", doc="How fast.", choices=("slow", "fast"))
     tunables.define("demo.share", 0.5, doc="A share.", minimum=0.0, maximum=1.0)
     tunables.define("demo.on", True, doc="A switch.")
+    tunables.define("demo.days", 30, doc="Days kept.", lowering_deletes=True)
+    tunables.define("demo.day_ms", 1000, doc="A day.", tests_only=True)
     assert config_body(tunables) == {
         "v": 1,
         "values": {
+            "demo.days": {
+                "value": 30,
+                "default": 30,
+                "type": "integer",
+                "description": "Days kept.",
+                "lower_after_days": 7,
+            },
             "demo.mode": {
                 "value": "slow",
                 "default": "slow",
@@ -379,6 +389,39 @@ def test_changing_tunables_takes_effect_at_once(server: Server) -> None:
     registration = server.request("GET", "/server_info")[1]["registration"]
     assert registration["methods"] == []
     assert registration["challenge"]["key"]["difficulty"] == 3
+
+
+def test_keeping_something_for_less_time_waits_a_week() -> None:
+    server = make_server({"subpackages": ["auth", "governance", "retention"]}, admin=True)
+    cookie = server.admin_login("ak")
+
+    def change(days: int) -> dict[str, Any]:
+        body = {"v": 1, "values": {"retention.dm_days": days}}
+        status, config, _ = server.admin_request("PATCH", "/config", body, cookie=cookie)
+        assert status == 200
+        entry = config["values"]["retention.dm_days"]
+        return {k: v for k, v in entry.items() if k == "value" or k.startswith("next_")}
+
+    waits_until = server.api.clock.now_ms + LOWER_WAIT_MS
+    assert change(1) == {"value": 3, "next_value": 1, "next_from_ts": waits_until}
+    assert change(3) == {"value": 3}  # taken back
+    assert change(30) == {"value": 30}
+    assert governance_log(server) == [
+        ("ak", "config.set", "retention.dm_days", days) for days in ("1", "3", "30")
+    ]
+
+
+def test_what_only_tests_change_is_neither_listed_nor_changed() -> None:
+    server = make_server({"subpackages": ["auth", "retention"]}, admin=True)
+    cookie = server.admin_login()
+    _, config, _ = server.admin_request("GET", "/config", cookie=cookie)
+    assert "retention.dm_days" in config["values"]
+    assert "retention.day_ms" not in config["values"]
+    before = server.module.ctx.tunables.get("retention.day_ms")
+    body = {"v": 1, "values": {"retention.day_ms": 1000}}
+    status, answer, _ = server.admin_request("PATCH", "/config", body, cookie=cookie)
+    assert (status, errcode(answer)) == (400, "M_INVALID_PARAM")
+    assert server.module.ctx.tunables.get("retention.day_ms") == before
 
 
 @pytest.mark.parametrize(

@@ -2,18 +2,21 @@
 // The tunables (admin-auth.yaml, WP1): all of them on the settings page, grouped by
 // sub-package, and the self-hosted server's pages of retention and storage, which show a
 // few of them. Edits stay in the page until they are saved together; the module takes
-// them all or none, and they take effect at once.
+// them all or none, and they take effect at once, but for keeping something for less time:
+// that deletes what is older, so it counts only days later, and the page says from when.
 
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import {
   bytesOf,
   type Config,
+  deletesLater,
   type Problem,
   parseValue,
   RETENTION_KEYS,
   SIZE_UNITS,
   STORAGE_KEYS,
+  setValue,
   sizeDraft,
   type Tunable,
   type TunableValue,
@@ -24,6 +27,7 @@ import {
   CONFIG_GROUPS,
   configNotice,
   formatSize,
+  formatTime,
   CONFIG_TEXT as T,
   TUNABLE_LABELS,
   UNIT_LABELS,
@@ -91,14 +95,14 @@ export function ConfigEditor({
   const [config, setConfig] = useState<Config | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded, configNotice);
 
   useEffect(() => {
     let cancelled = false;
     setConfig(null);
-    setSaved(false);
+    setSaved(null);
     clear();
     api.call<Config>("GET", "/config").then(
       (answer) => {
@@ -146,15 +150,19 @@ export function ConfigEditor({
     const parsed = parseValue(tunable, typedFor(key, draft));
     if ("problem" in parsed) {
       problems[key] = parsed.problem;
-    } else if (parsed.value !== tunable.value) {
+    } else if (parsed.value !== setValue(tunable)) {
       changes[key] = parsed.value;
     }
   }
   const changeCount = Object.keys(changes).length;
   const problemCount = Object.keys(problems).length;
+  const lowered = Object.entries(changes).filter(([key, value]) => {
+    const tunable = config.values[key];
+    return tunable !== undefined && deletesLater(tunable, value);
+  }).length;
 
   const edit = (key: string, draft: Draft) => {
-    setSaved(false);
+    setSaved(null);
     setDrafts((current) => ({ ...current, [key]: draft }));
   };
   const undo = (key: string) =>
@@ -162,15 +170,19 @@ export function ConfigEditor({
 
   const save = async () => {
     clear();
-    setSaved(false);
+    setSaved(null);
     if (changeCount === 0 || problemCount > 0) {
       return;
     }
     setBusy(true);
     try {
-      setConfig(await api.call<Config>("PATCH", "/config", { v: 1, values: changes }));
+      const answer = await api.call<Config>("PATCH", "/config", { v: 1, values: changes });
+      setConfig(answer);
       setDrafts({});
-      setSaved(true);
+      const later = Object.keys(changes).some(
+        (key) => answer.values[key]?.next_value !== undefined,
+      );
+      setSaved(later ? T.savedForLater : T.saved);
     } catch (error) {
       fail(error);
     } finally {
@@ -190,7 +202,7 @@ export function ConfigEditor({
     }
     const draft = drafts[key];
     const problem = problems[key];
-    const effective = key in changes ? changes[key] : tunable.value;
+    const chosen = changes[key] ?? setValue(tunable);
     return (
       <li key={key} class={key in changes ? "tunable changed" : "tunable"} data-key={key}>
         <Field name={key} tunable={tunable} draft={draft} onEdit={(next) => edit(key, next)} />
@@ -198,19 +210,38 @@ export function ConfigEditor({
           {key in changes && <strong>{`${T.changed} · `}</strong>}
           {hintOf(key, tunable)}
         </p>
+        {!(key in changes) && tunable.next_value !== undefined && (
+          <p class="waiting">
+            {T.waiting(
+              formatValue(key, tunable.next_value),
+              formatTime(tunable.next_from_ts ?? 0),
+              formatValue(key, tunable.value),
+            )}
+          </p>
+        )}
+        {key in changes && deletesLater(tunable, chosen) && (
+          <p class="waiting">{T.lowering(tunable.lower_after_days ?? 0)}</p>
+        )}
         {problem !== undefined && (
           <p class="notice" role="alert">
             {problemText(key, tunable, problem)}
           </p>
         )}
-        {(draft !== undefined || (problem === undefined && effective !== tunable.default)) && (
+        {(draft !== undefined ||
+          tunable.next_value !== undefined ||
+          (problem === undefined && chosen !== tunable.default)) && (
           <p class="actions">
             {draft !== undefined && (
               <button type="button" onClick={() => undo(key)}>
                 {T.undo}
               </button>
             )}
-            {problem === undefined && effective !== tunable.default && (
+            {draft === undefined && tunable.next_value !== undefined && (
+              <button type="button" onClick={() => edit(key, draftOf(key, tunable.value))}>
+                {T.takeBack(formatValue(key, tunable.value))}
+              </button>
+            )}
+            {problem === undefined && chosen !== tunable.default && (
               <button type="button" onClick={() => edit(key, draftOf(key, tunable.default))}>
                 {T.toDefault}
               </button>
@@ -240,7 +271,8 @@ export function ConfigEditor({
       <div class="save-bar">
         <Failure text={failure} />
         {problemCount > 0 && <p class="hint">{T.fixFirst}</p>}
-        {saved && <p class="done">{T.saved}</p>}
+        {lowered > 0 && <p class="hint">{T.loweringCount(lowered)}</p>}
+        {saved !== null && <p class="done">{saved}</p>}
         <p class="actions">
           <button
             type="button"
@@ -254,7 +286,7 @@ export function ConfigEditor({
             disabled={busy || Object.keys(drafts).length === 0}
             onClick={() => {
               setDrafts({});
-              setSaved(false);
+              setSaved(null);
             }}
           >
             {T.discard}
@@ -309,10 +341,11 @@ function Field({
   draft: Draft | undefined;
   onEdit: (draft: Draft) => void;
 }) {
+  const shown = setValue(tunable);
   const title = <span class="description">{TUNABLE_LABELS[name] ?? tunable.description}</span>;
   const description = <code class="key">{name}</code>;
   if (tunable.type === "boolean") {
-    const checked = typeof draft === "boolean" ? draft : tunable.value === true;
+    const checked = typeof draft === "boolean" ? draft : shown === true;
     return (
       <label class="field toggle">
         <input
@@ -326,7 +359,7 @@ function Field({
     );
   }
   if (tunable.choices !== undefined) {
-    const value = typeof draft === "string" ? draft : String(tunable.value);
+    const value = typeof draft === "string" ? draft : String(shown);
     return (
       <label class="field">
         {title}
@@ -345,8 +378,8 @@ function Field({
     );
   }
   const unit = unitOf(name);
-  if (unit === "bytes" && typeof tunable.value === "number") {
-    const text = typeof draft === "string" ? draft : sizeDraft(tunable.value);
+  if (unit === "bytes" && typeof shown === "number") {
+    const text = typeof draft === "string" ? draft : sizeDraft(shown);
     const match = /^(.*?)\s*(B|KB|MB|GB|TB)\s*$/.exec(text);
     const amount = match?.[1] ?? text;
     const size = match?.[2] ?? "B";
@@ -380,7 +413,7 @@ function Field({
       </label>
     );
   }
-  const value = typeof draft === "string" ? draft : String(tunable.value);
+  const value = typeof draft === "string" ? draft : String(shown);
   return (
     <label class="field">
       {title}

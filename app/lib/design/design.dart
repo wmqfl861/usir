@@ -17,6 +17,7 @@ export 'placeholder.dart';
 export 'profile_header.dart';
 export 'progress.dart';
 export 'qr_code.dart';
+export 'read_in_order.dart';
 export 'section.dart';
 export 'text_size.dart';
 export 'theme.dart';

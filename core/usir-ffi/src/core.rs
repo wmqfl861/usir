@@ -14,7 +14,7 @@ use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, MatrixDevices, Online, OsRng, SystemClock};
 use usir_notify::push::{Gateway, Registration};
-use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, UsirError};
+use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
 
 use crate::api::app::{AppConfig, Connection, HostServices, NetworkKind, Notice, SessionState};
 use crate::frb_generated::{SseEncode, StreamSink};
@@ -113,6 +113,20 @@ impl Core {
     pub(crate) fn user_id(&self) -> Option<String> {
         let account = self.account.state().account;
         account.map(|known| known.user_id.into_string())
+    }
+
+    /// Asks the account's server with the login of this phone. When the
+    /// server says that this login is over, it is here as well.
+    pub(crate) async fn ask_server<T, F>(&self, request: impl FnOnce(Arc<dyn ServerApi>) -> F) -> Result<T, UsirError>
+    where
+        F: Future<Output = Result<T, UsirError>> + Send,
+    {
+        let login = self.account.state().login.ok_or_else(UsirError::no_session)?;
+        let answer = request(login.server).await;
+        if let Err(refusal) = &answer {
+            self.account.refused(&login.device_id, refusal).await;
+        }
+        answer
     }
 
     /// Gives `sink` what `shown` brings, for as long as the app listens.

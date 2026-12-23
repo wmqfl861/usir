@@ -10,6 +10,7 @@ import { RetentionPage, SettingsPage, StoragePage } from "../src/config-pages.ts
 import {
   CONFIG_GROUPS,
   formatSize,
+  formatTime,
   NOTICES,
   CONFIG_TEXT as T,
   TUNABLE_LABELS,
@@ -32,7 +33,7 @@ const VALUES: Record<string, Tunable> = {
     default: 30,
     type: "integer",
     description: "账号被暂停后的申诉期",
-    min: 0,
+    min: 7,
     max: 365,
   },
   "retention.dm_days": {
@@ -42,6 +43,7 @@ const VALUES: Record<string, Tunable> = {
     description: "How long this server keeps the messages of DM rooms, in days.",
     min: 1,
     max: 3650,
+    lower_after_days: 7,
   },
   "community.dissolved_days": {
     value: 7,
@@ -58,6 +60,7 @@ const VALUES: Record<string, Tunable> = {
     description: "Longest retention an owner may set for chat channel messages, in days.",
     min: 1,
     max: 3650,
+    lower_after_days: 7,
   },
   "media.account_bytes": {
     value: 5 * GB,
@@ -151,7 +154,7 @@ describe("the settings page", () => {
       "x",
     ]);
     expect(row("governance.appeal_period_days").textContent).toContain(
-      [T.current("30 天"), T.byDefault("30 天"), T.range("0 天", "365 天")].join(" · "),
+      [T.current("30 天"), T.byDefault("30 天"), T.range("7 天", "365 天")].join(" · "),
     );
     expect(row("media.account_bytes").textContent).toContain(
       T.range(formatSize(0), formatSize(10_000 * GB)),
@@ -217,7 +220,7 @@ describe("the settings page", () => {
       ["", T.notInteger],
       ["三十", T.notInteger],
       ["366", T.tooLarge("365 天")],
-      ["-1", T.tooSmall("0 天")],
+      ["6", T.tooSmall("7 天")],
     ] as const) {
       page.type(input(days), typed);
       expect(notice()).toBe(text);
@@ -225,10 +228,66 @@ describe("the settings page", () => {
       expect(root.querySelector(".save-bar")?.textContent).toContain(T.fixFirst);
     }
 
-    page.type(input(days), "0");
+    page.type(input(days), "7");
     expect(notice()).toBeUndefined();
     expect(saveButton()?.disabled).toBe(false);
     expect(server.callsTo("PATCH", CONFIG)).toEqual([]);
+  });
+
+  it("says before saving that a shorter period deletes something, and only days later", async () => {
+    show(new FakeServer());
+    await loaded();
+    const key = "community.retention_max_days";
+    const warning = () => row(key).querySelector(".waiting")?.textContent;
+
+    page.type(input(key), "400");
+    expect(warning()).toBeUndefined();
+    page.type(input(key), "36");
+    expect(warning()).toBe(T.lowering(7));
+    // The bar that saves covers the bottom of the page: it says so too.
+    expect(root.querySelector(".save-bar")?.textContent).toContain(T.loweringCount(1));
+    page.type(input(key), "36x");
+    expect(warning()).toBeUndefined();
+    expect(root.querySelector(".save-bar")?.textContent).not.toContain(T.loweringCount(1));
+    page.type(input("community.dissolved_days"), "1"); // deletes nothing anyone still uses
+    expect(row("community.dissolved_days").querySelector(".waiting")).toBeNull();
+  });
+
+  it("shows a shorter period that does not count yet, and takes it back", async () => {
+    const server = new FakeServer();
+    show(server);
+    await loaded();
+    const key = "community.retention_max_days";
+    const from = Date.UTC(2026, 11, 30, 12);
+    const waiting = { ...VALUES[key], next_value: 36, next_from_ts: from } as Tunable;
+    const waits = T.waiting("36 天", formatTime(from), "365 天");
+
+    page.type(input(key), "36");
+    page.type(input("retention.dm_days"), "9");
+    const saved = { ...VALUES, [key]: waiting };
+    server.answer("PATCH", CONFIG, 200, { v: 1, values: saved });
+    page.click(saveButton());
+    await page.shows(T.savedForLater);
+    expect(root.textContent).not.toContain(T.saved);
+    expect(row(key).classList.contains("changed")).toBe(false);
+    expect(row(key).textContent).toContain(T.current("365 天"));
+    expect(row(key).querySelector(".waiting")?.textContent).toBe(waits);
+    expect(input(key)?.value).toBe("36");
+
+    // What was set is no change; what counts now is one.
+    page.type(input(key), "36");
+    expect(saveButton()?.disabled).toBe(true);
+    page.click(page.button(T.undo, row(key)));
+    page.click(page.button(T.takeBack("365 天"), row(key)));
+    expect(input(key)?.value).toBe("365");
+    expect(row(key).querySelector(".waiting")).toBeNull();
+    expect(page.buttons(row(key))).toEqual([T.undo]);
+
+    server.answer("PATCH", CONFIG, 200, { v: 1, values: VALUES });
+    page.click(saveButton());
+    await page.shows(T.saved);
+    expect(server.callsTo("PATCH", CONFIG).at(-1)?.body).toEqual({ v: 1, values: { [key]: 365 } });
+    expect(row(key).querySelector(".waiting")).toBeNull();
   });
 
   it("switches a boolean and picks a choice", async () => {

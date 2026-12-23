@@ -10,6 +10,9 @@
 //!   room (acceptance item 5), and what waited goes as soon as the peer opens
 //!   its app (item 9). A message that the user makes an exception for is the
 //!   only new event of the room on both.
+//! - What one side takes back is gone from both servers, and the other phone
+//!   shows that it was taken back, also when it never went through a server
+//!   and the phone was away then (item 15).
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -20,6 +23,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::future::{Either, select};
+use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 use usir_core::HttpServers;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
@@ -29,7 +33,7 @@ use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
-use usir_types::archive::Window;
+use usir_types::archive::{MessageRecord, Window};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::DeviceTarget;
@@ -38,6 +42,9 @@ use usir_types::signaling::SignalingConfig;
 use usir_types::{Archive, LifecycleState, Servers};
 
 use super::*;
+
+/// What a conversation shows of a message that was taken back.
+const RECALLED: &str = "(taken back)";
 
 #[test]
 fn two_open_apps_talk_past_both_servers() {
@@ -127,6 +134,72 @@ fn what_the_user_allows_is_all_that_the_servers_get() {
 }
 
 #[test]
+fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let chat = start_chat(&alice, &bob, false).await;
+
+        // The apps are closed, so this one goes through the servers.
+        let before = alice.events(&chat).await;
+        let first = alice.send(&chat, "1").await;
+        assert_eq!(alice.delivered(&chat, &first).await, BTreeSet::from([Path::Server]));
+        let after = alice.events(&chat).await;
+        alice.takes_back(&chat, &first).await;
+        for app in [&alice, &bob] {
+            app.shows(&chat, &[RECALLED]).await;
+            for event in after.difference(&before) {
+                app.deleted(&chat, event).await;
+            }
+        }
+
+        // This one waits for a channel past them, however long that takes.
+        let choice = alice.engine.set_never_server(&chat, Some(true)).await;
+        choice.expect("never through the server");
+        for app in [&alice, &bob] {
+            app.lifecycle.set(LifecycleState::Foreground);
+        }
+        let second = alice.send(&chat, "2").await;
+        assert_eq!(alice.delivered(&chat, &second).await, BTreeSet::from([Path::Direct]));
+        let choice = alice.engine.set_never_server(&chat, None).await;
+        choice.expect("as before");
+
+        // Bob is away, and the third waits for him on his server.
+        let away = bob.goes_away().await;
+        let before = alice.events(&chat).await;
+        let third = alice.send(&chat, "3").await;
+        alice.until_progress(&chat, &[Progress::Sent]).await;
+        let with_third = alice.events(&chat).await;
+        for id in [&second, &third] {
+            alice.takes_back(&chat, id).await;
+        }
+        for event in with_third.difference(&before) {
+            alice.deleted(&chat, event).await;
+            bob.deleted(&chat, event).await;
+        }
+        alice.shows(&chat, &[RECALLED; 3]).await;
+        assert_eq!(bob.texts(&chat).await, [RECALLED, "2"]);
+        let after = alice.events(&chat).await;
+        let new = after.difference(&before);
+        assert_eq!(new.count(), 2, "the third message and its deletion");
+
+        // He is back.
+        drop(away);
+        bob.lifecycle.set(LifecycleState::Foreground);
+        bob.shows(&chat, &[RECALLED; 3]).await;
+        alice.every_recall_arrived(&chat).await;
+        let answer = bob.send(&chat, "4").await;
+        bob.delivered(&chat, &answer).await;
+        for app in [&alice, &bob] {
+            assert_eq!(app.texts(&chat).await, [RECALLED, RECALLED, RECALLED, "4"]);
+        }
+        assert_eq!(alice.events(&chat).await, after);
+        bob.has_events(&chat, &after).await;
+    });
+}
+
+#[test]
 fn both_conversations_tell_of_a_third_account() {
     let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     usir_testkit::block_on(async {
@@ -184,6 +257,8 @@ struct App {
     archive: Arc<MemoryArchive>,
     lifecycle: Arc<ManualLifecycle>,
     engine: Engine,
+    /// Taken for each sync.
+    online: Arc<tokio::sync::Mutex<()>>,
     background: [JoinHandle<()>; 2],
 }
 
@@ -251,9 +326,11 @@ impl App {
         })
         .expect("the phone is logged in");
 
-        let (syncing, synced) = (phone.clone(), engine.clone());
+        let online = Arc::new(tokio::sync::Mutex::new(()));
+        let (syncing, synced, turn) = (phone.clone(), engine.clone(), online.clone());
         let syncs = tokio::spawn(async move {
             loop {
+                let _turn = turn.lock().await;
                 let items = syncing.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
                 for item in &items {
                     identity.handle(item).await.expect("the provider takes the item");
@@ -267,8 +344,16 @@ impl App {
             archive,
             lifecycle,
             engine,
+            online,
             background: [syncs, runs],
         }
+    }
+
+    /// The user closes the app, and the phone gets nothing from its server
+    /// for as long as the caller keeps what this returns.
+    async fn goes_away(&self) -> OwnedMutexGuard<()> {
+        self.lifecycle.set(LifecycleState::Background);
+        self.online.clone().lock_owned().await
     }
 
     /// Waits until this phone shows `chat` as `done` wants it.
@@ -313,6 +398,11 @@ impl App {
         sent.expect("the engine takes the message")
     }
 
+    async fn takes_back(&self, chat: &ConversationId, id: &MessageId) {
+        let taken_back = self.engine.recall(chat, id).await;
+        taken_back.expect("the engine takes the message back");
+    }
+
     /// How far a message of this phone is.
     async fn outgoing(&self, chat: &ConversationId, id: &MessageId) -> OutgoingStatus {
         let key = Delivery::outgoing_key(chat, id);
@@ -333,12 +423,64 @@ impl App {
         }
     }
 
-    /// The messages of the conversation.
+    /// Waits until the peer's phone confirmed every recall.
+    async fn every_recall_arrived(&self, chat: &ConversationId) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let record = self.archive.record(RECORD_MODULE, &Delivery::record_key(chat)).await;
+            let record = record.expect("the archive").expect("the chat has messages");
+            let record: Value = serde_json::from_slice(&record).expect("a record");
+            let outgoing = record["outgoing"].as_array().expect("what is not confirmed");
+            if outgoing.is_empty() {
+                return;
+            }
+            assert!(DevClock.now() < deadline, "{} still has {outgoing:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The messages of the conversation, [`RECALLED`] for one that was taken
+    /// back.
     async fn texts(&self, chat: &ConversationId) -> Vec<String> {
         let latest = Window::Latest { limit: 100 };
         let messages = self.archive.messages(chat, latest).await.expect("the archive");
-        let body = |content: &Value| content["body"].as_str().expect("a text message").to_owned();
-        messages.iter().map(|message| body(&message.content)).collect()
+        let body = |message: &MessageRecord| match message.recalled_by() {
+            Some(_) => RECALLED.to_owned(),
+            None => message.content["body"].as_str().expect("a text message").to_owned(),
+        };
+        messages.iter().map(body).collect()
+    }
+
+    /// Waits until the conversation is as `expected` says.
+    async fn shows(&self, chat: &ConversationId, expected: &[&str]) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let texts = self.texts(chat).await;
+            if texts == expected {
+                return;
+            }
+            assert!(DevClock.now() < deadline, "{} shows {texts:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Waits until this side's server has nothing left of what an event says.
+    async fn deleted(&self, chat: &ConversationId, event: &str) {
+        let room = encode(room_of(chat).as_str());
+        let path = format!("/_matrix/client/v3/rooms/{room}/event/{}", encode(event));
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let event = self.phone.server.get_json(&path, &self.phone.token()).await;
+            if event.expect("the event is there")["content"] == json!({}) {
+                return;
+            }
+            assert!(
+                DevClock.now() < deadline,
+                "the server of {} still has {path}",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// Every event of the room on this side's server. One that joined the

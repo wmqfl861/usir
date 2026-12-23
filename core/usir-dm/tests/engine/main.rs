@@ -15,6 +15,7 @@ mod network;
 mod origin;
 mod peers;
 mod random;
+mod recalls;
 mod requests;
 mod settings;
 mod trust;

@@ -123,26 +123,28 @@ class _Owner extends StatelessWidget {
     builder: (context, profile) {
       if (profile == null) return const SizedBox(height: 48);
       final texts = MeLocalizations.of(context);
-      return Row(
-        spacing: Gaps.m,
-        children: [
-          OwnAvatar(profile: profile, size: 48),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  profile.name ?? texts.meNoName,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                Text(
-                  texts.meOnServer(serverOfAccount(profile.userId)),
-                  style: _muted(context),
-                ),
-              ],
+      return MergeSemantics(
+        child: Row(
+          spacing: Gaps.m,
+          children: [
+            OwnAvatar(profile: profile, size: 48),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    profile.name ?? texts.meNoName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Text(
+                    texts.meOnServer(serverOfAccount(profile.userId)),
+                    style: _muted(context),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     },
   );

@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
-import { COMMON_TEXT as C, OVERVIEW_TEXT as O } from "../src/strings.ts";
+import {
+  COMMON_TEXT as C,
+  formatTime,
+  OVERVIEW_TEXT as O,
+  TUNABLE_LABELS,
+} from "../src/strings.ts";
 import { dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -15,6 +20,7 @@ const REPORTS = `${API}/reports?state=open`;
 const SUSPENDED = `${API}/accounts?state=suspended`;
 const SERVERS = `${API}/blocked_servers`;
 const COMMUNITIES = `${API}/blocked_communities`;
+const UNLISTED = `${API}/listed_communities?problems=true`;
 const CONFIG = `${API}/config`;
 
 let root: HTMLElement;
@@ -35,6 +41,17 @@ function toggle(value: boolean): Tunable {
   return { value, default: true, type: "boolean", description: "" };
 }
 
+function days(value: number, next?: { value: number; from: number }): Tunable {
+  return {
+    value,
+    default: value,
+    type: "integer",
+    description: "kept",
+    lower_after_days: 7,
+    ...(next === undefined ? {} : { next_value: next.value, next_from_ts: next.from }),
+  };
+}
+
 function items(n: number): unknown[] {
   return Array.from({ length: n }, (_, i) => ({ id: i }));
 }
@@ -44,6 +61,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", SUSPENDED, 200, { v: 1, items: items(2) });
   server.answer("GET", SERVERS, 200, { v: 1, items: items(1) });
   server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
+  server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: {
@@ -73,7 +91,7 @@ function show(
   );
 }
 
-const count = (page: string) => root.querySelector(`li[data-page="${page}"] strong`)?.textContent;
+const count = (name: string) => root.querySelector(`li[data-count="${name}"] strong`)?.textContent;
 
 describe("the overview", () => {
   it("counts the first page of each list, and says when there are more", async () => {
@@ -87,6 +105,26 @@ describe("the overview", () => {
     expect(count("servers")).toBe("1");
     expect(count("communities")).toBe("0");
     expect(root.textContent).toContain(O.intro);
+  });
+
+  it("counts the communities that the directory has not got, on a server that has one", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await vi.waitFor(() => expect(count("communities")).toBe("0"));
+    expect(count("unlisted")).toBeUndefined();
+
+    render(null, root);
+    server.answer("GET", UNLISTED, 200, {
+      v: 1,
+      directory: "directory.usir.test",
+      items: items(3),
+    });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await vi.waitFor(() => expect(count("unlisted")).toBe("3"));
+    page.click(root.querySelector('li[data-count="unlisted"] a'));
+    expect(navigate).toHaveBeenLastCalledWith("communities");
   });
 
   it("names the registration methods that are on, and whether a code is needed", async () => {
@@ -127,6 +165,36 @@ describe("the overview", () => {
       expect(navigate).toHaveBeenLastCalledWith(to);
     }
     expect(navigate).toHaveBeenCalledTimes(6);
+  });
+
+  it("names what will soon be kept for less time, while it can still be taken back", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+    expect(root.querySelector(".waiting")).toBeNull();
+
+    render(null, root);
+    const from = Date.UTC(2026, 11, 30, 12);
+    server.answer("GET", CONFIG, 200, {
+      v: 1,
+      values: {
+        "retention.other_days": days(3),
+        "retention.dm_days": days(30, { value: 3, from }),
+        "x.kept_days": days(5, { value: 1, from }),
+      },
+    });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await page.shows(O.waiting);
+    const lines = [...root.querySelectorAll(".waiting li")].map((li) => li.textContent);
+    const time = formatTime(from);
+    expect(lines).toEqual([
+      O.waitingLine(TUNABLE_LABELS["retention.dm_days"] ?? "", "30 天", "3 天", time),
+      O.waitingLine("kept", "5 天", "1 天", time),
+    ]);
+    page.click(root.querySelector<HTMLElement>(".waiting a"));
+    expect(navigate).toHaveBeenLastCalledWith("retention");
   });
 
   it("says which list it cannot read and shows the others", async () => {

@@ -1371,6 +1371,24 @@ abstract class CommunitiesLocalizations {
   /// **'没有找到'**
   String get communitiesNobodyFound;
 
+  /// Title of the page where the user chooses whom a message mentions.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择提醒的人'**
+  String get communitiesMention;
+
+  /// First row of the page where the user chooses whom a message mentions.
+  ///
+  /// In zh, this message translates to:
+  /// **'所有人'**
+  String get communitiesMentionEveryone;
+
+  /// In place of the members on the page where the user chooses whom a message mentions.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群里还没有别的成员'**
+  String get communitiesMentionNobody;
+
   /// Beside the own name in the member list.
   ///
   /// In zh, this message translates to:

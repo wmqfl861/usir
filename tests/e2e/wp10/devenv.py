@@ -326,6 +326,18 @@ def put_state(base, token, room, event_type, content, state_key=""):
     return req(base, "PUT", path, content, token)
 
 
+def directory_said(base, token, space_id, want, tries=60):
+    """What the server tells the owner of a community that the directory answered, once
+    that comes to ``want``, or in the end."""
+    path = f"/_usir/client/v1/directory/communities/{q(space_id)}"
+    for _ in range(tries):
+        st, body = req(base, "GET", path, token=token)
+        if st == 200 and body.get("state") == want:
+            break
+        time.sleep(0.5)
+    return body
+
+
 def wait_healthy(base):
     for _ in range(120):
         try:
@@ -352,6 +364,18 @@ def third_server():
 
 def psql(db_service, user, database, statement):
     return compose("exec", "-T", db_service, "psql", "-U", user, "-d", database, "-c", statement)
+
+
+def end_appeal_period(server, user):
+    """As if the appeal period of an account suspended on hs1 or hs2 were over. It lasts a week
+    at least, whatever the back end sets, so a check has to write this on the server."""
+    psql(
+        f"{server}-db",
+        "synapse",
+        "synapse",
+        "UPDATE usir_governance_accounts SET appeal_until_ts = suspended_ts"  # noqa: S608
+        f" WHERE user_id = '{user}'",
+    )
 
 
 def logs(service, since):

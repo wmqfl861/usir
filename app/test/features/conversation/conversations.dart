@@ -14,7 +14,9 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
+import 'package:usir_app/features/conversation/mentioning.dart';
 import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -55,9 +57,9 @@ const incomingActions = [
   MessageAction.report,
 ];
 
-/// A private chat that remembers what the app has handed over.
+/// A conversation that remembers what the app has handed over.
 class SendingConversation extends MockConversation {
-  SendingConversation({super.items, super.route, super.fetch})
+  SendingConversation({super.items, super.state, super.route, super.fetch})
     : super('chat', clock: () => pictureTime.millisecondsSinceEpoch);
 
   final List<NewMessage> sent = [];
@@ -186,6 +188,9 @@ Widget conversationPage(
   bool channel = false,
   WindowStart start = const WindowStart.firstUnread(),
   Widget? Function(BuildContext context, ConversationState state)? notices,
+  Future<Mentioned?> Function(BuildContext context, {required bool everyone})?
+  whom,
+  bool offersEveryone = false,
 }) => UsirPage.custom(
   title: channel ? '活动' : 'Ada',
   body: ConversationView(
@@ -193,6 +198,9 @@ Widget conversationPage(
     open: (_) async => conversation,
     start: start,
     showsSenders: channel,
+    onSender: whom == null ? null : (context, sender) {},
+    whom: whom,
+    offersEveryone: offersEveryone,
     notices: notices,
   ),
 );
@@ -229,6 +237,18 @@ Future<void> pumpPage(WidgetTester tester, Widget page) =>
 
 /// Finds the bubble of a message.
 Finder bubble(String messageId) => key('bubble.$messageId');
+
+/// Taps [target] in a message that may be above those on the screen.
+Future<void> tapAbove(WidgetTester tester, Finder target) async {
+  if (target.evaluate().isEmpty) {
+    await tester.dragUntilVisible(
+      target,
+      find.byType(AnchoredList),
+      const Offset(0, 100),
+    );
+  }
+  await tapOn(tester, target);
+}
 
 /// Decodes the images on the screen, which takes real time.
 Future<void> loadImages(WidgetTester tester) async {

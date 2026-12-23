@@ -738,6 +738,15 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesNobodyFound => '没有找到';
 
   @override
+  String get communitiesMention => '选择提醒的人';
+
+  @override
+  String get communitiesMentionEveryone => '所有人';
+
+  @override
+  String get communitiesMentionNobody => '社群里还没有别的成员';
+
+  @override
   String get communitiesMe => '我';
 
   @override

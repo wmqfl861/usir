@@ -136,15 +136,16 @@ impl AtWork {
             link: LinkConfig::default(),
         })?;
 
-        let communities = Communities::new(usir_community::Engine::new(
+        let parts = usir_community::Parts {
             matrix,
-            identity.clone(),
-            Arc::new(Contacts(chats.clone())),
-            archive.clone(),
-            clock.clone(),
-            rng.clone(),
-            user_id.clone(),
-        ));
+            server: login.server.clone(),
+            identity: identity.clone(),
+            contacts: Arc::new(Contacts(chats.clone())),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+        };
+        let communities = Communities::new(usir_community::Engine::new(parts, user_id.clone()));
 
         let turn = Turn {
             account: work.account.states(),

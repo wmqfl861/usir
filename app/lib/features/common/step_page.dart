@@ -8,7 +8,10 @@ import 'l10n/common_localizations.dart';
 /// A page that asks for one thing, as each step of the sign-up does: a
 /// heading, the content, and the buttons at the bottom of the screen, or
 /// below the content when it is longer than the screen.
-class StepPage extends StatelessWidget {
+///
+/// With another heading it is another page, although it stays in its place:
+/// it shows its top, and screen readers say the heading.
+class StepPage extends StatefulWidget {
   const StepPage({
     super.key,
     this.step,
@@ -43,13 +46,49 @@ class StepPage extends StatelessWidget {
   final bool canLeave;
 
   @override
+  State<StepPage> createState() => _StepPageState();
+}
+
+class _StepPageState extends State<StepPage> {
+  /// Whether something else was here before this heading. Phones only say the
+  /// name that is there when a page opens.
+  bool? _isLate;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isLate ??= switch (ModalRoute.of(context)) {
+      // Its first frame is not on the screen, and counts as fully open.
+      null || ModalRoute(offstage: true) => false,
+      ModalRoute(:final animation) => animation!.value > 0,
+    };
+  }
+
+  @override
+  void didUpdateWidget(StepPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.heading == oldWidget.heading) return;
+    _isLate = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showTop());
+  }
+
+  void _showTop() {
+    if (!mounted) return;
+    final scroll = PrimaryScrollController.maybeOf(context);
+    if (scroll != null && scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final StepPage(:step, :intro, :children, :actions) = widget;
     final colors = UsirColors.of(context);
     final texts = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(
-        automaticallyImplyLeading: canLeave,
-        actions: barActions,
+        automaticallyImplyLeading: widget.canLeave,
+        actions: widget.barActions,
+        // The heading of the page is the one below.
+        excludeHeaderSemantics: true,
         title: switch (step) {
           null => null,
           (final step, final count) => StepDots(
@@ -73,7 +112,12 @@ class StepPage extends StatelessWidget {
                   children: [
                     Semantics(
                       header: true,
-                      child: WholeText(heading, style: texts.headlineSmall),
+                      namesRoute: true,
+                      liveRegion: _isLate,
+                      child: WholeText(
+                        widget.heading,
+                        style: texts.headlineSmall,
+                      ),
                     ),
                     if (intro case final intro?)
                       Padding(
@@ -86,7 +130,7 @@ class StepPage extends StatelessWidget {
                     for (final child in children)
                       Padding(
                         padding: const EdgeInsets.only(top: Gaps.xl),
-                        child: child,
+                        child: ReadInOrder(child: child),
                       ),
                   ],
                 ),

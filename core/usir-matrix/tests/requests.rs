@@ -2,17 +2,17 @@
 
 //! What the client makes of a homeserver's answers, against a small server
 //! in the test: no request is retried inside, errors keep the server's code,
-//! with a code of our own only for a refused restricted join, a login sends
-//! the client nowhere else, no message leaves in the clear because the server
-//! hides that a room is encrypted, a sync can be given up as long as nothing
-//! of the answer is there, and rooms that the server's list no longer has are
-//! gone.
+//! with a code of our own only for a refused restricted join and for a
+//! message that never left, a login sends the client nowhere else, no message
+//! leaves in the clear because the server hides that a room is encrypted, a
+//! sync can be given up as long as nothing of the answer is there, and rooms
+//! that the server's list no longer has are gone.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde_json::json;
@@ -28,8 +28,11 @@ const VERSIONS: &str =
 
 const NOT_FOUND: &str = r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#;
 
-/// The status and the body for a request line.
+/// The status and the body for a request line; [`NO_ANSWER`] breaks the
+/// connection off.
 type Answers = dyn Fn(&str) -> (u16, &'static str) + Send + Sync;
+
+const NO_ANSWER: (u16, &str) = (0, "");
 
 /// Writes the answer to a request line itself.
 type Writes = dyn Fn(&str, &mut TcpStream) -> io::Result<()> + Send + Sync;
@@ -39,6 +42,9 @@ type Writes = dyn Fn(&str, &mut TcpStream) -> io::Result<()> + Send + Sync;
 struct TestServer {
     url: String,
     requests: Arc<AtomicUsize>,
+    stopped: Arc<AtomicBool>,
+    /// Takes the connections until the server is stopped.
+    listening: Option<JoinHandle<()>>,
 }
 
 impl TestServer {
@@ -48,9 +54,9 @@ impl TestServer {
     }
 
     fn new(answers: Arc<Answers>, counted: &'static str) -> Self {
-        let whole = move |request: &str, stream: &mut TcpStream| {
-            let (status, body) = answers(request);
-            stream.write_all(written(status, body).as_bytes())
+        let whole = move |request: &str, stream: &mut TcpStream| match answers(request) {
+            NO_ANSWER => Ok(()),
+            (status, body) => stream.write_all(written(status, body).as_bytes()),
         };
         Self::writing(Arc::new(whole), counted)
     }
@@ -59,17 +65,36 @@ impl TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         let requests = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&requests);
-        thread::spawn(move || {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (count, stop) = (Arc::clone(&requests), Arc::clone(&stopped));
+        let listening = thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else {
                     return;
                 };
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 let (writes, count) = (Arc::clone(&writes), Arc::clone(&count));
                 thread::spawn(move || answer(stream, &*writes, counted, &count));
             }
         });
-        Self { url, requests }
+        Self {
+            url,
+            requests,
+            stopped,
+            listening: Some(listening),
+        }
+    }
+
+    /// From now on nobody can connect any more.
+    fn stop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // The thread waits for a connection, so it gets one more.
+        let address = self.url.strip_prefix("http://").expect("an address");
+        drop(TcpStream::connect(address));
+        let listening = self.listening.take().expect("it runs");
+        listening.join().expect("the server ends");
     }
 
     fn requests(&self) -> usize {
@@ -77,52 +102,52 @@ impl TestServer {
     }
 }
 
-/// An answer as it goes over the network.
+/// An answer as it goes over the network. It is the last one of its
+/// connection.
 fn written(status: u16, body: &str) -> String {
     let length = body.len();
-    format!("HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}")
+    format!(
+        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+    )
 }
 
-/// Answers the requests of one connection until the client closes it.
+/// Answers one request and closes the connection, so that the client has
+/// none left once the server is stopped.
 fn answer(stream: TcpStream, writes: &Writes, counted: &str, count: &AtomicUsize) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut length = 0;
     loop {
-        let mut request_line = String::new();
-        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 {
             return;
         }
-        let mut length = 0;
-        loop {
-            let mut header = String::new();
-            if reader.read_line(&mut header).unwrap_or(0) == 0 {
-                return;
-            }
-            if header == "\r\n" {
-                break;
-            }
-            if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
-                length = value.trim().parse().unwrap_or(0);
-            }
+        if header == "\r\n" {
+            break;
         }
-        let mut request_body = vec![0; length];
-        if reader.read_exact(&mut request_body).is_err() {
-            return;
-        }
-        let done = if request_line.contains("/_matrix/client/versions") {
-            writer.write_all(written(200, VERSIONS).as_bytes())
-        } else {
-            if request_line.contains(counted) {
-                count.fetch_add(1, Ordering::SeqCst);
-            }
-            writes(&request_line, &mut writer)
-        };
-        if done.is_err() {
-            return;
+        if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
         }
     }
+    let mut request_body = vec![0; length];
+    if reader.read_exact(&mut request_body).is_err() {
+        return;
+    }
+    // The client may be gone.
+    let _ = if request_line.contains("/_matrix/client/versions") {
+        writer.write_all(written(200, VERSIONS).as_bytes())
+    } else {
+        if request_line.contains(counted) {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        writes(&request_line, &mut writer)
+    };
 }
 
 /// A client with a restored session on `server`, whose stores live in `dir`.
@@ -552,6 +577,92 @@ fn a_late_answer_does_not_let_a_message_out_in_the_clear() {
         });
         assert_eq!(refused.code, codes::KEY_RULE_MISSING);
         assert_eq!(server.requests(), 0, "a message went out in the clear");
+    });
+}
+
+/// A message counts as not sent only when nothing of it can be with the
+/// server: there was no connection, or already the question that comes before
+/// it had no answer. When the connection breaks off under the message itself,
+/// the server may have it.
+#[test]
+fn messages_without_a_connection_were_not_sent() {
+    usir_testkit::block_on(async {
+        let broken = Arc::new(AtomicBool::new(false));
+        let breaks_off = Arc::clone(&broken);
+        let answers = move |request: &str| {
+            if breaks_off.load(Ordering::SeqCst) {
+                NO_ANSWER
+            } else if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let mut server = TestServer::new(Arc::new(answers), "/send/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (client, room) = joined_with(KeyRule::Unencrypted, &server, &dir).await;
+        let not_sent = (ErrorKind::Network, codes::NOT_SENT.to_owned());
+
+        // The client asks whether the room is encrypted, and learns nothing.
+        broken.store(true, Ordering::SeqCst);
+        let error = refused(&client, &room).await;
+        assert_eq!((error.kind, error.code), not_sent);
+        assert_eq!(server.requests(), 0);
+
+        // It learns that the room is not encrypted; this server refuses the
+        // message.
+        broken.store(false, Ordering::SeqCst);
+        assert_eq!(refused(&client, &room).await.kind, ErrorKind::NotFound);
+        assert_eq!(server.requests(), 1);
+
+        broken.store(true, Ordering::SeqCst);
+        let error = refused(&client, &room).await;
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert_ne!(error.code, codes::NOT_SENT, "the server got the message");
+        assert_eq!(server.requests(), 2);
+
+        server.stop();
+        let error = refused(&client, &room).await;
+        assert_eq!((error.kind, error.code), not_sent);
+        assert_eq!(server.requests(), 2);
+    });
+}
+
+/// The deletion of a message goes out with a name made from the message, so
+/// that the server takes a repetition for the deletion it already has. It
+/// needs no key rule.
+#[test]
+fn a_repeated_deletion_is_the_same_one() {
+    usir_testkit::block_on(async {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&asked);
+        let answers = move |request: &str| {
+            if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
+            } else if request.contains("/redact/") {
+                requests.lock().expect("requests").push(request.to_owned());
+                (200, r#"{"event_id":"$deletion"}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let server = TestServer::new(Arc::new(answers), "/redact/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = RoomId::new("!room:example.org");
+        client.join(&room).await.expect("join the room");
+        for message in ["$message", "$message", "$other"] {
+            let deleted = client.redact(&room, &EventId::new(message)).await;
+            assert_eq!(deleted, Ok(()));
+        }
+        assert_eq!(server.requests(), 3);
+        let asked = asked.lock().expect("requests");
+        let [first, again, other] = asked.as_slice() else {
+            panic!("three requests expected: {asked:?}");
+        };
+        assert!(first.starts_with("PUT /_matrix/client/v3/rooms/"), "{first}");
+        assert_eq!(first, again);
+        assert_ne!(first, other);
     });
 }
 

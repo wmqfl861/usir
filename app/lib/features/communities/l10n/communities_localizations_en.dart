@@ -825,6 +825,15 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesNobodyFound => 'Nobody found';
 
   @override
+  String get communitiesMention => 'Mention';
+
+  @override
+  String get communitiesMentionEveryone => 'Everyone';
+
+  @override
+  String get communitiesMentionNobody => 'There are no other members yet';
+
+  @override
   String get communitiesMe => 'You';
 
   @override

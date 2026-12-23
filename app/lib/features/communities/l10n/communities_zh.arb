@@ -1027,6 +1027,18 @@
   "@communitiesNobodyFound": {
     "description": "In place of the member list when nobody fits what the user looks for."
   },
+  "communitiesMention": "选择提醒的人",
+  "@communitiesMention": {
+    "description": "Title of the page where the user chooses whom a message mentions."
+  },
+  "communitiesMentionEveryone": "所有人",
+  "@communitiesMentionEveryone": {
+    "description": "First row of the page where the user chooses whom a message mentions."
+  },
+  "communitiesMentionNobody": "社群里还没有别的成员",
+  "@communitiesMentionNobody": {
+    "description": "In place of the members on the page where the user chooses whom a message mentions."
+  },
   "communitiesMe": "我",
   "@communitiesMe": {
     "description": "Beside the own name in the member list."

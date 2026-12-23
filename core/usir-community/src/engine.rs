@@ -118,8 +118,14 @@
 //! account's member events in the space and its channels, and again when the
 //! server put the global name there.
 //!
-//! Still to come: creating and previewing communities (WP3's `ServerApi`),
-//! and the unread counts of the channels (WP3's channel conversations).
+//! What takes the modules of the account's server (C3) it asks through WP3's
+//! [`ServerApi`]: to create a community ([`Engine::create`]), how much space
+//! the files of the members take ([`Engine::file_usage`]), whether another
+//! server answers ([`Engine::check_server`]), and what became of a community
+//! that the account is out of while no sync says why.
+//!
+//! Still to come: the unread counts of the channels (WP3's channel
+//! conversations).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -140,8 +146,8 @@ use usir_types::identity::{IdentityProvider, ShownIdentity};
 use usir_types::matrix::codes::{PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED, ROOM_CREATION_UNPROVEN};
 use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, RoomProfile, SyncItem, ToDeviceEvent};
 use usir_types::{
-    Archive, Clock, ErrorKind, EventId, MasterKey, MatrixGateway, Result, Rng, RoomCreation, RoomId, Timestamp, UserId,
-    UsirError,
+    Archive, Clock, CommunityRef, ErrorKind, EventId, MasterKey, MatrixGateway, Result, Rng, RoomCreation, RoomId,
+    ServerApi, Timestamp, UserId, UsirError,
 };
 
 use crate::codes::{ALREADY_MEMBER, BANNED, IDENTITY_CHANGED};
@@ -154,8 +160,8 @@ use crate::ops::{Changes, Unheard};
 use crate::retry::{RetryPolicy, with_retries};
 use crate::roles::Action;
 use crate::view::{
-    self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, Hint,
-    JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember, earlier,
+    self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityView, Context, Hint, JoinedVia,
+    MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember, earlier,
 };
 
 mod identity;
@@ -164,6 +170,7 @@ mod origin;
 mod outside;
 mod pins;
 mod profile;
+mod server;
 
 use identity::identity_changed;
 pub use identity::{DirectContacts, Registered};
@@ -171,6 +178,8 @@ pub use manage::{CONFIRM_WITHIN, Change, Effect};
 use origin::{Created, read_space};
 pub use pins::MAX_PINNED;
 use profile::{Look, OwnProfile};
+pub use server::FileUsage;
+use server::{Asked, Creation};
 
 /// The archive module of the engine's records. Each community has one keyed
 /// `space/` and the room ID of its space, with what the account knows of the
@@ -412,6 +421,9 @@ struct Followed {
     profile: OwnProfile,
     /// When this device sees to it that the account does.
     look: Look,
+    /// Whether this device asked what has become of the community, for an
+    /// account that is out of it ([`Engine::explain_an_end`]).
+    asked: Asked,
 }
 
 impl Followed {
@@ -431,12 +443,19 @@ impl Followed {
             pins: Changes::default(),
             profile: OwnProfile::default(),
             look: Look::default(),
+            asked: Asked::default(),
         }
     }
 
     fn refuse(&mut self, unheard: Vec<Unheard>) {
         self.refused
             .extend(unheard.into_iter().map(|u| (u.event_type, u.reason)));
+    }
+
+    /// When to ask what has become of the community, if nobody has said.
+    fn explain_at(&self, me: &UserId) -> Option<Timestamp> {
+        let unexplained = self.space.is_unexplained(me);
+        unexplained.then(|| self.asked.again_at.unwrap_or(Timestamp::UNIX_EPOCH))
     }
 
     /// The service account is likely to invite the member into channels now.
@@ -783,9 +802,28 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What an [`Engine`] works with, all of it for one logged-in account.
+pub struct Parts {
+    /// The account's device.
+    pub matrix: Arc<dyn MatrixGateway>,
+    /// The modules of the account's server.
+    pub server: Arc<dyn ServerApi>,
+    /// Tells who the people are that the engine hands keys to.
+    pub identity: Arc<dyn IdentityProvider>,
+    /// Who the user's direct chats say they are.
+    pub contacts: Arc<dyn DirectContacts>,
+    /// Where the engine keeps its records.
+    pub archive: Arc<dyn Archive>,
+    /// The clock.
+    pub clock: Arc<dyn Clock>,
+    /// Random numbers.
+    pub rng: Arc<dyn Rng>,
+}
+
 /// The communities of one logged-in account. See the module documentation.
 pub struct Engine {
     matrix: Arc<dyn MatrixGateway>,
+    server: Arc<dyn ServerApi>,
     identity: Arc<dyn IdentityProvider>,
     contacts: Arc<dyn DirectContacts>,
     archive: Arc<dyn Archive>,
@@ -799,23 +837,25 @@ pub struct Engine {
     /// the same invitation. A batch takes [`Self::ops`] only to note
     /// something, never the other way round.
     batches: OpLock<()>,
+    /// The community that the user set out to create, one at a time.
+    creation: OpLock<Option<Creation>>,
 }
 
 impl Engine {
-    /// An engine for the account `me`, logged in on `matrix`, keeping its
-    /// records in `archive`. `identity` tells who the people are it hands
-    /// keys to, and `contacts` who the user's direct chats say they are.
-    pub fn new(
-        matrix: Arc<dyn MatrixGateway>,
-        identity: Arc<dyn IdentityProvider>,
-        contacts: Arc<dyn DirectContacts>,
-        archive: Arc<dyn Archive>,
-        clock: Arc<dyn Clock>,
-        rng: Arc<dyn Rng>,
-        me: UserId,
-    ) -> Self {
+    /// An engine for the account `me`.
+    pub fn new(parts: Parts, me: UserId) -> Self {
+        let Parts {
+            matrix,
+            server,
+            identity,
+            contacts,
+            archive,
+            clock,
+            rng,
+        } = parts;
         Self {
             matrix,
+            server,
             identity,
             contacts,
             archive,
@@ -825,6 +865,7 @@ impl Engine {
             inner: Mutex::new(Inner::default()),
             ops: OpLock::new(()),
             batches: OpLock::new(()),
+            creation: OpLock::new(None),
         }
     }
 
@@ -908,9 +949,9 @@ impl Engine {
         self.finish(updates).await
     }
 
-    /// Starts following a community the account is in, for example one it
-    /// has just created. If the server has not joined the owner to the new
-    /// space yet, the owner's join event brings the space in later.
+    /// Starts following a community the account is in. If its server has not
+    /// joined the account to the space yet, the join event brings the space
+    /// in later.
     pub async fn adopt(&self, community: CommunityRef) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let space = community.space_id.clone();
@@ -931,6 +972,12 @@ impl Engine {
             self.matrix.join_via(&space, &via)
         })
         .await?;
+        self.enter(community).await
+    }
+
+    /// The account has just come to be in `community`: follows it.
+    async fn enter(&self, community: CommunityRef) -> Result<Vec<Update>> {
+        let space = community.space_id.clone();
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Join);
         // Read again on the next event of the space if it cannot be now.
@@ -1171,19 +1218,21 @@ impl Engine {
     /// Joins the chat channels whose 24-hour fallback is due, without their
     /// history, tries again the invitations and joins that failed for a
     /// passing reason, shows the account with its nickname where it does not
-    /// show so, and goes on with the channel invitations this device
-    /// started for members the waiting list still names, after another look
-    /// at who they are: after a restart straight away, a minute after the
-    /// network or the rate limits stopped them, after midnight UTC when the
-    /// budget of system files was spent, and after a wait that doubles up to
-    /// a day for other reasons. While another batch of invitations runs it
-    /// leaves those to a later call. Run it at [`Engine::next_deadline`];
-    /// the invitations can take minutes, during which [`Engine::handle`] may
-    /// run beside it.
+    /// show so, asks what has become of a community that the account is out
+    /// of while nobody said why, and goes on with the channel invitations
+    /// this device started for members the waiting list still names, after
+    /// another look at who they are: after a restart straight away, a minute
+    /// after the network or the rate limits stopped them, after midnight UTC
+    /// when the budget of system files was spent, and after a wait that
+    /// doubles up to a day for other reasons. While another batch of
+    /// invitations runs it leaves those to a later call. Run it at
+    /// [`Engine::next_deadline`]; the invitations can take minutes, during
+    /// which [`Engine::handle`] may run beside it.
     pub async fn tick(&self) -> Result<Vec<Update>> {
         let now = self.clock.now();
         let mut updates = self.catch_up_all(now).await?;
         updates.extend(self.look_over_profiles(now).await?);
+        updates.extend(self.explain_an_end(now).await?);
         updates.extend(self.go_on_inviting(now).await?);
         self.finish(updates).await
     }
@@ -1219,11 +1268,11 @@ impl Engine {
     }
 
     /// When [`Engine::tick`] has something to do next: the earliest 24-hour
-    /// fallback, retry, nickname to show or invitation to go on with, still
-    /// ahead or due. It changes with every call of the engine and once a
-    /// batch of invitations ends, during which the invitations to go on with
-    /// do not count: another call of `tick` may then run beside the one that
-    /// sends them.
+    /// fallback, retry, nickname to show, question to ask or invitation to
+    /// go on with, still ahead or due. It changes with every call of the
+    /// engine and once a batch of invitations ends, during which the
+    /// invitations to go on with do not count: another call of `tick` may
+    /// then run beside the one that sends them.
     pub fn next_deadline(&self) -> Option<Timestamp> {
         let now = self.clock.now();
         let idle = self.batches.try_lock().is_some();
@@ -1240,6 +1289,7 @@ impl Engine {
             .map(|(at, _)| at)
             .chain(inner.retry_at)
             .chain(inner.followed.values().filter_map(|f| f.look.at))
+            .chain(inner.followed.values().filter_map(|f| f.explain_at(&self.me)))
             .chain(inviting.into_iter().map(|d| d.at))
             .chain(inner.closings.values().map(|p| p.received.saturating_add(RETRY_AFTER)))
             .min()
@@ -2625,6 +2675,11 @@ impl Engine {
 
     // -- state ----------------------------------------------------------------
 
+    /// The community as the account knows it, if the engine follows it.
+    fn community(&self, space: &RoomId) -> Option<CommunityRef> {
+        self.lock().followed.get(space).map(|f| f.community.clone())
+    }
+
     fn follow(&self, community: CommunityRef) {
         let mut inner = self.lock();
         let space = community.space_id.clone();
@@ -2682,6 +2737,7 @@ impl Engine {
             previous: None,
             undone: None,
             gone: false,
+            unexplained: false,
         });
         if membership != Membership::Invite {
             inner.invitations.remove(space);
@@ -2696,6 +2752,7 @@ impl Engine {
         member.reason = None;
         member.undone = None;
         member.gone = false;
+        member.unexplained = false;
         if membership == Membership::Join {
             inner.own_joins_put_off.remove(space);
             Self::new_membership_period(f, &mut inner.gave_up, now);

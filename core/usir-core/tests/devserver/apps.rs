@@ -140,10 +140,7 @@ impl App {
     }
 
     async fn join(&self, community: &CommunityRef) {
-        let community = usir_community::CommunityRef {
-            server_name: community.server_name.clone(),
-            space_id: community.space_id.clone(),
-        };
+        let community = community.clone();
         let joined = self.online.with(|modules| async move {
             let communities = modules.communities;
             let updates = communities.engine().await.join(community).await?;
@@ -193,14 +190,15 @@ fn two_apps_chat_and_share_a_community() {
             retention_days: None,
         };
         let created = alice.online.with(|modules| async move {
-            let server = modules.login.server;
-            server.create_community(&new, &random_name::<10>()).await
+            let communities = modules.communities;
+            let (community, updates) = communities.engine().await.create(new).await?;
+            communities.tell(updates);
+            Ok(community)
         });
         let community = created.await.unwrap();
-        for (app, role) in [(&alice, Role::Owner), (&bob, Role::Member)] {
-            app.join(&community).await;
-            app.has_community(&community, role).await;
-        }
+        alice.has_community(&community, Role::Owner).await;
+        bob.join(&community).await;
+        bob.has_community(&community, Role::Member).await;
 
         // Bob's app is closed for a while.
         drop(bob);
