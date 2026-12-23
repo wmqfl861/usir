@@ -504,4 +504,139 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String accountErrorReauthOtherThan(String service, String email) {
     return '刚才登录的不是这个账号用的 $service 账号，请用 $email 登录。';
   }
+
+  @override
+  String get accountNoticeLoggedOut => '你退出了登录，现在只能看';
+
+  @override
+  String get accountNoticeLogInAgain => '要重新登录，才能收发消息';
+
+  @override
+  String get accountNoticeDeviceGone => '账号不在这台手机上登录了，现在只能看';
+
+  @override
+  String get accountNoticeDeleted => '账号已经注销，留下的记录只能看';
+
+  @override
+  String get accountNoticeSuspended => '账号被暂停了，只能收，不能发';
+
+  @override
+  String get accountNoticeTakeoverEnded => '上次登录没有做完，现在只能看';
+
+  @override
+  String get accountNoNetwork => '没有网络，连上以后自动收发消息';
+
+  @override
+  String get accountServerSilent => '连不上你的服务器，正在重试';
+
+  @override
+  String get accountConnecting => '正在连接服务器';
+
+  @override
+  String get accountLogInAgain => '重新登录';
+
+  @override
+  String get accountLoggedOutHeading => '你退出了登录';
+
+  @override
+  String get accountLoggedOutText => '聊天记录还在这台手机上，只能看。重新登录以后，就能接着收发消息。';
+
+  @override
+  String get accountLogInAgainHeading => '要重新登录一次';
+
+  @override
+  String get accountLogInAgainText =>
+      '服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了。聊天记录都还在，登录以后接着用。不要删掉 App：删了，记录就没有了。';
+
+  @override
+  String get accountDeviceGoneHeading => '账号不在这台手机上了';
+
+  @override
+  String get accountDeviceGoneText =>
+      '多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。';
+
+  @override
+  String get accountDeviceGoneNotYou => '都不是你做的？';
+
+  @override
+  String accountDeviceGoneNotYouText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。',
+      'other': '登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。',
+    });
+    return '那就有人进了你的账号。马上在这里重新登录，让那台手机退出。$_temp0';
+  }
+
+  @override
+  String get accountDeletedHeading => '账号已经注销';
+
+  @override
+  String get accountDeletedText =>
+      '这个账号不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。';
+
+  @override
+  String get accountSuspendedHeading => '账号被暂停了';
+
+  @override
+  String get accountSuspendedText =>
+      '服务器的运营者暂停了这个账号。它还能收到消息，但是不能发消息，也不能加入社群。重新登录没有用。';
+
+  @override
+  String get accountAppeal => '可以申诉';
+
+  @override
+  String get accountAppealOfficial =>
+      '从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。';
+
+  @override
+  String get accountAppealOwn =>
+      '这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。';
+
+  @override
+  String get accountAppealKeep => '这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。';
+
+  @override
+  String get accountAppealHow => '看理由和申诉的办法';
+
+  @override
+  String get accountTakeoverEndedHeading => '上次登录没有做完';
+
+  @override
+  String get accountTakeoverEndedText =>
+      '账号还在另一台手机上，那边一切照旧。App 关得太久，或者那台手机停掉了这次登录，就会这样。这台手机上的聊天记录还在，只能看。';
+
+  @override
+  String get accountLogInAgainMethod => '登录方式';
+
+  @override
+  String get accountLogInAgainCode => '点“重新登录”，验证码就发到这里。';
+
+  @override
+  String get accountLogInAgainStoredKey => '密钥还在这台手机上，不用输入 12 个词。';
+
+  @override
+  String get accountLogInAgainBackup => '要用 12 个词、密钥文件，或者这个账号的备份文件。';
+
+  @override
+  String get accountLogInWithBackup => '用 12 个词或者密钥文件登录';
+
+  @override
+  String get accountErrorGone => '服务器上已经没有原来的账号了，不能再登录。手机上的聊天记录没有动，还能看。';
+
+  @override
+  String accountErrorNotSameAccount(String service) {
+    return '刚才登录的不是原来那个 $service 账号，或者原来的账号已经注销了。手机上的内容没有变。';
+  }
+
+  @override
+  String accountErrorWayClosed(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': '用邮箱',
+      'phone': '用手机号',
+      'google': '用 Google 账号',
+      'apple': '用 Apple 账号',
+      'other': '这样',
+    });
+    return '这台服务器不再接受$_temp0登录，这个账号又没有别的登录方式。请联系服务器的运营者。';
+  }
 }

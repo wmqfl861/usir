@@ -9,13 +9,13 @@ import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../account/account_banner.dart';
 import '../account/login_texts.dart';
 import '../keys/account_backup.dart';
 import '../keys/key_file_check_page.dart';
 import '../keys/key_file_page.dart';
 import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
-import '../messages/l10n/messages_localizations.dart';
 import '../recovery/recovery_page.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_page.dart';
@@ -33,11 +33,7 @@ class AccountAndBackupPage extends StatelessWidget {
       builder: (context, security) => LoginGuardValue(
         builder: (context, login) => UsirPage(
           title: SecurityLocalizations.of(context).securityAccount,
-          banner: readOnly
-              ? StatusBanner(
-                  text: MessagesLocalizations.of(context).messagesReadOnly,
-                )
-              : null,
+          banner: const AccountBanner(),
           children: [
             ?LoginGuardWarning.of(login),
             if (login.login case final identity?)
@@ -119,19 +115,18 @@ class _LoginSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = SecurityLocalizations.of(context);
-    final (method, account) = switch (identity) {
-      LoginIdentity_Email(:final address) => (LoginMethod.email, address),
-      LoginIdentity_Phone(:final number) => (LoginMethod.phone, number),
-      LoginIdentity_Google(:final email) => (LoginMethod.google, email),
-      LoginIdentity_Apple(:final email) => (LoginMethod.apple, email),
-      LoginIdentity_Key() => (LoginMethod.key, texts.securityLoginKey),
-    };
+    final (method, account) = loginOf(identity);
     final hasCodes = method == LoginMethod.email || method == LoginMethod.phone;
     final guard = state.guard;
     return Section(
       title: texts.securityLogin,
       children: [
-        SectionRow(title: loginMethodName(context, method), subtitle: account),
+        SectionRow(
+          title: loginMethodName(context, method),
+          subtitle: method == LoginMethod.key
+              ? texts.securityLoginKey
+              : account,
+        ),
         // The server tells nothing about it once the account can only be read.
         if (hasCodes && !readOnly && (guard?.available ?? true))
           SectionRow(

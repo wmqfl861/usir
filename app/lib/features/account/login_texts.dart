@@ -57,6 +57,16 @@ String loginMethodNames(BuildContext context, Iterable<LoginMethod> methods) =>
         .map((method) => loginMethodName(context, method))
         .join(AccountLocalizations.of(context).accountListComma);
 
+/// How an account logs in, and with which address or whose account there, as
+/// far as that is known.
+(LoginMethod, String?) loginOf(LoginIdentity identity) => switch (identity) {
+  LoginIdentity_Email(:final address) => (LoginMethod.email, address),
+  LoginIdentity_Phone(:final number) => (LoginMethod.phone, number),
+  LoginIdentity_Google(:final email) => (LoginMethod.google, email),
+  LoginIdentity_Apple(:final email) => (LoginMethod.apple, email),
+  LoginIdentity_Key() => (LoginMethod.key, null),
+};
+
 /// The way of logging in with an account of [service].
 LoginMethod serviceMethod(LoginService service) => switch (service) {
   LoginService.google => LoginMethod.google,
@@ -166,5 +176,46 @@ String serviceErrorText(
       name,
     ),
     _ => logInErrorText(context, error, serviceMethod(service)),
+  };
+}
+
+/// [startErrorText] for logging in again to the account that was on this
+/// phone, which has no other way of logging in than [method].
+String startAgainErrorText(
+  BuildContext context,
+  UsirError error,
+  LoginMethod method,
+) => error.code == UsirErrorCodes.authMethodDisabled
+    ? AccountLocalizations.of(context).accountErrorWayClosed(method.name)
+    : startErrorText(context, error, method);
+
+/// What to tell the user when logging in again with [method] to the account
+/// that was on this phone failed. No other way of logging in is suggested,
+/// as it has none, and an error about signing up means that it is gone.
+String logInAgainErrorText(
+  BuildContext context,
+  UsirError error,
+  LoginMethod method,
+) {
+  final texts = AccountLocalizations.of(context);
+  final service = switch (method) {
+    LoginMethod.google => serviceName(context, LoginService.google),
+    LoginMethod.apple => serviceName(context, LoginService.apple),
+    LoginMethod.email || LoginMethod.phone || LoginMethod.key => null,
+  };
+  return switch (error.code) {
+    LoginErrorCodes.otherAccount when service != null =>
+      texts.accountErrorNotSameAccount(service),
+    LoginErrorCodes.otherAccount ||
+    UsirErrorCodes.authMethodDisabled ||
+    UsirErrorCodes.authInviteCodeRequired => texts.accountErrorGone,
+    LoginErrorCodes.serviceFailed when service != null =>
+      texts.accountErrorReauthFailed(service),
+    UsirErrorCodes.authOidcTokenInvalid || UsirErrorCodes.authOidcNonceMismatch
+        when service != null =>
+      texts.accountErrorReauthAnswer(service),
+    LoginErrorCodes.invalidInput when service != null =>
+      texts.accountErrorServiceExpired,
+    _ => logInErrorText(context, error, method),
   };
 }

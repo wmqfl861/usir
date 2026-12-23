@@ -7,6 +7,7 @@ import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../messages/blocked_page.dart';
 import '../messages/chat_texts.dart';
@@ -42,7 +43,7 @@ class PrivacyPage extends StatelessWidget {
     final api = CoreScope.of(context).settings();
     return UsirPage(
       title: texts.mePrivacy,
-      banner: readOnly ? StatusBanner(text: chatTexts.messagesReadOnly) : null,
+      banner: const AccountBanner(),
       children: [
         // Without a word from the server nobody knows that it has no relay.
         CoreValue(

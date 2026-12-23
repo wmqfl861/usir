@@ -26,9 +26,9 @@ class KeyPage extends StatelessWidget {
     final texts = KeysLocalizations.of(context);
     final server = draft.server;
     final takesNew = server.signUpMethods.contains(LoginMethod.key);
-    final asksForCode = takesNew && server.inviteCodeRequired;
+    final asksForCode = takesNew && draft.asksForInviteCode;
     return ListenableBuilder(
-      listenable: draft.inviteCode,
+      listenable: Listenable.merge([draft.inviteCode]),
       builder: (context, _) => StepPage(
         heading: texts.keysHeading,
         intro: texts.keysIntro,

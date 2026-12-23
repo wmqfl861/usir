@@ -26,6 +26,9 @@ abstract final class KeyErrorCodes {
 
   /// The account was deleted.
   static const deactivated = 'M_USER_DEACTIVATED';
+
+  /// The messages on this phone are of another account.
+  static const otherAccount = 'USIR_LOGIN_OTHER_ACCOUNT';
 }
 
 /// Whether a backup that turned out to be [check] opens the account: now, or
@@ -56,6 +59,7 @@ String keyErrorText(
     KeyErrorCodes.waiting => texts.keysErrorWaiting,
     KeyErrorCodes.newer => texts.keysNewer,
     KeyErrorCodes.deactivated => texts.keysErrorDeleted,
+    KeyErrorCodes.otherAccount => texts.keysErrorOtherAccount,
     _ => errorText(context, error),
   };
 }
