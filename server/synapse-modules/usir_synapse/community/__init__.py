@@ -17,6 +17,10 @@ message content.
   community was dissolved while it waited, with a to-device message.
 - ``joins``: how many members a community takes and how many communities an account is in.
 - ``crossings``: an invitation and the invited user's own join do not cross.
+- ``departures``: who is out of another server's community leaves its channels as well.
+- ``removals``, ``reminders``: the server of a removed member can make sense of the
+  removal, and is told again when it does not know of it.
+- ``held_back``: a message goes out as soon as it is its turn.
 - ``restricted_joins``: joining a channel takes no longer the more members it has.
 - ``withdrawals``: tells a community's server that someone here took back an application.
 - ``http``: ``POST /_usir/client/v1/communities``.
@@ -41,10 +45,18 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.tunables import TunableError
-from usir_synapse.community import crossings, held_back, restricted_joins, withdrawals
+from usir_synapse.community import (
+    crossings,
+    held_back,
+    reminders,
+    removals,
+    restricted_joins,
+    withdrawals,
+)
 from usir_synapse.community import events as ev
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
+from usir_synapse.community.departures import Departures
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.joins import JoinLimits
 from usir_synapse.community.matrix import ModuleRooms
@@ -175,6 +187,9 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             later=ctx.tasks.later,
         )
+        self.departures = Departures(
+            self.rooms, self.remote.classify, clock_ms=ctx.clock_ms, later=ctx.tasks.later
+        )
         self.joins = JoinLimits(
             self.rooms,
             self.store,
@@ -187,6 +202,7 @@ class Community:
             recheck=lambda space_id, user_id: self.reconciler.schedule(
                 space_id, Scope(members={user_id})
             ),
+            left_elsewhere=self.departures.out,
         )
         self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.reconciler = Reconciler(
@@ -323,6 +339,14 @@ class Community:
         )
         withdrawals.install(ctx.api, ctx.service.user_id, ctx.policy.server_allowed)
         held_back.install(ctx.api)
+        removals.install(ctx.api, self.of_community)
+        reminders.install(
+            ctx.api,
+            self.rooms_with,
+            server_allowed=ctx.policy.server_allowed,
+            clock_ms=ctx.clock_ms,
+            later=ctx.tasks.later,
+        )
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
             on_new_event=self.callbacks.on_new_event,
@@ -400,6 +424,23 @@ class Community:
         content = ev.Dissolved(self.ctx.clock_ms()).content()
         await self.rooms.send_state(self.ctx.service.user_id, space_id, ev.DISSOLVED, "", content)
         self.reconciler.schedule(space_id, Scope(settings=True))
+
+    async def of_community(self, room_id: str) -> bool:
+        """Whether a room is a space or a channel, of this server or of another one."""
+        if self.reconciler.space_of(room_id) is not None:
+            return True
+        return await self.remote.classify(room_id) is not None
+
+    async def rooms_with(self, room_id: str) -> list[str]:
+        """The space of the community that a room is of and, after it, the other rooms in
+        which this server's users take people out: all channels of a community of this
+        server, which the service account keeps, none of another server's."""
+        space_id = self.reconciler.space_of(room_id)
+        if space_id is not None:
+            channels = self.reconciler.channel_spaces.items()
+            return [space_id, *(channel for channel, space in channels if space == space_id)]
+        room = await self.remote.classify(room_id)
+        return [] if room is None or room.space_id is None else [room.space_id]
 
     async def classify(self, room_id: str) -> RoomClass | None:
         """Rooms of this server's communities, from the reconciler's records. Copies of
