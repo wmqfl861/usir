@@ -59,54 +59,11 @@ jobs:
         working-directory: server/directory
         run: cargo deny --locked check advisories
 
-  probe:
-    name: probe
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: what the upstreams publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          words='security|vulnerab|CVE-[0-9]|GHSA-|RUSTSEC-'
-          for r in element-hq/synapse element-hq/sygnal matrix-org/sygnal caddyserver/caddy coturn/coturn valkey-io/valkey; do
-            echo "::group::$r advisories"
-            gh api "repos/$r/security-advisories?per_page=100" > a.json 2> a.err; echo "exit $?"; head -c 300 a.err
-            jq -r 'if type=="array" then (length|tostring), (.[] | [.ghsa_id, .cve_id, .state, .severity, .published_at, (.vulnerabilities|map((.package.ecosystem//"-")+":"+(.package.name//"-")+" ["+(.vulnerable_version_range//"-")+"] patched ["+(.patched_versions//"-")+"]")|join(" ;; ")), .summary[0:90]] | @tsv) else . end' a.json | head -110
-            echo "::endgroup::"
-            echo "::group::$r releases"
-            gh api "repos/$r/releases?per_page=40" > r.json 2> r.err; echo "exit $?"; head -c 300 r.err
-            jq -r '.[] | [.tag_name, .name, .published_at, (.prerelease|tostring), (.body|length|tostring)] | @tsv' r.json
-            echo "::endgroup::"
-            echo "::group::$r lines about security"
-            jq -r --arg w "$words" '.[] | .tag_name as $t | (.body//"") | split("\n")[] | select(test($w;"i")) | $t+" | "+.[0:260]' r.json | head -120
-            echo "::endgroup::"
-          done
-          echo "::group::GitHub's advisory database"
-          gh api "/advisories?ecosystem=pip&affects=matrix-synapse@1.167.0&per_page=50" > g.json; echo "exit $?"
-          jq -r '.[] | [.ghsa_id, .type, .severity, .published_at, .github_reviewed_at, .summary[0:100]] | @tsv' g.json
-          gh api "/advisories?ecosystem=pip&affects=matrix-synapse&per_page=10" --jq '.[] | [.ghsa_id, .published_at, .github_reviewed_at, (.vulnerabilities|map(.vulnerable_version_range)|join(";"))] | @tsv'
-          gh api "/advisories?ecosystem=go&affects=github.com/caddyserver/caddy/v2&per_page=10" --jq '.[] | [.ghsa_id, .published_at, .github_reviewed_at, (.vulnerabilities|map(.vulnerable_version_range)|join(";"))] | @tsv'
-          echo "::endgroup::"
-          echo "::group::OSV"
-          curl -sS -X POST https://api.osv.dev/v1/query -d '{"version":"1.167.0","package":{"name":"matrix-synapse","ecosystem":"PyPI"}}' > o.json; echo "exit $?"
-          jq -r '(.vulns//[])[] | [.id, (.aliases//[]|join(",")), .published, (.summary//"")[0:100]] | @tsv' o.json
-          curl -sS -X POST https://api.osv.dev/v1/query -d '{"version":"1.160.0","package":{"name":"matrix-synapse","ecosystem":"PyPI"}}' | jq -r '(.vulns//[])[] | [.id, (.aliases//[]|join(",")), .published, (.summary//"")[0:100]] | @tsv'
-          curl -sS -X POST https://api.osv.dev/v1/query -d '{"version":"2.11.9","package":{"name":"github.com/caddyserver/caddy/v2","ecosystem":"Go"}}' | jq -r '(.vulns//[])[] | [.id, .published, (.summary//"")[0:100]] | @tsv'
-          echo "::endgroup::"
-          echo "::group::PostgreSQL"
-          curl -sSL https://www.postgresql.org/versions.json | jq -c '.[] | select(.supported)'
-          curl -sSL https://www.postgresql.org/support/security/18/ | sed 's/<[^>]*>/ /g' | grep -vE '^\s*$' | sed -n '1,120p'
-          docker buildx imagetools inspect postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d --format '{{json .Image}}' | jq -r 'to_entries[] | [.key, ((.value.config.Env//[])|map(select(test("VERSION")))|join(" "))] | @tsv'
-          echo "::endgroup::"
-          python3 -V; python3 -c 'import yaml; print("yaml", yaml.__version__)'
-
   report:
     name: report
     needs: rust
     # A job that ran into its time limit ends as cancelled, not failed.
-    if: false
+    if: ${{ !cancelled() && needs.rust.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
