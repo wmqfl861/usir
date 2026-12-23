@@ -9,19 +9,24 @@
 # operator then puts something on it. Then the second server moves to a third fresh
 # machine from its backup, and the first comes back from one on its own machine,
 # goes on without its directory and with the website under its own name, and at last
-# with the directory again and without a website.
+# with the directory again and without a website. All of this is installed from a release
+# with the project's signature (docs/adr/0022-signed-server-releases.md), and when the
+# next one is out, the first server upgrades to it.
 #
 #   tests/e2e/wp1/two_servers.sh [--systems "ubuntu:24.04 ubuntu:24.04"] [--keep]
 #
 # A machine is a container with systemd as its first process and only what a new
 # server has: no Docker, no age, no source. The command is the documented one:
-# curl fetches install.sh, which fetches the source, installs Docker from Docker's
-# apt repository, pulls and builds the images, has a certificate issued and checks
-# itself. Three things around the machines are stand-ins, all in one container
-# ("internet"), which the test's network finds under their names:
+# curl fetches install.sh, which fetches the newest release and checks its signature,
+# installs Docker from Docker's apt repository, pulls and builds the images, has a
+# certificate issued and checks itself. Three things around the machines are stand-ins,
+# all in one container ("internet"), which the test's network finds under their names:
 #
-# - raw.githubusercontent.com, api.github.com and codeload.github.com hand out this
-#   checkout, uncommitted changes of tracked files included, as the branch main;
+# - GitHub hands out this checkout, uncommitted changes of tracked files included, as the
+#   branch main and as two releases, one after the other. Nobody here has the project's
+#   keys, so these are signed with keys made for this run, and the install.sh on main has
+#   their public halves (tools/release/trial_release.py): its check of the signature is
+#   the real one;
 # - acme-v02.api.letsencrypt.org is the ACME server in Caddy, whose certificates come
 #   from a root made for this run. Like Let's Encrypt it connects to the domain's
 #   ports 80 and 443 before it issues one. So is acme-staging-v02, where Caddy tries
@@ -39,9 +44,9 @@
 # second. install.sh supports debian:12, debian:13, ubuntu:22.04 and ubuntu:24.04.
 # --keep: leave everything running at the end, for a look at it; the next run clears it.
 #
-# Needs Docker with privileged containers, about 20 GB of disk and 15 minutes, of which
-# compiling the directory takes the first machine a few. Behind
-# a proxy that re-terminates TLS, USIR_BUILD_CA names its CA bundle, as for
+# Needs Docker with privileged containers, Python with tools/requirements.txt, about 20 GB
+# of disk and 15 minutes, of which compiling the directory takes the first machine a few.
+# Behind a proxy that re-terminates TLS, USIR_BUILD_CA names its CA bundle, as for
 # install.sh. It prints no secret. Exit status 0 when all of it held.
 
 set -euo pipefail
@@ -69,10 +74,7 @@ hs1=hs1.usir.test hs2=hs2.usir.test directory=directory.usir.test site=www.usir.
 least=(--cpus 1 --memory 2g --memory-swap 2g)
 synapse_image=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$root/server/deploy/synapse/Dockerfile")
 caddy_image=$(sed -n 's/^ *image: \(caddy:[^ ]*\)$/\1/p' "$root/server/deploy/compose.yaml")
-# The newest version, which every server asks for once a day.
-release_file=$(sed -n 's/^RELEASE_FILE=//p' "$root/server/deploy/install.sh")
 work=$(mktemp -d /tmp/usir-two-servers.XXXXXX)
-raw=$work/internet/raw/wmqfl861/usir/main
 started=$SECONDS
 
 say() { printf '%4d s  %s\n' "$((SECONDS - started))" "$*"; }
@@ -121,18 +123,39 @@ diagnose() {
 
 # ---- The stand-ins --------------------------------------------------------------
 
-start_internet() {
-  local sha file site=$work/internet
+# number DIR: which release it is.
+number() { sed -n 's/.*"release":\([0-9]*\)[,}].*/\1/p' "$1/signed-release.json"; }
+
+# Two releases, the one that the machines install and the next one, which closes a hole,
+# in releases/first and releases/next. And main itself, which install.sh takes with --ref.
+make_releases() {
+  local sha source=$work/source site=$work/internet
   # A commit of this checkout with its uncommitted changes, on no branch.
   sha=$(git -C "$root" -c user.name=usir -c user.email=usir@usir.test stash create)
   sha=${sha:-$(git -C "$root" rev-parse HEAD)}
+  git clone -q --shared --no-checkout "$root" "$source"
+  git -C "$source" checkout -q --detach "$sha"
+  local -a trial=(python3 "$source/tools/release/trial_release.py" --keys "$work/keys.json")
+  "${trial[@]}" "$work/releases/first" >/dev/null
+  "${trial[@]}" "$work/releases/next" --release "$(($(number "$work/releases/first") + 1))" --security >/dev/null
   mkdir -p "$site"/{api/repos/wmqfl861/usir/commits,codeload/wmqfl861/usir/tar.gz}
-  for file in server/deploy/install.sh "$release_file"; do
-    mkdir -p "$raw/$(dirname "$file")"
-    git -C "$root" show "$sha:$file" >"$raw/$file"
-  done
   echo "$sha" >"$site/api/repos/wmqfl861/usir/commits/main"
   git -C "$root" archive --format=tar.gz --prefix="usir-$sha/" -o "$site/codeload/wmqfl861/usir/tar.gz/$sha" "$sha"
+}
+
+# release DIR: the project has signed it. So main has its manifest, which every server asks
+# for once a day, and its install.sh, and GitHub its package.
+release() {
+  local main=$work/internet/raw/wmqfl861/usir/main/server/deploy page
+  page=$work/internet/assets/wmqfl861/usir/releases/download/server-v$(number "$1")
+  mkdir -p "$main" "$page"
+  cp "$1/install.sh" "$1/signed-release.json" "$main/"
+  cp "$1"/usir-server-*.tar.gz "$page/"
+  chmod -R a+rX "$work/internet"
+}
+
+start_internet() {
+  local site=$work/internet
   cat >"$site/Caddyfile" <<'EOF'
 {
 	admin off
@@ -161,12 +184,24 @@ codeload.github.com {
 	root /srv/codeload
 	file_server
 }
+# The real one sends whoever wants a package there too.
+github.com {
+	tls internal
+	redir https://release-assets.githubusercontent.com{uri}
+}
+release-assets.githubusercontent.com {
+	tls internal
+	root /srv/assets
+	file_server
+}
 EOF
   chmod -R a+rX "$site"
   docker run -d --name "$name-internet" --label "$name=internet" \
     --network "$name" --ip 44.128.7.2 \
     --network-alias raw.githubusercontent.com --network-alias api.github.com \
-    --network-alias codeload.github.com --network-alias acme-v02.api.letsencrypt.org \
+    --network-alias codeload.github.com --network-alias github.com \
+    --network-alias release-assets.githubusercontent.com \
+    --network-alias acme-v02.api.letsencrypt.org \
     --network-alias acme-staging-v02.api.letsencrypt.org \
     -v "$site/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$site:/srv:ro" "$caddy_image" >/dev/null
   local authority=/data/caddy/pki/authorities/local/root.crt
@@ -251,12 +286,14 @@ EOF
   docker exec "$1" update-ca-certificates >/dev/null 2>&1
 }
 
+# The CA bundle of the proxy that the machines are behind, if there is one.
+machine_ca=${USIR_BUILD_CA:+/usr/local/share/ca-certificates/proxy.crt}
+
 # run_install MACHINE OPTIONS...: the documented command, as an operator types it.
 run_install() {
   local machine=$1 status=0
   shift
-  docker exec -w /root -e CA="${USIR_BUILD_CA:+/usr/local/share/ca-certificates/proxy.crt}" \
-    "$name-$machine" sh -c '
+  docker exec -w /root -e CA="$machine_ca" "$name-$machine" sh -c '
       curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh &&
       sudo USIR_BUILD_CA="$CA" bash install.sh "$@"' sh "$@" \
     >"$work/out/$machine.txt" 2>&1 || status=$?
@@ -310,6 +347,12 @@ check_again() {
   printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错和请求写坏时，日志里只有错误的种类；内存够用"
 }
 
+# has_release MACHINE DIR: this release is what it was installed from.
+has_release() {
+  docker exec "$name-$1" cat /opt/usir/signed-release.json 2>&1 | cmp -s - "$2/signed-release.json" ||
+    fail "$1 没有留下第 $(number "$2") 版签好的清单"
+}
+
 # directory_gone MACHINE: without the option nothing of it is left but its data.
 directory_gone() {
   docker exec "$name-$1" sh -c '
@@ -337,13 +380,19 @@ publish() {
     fail "$1 没有只记下和自带的不同的文字"
 }
 
-# A version that closes a hole comes out: the self-check tells the operator.
-check_newer() {
-  local log=$work/out/$1-newer.txt
-  echo '{"v": 1, "release": 999999, "security": 999999, "date": "2030-01-01"}' >"$raw/$release_file"
+# upgrade MACHINE: the next release closes a hole. The self-check tells the operator, and
+# the command that install.sh has left on the server installs it.
+upgrade() {
+  local next log=$work/out/$1-newer.txt
+  next=$(number "$work/releases/next")
+  release "$work/releases/next"
   docker exec "$name-$1" /opt/usir/bin/selfcheck >"$log" 2>&1 || fail "有安全更新时 $1 的自检没有通过"
-  grep -q '^注意  有安全更新：第 999999 版' "$log" || fail "$1 的自检没有说有安全更新"
-  printf '        通过  %s\n' "发布安全更新以后，自检提示升级"
+  grep -q "^注意  有安全更新：第 $next 版" "$log" || fail "$1 的自检没有说有安全更新"
+  log=$work/out/$1-upgrade.txt
+  docker exec -e USIR_BUILD_CA="$machine_ca" "$name-$1" /opt/usir/bin/usir-admin upgrade >"$log" 2>&1 ||
+    fail "$1 没有升级"
+  grep -q "^通过  版本：第 $next 版（.*），是最新的$" "$log" || fail "$1 升级以后跑的不是新的一版"
+  has_release "$1" "$work/releases/next"
 }
 
 # ---- The run ----------------------------------------------------------------------
@@ -353,9 +402,11 @@ clear_away
 mkdir "$work/out"
 echo '{}' >"$work/state.json"
 
-say "准备：两台全新的机器（${systems[*]}），GitHub 和 Let's Encrypt 的替身"
+say "准备：两台全新的机器（${systems[*]}），GitHub 和 Let's Encrypt 的替身，签好的两版"
 docker network create --subnet "$subnet" "$name" >/dev/null
 for system in $(printf '%s\n' "${systems[@]}" | sort -u); do build_machine "$system"; done
+make_releases
+release "$work/releases/first"
 start_internet
 start_machine m1 "${systems[0]}" "$hs1 $directory $site" 44.128.7.11
 start_machine m2 "${systems[1]}" "$hs2" 44.128.7.12 "${least[@]}"
@@ -368,6 +419,10 @@ second=$!
 wait "$first" || fail "$hs1 没有装好"
 wait "$second" || fail "$hs2 没有装好"
 grep -qx '通过  官网的注销页管的是这台服务器的账号' "$work/out/m1.txt" || fail "$hs1 的自检没有看官网"
+for machine in m1 m2; do has_release "$machine" "$work/releases/first"; done
+# What people with a server of their own compare install.sh with before they run it.
+docker exec "$name-m1" grep -rq "$(sha256sum "$work/releases/first/install.sh" | cut -d' ' -f1)" \
+  /opt/usir/data/site/www || fail "$hs1 的官网上没有这一版 install.sh 的 SHA-256"
 say "都装好了，自检全部通过"
 
 say "从外面用这两台服务器"
@@ -391,7 +446,7 @@ run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 �
 outside moved
 check_again m1 m3
 
-say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名；再装回目录，去掉官网"
+say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网"
 docker exec "$name-m1" sh -c '
   /opt/usir/bin/backup && cd /opt/usir && docker compose down && mv /opt/usir /root/before &&
   mv /root/before/backups/usir-backup-*.tar.age /root/' >"$work/out/backup.txt" 2>&1 ||
@@ -400,8 +455,9 @@ backup=$(docker exec "$name-m1" sh -c 'ls /root/usir-backup-*.tar.age')
 run_install m1 --restore "$backup" --backup-key /root/before/secrets/backup_key || fail "$hs1 没有恢复"
 outside listed
 outside published
-run_install m1 --directory-domain "" --site-domain "$hs1" ||
+run_install m1 --ref main --directory-domain "" --site-domain "$hs1" ||
   fail "$hs1 的社群目录没有去掉，或者官网没有换到它的域名"
+docker exec "$name-m1" test ! -e /opt/usir/signed-release.json || fail "装了没有签名的一版，签好的清单还在"
 directory_gone m1
 outside unlisted
 outside here
@@ -409,6 +465,10 @@ run_install m1 --directory-domain "$directory" --site-domain "" ||
   fail "$hs1 的社群目录没有装回来，或者官网没有去掉"
 outside listed
 outside siteless
+has_release m1 "$work/releases/first"
 check_again m1
-check_newer m1
+
+say "修好一个漏洞的下一版发布了：$hs1 的自检提示，用留在服务器上的命令升级"
+upgrade m1
+outside listed
 say "全部通过"
