@@ -29,9 +29,9 @@
 # - /.well-known/matrix/server is answered by the proxy itself, so that other
 #   servers can always find port 443, even while Synapse restarts.
 #
-# Imported at the end, where there are any: the sites of the push gateway (push.caddy,
-# USIR_PUSH_DOMAIN) and of the community directory (directory.caddy,
-# USIR_DIRECTORY_DOMAIN).
+# Imported, where there are any: the website (site.caddy, USIR_SITE_DOMAIN) and the
+# sites of the push gateway (push.caddy, USIR_PUSH_DOMAIN) and of the community
+# directory (directory.caddy, USIR_DIRECTORY_DOMAIN).
 {
 	admin off
 	skip_install_trust
@@ -86,6 +86,24 @@
 	header_up -Forwarded
 	header_up -X-Real-IP
 }
+
+(synapse) {
+	reverse_proxy 127.0.0.1:8008 {
+		header_up -X-Usir-Client-Address
+		import no_forwarding_headers
+	}
+}
+
+# What none of the rules of the server's own site below is about: Synapse's too. Where
+# the website has the same name as the server (USIR_SITE_HERE=yes) it is in
+# website.caddy.
+(rest_no) {
+	handle {
+		import synapse
+	}
+}
+
+import site.caddy
 
 # Health check of the container, on the loopback interface only.
 http://127.0.0.1:2080 {
@@ -157,12 +175,7 @@ http://{$USIR_DOMAIN} {
 		}
 	}
 
-	handle {
-		reverse_proxy 127.0.0.1:8008 {
-			header_up -X-Usir-Client-Address
-			import no_forwarding_headers
-		}
-	}
+	import rest_{$USIR_SITE_HERE:no}
 }
 
 import push.caddy

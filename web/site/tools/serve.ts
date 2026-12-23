@@ -18,7 +18,6 @@ export function createSiteServer(root: string): Server {
     return existsSync(path) && statSync(path).isFile();
   };
   return createServer((request, response) => {
-    response.setHeader("Cache-Control", "no-cache");
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405, { ...HEADERS, Allow: "GET, HEAD" }).end();
       return;
