@@ -224,4 +224,99 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meLicences => 'Open-source software in this app';
+
+  @override
+  String meNewAnnouncementsIntro(String server) {
+    return 'From the operator of $server. You find it again on the Me tab, under “Server announcements”.';
+  }
+
+  @override
+  String get meNewAnnouncementsSeen => 'Got it';
+
+  @override
+  String get meStorage => 'Storage';
+
+  @override
+  String get meStorageHere => 'On this phone';
+
+  @override
+  String get meStorageMessages => 'Messages';
+
+  @override
+  String get meStorageMessagesText =>
+      'Texts, voice messages and the like. They stay and are not cleared here.';
+
+  @override
+  String get meStorageFiles => 'Pictures, videos and files';
+
+  @override
+  String get meStorageCache => 'Cache';
+
+  @override
+  String get meStorageCacheText =>
+      'Such as the pictures of people and communities. They come back when needed.';
+
+  @override
+  String get meStorageClearCache => 'Clear';
+
+  @override
+  String get meStorageCacheCleared => 'Cache cleared';
+
+  @override
+  String get meStorageByChat => 'Clear by chat';
+
+  @override
+  String get meStorageAll => 'All chats';
+
+  @override
+  String get meStorageNone => 'No chat has pictures, videos or files here.';
+
+  @override
+  String get meClearHeading => 'Clear pictures and files';
+
+  @override
+  String meClearIntro(String name) {
+    return 'The pictures and files in “$name” are deleted from this phone. The messages stay, and say that the file was cleared.';
+  }
+
+  @override
+  String get meClearIntroAll =>
+      'The pictures and files in all chats are deleted from this phone. The messages stay, and say that the file was cleared.';
+
+  @override
+  String get meClearPictures => 'Pictures and videos';
+
+  @override
+  String get meClearFiles => 'Other files';
+
+  @override
+  String meClearGo(String size) {
+    return 'Clear $size';
+  }
+
+  @override
+  String meClearSure(String size) {
+    return 'Clear $size?';
+  }
+
+  @override
+  String get meClearSureText =>
+      'What the server still keeps can be fetched again later. What went from phone to phone, or is gone from the server, is lost for good. First save what you want to keep somewhere else.';
+
+  @override
+  String get meClearConfirm => 'Clear';
+
+  @override
+  String get meClearing => 'Clearing';
+
+  @override
+  String meClearingFiles(int done, int total) {
+    return '$done of $total files';
+  }
+
+  @override
+  String get meClearStop => 'Stop';
+
+  @override
+  String get meCleared => 'Cleared';
 }

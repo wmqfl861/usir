@@ -455,6 +455,152 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesOwnerStays => '群主不能退出，要先把社群转让给别人，或者解散它。';
 
   @override
+  String get communitiesNoChannels => '频道还没有准备好';
+
+  @override
+  String get communitiesChannelComing => '这个频道还没有准备好';
+
+  @override
+  String get communitiesComingText => '服务器还在建立，好了以后会自动出现在这里。';
+
+  @override
+  String get communitiesChannelNameless => '没有名字的频道';
+
+  @override
+  String communitiesChannelGone(String name) {
+    return '频道“$name”已经没有了';
+  }
+
+  @override
+  String get communitiesNotIn => '还没有进入';
+
+  @override
+  String get communitiesEntering => '正在进入这个频道';
+
+  @override
+  String get communitiesEnteringText => '一般几秒就好。一直没有进去的话，看看手机有没有连上网。';
+
+  @override
+  String get communitiesWaitingChat => '还没有进入这个频道';
+
+  @override
+  String communitiesWaitingChatText(String time) {
+    return '要等一位管理员打开 U社，把你加入之前的消息交给你。等到 $time 还没有的话，你会自动进入，只是看不到那些消息。';
+  }
+
+  @override
+  String get communitiesWaitingNews => '还看不到群公告';
+
+  @override
+  String get communitiesWaitingNewsText =>
+      '要等一位管理员打开 U社，把以前的群公告交给你。没有交接之前会一直等，你不用做什么。';
+
+  @override
+  String get communitiesWaitingFiles => '还看不到群文件';
+
+  @override
+  String get communitiesWaitingFilesText =>
+      '要等一位管理员打开 U社，把以前的群文件交给你。没有交接之前会一直等，你不用做什么。';
+
+  @override
+  String get communitiesWriteNews => '发群公告';
+
+  @override
+  String get communitiesKeptOpen => '看留在手机上的内容';
+
+  @override
+  String get communitiesKeptPanel => '你不在这个社群里，这里只有留在手机上的内容。';
+
+  @override
+  String get communitiesFindMember => '按昵称找';
+
+  @override
+  String get communitiesFindMemberOrId => '按昵称或账号 ID 找';
+
+  @override
+  String get communitiesFindClear => '清空';
+
+  @override
+  String communitiesTeamCount(int count) {
+    return '群主和管理员（$count）';
+  }
+
+  @override
+  String communitiesOthersCount(int count) {
+    return '成员（$count）';
+  }
+
+  @override
+  String communitiesInvitedCount(int count) {
+    return '已经邀请，还没有加入（$count）';
+  }
+
+  @override
+  String get communitiesInvitedKeys => '从邀请的时候起，频道里的新消息也加密给了他们，他们加入以后看得到。';
+
+  @override
+  String get communitiesNobodyFound => '没有找到';
+
+  @override
+  String get communitiesMe => '我';
+
+  @override
+  String communitiesMutedUntil(String time) {
+    return '禁言到 $time';
+  }
+
+  @override
+  String get communitiesMember => '成员资料';
+
+  @override
+  String get communitiesMemberGone => '已经不在这个社群里';
+
+  @override
+  String get communitiesMemberInvited => '还没有接受邀请';
+
+  @override
+  String get communitiesMemberInvitedText => '加入社群以后，才能从这里发起私聊。';
+
+  @override
+  String get communitiesAccountId => '账号 ID';
+
+  @override
+  String get communitiesAccountIdText => '只有群主和管理员的 App 里显示。';
+
+  @override
+  String get communitiesStartChat => '发起私聊';
+
+  @override
+  String get communitiesNickname => '我在本群的昵称';
+
+  @override
+  String get communitiesNicknameNone => '没有设置';
+
+  @override
+  String get communitiesNicknameHeading => '在这个社群里怎样称呼你？';
+
+  @override
+  String communitiesNicknameText(String name) {
+    return '只用在“$name”里。不填时，大家看到的是你的全局昵称。';
+  }
+
+  @override
+  String get communitiesNicknameField => '昵称';
+
+  @override
+  String get communitiesNicknameNote => '换了昵称，账号还是同一个';
+
+  @override
+  String get communitiesNicknameNoteText =>
+      '群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你的全局昵称和头像。要彻底分开，得另外注册一个账号。';
+
+  @override
+  String get communitiesSave => '保存';
+
+  @override
+  String get communitiesNicknameSaved => '昵称改好了，各个频道过几秒跟着变';
+
+  @override
   String get communitiesErrorNotFound => '找不到这个社群。链接可能不完整，也可能它已经不在了。';
 
   @override
@@ -471,6 +617,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesErrorForbidden => '现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。';
+
+  @override
+  String get communitiesErrorNotAllowed => '现在不能这样做。你可能已经不在这个社群里，也可能权限变了。';
 
   @override
   String get communitiesLimitMembers => '社群满员了，要等有人退出才能加入。';

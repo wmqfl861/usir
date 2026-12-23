@@ -6,6 +6,7 @@ import '../features/communities/communities_page.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/me/me_page.dart';
+import '../features/me/new_announcements.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/messages/messages_page.dart';
 import 'follow_link.dart';
@@ -32,7 +33,7 @@ class _HomeTabsState extends State<HomeTabs> {
 
   @override
   Widget build(BuildContext context) =>
-      FollowOpenedLinks(child: _tabs(context));
+      FollowOpenedLinks(child: NewAnnouncements(child: _tabs(context)));
 
   Widget _tabs(BuildContext context) {
     return Scaffold(

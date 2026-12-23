@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
@@ -15,8 +16,31 @@ import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import 'l10n/security_localizations.dart';
 
+/// Has the user set a login passphrase, or change the one that the account
+/// has, after they have shown that this phone is theirs. True once the new
+/// one counts, which logs out every other device.
+Future<bool> setLoginGuard(
+  BuildContext context, {
+  required bool changes,
+}) async {
+  final texts = SecurityLocalizations.of(context);
+  final isOwner = await confirmOwner(
+    context,
+    reason: changes
+        ? texts.securityGuardChangeHeading
+        : texts.securityGuardNewHeading,
+  );
+  if (!isOwner || !context.mounted) return false;
+  final isSet = await openPage<bool>(
+    context,
+    SetLoginGuardPage(changes: changes),
+  );
+  return isSet ?? false;
+}
+
 /// Sets a login passphrase, or changes it, for which the user confirms with
-/// a code that the account is theirs. Closes with true once it counts.
+/// a code that the account is theirs. Closes with true once it counts. Open
+/// it with [setLoginGuard].
 class SetLoginGuardPage extends StatefulWidget {
   const SetLoginGuardPage({super.key, required this.changes});
 

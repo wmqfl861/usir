@@ -629,6 +629,137 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesContactWhy => 'See why';
 
   @override
+  String get messagesContactScanned =>
+      'The QR code and the servers do not agree';
+
+  @override
+  String get messagesContactScannedText =>
+      'The identity that you scanned in person is not the one that the servers show. Do not trust this account until it passes.';
+
+  @override
+  String get messagesVerify => 'Verify in person';
+
+  @override
+  String get messagesVerifyRow =>
+      'When you meet, scan the QR code on their phone to be sure that this account is theirs';
+
+  @override
+  String get messagesVerifyTitle => 'Verify in person';
+
+  @override
+  String messagesVerifyWho(String name) {
+    return 'Verifying $name';
+  }
+
+  @override
+  String get messagesVerifyHint =>
+      'Ask them to open U社 on their own phone, tap “Me” and then “My QR code”, and let you scan it right there. Photos, screenshots and pictures that somebody sent do not count.';
+
+  @override
+  String get messagesVerifyNoCamera =>
+      'Only the code on their phone counts, scanned with a camera; a picture does not. Log in on a phone with a camera to verify them.';
+
+  @override
+  String get messagesVerifyChecking => 'Checking';
+
+  @override
+  String messagesVerifyDone(String name) {
+    return 'You verified $name in person';
+  }
+
+  @override
+  String get messagesVerifyDoneNameless =>
+      'You verified this account in person';
+
+  @override
+  String get messagesVerifyMutual =>
+      'Let them scan your QR code too, so that their phone can be sure who you are.';
+
+  @override
+  String get messagesVerifyAgain => 'Scan again';
+
+  @override
+  String get messagesVerifyAnother => 'This is the code of another account';
+
+  @override
+  String messagesVerifyAnotherText(String name) {
+    return 'You came from “$name”, but their phone has another account, so nobody was verified. Ask them right now whether “$name” is their account.';
+  }
+
+  @override
+  String get messagesVerifyAnotherNameless =>
+      'The account on their phone is not the one you came from, so nobody was verified. Ask them right now whether that one is theirs.';
+
+  @override
+  String get messagesVerifyScanned => 'Account in the code';
+
+  @override
+  String get messagesVerifyOpened => 'Account you came from';
+
+  @override
+  String get messagesVerifyYes => 'If it is theirs';
+
+  @override
+  String get messagesVerifyYesText =>
+      'People can have two accounts, or have moved to another server. Ask them to log in to the account you came from and to open its QR code for you.';
+
+  @override
+  String get messagesVerifyNo => 'If it is not';
+
+  @override
+  String get messagesVerifyNoText =>
+      'The account you came from is posing as them. Do not write to it any more; you can block it.';
+
+  @override
+  String get messagesVerifyMismatch =>
+      'It does not match. Do not trust this account';
+
+  @override
+  String get messagesVerifyMismatchText =>
+      'The identity in the code is not the one that the servers show. Somebody may be posing as them, or they have just changed phones or keys and the servers still show what was there before.';
+
+  @override
+  String get messagesVerifyMismatchAsk =>
+      'Ask them to go online, close the code and open it again, and scan it once more. If it still does not match, tell them in person what matters and send nothing to this account.';
+
+  @override
+  String get messagesVerifyUpdateText =>
+      'So nobody was verified this time. Scan again after the update.';
+
+  @override
+  String get messagesVerifyFailed => 'Not verified yet';
+
+  @override
+  String get messagesVerifyGone =>
+      'The chat or the member that you came from is gone, so nobody was verified.';
+
+  @override
+  String get messagesVerifyOwn => 'This is your own QR code';
+
+  @override
+  String get messagesVerifyOwnText => 'Scan the one on their phone.';
+
+  @override
+  String get messagesVerifyOther => 'This is not the QR code of an account';
+
+  @override
+  String get messagesVerifyOtherText =>
+      'Ask them to tap “Me” and then “My QR code”.';
+
+  @override
+  String get messagesVerifyBrokenText =>
+      'Ask them to close the QR code and to open it again.';
+
+  @override
+  String get messagesChooseVerified =>
+      'The account that you verified is not in this chat';
+
+  @override
+  String messagesChooseVerifiedText(String account) {
+    return '$account\n\nYou may have been chatting here with another account of theirs, or with somebody else. Ask them right now.';
+  }
+
+  @override
   String get messagesChoose => 'Choose who it is';
 
   @override

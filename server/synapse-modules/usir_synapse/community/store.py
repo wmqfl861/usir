@@ -251,14 +251,18 @@ class Store:
 
         return await self._db.run_db_interaction("usir_community_add_joined", txn)
 
-    async def remove_joined(self, user_id: str, space_id: str) -> None:
-        def txn(t: Any) -> None:
+    async def remove_joined(self, user_id: str, space_id: str) -> bool:
+        """The account is not in the community, or in the room at all; False if it was not
+        known to be."""
+
+        def txn(t: Any) -> bool:
             t.execute(
                 "DELETE FROM usir_community_joined WHERE user_id = ? AND space_id = ?",
                 (user_id, space_id),
             )
+            return bool(t.rowcount > 0)
 
-        await self._db.run_db_interaction("usir_community_remove_joined", txn)
+        return await self._db.run_db_interaction("usir_community_remove_joined", txn)
 
     async def sync_joined(self, space_id: str, members: set[str]) -> list[str]:
         """Add the rows missing for these members of a community; returns the accounts

@@ -39,6 +39,7 @@
   "conversationMaybeMadeUp": "This could be made up. Do not rely on it",
   "conversationOldBackup": "From a backup made before a change of keys. Nobody can check who wrote it",
   "conversationNameless": "Member without a name",
+  "conversationOpenMember": "About {name}",
   "conversationOwner": "Owner",
   "conversationAdmin": "Admin",
   "conversationWholeText": "Show all",

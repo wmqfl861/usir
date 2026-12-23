@@ -770,6 +770,102 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'知道了'**
   String get securityDone;
+
+  /// Line at the top of every page while another phone is logging in to the account; a tap opens more about it
+  ///
+  /// In zh, this message translates to:
+  /// **'另一台手机正在登录你的账号'**
+  String get securityNewPhoneStrip;
+
+  /// Page about another phone that is logging in to the account right now
+  ///
+  /// In zh, this message translates to:
+  /// **'另一台手机正在登录'**
+  String get securityNewPhone;
+
+  /// What that leads to
+  ///
+  /// In zh, this message translates to:
+  /// **'登录做完以后，账号换到那台手机上用，这台手机会退出登录。'**
+  String get securityNewPhoneText;
+
+  /// Below its name
+  ///
+  /// In zh, this message translates to:
+  /// **'名字是它自己报的，不能当真。'**
+  String get securityNewPhoneNameNote;
+
+  /// Title: what to do for a user who is logging in there themselves
+  ///
+  /// In zh, this message translates to:
+  /// **'是你自己？'**
+  String get securityNewPhoneYou;
+
+  /// What to do then
+  ///
+  /// In zh, this message translates to:
+  /// **'去那台手机上接着做就行，这里什么都不用点。'**
+  String get securityNewPhoneYouText;
+
+  /// Title: what to do for a user who is not
+  ///
+  /// In zh, this message translates to:
+  /// **'不是你？'**
+  String get securityNewPhoneNotYou;
+
+  /// What that means, and what to do, by how the account logs in; emailGuard and phoneGuard are for an account that has a login passphrase already
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, email{那就有人看得到你邮箱里的验证码。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后换掉邮箱的密码。} emailGuard{那就有人看得到你邮箱里的验证码，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后换掉邮箱的密码。} phone{那就有人收得到你的短信。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后问问运营商，号码是不是被人补办了。} phoneGuard{那就有人收得到你的短信，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后问问运营商，号码是不是被人补办了。} google{那就有人进了你的 Google 账号。马上移除那台手机，然后换掉 Google 账号的密码。} apple{那就有人进了你的 Apple 账号。马上移除那台手机，然后换掉 Apple 账号的密码。} key{那就有人拿到了你的 12 个词或者密钥文件。马上移除那台手机，然后更换密钥。} other{马上移除那台手机。}}'**
+  String securityNewPhoneNotYouText(String kind);
+
+  /// Button for a user who is not logging in anywhere: sets a login passphrase, which logs the other phone out
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，设登录保护口令'**
+  String get securityNewPhoneSetGuard;
+
+  /// The same where the account has a login passphrase already
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，换登录保护口令'**
+  String get securityNewPhoneChangeGuard;
+
+  /// Button for a user who is not logging in anywhere: logs the other phone out
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，移除那台手机'**
+  String get securityNewPhoneRemove;
+
+  /// The same, beside the button that sets a login passphrase
+  ///
+  /// In zh, this message translates to:
+  /// **'只移除那台手机'**
+  String get securityNewPhoneOnlyRemove;
+
+  /// The same page once the other phone is not logging in any more
+  ///
+  /// In zh, this message translates to:
+  /// **'那台手机不再登录了'**
+  String get securityNewPhoneOver;
+
+  /// What that means
+  ///
+  /// In zh, this message translates to:
+  /// **'账号还在这台手机上，和原来一样。'**
+  String get securityNewPhoneOverText;
+
+  /// Title: what is left to do for a user who was not logging in there
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才不是你的话'**
+  String get securityNewPhoneAfter;
+
+  /// What is left to do, by how the account logs in
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, email{还没有换邮箱密码的，现在就换：有人看得到里面的验证码。} phone{问问运营商，号码是不是被人补办了：有人收得到你的短信。} google{还没有换 Google 账号密码的，现在就换：有人进得去。} apple{还没有换 Apple 账号密码的，现在就换：有人进得去。} key{更换密钥：那个人手里有你的 12 个词或者密钥文件，随时能再登录。} other{看看“登录设备”里还有没有不认识的。}}'**
+  String securityNewPhoneAfterText(String kind);
 }
 
 class _SecurityLocalizationsDelegate

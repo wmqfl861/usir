@@ -7,6 +7,7 @@ import '../../core_api/generated/api/communities.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/list_changes.dart';
 import '../../shell/core_values.dart';
+import '../common/common.dart';
 
 /// Builds on one private chat, and again whenever it changes.
 class ChatValue extends StatelessWidget {
@@ -63,11 +64,10 @@ class CommunityNameValue extends StatelessWidget {
 
 /// The name of the community [id] in the user's list, if it is in there and
 /// has one.
-String? nameOfCommunity(List<CommunityView>? communities, String id) {
-  final name = communities
-      ?.where((community) => community.communityId == id)
-      .firstOrNull
-      ?.name
-      .trim();
-  return name == null || name.isEmpty ? null : name;
-}
+String? nameOfCommunity(List<CommunityView>? communities, String id) =>
+    nameLine(
+      communities
+          ?.where((community) => community.communityId == id)
+          .firstOrNull
+          ?.name,
+    );
