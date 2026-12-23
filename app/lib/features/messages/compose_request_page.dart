@@ -15,7 +15,6 @@ import 'blocked_page.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
-import 'person_header.dart';
 import 'private_chat_page.dart';
 
 /// Writes a request for a private chat to somebody: to an account, or to a
@@ -208,8 +207,8 @@ class _Target extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
     final name = page.name?.trim() ?? '';
-    PersonHeader header({required String id, String? line}) => PersonHeader(
-      avatar: Avatar(id: id, name: name, size: PersonHeader.avatarSize),
+    ProfileHeader header({required String id, String? line}) => ProfileHeader(
+      avatar: Avatar(id: id, name: name, size: ProfileHeader.avatarSize),
       name: name.isEmpty ? page.userId ?? texts.messagesNameless : name,
       line: line,
     );

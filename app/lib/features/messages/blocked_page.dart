@@ -10,7 +10,6 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
-import 'list_row.dart';
 
 /// The accounts that the user blocked, to unblock them. A block outlives the
 /// chat, so this is the only place that has them all.

@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/community.dart';
+import '../../design/design.dart';
+import '../../shell/navigation.dart';
+import '../../shell/user_action.dart';
+import '../common/common.dart';
+import 'community_parts.dart';
+import 'community_texts.dart';
+import 'l10n/communities_localizations.dart';
+import 'preview_page.dart';
+
+/// The page of a community that the user is not in: where they are with it,
+/// why, and what they can do now.
+///
+/// Of a community that the user is only invited to, everything here is what
+/// the other side wrote, and nothing is fetched from there: the invitation
+/// can come from anybody.
+class OutsidePage extends StatelessWidget {
+  const OutsidePage({
+    super.key,
+    required this.community,
+    required this.readOnly,
+    required this.join,
+    required this.leave,
+    required this.onAccept,
+    required this.onDecline,
+    required this.onWithdraw,
+  });
+
+  /// The community.
+  final CommunityView community;
+
+  /// Whether nothing can be done now.
+  final bool readOnly;
+
+  /// Accepting the invitation.
+  final UserAction join;
+
+  /// Declining the invitation, or withdrawing the application.
+  final UserAction leave;
+
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+  final VoidCallback onWithdraw;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    final invited = community.state is CommunityState_Invited;
+    final description = community.description?.trim() ?? '';
+    return UsirPage(
+      title: texts.communitiesCommunity,
+      banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
+      children: [
+        CommunityHeader(community: community),
+        CommunityStanding(community: community),
+        if (invited)
+          NoticeCard(
+            key: const Key('outside.unchecked'),
+            tone: Tone.warning,
+            title: texts.communitiesUnchecked,
+            text: texts.communitiesUncheckedText,
+          ),
+        if (description.isNotEmpty)
+          CommunityDescription(
+            title: invited
+                ? texts.communitiesTheirDescription
+                : texts.communitiesDescription,
+            text: description,
+          ),
+        if (_rows(context) case final rows when rows.isNotEmpty)
+          Section(children: rows),
+        ListenableBuilder(
+          listenable: Listenable.merge([join, leave]),
+          builder: (context, _) => Column(
+            spacing: Gaps.m,
+            children: [
+              if (join.error ?? leave.error case final error?)
+                ErrorNotice(
+                  error: error,
+                  text: communityErrorText(context, error),
+                ),
+              ..._buttons(context),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _rows(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return [
+      if (community.joinMode case final mode?
+          when community.state is CommunityState_Invited ||
+              community.state is CommunityState_Applied)
+        SectionRow(
+          title: texts.communitiesJoinMode,
+          value: mode.label(context),
+          subtitle: mode.mark(context),
+        ),
+      if (community.sinceMs case final since?)
+        SectionRow(
+          title: texts.communitiesWhen,
+          value: fullTime(context, DateTime.fromMillisecondsSinceEpoch(since)),
+        ),
+    ];
+  }
+
+  List<Widget> _buttons(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    Widget again(String label) => UsirButton(
+      key: const Key('outside.again'),
+      label: label,
+      onPressed: readOnly ? null : () => _again(context),
+    );
+    return switch (community.state) {
+      CommunityState_Invited() => [
+        UsirButton(
+          key: const Key('outside.accept'),
+          label: texts.communitiesAccept,
+          busy: join.running,
+          onPressed: readOnly || leave.running ? null : onAccept,
+        ),
+        UsirButton(
+          key: const Key('outside.decline'),
+          label: texts.communitiesDecline,
+          rank: ButtonRank.secondary,
+          busy: leave.running,
+          onPressed: readOnly || join.running ? null : onDecline,
+        ),
+      ],
+      CommunityState_Applied() => [
+        UsirButton(
+          key: const Key('outside.withdraw'),
+          label: texts.communitiesWithdraw,
+          rank: ButtonRank.secondary,
+          busy: leave.running,
+          onPressed: readOnly ? null : onWithdraw,
+        ),
+      ],
+      CommunityState_Rejected() => [again(texts.communitiesApplyAgain)],
+      CommunityState_JoinUndone() => [again(texts.communitiesTryAgain)],
+      CommunityState_Left() => [
+        again(
+          community.channels.isEmpty
+              ? texts.communitiesJoin
+              : texts.communitiesJoinAgain,
+        ),
+      ],
+      CommunityState_Removed() => [again(texts.communitiesJoinAgain)],
+      CommunityState_Banned() ||
+      CommunityState_Dissolved() ||
+      CommunityState_Member() => const [],
+    };
+  }
+
+  /// Goes to the page for joining, which knows how people join now.
+  void _again(BuildContext context) => openPage<void>(
+    context,
+    CommunityPreviewPage(
+      communityId: community.communityId,
+      serverName: community.serverName,
+    ),
+  );
+}
+
+/// Where the user is with a [community] that they are not in, and why.
+class CommunityStanding extends StatelessWidget {
+  const CommunityStanding({super.key, required this.community});
+
+  /// The community.
+  final CommunityView community;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    final wasIn = community.channels.isNotEmpty;
+    final reason = community.reason?.trim() ?? '';
+    final (tone, lines) = switch (community.state) {
+      CommunityState_Invited() => (Tone.info, [texts.communitiesInvitedText]),
+      CommunityState_Applied() => (Tone.info, [texts.communitiesAppliedText]),
+      CommunityState_Rejected() => (
+        Tone.warning,
+        [
+          if (reason.isNotEmpty) texts.communitiesReason(cutTo(500, reason)),
+          texts.communitiesRejectedText,
+        ],
+      ),
+      CommunityState_JoinUndone(:final limit, :final max) => (
+        Tone.warning,
+        [
+          limit == null
+              ? texts.communitiesUndoneUnknown
+              : limitText(context, limit, max),
+        ],
+      ),
+      CommunityState_Left() => (
+        Tone.info,
+        [wasIn ? texts.communitiesKept : texts.communitiesNotJoinedText],
+      ),
+      CommunityState_Removed(:final byOperator) => (
+        Tone.warning,
+        [
+          if (byOperator) texts.communitiesByOperator,
+          if (reason.isNotEmpty) texts.communitiesReason(cutTo(500, reason)),
+          texts.communitiesKept,
+        ],
+      ),
+      CommunityState_Banned(:final byOperator) => (
+        Tone.warning,
+        [
+          if (byOperator) texts.communitiesByOperator,
+          if (reason.isNotEmpty) texts.communitiesReason(cutTo(500, reason)),
+          texts.communitiesBannedText,
+          if (wasIn) texts.communitiesKept,
+        ],
+      ),
+      CommunityState_Dissolved() => (
+        Tone.info,
+        [texts.communitiesDissolvedText, if (wasIn) texts.communitiesKept],
+      ),
+      CommunityState_Member() => throw StateError('a member is not outside'),
+    };
+    return NoticeCard(
+      key: const Key('outside.standing'),
+      tone: tone,
+      title: stateText(context, community),
+      text: lines.join('\n'),
+    );
+  }
+}

@@ -48,6 +48,47 @@ class CountBadge extends StatelessWidget {
   }
 }
 
+/// The [CountBadge] of something whose notifications can be off, with a sign
+/// that says so. Shows nothing without both.
+class UnreadBadge extends StatelessWidget {
+  const UnreadBadge({
+    super.key,
+    required this.count,
+    required this.semanticLabel,
+    required this.muted,
+    required this.mutedLabel,
+  });
+
+  /// How many messages have not been read.
+  final int count;
+
+  /// What screen readers say for them.
+  final String semanticLabel;
+
+  /// Whether the notifications are off.
+  final bool muted;
+
+  /// What screen readers say for the sign.
+  final String mutedLabel;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: Gaps.xs,
+    children: [
+      if (muted)
+        Icon(
+          Icons.notifications_off_outlined,
+          size: 16,
+          color: UsirColors.of(context).muted,
+          semanticLabel: mutedLabel,
+        ),
+      if (count > 0)
+        CountBadge(count: count, quiet: muted, semanticLabel: semanticLabel),
+    ],
+  );
+}
+
 /// A few words that classify something, such as how a community is joined.
 class Tag extends StatelessWidget {
   const Tag({super.key, required this.label, this.tone, this.icon});

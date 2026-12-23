@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// The golden images are drawn on Linux, as in CI.
 @TestOn('linux')
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/features/communities/communities_page.dart';
+import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/past_communities_page.dart';
 
-import '../../support/page_goldens.dart';
+import 'communities.dart';
 
 void main() {
   setUpGoldens();
@@ -16,4 +23,199 @@ void main() {
     opened: false,
     page: () => const CommunitiesPage(),
   );
+
+  pageGolden(
+    'communities',
+    opened: false,
+    core: demoCore,
+    page: () => const CommunitiesPage(),
+    size: const Size(360, 900),
+  );
+
+  pageGolden(
+    'communities_loading',
+    opened: false,
+    core: () => signedIn(SilentCommunities()),
+    page: () => const CommunitiesPage(),
+  );
+
+  pageGolden(
+    'communities_read_only',
+    opened: false,
+    core: () => signedIn(
+      TestCommunities(
+        views: [
+          communityIn(
+            const CommunityState.member(),
+            joinMode: JoinMode.open,
+            unread: 3,
+          ),
+        ],
+      ),
+      phase: SessionPhase.readOnly,
+    ),
+    page: () => const CommunitiesPage(),
+  );
+
+  pageGolden(
+    'communities_past',
+    core: demoCore,
+    page: () => const PastCommunitiesPage(),
+  );
+
+  pageGolden('communities_past_none', page: () => const PastCommunitiesPage());
+
+  Finder row(String id) => key('community.$id');
+
+  testWidgets('has the invitations first, and the past ones apart', (
+    tester,
+  ) async {
+    final views = [
+      communityIn(const CommunityState.member(), id: 'in'),
+      communityIn(const CommunityState.applied(), id: 'applied'),
+      communityIn(const CommunityState.left(), id: 'left', wasIn: true),
+      communityIn(const CommunityState.invited(), id: 'invited'),
+    ];
+    await pumpPage(
+      tester,
+      signedIn(TestCommunities(views: views)),
+      const CommunitiesPage(),
+    );
+    double top(String id) => tester.getTopLeft(row(id)).dy;
+    expect(top('invited'), lessThan(top('in')));
+    expect(top('in'), lessThan(top('applied')));
+    expect(row('left'), findsNothing);
+
+    await tapOn(tester, key('communities.past'));
+    expect(find.byType(PastCommunitiesPage), findsOneWidget);
+    expect(row('left'), findsOneWidget);
+    expect(row('in'), findsNothing);
+  });
+
+  testWidgets('has what happened last first among the past ones', (
+    tester,
+  ) async {
+    CommunityView left(String id, {int? days}) => communityIn(
+      const CommunityState.left(),
+      id: id,
+      since: days == null ? null : Duration(days: days),
+      wasIn: true,
+    );
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            left('long ago', days: 90),
+            left('some time'),
+            left('new', days: 1),
+          ],
+        ),
+      ),
+      const PastCommunitiesPage(),
+    );
+    double top(String id) => tester.getTopLeft(row(id)).dy;
+    expect(top('new'), lessThan(top('long ago')));
+    expect(top('long ago'), lessThan(top('some time')));
+  });
+
+  testWidgets('puts what did not work out aside after a week', (tester) async {
+    const rejected = CommunityState.rejected();
+    const undone = CommunityState.joinUndone();
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(rejected, id: 'new', since: const Duration(days: 6)),
+            communityIn(rejected, id: 'old', since: const Duration(days: 7)),
+            communityIn(undone, id: 'undone', since: const Duration(days: 6)),
+            communityIn(undone, id: 'older', since: const Duration(days: 8)),
+            // Nobody knows since when.
+            communityIn(rejected, id: 'some time'),
+          ],
+        ),
+      ),
+      const CommunitiesPage(),
+    );
+    expect(row('new'), findsOneWidget);
+    expect(row('undone'), findsOneWidget);
+    expect(row('some time'), findsOneWidget);
+    await tapOn(tester, key('communities.past'));
+    expect(row('old'), findsOneWidget);
+    expect(row('older'), findsOneWidget);
+  });
+
+  testWidgets('opens a community and follows what happens to it', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    );
+    await pumpPage(tester, signedIn(communities), const CommunitiesPage());
+    expect(find.text('我的社群'), findsOneWidget);
+    await tapOn(tester, row(hiking));
+    expect(find.byType(CommunityPage), findsOneWidget);
+    await goBack(tester);
+
+    communities
+        .community(hiking)!
+        .out(const CommunityState.removed(byOperator: false));
+    await settle(tester);
+    expect(row(hiking), findsNothing);
+    expect(find.text('我的社群'), findsNothing);
+    expect(key('communities.past'), findsOneWidget);
+  });
+
+  testWidgets('warns of a device that nobody should have', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(
+              const CommunityState.member(),
+              hints: const [CommunityHint.serviceDevice()],
+            ),
+          ],
+        ),
+      ),
+      const CommunitiesPage(),
+    );
+    expect(find.text('服务器的服务账号有异常'), findsOneWidget);
+    await tapOn(tester, row(hiking));
+    expect(key('profile.serviceDevice'), findsOneWidget);
+  });
+
+  testWidgets('marks an open community, however long the line gets', (
+    tester,
+  ) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(
+              const CommunityState.member(),
+              role: CommunityRole.admin,
+              joinMode: JoinMode.open,
+              unread: 1000,
+              applications: 2,
+              hints: const [CommunityHint.serverUnreachable()],
+              access: const ChannelAccess.waiting(wait: ChannelWait.forAdmin()),
+            ),
+          ],
+        ),
+      ),
+      const CommunitiesPage(),
+    );
+    final mark = find.textContaining('任何人可加入，内容不加密');
+    expect(mark, findsOneWidget);
+    expect(tester.widget<Text>(mark).overflow, isNull);
+    expect(find.textContaining('管理员 · '), findsOneWidget);
+    expect(find.text('2 个申请等你审核'), findsOneWidget);
+    expect(find.text('社群的服务器连不上'), findsOneWidget);
+    expect(find.text('正在等管理员交接频道'), findsOneWidget);
+    expect(find.text('99+'), findsOneWidget);
+  });
 }
