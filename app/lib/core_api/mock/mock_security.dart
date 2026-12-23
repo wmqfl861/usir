@@ -722,7 +722,10 @@ class MockPhone {
   static NewPasswordCheck checkNewPassword(String password) {
     final characters = password.trim().runes.toList();
     if (characters.length < 12) return NewPasswordCheck.tooShort;
-    final digitsOnly = characters.every((c) => c >= 0x30 && c <= 0x39);
+    final digitsOnly = RegExp(
+      r'^\p{N}+$',
+      unicode: true,
+    ).hasMatch(password.trim());
     return digitsOnly || characters.toSet().length <= 2
         ? NewPasswordCheck.tooSimple
         : NewPasswordCheck.fine;

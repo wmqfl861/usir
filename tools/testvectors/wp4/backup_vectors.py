@@ -96,6 +96,7 @@ def backup_password() -> dict[str, Any]:
         ("eleven-and-spaces", " password-12 ", "Counted after trimming."),
         ("digits-only", "202612230930", "Digits only are too simple for an export, however many."),
         ("full-width-digits", "２０２６１２２３０９３０", "Digits as well, once normalized."),
+        ("arabic-digits", "٢٠٢٦١٢٢٣٠٩٣٠", "Digits of every script count, General_Category N."),
         ("digits-and-a-letter", "202612230930a", None),
         ("digits-and-a-space", "20261223 0930", "Not digits only: the rule goes by the characters."),
         ("one-character", "aaaaaaaaaaaaaaaa", None),

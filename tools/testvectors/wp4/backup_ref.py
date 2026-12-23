@@ -70,7 +70,8 @@ def password_for_export(text: str) -> str:
     """What an export says to a normalized password: `fine`, `too_short` or `too_simple`."""
     if len(text) < MIN_PASSWORD_CHARS:
         return "too_short"
-    return "too_simple" if text.strip("0123456789") == "" or len(set(text)) <= 2 else "fine"
+    digits_only = all(unicodedata.category(character).startswith("N") for character in text)
+    return "too_simple" if digits_only or len(set(text)) <= 2 else "fine"
 
 
 def normalize_password(text: str) -> str:

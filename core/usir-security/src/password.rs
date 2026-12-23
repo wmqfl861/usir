@@ -32,8 +32,8 @@ const LETTERS: &[u8; 20] = b"bcdfghjkmnpqrstvwxyz";
 pub enum Weakness {
     /// It has fewer than [`MIN_CHARS`] characters.
     TooShort,
-    /// It has digits only, or one or two different characters: whoever tries
-    /// passwords tries these first.
+    /// It has digits only, of whatever script, or one or two different
+    /// characters: whoever tries passwords tries these first.
     TooSimple,
 }
 
@@ -85,7 +85,7 @@ impl Password {
         if self.0.chars().nth(MIN_CHARS - 1).is_none() {
             return Some(Weakness::TooShort);
         }
-        let digits_only = self.0.bytes().all(|byte| byte.is_ascii_digit());
+        let digits_only = self.0.chars().all(char::is_numeric);
         let mut chars = self.0.chars();
         let first = chars.next();
         let second = chars.find(|c| Some(*c) != first);
@@ -209,6 +209,7 @@ mod tests {
         for simple in [
             "123456789012",
             "１２３４５６７８９０１２",
+            "٠١٢٣٤٥٦٧٨٩٠١",
             "aaaaaaaaaaaa",
             "abbbbbbbbbbb",
             "abababababab",

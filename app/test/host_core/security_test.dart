@@ -90,6 +90,7 @@ void main() {
     // Wide characters and spaces around it, as an input method types them.
     expect(check('　password-12　'), NewPasswordCheck.tooShort);
     expect(check('２０２６１２２３０９３０'), NewPasswordCheck.tooSimple);
+    expect(check('٢٠٢٦١٢٢٣٠٩٣٠'), NewPasswordCheck.tooSimple);
     expect(check('abababababab'), NewPasswordCheck.tooSimple);
 
     final password = security.generatePassword();

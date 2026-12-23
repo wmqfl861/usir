@@ -119,6 +119,7 @@ void main() {
     expect(check('  short       '), NewPasswordCheck.tooShort);
     expect(check('12345678901'), NewPasswordCheck.tooShort);
     expect(check('123456789012'), NewPasswordCheck.tooSimple);
+    expect(check('٢٠٢٦١٢٢٣٠٩٣٠'), NewPasswordCheck.tooSimple);
     expect(check('abababababab'), NewPasswordCheck.tooSimple);
     expect(check('abababababac'), NewPasswordCheck.fine);
     expect(check('一二三四五六七八九十百千'), NewPasswordCheck.fine);
