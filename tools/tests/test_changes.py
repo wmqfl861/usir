@@ -53,8 +53,8 @@ def test_releases_have_their_own_pipeline() -> None:
     # It has to have what the installer uses, and CI installs a server from it.
     assert "release" in select(config, ["server/deploy/install.sh"])
     assert "release" in select(config, ["server/directory/Dockerfile.dockerignore"])
-    assert "server" in select(config, ["tools/release/server_package.py"])
-    assert "server" in select(config, ["tools/release/server_package.txt"])
+    for script in ("server_package.py", "server_package.txt", "trial_release.py", "check_upgrade.sh"):
+        assert "server" in select(config, [f"tools/release/{script}"])
 
 
 def test_the_directory_has_its_own_pipeline() -> None:
