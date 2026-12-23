@@ -25,6 +25,16 @@ max_response_bytes = 262144
 # Never true in production: it lets the directory reach internal addresses.
 allow_private_addresses = false
 
+# The server on the same machine, if there is one. Not every machine gets through to
+# its own public address (where the network translates addresses, it depends on the
+# provider), so the directory goes another way to this one server, also to an address
+# that is not public. Only what it asks of `name` goes there, over HTTPS, to port 443,
+# and the certificate has to be that of `name`.
+#
+# [fetch.own_server]
+# name = "usir.example"
+# via = "host.docker.internal"           # or an address such as 172.17.0.1
+
 [recheck]
 interval_ms = 86400000              # listed communities are pulled daily
 outage_retry_ms = 3600000           # hourly while their server is unreachable

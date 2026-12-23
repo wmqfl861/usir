@@ -2,7 +2,7 @@
 
 Anyone can run U社 on their own server. The server an account is created on is the one that keeps the account; a community lives on the server of its owner's account. A self-hosted server is run by whoever sets it up: sign-ups, invite codes, retention, storage limits, reports and suspensions.
 
-The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy, the relay and its traffic counts, and checks the result. What is still missing is under [Not there yet](#not-yet).
+The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy, the relay and its traffic counts, and the program that lets the proxy and the relay share port 443, and checks the result. What is still missing is under [Not there yet](#not-yet).
 
 ## What you need {#requirements}
 
@@ -13,7 +13,7 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
 
   | Port | For |
   | --- | --- |
-  | TCP 80, 443 | Certificates, and phones and other servers reaching the server |
+  | TCP 80, 443 | Certificates, and phones and other servers reaching the server. 443 is a port of the relay too: some networks let only web ports through, and phones there reach the relay this way |
   | UDP and TCP 3478 | The relay and address discovery |
   | UDP 49152 to 49999 | Data passed on by the relay |
 
@@ -274,11 +274,11 @@ Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take a
 
 ## No IP addresses kept {#ip}
 
-By default the server software writes no address of anyone connecting into records it keeps: the ingress proxy keeps no access log, Synapse records only the server's own address, the relay keeps no log, and rate limits use addresses only briefly, in memory. The relay's traffic counts are kept only in memory, only on the server itself, and hold only credential user names and byte counts; when the module cuts the sessions of an account over its limit, the session list it reads holds phone addresses, of which it takes only the session numbers and user names, and it keeps nothing. Whoever owns the server can still see the addresses of those connecting on their own machine.
+By default the server software writes no address of anyone connecting into records it keeps: the ingress proxy keeps no access log, the program on port 443 logs no connections, Synapse records only the server's own address, the relay keeps no log, and rate limits use addresses only briefly, in memory. The relay's traffic counts are kept only in memory, only on the server itself, and hold only credential user names and byte counts; when the module cuts the sessions of an account over its limit, the session list it reads holds phone addresses, of which it takes only the session numbers and user names, and it keeps nothing. Whoever owns the server can still see the addresses of those connecting on their own machine.
 
 ## Not there yet {#not-yet}
 
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
-- The relay uses port 3478 only; it cannot yet be reached on port 443 or over TLS.
+- The relay cannot be reached over TLS yet. Some networks check whether port 443 carries TLS; phones there cannot reach the relay when they get no direct connection. What goes through the relay is end-to-end encrypted all the same.
 - Nobody has tried it on a server in mainland China or on an arm64 server yet.
