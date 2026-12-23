@@ -97,6 +97,9 @@ extension SendStateTexts on SendState {
 /// [text] without line breaks and wide gaps, for a row that shows its start.
 String oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
+/// The longest name of a file; longer ones are cut.
+const maxFileName = 255;
+
 /// A message on one line: the start of its [text], or a word for what it is.
 String messageOnOneLine(BuildContext context, PreviewKind kind, String? text) {
   final texts = ConversationLocalizations.of(context);
@@ -106,7 +109,8 @@ String messageOnOneLine(BuildContext context, PreviewKind kind, String? text) {
     PreviewKind.image => texts.conversationImage,
     PreviewKind.voice => texts.conversationVoice,
     PreviewKind.video => texts.conversationVideo,
-    PreviewKind.file => texts.conversationFile(start).trim(),
+    PreviewKind.file =>
+      texts.conversationFile(nameLine(text, length: maxFileName) ?? '').trim(),
     PreviewKind.recalled => texts.conversationRecalled,
     PreviewKind.unknown => texts.conversationUnknownKind,
   };
@@ -125,16 +129,15 @@ String contentOnOneLine(BuildContext context, MessageContent content) {
   return messageOnOneLine(context, kind, text);
 }
 
-/// What the app calls somebody else who sent a message. Names come from
-/// other phones; one of spaces is none.
+/// What the app calls somebody else who sent a message.
 String nameOfSender(
   BuildContext context,
   String? name, {
   required bool inChannel,
 }) {
-  if (name != null && name.trim().isNotEmpty) return name;
   final texts = ConversationLocalizations.of(context);
-  return inChannel ? texts.conversationNameless : texts.conversationPeer;
+  return nameLine(name) ??
+      (inChannel ? texts.conversationNameless : texts.conversationPeer);
 }
 
 /// The line in place of a message that was taken back. [name] is the name of
@@ -167,9 +170,7 @@ String noteText(BuildContext context, TimelineNote note) {
     case TimelineNote_PeerConfirmed():
       return texts.conversationPeerConfirmed;
     case TimelineNote_Member(:final name, :final change, :final byOperator):
-      final who = name == null || name.trim().isEmpty
-          ? texts.conversationSomebody
-          : name;
+      final who = nameLine(name) ?? texts.conversationSomebody;
       final what = switch (change) {
         MemberChange.joined => texts.conversationMemberJoined(who),
         MemberChange.left => texts.conversationMemberLeft(who),
@@ -178,7 +179,7 @@ String noteText(BuildContext context, TimelineNote note) {
       };
       return byOperator ? texts.conversationByOperator(what) : what;
     case TimelineNote_ChannelRenamed(:final name):
-      return texts.conversationChannelRenamed(name);
+      return texts.conversationChannelRenamed(nameLine(name) ?? '');
     case TimelineNote_Encrypted():
       return texts.conversationEncrypted;
   }

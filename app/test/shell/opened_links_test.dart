@@ -27,7 +27,7 @@ void main() {
   final link = demoUserLink(DemoPerson.values[1]);
 
   testWidgets('opens the person on top of the current page', (tester) async {
-    await startApp(tester, demoCore());
+    await startApp(tester, demoCore(hasNews: false));
     await tapOn(tester, key('tab.me'));
     await tapOn(tester, key('me.language'));
 
@@ -45,7 +45,7 @@ void main() {
   });
 
   testWidgets('says why a link leads nowhere', (tester) async {
-    final core = demoCore();
+    final core = demoCore(hasNews: false);
     const migration = 'usir://m#1';
     const answer = 'usir://oidc#state=old';
     core.links

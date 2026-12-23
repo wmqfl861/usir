@@ -96,7 +96,13 @@ class CommunityDescription extends StatelessWidget {
 /// the mark of its [mode], with something [before] and [after] it. It is
 /// never cut: whoever writes there has to know.
 class JoinModeLine extends StatelessWidget {
-  const JoinModeLine({super.key, required this.mode, this.before, this.after});
+  const JoinModeLine({
+    super.key,
+    required this.mode,
+    this.before,
+    this.after,
+    this.inherits = false,
+  });
 
   /// How people join it.
   final JoinMode mode;
@@ -107,9 +113,16 @@ class JoinModeLine extends StatelessWidget {
   /// What comes last.
   final String? after;
 
+  /// Whether it looks like the text around it, as below the title of a page,
+  /// and not like an explanation.
+  final bool inherits;
+
   @override
   Widget build(BuildContext context) {
-    final muted = UsirColors.of(context).muted;
+    final style = inherits
+        ? DefaultTextStyle.of(context).style
+        : Theme.of(context).textTheme.bodyMedium!
+              .copyWith(color: UsirColors.of(context).muted);
     return Text.rich(
       TextSpan(
         children: [
@@ -118,14 +131,14 @@ class JoinModeLine extends StatelessWidget {
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsetsDirectional.only(end: 2),
-              child: Icon(mode.icon, size: 14, color: muted),
+              child: Icon(mode.icon, size: style.fontSize, color: style.color),
             ),
           ),
           TextSpan(text: mode.mark(context)),
           if (after case final after?) TextSpan(text: ' · $after'),
         ],
       ),
-      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: muted),
+      style: style,
     );
   }
 }

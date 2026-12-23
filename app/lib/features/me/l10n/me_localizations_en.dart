@@ -224,4 +224,12 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meLicences => 'Open-source software in this app';
+
+  @override
+  String meNewAnnouncementsIntro(String server) {
+    return 'From the operator of $server. You find it again on the Me tab, under “Server announcements”.';
+  }
+
+  @override
+  String get meNewAnnouncementsSeen => 'Got it';
 }

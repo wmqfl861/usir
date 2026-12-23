@@ -202,6 +202,8 @@ void main() {
     );
     expect(find.text('服务器的服务账号有异常'), findsOneWidget);
     await tapOn(tester, row(hiking));
+    expect(key('channels.serviceDevice'), findsOneWidget);
+    await tapOn(tester, key('channels.profile'));
     expect(key('profile.serviceDevice'), findsOneWidget);
   });
 

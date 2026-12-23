@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The golden images are drawn on Linux, as in CI.
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/communities/channel_tabs.dart';
+import 'package:usir_app/features/communities/channels_page.dart';
+import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/member_page.dart';
+import 'package:usir_app/features/communities/outside_page.dart';
+import 'package:usir_app/features/communities/profile_page.dart';
+
+import '../conversation/conversations.dart' as talk;
+import 'communities.dart';
+
+void main() {
+  setUpGoldens();
+
+  const page = CommunityPage(communityId: hiking);
+
+  /// The channels that every community has, and one that the owner added.
+  List<ChannelView> channels({
+    ChannelAccess access = const ChannelAccess.joined(
+      history: HistoryAccess.full(),
+    ),
+    int unread = 0,
+  }) => [
+    channelIn(
+      'announcements',
+      '群公告',
+      kind: ChannelKind.announcement,
+      access: access,
+    ),
+    channelIn('general', '综合聊天', access: access),
+    channelIn('trips', '活动', access: access, unread: unread),
+    channelIn('files', '群文件', kind: ChannelKind.files, access: access),
+  ];
+
+  /// [hiking] with a message in every channel that names the channel.
+  TestCommunities communities({
+    CommunityRole role = CommunityRole.member,
+    JoinMode joinMode = JoinMode.approval,
+    List<ChannelView>? inside,
+    List<CommunityHint> hints = const [],
+  }) {
+    final now = TestCommunities(
+      views: [
+        communityIn(
+          const CommunityState.member(),
+          role: role,
+          joinMode: joinMode,
+          hints: hints,
+          channels: inside ?? channels(),
+        ),
+      ],
+      members: [
+        memberIn('ada', 'Ada', role: CommunityRole.owner),
+        memberIn('me', '小满', role: role),
+      ],
+    );
+    for (final channel in now.inside.current.channels) {
+      final room = channel.roomId;
+      if (room == null) continue;
+      now.inside.channels[channel.key] = MockConversation(
+        room,
+        items: [
+          talk.item(talk.incoming('${channel.key}-1', '在 ${channel.key} 里')),
+        ],
+      );
+    }
+    return now;
+  }
+
+  /// Changes the channel [channel] of [now].
+  void change(
+    TestCommunities now,
+    String channel,
+    ChannelView Function(ChannelView channel) to,
+  ) {
+    final view = now.inside.current;
+    now.inside.current = MockCommunity.copyView(
+      view,
+      channels: [
+        for (final each in view.channels) each.key == channel ? to(each) : each,
+      ],
+    );
+  }
+
+  /// Finds the message of the channel [channel].
+  Finder messageIn(String channel) => find.text('在 $channel 里');
+
+  /// The channel [channel] of one of the demo communities.
+  void demoPicture(String name, DemoCommunity community, {String? channel}) =>
+      pageGolden(
+        name,
+        core: demoCore,
+        page: () => CommunityPage(communityId: community.id, channel: channel),
+      );
+
+  demoPicture('channels', DemoCommunity.hiking);
+  demoPicture('channels_news', DemoCommunity.hiking, channel: 'announcements');
+  demoPicture('channels_files', DemoCommunity.hiking, channel: 'files');
+  demoPicture('channels_open', DemoCommunity.translation);
+  demoPicture('channels_closed', DemoCommunity.games);
+  demoPicture('channels_since_joined', DemoCommunity.film, channel: 'sale');
+  demoPicture('channels_waiting', DemoCommunity.reading);
+  demoPicture(
+    'channels_waiting_news',
+    DemoCommunity.reading,
+    channel: 'announcements',
+  );
+
+  pageGolden(
+    'channels_none',
+    core: () => signedIn(
+      TestCommunities(
+        views: [communityIn(const CommunityState.member(), channels: const [])],
+      ),
+    ),
+    page: () => const CommunityPage(communityId: hiking),
+  );
+
+  pageGolden(
+    'channels_kept',
+    core: demoCore,
+    page: () => CommunityPage(communityId: DemoCommunity.removed.id),
+    act: (tester) => tapOn(tester, key('outside.kept')),
+  );
+
+  testWidgets('opens the first channel to chat in, and the others from above', (
+    tester,
+  ) async {
+    await pumpPage(tester, signedIn(communities()), page);
+    expect(messageIn('general'), findsOneWidget);
+    for (final channel in ['announcements', 'files', 'trips', 'general']) {
+      await tapOn(tester, key('channel.$channel'));
+      expect(messageIn(channel), findsOneWidget);
+      expect(find.textContaining(' 里'), findsOneWidget);
+    }
+  });
+
+  testWidgets('opens the channel that it is asked for', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(communities()),
+      const CommunityPage(communityId: hiking, channel: 'trips'),
+    );
+    expect(messageIn('trips'), findsOneWidget);
+    // One that is gone by now does no harm.
+    await pumpPage(
+      tester,
+      signedIn(communities()),
+      const CommunityPage(communityId: hiking, channel: 'gone'),
+    );
+    expect(messageIn('general'), findsOneWidget);
+  });
+
+  testWidgets('keeps what the user was writing in a channel', (tester) async {
+    await pumpPage(tester, signedIn(communities()), page);
+    await typeInto(tester, find.byType(TextField), '周六早上');
+    await tapOn(tester, key('channel.trips'));
+    expect(find.text('周六早上'), findsNothing);
+    await tapOn(tester, key('channel.general'));
+    expect(find.text('周六早上'), findsOneWidget);
+  });
+
+  testWidgets('shows names that the owner chose on one line', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        communities(
+          inside: [
+            channelIn('general', '综合\n聊天\u202e'),
+            // A letter that shows nothing.
+            channelIn('blank', '\u3164'),
+          ],
+        ),
+      ),
+      page,
+    );
+    expect(find.text('综合 聊天'), findsOneWidget);
+    expect(find.text('没有名字的频道'), findsOneWidget);
+  });
+
+  testWidgets('says how much is unread in each channel', (tester) async {
+    final now = communities(inside: channels(unread: 3));
+    await pumpPage(tester, signedIn(now), page);
+    CountBadge badge() => tester.widget(
+      find.descendant(
+        of: key('channel.trips'),
+        matching: find.byType(CountBadge),
+      ),
+    );
+    expect(find.byType(CountBadge), findsOneWidget);
+    expect(badge().count, 3);
+    expect(badge().quiet, isFalse);
+    expect(find.bySemanticsLabel(RegExp('活动.*3 条未读', dotAll: true)), findsOne);
+
+    await now.inside.setMuted(muted: true);
+    await settle(tester);
+    expect(badge().quiet, isTrue);
+  });
+
+  testWidgets('goes to another channel when this one is deleted', (
+    tester,
+  ) async {
+    final now = communities(role: CommunityRole.owner);
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('channel.trips'));
+    // Another one that goes takes nothing away from the user.
+    await now.inside.change(
+      change: const CommunityChange.removeChannel(key: 'general'),
+    );
+    await settle(tester);
+    expect(messageIn('trips'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    await now.inside.change(
+      change: const CommunityChange.addChannel(name: '新人'),
+    );
+    await now.inside.change(
+      change: const CommunityChange.removeChannel(key: 'trips'),
+    );
+    await settle(tester);
+    expect(messageIn('trips'), findsNothing);
+    expect(find.text('频道“活动”已经没有了'), findsOneWidget);
+    expect(
+      tester.widget<ChannelTabs>(find.byType(ChannelTabs)).current,
+      startsWith('mock-channel'),
+    );
+  });
+
+  testWidgets('takes a new channel in, and new names and another order', (
+    tester,
+  ) async {
+    final now = communities(role: CommunityRole.owner);
+    await pumpPage(tester, signedIn(now), page);
+    await now.inside.change(
+      change: const CommunityChange.addChannel(name: '新人'),
+    );
+    await now.inside.change(
+      change: const CommunityChange.renameChannel(key: 'general', name: '闲聊'),
+    );
+    await now.inside.change(
+      change: const CommunityChange.moveChannel(key: 'general', position: 3),
+    );
+    await settle(tester);
+    // Still where the user was.
+    expect(messageIn('general'), findsOneWidget);
+    expect(find.text('闲聊'), findsOneWidget);
+    expect(find.text('综合聊天'), findsNothing);
+    await tapOn(tester, find.text('新人'));
+    expect(messageIn('general'), findsNothing);
+  });
+
+  testWidgets('says what the user waits for, and lets them in by itself', (
+    tester,
+  ) async {
+    const waiting = ChannelAccess.waiting(wait: ChannelWait.forAdmin());
+    final now = communities(inside: channels(access: waiting));
+    for (final channel in ['announcements', 'files']) {
+      now.inside.channels[channel] = MockConversation(
+        'room-$channel',
+        state: talk.closed(const NoSendReason.notInChannel()),
+      );
+    }
+    change(
+      now,
+      'general',
+      (channel) => MockCommunity.copyChannel(
+        channel,
+        access: ChannelAccess.waiting(
+          wait: ChannelWait.chat(
+            fallbackAtMs: before(-const Duration(days: 1)),
+          ),
+        ),
+      ),
+    );
+    now.inside.channels['general'] = MockConversation(
+      'room-general',
+      state: talk.closed(const NoSendReason.notInChannel()),
+    );
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.text('还没有进入这个频道'), findsOneWidget);
+    expect(find.textContaining('等到 2026年7月2日 14:30'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    await tapOn(tester, key('channel.announcements'));
+    expect(find.text('还看不到群公告'), findsOneWidget);
+    expect(find.textContaining('以前的群公告交给你'), findsOneWidget);
+    await tapOn(tester, key('channel.files'));
+    expect(find.text('还看不到群文件'), findsOneWidget);
+    expect(find.textContaining('以前的群文件交给你'), findsOneWidget);
+
+    await tapOn(tester, key('channel.general'));
+    change(
+      now,
+      'general',
+      (channel) => MockCommunity.copyChannel(
+        channel,
+        access: const ChannelAccess.joined(history: HistoryAccess.full()),
+      ),
+    );
+    now.inside.channels['general']!
+      ..current = const ConversationState(
+        unread: 0,
+        unreadMentions: 0,
+        mute: MuteState(muted: false),
+        mayMentionEveryone: false,
+        otherAccounts: [],
+      )
+      ..receive(talk.incoming('first', '欢迎'));
+    await settle(tester);
+    expect(find.text('欢迎'), findsOneWidget);
+    expect(find.text('还没有进入这个频道'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('opens a channel as soon as the server has made it', (
+    tester,
+  ) async {
+    final now = communities(
+      inside: [channelIn('general', '综合聊天', created: false)],
+    );
+    await pumpPage(tester, signedIn(now), page);
+    expect(find.text('这个频道还没有准备好'), findsOneWidget);
+    change(now, 'general', (channel) => channelIn(channel.key, channel.name));
+    now.inside.channels['general'] = MockConversation(
+      'room-general',
+      items: [talk.item(talk.incoming('first', '欢迎'))],
+    );
+    await settle(tester);
+    expect(find.text('欢迎'), findsOneWidget);
+  });
+
+  testWidgets('explains what is wrong with the server', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        communities(
+          hints: const [
+            CommunityHint.serverUnreachable(),
+            CommunityHint.serviceDevice(),
+          ],
+        ),
+      ),
+      page,
+    );
+    await tapOn(tester, key('channels.serverDown'));
+    expect(find.textContaining('要等它恢复'), findsOneWidget);
+    await tapOn(tester, key('dialog.ok'));
+    await tapOn(tester, key('channels.serviceDevice'));
+    expect(find.textContaining('App 不给它密钥'), findsOneWidget);
+    await tapOn(tester, key('dialog.ok'));
+    // The members go on talking to each other.
+    expect(messageIn('general'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('has a field for announcements only for those who may', (
+    tester,
+  ) async {
+    final now = communities();
+    now.inside.channels['announcements']!.current = talk.closed(
+      const NoSendReason.adminsOnly(),
+    );
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('channel.announcements'));
+    expect(find.byType(TextField), findsNothing);
+    expect(find.textContaining('只有群主和管理员'), findsOneWidget);
+
+    await pumpPage(
+      tester,
+      signedIn(communities(role: CommunityRole.admin)),
+      page,
+    );
+    await tapOn(tester, key('channel.announcements'));
+    expect(find.text('发群公告'), findsOneWidget);
+    // Nobody writes into the files.
+    await tapOn(tester, key('channel.files'));
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('leads from a message to its sender', (tester) async {
+    final now = communities();
+    now.inside.channels['general']!.receive(
+      talk.incoming('other', '你好', sender: talk.ben),
+    );
+    await pumpPage(tester, signedIn(now), page);
+    await tapOn(tester, key('sender.ada'));
+    expect(find.byType(MemberPage), findsOneWidget);
+    expect(find.text('群主'), findsOneWidget);
+    await goBack(tester);
+    // Somebody who left meanwhile.
+    await tapOn(tester, key('sender.ben'));
+    expect(find.text('已经不在这个社群里'), findsOneWidget);
+  });
+
+  testWidgets('says why a channel does not open, and tries again', (
+    tester,
+  ) async {
+    final now = communities()..openError = offline;
+    await pumpPage(tester, signedIn(now), page);
+    expect(messageIn('general'), findsNothing);
+    // The others are still in reach.
+    expect(key('channel.trips'), findsOneWidget);
+    now.openError = null;
+    await tapOn(tester, key('page.retry'));
+    expect(messageIn('general'), findsOneWidget);
+  });
+
+  testWidgets('leaves the channels with the user who is removed', (
+    tester,
+  ) async {
+    final now = communities();
+    await pumpPage(tester, signedIn(now), page);
+    now.inside.out(const CommunityState.removed(byOperator: false));
+    for (final conversation in now.inside.channels.values) {
+      conversation.current = talk.closed(const NoSendReason.notInChannel());
+    }
+    await settle(tester);
+    expect(find.byType(OutsidePage), findsOneWidget);
+
+    // What was in them is still there to read, and that is all.
+    await tapOn(tester, key('outside.kept'));
+    expect(find.byType(ChannelsPage), findsOneWidget);
+    expect(messageIn('general'), findsOneWidget);
+    expect(find.textContaining('只有留在手机上的内容'), findsOneWidget);
+    expect(key('channels.profile'), findsNothing);
+    expect(key('sender.ada'), findsNothing);
+    await tapOn(tester, key('channel.files'));
+    expect(messageIn('files'), findsOneWidget);
+    expect(find.textContaining('只有留在手机上的内容'), findsOneWidget);
+  });
+
+  testWidgets('says below the title who can read what is written', (
+    tester,
+  ) async {
+    await pumpPage(tester, signedIn(communities()), page);
+    expect(find.textContaining('端到端加密'), findsOneWidget);
+    await pumpPage(
+      tester,
+      signedIn(communities(joinMode: JoinMode.open)),
+      page,
+    );
+    expect(find.textContaining('任何人可加入，内容不加密'), findsOneWidget);
+    await tapOn(tester, key('channels.profile'));
+    expect(find.byType(CommunityProfilePage), findsOneWidget);
+  });
+}

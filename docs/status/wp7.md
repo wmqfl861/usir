@@ -55,6 +55,10 @@
   - 在这里用原来的方式重新登录：邮箱和手机号直接发验证码，Google 和 Apple 去那边登录一次，密钥身份的密钥还在手机上时点一下就行，不在或者坏了就用 12 个词、密钥文件。登录的是另一个账号、原来的账号已经没有了、服务器不再接受这种方式，都单独说明。登录好了回到原来的页面，聊天记录接着用。
   - 注销了的账号从这里删掉，再登录别的账号。
   - 没有网络、连不上服务器、连得太久时，同一行写明，断开超过 3 秒才出现，免得页面跳来跳去。消息和社群两个页面由 WP8 换上这一行。
+- 另一台手机正在登录这个账号时，每个页面的最上面都有一行提示（`app/lib/shell/new_phone_strip.dart`），点开是 `app/lib/features/security/new_phone_page.dart`：
+  - 写明登录做完以后账号换到那台手机上。是自己的，去那边接着做；不是自己的，按登录方式写明对方拿到了什么、现在做什么：用验证码登录的设一个登录保护口令，已经有的换一个，那台手机随即退出；其他账号移除那台手机，密钥身份之后还要更换密钥。
+  - 那台手机停下来以后，同一页写明还剩什么要做；它已经登录成功的，换成“账号不在这台手机上了”那一页。
+- 运营者的新公告在 App 启动后、三个底部页面之前显示（`app/lib/features/me/new_announcements.dart`），用户关掉才算看过；别的页面开着时等它关掉。以后在“我的”里再看。
 - 需要再验证一次身份的操作共用 `verifyAgain`，`app/lib/features/account/reauth.dart`：先说明要确认什么，再发验证码，或者去 Google、Apple 登录一次；登录的不是这个账号用的那一个时不算，写明该用哪一个。
 - 页面要用到手机的地方（现在有打开浏览器、挡住截屏、手机的解锁验证、复制密码、选文件和存文件、相机、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
 - 发布版的日志里，没有接住的错误只写类型和代码位置，不写错误的文字。
@@ -63,7 +67,6 @@
 ## 下一步
 
 - 换手机时把聊天记录带过来的几种办法：旧手机当面传，备份文件，从服务器恢复。
-- 另一台手机正在登录时的提示，启动后的公告。
 - “我的”页的其余部分：备份文件，存储空间，头像。有了导出备份的页面以后，退出登录和注销账号的两页加上“先导出一份备份”。
 - 面对面迁移的六位数字和更换密钥这几页。当面核对、联系人的身份页和警告由 WP8 写（2026-12-23 商定）。
 
@@ -80,12 +83,14 @@
 - 在已登录的设备上收一次验证码就能更改或关掉登录保护口令，不用输入原来的：`app/test/features/security/login_guard_page_test.dart`。
 - 用验证码注销账号时要输入登录保护口令，不对时不能继续；忘了口令时说明去哪里更改或者关掉：`app/test/features/security/delete_account_page_test.dart`。
 - 旧手机退出以后只能看，可以在原处重新登录；登录保护口令在这里同样要输入：`app/test/features/account/read_only_page_test.dart`。
-- 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：同一个文件。
+- 接管期间，旧手机上显示“另一台手机正在登录”，旁边可以设登录保护口令、移除那台手机：`app/test/shell/new_phone_strip_test.dart`、`app/test/features/security/new_phone_page_test.dart`，对着 Mock 核心。旧手机不参与时新手机上的流程，随换手机的页面做。
+- 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。
 - 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
 - “我的”里有自己的二维码和可以复制的链接：`app/test/features/me/own_code_page_test.dart`；画出来的二维码和编码一致：`app/test/design/qr_code_test.dart`。
 - 开启 App 锁后，冷启动和从后台返回都要求验证，没通过之前看不到内容：`app/test/shell/app_lock_test.dart`、`app/test/features/security/app_lock_switch_test.dart`，对着 `FakeSystem`。指纹、面容和锁屏密码在两个平台的真机上走查，随 WP9 的实现再做。
+- 运营者的公告在 App 启动后显示，之后可以在“我的”里再次查看：`app/test/features/me/new_announcements_test.dart`、`app/test/features/me/me_page_test.dart`。
 - 服务器的保留期在注册之前和“我的”里都看得到：`app/test/features/account/server_page_test.dart`、`app/test/features/me/own_server_page_test.dart`。
 
 ## 没有解决的问题

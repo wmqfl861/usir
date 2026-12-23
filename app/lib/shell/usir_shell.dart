@@ -22,6 +22,7 @@ import 'connection_watch.dart';
 import 'core_scope.dart';
 import 'core_values.dart';
 import 'languages.dart';
+import 'new_phone_strip.dart';
 import 'opened_links.dart';
 import 'session_gate.dart';
 import 'system_services.dart';
@@ -60,6 +61,7 @@ class UsirShell extends StatefulWidget {
 }
 
 class _UsirShellState extends State<UsirShell> {
+  final _navigator = GlobalKey<NavigatorState>();
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -92,7 +94,10 @@ class _UsirShellState extends State<UsirShell> {
               child: UsirFrame(
                 locale: widget.locale ?? localeOf(settings?.language),
                 themeMode: widget.themeMode,
-                builder: (context, child) => AppLockCover(child: child!),
+                navigator: _navigator,
+                builder: (context, child) => AppLockCover(
+                  child: NewPhoneStrip(navigator: _navigator, child: child!),
+                ),
                 home: widget.home,
               ),
             ),
@@ -110,6 +115,7 @@ class UsirFrame extends StatelessWidget {
     super.key,
     this.locale,
     this.themeMode = ThemeMode.system,
+    this.navigator,
     this.builder,
     required this.home,
   });
@@ -119,6 +125,9 @@ class UsirFrame extends StatelessWidget {
 
   /// Light or dark; by default as the phone is set.
   final ThemeMode themeMode;
+
+  /// The key of the navigator, for what is around it and opens pages.
+  final GlobalKey<NavigatorState>? navigator;
 
   /// Puts something around the navigator with all pages and dialogs.
   final TransitionBuilder? builder;
@@ -150,6 +159,7 @@ class UsirFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: navigator,
     onGenerateTitle: (context) => CommonLocalizations.of(context).commonAppName,
     theme: _light,
     darkTheme: _dark,

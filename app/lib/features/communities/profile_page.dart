@@ -7,19 +7,23 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../me/setting_rows.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
+import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
+import 'members_page.dart';
+import 'nickname_page.dart';
 
-/// What a community is, for those who are in it: how people join, what is
-/// encrypted, how long messages stay, and the way out.
+/// What a community is, for those who are in it: who else is, how people
+/// join, what is encrypted, how long messages stay, and the way out.
 class CommunityProfilePage extends StatefulWidget {
-  const CommunityProfilePage({super.key, required this.community});
+  const CommunityProfilePage({super.key, required this.communityId});
 
   /// The community.
-  final CommunityView community;
+  final String communityId;
 
   @override
   State<CommunityProfilePage> createState() => _CommunityProfilePageState();
@@ -34,10 +38,9 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
     super.dispose();
   }
 
-  Future<void> _onLeave() async {
+  Future<void> _onLeave(CommunityView community) async {
     final texts = CommunitiesLocalizations.of(context);
     final communities = CoreScope.of(context).communities();
-    final community = widget.community;
     final sure = await confirm(
       context,
       title: texts.communitiesLeaveTitle(
@@ -50,19 +53,31 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
       danger: true,
     );
     if (!sure) return;
-    await _leave.run(
+    final left = await _leave.run(
       () => communities.leaveCommunity(communityId: community.communityId),
     );
+    if (!left || !mounted) return;
+    toast(context, texts.communitiesLeftNow);
+    // The page below says what there is outside.
+    closePage(context);
   }
 
   @override
-  Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => _page(context, readOnly: readOnly),
+  Widget build(BuildContext context) => PageOfCommunity(
+    communityId: widget.communityId,
+    membersOnly: true,
+    builder: (context, community) => ReadOnlyValue(
+      builder: (context, readOnly) =>
+          _page(context, community, readOnly: readOnly),
+    ),
   );
 
-  Widget _page(BuildContext context, {required bool readOnly}) {
+  Widget _page(
+    BuildContext context,
+    CommunityView community, {
+    required bool readOnly,
+  }) {
     final texts = CommunitiesLocalizations.of(context);
-    final community = widget.community;
     final description = community.description?.trim() ?? '';
     return UsirPage(
       title: texts.communitiesProfile,
@@ -88,8 +103,21 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             title: texts.communitiesDescription,
             text: description,
           ),
+        Section(
+          children: [
+            SectionRow(
+              key: const Key('profile.members'),
+              title: texts.communitiesMembers,
+              onTap: () => openPage<void>(
+                context,
+                MembersPage(communityId: community.communityId),
+              ),
+            ),
+            NicknameRow(community: community, readOnly: readOnly),
+          ],
+        ),
         if (community.joinMode case final mode?) JoinModeNotice(mode: mode),
-        Section(children: _rows(context)),
+        Section(children: _rows(context, community)),
         if (community.mute case final mute?)
           _notifications(context, mute, readOnly: readOnly),
         if (community.actions.contains(CommunityAction.leave))
@@ -102,11 +130,11 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                     key: const Key('profile.leave'),
                     title: texts.communitiesLeave,
                     danger: !readOnly,
-                    onTap: readOnly ? null : _onLeave,
+                    onTap: readOnly ? null : () => _onLeave(community),
                   ),
                 ],
               ),
-              ActionError(action: _leave, describe: communityErrorText),
+              ActionError(action: _leave, describe: memberErrorText),
             ],
           )
         else if (community.role == CommunityRole.owner)
@@ -128,16 +156,11 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
       Future<void> Function(Community community, bool value) change,
     ) => readOnly
         ? null
-        : (value) async {
-            final community = await CoreScope.of(context)
-                .communities()
-                .openCommunity(communityId: widget.community.communityId);
-            try {
-              await change(community, value);
-            } finally {
-              community.dispose();
-            }
-          };
+        : (value) => withCommunity(
+            CoreScope.of(context),
+            widget.communityId,
+            (community) => change(community, value),
+          );
     return Section(
       children: [
         SettingSwitch(
@@ -148,7 +171,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
           onChange: changes(
             (community, muted) => community.setMuted(muted: muted),
           ),
-          describe: communityErrorText,
+          describe: memberErrorText,
         ),
         if (mute.mentions case final mentions? when mute.muted)
           SettingSwitch(
@@ -159,15 +182,14 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               (community, enabled) =>
                   community.setMentionAlerts(enabled: enabled),
             ),
-            describe: communityErrorText,
+            describe: memberErrorText,
           ),
       ],
     );
   }
 
-  List<Widget> _rows(BuildContext context) {
+  List<Widget> _rows(BuildContext context, CommunityView community) {
     final texts = CommunitiesLocalizations.of(context);
-    final community = widget.community;
     final days = [
       for (final hint in community.hints)
         if (hint case CommunityHint_Retention(:final days)) days,

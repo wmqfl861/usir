@@ -206,16 +206,16 @@ class _Target extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
-    final name = page.name?.trim() ?? '';
+    final name = nameLine(page.name);
     ProfileHeader header({required String id, String? line}) => ProfileHeader(
       avatar: Avatar(id: id, name: name, size: ProfileHeader.avatarSize),
-      name: name.isEmpty ? page.userId ?? texts.messagesNameless : name,
+      name: name ?? page.userId ?? texts.messagesNameless,
       line: line,
     );
     return switch (page.target) {
       ChatTarget_User(:final userId) => header(
         id: userId,
-        line: name.isEmpty ? null : userId,
+        line: name == null ? null : userId,
       ),
       ChatTarget_Member(:final communityId, :final memberId) =>
         CommunityNameValue(

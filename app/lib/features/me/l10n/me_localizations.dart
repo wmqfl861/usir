@@ -449,6 +449,18 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'用到的开源软件'**
   String get meLicences;
+
+  /// Below the heading of the page that shows new announcements of the operator when the app starts. The words in quotation marks are those of a row on the Me tab
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 的运营者发来的。以后想再看，在“我的”里的“服务器公告”。'**
+  String meNewAnnouncementsIntro(String server);
+
+  /// Button below the new announcements of the operator: closes the page
+  ///
+  /// In zh, this message translates to:
+  /// **'知道了'**
+  String get meNewAnnouncementsSeen;
 }
 
 class _MeLocalizationsDelegate extends LocalizationsDelegate<MeLocalizations> {
