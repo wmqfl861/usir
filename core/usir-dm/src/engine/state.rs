@@ -565,10 +565,9 @@ impl Core {
                 remote.post(chat.room_id.clone(), post).boxed()
             }
             Task::SendReceipt(id) => {
-                let may = self.may_use_server(id) && !self.is_filling(id);
-                let chat = self.chats.get(id).filter(|_| may)?;
+                let receipt = self.due_receipt(id)?;
+                let chat = self.chats.get(id)?;
                 let (_, phone) = self.phone(id)?;
-                let receipt = self.lines.get(id)?.owed_receipt()?;
                 let registered = chat.registration.master_key.clone();
                 remote.send_receipt(phone.clone(), registered, receipt).boxed()
             }

@@ -196,64 +196,44 @@ impl Link {
         !waits || (!self.first && now <= expires)
     }
 
-    /// The peer answered the offer of the attempt `number`.
-    pub fn answered(&mut self, number: u64) {
-        match &mut self.way {
-            Way::Attempt {
-                number: current,
-                answered,
-                ..
-            } if *current == number => *answered = true,
-            _ => {}
+    /// The peer answered the offer.
+    pub fn answered(&mut self) {
+        if let Way::Attempt { answered, .. } = &mut self.way {
+            *answered = true;
         }
     }
 
-    /// The channel of the attempt `number` is up. `false` when the attempt
-    /// is not the current one.
-    pub fn up(&mut self, number: u64) -> bool {
-        if !matches!(self.way, Way::Attempt { number: current, .. } if current == number) {
-            return false;
+    /// The channel of the attempt is up.
+    pub fn up(&mut self) {
+        if let Way::Attempt { number, .. } = self.way {
+            self.way = Way::Channel { number };
+            self.away = false;
+            self.misses = 0;
         }
-        self.way = Way::Channel { number };
-        self.away = false;
-        self.misses = 0;
-        self.no_way = false;
-        true
     }
 
-    /// The attempt or the channel `number` is over.
-    pub fn over(&mut self, number: u64, now: Timestamp) {
-        match self.way {
-            Way::Attempt {
-                number: current,
-                ours,
-                answered,
-                ..
-            } if current == number => {
-                self.way = Way::Nothing;
+    /// The attempt or the channel is over.
+    pub fn over(&mut self, now: Timestamp) {
+        match std::mem::replace(&mut self.way, Way::Nothing) {
+            Way::Attempt { ours, answered, .. } => {
                 self.away = true;
                 if ours {
                     self.misses += 1;
                     self.no_way = answered;
                 }
             }
-            Way::Channel { number: current } if current == number => {
-                self.way = Way::Nothing;
-                // Messages wait for a new one, unless it comes later: the
-                // last one did not hold for long.
-                self.away = !self.may_offer(now);
-            }
-            _ => {}
+            // Messages wait for a new one, unless it comes later: the last
+            // one did not hold for long.
+            Way::Channel { .. } => self.away = !self.may_offer(now),
+            Way::Nothing => {}
         }
     }
 
-    /// The peer closed the channel `number`: its app is not open any more.
-    pub fn left(&mut self, number: u64, now: Timestamp) {
-        if self.way == (Way::Channel { number }) {
-            self.way = Way::Nothing;
-            self.away = true;
-            self.tried = Some(now);
-        }
+    /// The peer closed the channel: its app is not open any more.
+    pub fn left(&mut self, now: Timestamp) {
+        self.way = Way::Nothing;
+        self.away = true;
+        self.tried = Some(now);
     }
 
     /// This phone gives up what there is, for a reason of its own. That says
@@ -276,7 +256,6 @@ impl Link {
     /// The user opens the chat or the app, or the phone has another network.
     pub fn afresh(&mut self, now: Timestamp) {
         self.misses = 0;
-        self.no_way = false;
         if self.may_offer(now) {
             self.away = false;
         }
@@ -326,14 +305,14 @@ mod tests {
         assert!(waits(&mut link, at(1)));
         assert!(!waits(&mut link, at(2)));
         // The answer that comes now changes nothing for them.
-        link.answered(1);
+        link.answered();
         assert!(!waits(&mut link, at(2)));
-        assert!(link.up(1));
+        link.up();
         assert!(link.is_up());
 
         let mut link = self::link(true);
         link.offers(1, at(0));
-        link.answered(1);
+        link.answered();
         assert_eq!(link.patience(), Some(at(3)));
         assert!(!waits(&mut link, at(3)));
 
@@ -354,7 +333,7 @@ mod tests {
                 link.offers(number, now);
                 assert!(waits(&mut link, now) == (number == 0), "later messages do not wait");
                 assert_eq!(link.next_offer(), None);
-                link.over(number, now.saturating_add(Duration::from_secs(10)));
+                link.over(now.saturating_add(Duration::from_secs(10)));
                 let next = link.next_offer().unwrap();
                 pauses.push(next.saturating_duration_since(now).as_secs());
                 now = next;
@@ -369,7 +348,7 @@ mod tests {
         let mut link = link(true);
         for (number, since) in [(1, 0), (2, 30), (3, 90)] {
             link.offers(number, at(since));
-            link.over(number, at(since + 10));
+            link.over(at(since + 10));
         }
         assert_eq!(link.next_offer(), Some(at(90 + 120)));
         // What the last offer found out still holds.
@@ -377,14 +356,14 @@ mod tests {
         assert_eq!(link.next_offer(), Some(at(90 + 30)));
         link.offers(4, at(120));
         assert!(!waits(&mut link, at(120)));
-        link.over(4, at(130));
+        link.over(at(130));
         link.afresh(at(150));
         link.offers(5, at(150));
         assert!(waits(&mut link, at(150)));
         // It does not disturb an attempt or a channel.
         link.afresh(at(151));
         assert!(waits(&mut link, at(151)));
-        link.up(5);
+        link.up();
         link.afresh(at(200));
         assert!(link.is_up());
     }
@@ -395,9 +374,9 @@ mod tests {
             for (number, since) in [(1, 0), (2, 30), (3, 90)] {
                 link.offers(number, at(since));
                 if answered {
-                    link.answered(number);
+                    link.answered();
                 }
-                link.over(number, at(since + 10));
+                link.over(at(since + 10));
             }
         };
         let mut link = link(true);
@@ -408,7 +387,7 @@ mod tests {
         link.showed_up();
         assert_eq!(link.next_offer(), Some(at(90 + 10)));
         link.offers(4, at(100));
-        link.over(4, at(110));
+        link.over(at(110));
         assert_eq!(link.next_offer(), Some(at(100 + 30)));
 
         // The two phones do not reach each other; that it is there is no
@@ -437,17 +416,17 @@ mod tests {
         assert!(!bob.yields(at(0), at(1)));
         // Alice's came to nothing.
         let mut late = alice.clone();
-        late.over(1, at(9));
+        late.over(at(9));
         assert!(late.yields(at(10), at(9)));
         // Once the peer answered, it knows this phone's offer: a new one of
         // its own says that it gave up on that.
-        alice.answered(1);
+        alice.answered();
         assert!(alice.yields(at(10), at(1)));
         // Without an offer of its own a phone answers any.
         assert!(link(true).yields(at(10), at(11)));
         alice.answers(2, at(2));
         assert!(alice.yields(at(12), at(3)));
-        alice.up(2);
+        alice.up();
         assert!(alice.yields(at(20), at(12)), "the peer lost the channel");
     }
 
@@ -455,20 +434,20 @@ mod tests {
     fn a_lost_channel_is_set_up_again_at_once_unless_it_was_short() {
         let mut link = link(true);
         link.offers(1, at(0));
-        link.up(1);
-        link.over(1, at(40));
+        link.up();
+        link.over(at(40));
         assert!(link.may_offer(at(40)));
         link.offers(2, at(40));
         assert!(waits(&mut link, at(40)));
-        link.up(2);
-        link.over(2, at(45));
+        link.up();
+        link.over(at(45));
         assert_eq!(link.next_offer(), Some(at(40 + 30)));
         link.offers(3, at(70));
         assert!(!waits(&mut link, at(70)));
 
         // The peer said that it goes.
-        link.up(3);
-        link.left(3, at(500));
+        link.up();
+        link.left(at(500));
         assert_eq!(link.next_offer(), Some(at(530)));
         link.offers(4, at(530));
         assert!(!waits(&mut link, at(530)));
@@ -478,7 +457,7 @@ mod tests {
     fn what_this_phone_gives_up_it_may_begin_again_at_once() {
         let mut link = link(true);
         link.offers(1, at(0));
-        link.over(1, at(10));
+        link.over(at(10));
         assert!(!link.hang_up());
         assert_eq!(link.next_offer(), Some(at(30)), "there was nothing");
         link.offers(2, at(30));
@@ -487,32 +466,15 @@ mod tests {
         assert!(link.may_offer(at(31)));
         link.offers(3, at(31));
         assert!(!waits(&mut link, at(31)), "that was no news of the peer");
-        link.answered(3);
+        link.answered();
         assert!(link.hang_up());
         link.answers(4, at(32));
         assert!(link.hang_up());
         assert!(link.may_offer(at(33)));
         link.offers(5, at(33));
         assert!(waits(&mut link, at(33)), "the last offer was its own");
-        link.up(5);
+        link.up();
         assert!(link.hang_up());
         assert!(link.may_offer(at(34)));
-    }
-
-    #[test]
-    fn what_becomes_of_an_earlier_attempt_does_not_count() {
-        let mut link = link(true);
-        link.offers(1, at(0));
-        link.answers(2, at(1));
-        link.answered(1);
-        link.over(1, at(1));
-        link.left(1, at(1));
-        assert!(!link.up(1));
-        assert_eq!(link.number(), Some(2));
-        assert!(link.up(2));
-        link.over(1, at(2));
-        link.left(1, at(2));
-        assert!(!link.up(2), "it is up already");
-        assert_eq!(link.number(), Some(2));
     }
 }

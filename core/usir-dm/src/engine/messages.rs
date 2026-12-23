@@ -345,13 +345,11 @@ impl Core {
         if self.sends_watch(id).is_some() {
             self.tasks.ensure(Task::SendWatch(id.clone()), watch_due);
         }
-        if let Some(line) = self.lines.get(id) {
-            if line.posting().is_some() {
-                self.tasks.ensure(Task::Post(id.clone()), now);
-            }
-            if line.owed_receipt().is_some() && !self.is_filling(id) {
-                self.tasks.ensure(Task::SendReceipt(id.clone()), now);
-            }
+        if self.lines.get(id).is_some_and(|line| line.posting().is_some()) {
+            self.tasks.ensure(Task::Post(id.clone()), now);
+        }
+        if self.due_receipt(id).is_some() {
+            self.tasks.ensure(Task::SendReceipt(id.clone()), now);
         }
     }
 
@@ -360,7 +358,7 @@ impl Core {
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
-        let may = chat.state == ChatState::Active && self.talks_in(chat) && !self.defaults_due;
+        let may = self.is_live(chat) && !self.defaults_due;
         let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
         let comes = self.has_channel(id) || self.waits_for_channel(id);
         self.phone(id).filter(|_| may && waits && !comes)
@@ -370,7 +368,7 @@ impl Core {
     /// asked for that, and did not hear it yet.
     pub fn answers_watch(&self, id: &ConversationId) -> Option<(&Watcher, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
-        let may = self.foreground && chat.state == ChatState::Active && self.talks_in(chat);
+        let may = self.foreground && self.is_live(chat);
         let watcher = chat
             .watcher
             .as_ref()
@@ -379,22 +377,32 @@ impl Core {
         Some((watcher, phone))
     }
 
+    /// The receipt that goes through the server now. While messages are on
+    /// their way that it would not name yet, it waits for them.
+    pub fn due_receipt(&self, id: &ConversationId) -> Option<Value> {
+        let receipt = self.lines.get(id)?.owed_receipt()?;
+        (self.may_use_server(id) && !self.is_filling(id)).then_some(receipt)
+    }
+
     /// Whether this phone sends the peer anything at all.
     pub fn talks_in(&self, chat: &Chat) -> bool {
         chat.standing == Standing::Proceed && !self.blocks.contains_key(&chat.peer)
     }
 
+    /// Whether both are in the chat and nothing stands against the peer.
+    pub fn is_live(&self, chat: &Chat) -> bool {
+        chat.state == ChatState::Active && self.talks_in(chat)
+    }
+
     /// Whether messages and receipts of a chat may go through the server
-    /// now: the chat is active and nothing stands against the peer, both
-    /// sides allow it as far as this phone heard, it knows whom it sends to,
-    /// and they do not wait for a channel.
+    /// now: it is live, both sides allow it as far as this phone heard, it
+    /// knows whom it sends to, and they do not wait for a channel.
     pub fn may_use_server(&self, id: &ConversationId) -> bool {
         let Some(chat) = self.chats.get(id) else {
             return false;
         };
         let allows = |policy: &Policy| !policy.never_server;
-        chat.state == ChatState::Active
-            && self.talks_in(chat)
+        self.is_live(chat)
             && !self.defaults_due
             && allows(&chat.policy)
             && chat.peer_policy.as_ref().is_some_and(allows)
@@ -446,8 +454,7 @@ impl Core {
         let phone = self
             .phones_of(&self.chats[id])
             .and_then(|phones| phones.devices.get(device));
-        let is_other = self.phone(id).is_some_and(|(known, _)| known != device);
-        if let Some(phone) = phone.filter(|_| is_other).map(|phone| phone.device_id.clone()) {
+        if let Some(phone) = phone.map(|phone| phone.device_id.clone()) {
             self.deliver(id, |line, now| line.set_peer_device(phone, now));
         }
     }

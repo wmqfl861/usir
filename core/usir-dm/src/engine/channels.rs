@@ -32,7 +32,7 @@ use super::link::Link;
 use super::messages::Note;
 use super::state::{Core, Kept};
 use super::tasks::Task;
-use crate::chat::{Chat, ChatState, Watcher};
+use crate::chat::{Chat, Watcher};
 use crate::delivery::{Action, IncomingMsg, Path};
 use crate::events::Policy;
 use crate::frame::{self, Body, Hello, PROTOCOL_VERSION};
@@ -169,8 +169,7 @@ impl Core {
     /// there.
     fn goal(&self, id: &ConversationId) -> Option<Goal> {
         let chat = self.chats.get(id)?;
-        let may = chat.state == ChatState::Active && self.talks_in(chat);
-        if !may || !self.foreground || !self.network.is_online() || self.defaults_due {
+        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.defaults_due {
             return None;
         }
         let (key, phone) = self.phone(id)?;
@@ -414,16 +413,16 @@ impl Core {
         match what {
             What::Begun(Ok(attempt)) => self.begun(&chat, number, attempt),
             What::Begun(Err(error)) => {
-                self.lost(&chat, number);
+                self.lost(&chat);
                 self.on_no_way(&chat, &error);
             }
             What::Answered => {
-                connection.link.answered(number);
+                connection.link.answered();
                 // It crossed this one, which the peer took.
                 connection.offer = None;
             }
-            What::Up(Ok(transport)) => self.up(&chat, number, transport),
-            What::Up(Err(_)) | What::Received(Ok(None) | Err(_)) => self.lost(&chat, number),
+            What::Up(Ok(transport)) => self.up(&chat, transport),
+            What::Up(Err(_)) | What::Received(Ok(None) | Err(_)) => self.lost(&chat),
             What::Sent => {
                 if let Some(channel) = connection.channel() {
                     channel.sending = false;
@@ -461,13 +460,14 @@ impl Core {
         self.loose_ends.push(up);
     }
 
-    fn up(&mut self, id: &ConversationId, number: u64, transport: Arc<dyn Transport>) {
+    fn up(&mut self, id: &ConversationId, transport: Arc<dyn Transport>) {
         let Some(connection) = self.connections.get_mut(id) else {
             return;
         };
-        let Some(current) = connection.current.as_mut().filter(|_| connection.link.up(number)) else {
+        let Some(current) = &mut connection.current else {
             return;
         };
+        connection.link.up();
         current.stage = Stage::Channel(Channel {
             path: match transport.connection_kind() {
                 ConnectionKind::Direct => Path::Direct,
@@ -482,9 +482,9 @@ impl Core {
     }
 
     /// The attempt failed, or the channel broke.
-    fn lost(&mut self, id: &ConversationId, number: u64) {
+    fn lost(&mut self, id: &ConversationId) {
         let now = self.now();
-        self.close(id, |link| link.over(number, now));
+        self.close(id, |link| link.over(now));
     }
 
     fn close(&mut self, id: &ConversationId, over: impl FnOnce(&mut Link)) {
@@ -567,7 +567,7 @@ impl Core {
         let Some(connection) = self.connections.get_mut(id) else {
             return;
         };
-        let (Some(number), Some(path)) = (connection.link.number(), connection.channel().map(|c| c.path)) else {
+        let Some(path) = connection.channel().map(|channel| channel.path) else {
             return;
         };
         let Some(phone) = connection.current.as_ref().map(|current| current.goal.phone.1.clone()) else {
@@ -597,7 +597,7 @@ impl Core {
             Body::Ping(ping) => self.send_frame(id, Body::Pong(frame::Pong { nonce: ping.nonce })),
             Body::Bye(_) => {
                 let now = self.now();
-                self.close(id, |link| link.left(number, now));
+                self.close(id, |link| link.left(now));
             }
             // Recalls and files come in a later version.
             Body::Recall(_)
