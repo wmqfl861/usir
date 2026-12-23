@@ -158,6 +158,23 @@ async fn a_key_that_is_to_go_does_not_wait() {
     let key = account.create_key(NAME, ENGLISH).await.unwrap();
     let account = restart(&phone, account).await;
     assert_eq!(waits(&account).await, Some((key.user_id().clone(), true)));
+
+    // It keeps nobody out who has another one.
+    let (phone, account) = keys_phone(&world).await;
+    phone.fail_at("delete identity.key");
+    account.log_out(false).await.unwrap_err();
+    phone.drop_hook();
+    enter(&world, &account, from_words([8; 16])).await.unwrap();
+    assert_eq!(phone.key().await, Some(key_identity([8; 16])));
+
+    // And it still goes when somebody without a key has logged in meanwhile.
+    let (phone, account) = keys_phone(&world).await;
+    phone.fail_at("delete identity.key");
+    account.log_out(false).await.unwrap_err();
+    world.log_in(&account, ALICE).await.unwrap();
+    phone.drop_hook();
+    let account = restart(&phone, account).await;
+    assert_eq!((stands(&account), phone.key().await), ((Phase::SignedIn, None), None));
 }
 
 #[tokio::test]
