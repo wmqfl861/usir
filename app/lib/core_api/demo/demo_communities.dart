@@ -97,6 +97,7 @@ List<MockCommunity> _demoCommunities() => [
     DemoCommunity.invited,
     const CommunityState.invited(),
     description: '工作日晚上八点，体育场东门集合，配速不限。',
+    invitedBy: DemoPerson.xiaotang,
   ),
   _outside(DemoCommunity.applied, const CommunityState.applied()),
   _outside(
@@ -426,6 +427,7 @@ MockCommunity _outside(
   DemoCommunity which,
   CommunityState state, {
   String? description,
+  DemoPerson? invitedBy,
   String? reason,
   bool wasIn = false,
 }) => MockCommunity(
@@ -435,6 +437,12 @@ MockCommunity _outside(
     name: which.title,
     description: description,
     state: state,
+    invitedBy: invitedBy == null
+        ? null
+        : CommunityInviter(
+            handle: demoHandle(invitedBy),
+            displayName: invitedBy.nickname,
+          ),
     sinceMs: switch (state) {
       CommunityState_Dissolved(:final atMs) => atMs,
       _ => demoTime(Duration(days: which.index)),

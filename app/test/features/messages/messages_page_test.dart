@@ -9,6 +9,7 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/messages/messages_page.dart';
 import 'package:usir_app/features/messages/notices_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
@@ -166,7 +167,7 @@ void main() {
       signedIn(MockChatsApi(), phase: SessionPhase.readOnly),
       const MessagesPage(),
     );
-    expect(find.text('这部手机现在只能查看，不能发送。'), findsOneWidget);
+    expect(find.byType(StatusBanner), findsOneWidget);
     for (final button in ['messages.start', 'messages.startFirst']) {
       await tester.tap(key(button), warnIfMissed: false);
       await settle(tester);

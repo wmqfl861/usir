@@ -27,30 +27,34 @@ Future<bool> blockPeer(
 );
 
 /// Blocks somebody that there may be no chat with, such as a member of a
-/// community, who has the [name] there.
+/// community, who has the [name] there. The question ends with [also]: what
+/// comes with it on that page.
 Future<bool> blockAccount(
   BuildContext context,
   UserAction action,
   ChatTarget target, {
   required String name,
+  String? also,
 }) => _block(
   context,
   action,
   name,
   (chats) => chats.blockAccount(target: target),
+  also: also,
 );
 
 Future<bool> _block(
   BuildContext context,
   UserAction action,
   String name,
-  Future<void> Function(ChatsApi chats) block,
-) async {
+  Future<void> Function(ChatsApi chats) block, {
+  String? also,
+}) async {
   final texts = MessagesLocalizations.of(context);
   final sure = await confirm(
     context,
     title: texts.messagesBlockTitle(name),
-    text: texts.messagesBlockText,
+    text: [texts.messagesBlockText, ?also].join('\n\n'),
     confirmLabel: texts.messagesBlockConfirm,
     danger: true,
   );

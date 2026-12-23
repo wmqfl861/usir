@@ -25,11 +25,12 @@ MockChatsApi demoChatsApi() {
       for (final person in DemoPerson.values) person.id: ?person.nickname,
     },
     members: {
-      for (final person in DemoPerson.values)
-        (DemoCommunity.hiking.id, demoHandle(person)): MockMember(
-          userId: person.id,
-          name: person.nickname,
-        ),
+      for (final community in DemoCommunity.values)
+        for (final person in DemoPerson.values)
+          (community.id, demoHandle(person)): MockMember(
+            userId: person.id,
+            name: person.nickname,
+          ),
     },
     requestsLeft: 20,
     clock: _now,

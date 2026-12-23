@@ -185,6 +185,9 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesRemoved => 'You were removed';
 
   @override
+  String get communitiesBlocked => 'Blocked by a server';
+
+  @override
   String get communitiesBanned => 'You were banned';
 
   @override
@@ -254,6 +257,23 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesByOperator => 'Done by the operator of the server';
+
+  @override
+  String get communitiesBlockedHere => 'Your server blocked this community.';
+
+  @override
+  String communitiesBlockedServerHere(String server) {
+    return 'This community is on $server, and your server no longer deals with that server.';
+  }
+
+  @override
+  String communitiesBlockedServerThere(String server) {
+    return 'This community is on $server, and that server no longer deals with yours.';
+  }
+
+  @override
+  String get communitiesBlockedText =>
+      'Nobody in the community removed you. You can join again once the block is lifted.';
 
   @override
   String get communitiesKept =>
@@ -369,7 +389,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesUncheckedText =>
-      'The name, the description, the server and how people join are what the other side wrote. Until you accept, the app fetches nothing from there.';
+      'The name, the description, the server, how people join and the name of who invited you are what the other side wrote. Until you accept, the app fetches nothing from there.';
 
   @override
   String get communitiesTheirDescription => 'What they say about it';
@@ -388,6 +408,16 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesDeclined => 'Declined';
+
+  @override
+  String get communitiesInviter => 'Invited by';
+
+  @override
+  String get communitiesBlockInviter => 'Block who invited you';
+
+  @override
+  String get communitiesBlockInviterText =>
+      'They can no longer invite you either. This invitation is declined as well.';
 
   @override
   String get communitiesAppliedText =>
@@ -435,6 +465,32 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesProfile => 'About this community';
+
+  @override
+  String get communitiesCode => 'QR code of the community';
+
+  @override
+  String get communitiesCodeRow => 'QR code and link';
+
+  @override
+  String get communitiesCodeRowText =>
+      'Pass them on to people who want to join';
+
+  @override
+  String get communitiesCodeOpen =>
+      'Whoever scans the code or opens the link can join.';
+
+  @override
+  String get communitiesCodeApproval =>
+      'Whoever scans the code or opens the link can apply. The owner or an admin lets them in.';
+
+  @override
+  String get communitiesCodeInvite =>
+      'The code and the link only show what the community is. Whoever wants to join gives their own QR code or link to the owner or an admin, who can invite them.';
+
+  @override
+  String get communitiesCodeLink =>
+      'Whoever has the link can see the name, the picture and the number of members.';
 
   @override
   String get communitiesRole => 'Your role';

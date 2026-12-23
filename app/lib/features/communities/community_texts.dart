@@ -7,6 +7,7 @@ import '../../core_api/generated/api/error.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../common/common.dart';
 import '../conversation/message_texts.dart';
+import '../messages/l10n/messages_localizations.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The name of a community to show, or words that stand for it.
@@ -22,6 +23,12 @@ String channelName(BuildContext context, String name) =>
 /// beside their messages.
 String memberName(BuildContext context, String? name) =>
     nameOfSender(context, name, inChannel: true);
+
+/// The name of who invited the user to show, or words that stand for it.
+/// They chose it themselves.
+String inviterName(BuildContext context, CommunityInviter inviter) =>
+    nameLine(inviter.displayName) ??
+    MessagesLocalizations.of(context).messagesNameless;
 
 /// [text], or its first [length] characters when it is longer.
 String cutTo(int length, String text) {
@@ -78,8 +85,8 @@ String? stateText(BuildContext context, CommunityView community) {
       community.channels.isEmpty
           ? texts.communitiesNotJoined
           : texts.communitiesLeft,
-    CommunityState_Removed() ||
-    CommunityState_Blocked() => texts.communitiesRemoved,
+    CommunityState_Removed() => texts.communitiesRemoved,
+    CommunityState_Blocked() => texts.communitiesBlocked,
     CommunityState_Banned() => texts.communitiesBanned,
     CommunityState_Dissolved() => texts.communitiesDissolved,
   };
