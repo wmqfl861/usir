@@ -12,21 +12,21 @@
 //! the path takes ([`FakeP2pConfig`]) and on the path the route between the
 //! two devices allows ([`FakeRoute`]).
 //!
-//! Each connector reads its signaling in a background task, so it needs a
-//! tokio runtime.
+//! Each connector reads its signaling in a background task: on the tokio
+//! runtime, or wherever [`FakeP2p::with_spawner`] says.
 
 use std::collections::HashMap;
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::StreamExt;
-use futures::future::select;
+use futures::future::{AbortHandle, BoxFuture, abortable, select};
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
-use tokio::task::JoinHandle;
 use usir_types::error::codes as common_codes;
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{
@@ -94,6 +94,7 @@ struct NetworkShared {
     state: Mutex<NetworkState>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
+    spawn: Box<dyn Fn(BoxFuture<'static, ()>) + Send + Sync>,
 }
 
 struct NetworkState {
@@ -116,8 +117,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl FakeP2p {
     /// A network on `clock` (use `ManualClock`); session IDs, nonces and the
-    /// losses of the loopback links draw from `rng` (use `SeededRng`).
+    /// losses of the loopback links draw from `rng` (use `SeededRng`). Its
+    /// connectors need a tokio runtime.
     pub fn new(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> Self {
+        Self::with_spawner(clock, rng, |task| drop(tokio::spawn(task)))
+    }
+
+    /// The same for a test that runs without tokio: `spawn` runs the
+    /// background task of each connector.
+    pub fn with_spawner(
+        clock: Arc<dyn Clock>,
+        rng: Arc<dyn Rng>,
+        spawn: impl Fn(BoxFuture<'static, ()>) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             shared: Arc::new(NetworkShared {
                 state: Mutex::new(NetworkState {
@@ -127,6 +139,7 @@ impl FakeP2p {
                 }),
                 clock,
                 rng,
+                spawn: Box::new(spawn),
             }),
         }
     }
@@ -143,8 +156,9 @@ impl FakeP2p {
             attempts: Mutex::new(HashMap::new()),
             driver: Mutex::new(None),
         });
-        let driver = tokio::spawn(drive(Arc::downgrade(&inner), signals));
-        *lock(&inner.driver) = Some(driver);
+        let (driver, handle) = abortable(drive(Arc::downgrade(&inner), signals));
+        *lock(&inner.driver) = Some(handle);
+        (self.shared.spawn)(driver.map(drop).boxed());
         FakeConnector { inner }
     }
 
@@ -165,6 +179,17 @@ impl FakeP2p {
     /// to break it, delay it or read its counters.
     pub fn link(&self, session: &SessionId) -> Option<LoopbackLink> {
         lock(&self.shared.state).sessions.get(session)?.link.clone()
+    }
+
+    /// The links of the channels that `device` has or had an end of.
+    pub fn links_of(&self, device: &DeviceTarget) -> Vec<LoopbackLink> {
+        let state = lock(&self.shared.state);
+        let has_end = |side: &Option<Arc<AttemptShared>>| side.as_ref().is_some_and(|side| side.me == *device);
+        let sessions = state.sessions.values();
+        sessions
+            .filter(|session| has_end(&session.offerer) || has_end(&session.answerer))
+            .filter_map(|session| session.link.clone())
+            .collect()
     }
 
     /// The sessions so far that both sides took part in, paired or not.
@@ -262,7 +287,7 @@ struct ConnectorInner {
     me: DeviceTarget,
     signaling: Arc<dyn Signaling>,
     attempts: Mutex<HashMap<SessionId, Arc<AttemptShared>>>,
-    driver: Mutex<Option<JoinHandle<()>>>,
+    driver: Mutex<Option<AbortHandle>>,
 }
 
 impl Drop for ConnectorInner {
@@ -369,6 +394,7 @@ impl ConnectorInner {
                 },
                 relay_only,
                 answered,
+                expired: false,
                 // Set from the offer's expiry once it is sent.
                 answer_deadline: Timestamp::from_millis(i64::MAX),
                 deadline: now.saturating_add(lifetime),
@@ -376,6 +402,7 @@ impl ConnectorInner {
                 outcome: None,
             }),
             changed: Notify::new(),
+            silent: AtomicBool::new(false),
         });
         lock(&self.attempts).insert(session_id, attempt.clone());
         self.network.register(&attempt);
@@ -482,6 +509,14 @@ impl Connector for FakeConnector {
         }
         Ok(attempt)
     }
+
+    fn forget(&self, room_id: &RoomId) {
+        for attempt in lock(&self.inner.attempts).values() {
+            if attempt.room_id == *room_id {
+                attempt.silent.store(true, Ordering::SeqCst);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -505,9 +540,9 @@ type Planned = Result<Channel>;
 enum AnswerOutcome {
     /// The first answer, in time: go on.
     Accepted,
-    /// The attempt ended unanswered: tell the peer.
+    /// The first answer to an offer that expired unanswered: tell the peer.
     TooLate,
-    /// Another answer after the first.
+    /// Another answer, or one to an attempt that this side cancelled.
     Ignored,
 }
 
@@ -524,12 +559,16 @@ struct AttemptShared {
     signaling: Arc<dyn Signaling>,
     state: Mutex<AttemptState>,
     changed: Notify,
+    /// Not another word to the peer.
+    silent: AtomicBool,
 }
 
 struct AttemptState {
     timings: ConnectTimings,
     relay_only: bool,
     answered: bool,
+    /// The offer expired unanswered, and no answer came since.
+    expired: bool,
     /// An answer later than this is too late: the offer expired.
     answer_deadline: Timestamp,
     /// The attempt fails if the channel is not up by then.
@@ -541,6 +580,10 @@ struct AttemptState {
 
 fn timeout(what: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, common_codes::TIMEOUT, what.to_owned())
+}
+
+fn cancelled() -> UsirError {
+    UsirError::new(ErrorKind::Cancelled, common_codes::CANCELLED, "cancelled")
 }
 
 impl AttemptState {
@@ -560,6 +603,7 @@ impl AttemptState {
                 channel.transport
             }));
         } else if !self.answered && now > self.answer_deadline {
+            self.expired = true;
             self.outcome = Some(Err(timeout("the offer expired without an answer")));
         } else if now >= self.deadline {
             self.outcome = Some(Err(timeout("the channel did not come up in time")));
@@ -604,6 +648,9 @@ impl AttemptShared {
     /// Sends `body` to the peer; fails when the peer's device does not get
     /// it.
     async fn send(&self, body: SignalBody) -> Result<Signal> {
+        if self.silent.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
         let peer = std::slice::from_ref(&self.peer);
         let sent = self.signaling.send(peer, &self.master_key, &self.room_id, body).await?;
         if sent.report.failed.contains(&self.peer) {
@@ -617,10 +664,10 @@ impl AttemptShared {
             let now = self.clock.now();
             let mut state = self.lock();
             state.settle(now);
-            if state.answered {
-                AnswerOutcome::Ignored
-            } else if state.outcome.is_some() {
+            if std::mem::take(&mut state.expired) {
                 AnswerOutcome::TooLate
+            } else if state.answered || state.outcome.is_some() {
+                AnswerOutcome::Ignored
             } else {
                 state.answered = true;
                 state.timings.answered = Some(now);
@@ -714,11 +761,7 @@ impl ConnectAttempt for AttemptShared {
         let cancelled = {
             let mut state = self.lock();
             state.settle(now);
-            state.fail(UsirError::new(
-                ErrorKind::Cancelled,
-                common_codes::CANCELLED,
-                "cancelled",
-            ))
+            state.fail(cancelled())
         };
         self.changed.notify_waiters();
         if cancelled {

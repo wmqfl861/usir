@@ -10,7 +10,6 @@ import '../../shell/website.dart';
 import '../account/l10n/account_localizations.dart';
 import '../common/common.dart';
 import '../messages/l10n/messages_localizations.dart';
-import '../messages/lookups.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';

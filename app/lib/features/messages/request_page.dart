@@ -13,7 +13,6 @@ import 'chat_actions.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
-import 'person_header.dart';
 import 'private_chat_page.dart';
 
 /// Somebody asks for a private chat: who, their note, and the answer. Before
@@ -238,8 +237,8 @@ class _Requester extends StatelessWidget {
     final texts = MessagesLocalizations.of(context);
     final community = chat.request?.sourceCommunityId;
     final name = chatName(context, chat);
-    Widget header(String? line) => PersonHeader(
-      avatar: ChatAvatar(chat: chat, size: PersonHeader.avatarSize),
+    Widget header(String? line) => ProfileHeader(
+      avatar: ChatAvatar(chat: chat, size: ProfileHeader.avatarSize),
       name: name,
       line: line,
     );

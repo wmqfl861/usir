@@ -2,7 +2,6 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/communities.dart';
 import '../../core_api/generated/api/community.dart';
@@ -71,20 +70,4 @@ String? nameOfCommunity(List<CommunityView>? communities, String id) {
       ?.name
       .trim();
   return name == null || name.isEmpty ? null : name;
-}
-
-/// Builds on whether the account can only be read now, for example because
-/// it moved on to another phone: then nothing that needs a server works.
-class ReadOnlyValue extends StatelessWidget {
-  const ReadOnlyValue({super.key, required this.builder});
-
-  /// Builds on whether it is so.
-  final Widget Function(BuildContext context, bool readOnly) builder;
-
-  @override
-  Widget build(BuildContext context) => CoreValue(
-    stream: (core) => core.sessionState(),
-    builder: (context, session) =>
-        builder(context, session?.phase == SessionPhase.readOnly),
-  );
 }

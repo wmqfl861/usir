@@ -12,7 +12,6 @@ import 'choose_peer_page.dart';
 import 'identity_panel.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
-import 'person_header.dart';
 
 /// Opens what the phone knows about who the peer of [chat] is; where it does
 /// not know which account that is, the page on which the user says so.
@@ -50,8 +49,11 @@ class ContactPage extends StatelessWidget {
           : UsirPage(
               title: texts.messagesContact,
               children: [
-                PersonHeader(
-                  avatar: ChatAvatar(chat: chat, size: PersonHeader.avatarSize),
+                ProfileHeader(
+                  avatar: ChatAvatar(
+                    chat: chat,
+                    size: ProfileHeader.avatarSize,
+                  ),
                   name: chatName(context, chat),
                 ),
                 if (chat.peerUserId case final id?)

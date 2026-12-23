@@ -99,9 +99,5 @@
   "scanWebOpen": "打开网页",
   "@scanWebOpen": {
     "description": "Button that opens a web address in the browser."
-  },
-  "scanCommunityTitle": "这是一个社群",
-  "@scanCommunityTitle": {
-    "description": "Title of a dialog: the QR code or link leads to a community, which this version of the app does not open yet."
   }
 }

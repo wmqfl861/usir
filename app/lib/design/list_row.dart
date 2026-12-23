@@ -2,7 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../design/design.dart';
+import 'tokens.dart';
 
 /// One row of a long list, such as a chat: a picture, a name with a time, a
 /// line below them and perhaps a badge. The rows fill the width and have a
@@ -118,6 +118,27 @@ class ListRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What the [ListRow]s below it have in common.
+class ListHeading extends StatelessWidget {
+  const ListHeading({super.key, required this.text});
+
+  /// The words.
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.l, Gaps.l, Gaps.s),
+    child: Semantics(
+      header: true,
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodyMedium!
+            .copyWith(color: UsirColors.of(context).muted),
+      ),
+    ),
+  );
 }
 
 /// The thin line between two [ListRow]s, in line with their texts.

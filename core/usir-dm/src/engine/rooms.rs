@@ -35,12 +35,11 @@ impl Core {
                 let room = &event.room_id;
                 self.invites.contains_key(room) || self.knows(room)
             }
+            SyncItem::Gone { room_id: room } => self.knows(room),
+            SyncItem::Gap { room_id, .. } => self.chats.contains_key(&Chat::id_of(room_id)),
             SyncItem::ToDevice(event) => matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY),
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
-            SyncItem::Knocked { .. }
-            | SyncItem::Gap { .. }
-            | SyncItem::Gone { .. }
-            | SyncItem::RoomAccountData { .. } => false,
+            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } => false,
         }
     }
 
@@ -56,6 +55,8 @@ impl Core {
                 self.on_member(&event).await;
             }
             SyncItem::Timeline(event) => self.on_message(&event).await,
+            SyncItem::Gap { room_id, gap } => self.on_gap(&Chat::id_of(&room_id), gap),
+            SyncItem::Gone { room_id } => self.out_of(&room_id),
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event),
             SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
@@ -69,8 +70,6 @@ impl Core {
             }
             SyncItem::Invited { inviter: None, .. }
             | SyncItem::Knocked { .. }
-            | SyncItem::Gap { .. }
-            | SyncItem::Gone { .. }
             | SyncItem::State(_)
             | SyncItem::RoomAccountData { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
@@ -166,23 +165,29 @@ impl Core {
     /// moved to this phone.
     async fn place_rooms(&mut self) {
         for room in std::mem::take(&mut self.unknown_rooms) {
-            let members = match self.deps.matrix.members(&room).await {
-                Ok(members) => members,
-                Err(error) if error.kind == ErrorKind::NotFound => vec![Member {
-                    user_id: self.me.clone(),
-                    membership: Membership::Leave,
-                    display_name: None,
-                }],
+            match self.deps.matrix.members(&room).await {
+                Ok(members) => self.take_members(&room, members),
+                Err(error) if error.kind == ErrorKind::NotFound => self.out_of(&room),
                 Err(_) => {
                     self.unknown_rooms.insert(room);
                     continue;
                 }
-            };
-            self.take_members(&room, members);
+            }
             if self.leaving.contains_key(&room) {
                 self.tasks.schedule(Task::Leave(room), self.now());
             }
         }
+    }
+
+    /// This account is not in `room` any more, and the gateway knows nothing
+    /// else about it.
+    fn out_of(&mut self, room: &RoomId) {
+        let member = Member {
+            user_id: self.me.clone(),
+            membership: Membership::Leave,
+            display_name: None,
+        };
+        self.take_members(room, vec![member]);
     }
 
     /// Brings a chat up to date with the members of its room; an event only
@@ -255,6 +260,7 @@ impl Core {
     /// The peer declined or left. The chat stays in the list, and this
     /// account in the room, until the user deletes it.
     pub fn over(&mut self, id: &ConversationId, state: ChatState) {
+        self.part(id);
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
@@ -326,7 +332,9 @@ impl Core {
 
     /// Takes a chat out of the list.
     pub fn remove(&mut self, id: &ConversationId) -> Option<Chat> {
+        self.part(id);
         let chat = self.chats.remove(id)?;
+        self.connections.remove(id);
         self.rules_due.remove(id);
         self.lines.remove(id);
         self.writes.remove(id);

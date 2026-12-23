@@ -9,7 +9,6 @@ import '../common/common.dart';
 import '../conversation/message_texts.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
-import 'list_row.dart';
 import 'notice_entries.dart';
 import 'private_chat_page.dart';
 import 'request_page.dart';

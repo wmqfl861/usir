@@ -19,16 +19,14 @@
 //!
 //! and along the way:
 //!
-//! - nothing is sent, not even a receipt, while waiting for the user to
-//!   confirm the peer's new identity;
+//! - while waiting for the user to confirm the peer's new identity nothing
+//!   is sent, not even a receipt, and no channel counts, neither one that
+//!   was up before nor one that comes up meanwhile;
 //! - a message the peer confirmed is never sent again, in a new epoch
 //!   neither;
 //! - what the server dropped goes again only once the peer shows up;
 //! - once both phones are online with a channel, everything is confirmed
-//!   without waiting for the server's retention period;
-//! - once the user confirms the peer's new identity with a channel up,
-//!   nothing is left "not received": the channel shows that the peer is
-//!   there.
+//!   without waiting for the server's retention period.
 
 mod world;
 
@@ -105,8 +103,8 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
 /// The operations of the fourth property, weighted towards problem 4 of the
 /// verification report: posts that the server drops while sending waits for
 /// the user to confirm the peer's new identity, with channels coming and
-/// going. The other three reach a confirmation with a channel up and a
-/// message the server dropped only rarely.
+/// going. The other three reach a confirmation with a message the server
+/// dropped only rarely.
 fn hold_op() -> impl Strategy<Value = Op> {
     let outcome = prop_oneof![
         8 => Just(PostOutcome::Stored),
@@ -476,14 +474,15 @@ fn a_post_that_lands_after_the_peers_summary_goes_on_the_channel_too() {
 /// Found by the properties in CI: a message that the server dropped while
 /// phone 1 waited for the user to confirm the peer's new identity stayed
 /// back after the confirmation, although a channel to the peer was open: the
-/// hold had kept it off the channel, and nothing brought it there later.
-/// Once the user confirms, it goes on the open channel without waiting for
-/// the server's retention period. The first two cases are the seeds in
+/// hold had kept it off the channel, and nothing brought it there later. Now
+/// a changed identity ends the channel, and the one that comes up after the
+/// confirmation brings the message, without waiting for the server's
+/// retention period. The first two cases are the seeds in
 /// `tests/proptest-regressions/main.txt` as proptest shrank them (a restart
 /// of a running phone changes nothing); in the third, the channel and the
 /// peer's summary came before the identity changed.
 #[test]
-fn what_the_server_dropped_during_an_identity_hold_goes_on_the_open_channel() {
+fn what_the_server_dropped_during_an_identity_hold_goes_on_the_next_channel() {
     use Op::*;
     // Dropped after the channel came up.
     let ops = [

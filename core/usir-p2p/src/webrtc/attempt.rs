@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -59,6 +60,8 @@ pub(super) struct Attempt {
     task: Mutex<Option<AbortHandle>>,
     /// The peer connection while the attempt runs, to close it on cancel.
     connection: Mutex<Option<Arc<Peer>>>,
+    /// Not another word to the peer.
+    silent: AtomicBool,
 }
 
 struct State {
@@ -117,6 +120,10 @@ async fn sleep_until(clock: &dyn Clock, wake: Timestamp) {
     }
 }
 
+fn cancelled() -> UsirError {
+    UsirError::new(ErrorKind::Cancelled, common_codes::CANCELLED, "cancelled")
+}
+
 fn peer_left(reason: &ByeReason) -> UsirError {
     UsirError::new(
         ErrorKind::Unavailable,
@@ -162,6 +169,7 @@ impl Attempt {
             changed: Notify::new(),
             task: Mutex::new(None),
             connection: Mutex::new(None),
+            silent: AtomicBool::new(false),
         };
         (attempt, receiver)
     }
@@ -282,8 +290,13 @@ impl Attempt {
         }
     }
 
+    /// From now on this attempt sends nothing.
+    pub(super) fn fall_silent(&self) {
+        self.silent.store(true, Ordering::SeqCst);
+    }
+
     /// Best effort: the peer's attempt times out anyway.
-    async fn bye(&self, reason: ByeReason) {
+    pub(super) async fn bye(&self, reason: ByeReason) {
         let body = SignalBody::Bye(Bye {
             session_id: self.session_id.clone(),
             reason,
@@ -291,13 +304,22 @@ impl Attempt {
         let _ = self.send(body).await;
     }
 
-    fn send(&self, body: SignalBody) -> BoxFuture<'static, Result<SentSignal>> {
+    /// Sends `body` to the peer; fails when the peer's device does not get
+    /// it.
+    pub(super) fn send(&self, body: SignalBody) -> BoxFuture<'static, Result<SentSignal>> {
+        if self.silent.load(Ordering::SeqCst) {
+            return Box::pin(std::future::ready(Err(cancelled())));
+        }
         let (signaling, peer) = (self.signaling.clone(), self.peer.clone());
         let (master_key, room_id) = (self.master_key.clone(), self.room_id.clone());
         Box::pin(async move {
-            signaling
+            let sent = signaling
                 .send(std::slice::from_ref(&peer), &master_key, &room_id, body)
-                .await
+                .await?;
+            if sent.report.failed.contains(&peer) {
+                return Err(unreachable(&peer));
+            }
+            Ok(sent)
         })
     }
 }
@@ -343,8 +365,7 @@ impl ConnectAttempt for Attempt {
     }
 
     async fn cancel(&self, reason: ByeReason) {
-        let cancelled = UsirError::new(ErrorKind::Cancelled, common_codes::CANCELLED, "cancelled");
-        if !self.settle(Err(cancelled)) {
+        if !self.settle(Err(cancelled())) {
             return;
         }
         if let Some(task) = lock(&self.task).take() {
@@ -575,10 +596,8 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
             Step::Input(None) => return,
             Step::Sent(result) => {
                 sending = None;
-                match result {
-                    Ok(sent) if !sent.report.failed.contains(&attempt.peer) => {}
-                    Ok(_) => return attempt.fail(unreachable(&attempt.peer), None, None).await,
-                    Err(err) => return attempt.fail(err, None, None).await,
+                if let Err(err) = result {
+                    return attempt.fail(err, None, None).await;
                 }
             }
             Step::Deadline => {

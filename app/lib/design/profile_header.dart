@@ -2,11 +2,12 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../design/design.dart';
+import 'tokens.dart';
 
-/// Who a page is about: a large picture, the name and a line below it.
-class PersonHeader extends StatelessWidget {
-  const PersonHeader({super.key, required this.avatar, this.name, this.line});
+/// Whom or what a page is about, a person or a community: a large picture,
+/// the name and a line below it.
+class ProfileHeader extends StatelessWidget {
+  const ProfileHeader({super.key, required this.avatar, this.name, this.line});
 
   /// The picture, [avatarSize] wide.
   final Widget avatar;
@@ -14,7 +15,7 @@ class PersonHeader extends StatelessWidget {
   /// The name, if the app knows one.
   final String? name;
 
-  /// Where the person is from, or how they and the user found each other.
+  /// Where they are from, or how they and the user found each other.
   final String? line;
 
   /// The width of [avatar].

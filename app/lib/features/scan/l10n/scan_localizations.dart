@@ -227,12 +227,6 @@ abstract class ScanLocalizations {
   /// In zh, this message translates to:
   /// **'打开网页'**
   String get scanWebOpen;
-
-  /// Title of a dialog: the QR code or link leads to a community, which this version of the app does not open yet.
-  ///
-  /// In zh, this message translates to:
-  /// **'这是一个社群'**
-  String get scanCommunityTitle;
 }
 
 class _ScanLocalizationsDelegate

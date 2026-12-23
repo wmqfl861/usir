@@ -59,7 +59,6 @@
   "messagesStartPaste": "Paste",
   "messagesStartUnknown": "This is not a link or account ID of a person. Please check it.",
   "messagesStartMalformed": "This link is incomplete or not right. Ask them to copy it again.",
-  "messagesStartCommunity": "This link is of a community, not of a person. Open it on the Communities page.",
   "messagesStartSelf": "This is your own account.",
   "messagesComposeTitle": "Send a chat request",
   "messagesComposeText": "You can write to each other once they accept.",

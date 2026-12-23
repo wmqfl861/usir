@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
 import '../../design/design.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../scan/scan_page.dart';
 import 'chat_row.dart';
 import 'l10n/messages_localizations.dart';
-import 'list_row.dart';
-import 'lookups.dart';
 import 'notice_entries.dart';
 import 'notices_page.dart';
 import 'private_chat_page.dart';
@@ -31,6 +31,7 @@ class MessagesPage extends StatelessWidget {
         return UsirPage.custom(
           title: texts.messagesTitle,
           actions: [
+            ScanButton(enabled: !readOnly),
             IconButton(
               key: const Key('messages.start'),
               tooltip: texts.messagesStart,
