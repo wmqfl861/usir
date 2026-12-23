@@ -20,7 +20,8 @@
 //! rotations leave in secret storage, are cases of the fake alone
 //! (`tests.rs`).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -171,9 +172,12 @@ macro_rules! identity_conformance_tests {
             declarations_fail_with_the_reason_codes,
             a_missing_declaration_warns_only_when_the_root_id_is_known,
             account_ids_say_what_kind_of_account_to_check,
+            another_master_key_than_the_accepted_one_asks,
+            a_master_key_used_again_is_not_verified_in_person,
             peer_records_are_compared_in_full,
             a_restored_phone_recognises_an_old_declaration_from_the_record,
             the_root_id_on_another_account_is_only_recognised,
+            a_rotation_on_one_account_counts_against_the_others,
             a_retired_key_on_another_account_warns_whoever_saw_the_rotation,
             a_profile_that_cannot_be_fetched_is_not_a_missing_declaration,
             verifying_in_person_is_the_way_past_a_wrong_memory,
@@ -290,13 +294,30 @@ impl<'a, H: IdentityHarness> Setup<'a, H> {
     /// A regular account on this server whose crypto gateway also shows the
     /// accounts of `other`, as federation would.
     pub async fn federated_account(&self, name: &str, seed: u64, other: &FakeMatrix) -> Phone<'a, H> {
-        let client = self.server.logged_in_client(&regular(name)).await;
-        client.bootstrap_cross_signing().await.unwrap();
-        let crypto = Arc::new(Federated {
-            home: client.clone(),
-            other: other.logged_in_client(&regular("observer")).await,
+        let observer = other.logged_in_client(&regular("observer")).await;
+        self.account_seeing(name, seed, Some(observer)).await.0
+    }
+
+    /// A regular account whose server shows what it wants of other accounts'
+    /// cross-signing, to be told with the second answer.
+    pub async fn misled_account(&self, name: &str, seed: u64) -> (Phone<'a, H>, Arc<Seen>) {
+        self.account_seeing(name, seed, None).await
+    }
+
+    async fn account_seeing(
+        &self,
+        name: &str,
+        seed: u64,
+        other: Option<FakeMatrixClient>,
+    ) -> (Phone<'a, H>, Arc<Seen>) {
+        let home = self.server.logged_in_client(&regular(name)).await;
+        home.bootstrap_cross_signing().await.unwrap();
+        let seen = Arc::new(Seen {
+            home: home.clone(),
+            other,
+            made_up: Mutex::default(),
         });
-        self.phone_with(client, crypto, seed)
+        (self.phone_with(home, seen.clone(), seed), seen)
     }
 
     /// The account of `phone` resets its cross-signing on a new phone,
@@ -363,8 +384,7 @@ impl<'a, H: IdentityHarness> Setup<'a, H> {
 
     /// A master key that no account has.
     pub fn master_key(&self, name: &str) -> MasterKey {
-        self.harness
-            .master_key(&MasterKey::new(format!("fakemasterkey-{name}")))
+        self.harness.master_key(&made_up(name))
     }
 
     /// A key that is in no chain of the test: the root key of a stranger.
@@ -436,15 +456,35 @@ impl<H: IdentityHarness> Phone<'_, H> {
     }
 }
 
-/// Cross-signing of a home server account that also sees the accounts of
-/// the other server.
-struct Federated {
+/// The fake server's name for a master key that no account has.
+fn made_up(name: &str) -> MasterKey {
+    MasterKey::new(format!("fakemasterkey-{name}"))
+}
+
+/// The cross-signing that an account sees: also that of the accounts on the
+/// other server, and what its own server makes up.
+pub struct Seen {
     home: FakeMatrixClient,
-    other: FakeMatrixClient,
+    other: Option<FakeMatrixClient>,
+    /// The master keys that the server shows instead of the real ones.
+    made_up: Mutex<HashMap<UserId, Option<MasterKey>>>,
+}
+
+impl Seen {
+    /// The server shows the master key called `name` for `user` from now on
+    /// ([`Setup::master_key`]), or with `None` that it has no cross-signing.
+    pub fn show(&self, user: &UserId, name: Option<&str>) {
+        self.made_up.lock().unwrap().insert(user.clone(), name.map(made_up));
+    }
+
+    /// The server shows the real master key of `user` again.
+    pub fn show_the_real_one(&self, user: &UserId) {
+        self.made_up.lock().unwrap().remove(user);
+    }
 }
 
 #[async_trait]
-impl CryptoGateway for Federated {
+impl CryptoGateway for Seen {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
         self.home.bootstrap_cross_signing().await
     }
@@ -458,10 +498,15 @@ impl CryptoGateway for Federated {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
-        if user.server_name() == Some(OTHER_SERVER) {
-            self.other.fetch_peer_cross_signing(user).await
-        } else {
-            self.home.fetch_peer_cross_signing(user).await
+        if let Some(master_key) = self.made_up.lock().unwrap().get(user).cloned() {
+            return Ok(PeerCrossSigning {
+                master_key,
+                verified: false,
+            });
+        }
+        match &self.other {
+            Some(other) if user.server_name() == Some(OTHER_SERVER) => other.fetch_peer_cross_signing(user).await,
+            _ => self.home.fetch_peer_cross_signing(user).await,
         }
     }
 
@@ -1754,6 +1799,126 @@ pub async fn account_ids_say_what_kind_of_account_to_check<H: IdentityHarness>(h
     assert_eq!(unknown.verdict(), IdentityVerdict::Unbound);
 }
 
+/// Only a key identity declares its master key. Of any other account the one
+/// that the user confirmed or verified in person is remembered, and another
+/// one asks, until the user accepts that one or the account uses the accepted
+/// one again. One that was only seen asks nobody: a direct chat compares it
+/// with the one it registered.
+pub async fn another_master_key_than_the_accepted_one_asks<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let (bob, server) = setup.misled_account("bob", 310).await;
+    let [second, third] = ["second", "third"].map(|name| setup.master_key(name));
+    for (localpart, kind, in_person) in [
+        (regular("carol"), AccountKind::Regular, false),
+        (regular("dave"), AccountKind::Regular, true),
+        ("carol".to_owned(), AccountKind::Other, false),
+        ("dave".to_owned(), AccountKind::Other, true),
+    ] {
+        let user = UserId::new(format!("@{localpart}:{SERVER}"));
+        let accept = async |master_key: &MasterKey| {
+            let accepted = if in_person {
+                let scanned = ScannedIdentity {
+                    master_key: master_key.clone(),
+                    current_key: None,
+                };
+                bob.identity.verify_in_person(&user, &scanned).await.unwrap()
+            } else {
+                bob.confirm(&bob.check(&user).await).await
+            };
+            assert_eq!(accepted.master_key.as_ref(), Some(master_key));
+            assert_eq!(accepted.accepted.as_ref(), Some(master_key));
+            assert_eq!(accepted.verdict(), IdentityVerdict::NoObjection);
+            assert_eq!(accepted.action(Registration::None), ContactAction::Proceed);
+            assert_eq!(accepted.verified_in_person, in_person);
+            assert_eq!(bob.check(&user).await, accepted);
+        };
+
+        // Only seen, one after the other.
+        for name in ["first", "second"] {
+            server.show(&user, Some(name));
+            let seen = bob.check(&user).await;
+            assert_eq!((seen.kind, &seen.accepted), (kind, &None));
+            assert_eq!(seen.master_key, Some(setup.master_key(name)));
+            assert_eq!(seen.verdict(), IdentityVerdict::NoObjection);
+            assert_eq!(seen.action(Registration::None), ContactAction::Proceed);
+        }
+        accept(&second).await;
+
+        // The server puts in another one. Everything asks, also what never
+        // registered the account, and it is said once.
+        let mut events = bob.identity.subscribe();
+        server.show(&user, Some("third"));
+        let replaced = bob.check(&user).await;
+        assert_eq!(replaced.master_key.as_ref(), Some(&third));
+        assert_eq!(replaced.accepted.as_ref(), Some(&second));
+        assert_eq!(replaced.verdict(), IdentityVerdict::Changed);
+        assert!(!replaced.verified && !replaced.verified_in_person);
+        for registered in [
+            Registration::None,
+            Registration::Key(&second),
+            Registration::Key(&third),
+            Registration::Lost,
+        ] {
+            assert_eq!(replaced.action(registered), ContactAction::Ask, "{registered:?}");
+        }
+        assert_eq!(bob.check(&user).await, replaced);
+        assert_eq!(bob.identity.last_check(&user).await.unwrap(), Some(replaced.clone()));
+        assert_eq!(drain(&mut events), [IdentityEvent::ContactChanged(replaced)]);
+
+        // Without any there is nothing to accept.
+        server.show(&user, None);
+        let gone = bob.check(&user).await;
+        assert_eq!((&gone.accepted, gone.shown()), (&Some(second.clone()), None));
+        assert_eq!(gone.verdict(), IdentityVerdict::Changed);
+        assert_eq!(gone.action(Registration::None), ContactAction::Refuse);
+
+        // The accepted one again: nothing to ask.
+        server.show(&user, Some("second"));
+        let back = bob.check(&user).await;
+        assert_eq!(back.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(back.action(Registration::Key(&second)), ContactAction::Proceed);
+        assert!(!back.verified && !back.verified_in_person);
+
+        // The user accepts the other one: from now on the first one asks.
+        server.show(&user, Some("third"));
+        accept(&third).await;
+        server.show(&user, Some("second"));
+        let earlier = bob.check(&user).await;
+        assert_eq!(earlier.accepted.as_ref(), Some(&third));
+        assert_eq!(earlier.verdict(), IdentityVerdict::Changed);
+    }
+}
+
+/// A verification in person ends when the account shows another master key,
+/// also when it uses the verified one again: of a key identity without a
+/// declaration, nothing else lets the user go on.
+pub async fn a_master_key_used_again_is_not_verified_in_person<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let alice = setup.key_account(312).await;
+    let alice_id = alice.user_id();
+    setup.harness.set_declaration(&alice_id, None);
+    let (bob, server) = setup.misled_account("bob", 313).await;
+    let scanned = alice.scan().await;
+    for _ in 0..2 {
+        assert_eq!(
+            bob.check(&alice_id).await.action(Registration::None),
+            ContactAction::Refuse
+        );
+        let verified = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap();
+        assert!(verified.verified && verified.verified_in_person);
+        assert_eq!(verified.action(Registration::None), ContactAction::Proceed);
+        // What counts for a key identity is its declaration.
+        assert_eq!(verified.accepted, None);
+
+        server.show(&alice_id, Some("other"));
+        let other = bob.check(&alice_id).await;
+        assert!(!other.verified && !other.verified_in_person);
+        assert_eq!(other.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(other.action(Registration::None), ContactAction::Refuse);
+        server.show_the_real_one(&alice_id);
+    }
+}
+
 /// A peer record gives way to what the user confirmed, and a first sight
 /// gives way to it.
 pub async fn peer_records_are_compared_in_full<H: IdentityHarness>(harness: &H) {
@@ -2101,6 +2266,45 @@ pub async fn the_root_id_on_another_account_is_only_recognised<H: IdentityHarnes
     assert_eq!(withheld.verdict(), IdentityVerdict::Changed);
     let old_for_dave = dave.identity.last_check(&alice_id).await.unwrap().unwrap();
     assert_eq!(old_for_dave.verdict(), IdentityVerdict::Warning);
+}
+
+/// A rotation that one account of a root ID shows counts against the others,
+/// whichever is checked first: one that still shows the old chain is a
+/// warning, so it does not count as checked again for a third account.
+pub async fn a_rotation_on_one_account_counts_against_the_others<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let hs2 = FakeMatrix::new(OTHER_SERVER);
+    let alice = setup.key_account(115).await;
+    let alice_id = alice.user_id();
+    let moved_id = setup.key_account_on(&hs2, OTHER_SERVER, 115).await.user_id();
+    let bob = setup.federated_account("bob", 116, &hs2).await;
+    let carol = setup.federated_account("carol", 117, &hs2).await;
+    let known = [
+        (&bob, vec![alice_id.clone(), moved_id.clone()]),
+        (&carol, vec![moved_id.clone(), alice_id.clone()]),
+    ];
+    for (contact, accounts) in &known {
+        contact.check(&accounts[0]).await;
+        contact.confirm(&contact.check(&accounts[1]).await).await;
+    }
+
+    setup.harness.clock().advance(MINUTE);
+    setup.rotate(&alice).await;
+    let third_id = UserId::new(alice_id.as_str().replace(SERVER, "hs3.usir.test"));
+    for (contact, accounts) in known {
+        let third = contact.check(&third_id).await;
+        assert_eq!(
+            key_part(&third).accounts,
+            KnownAccounts::Others {
+                accounts,
+                rechecked: false,
+            }
+        );
+        let rotated = contact.identity.last_check(&alice_id).await.unwrap().unwrap();
+        assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Changed));
+        let left = contact.identity.last_check(&moved_id).await.unwrap().unwrap();
+        assert_eq!(valid(&left).0, ChainComparison::Shorter);
+    }
 }
 
 /// A retired key registered on another server warns whoever saw the

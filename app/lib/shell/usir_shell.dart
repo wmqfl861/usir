@@ -3,27 +3,37 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
-import '../features/communities/communities_page.dart';
+import '../design/design.dart';
+import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
-import '../features/me/me_page.dart';
 import '../features/messages/l10n/messages_localizations.dart';
-import '../features/messages/messages_page.dart';
 import 'core_scope.dart';
+import 'home_tabs.dart';
+import 'languages.dart';
 
-/// The languages of the app; Chinese first.
-const supportedLocales = [Locale('zh'), Locale('en')];
-
-/// The app's frame around the three tabs. It tells the core library when
-/// the app goes to the background and back.
+/// The app: its pages on the core library [core]. It tells the core library
+/// when the app goes to the background and back.
 class UsirShell extends StatefulWidget {
-  const UsirShell({super.key, required this.core, this.locale});
+  const UsirShell({
+    super.key,
+    required this.core,
+    this.locale,
+    this.themeMode = ThemeMode.system,
+    this.home = const HomeTabs(),
+  });
 
   /// The core library, real or mock.
   final UsirApp core;
 
-  /// The language; by default the device's.
+  /// The language; by default the one of the phone, see [chooseLocale].
   final Locale? locale;
+
+  /// Light or dark; by default as the phone is set.
+  final ThemeMode themeMode;
+
+  /// The first page. Tests start with the page they are about.
+  final Widget home;
 
   @override
   State<UsirShell> createState() => _UsirShellState();
@@ -49,70 +59,58 @@ class _UsirShellState extends State<UsirShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return CoreScope(
-      core: widget.core,
-      child: MaterialApp(
-        title: 'U社',
-        locale: widget.locale,
-        supportedLocales: supportedLocales,
-        localizationsDelegates: const [
-          ...GlobalMaterialLocalizations.delegates,
-          MessagesLocalizations.delegate,
-          CommunitiesLocalizations.delegate,
-          MeLocalizations.delegate,
-        ],
-        home: const HomeTabs(),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CoreScope(
+    core: widget.core,
+    child: UsirFrame(
+      locale: widget.locale,
+      themeMode: widget.themeMode,
+      home: widget.home,
+    ),
+  );
 }
 
-/// The three tabs at the bottom: Messages, Communities, Me.
-class HomeTabs extends StatefulWidget {
-  const HomeTabs({super.key});
+/// What every page needs around it besides the core library: the theme, the
+/// texts and the navigator.
+class UsirFrame extends StatelessWidget {
+  const UsirFrame({
+    super.key,
+    this.locale,
+    this.themeMode = ThemeMode.system,
+    required this.home,
+  });
+
+  /// The language; by default the one of the phone, see [chooseLocale].
+  final Locale? locale;
+
+  /// Light or dark; by default as the phone is set.
+  final ThemeMode themeMode;
+
+  /// The first page.
+  final Widget home;
+
+  /// The texts of every feature: a new directory under `features/` adds its
+  /// class here.
+  static const localizationsDelegates = [
+    ...GlobalMaterialLocalizations.delegates,
+    CommonLocalizations.delegate,
+    MessagesLocalizations.delegate,
+    CommunitiesLocalizations.delegate,
+    MeLocalizations.delegate,
+  ];
+
+  static final _light = usirTheme(Brightness.light);
+  static final _dark = usirTheme(Brightness.dark);
 
   @override
-  State<HomeTabs> createState() => _HomeTabsState();
-}
-
-class _HomeTabsState extends State<HomeTabs> {
-  int _index = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final messages = MessagesLocalizations.of(context);
-    final communities = CommunitiesLocalizations.of(context);
-    final me = MeLocalizations.of(context);
-    return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: const [MessagesPage(), CommunitiesPage(), MePage()],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
-        destinations: [
-          NavigationDestination(
-            key: const Key('tab.messages'),
-            icon: const Icon(Icons.chat_bubble_outline),
-            selectedIcon: const Icon(Icons.chat_bubble),
-            label: messages.messagesTab,
-          ),
-          NavigationDestination(
-            key: const Key('tab.communities'),
-            icon: const Icon(Icons.groups_outlined),
-            selectedIcon: const Icon(Icons.groups),
-            label: communities.communitiesTab,
-          ),
-          NavigationDestination(
-            key: const Key('tab.me'),
-            icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person),
-            label: me.meTab,
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    onGenerateTitle: (context) => CommonLocalizations.of(context).commonAppName,
+    theme: _light,
+    darkTheme: _dark,
+    themeMode: themeMode,
+    locale: locale,
+    supportedLocales: supportedLocales,
+    localeListResolutionCallback: (preferred, _) => chooseLocale(preferred),
+    localizationsDelegates: localizationsDelegates,
+    home: home,
+  );
 }

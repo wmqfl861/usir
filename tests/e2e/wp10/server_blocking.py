@@ -21,13 +21,14 @@ alice is on hs1, bob and his friends on hs2, carol on hs3. Before the block ther
 - alice's community on hs1, made through the module, with bob and carol in its chat channel,
   and another one where one of hs2's users waits for an answer and one is invited;
 - a room bob made on hs2 with alice in it, standing in for a community there;
-- a private chat alice started with bob;
+- a private chat alice started with bob, and one that bob started with alice;
 - a room carol made on hs3 with alice and bob in it, standing in for a community on a third
   server.
 """
 
 import atexit
 import datetime
+import functools
 import re
 import sys
 import threading
@@ -41,6 +42,7 @@ from devenv import (
     Results,
     admin_session,
     arrives,
+    at_once,
     community,
     compose,
     create_room,
@@ -122,6 +124,10 @@ def blocked_entries():
     return [item["entry"] for item in res["items"]]
 
 
+def block(entry):
+    return req(HS1, "PUT", f"{BLOCKED}/{q(entry)}", {"v": 1, "note": "e2e"}, cookie=cookie)
+
+
 def unblock(entry):
     return req(HS1, "DELETE", f"{BLOCKED}/{q(entry)}", cookie=cookie)
 
@@ -185,6 +191,9 @@ check("before: alice joins a room on hs2", answer == (200, None), answer)
 dm = create_room(HS1, alice, preset="private_chat", invite=[bob_id])
 answer = got(join(HS2, bob, dm, "hs1.usir.test"))
 check("before: bob accepts alice's private chat", answer == (200, None), answer)
+from_bob = create_room(HS2, bob, preset="private_chat", invite=[alice_id])
+answer = got(join(HS1, alice, from_bob, "hs2.usir.test"))
+check("before: alice accepts bob's", answer == (200, None), answer)
 third = create_room(HS3, carol)
 answer = got(join(HS1, alice, third, "hs3.usir.test"))
 answer2 = got(join(HS2, bob, third, "hs3.usir.test"))
@@ -204,7 +213,7 @@ answer = profile(HS2, bob, alice_id)
 check("before: hs2 can look up alice's profile", answer == (200, None), answer)
 
 # Block hs2 on hs1 through the admin API: effective at once, no restart.
-st, res = req(HS1, "PUT", f"{BLOCKED}/hs2.usir.test", {"v": 1, "note": "e2e"}, cookie=cookie)
+st, res = block("hs2.usir.test")
 # Removed again however the run ends.
 atexit.register(unblock, "hs2.usir.test")
 check(
@@ -235,10 +244,14 @@ check("ingress: hs1's signing keys stay available", answer[0] == 200, answer)
 # The sweep: alice leaves what is not hers, hs2's users are removed from what is.
 seen = membership_becomes(HS1, alice, there, alice_id, "leave")
 check("sweep: alice leaves the room created on hs2", seen == "leave", seen)
-seen = membership_becomes(HS1, alice, dm, alice_id, "leave")
-check("sweep: alice leaves her private chat with bob", seen == "leave", seen)
-seen = [undone_because(HS1, alice, room, alice_id) for room in (there, dm)]
-check("sweep: both events tell her that it is the block", seen == [REFUSED[1]] * 2, seen)
+seen = [membership_becomes(HS1, alice, room, alice_id, "leave") for room in (dm, from_bob)]
+check(
+    "sweep: alice leaves her private chats with bob, whoever started them",
+    seen == ["leave", "leave"],
+    seen,
+)
+seen = [undone_because(HS1, alice, room, alice_id) for room in (there, dm, from_bob)]
+check("sweep: the events tell her that it is the block", seen == [REFUSED[1]] * 3, seen)
 seen = [membership_becomes(HS1, alice, room, bob_id, "leave") for room in (space, chat)]
 check(
     "sweep: bob is removed from alice's community and its chat channel",
@@ -398,9 +411,9 @@ check(
 answer = visible(HS1, alice, third, hidden, "bob on hs3 after the block")
 check("unblocked: one it had hidden stays hidden", answer == (404, False), answer)
 check("unblocked: what bob's device sent to alice's arrives late", inbox.has(tag, tries=20))
-seen = [membership(HS1, alice, room, alice_id) for room in (there, dm)]
+seen = [membership(HS1, alice, room, alice_id) for room in (there, dm, from_bob)]
 seen += [membership(HS1, alice, room, bob_id) for room in (space, chat)]
-check("unblocked: nobody is brought back", seen == ["leave"] * 4, seen)
+check("unblocked: nobody is brought back", seen == ["leave"] * 5, seen)
 answer = got(join(HS2, bob, space, "hs1.usir.test"))
 # hs2 is in the space already, through hs3: it joins him itself and then tells hs1.
 seen = membership_becomes(HS1, alice, space, bob_id, "join")
@@ -416,6 +429,17 @@ e = send(HS1, alice, chat, "alice after the unblock")
 check("unblocked: alice's new message reaches bob", event(HS2, bob, chat, e) is not None)
 answer = got(invite(HS1, alice, new_dm, bob_id))
 check("unblocked: alice can invite bob again", answer == (200, None), answer)
+
+# Two operators, or one who presses the button twice.
+seen = []
+for made_up in (f"twice{n}-{tag}.example" for n in range(3)):
+    atexit.register(unblock, made_up)
+    seen += [got(answer) for answer in at_once(*[functools.partial(block, made_up)] * 2)]
+check(
+    "admin: two at the same moment block the same server: both are told that it is blocked",
+    seen == [(200, None)] * 6,
+    seen,
+)
 
 log = logs("hs1", started)
 # What hs3 passed on of bob's, and what hs1 fetched for alice's join of the room on hs2.

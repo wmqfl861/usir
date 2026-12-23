@@ -3,55 +3,44 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
+import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import 'l10n/me_localizations.dart';
 
 /// The Me tab: the account, the settings and the security. For now it
 /// shows the session state the core library reports and the core
 /// library's version.
-class MePage extends StatefulWidget {
+class MePage extends StatelessWidget {
   const MePage({super.key});
-
-  @override
-  State<MePage> createState() => _MePageState();
-}
-
-class _MePageState extends State<MePage> {
-  UsirApp? _core;
-  Stream<SessionState>? _session;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final core = CoreScope.of(context);
-    if (!identical(core, _core)) {
-      _core = core;
-      // One subscription per core, not one per build.
-      _session = core.sessionState();
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(texts.meTitle)),
-      body: ListView(
-        children: [
-          StreamBuilder<SessionState>(
-            stream: _session,
-            builder: (context, snapshot) => ListTile(
-              key: const Key('me.session'),
-              leading: const Icon(Icons.account_circle_outlined),
-              title: Text(_describe(texts, snapshot.data)),
+    return UsirPage(
+      title: texts.meTitle,
+      children: [
+        CoreValue(
+          stream: (core) => core.sessionState(),
+          builder: (context, session) => Section(
+            children: [
+              SectionRow(
+                key: const Key('me.session'),
+                leading: const Icon(Icons.account_circle_outlined),
+                title: _describe(texts, session),
+              ),
+            ],
+          ),
+        ),
+        Section(
+          children: [
+            SectionRow(
+              key: const Key('me.coreVersion'),
+              title: texts.meCoreVersion(CoreScope.of(context).coreVersion()),
             ),
-          ),
-          ListTile(
-            key: const Key('me.coreVersion'),
-            title: Text(texts.meCoreVersion(_core!.coreVersion())),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 

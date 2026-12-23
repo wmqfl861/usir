@@ -88,13 +88,14 @@ abstract class Community implements RustOpaqueInterface {
   /// with `M_FORBIDDEN`.
   Future<InviteTask> completeInvites({required List<String> userIds});
 
-  /// The user confirms that the changed encryption identity of `user_id`
-  /// is the person's own, after an approval, an invitation or a
-  /// completion ended with `USIR_COMMUNITY_IDENTITY_CHANGED`. Calling the
-  /// same function again then goes on. Fails with that code when it
-  /// changed once more since: call the function again and ask again. Fails
-  /// with `USIR_CLIENT_NOT_FOUND` when nothing asked about this account
-  /// since the app started, or it was answered already.
+  /// The user confirms that the encryption identity of `user_id` is the
+  /// person's own, after an approval, an invitation or a completion ended
+  /// with `USIR_COMMUNITY_IDENTITY_CHANGED` or
+  /// `USIR_COMMUNITY_IDENTITY_NO_RECORD`. Calling the same function again
+  /// then goes on. Fails with the first of these codes when it changed
+  /// (once more) since: call the function again and ask again. Fails with
+  /// `USIR_CLIENT_NOT_FOUND` when nothing asked about this account since
+  /// the app started, or it was answered already.
   Future<void> confirmIdentity({required String userId});
 
   /// Invites an account, from the user's link or QR code

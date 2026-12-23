@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The contrast of two colours after WCAG 2.2, from 1 to 21.
+double contrast(Color a, Color b) {
+  final (light, dark) = (
+    max(a.computeLuminance(), b.computeLuminance()),
+    min(a.computeLuminance(), b.computeLuminance()),
+  );
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/// Finds the texts and icons on the screen that do not stand out enough from
+/// what is behind them (WCAG 2.2, level AA): 4.5 : 1 for text, 3 : 1 for
+/// large text and icons.
+///
+/// It compares the colour of the text with the most common colour of
+/// [screen], a picture with one pixel per logical pixel, where the text is.
+/// Flutter's own `textContrastGuideline` takes both colours from the
+/// picture, where the thin lines of small text never have their full colour,
+/// and complains about texts that are fine.
+///
+/// Skips what is off, which is half transparent and need not stand out, and
+/// what lies below a dialog.
+Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
+  final pixels = (await screen.toByteData())!;
+  final faded = <String>[];
+
+  void check(Element element, String text, TextStyle? style, bool icon) {
+    final color = style?.color;
+    if (text.trim().isEmpty || color == null || color.a < 1) return;
+    if (!(ModalRoute.of(element)?.isCurrent ?? true)) return;
+    if (_isHidden(element)) return;
+    final box = element.renderObject! as RenderBox;
+    final area = (box.localToGlobal(Offset.zero) & box.size).intersect(
+      Offset.zero & Size(screen.width.toDouble(), screen.height.toDouble()),
+    );
+    if (area.width < 1 || area.height < 1) return;
+    final behind = _mostCommonColor(pixels, screen.width, area);
+    final size = style!.fontSize ?? 14;
+    final bold = (style.fontWeight ?? FontWeight.normal).value >= 600;
+    final large = icon || size >= 24 || (bold && size >= 18.66);
+    final found = contrast(color, behind);
+    if (found < (large ? 3 : 4.5)) {
+      faded.add(
+        '"$text" (${_hex(color)} on ${_hex(behind)}): '
+        '${found.toStringAsFixed(2)} : 1',
+      );
+    }
+  }
+
+  for (final element in find.byType(RichText).evaluate()) {
+    final icon = element.findAncestorWidgetOfExactType<Icon>();
+    (element.widget as RichText).text.visitChildren((span) {
+      if (span is TextSpan && span.text != null) {
+        check(
+          element,
+          icon == null ? span.text! : 'icon ${icon.icon}',
+          span.style ?? (element.widget as RichText).text.style,
+          icon != null,
+        );
+      }
+      return true;
+    });
+  }
+  for (final element in find.byType(EditableText).evaluate()) {
+    final field = element.widget as EditableText;
+    check(element, field.controller.text, field.style, false);
+  }
+  return faded;
+}
+
+/// Whether something above [element] makes it invisible.
+bool _isHidden(Element element) {
+  var hidden = false;
+  element.visitAncestorElements((ancestor) {
+    final render = ancestor.renderObject;
+    hidden =
+        (render is RenderOpacity && render.opacity == 0) ||
+        (render is RenderAnimatedOpacity && render.opacity.value == 0) ||
+        (render is RenderOffstage && render.offstage);
+    return !hidden;
+  });
+  return hidden;
+}
+
+Color _mostCommonColor(ByteData pixels, int width, Rect area) {
+  final counts = <int, int>{};
+  for (var y = area.top.floor(); y < area.bottom.floor(); y++) {
+    for (var x = area.left.floor(); x < area.right.floor(); x++) {
+      final rgba = pixels.getUint32((y * width + x) * 4);
+      counts[rgba] = (counts[rgba] ?? 0) + 1;
+    }
+  }
+  final rgba = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  return Color(0xff000000 | (rgba >> 8));
+}
+
+String _hex(Color color) =>
+    '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';

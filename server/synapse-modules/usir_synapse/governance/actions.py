@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common.migrations import DatabaseRunner
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.governance.admin import OWNER, invalid, query_of
+from usir_synapse.governance.admin import OWNER, invalid
 
 if TYPE_CHECKING:
     from usir_synapse.common.router import Router
@@ -127,10 +127,10 @@ class ActionsAdmin:
         router.add(Group.ADMIN, "GET", "/actions", self.list, access=Access.ADMIN, owner=OWNER)
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        kind = query_of(call, "kind")
+        kind = call.query("kind")
         if kind is not None and KIND_RE.fullmatch(kind) is None:
             raise invalid("kind")
-        before = query_of(call, "cursor")
+        before = call.query("cursor")
         if before is not None and ACTION_ID_RE.fullmatch(before) is None:
             raise invalid("cursor")
         rows = await self._log.page(kind, before, PAGE_SIZE + 1)

@@ -12,16 +12,20 @@
 //!
 //! - After an open community is joined, the reconciler joins a member of the
 //!   community's server to the channels; the app of a member on another
-//!   server joins them itself, by the restricted rule, waiting out the
-//!   refusals of #76.
+//!   server joins them itself, by the restricted rule. Until that server
+//!   has heard of the member it refuses them (#76), in a community of
+//!   thousands for minutes: the app tries again, less and less often, for as
+//!   long as it takes.
 //! - It accepts the invitation to a space the member applied to, and every
 //!   invitation to a channel of a joined space; any other invitation is left
 //!   to the user. An invitation that comes before the space lists its room
 //!   is accepted once the space does.
 //! - In an encrypted community, a chat channel still without an invitation
 //!   24 hours after the member joined the space is joined without the
-//!   history ([`Engine::tick`]); announcements and group files wait for an
-//!   admin.
+//!   history ([`Engine::tick`]), if the community's waiting list, read again
+//!   for this, still names the member with it: an invitation sent while the
+//!   phone was off comes with the next sync. Announcements and group files
+//!   wait for an admin.
 //! - It sets [`KeyRule::Community`] on every channel the member is in, after
 //!   each start and each join, so that the service account never gets a
 //!   room key, and passes the rule's alerts on for the user. The channels
@@ -125,7 +129,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::{Either, select};
@@ -158,6 +162,7 @@ mod identity;
 mod manage;
 
 use identity::identity_changed;
+pub use identity::{DirectContacts, Registered};
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
 
 /// The archive module of the engine's records. Each community has one keyed
@@ -174,6 +179,11 @@ const RECORD_VERSION: u32 = 1;
 /// How long the engine waits before it tries again an invitation or a join
 /// that failed for a reason that passes, such as the network.
 pub const RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// The longest the app waits before it asks again to be let into the
+/// channels of a community whose server has not heard of the member yet,
+/// doubling from [`RETRY_AFTER`].
+const MAX_JOIN_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// How long this device goes on with the channel invitations of a member it
 /// approved, invited or completed, while some have not gone out: a month.
@@ -406,6 +416,17 @@ const UNKNOWN_CHANNEL: ChannelState = ChannelState {
     unread: 0,
 };
 
+/// The app joins no channel of a community on its own for a while
+/// ([`Inner::own_joins`]).
+#[derive(Clone, Copy, Debug)]
+struct PutOff {
+    /// Rounds in a row that got the member into no channel, because the
+    /// community's server has not heard of them yet.
+    refusals: u32,
+    /// Until then.
+    until: Timestamp,
+}
+
 #[derive(Default)]
 struct Inner {
     followed: BTreeMap<RoomId, Followed>,
@@ -418,6 +439,9 @@ struct Inner {
     /// Rooms the member's app could not join for good: not tried again until
     /// the member joins the community anew, or the next start.
     gave_up: BTreeSet<RoomId>,
+    /// The communities whose channels the app could not join on its own for
+    /// a reason that passes.
+    own_joins_put_off: BTreeMap<RoomId, PutOff>,
     /// Rooms the member joined that are no community's space.
     not_spaces: BTreeSet<RoomId>,
     /// The communities that a room was struck off, or confirmed as a channel
@@ -436,8 +460,6 @@ struct Inner {
     /// Accounts whose encryption identity the user was asked to confirm,
     /// and the one they were shown ([`Engine::confirm_identity`]).
     asked: BTreeMap<UserId, ShownIdentity>,
-    /// The master keys the user confirmed so.
-    confirmed: BTreeMap<UserId, MasterKey>,
     /// Key identities that seem to be renewing their encryption identity,
     /// and since when this device sees it ([`Engine::updating`]).
     updating: BTreeMap<UserId, Timestamp>,
@@ -488,6 +510,59 @@ impl Inner {
             .filter(|(space, _)| self.joined(space, me))
             .filter_map(|(_, f)| f.space.status.as_ref());
         invites::channel_invite_decision(room, statuses)
+    }
+
+    /// The channels of `space` that the app joins on its own, by the
+    /// restricted rule, and from when on each: every channel of an open
+    /// community on another server, and in an encrypted community the chat
+    /// channels that no admin invited the member to within 24 hours. The
+    /// waiting list, as far as this device knows it, must still name the
+    /// member with the channel, or be longer than what the server shows of
+    /// it.
+    fn own_joins(&self, space: &RoomId, me: &UserId, now: Timestamp) -> Vec<(Timestamp, ListedChannel)> {
+        let Some(f) = self.followed.get(space) else {
+            return Vec::new();
+        };
+        if !self.joined(space, me) || f.space.dissolved.is_some() {
+            return Vec::new();
+        }
+        let after = self
+            .own_joins_put_off
+            .get(space)
+            .map_or(Timestamp::UNIX_EPOCH, |p| p.until);
+        let mut channels = f.space.approval_order();
+        channels.retain(|c| !self.gave_up.contains(&c.room));
+        if !f.space.encrypted() {
+            channels.retain(|c| {
+                let membership = f.channels.get(&c.room).and_then(|s| s.membership);
+                f.remote(me) && membership.is_none() && !self.invitations.contains_key(&c.room)
+            });
+            return channels.into_iter().map(|c| (after, c)).collect();
+        }
+        if !f.space.status.as_ref().is_some_and(|s| s.may_wait(me)) {
+            return Vec::new();
+        }
+        // Of a member on the list, the view has only the channels it names
+        // as waiting.
+        let view = view::compute(&f.community, &f.space, me, &f.channels, &self.context(f, now));
+        let fallback_at = |c: &ListedChannel| match view.channels.iter().find(|v| v.key == c.key)?.access {
+            ChannelAccess::Waiting {
+                waiting: Waiting::Chat { fallback_at },
+            } => Some(fallback_at.max(after)),
+            _ => None,
+        };
+        channels
+            .into_iter()
+            .filter_map(|c| Some((fallback_at(&c)?, c)))
+            .collect()
+    }
+
+    /// Those of [`Self::own_joins`] that are due.
+    fn own_joins_due(&self, space: &RoomId, me: &UserId, now: Timestamp) -> Vec<ListedChannel> {
+        self.own_joins(space, me, now)
+            .into_iter()
+            .filter_map(|(at, channel)| (at <= now).then_some(channel))
+            .collect()
     }
 
     fn context(&self, f: &Followed, now: Timestamp) -> Context {
@@ -554,6 +629,13 @@ impl Inviting {
     }
 }
 
+/// The invitation into the space just went out. Until the sync brings it
+/// back, this device has the invitee as they were before.
+struct JustInvited {
+    /// What it had of them when it sent the invitation.
+    before: Option<SpaceMember>,
+}
+
 /// A member whose channel invitations this device goes on with.
 struct GoOn {
     /// When.
@@ -593,6 +675,15 @@ fn not_invitable(code: &'static str, why: &str) -> UsirError {
 /// was removed or banned, while they went out.
 fn gone() -> UsirError {
     UsirError::not_found("the member is no longer in the community")
+}
+
+/// The batch of a member that `error` stopped before it came to their first
+/// invitation, into `first`.
+fn stopped_ahead(first: Option<&ListedChannel>, error: UsirError) -> Sent {
+    Sent {
+        stopped: first.map(|c| (c.key.clone(), error)),
+        ..Sent::default()
+    }
 }
 
 /// The outcome of a batch: what was sent, or `ErrorKind::Cancelled` if its
@@ -637,10 +728,16 @@ fn backoff(stops: u32) -> Duration {
     RETRY_AFTER.saturating_mul(factor).min(MAX_BACKOFF)
 }
 
+/// `mutex`, locked also after a panic of an earlier holder.
+fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The communities of one logged-in account. See the module documentation.
 pub struct Engine {
     matrix: Arc<dyn MatrixGateway>,
     identity: Arc<dyn IdentityProvider>,
+    contacts: Arc<dyn DirectContacts>,
     archive: Arc<dyn Archive>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
@@ -657,10 +754,11 @@ pub struct Engine {
 impl Engine {
     /// An engine for the account `me`, logged in on `matrix`, keeping its
     /// records in `archive`. `identity` tells who the people are it hands
-    /// keys to.
+    /// keys to, and `contacts` who the user's direct chats say they are.
     pub fn new(
         matrix: Arc<dyn MatrixGateway>,
         identity: Arc<dyn IdentityProvider>,
+        contacts: Arc<dyn DirectContacts>,
         archive: Arc<dyn Archive>,
         clock: Arc<dyn Clock>,
         rng: Arc<dyn Rng>,
@@ -669,6 +767,7 @@ impl Engine {
         Self {
             matrix,
             identity,
+            contacts,
             archive,
             clock,
             rng,
@@ -680,7 +779,7 @@ impl Engine {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        guard(&self.inner)
     }
 
     /// The turn of a batch of invitations: once the batches before it are
@@ -939,24 +1038,17 @@ impl Engine {
             if reporter.is_cancelled() {
                 return Err(flows::cancelled());
             }
-            let master_key = match self.checked_invitee(space, user, reporter).await {
-                Ok(master_key) => master_key,
+            let started = match self.checked_invitee(space, user, reporter).await {
+                Ok(master_key) => self.start_inviting(space, user, master_key, None).await?,
                 Err(error) if error.kind == ErrorKind::Cancelled => return Err(error),
-                // The next one may be on another server.
-                Err(error) => {
-                    batch.advance(Step::Channels, named.len());
-                    out.extend(named.first().map(|p| {
-                        let stopped = Some((p.channel.key.clone(), error));
-                        let sent = Sent {
-                            stopped,
-                            ..Sent::default()
-                        };
-                        (user.clone(), sent)
-                    }));
-                    continue;
-                }
+                Err(error) => Err(error),
             };
-            self.start_inviting(space, user, master_key).await?;
+            // The next one may be on another server.
+            if let Err(error) = started {
+                batch.advance(Step::Channels, named.len());
+                out.push((user.clone(), stopped_ahead(named.first().map(|p| &p.channel), error)));
+                continue;
+            }
             let sent = self.complete_member(space, user, named, &plan, &mut batch).await;
             self.end_batch(space, user, &sent).await?;
             let sent = unless_cancelled(sent)?;
@@ -990,13 +1082,14 @@ impl Engine {
     /// Joins the chat channels whose 24-hour fallback is due, without their
     /// history, tries again the invitations and joins that failed for a
     /// passing reason, and goes on with the channel invitations this device
-    /// started for members the waiting list still names: after a restart
-    /// straight away, a minute after the network or the rate limits stopped
-    /// them, after midnight UTC when the budget of system files was spent,
-    /// and after a wait that doubles up to a day for other reasons. While
-    /// another batch of invitations runs it leaves those to a later call.
-    /// Run it at [`Engine::next_deadline`]; the invitations can take
-    /// minutes, during which [`Engine::handle`] may run beside it.
+    /// started for members the waiting list still names, after another look
+    /// at who they are: after a restart straight away, a minute after the
+    /// network or the rate limits stopped them, after midnight UTC when the
+    /// budget of system files was spent, and after a wait that doubles up to
+    /// a day for other reasons. While another batch of invitations runs it
+    /// leaves those to a later call. Run it at [`Engine::next_deadline`];
+    /// the invitations can take minutes, during which [`Engine::handle`] may
+    /// run beside it.
     pub async fn tick(&self) -> Result<Vec<Update>> {
         let now = self.clock.now();
         let mut updates = self.catch_up_all(now).await?;
@@ -1019,32 +1112,16 @@ impl Engine {
         for space in retry.into_iter().flatten() {
             updates.extend(self.catch_up(&space, false).await?);
         }
-        let due: Vec<(RoomId, String, Vec<ListedChannel>)> = {
+        let due: Vec<RoomId> = {
             let inner = self.lock();
-            inner
-                .followed
-                .iter()
-                .filter(|(space, f)| inner.joined(space, &self.me) && f.space.encrypted())
-                .filter_map(|(space, f)| {
-                    let view = view::compute(&f.community, &f.space, &self.me, &f.channels, &inner.context(f, now));
-                    let listed = f.space.approval_order();
-                    let channels: Vec<ListedChannel> = view
-                        .channels
-                        .iter()
-                        .filter(|c| {
-                            matches!(c.access, ChannelAccess::Waiting { waiting: Waiting::Chat { fallback_at } } if fallback_at <= now)
-                        })
-                        .filter_map(|c| listed.iter().find(|l| l.key == c.key).cloned())
-                        .filter(|l| !inner.gave_up.contains(&l.room))
-                        .collect();
-                    (!channels.is_empty()).then(|| (space.clone(), f.community.server_name.clone(), channels))
-                })
+            let spaces = inner.followed.keys();
+            spaces
+                .filter(|space| !inner.own_joins_due(space, &self.me, now).is_empty())
+                .cloned()
                 .collect()
         };
-        for (space, server, channels) in due {
-            self.join_on_their_own(&space, &server, &channels).await;
-            self.persist(&space).await?;
-            updates.push(Update::Changed(space));
+        for space in due {
+            updates.extend(self.join_due(&space, now).await?);
         }
         updates.extend(self.retry_closings(now).await?);
         Ok(updates)
@@ -1065,28 +1142,9 @@ impl Engine {
         };
         inner
             .followed
-            .iter()
-            .filter(|(space, f)| inner.joined(space, &self.me) && f.space.encrypted())
-            .flat_map(|(_, f)| {
-                let view = view::compute(&f.community, &f.space, &self.me, &f.channels, &inner.context(f, now));
-                let listed = f.space.approval_order();
-                let gave_up = &inner.gave_up;
-                view.channels
-                    .into_iter()
-                    .filter(move |c| {
-                        listed
-                            .iter()
-                            .find(|l| l.key == c.key)
-                            .is_some_and(|l| !gave_up.contains(&l.room))
-                    })
-                    .filter_map(|c| match c.access {
-                        ChannelAccess::Waiting {
-                            waiting: Waiting::Chat { fallback_at },
-                        } => Some(fallback_at),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .keys()
+            .flat_map(|space| inner.own_joins(space, &self.me, now))
+            .map(|(at, _)| at)
             .chain(inner.retry_at)
             .chain(inviting.into_iter().map(|d| d.at))
             .chain(inner.closings.values().map(|p| p.received.saturating_add(RETRY_AFTER)))
@@ -1382,8 +1440,18 @@ impl Engine {
                 Self::mark_closed(f, &me);
             }
             let after = f.space.membership_of(&me);
-            if own && after == Some(Membership::Join) && before != Some(Membership::Join) {
-                Self::new_membership_period(f, &mut inner.gave_up);
+            if own && after == Some(Membership::Join) {
+                let anew = before != Some(Membership::Join);
+                if anew {
+                    Self::new_membership_period(f, &mut inner.gave_up);
+                }
+                // The device is back online, and its last sync has the member
+                // in the space; that the community's server does too it does
+                // not say.
+                let put_off = inner.own_joins_put_off.get(space);
+                if anew || put_off.is_some_and(|p| p.refusals == 0) {
+                    inner.own_joins_put_off.remove(space);
+                }
             }
             // A member this device was inviting left or was banned: nothing
             // more to send them.
@@ -1743,6 +1811,7 @@ impl Engine {
             changed |= self.probe(space, &room).await;
         }
 
+        let now = self.clock.now();
         let (accept, join, server) = {
             let inner = self.lock();
             let Some(f) = inner.followed.get(space) else {
@@ -1756,15 +1825,11 @@ impl Engine {
                 .filter(|c| inner.channel_decision(&c.room, &self.me) == InviteDecision::Accept)
                 .filter_map(|c| Some((c.room.clone(), inner.invitations.get(&c.room)?.clone())))
                 .collect();
-            let join: Vec<ListedChannel> = if f.remote(&self.me) && !f.space.encrypted() {
-                listed
-                    .iter()
-                    .filter(|c| state(&c.room).is_none())
-                    .filter(|c| !inner.invitations.contains_key(&c.room) && !inner.gave_up.contains(&c.room))
-                    .cloned()
-                    .collect()
-            } else {
+            // The 24-hour fallback of an encrypted one is up to `tick`.
+            let join: Vec<ListedChannel> = if f.space.encrypted() {
                 Vec::new()
+            } else {
+                inner.own_joins_due(space, &self.me, now)
             };
             (accept, join, f.community.server_name.clone())
         };
@@ -1827,6 +1892,9 @@ impl Engine {
     /// space again, for example because a server undid the join. Then the
     /// other channels would only refuse them too, each after the same long
     /// wait, so they are left alone.
+    ///
+    /// What could not be joined for a reason that passes is put off, so that
+    /// the next event of the space does not start it all over.
     async fn join_on_their_own(&self, space: &RoomId, server: &str, channels: &[ListedChannel]) {
         let via = [server.to_owned()];
         let out = AtomicBool::new(false);
@@ -1845,22 +1913,74 @@ impl Engine {
             }
         })
         .await;
+        let out = out.load(Ordering::Relaxed);
+        let (mut joined_some, mut put_off, mut refused) = (false, out, false);
         for j in joined {
             match j.outcome {
                 Ok(_) => {
+                    joined_some = true;
                     self.joined_channel(space, &j.channel.room, JoinedVia::OnTheirOwn);
                     self.ensure_key_rule(&j.channel.room).await;
                 }
-                Err(e) if e.kind.is_retryable() => {
-                    let now = self.clock.now();
-                    Self::retry_later(&mut self.lock(), now);
-                }
-                Err(_) if out.load(Ordering::Relaxed) => {}
+                Err(e) if e.kind.is_retryable() => put_off = true,
+                Err(_) if out => {}
+                outcome if flows::refused(&outcome) => refused = true,
                 Err(_) => {
                     self.lock().gave_up.insert(j.channel.room.clone());
                 }
             }
         }
+        let now = self.clock.now();
+        let mut inner = self.lock();
+        let before = inner.own_joins_put_off.remove(space).map_or(0, |p| p.refusals);
+        let refusals = match (refused, joined_some) {
+            (true, false) => before.saturating_add(1),
+            (true, true) => 1,
+            (false, _) => 0,
+        };
+        if refused || put_off {
+            let wait = backoff(refusals.max(1)).min(MAX_JOIN_WAIT);
+            let until = now.saturating_add(wait);
+            inner
+                .own_joins_put_off
+                .insert(space.clone(), PutOff { refusals, until });
+        }
+    }
+
+    /// Joins the channels of `space` that the app joins on its own and that
+    /// are due. In an encrypted community it reads the space again first:
+    /// while the app was off or the phone asleep, an admin's app may have
+    /// invited the member after all, with the history. That comes with the
+    /// next sync, but the waiting list says so already.
+    async fn join_due(&self, space: &RoomId, now: Timestamp) -> Result<Vec<Update>> {
+        let encrypted = {
+            let inner = self.lock();
+            inner.followed.get(space).is_some_and(|f| f.space.encrypted())
+        };
+        let mut updates = Vec::new();
+        if encrypted {
+            if self.load_space(space).await.is_err() {
+                let until = now.saturating_add(RETRY_AFTER);
+                let put_off = PutOff { refusals: 0, until };
+                self.lock().own_joins_put_off.insert(space.clone(), put_off);
+                return Ok(updates);
+            }
+            updates.extend(self.follow_up(space).await?);
+        }
+        let (server, channels) = {
+            let inner = self.lock();
+            let Some(f) = inner.followed.get(space) else {
+                return Ok(updates);
+            };
+            (
+                f.community.server_name.clone(),
+                inner.own_joins_due(space, &self.me, now),
+            )
+        };
+        self.join_on_their_own(space, &server, &channels).await;
+        self.persist(space).await?;
+        updates.push(Update::Changed(space.clone()));
+        Ok(updates)
     }
 
     /// Whether the member is out of the space by what the last sync brought.
@@ -2077,26 +2197,33 @@ impl Engine {
         };
         let channels: &[ListedChannel] = if plan.encrypted { &plan.order } else { &[] };
         let mut batch = Batch::new(self.clock.as_ref(), reporter, 1 + channels.len());
-        if plan.target == Some(Membership::Invite) {
+        let just_invited = if plan.target == Some(Membership::Invite) {
             batch.advance(Step::Space, 1);
+            None
         } else {
             // The server may have asked to wait: an application withdrawn
             // or turned down meanwhile is not approved.
             let approves = plan.action == Action::ReviewApplications;
+            let before = Mutex::new(None);
             let invite = || async {
                 if approves && !self.applies(space, user) {
                     return Err(not_applied());
                 }
+                *guard(&before) = self.entry(space, user);
                 self.matrix.invite(space, user).await
             };
             batch.send(Step::Space, invite).await?;
-        }
+            let before = guard(&before).take();
+            Some(JustInvited { before })
+        };
         let Some(master_key) = master_key else {
             return Ok(Sent::default());
         };
         // From here on this device sees the channel invitations through,
         // also if the app stops halfway.
-        self.start_inviting(space, user, master_key).await?;
+        if let Err(error) = self.start_inviting(space, user, master_key, just_invited).await? {
+            return Ok(stopped_ahead(channels.first(), error));
+        }
         // From an earlier membership the account may still be in a channel,
         // invited or banned there; a channel it left before counts as none.
         let memberships = self.channel_memberships(user, channels).await;
@@ -2111,10 +2238,13 @@ impl Engine {
 
     /// Whether `user`'s application to `space` waits for review.
     fn applies(&self, space: &RoomId, user: &UserId) -> bool {
-        self.lock()
-            .followed
-            .get(space)
-            .is_some_and(|f| f.space.membership_of(user) == Some(Membership::Knock))
+        self.entry(space, user)
+            .is_some_and(|m| m.membership == Membership::Knock)
+    }
+
+    /// What the last sync has of `user` in `space`.
+    fn entry(&self, space: &RoomId, user: &UserId) -> Option<SpaceMember> {
+        self.lock().followed.get(space)?.space.members.get(user).cloned()
     }
 
     /// The memberships of `user` in `channels` that rule out a new
@@ -2171,18 +2301,49 @@ impl Engine {
 
     /// Notes that this device sees `user`'s channel invitations in `space`
     /// through from now on, for devices that `master_key` vouches for: an
-    /// admin just decided it, for the first time or again.
-    async fn start_inviting(&self, space: &RoomId, user: &UserId, master_key: MasterKey) -> Result<()> {
+    /// admin just decided it, for the first time or again. The inner error
+    /// is [`gone`]: they are out of the space, which may have happened while
+    /// this device checked who they are.
+    async fn start_inviting(
+        &self,
+        space: &RoomId,
+        user: &UserId,
+        master_key: MasterKey,
+        just_invited: Option<JustInvited>,
+    ) -> Result<Result<()>> {
         let _op = self.ops.lock().await;
-        let invitee = Invitee {
-            since: self.clock.now(),
-            master_key,
-            changed: false,
-        };
-        if let Some(f) = self.lock().followed.get_mut(space) {
+        {
+            let mut inner = self.lock();
+            let Some(f) = inner.followed.get_mut(space) else {
+                return Ok(Err(gone()));
+            };
+            let is = f.space.members.get(user);
+            let in_space = is.is_some_and(|m| matches!(m.membership, Membership::Join | Membership::Invite));
+            if !in_space && just_invited.is_none_or(|j| j.before.as_ref() != is) {
+                return Ok(Err(gone()));
+            }
+            let invitee = Invitee {
+                since: self.clock.now(),
+                master_key,
+                changed: false,
+            };
             f.inviting.insert(user.clone(), invitee);
         }
-        self.persist(space).await
+        self.persist(space).await?;
+        Ok(Ok(()))
+    }
+
+    /// Looks again who `user` is before this device goes on by itself with
+    /// their channel invitations in `space`: by now the user may have met
+    /// them, or a direct chat registered them. The invitations go on for the
+    /// master key that passes.
+    async fn check_again(&self, space: &RoomId, user: &UserId) -> Result<()> {
+        let master_key = self.checked_key(space, user).await?;
+        let mut inner = self.lock();
+        let followed = inner.followed.get_mut(space);
+        let invitee = followed.and_then(|f| f.inviting.get_mut(user)).ok_or_else(gone)?;
+        invitee.master_key = master_key;
+        Ok(())
     }
 
     /// Notes how a batch of `user`'s channel invitations ended. All out,
@@ -2322,7 +2483,10 @@ impl Engine {
             };
             let named = plan.waited_for(entry);
             let mut batch = Batch::new(self.clock.as_ref(), &(), named.len());
-            let sent = self.complete_member(&d.space, &d.user, named, &plan, &mut batch).await;
+            let sent = match self.check_again(&d.space, &d.user).await {
+                Ok(()) => self.complete_member(&d.space, &d.user, named, &plan, &mut batch).await,
+                Err(error) => stopped_ahead(named.first().map(|p| &p.channel), error),
+            };
             self.end_batch(&d.space, &d.user, &sent).await?;
             updates.push(Update::Changed(d.space.clone()));
             if sent.stopped.as_ref().is_some_and(|(_, e)| stops_every_invitation(e)) {
@@ -2441,6 +2605,7 @@ impl Engine {
         member.reason = None;
         member.undone = None;
         if membership == Membership::Join {
+            inner.own_joins_put_off.remove(space);
             Self::new_membership_period(f, &mut inner.gave_up);
         }
     }

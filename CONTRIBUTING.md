@@ -9,6 +9,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | 事项 | 规则 |
 | --- | --- |
 | 分支 | 在 `wp<编号>/<主题>` 分支上开发，例如 `wp5/ack-frames`。开发环境指定了分支名（例如 `claude/...`）时用指定的分支。不保留长期的大分支 |
+| 还没开 PR 的代码 | 每做完一个小阶段，或者额度快用完时，推到自己的分支上，当作备份，不用再往共享文件夹里放一份。没开 PR 的分支推上去不跑任何流水线，不用等检查；开了 PR 以后每推一次都重跑，所以攒到一起再推。仓库是公开的，推之前和开 PR 一样，先看一遍有没有密钥、令牌、账号和真实的个人信息 |
 | PR 标题 | 约定式提交的格式，范围写工作包编号：`feat(wp5): 送达确认的汇总帧`。类型是 feat、fix、docs、test、refactor、perf、style、build、ci、chore、revert 之一。CI 按标题的范围判断 PR 属于哪个工作包；分支名是 `wpN/` 开头时必须与标题一致。合并方式是 squash，标题就是主干上的提交说明 |
 | PR 说明 | 按模板填写，写清推进了哪一条验收标准。PR 要小 |
 | 合并的前提 | 汇总检查 `summary` 通过。它是 `main` 唯一的必过检查 |
@@ -77,7 +78,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
-| tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
+| tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
 | advisories | 每天，或手动触发 | 按 `core/deny.toml` 和 `server/directory/deny.toml` 查主干上锁定的 Rust 依赖有没有新的安全公告；查出来就建一条 issue 给集成值守和依赖的负责方，同一条还没关就不再建 |

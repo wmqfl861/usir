@@ -1,0 +1,187 @@
+{
+  "@@locale": "zh",
+  "commonAppName": "U社",
+  "@commonAppName": {
+    "description": "The app's name, as the system shows it in the list of recent apps."
+  },
+  "commonLoading": "正在加载",
+  "@commonLoading": {
+    "description": "What screen readers say while a page waits for its content."
+  },
+  "commonRetry": "重试",
+  "@commonRetry": {
+    "description": "Button that tries again what failed."
+  },
+  "commonNext": "下一步",
+  "@commonNext": {
+    "description": "Button that goes on to the next step."
+  },
+  "commonDone": "完成",
+  "@commonDone": {
+    "description": "Button that ends a series of steps."
+  },
+  "commonCopied": "已复制",
+  "@commonCopied": {
+    "description": "Shown for a moment after something was copied to the clipboard."
+  },
+  "commonShowSecret": "显示",
+  "@commonShowSecret": {
+    "description": "Button in a password field: shows what was typed."
+  },
+  "commonHideSecret": "隐藏",
+  "@commonHideSecret": {
+    "description": "Button in a password field: hides what was typed."
+  },
+  "commonStep": "第 {step} 步，共 {count} 步",
+  "@commonStep": {
+    "description": "What screen readers say for the dots that show the progress through a series of steps.",
+    "placeholders": {
+      "step": {
+        "type": "int",
+        "example": "2"
+      },
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "commonYesterday": "昨天",
+  "@commonYesterday": {
+    "description": "When something happened, in a list."
+  },
+  "commonWaitSeconds": "{count} 秒",
+  "@commonWaitSeconds": {
+    "description": "How long to wait; goes into the texts about waiting.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
+  "commonWaitMinutes": "{count} 分钟",
+  "@commonWaitMinutes": {
+    "description": "How long to wait; goes into the texts about waiting.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "commonWaitHours": "{count} 小时",
+  "@commonWaitHours": {
+    "description": "How long to wait; goes into the texts about waiting.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "commonWaitDays": "{count} 天",
+  "@commonWaitDays": {
+    "description": "How long to wait; goes into the texts about waiting.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "commonErrorNetwork": "连不上服务器。请检查网络，再试一次。",
+  "@commonErrorNetwork": {
+    "description": "Error: no network, or the server did not answer."
+  },
+  "commonErrorUnavailable": "服务器暂时不能处理，请稍后再试。",
+  "@commonErrorUnavailable": {
+    "description": "Error: the server answered that it cannot serve now."
+  },
+  "commonErrorUnavailableWait": "服务器暂时不能处理，请 {wait}后再试。",
+  "@commonErrorUnavailableWait": {
+    "description": "Error: the server answered that it cannot serve now. The placeholder is one of the commonWait texts.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "example": "5 分钟"
+      }
+    }
+  },
+  "commonErrorRateLimited": "操作太频繁了，请稍后再试。",
+  "@commonErrorRateLimited": {
+    "description": "Error: the server limits how often this may be done."
+  },
+  "commonErrorRateLimitedWait": "操作太频繁了，请 {wait}后再试。",
+  "@commonErrorRateLimitedWait": {
+    "description": "Error: the server limits how often this may be done. The placeholder is one of the commonWait texts.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "example": "5 分钟"
+      }
+    }
+  },
+  "commonErrorUnauthorized": "登录已经失效，请重新登录。",
+  "@commonErrorUnauthorized": {
+    "description": "Error: the session ended."
+  },
+  "commonErrorForbidden": "这个账号不能这样做。",
+  "@commonErrorForbidden": {
+    "description": "Error: the account has no right to do this."
+  },
+  "commonErrorNotFound": "没有找到，可能已经被删除。",
+  "@commonErrorNotFound": {
+    "description": "Error: the thing asked for does not exist (any more)."
+  },
+  "commonErrorConflict": "情况有变化，没有成功。请看过现在的状态再试。",
+  "@commonErrorConflict": {
+    "description": "Error: the request does not fit the current state."
+  },
+  "commonErrorInvalidInput": "填写的内容不符合要求，请检查后再试。",
+  "@commonErrorInvalidInput": {
+    "description": "Error: the input is invalid."
+  },
+  "commonErrorUnsupported": "这个版本的 App 还不支持，请更新后再试。",
+  "@commonErrorUnsupported": {
+    "description": "Error: this version of the app or its core library cannot do this."
+  },
+  "commonErrorCancelled": "已取消。",
+  "@commonErrorCancelled": {
+    "description": "Shown where an operation the user cancelled ends as an error."
+  },
+  "commonErrorTimeout": "等了太久没有结果。请再试一次。",
+  "@commonErrorTimeout": {
+    "description": "Error: the operation did not finish in time."
+  },
+  "commonErrorInternal": "App 出错了，请再试一次。错误代码：{code}",
+  "@commonErrorInternal": {
+    "description": "Error: a bug. The placeholder is the error code, for a report to the developers.",
+    "placeholders": {
+      "code": {
+        "type": "String",
+        "example": "USIR_CLIENT_INTERNAL"
+      }
+    }
+  },
+  "commonErrorStorageFull": "手机的存储空间不够了，这次什么也没有保存。请先清理出一些空间。",
+  "@commonErrorStorageFull": {
+    "description": "Error: no space left on the phone."
+  },
+  "commonErrorArchiveKeyMissing": "手机上有聊天记录，但是打开它的密钥不在了，常见的原因是记录从另一部手机复制过来。记录没有改动，也没有删除。可以用备份文件或恢复密钥找回。",
+  "@commonErrorArchiveKeyMissing": {
+    "description": "Error: the local archive cannot be opened because its key is missing."
+  },
+  "commonErrorArchiveUnreadable": "手机上的聊天记录有一部分读不出来，文件可能损坏了。其余的记录没有改动。",
+  "@commonErrorArchiveUnreadable": {
+    "description": "Error: the local archive, or a part of it, is damaged."
+  },
+  "commonErrorArchiveTooNew": "手机上的聊天记录是更新版本的 App 写的，这个版本打不开。请更新 App，记录没有改动。",
+  "@commonErrorArchiveTooNew": {
+    "description": "Error: a newer version of the app wrote the local archive."
+  },
+  "commonErrorArchiveBusy": "聊天记录正在被占用，这次没有保存。请再试一次。",
+  "@commonErrorArchiveBusy": {
+    "description": "Error: another process kept the local archive locked."
+  }
+}

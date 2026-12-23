@@ -28,6 +28,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from ipaddress import IPv6Address
 from typing import Any, TypeGuard
 
 from usir_synapse.common.migrations import DatabaseRunner
@@ -40,19 +41,38 @@ PROBE_OK_TTL_MS = 24 * 60 * 60 * 1000
 PROBE_OTHER_TTL_MS = 60 * 60 * 1000
 MAX_PROBED = 10_000
 
-_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
+_SERVER_NAME_RE = re.compile(
+    r"([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[(?P<ipv6>[0-9a-f:.]+)\])(?::(?P<port>[0-9]{1,5}))?"
+)
 _ENTRY_RE = re.compile(r"(\*\.)?[a-z0-9.-]+|\[[0-9a-f:.]+\]")
 _HOST_RE = re.compile(r"\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+")
 _FEATURE_RE = re.compile(r"[a-z][a-z0-9_.]{0,63}")
 
 
 def valid_server_name(value: object) -> TypeGuard[str]:
-    """``ServerName`` of the contracts: a host in lower case, with or without a port."""
-    return (
-        isinstance(value, str)
-        and len(value) <= 255
-        and _SERVER_NAME_RE.fullmatch(value) is not None
-    )
+    """``ServerName`` of the contracts: a host in lower case, with or without a port.
+
+    Of those only names that a server can have, as the directory judges them too
+    (``ids.rs``): no empty label, a real IPv6 address, a port up to 65535. Synapse never
+    asks any other, and logs an error with a traceback each time it is told to.
+    """
+    if not isinstance(value, str) or len(value) > 255:
+        return False
+    name = _SERVER_NAME_RE.fullmatch(value)
+    if name is None:
+        return False
+    ipv6, port = name["ipv6"], name["port"]
+    if port is not None and not 0 < int(port) < 65536:
+        return False
+    return ipv6 is None or _is_ipv6(ipv6)
+
+
+def _is_ipv6(text: str) -> bool:
+    try:
+        IPv6Address(text)
+    except ValueError:
+        return False
+    return True
 
 
 def valid_entry(entry: str) -> bool:
@@ -170,19 +190,20 @@ def _list_txn(txn: Any) -> list[BlockedServer]:
 
 
 def _put_txn(txn: Any, entry: str, note: str | None, now_ms: int) -> tuple[BlockedServer, bool]:
-    txn.execute("SELECT blocked_ts FROM usir_governance_blocked_servers WHERE entry = ?", (entry,))
-    row = txn.fetchone()
-    if row is None:
-        txn.execute(
-            "INSERT INTO usir_governance_blocked_servers (entry, note, blocked_ts)"
-            " VALUES (?, ?, ?)",
-            (entry, note, now_ms),
-        )
+    # ON CONFLICT: when someone else adds the entry at this moment, Synapse runs this
+    # again and then finds it. A plain INSERT would fail (UniqueViolation).
+    txn.execute(
+        "INSERT INTO usir_governance_blocked_servers (entry, note, blocked_ts)"
+        " VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        (entry, note, now_ms),
+    )
+    if txn.rowcount == 1:
         return BlockedServer(entry, note, now_ms), True
     txn.execute(
         "UPDATE usir_governance_blocked_servers SET note = ? WHERE entry = ?", (note, entry)
     )
-    return BlockedServer(entry, note, int(row[0])), False
+    txn.execute("SELECT blocked_ts FROM usir_governance_blocked_servers WHERE entry = ?", (entry,))
+    return BlockedServer(entry, note, int(txn.fetchone()[0])), False
 
 
 def _delete_txn(txn: Any, entry: str) -> bool:

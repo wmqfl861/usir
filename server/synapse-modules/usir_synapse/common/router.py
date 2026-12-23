@@ -47,7 +47,7 @@ import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, NoReturn, Protocol
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote_to_bytes, urlsplit
 
 # PreserveLoggingContext is not part of the stable module API, but has been in this
 # place for years; it is how Synapse itself wakes up waiters from another context.
@@ -136,11 +136,24 @@ class Call:
         return self._body
 
     def query(self, name: str) -> str | None:
+        """A query parameter; 400 when it is no text (``_text``)."""
         values = self.request.args.get(name.encode("ascii"))
-        return values[0].decode("utf-8", "strict") if values else None
+        return _text(name, values[0]) if values else None
 
 
 Handler = Callable[[Call], Awaitable[tuple[int, dict[str, Any]]]]
+
+
+def _text(name: str, raw: bytes) -> str:
+    """The value of a path or query parameter: UTF-8, without U+0000, which no parameter has
+    a use for and which PostgreSQL refuses even to compare."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = "\x00"
+    if "\x00" in text:
+        raise SynapseError(400, f"{name} is invalid", Codes.INVALID_PARAM)
+    return text
 
 
 def _reject_constant(name: str) -> NoReturn:
@@ -308,11 +321,7 @@ class Router:
             if route.method != method:
                 allowed.add(route.method)
                 continue
-            try:
-                params = {k: unquote(v, errors="strict") for k, v in match.groupdict().items()}
-            except UnicodeDecodeError:
-                raise SynapseError(400, "path parameter not UTF-8", Codes.INVALID_PARAM) from None
-            return route, params
+            return route, {k: _text(k, unquote_to_bytes(v)) for k, v in match.groupdict().items()}
         if allowed:
             raise SynapseError(405, "method not allowed", Codes.UNRECOGNIZED)
         raise SynapseError(404, "unknown endpoint", Codes.UNRECOGNIZED)

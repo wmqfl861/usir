@@ -33,7 +33,7 @@ pub mod retry;
 pub mod roles;
 pub mod view;
 
-pub use engine::{Change, Effect, Engine, Update};
+pub use engine::{Change, DirectContacts, Effect, Engine, Registered, Update};
 pub use events::{ChannelKind, ChannelSpec, FileUploaders, JoinMode, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
