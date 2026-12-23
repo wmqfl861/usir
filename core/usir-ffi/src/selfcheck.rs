@@ -93,7 +93,8 @@ fn secret_store() -> Option<std::sync::Arc<dyn SecretStore>> {
 }
 
 /// Stores a secret as long as the archive's key, replaces it and deletes it,
-/// and reads what is there after each step.
+/// and reads what is there after each step. A step that fails leaves no
+/// secret either.
 async fn check_secrets(store: &dyn SecretStore) -> Result<()> {
     const NAME: &str = "selfcheck";
     let expect = async |step: &str, secret: Option<&SecretBytes>| {
@@ -102,14 +103,20 @@ async fn check_secrets(store: &dyn SecretStore) -> Result<()> {
         }
         Err(UsirError::internal(format!("selfcheck secrets: wrong after {step}")))
     };
-    let mut bytes = [0u8; 48];
-    for step in ["storing", "replacing"] {
-        OsRng.fill_bytes(&mut bytes);
-        let secret = SecretBytes::new(bytes.to_vec());
-        store.put(NAME, secret.clone()).await?;
-        expect(step, Some(&secret)).await?;
+    let stored: Result<()> = async {
+        let mut bytes = [0u8; 48];
+        for step in ["storing", "replacing"] {
+            OsRng.fill_bytes(&mut bytes);
+            let secret = SecretBytes::new(bytes.to_vec());
+            store.put(NAME, secret.clone()).await?;
+            expect(step, Some(&secret)).await?;
+        }
+        Ok(())
     }
-    store.delete(NAME).await?;
+    .await;
+    let deleted = store.delete(NAME).await;
+    stored?;
+    deleted?;
     expect("deleting", None).await?;
     store.delete(NAME).await
 }
@@ -132,9 +139,30 @@ fn io(step: &str, err: std::io::Error) -> UsirError {
 
 #[cfg(test)]
 mod tests {
+    use async_trait::async_trait;
+    use futures::executor::block_on;
     use usir_testkit::platform::MemorySecretStore;
 
     use super::*;
+
+    /// Takes secrets and cannot read them again.
+    #[derive(Default)]
+    struct Unreadable(MemorySecretStore);
+
+    #[async_trait]
+    impl SecretStore for Unreadable {
+        async fn get(&self, _name: &str) -> Result<Option<SecretBytes>> {
+            Err(UsirError::internal("cannot be read"))
+        }
+
+        async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+            self.0.put(name, secret).await
+        }
+
+        async fn delete(&self, name: &str) -> Result<()> {
+            self.0.delete(name).await
+        }
+    }
 
     #[test]
     fn selfcheck_passes_on_the_host() {
@@ -152,7 +180,12 @@ mod tests {
     #[test]
     fn the_check_of_the_secrets_leaves_none() {
         let store = MemorySecretStore::new();
-        futures::executor::block_on(check_secrets(&store)).unwrap();
+        block_on(check_secrets(&store)).unwrap();
         assert!(store.names().is_empty());
+
+        let store = Unreadable::default();
+        let err = block_on(check_secrets(&store)).unwrap_err();
+        assert!(err.to_string().contains("cannot be read"));
+        assert!(store.0.names().is_empty());
     }
 }
