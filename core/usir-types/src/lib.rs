@@ -24,7 +24,7 @@
 //! | [`Signaling`] | `signaling.rs` | WP5 |
 //! | [`IdentityProvider`] | `identity.rs` | WP4 |
 //! | [`SecretStore`] | `secret_store.rs` | WP3 (Linux), WP9 (native) |
-//! | [`Pushers`] | `push.rs` | WP9 |
+//! | [`Pushers`], [`PushRules`] | `push.rs` | WP9 |
 //! | [`Clock`], [`Rng`], [`Connectivity`], [`AppLifecycle`] | `clock.rs`, `rng.rs`, `connectivity.rs`, `lifecycle.rs` | WP3 |
 //!
 //! Each interface only has the methods its definer needs to start; the
@@ -75,7 +75,7 @@ pub use identity::IdentityProvider;
 pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
 pub use matrix::{Devices, MatrixGateway};
-pub use push::Pushers;
+pub use push::{PushRules, Pushers};
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
 pub use secret_store::{SecretBytes, SecretStore};

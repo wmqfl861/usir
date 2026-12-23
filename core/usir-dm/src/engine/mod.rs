@@ -402,17 +402,18 @@ impl Engine {
     /// is one that the account is out of, and that the list of a peer's
     /// devices is a new one.
     ///
-    /// The future ends once the archive has what this sync and those before
-    /// it brought. The server gives most of it only once, so whoever keeps
-    /// it as well, in case the app ends in between, can let go of it then.
-    /// That can take long: while the disk is full, or as long as nobody runs
-    /// the [`Runner`]. It ends at once when the runner has ended. Dropping
-    /// it changes nothing for the engine.
-    pub fn synced(&self) -> impl Future<Output = ()> + Send + 'static {
+    /// The future gives `true` once the archive has what this sync and those
+    /// before it brought. The server gives most of it only once, so whoever
+    /// keeps it as well, in case the app ends in between, can let go of it
+    /// then. That can take long: while the disk is full, or as long as nobody
+    /// runs the [`Runner`]. When the runner ends first, or has ended, it gives
+    /// `false`, and what was kept is still needed. Dropping it changes nothing
+    /// for the engine.
+    pub fn synced(&self) -> impl Future<Output = bool> + Send + 'static {
         let (saved, answer) = oneshot::channel();
-        // Without a runner there is nothing to do.
+        // Without a runner nobody answers.
         let _ = self.syncs.unbounded_send(saved);
-        answer.map(drop)
+        answer.map(|saved| saved.is_ok())
     }
 
     async fn call<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T> {

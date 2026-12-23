@@ -434,18 +434,18 @@ fn a_sync_is_over_once_the_archive_has_what_it_brought() {
     assert_eq!(over.answer(), None);
     bob.disk.set_full(false);
     world.pass(5 * SECOND);
-    assert_eq!(over.answer(), Some(()));
+    assert_eq!(over.answer(), Some(true));
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
 
-    // Without the engine there is nothing to wait for.
+    // The app closes before there is room for it.
     bob.disk.set_full(true);
     world.send(&alice, &chat, "Hello?").unwrap();
     world.sync(&bob);
     let waits = world.begin(engine.synced());
     assert_eq!(waits.answer(), None);
     world.close(&mut bob);
-    assert_eq!(waits.answer(), Some(()));
-    assert_eq!(world.begin(engine.synced()).answer(), Some(()));
+    assert_eq!(waits.answer(), Some(false));
+    assert!(!world.call(engine.synced()));
 }
 
 /// The sync comes in while the engine is still writing something else.
@@ -466,7 +466,7 @@ fn a_sync_is_not_over_before_its_items_are_taken_in() {
     assert_eq!(over.answer(), None, "there was no room for the message");
     bob.disk.set_full(false);
     world.pass(5 * SECOND);
-    assert_eq!(over.answer(), Some(()));
+    assert_eq!(over.answer(), Some(true));
 }
 
 /// While an account moves to a phone, the phone syncs before its archive is
@@ -485,6 +485,6 @@ fn an_engine_takes_in_what_came_before_it_ran() {
     assert_eq!((first.answer(), second.answer()), (None, None));
     world.run_app(&mut bob, runner);
     world.run();
-    assert_eq!((first.answer(), second.answer()), (Some(()), Some(())));
+    assert_eq!((first.answer(), second.answer()), (Some(true), Some(true)));
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
 }
