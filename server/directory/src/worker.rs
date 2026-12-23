@@ -54,6 +54,17 @@ impl Processed {
             Processed::Unreachable => "unreachable",
         }
     }
+
+    /// The result that the 202 of a submission names (`Submitted` in
+    /// contracts/http/directory.yaml), or the reason of its 403.
+    pub fn answer(self) -> Result<&'static str, &'static str> {
+        match self {
+            Processed::Listed => Ok("taken"),
+            Processed::NotListed => Ok("not_listed"),
+            Processed::Unreachable => Ok("unreachable"),
+            Processed::Rejected(reason) => Err(reason),
+        }
+    }
 }
 
 /// Reason stored when a community is delisted because the server says it is

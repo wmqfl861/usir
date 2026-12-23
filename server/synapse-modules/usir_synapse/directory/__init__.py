@@ -5,6 +5,9 @@
   event that the directory pulls.
 - ``submitter``: tells the directory when a community's listing data changes, and once
   a day for every listed community (``POST /v1/submit``).
+- ``answers``: what the directory said about a community, for its owner
+  (``GET /_usir/client/v1/directory/communities/{space_id}``) and the operators
+  (``GET /_usir/admin/v1/listed_communities``).
 - ``forwarder``: ``/_usir/client/v1/directory/categories`` and ``/search`` for the app,
   forwarded without the account and the address; search results leave out what
   ``ctx.policy`` refuses.
@@ -16,8 +19,9 @@ Configuration, the ``directory`` section of the module config::
       url: https://directory.usir.example   # the directory; leave it out for none
 
 Without ``url`` this server takes no part: no listing route (so ``/version`` does not
-show the feature ``listing``), no submissions, ``server_info.directory`` is false and
-the app's directory routes answer 503 ``USIR_DIRECTORY_UNAVAILABLE``. With it, the
+show the feature ``listing``), no submissions, ``server_info.directory`` is false, the
+app's directory routes answer 503 ``USIR_DIRECTORY_UNAVAILABLE`` and the operators' list
+is empty. With it, the
 ``governance`` sub-package must be enabled too: it serves ``/_usir/public/v1/version``,
 which the directory asks before it lists a community.
 
@@ -37,6 +41,7 @@ from urllib.parse import urlsplit
 from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.service import HttpSender
+from usir_synapse.directory.answers import Answers
 from usir_synapse.directory.client import DirectoryClient
 from usir_synapse.directory.forwarder import Forwarder
 from usir_synapse.directory.listing import ListingEndpoint, Listings, ModuleSpaces, Spaces
@@ -49,6 +54,8 @@ OWNER = "wp10"
 LISTING_ROUTE = "/listing/{space_id}"
 CATEGORIES_ROUTE = "/directory/categories"
 SEARCH_ROUTE = "/directory/search"
+COMMUNITY_ROUTE = "/directory/communities/{space_id}"
+LISTED_ROUTE = "/listed_communities"
 #: Searches and categories: users wait for them.
 REQUEST_TIMEOUT_MS = 10_000
 #: The directory pulls before it answers a submission, for up to 15 seconds.
@@ -129,6 +136,11 @@ class Directory:
                 tasks=ctx.tasks,
                 clock_ms=ctx.clock_ms,
             )
+        self.answers = Answers(
+            self.listings,
+            None if self.submitter is None else self.submitter.store,
+            None if settings.url is None else urlsplit(settings.url).hostname,
+        )
         self.forwarder = Forwarder(
             self.client, ctx.limiter, ctx.tasks, ctx.clock_ms, policy=ctx.policy
         )
@@ -161,6 +173,22 @@ class Directory:
             SEARCH_ROUTE,
             self.forwarder.search,
             access=Access.USER,
+            owner=OWNER,
+        )
+        router.add(
+            Group.CLIENT,
+            "GET",
+            COMMUNITY_ROUTE,
+            self.answers.for_owner,
+            access=Access.USER,
+            owner=OWNER,
+        )
+        router.add(
+            Group.ADMIN,
+            "GET",
+            LISTED_ROUTE,
+            self.answers.for_operators,
+            access=Access.ADMIN,
             owner=OWNER,
         )
         ctx.server_info.provide("directory", lambda: self.enabled, owner=OWNER)

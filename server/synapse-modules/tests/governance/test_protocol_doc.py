@@ -163,6 +163,11 @@ def test_the_words_are_all_there_are() -> None:
     begins = {path.split("/")[4] for path in paths if path.startswith(constants.HTTP_PUBLIC_V1)}
     assert features == begins - {"version"}
 
+    answers = [first for first, *_ in rows("| 回答 | 意思 | 提交的一方接着怎么做 |")]
+    results = {quoted(first)[0] for first in answers if first.startswith("202，`")}
+    said = HTTP[OF_DIRECTORY]["components"]["schemas"]["Submitted"]["properties"]["result"]
+    assert results == set(re.findall(r"\b([a-z_]+): ", said["description"]))
+
     reasons = {word for first, *_ in rows("| `reason` | 意思 |") for word in quoted(first)}
     said = HTTP[OF_DIRECTORY]["components"]["schemas"]["Rejected"]["allOf"][1]
     several = re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", said["properties"]["reason"]["description"])
@@ -204,6 +209,9 @@ FETCH, RECHECK, LIMITS, REPORTS = (
         f"U社 的服务器等 {submitter.DEBOUNCE_MS // SECOND} 秒，连着改几次只提交一次",
         f"最多等 {DIRECTORY['server']['submit_wait_ms'] // SECOND} 秒就回答",
         f"U社 的服务器等 {SUBMIT_TIMEOUT_MS // SECOND} 秒。",
+        f"连着 {submitter.GIVE_UP_MS // DAY} 天目录都没有取到，就不用再提交了",
+        f"{submitter.BACKOFF_MIN_MS // MINUTE} 分钟以后再提交。一直是这样，"
+        f"就每次隔得和它已经持续的时间一样长，最长 {submitter.UNREACHABLE_MAX_MS // HOUR} 小时",
         f"{submitter.BACKOFF_MIN_MS // MINUTE} 分钟以后再提交，每次加倍，"
         f"最长隔 {submitter.BACKOFF_MAX_MS // HOUR} 小时",
         f"满 {RECHECK['unreachable_delist_after_ms'] // DAY} 天就下架，然后每天取一次；"
@@ -253,7 +261,9 @@ def test_the_document_has_the_numbers_of_the_code(said: str) -> None:
 
 
 def test_what_the_document_says_of_both_is_so_for_both() -> None:
-    """ "每天" and "每小时" of section 4, and the size of a report of section 6."""
+    """ "每天", "一天" and "每小时" of section 4, and the size of a report of section 6."""
     assert (RECHECK["interval_ms"], RECHECK["outage_retry_ms"]) == (DAY, HOUR)
     assert submitter.RESUBMIT_MS == handover.INBOUND_BYTES.window_ms == DAY
+    # A directory that is not told any more has delisted the community by itself.
+    assert RECHECK["unreachable_delist_after_ms"] < submitter.GIVE_UP_MS
     assert REPORTS["max_copy_bytes"] == handover.FETCH_MAX_BYTES

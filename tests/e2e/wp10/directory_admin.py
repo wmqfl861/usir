@@ -9,7 +9,8 @@ module signs (server/deploy/dev/README.md). An operator of hs2 gets an assertion
 the backend session and uses it on the directory, the way the backend's pages do: takes
 alice's listed community on hs1 down and restores it, holds it for review with a
 keyword and approves it, refuses hs1 as a whole and lets it back, replaces the
-categories, and resolves and reopens alice's report of the community. hs1 signs
+categories, and resolves and reopens alice's report of the community. hs1 tells alice and
+its own operators that the directory took the community down. hs1 signs
 assertions too, but the directory refuses them, and forged or missing ones. Afterwards
 the directory's record of operator actions names the assertion's session and no
 account, hs2's governance log links that session to the operator, and no log holds a
@@ -33,6 +34,7 @@ from devenv import (
     HS2,
     Results,
     admin_session,
+    directory_said,
     login,
     logs,
     need,
@@ -135,6 +137,18 @@ def entry(token, space_id, statuses=None):
     st, page = admin("GET", path, token)
     found = [e for e in page.get("items", []) if e.get("space_id") == space_id] if st == 200 else []
     return found[0] if found else None
+
+
+def not_taken(cookie):
+    """What hs1's own backend lists of its communities that the directory has not got."""
+    found, cursor = {}, ""
+    while cursor is not None:
+        path = f"{ADMIN}/listed_communities?problems=true{cursor}"
+        st, page = req(HS1, "GET", path, cookie=cookie)
+        need("read hs1's listed communities", st, page)
+        found.update({c["space_id"]: c for c in page["items"]})
+        cursor = f"&cursor={q(page['next_cursor'])}" if "next_cursor" in page else None
+    return found
 
 
 def status_becomes(token, space_id, want, tries=60):
@@ -292,6 +306,20 @@ check(
     st == 200 and entry(token, space).get("status") == "removed" and space not in search(alice),
     st,
 )
+said = directory_said(HS1, alice, space, "refused")
+check(
+    "hs1 tells alice that the directory's operators took it down",
+    (said.get("state"), said.get("reason")) == ("refused", "removed"),
+    said,
+)
+shown = not_taken(hs1_cookie).get(space, {})
+check(
+    "and hs1's operators, without the note",
+    {k: shown.get(k) for k in ("name", "state", "reason")}
+    == {"name": "目录管理检查", "state": "refused", "reason": "removed"}
+    and notes[0] not in json.dumps(shown, ensure_ascii=False),
+    shown,
+)
 st, res = admin("PATCH", path, token, {"v": 1, "listed": True})
 check(
     "the operator restores it, and the note stays",
@@ -302,6 +330,13 @@ check(
     "it is pulled again and found again",
     status_becomes(token, space, "listed") == "listed" and findable(alice, space, True),
     entry(token, space),
+)
+st, res = put_state(HS1, alice, space, "m.room.topic", {"topic": f"又改了简介 {word}"})
+said = directory_said(HS1, alice, space, "taken")
+check(
+    "after alice's next change hs1 says that the directory has it",
+    st == 200 and said.get("state") == "taken" and space not in not_taken(hs1_cookie),
+    (st, said),
 )
 
 # Review: a new keyword holds it back until an operator approves it.

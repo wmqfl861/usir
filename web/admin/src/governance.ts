@@ -67,6 +67,23 @@ export interface Listed<T> {
   next_cursor?: string;
 }
 
+/** A community that its owner lists, and what the directory said about it. */
+export interface ListedCommunity {
+  space_id: string;
+  name?: string;
+  /** DirectoryListingState of client-governance.yaml; new values may come. */
+  state: string;
+  reason?: string;
+  since_ts?: number;
+  answered_ts?: number;
+  next_ts?: number;
+}
+
+export interface ListedCommunities extends Listed<ListedCommunity> {
+  /** The directory's host name; absent when this server takes part in none. */
+  directory?: string;
+}
+
 /** common.yaml UserId (events/defs.schema.json user_id), at most 255 characters. */
 const USER_ID_RE = /^@[a-z0-9._=/+-]+:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 /** common.yaml RoomId; in room version 12 it carries no server name. */

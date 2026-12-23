@@ -49,7 +49,12 @@ async fn internal_addresses_are_never_fetched() {
     for (seed, server_name) in names.iter().enumerate() {
         let s = space(server_name, 100 + seed as i64);
         internal.list(&s, card(&s, "内网", "", "other", &["x"], 1));
-        assert_eq!(dir.submit(server_name, &s.id).await.0, 202, "{server_name}");
+        // The answer does not tell such an address from a server that is down.
+        assert_eq!(
+            dir.submit(server_name, &s.id).await,
+            result("unreachable"),
+            "{server_name}"
+        );
         let entry = dir
             .store
             .entry(server_name, &s.id)

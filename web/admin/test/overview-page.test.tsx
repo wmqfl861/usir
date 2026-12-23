@@ -15,6 +15,7 @@ const REPORTS = `${API}/reports?state=open`;
 const SUSPENDED = `${API}/accounts?state=suspended`;
 const SERVERS = `${API}/blocked_servers`;
 const COMMUNITIES = `${API}/blocked_communities`;
+const UNLISTED = `${API}/listed_communities?problems=true`;
 const CONFIG = `${API}/config`;
 
 let root: HTMLElement;
@@ -44,6 +45,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", SUSPENDED, 200, { v: 1, items: items(2) });
   server.answer("GET", SERVERS, 200, { v: 1, items: items(1) });
   server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
+  server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: {
@@ -73,7 +75,7 @@ function show(
   );
 }
 
-const count = (page: string) => root.querySelector(`li[data-page="${page}"] strong`)?.textContent;
+const count = (name: string) => root.querySelector(`li[data-count="${name}"] strong`)?.textContent;
 
 describe("the overview", () => {
   it("counts the first page of each list, and says when there are more", async () => {
@@ -87,6 +89,26 @@ describe("the overview", () => {
     expect(count("servers")).toBe("1");
     expect(count("communities")).toBe("0");
     expect(root.textContent).toContain(O.intro);
+  });
+
+  it("counts the communities that the directory has not got, on a server that has one", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await vi.waitFor(() => expect(count("communities")).toBe("0"));
+    expect(count("unlisted")).toBeUndefined();
+
+    render(null, root);
+    server.answer("GET", UNLISTED, 200, {
+      v: 1,
+      directory: "directory.usir.test",
+      items: items(3),
+    });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await vi.waitFor(() => expect(count("unlisted")).toBe("3"));
+    page.click(root.querySelector('li[data-count="unlisted"] a'));
+    expect(navigate).toHaveBeenLastCalledWith("communities");
   });
 
   it("names the registration methods that are on, and whether a code is needed", async () => {

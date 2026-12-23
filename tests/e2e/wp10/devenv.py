@@ -326,6 +326,18 @@ def put_state(base, token, room, event_type, content, state_key=""):
     return req(base, "PUT", path, content, token)
 
 
+def directory_said(base, token, space_id, want, tries=60):
+    """What the server tells the owner of a community that the directory answered, once
+    that comes to ``want``, or in the end."""
+    path = f"/_usir/client/v1/directory/communities/{q(space_id)}"
+    for _ in range(tries):
+        st, body = req(base, "GET", path, token=token)
+        if st == 200 and body.get("state") == want:
+            break
+        time.sleep(0.5)
+    return body
+
+
 def wait_healthy(base):
     for _ in range(120):
         try:

@@ -74,7 +74,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件（见“怎样知道有新版本”）。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
-| `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架。给空的值（`""`）就去掉 |
+| `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架；目录有没有收下上架的社群、为什么没有收，在后台的“社群”页看。给空的值（`""`）就去掉 |
 | `--google-client-ids IDS` 等 | 用 Google 账号、Apple 账号和手机号注册，推送网关，社群目录，官网：官方服务器和自己构建 App 的人用的，见“官方服务器” |
 | `--from DIR\|URL` | 从这个目录或网址取签好名的发布（`signed-release.json` 和代码包），签名照样核对；装内网镜像或自己签的发布时用 |
 | `--ref REF` | 装没有签名的某一版：分支、标签或提交，会提示一行，只给开发和测试用 |

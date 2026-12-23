@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The communities page: close a community created on this server, block one created on
-// another, and the list of blocked communities, whose note can change and whose block
-// can be lifted (admin-governance.yaml). Closing cannot be undone, so the operator types
+// another, what the directory said about the listed ones (listed-communities.tsx), and the
+// list of blocked communities, whose note can change and whose block can be lifted
+// (admin-governance.yaml). Closing cannot be undone, so the operator types
 // the space ID again. On the official server the list also offers to delist a blocked
 // community in the directory, a separate call to the directory (directory.yaml).
 
@@ -10,6 +11,7 @@ import { type AdminApi, segment } from "./api.ts";
 import type { DirectoryApi } from "./directory.ts";
 import { Foreign } from "./foreign.tsx";
 import { type BlockedCommunity, type Listed, validRoomId } from "./governance.ts";
+import { ListedCommunities } from "./listed-communities.tsx";
 import {
   COMMON_TEXT as C,
   communityNotice,
@@ -143,6 +145,7 @@ export function CommunitiesPage({
           />
         )}
       </section>
+      <ListedCommunities api={api} onSessionEnded={onSessionEnded} />
       <section>
         <h3>{T.blocked}</h3>
         <p class="hint">{T.blockHint}</p>

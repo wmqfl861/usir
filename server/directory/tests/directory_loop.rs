@@ -44,8 +44,8 @@ async fn listing_loop() {
         ),
     );
 
-    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
-    assert_eq!(dir.submit(HS1, &books.id).await.0, 202);
+    assert_eq!(dir.submit(HS1, &games.id).await, result("taken"));
+    assert_eq!(dir.submit(HS1, &books.id).await, result("taken"));
     assert_eq!(dir.status(HS1, &games.id).await.as_deref(), Some("listed"));
 
     assert_eq!(
@@ -114,7 +114,7 @@ async fn listing_loop() {
 
     // The owner delists, or dissolves the community: the server answers 404.
     hs1.unlist(&games.id);
-    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
+    assert_eq!(dir.submit(HS1, &games.id).await, result("not_listed"));
     assert!(dir.search(&[("q", "棋牌")]).await.is_empty());
     assert_eq!(
         dir.status(HS1, &games.id).await.as_deref(),
@@ -137,7 +137,7 @@ async fn listing_loop() {
 
     // A submission for a community that was never listed is forgotten.
     let never = space(HS1, 4);
-    assert_eq!(dir.submit(HS1, &never.id).await.0, 202);
+    assert_eq!(dir.submit(HS1, &never.id).await, result("not_listed"));
     assert_eq!(dir.status(HS1, &never.id).await, None);
     dir.finish().await;
 }
@@ -250,7 +250,7 @@ async fn only_usir_servers_are_listed() {
     hs2.set_down(true);
     let d = space(HS2, 33);
     hs2.list(&d, card(&d, "象棋二社", "", "games", &["象棋"], 2));
-    assert_eq!(dir.submit(HS2, &d.id).await.0, 202);
+    assert_eq!(dir.submit(HS2, &d.id).await, result("unreachable"));
     let entry = dir
         .store
         .entry(HS2, &d.id)
@@ -462,8 +462,9 @@ async fn keyword_hits_go_to_review() {
         &bad,
         card(&bad, "好运来", "线上 赌 博 交流", "games", &["棋牌"], 9),
     );
-    // The submitter is not told that the listing is held.
-    assert_eq!(dir.submit(HS1, &bad.id).await.0, 202);
+    // The submitter is not told that the listing is held: the answer is the same as for
+    // one that the search finds.
+    assert_eq!(dir.submit(HS1, &bad.id).await, result("taken"));
     assert_eq!(dir.status(HS1, &bad.id).await.as_deref(), Some("review"));
     assert!(dir.search(&[("q", "好运")]).await.is_empty());
     assert!(dir.search(&[("tag", "棋牌")]).await.is_empty());
