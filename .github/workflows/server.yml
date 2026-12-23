@@ -87,19 +87,32 @@ jobs:
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
-      # As an operator gets it: from the package of a release
-      # (tools/release/server_package.py), which has only some of the repository.
-      - name: pack the code of the server
+      # As an operator gets it: from a signed release. The keys of these are made
+      # here (tools/release/trial_release.py), install.sh checks them like real ones.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - run: pip install -r tools/requirements.txt
+      - name: make three trial releases, one of them with other keys
+        working-directory: tools/release
         run: |
-          python3 tools/release/server_package.py "$RUNNER_TEMP/release"
-          mkdir "$RUNNER_TEMP/source"
-          tar -xzf "$RUNNER_TEMP"/release/usir-server-*.tar.gz -C "$RUNNER_TEMP/source" --strip-components=1
+          n=$(jq .release ../../server/synapse-modules/usir_synapse/release.json)
+          python trial_release.py "$RUNNER_TEMP/releases/installed" --keys "$RUNNER_TEMP/keys.json" --release "$n"
+          python trial_release.py "$RUNNER_TEMP/releases/newer" --keys "$RUNNER_TEMP/keys.json" --release "$((n + 1))"
+          python trial_release.py "$RUNNER_TEMP/releases/stranger" --keys "$RUNNER_TEMP/other.json" --release "$((n + 2))"
       - name: install a server with the one-step script
         run: >-
-          sudo nsenter --net=/run/netns/usir env "USIR_SOURCE_REVISION=$GITHUB_SHA"
-          bash "$RUNNER_TEMP/source/server/deploy/install.sh"
+          sudo nsenter --net=/run/netns/usir
+          bash "$RUNNER_TEMP/releases/installed/install.sh" --from "$RUNNER_TEMP/releases/installed"
           --domain usir-install.test --tls internal --home /tmp/usir-install
           --invites 1
+      # About a minute.
+      - name: upgrade it, to a signed release and to no other
+        run: >-
+          sudo nsenter --net=/run/netns/usir
+          bash tools/release/check_upgrade.sh /tmp/usir-install "$RUNNER_TEMP/releases"
       # WP1: what an operator does with that server later. Backups, a restore
       # into the same directory once the old install is out of the way, two
       # devices that keep getting each other's messages across it, an upgrade,
