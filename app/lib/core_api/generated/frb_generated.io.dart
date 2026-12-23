@@ -82,6 +82,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr;
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_MeasurementTaskPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTaskPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_MessageWindowPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMessageWindowPtr;
 
@@ -195,6 +199,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   InviteTask
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  );
+
+  @protected
+  MeasurementTask
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
     dynamic raw,
   );
 
@@ -319,6 +329,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DiagnosticsApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDiagnosticsApi(
+    dynamic raw,
+  );
+
+  @protected
   DirectoryApi
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
     dynamic raw,
@@ -327,6 +343,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   InviteTask
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  );
+
+  @protected
+  MeasurementTask
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
     dynamic raw,
   );
 
@@ -463,6 +485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MeasurementTask
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    dynamic raw,
+  );
+
+  @protected
   MessageWindow
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMessageWindow(
     dynamic raw,
@@ -593,6 +621,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_list_waiting_list_diff_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<Measurement> dco_decode_StreamSink_measurement_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<MigrationState> dco_decode_StreamSink_migration_state_Sse(
     dynamic raw,
   );
@@ -655,6 +688,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
+
+  @protected
+  ArchiveMeasurement dco_decode_archive_measurement(dynamic raw);
 
   @protected
   ArchivedConversation dco_decode_archived_conversation(dynamic raw);
@@ -1008,6 +1044,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ErrorParams dco_decode_error_params(dynamic raw);
 
   @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   FileRoute dco_decode_file_route(dynamic raw);
 
   @protected
@@ -1201,6 +1240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginService dco_decode_login_service(dynamic raw);
+
+  @protected
+  Measurement dco_decode_measurement(dynamic raw);
 
   @protected
   MemberAction dco_decode_member_action(dynamic raw);
@@ -1614,6 +1656,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MeasurementTask
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessageWindow
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMessageWindow(
     SseDeserializer deserializer,
@@ -1734,6 +1782,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DiagnosticsApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDiagnosticsApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DirectoryApi
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
     SseDeserializer deserializer,
@@ -1742,6 +1796,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   InviteTask
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MeasurementTask
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
     SseDeserializer deserializer,
   );
 
@@ -1874,6 +1934,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   InviteTask
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MeasurementTask
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
     SseDeserializer deserializer,
   );
 
@@ -2018,6 +2084,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<Measurement> sse_decode_StreamSink_measurement_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<MigrationState> sse_decode_StreamSink_migration_state_Sse(
     SseDeserializer deserializer,
   );
@@ -2088,6 +2159,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ApplicationListDiff sse_decode_application_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ArchiveMeasurement sse_decode_archive_measurement(
     SseDeserializer deserializer,
   );
 
@@ -2507,6 +2583,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ErrorParams sse_decode_error_params(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   FileRoute sse_decode_file_route(SseDeserializer deserializer);
 
   @protected
@@ -2754,6 +2833,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoginService sse_decode_login_service(SseDeserializer deserializer);
+
+  @protected
+  Measurement sse_decode_measurement(SseDeserializer deserializer);
 
   @protected
   MemberAction sse_decode_member_action(SseDeserializer deserializer);
@@ -3232,6 +3314,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    MeasurementTask self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMessageWindow(
     MessageWindow self,
     SseSerializer serializer,
@@ -3372,6 +3461,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDiagnosticsApi(
+    DiagnosticsApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
     DirectoryApi self,
     SseSerializer serializer,
@@ -3381,6 +3477,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     InviteTask self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    MeasurementTask self,
     SseSerializer serializer,
   );
 
@@ -3535,6 +3638,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     InviteTask self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    MeasurementTask self,
     SseSerializer serializer,
   );
 
@@ -3707,6 +3817,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_measurement_Sse(
+    RustStreamSink<Measurement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_migration_state_Sse(
     RustStreamSink<MigrationState> self,
     SseSerializer serializer,
@@ -3787,6 +3903,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_application_list_diff(
     ApplicationListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_archive_measurement(
+    ArchiveMeasurement self,
     SseSerializer serializer,
   );
 
@@ -4366,6 +4488,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_error_params(ErrorParams self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_route(FileRoute self, SseSerializer serializer);
 
   @protected
@@ -4682,6 +4807,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_login_service(LoginService self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_measurement(Measurement self, SseSerializer serializer);
 
   @protected
   void sse_encode_member_action(MemberAction self, SseSerializer serializer);
@@ -5549,6 +5677,40 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTaskPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTaskPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTaskPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTask =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMeasurementTaskPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void

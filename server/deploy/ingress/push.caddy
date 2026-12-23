@@ -6,7 +6,12 @@
 # imports it. One path is open, the one Matrix servers send notifications to, for
 # requests of the size of one notification. No access log here either: nothing
 # keeps the addresses of the servers that push.
+http://{$USIR_PUSH_DOMAIN} {
+	import to_https
+}
+
 {$USIR_PUSH_DOMAIN} {
+	import port443
 	import tls_{$USIR_TLS}
 
 	@notify {

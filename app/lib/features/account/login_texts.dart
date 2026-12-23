@@ -34,6 +34,9 @@ abstract final class LoginErrorCodes {
 
   /// The account was deleted.
   static const deactivated = 'M_USER_DEACTIVATED';
+
+  /// The new login passphrase is too easy to guess.
+  static const guardWeak = 'M_WEAK_PASSWORD';
 }
 
 /// The name of [method], such as "Email".
@@ -122,7 +125,10 @@ String logInErrorText(
 ) {
   final texts = AccountLocalizations.of(context);
   return switch (error.code) {
-    UsirErrorCodes.authCodeInvalid => texts.accountErrorCodeInvalid,
+    UsirErrorCodes.authCodeInvalid => switch (error.params?.attemptsLeft) {
+      null => texts.accountErrorCodeInvalid,
+      final left => texts.accountErrorCodeInvalidLeft(left),
+    },
     UsirErrorCodes.authCodeExpired => texts.accountErrorCodeExpired,
     UsirErrorCodes.authLoginGuardInvalid => switch (retryAfter(error)) {
       null => texts.accountErrorGuardInvalid,

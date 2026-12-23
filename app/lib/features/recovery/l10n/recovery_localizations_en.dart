@@ -68,4 +68,27 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryPasswordSet => 'Recovery password set';
+
+  @override
+  String get recoveryHaveKey => 'Your recovery key is set';
+
+  @override
+  String get recoveryHavePassword => 'Your recovery password is set';
+
+  @override
+  String get recoveryHaveIntro =>
+      'After you change phones or lose this one, enter it on the new phone to carry on with this account and to get back the messages that are still on the server.';
+
+  @override
+  String get recoveryReplace =>
+      'Can’t find it, or may somebody else have seen it? Set a new one. You don’t need the old one for that, and it opens nothing afterwards.';
+
+  @override
+  String get recoveryAnotherKey => 'Make another recovery key';
+
+  @override
+  String get recoveryAnotherPassword => 'Choose another recovery password';
+
+  @override
+  String get recoveryToKey => 'Use a recovery key instead';
 }

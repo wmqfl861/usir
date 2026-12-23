@@ -4,16 +4,21 @@
 library;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/address_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
+import 'package:usir_app/features/account/l10n/account_localizations.dart';
+import 'package:usir_app/generated/usir_error_codes.g.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
+import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
@@ -23,18 +28,24 @@ const _passphrase = 'correct horse battery';
 const _me = LoginIdentity.email(address: address);
 
 /// A page that has sent a code, and whose login fails with [error] first.
-CodePage _page({Object? error, LoginMethod method = LoginMethod.email}) =>
-    CodePage(
-      method: method,
-      address: method == LoginMethod.phone ? '+86 138 0013 8000' : address,
-      serverName: official,
-      sent: MockCodeCheck.sent,
-      send: () async => MockCodeCheck.sent,
-      logIn: (code, loginGuard) async {
-        if (error != null && loginGuard == null) throw error;
-        if (loginGuard != null) {
-          throw MockLoginErrors.guardInvalid(const Duration(minutes: 1));
-        }
+Widget _page({Object? error, LoginMethod method = LoginMethod.email}) =>
+    Builder(
+      builder: (context) {
+        final texts = AccountLocalizations.of(context);
+        return CodePage(
+          method: method,
+          address: method == LoginMethod.phone ? '+86 138 0013 8000' : address,
+          sent: MockCodeCheck.sent,
+          send: () async => MockCodeCheck.sent,
+          action: texts.accountLogIn,
+          submit: (code, loginGuard) async {
+            if (error != null && loginGuard == null) throw error;
+            if (loginGuard != null) {
+              throw MockLoginErrors.guardInvalid(const Duration(minutes: 1));
+            }
+          },
+          guardForgotten: texts.accountGuardForgotText(official),
+        );
       },
     );
 
@@ -69,7 +80,7 @@ void main() {
     act: (tester) async {
       await _typeCode(tester);
       await typeInto(tester, key('code.guard'), 'wrong');
-      await tapOn(tester, key('code.logIn'));
+      await tapOn(tester, key('code.go'));
     },
   );
 
@@ -78,7 +89,7 @@ void main() {
     await startApp(tester, core);
     await askForCode(tester);
     await _typeCode(tester, '24681');
-    expect(canTap(tester, key('code.logIn')), isFalse);
+    expect(canTap(tester, key('code.go')), isFalse);
     await _typeCode(tester);
     expect(core.session.value.userId, _userId);
     // Into the account that was there, and so straight to the tabs.
@@ -94,6 +105,25 @@ void main() {
     expect(find.textContaining('验证码不对'), findsOneWidget);
     await _typeCode(tester);
     expect(core.session.value.phase, SessionPhase.signedIn);
+  });
+
+  testWidgets('says how many tries are left where the server does', (
+    tester,
+  ) async {
+    await pumpPage(
+      tester,
+      MockUsirApp(),
+      _page(
+        error: const UsirError(
+          kind: ErrorKind.invalidInput,
+          code: UsirErrorCodes.authCodeInvalid,
+          message: 'the code is wrong',
+          params: ErrorParams(attemptsLeft: 2),
+        ),
+      ),
+    );
+    await _typeCode(tester);
+    expect(find.text('验证码不对，还能再试 2 次'), findsOneWidget);
   });
 
   testWidgets('after too many wrong ones there has to be another', (
@@ -146,13 +176,13 @@ void main() {
       await _typeCode(tester);
       expect(find.text('输入登录保护口令'), findsOneWidget);
       expect(find.textContaining('口令不对'), findsNothing);
-      expect(canTap(tester, key('code.logIn')), isFalse);
+      expect(canTap(tester, key('code.go')), isFalse);
       return core;
     }
 
     Future<void> give(WidgetTester tester, String passphrase) async {
       await typeInto(tester, key('code.guard'), passphrase);
-      await tapOn(tester, key('code.logIn'));
+      await tapOn(tester, key('code.go'));
     }
 
     testWidgets('goes along with the same code', (tester) async {
@@ -220,7 +250,7 @@ void main() {
     await _typeCode(tester);
     expect(find.textContaining('连不上服务器'), findsOneWidget);
     core.phone.serverError = null;
-    await tapOn(tester, key('code.logIn'));
+    await tapOn(tester, key('code.go'));
     expect(core.session.value.phase, SessionPhase.signedIn);
   });
 }

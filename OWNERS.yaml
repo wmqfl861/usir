@@ -207,6 +207,9 @@ paths:
   - pattern: core/usir-platform/
     owner: wp9
     note: 手机系统直接给核心库的东西：Android 的 JNI 入口，SecretStore 的原生实现
+  - pattern: core/usir-measure/
+    owner: wp9
+    note: 测量 App 在真机上量的东西：到服务器的连接、本地存档的快慢
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
@@ -252,6 +255,9 @@ paths:
   - pattern: core/usir-ffi/src/api/diagnostics.rs
     owner: wp3
     note: WP3 负责框架，各项数据由产生它的工作包提供
+  - pattern: core/usir-ffi/src/measure.rs
+    owner: wp9
+    note: diagnostics.rs 背后的任务和测量用的存档
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供
@@ -320,6 +326,11 @@ paths:
     owner: wp8
   - pattern: app/lib/features/me/
     owner: wp7
+  - pattern: app/lib/features/measure/
+    owner: wp9
+  - pattern: app/lib/main_measure.dart
+    owner: wp9
+    note: 测量 App 的入口，页面在 app/lib/features/measure/
   - pattern: app/test/features/messages/
     owner: wp8
   - pattern: app/test/features/communities/
@@ -332,6 +343,8 @@ paths:
     owner: wp8
   - pattern: app/test/features/reports/
     owner: wp8
+  - pattern: app/test/features/measure/
+    owner: wp9
   - pattern: app/lib/main_scroll_test.dart
     owner: wp8
     note: 长列表的性能自测，单独的启动入口
@@ -420,7 +433,10 @@ paths:
     owner: wp9
   - pattern: app/integration_test/https_test.dart
     owner: wp9
-    note: 模拟器上经核心库连 HTTPS 服务器；这个目录里其余的测试归 app/
+    note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/
+  - pattern: app/integration_test/measure_test.dart
+    owner: wp9
+    note: 模拟器上打开测量 App，两种测量各跑一遍
   - pattern: app/android/
     owner: wp9
   - pattern: app/ios/

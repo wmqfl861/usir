@@ -9,9 +9,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/features/communities/communities_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/past_communities_page.dart';
+import 'package:usir_app/features/directory/directory_search_page.dart';
 
 import 'communities.dart';
 
@@ -90,6 +92,22 @@ void main() {
     expect(find.byType(PastCommunitiesPage), findsOneWidget);
     expect(row('left'), findsOneWidget);
     expect(row('in'), findsNothing);
+  });
+
+  testWidgets('leads to the public communities', (tester) async {
+    final core = demoCore();
+    await pumpPage(tester, core, const CommunitiesPage());
+    await tapOn(tester, key('communities.search'));
+    expect(find.byType(DirectorySearchPage), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await goBack(tester);
+
+    await tapOn(tester, key('communities.category.games'));
+    expect(
+      core.directoryApi.queries.last,
+      const DirectoryQuery(category: 'games'),
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
   });
 
   testWidgets('has what happened last first among the past ones', (

@@ -68,33 +68,30 @@ jobs:
   # Synapse, Caddy and coturn with host networking, runs its self-check (which
   # talks to this machine only) and hands out one invite code. Exit status 0
   # means installed and every check passed. The domain has no DNS record, so it
-  # takes the runner's own address; --tls internal has Caddy sign the
+  # takes the machine's own address; --tls internal has Caddy sign the
   # certificate itself.
   #
-  # install.sh wants TCP 443 to itself, and on a few runners a program of the
-  # platform holds it from the start (#120, tools/ci/tcp-443.sh). Nothing is
-  # installed there: install-again does the same steps on another runner.
+  # install.sh wants TCP 443 and other ports to itself, and on part of the
+  # runners a program of the platform holds that one from the start (#120). So
+  # "this machine" is a network namespace here: tools/ci/own-network.sh moves
+  # Docker into it, and nsenter runs the scripts there.
   install:
     name: install
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      port_taken: ${{ steps.port.outputs.taken }}
-    steps: &install_steps
+    steps:
       - uses: actions/checkout@v6
-      - name: TCP 443 is free on this runner
-        id: port
-        run: tools/ci/tcp-443.sh
+      - name: a network of its own for the server
+        run: tools/ci/own-network.sh
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
-        if: steps.port.outputs.taken == 'false'
         run: tools/dev/ci-docker-mirror.sh
       - name: install a server with the one-step script
-        if: steps.port.outputs.taken == 'false'
         run: >-
-          sudo bash server/deploy/install.sh --domain usir-install.test
-          --tls internal --home /tmp/usir-install --invites 1
+          sudo nsenter --net=/run/netns/usir bash server/deploy/install.sh
+          --domain usir-install.test --tls internal --home /tmp/usir-install
+          --invites 1
       # WP1: what an operator does with that server later. Backups, a restore
       # into the same directory once the old install is out of the way, two
       # devices that keep getting each other's messages across it, an upgrade,
@@ -104,20 +101,17 @@ jobs:
       # install.sh runs six more times, three of them refused as they should be.
       # The restored server is left running for the next step.
       - name: backup, restore and upgrade (WP1)
-        if: steps.port.outputs.taken == 'false'
-        run: sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
+        run: >-
+          sudo nsenter --net=/run/netns/usir
+          bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
       # WP1: the push gateway of the official server (ADR 0012), switched on in the
       # same server with made-up keys and off again. A container stands in for a
       # homeserver, a push service and a phone; nothing goes to Google or Apple.
       # About a minute.
       - name: push gateway on and off (WP1)
-        if: steps.port.outputs.taken == 'false'
-        run: sudo bash tests/e2e/wp1/push_gateway.sh /tmp/usir-install
-      # install.sh stops when another program holds one of its ports. This names
-      # the listening programs and their ports, not the addresses.
-      - name: programs listening on the runner
-        if: failure()
-        run: sudo ss -Hlntup | awk '{sub(/.*[:.]/, "", $5); print $1, $5, $7}'
+        run: >-
+          sudo nsenter --net=/run/netns/usir
+          bash tests/e2e/wp1/push_gateway.sh /tmp/usir-install
       - name: logs
         if: failure()
         run: |
@@ -130,13 +124,3 @@ jobs:
           if [ -f /tmp/usir-install/compose.yaml ]; then
             cd /tmp/usir-install && sudo docker compose down -v
           fi
-
-  install-again:
-    name: install (second runner)
-    needs: install
-    if: needs.install.outputs.port_taken == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      LAST_RUNNER: "true"
-    steps: *install_steps

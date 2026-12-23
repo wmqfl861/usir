@@ -335,4 +335,41 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysFileServer => 'Server';
+
+  @override
+  String get keysCheckWordsHeading => 'Check your 12 words';
+
+  @override
+  String get keysCheckWordsIntro => 'Enter them from your paper, in order.';
+
+  @override
+  String get keysCheckFileIntro =>
+      'Choose your key file from where you keep it, and enter its password.';
+
+  @override
+  String get keysFileAnother => 'Save another key file';
+
+  @override
+  String get keysBackupGood =>
+      'It opens this account. Keep it where nobody else sees it.';
+
+  @override
+  String get keysBackupNext =>
+      'It’s the backup of your new key. Replacing the key isn’t finished yet, so keep the old backup, too.';
+
+  @override
+  String get keysBackupEarlier =>
+      'This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key, or save another key file on this phone.';
+
+  @override
+  String get keysBackupOtherWords =>
+      'These 12 words belong to another key identity and don’t open this account. Check them once more. If you can’t find the right ones, save another key file on this phone.';
+
+  @override
+  String get keysBackupOtherFile =>
+      'This file holds the key of another key identity and doesn’t open this account. Choose another file. If you can’t find the right one, save another one on this phone.';
+
+  @override
+  String get keysCheckWallet =>
+      'Only enter words that this app gave you. Those of a cryptocurrency wallet look the same: never enter them here.';
 }

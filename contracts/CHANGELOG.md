@@ -14,6 +14,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C3 中继凭据 | `http/client-auth.yaml` 0.5.3 → 0.5.4，格式不变：`uris` 按该试的次序排，安装脚本装的服务器现在给三个，多出来的是 `turn:<服务器名>:443?transport=tcp`，给只放行网页端口的网络用（不带 TLS）。App 先向三个地址各发一个不带凭据的 STUN Binding 请求（三个都会回答），只用第一个通的，不要每个都申请：申请一个就占中继一个转发端口，占到连接结束，一个账号最多同时 12 个，一台服务器一共 848 个。理由见 ADR 0021 | WP5 | #699 |
 | 2026-12-23 | C3 后台 | `http/admin-auth.yaml` 0.3.1 → 0.4.0，新接口 `getUpdates`（`GET /_usir/admin/v1/updates`）：这台服务器是哪一版（`release`、`date`），查不查新版本（`checking`），上一次查到是什么时候（`checked_ts`，还没有查到过就没有），有更新的版本时的 `newer`（`release`、`date`、`security`）。`newer.security` 为真就是缺安全更新，后台每一页都要提示，并说明再运行一次 `install.sh` 就升级；平常的新版本提示得轻一些。`checked_ts` 是好几天以前的，说明这台服务器连不上 GitHub，这时没有 `newer` 不代表是最新的。理由见 ADR 0019。原有的接口不变 | WP10 | #666 |
 | 2026-12-23 | C3 客户端 | `http/client-auth.yaml` 0.5.2 → 0.5.3，请求和应答不变：设置和更改登录保护口令时，除了设口令的这一台，账号的其他设备都下线；以前只有正在接管的新设备下线。设口令的就是正在接管的新设备时，旧设备照旧留到接管完成。App 不用改：下线的设备收到的还是 401 `M_UNKNOWN_TOKEN` | WP3、WP7 | #648 |
 | 2026-12-23 | C3 登录、后台和开发登录漏写的回答 | 接口一直会答、约定里没有写的回答补上，行为不变。`http/client-auth.yaml` 0.5.1 → 0.5.2：带请求体的 18 个接口在请求体太大时的 413；`createChallenge`、`createOidcNonce`、`createKeyChallenge`、`reportTakeoverProgress`、`completeTakeover` 的 400，后两个没有登录时的 401。`http/admin-auth.yaml` 0.3.0 → 0.3.1：`revokeInviteCode` 的 400，`createAdminSession`、`createInviteCode`、`updateConfig`、`removeLoginGuard` 的 413。`http/dev.yaml` 0.2.0 → 0.2.1：两个接口的 413。`http/common.yaml` 0.1.0 → 0.1.1：写明每个接口看字段之前一律拒绝的请求（没有请求体、不是严格的 JSON 或者不是一个对象，400 `M_NOT_JSON` 或 `M_BAD_JSON`；超过 64 KiB，413 `M_TOO_LARGE`；网址里的参数不是 UTF-8 或者带 U+0000，400 `M_INVALID_PARAM`）。登录和后台的文字字段带 U+0000 或者半个代理对时答 400 `M_INVALID_PARAM`（#567）。模块的单元测试从此拿每一个回答和约定核对 | WP3、WP7、WP10（按 `errcode` 处理错误的不用改） | #587 |
@@ -113,6 +114,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C1 `DiagnosticsApi`、`MeasurementTask` | `core/usir-ffi/src/api/diagnostics.rs`，初版里只有空的对象，现在补上函数。只有测量 App 用，正式的 App 不用。`measure_connection(server, rounds, gap_s)` 量从手机的网络连一台服务器，每一步要多久。`fill_archive(messages)`、`measure_archive()`、`archive_measurement()`、`discard_archive()` 量手机上的存档：用另外的目录和密钥，碰不到用户的存档，量完就删；两步之间要关掉 App 再打开。每次测量是一个 `MeasurementTask`（`results`、`progress`、`cancel`、`wait`），同时只能有一个。结果里没有地址、账号和消息内容。错误码 `USIR_DIAGNOSTICS_BUSY`（有一个还在测）和 `USIR_DIAGNOSTICS_RESTART_NEEDED`（要先重开 App），都是 `Conflict`；失败的一步记成固定的几个词，写在 `Measurement.error` 的说明里。直连由 WP5、推送到达由 WP9 以后加 | WP3、WP5、WP7（Mock 核心多一个对象） | #692 |
 | 2026-12-23 | C2 `SecretStore` | `core/usir-types/src/secret_store.rs`，只改说明，签名不变。手机上的实现是 `core/usir-platform` 的 `secret_store()`，Android 用 Keystore，iOS 用钥匙串，做法见 `docs/adr/0018-on-device-storage.md`。写明三点：手机重启后从第一次解锁起读得到，再锁上也读得到；不随系统的备份和换机走，卸载 App 就没有了；有而读不出来时答错误，不答 `None`，调用方不能当成没有、另造一把 | WP3、WP4 | #664 |
 
 ## WP10

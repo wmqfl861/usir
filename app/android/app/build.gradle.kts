@@ -6,6 +6,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// The measuring app of the testers, which has a name of its own and does not
+// take the place of the app on a phone. The flutter tool says what it builds.
+val measuring = (findProperty("target") as String?).orEmpty().endsWith("lib/main_measure.dart")
+
 android {
     namespace = "org.usir.app"
     compileSdk = flutter.compileSdkVersion
@@ -20,7 +24,8 @@ android {
 
     defaultConfig {
         // The placeholder app_id of contracts/constants.yaml.
-        applicationId = "org.usir.app"
+        applicationId = if (measuring) "org.usir.app.measure" else "org.usir.app"
+        manifestPlaceholders["label"] = if (measuring) "U社测量" else "U社"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

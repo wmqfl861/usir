@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
@@ -10,15 +11,19 @@ import '../backup/l10n/backup_localizations.dart';
 import '../backup/picked_file.dart';
 import '../common/common.dart';
 import 'key_file_job.dart';
+import 'key_texts.dart';
 import 'l10n/keys_localizations.dart';
 
-/// Reads a key file back from where the user has put it, with the password
-/// typed once more: only that shows that they have both.
+/// Reads a key file from where the user has put it, with the password
+/// typed for it: only that shows that they have both.
 class KeyFileCheckPage extends StatefulWidget {
-  const KeyFileCheckPage({super.key, required this.job});
+  const KeyFileCheckPage({super.key, required this.job, required this.isNew});
 
   /// The file.
   final KeyFileJob job;
+
+  /// Whether the user has just saved it, on the page before this one.
+  final bool isNew;
 
   @override
   State<KeyFileCheckPage> createState() => _KeyFileCheckPageState();
@@ -32,8 +37,8 @@ class _KeyFileCheckPageState extends State<KeyFileCheckPage> {
   final _password = TextEditingController();
   PickedFile? _file;
 
-  /// Whether the file that was read holds another key.
-  bool _isOther = false;
+  /// Whose key the last file held.
+  KeyBackupCheck? _found;
 
   @override
   void didChangeDependencies() {
@@ -51,20 +56,30 @@ class _KeyFileCheckPageState extends State<KeyFileCheckPage> {
 
   void _forget() {
     _check.clear();
-    if (_isOther) setState(() => _isOther = false);
+    setState(() => _found = null);
   }
 
   Future<void> _go(String path) async {
     _forget();
-    var isIt = false;
-    final read = await _check.run(
+    KeyBackupCheck? found;
+    await _check.run(
       () async =>
-          isIt = await widget.job.check(path: path, password: _password.text),
+          found = await widget.job.check(path: path, password: _password.text),
     );
-    if (!read || !mounted) return;
-    if (isIt) return widget.job.onChecked(context);
-    setState(() => _isOther = true);
+    if (!mounted) return;
+    setState(() => _found = found);
+    if (found case final found? when isGoodBackup(found)) {
+      widget.job.onChecked(context, found);
+    }
   }
+
+  /// What is wrong with the file that was read.
+  String? _problem(KeysLocalizations texts) => switch (_found) {
+    KeyBackupCheck.earlier => texts.keysBackupEarlier,
+    KeyBackupCheck.other =>
+      widget.isNew ? texts.keysFileOther : texts.keysBackupOtherFile,
+    KeyBackupCheck.current || KeyBackupCheck.next || null => null,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +92,9 @@ class _KeyFileCheckPageState extends State<KeyFileCheckPage> {
           final path = file.path;
           return StepPage(
             heading: texts.keysFileCheckHeading,
-            intro: texts.keysFileCheckIntro,
+            intro: widget.isNew
+                ? texts.keysFileCheckIntro
+                : texts.keysCheckFileIntro,
             actions: [
               UsirButton(
                 key: const Key('keyFile.check'),
@@ -102,12 +119,8 @@ class _KeyFileCheckPageState extends State<KeyFileCheckPage> {
                 enabled: !_check.running,
                 onChanged: (_) => _forget(),
               ),
-              if (_isOther)
-                NoticeCard(
-                  tone: Tone.danger,
-                  text: texts.keysFileOther,
-                  announce: true,
-                ),
+              if (_problem(texts) case final problem?)
+                NoticeCard(tone: Tone.danger, text: problem, announce: true),
               ActionError(action: _check, describe: backupErrorText),
             ],
           );

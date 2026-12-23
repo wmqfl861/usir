@@ -20,7 +20,8 @@ that a failure shows where it happens:
 - ``versions`` and ``server_info``: two HTTPS requests on that connection, the Matrix
   client API and the module's;
 - ``stun_udp`` and ``stun_tcp``: an address request (STUN binding) to the relay, which
-  needs no account;
+  needs no account, and ``stun_tcp_443`` the same on the port of the web, which more
+  networks let out (not with ``--relay``);
 
 With ``--register``, the round starts by registering a new key identity the way the
 app does (a puzzle, a signed challenge, a token login; ``--invite`` when the server
@@ -31,7 +32,7 @@ PyNaCl (``pip install pynacl``; in mainland China a mirror such as
 one of ``--token`` (the access token of a test account), is then used for
 
 - ``turn_<transport>``: a relay allocation over every address the server hands out
-  (UDP, TCP, and TLS on 443 when the server has it), with the module's credentials;
+  (UDP and TCP on 3478, TCP on 443), with the module's credentials;
 - ``message``: a message sent to a room of the test account, until it comes back in a
   sync on another connection;
 - with ``--long-poll``, ``long_poll``: a sync that waits 25 s for new events on an
@@ -46,7 +47,9 @@ server's, nor the token.
 
 ``report`` reads the lines of any number of runs and prints, per network and step, the
 attempts, the share that worked, the median and the 90th percentile of the time, and
-the kinds of failure; ``--json`` writes the same for the report.
+the kinds of failure; ``--json`` writes the same for the report. It also takes the files
+of the measurement app, which has steps of its own for the messages on the phone, and
+says which phones they come from.
 
 Usage::
 
@@ -71,6 +74,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import secrets
 import socket
 import ssl
@@ -309,21 +313,30 @@ class StunLink:
             data += chunk
         return data
 
+    def receive(self) -> Message:
+        if self.transport == "udp":
+            return decode(self.sock.recv(65535))
+        header = self._read(20)
+        return decode(header + self._read(struct.unpack("!H", header[2:4])[0]))
+
     def exchange(self, data: bytes) -> Message:
         if self.transport != "udp":
             self.sock.sendall(data)
-            header = self._read(20)
-            return decode(header + self._read(struct.unpack("!H", header[2:4])[0]))
+            return self.receive()
         for _ in range(3):
             self.sock.send(data)
             try:
-                return decode(self.sock.recv(65535))
+                return self.receive()
             except TimeoutError:
                 continue
         raise TimeoutError("no answer over UDP")
 
     def close(self) -> None:
         self.sock.close()
+
+
+#: The steps that ask the relay for an address: over what, and where.
+Relays = dict[str, tuple[str, tuple[str, int]]]
 
 
 def stun_binding(transport: str, address: tuple[str, int]) -> None:
@@ -495,9 +508,9 @@ def http_steps(record: Recorder, round_: int, target: Target) -> None:
             conn.close()
 
 
-def relay_steps(record: Recorder, round_: int, relay: tuple[str, int]) -> None:
-    for transport in ("udp", "tcp"):
-        timed(record, round_, f"stun_{transport}", lambda t=transport: stun_binding(t, relay))
+def relay_steps(record: Recorder, round_: int, relays: Relays) -> None:
+    for step, (transport, address) in relays.items():
+        timed(record, round_, step, lambda t=transport, a=address: stun_binding(t, a))
 
 
 def register_step(record: Recorder, round_: int, target: Target, invite: str | None) -> str | None:
@@ -629,12 +642,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         tls_context(args.ca),
     )
     relay = parse_hostport(args.relay, 3478) if args.relay else (url.hostname, 3478)
+    relays: Relays = {"stun_udp": ("udp", relay), "stun_tcp": ("tcp", relay)}
+    if not args.relay:
+        relays["stun_tcp_443"] = ("tcp", (url.hostname, 443))
     record = Recorder(args.out, args.label)
     account = Account(args.token) if args.token else None
     for round_ in range(1, args.rounds + 1):
         started = time.monotonic()
         http_steps(record, round_, target)
-        relay_steps(record, round_, relay)
+        relay_steps(record, round_, relays)
         if args.register:
             try:
                 token = register_step(record, round_, target, args.invite)
@@ -657,8 +673,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def percentile(values: list[float], share: float) -> float:
-    ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, max(0, round(share * len(ordered) + 0.5) - 1))]
+    """The smallest value that at least this share of them stays within."""
+    return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
 
 
 def read(paths: Iterable[Path]) -> list[dict[str, Any]]:
@@ -679,6 +695,7 @@ STEP_ORDER = (
     "server_info",
     "stun_udp",
     "stun_tcp",
+    "stun_tcp_443",
     "register",
     "relay_credentials",
     "turn_",
@@ -686,7 +703,25 @@ STEP_ORDER = (
     "message",
     "long_poll",
     "account",
+    # Only on phones: app/lib/features/measure/step_rows.dart.
+    "archive_fill",
+    "archive_fill_slowest",
+    "archive_receive",
+    "app_start",
+    "archive_open",
+    "archive_list",
+    "archive_other_previews",
+    "archive_first_chat",
+    "archive_first_page",
+    "archive_chat",
+    "archive_page",
+    "archive_jump",
+    "archive_export",
+    "archive_delete_chat",
 )
+
+#: Lines that say something about the network or the phone and are not attempts.
+NOTES = ("dns_families", "phone")
 
 
 def step_rank(step: str) -> int:
@@ -699,7 +734,7 @@ def step_rank(step: str) -> int:
 def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for entry in entries:
-        if entry["step"] == "dns_families" or entry.get("skipped"):
+        if entry["step"] in NOTES or entry.get("skipped"):
             continue
         key = (entry["label"], entry["step"], entry.get("family", ""))
         groups.setdefault(key, []).append(entry)
@@ -727,7 +762,8 @@ def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    rows = summarize(read(args.files))
+    entries = read(args.files)
+    rows = summarize(entries)
     print("| 网络 | 步骤 | 次数 | 成功 | 成功率 | 中位数（毫秒） | 第 90 百分位（毫秒） | 失败 |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in rows:
@@ -737,6 +773,12 @@ def cmd_report(args: argparse.Namespace) -> int:
             f"| {row['share_ok']:.0%} | {row['median_ms'] if row['median_ms'] is not None else ''} "
             f"| {row['p90_ms'] if row['p90_ms'] is not None else ''} | {errors} |"
         )
+    # The first line of each file from the measurement app.
+    phones = [entry for entry in entries if entry["step"] == "phone"]
+    if phones:
+        print("\n| 网络 | 手机 | 系统 | 内核 |\n| --- | --- | --- | --- |")
+    for phone in phones:
+        print(f"| {phone['label']} | {phone['model']} | {phone['system']} | {phone['kernel']} |")
     if args.json:
         args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
     return 0

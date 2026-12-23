@@ -8,8 +8,13 @@
 // links carry everything after "#". Nothing else is guessed: /u/, /u.html and /index
 // are not found.
 
-/** Headers of every answer. The pages carry the rest of their policy themselves. */
+/**
+ * Headers of every answer. The pages carry the rest of their policy themselves. A browser
+ * that has been here does not ask over plain HTTP again for a year, where anybody on the
+ * way could answer; over plain HTTP, as on a developer's machine, it ignores that header.
+ */
 export const HEADERS: Readonly<Record<string, string>> = {
+  "Strict-Transport-Security": "max-age=31536000",
   "Content-Security-Policy": "frame-ancestors 'none'",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",

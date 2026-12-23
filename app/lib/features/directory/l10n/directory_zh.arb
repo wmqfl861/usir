@@ -1,0 +1,87 @@
+{
+  "@@locale": "zh",
+  "directoryTitle": "公开的社群",
+  "@directoryTitle": {
+    "description": "Title of the page that searches the public directory of communities."
+  },
+  "directoryEntry": "搜索公开的社群，或者粘贴链接",
+  "@directoryEntry": {
+    "description": "On what looks like a search field at the top of the Communities page. Tapping it opens the page that searches."
+  },
+  "directoryField": "关键词，或者社群的链接",
+  "@directoryField": {
+    "description": "Hint in the search field on the page of the public communities."
+  },
+  "directoryClear": "清空",
+  "@directoryClear": {
+    "description": "Tooltip of the button that empties the search field."
+  },
+  "directorySearchFor": "搜索“{text}”",
+  "@directorySearchFor": {
+    "description": "Row that searches the public communities for what the user typed.",
+    "placeholders": {
+      "text": {
+        "type": "String",
+        "example": "爬山"
+      }
+    }
+  },
+  "directoryTooLong": "太长了，最多 100 个字。",
+  "@directoryTooLong": {
+    "description": "Shown instead of directorySearchFor when the user typed more than the directory takes."
+  },
+  "directoryOpenLink": "打开这个链接",
+  "@directoryOpenLink": {
+    "description": "Row that opens the link that the user pasted into the search field."
+  },
+  "directoryLinkStays": "链接不会发给社群目录。",
+  "@directoryLinkStays": {
+    "description": "Below directoryOpenLink."
+  },
+  "directoryAll": "全部",
+  "@directoryAll": {
+    "description": "The first of the interests on the page of the public communities: every one of them."
+  },
+  "directoryTag": "标签：{tag}",
+  "@directoryTag": {
+    "description": "On the page of the public communities: only those with this tag are shown.",
+    "placeholders": {
+      "tag": {
+        "type": "String",
+        "example": "新手友好"
+      }
+    }
+  },
+  "directoryTagOff": "不再按这个标签找",
+  "@directoryTagOff": {
+    "description": "Tooltip of the button that removes directoryTag."
+  },
+  "directoryJoined": "已加入",
+  "@directoryJoined": {
+    "description": "On a public community that the user is in."
+  },
+  "directoryNone": "没有找到",
+  "@directoryNone": {
+    "description": "Title when no public community fits what the user looks for."
+  },
+  "directoryNoneText": "换个词或者换个兴趣试试。没有公开的社群搜不到，要用它的链接或者二维码打开。",
+  "@directoryNoneText": {
+    "description": "Below directoryNone."
+  },
+  "directoryNotFinished": "还没有找完",
+  "@directoryNotFinished": {
+    "description": "When the search has seen many communities that this server does not show, and waits for the user to go on."
+  },
+  "directoryGoOn": "继续找",
+  "@directoryGoOn": {
+    "description": "Button that goes on with the search after directoryNotFinished."
+  },
+  "directoryUnavailable": "社群目录现在连不上，过一会儿再试。",
+  "@directoryUnavailable": {
+    "description": "Error when the public communities are searched."
+  },
+  "directoryTags": "标签",
+  "@directoryTags": {
+    "description": "Heading of the tags of a public community on its page; tapping one looks for others with the same tag."
+  }
+}

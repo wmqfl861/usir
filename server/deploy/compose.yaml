@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # An installed U社 server: Synapse with the U社 module, PostgreSQL, the ingress
-# proxy (Caddy), the relay (coturn) and the relay's statistics (Valkey); on the
-# official server also the push gateway (Sygnal). install.sh copies this file to
+# proxy (Caddy), the relay (coturn), the relay's statistics (Valkey) and, on port
+# 443, which the ingress proxy and the relay share, HAProxy; on the official
+# server also the push gateway (Sygnal). install.sh copies this file to
 # USIR_HOME (default /opt/usir) next to the .env file and the config/,
 # secrets/ and data/ directories it writes, and starts it there; after that
 # `docker compose` works in that directory (ps, logs, restart). README.md next
@@ -14,9 +15,9 @@
 # needs a large port range. Synapse, PostgreSQL, the relay's statistics, the
 # relay's command line and the push gateway listen on 127.0.0.1 only; from
 # outside, only the ingress proxy (TCP 80 and 443) and the relay (UDP and TCP
-# 3478, UDP 49152-49999) can be reached. Every program on the machine reaches
-# 127.0.0.1, so PostgreSQL, the statistics and the command line want a password
-# there.
+# 3478, TCP 443, UDP 49152-49999) can be reached. Every program on the machine
+# reaches 127.0.0.1, so PostgreSQL, the statistics and the command line want a
+# password there.
 #
 # No secret is in this file, in .env or under config/: they are files under
 # secrets/, made by install.sh and readable only by the container that needs
@@ -130,10 +131,43 @@ services:
       # Certificates and the ACME account.
       - ./data/caddy:/data
       - ./data/caddy-config:/config
+      # Its socket for HTTPS, which only port443 opens.
+      - port443:/run/usir
     restart: unless-stopped
     logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Port 443, for the ingress proxy and the relay both: HAProxy looks at the first
+  # byte of a connection and passes it on (port443/haproxy.cfg, ADR 0021).
+  port443:
+    image: haproxy:3.4.10-alpine@sha256:eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388
+    network_mode: host
+    # An ingress proxy of before, which held the port itself, is gone when the new one
+    # starts.
+    depends_on:
+      ingress:
+        condition: service_started
+    # root takes the port, then HAProxy goes on as its own user, in a directory with
+    # nothing but the socket. One process: without -db a second one stands by to load
+    # another configuration, which never comes.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/usr/local/etc/haproxy/start.sh"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETGID, SETUID, SYS_CHROOT]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./config/haproxy.sh:/usr/local/etc/haproxy/start.sh:ro
+      - port443:/run/usir
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pidof haproxy && nc -z 127.0.0.1 443"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -219,3 +253,6 @@ services:
 
 networks:
   push: {}
+
+volumes:
+  port443: {}

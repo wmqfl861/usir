@@ -89,7 +89,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
 
-少数运行器的 TCP 443 从开机起就被平台自己的程序 `outbound-proxy` 占着（#120），安装脚本要独占这个端口，在上面装不了。`server / install` 开头先查一次，被占着就什么也不装、直接通过，由 `server / install (second runner)` 在另一台运行器上从头做同样的步骤；平时这一项显示为跳过。第二台也被占着才算失败，重跑失败的任务即可。别的端口被占时照旧失败，`programs listening on the runner` 一步列出占着端口的程序，请告诉集成值守。
+一部分运行器的 TCP 443 从开机起就被平台自己的程序 `outbound-proxy` 占着（#120），而安装脚本要独占这个端口。所以用 `server/deploy/install.sh` 装服务器的任务（server 的 install、e2e-nightly 的 installed）先跑 `tools/ci/own-network.sh`：它在运行器上隔出一个网络命名空间 `usir`，里面的端口全空着，再把 Docker 搬进去，`network_mode: host` 的容器用的就是这个网络。安装脚本，以及要和服务器“在同一台机器上”的检查，都用 `sudo nsenter --net=/run/netns/usir <命令>` 运行；`docker` 命令在哪里都能用。新加这样的任务也照做。
 
 ## 跨包协作
 

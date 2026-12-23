@@ -16,5 +16,12 @@
   "recoveryPasswordIntro": "You’ll need it when you change phones, so make it one you can remember. If you forget it, nobody can help you. A few unrelated words in a row work well.",
   "recoveryNotReady": "The encryption of this account is still being set up, which needs the server. You can finish this step once that is done.",
   "recoveryKeySet": "Recovery key set",
-  "recoveryPasswordSet": "Recovery password set"
+  "recoveryPasswordSet": "Recovery password set",
+  "recoveryHaveKey": "Your recovery key is set",
+  "recoveryHavePassword": "Your recovery password is set",
+  "recoveryHaveIntro": "After you change phones or lose this one, enter it on the new phone to carry on with this account and to get back the messages that are still on the server.",
+  "recoveryReplace": "Can’t find it, or may somebody else have seen it? Set a new one. You don’t need the old one for that, and it opens nothing afterwards.",
+  "recoveryAnotherKey": "Make another recovery key",
+  "recoveryAnotherPassword": "Choose another recovery password",
+  "recoveryToKey": "Use a recovery key instead"
 }

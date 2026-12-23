@@ -9,6 +9,7 @@ that cannot be read with a Matrix error and a status that its contract lists.
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +20,7 @@ import yaml
 from synapse.api.errors import SynapseError
 
 from usir_synapse import UsirModule
-from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
+from usir_synapse.common.router import ADMIN_SESSION_COOKIE, Access, AdminSession, Group
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import Governance
 from usir_synapse.governance.reports import Report
@@ -186,6 +187,39 @@ def test_every_operation_has_its_route_and_every_route_its_operation(server: Ser
     }
     assert wanted - set(routes) == set()
     assert {key for key, owner in routes.items() if owner == "wp10"} - wanted == set()
+
+
+def test_no_route_of_the_backend_answers_without_a_session() -> None:
+    """With every package on, whichever of them has the route. The one exception is the
+    exchange of a login link, which is how a session begins."""
+    api = FakeModuleApi()
+    key = base64.b64encode(bytes(range(32))).decode()
+    module = UsirModule(  # type: ignore[arg-type]
+        UsirModule.parse_config(
+            {
+                "auth": {"admin_link_key": key},
+                "directory": {"url": "https://directory.usir.test"},
+                "governance": {"directory_assertion_key": key},
+            }
+        ),
+        api,
+        http=FakeAdminApi(api),
+    )
+    assert resolve(module.started)
+    routes = module.ctx.router.routes(Group.ADMIN)
+    assert {route.owner for route in routes} >= {"wp1", "wp2", "wp10"}
+    without = {(route.method, route.template) for route in routes if route.access != Access.ADMIN}
+    assert without == {("POST", "/session")}
+    for route in routes:
+        if route.access != Access.ADMIN:
+            continue
+        path = Group.ADMIN.value + re.sub(r"\{\w+\}", "x", route.template)
+        headers = {"Content-Type": "application/json"}
+        request = FakeRequest(route.method, path, body=b'{"v": 1}', headers=headers)
+        with pytest.raises(SynapseError) as refused:
+            resolve(module.ctx.router.dispatch(Group.ADMIN, request))  # type: ignore[arg-type]
+        answer = (refused.value.code, refused.value.errcode)
+        assert answer == (401, "USIR_ADMIN_SESSION_REQUIRED"), (route.method, route.template)
 
 
 @pytest.mark.parametrize(("operation", "name"), with_("in_path"))

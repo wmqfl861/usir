@@ -44,9 +44,9 @@ COTURN_GID=65534
 VALKEY_UID=999
 # Ours: the user compose.yaml runs the push gateway as.
 PUSH_UID=992
-# Ports on the host: the ingress proxy (80, 443), the relay (3478) and, on
-# 127.0.0.1, Caddy's health check, PostgreSQL, Synapse, the relay's statistics
-# (6390) and the relay's command line (5766).
+# Ports on the host: the ingress proxy (80, and 443 together with the relay), the
+# relay (3478) and, on 127.0.0.1, Caddy's health check, PostgreSQL, Synapse, the
+# relay's statistics (6390) and the relay's command line (5766).
 TCP_PORTS="80 443 3478 2080 5432 8008 6390 5766"
 UDP_PORTS="3478"
 # And the push gateway's, on 127.0.0.1, where there is one.
@@ -80,7 +80,7 @@ usage() {
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
   --operator-email EMAIL  有安全更新时，服务器给这个地址发一封邮件。要有 --smtp-host；给空的值（""）就去掉
-  --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检里提示，默认 yes。
+  --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
   --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
@@ -1121,6 +1121,8 @@ copy_files() {
   install -m 0644 "$here/synapse/production.yaml" "$HOME_DIR/config/production.yaml"
   install -m 0644 "$here/synapse/log.config" "$HOME_DIR/config/log.config"
   install -m 0644 "$here/ingress/Caddyfile" "$HOME_DIR/config/Caddyfile"
+  install -m 0644 "$here/port443/haproxy.cfg" "$HOME_DIR/config/haproxy.cfg"
+  install -m 0644 "$here/port443/start.sh" "$HOME_DIR/config/haproxy.sh"
   install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
@@ -1297,6 +1299,8 @@ modules:
         uris:
           - "turn:$DOMAIN:3478?transport=udp"
           - "turn:$DOMAIN:3478?transport=tcp"
+          # For networks that let nothing out but the ports of the web.
+          - "turn:$DOMAIN:443?transport=tcp"
         traffic:
           stats: {port: 6390, password_path: /run/usir/turn_stats_password}
           cli: {port: 5766, password_path: /run/usir/turn_cli_password}
@@ -1379,6 +1383,9 @@ write_turn_config() {
     echo
     echo "# ---- This server (install.sh) ----"
     echo "realm=$DOMAIN"
+    # Without it a client that came in on 127.0.0.1 (port443/haproxy.cfg) would be given
+    # an address there to relay from.
+    echo "relay-ip=$RELAY_IP"
     echo "static-auth-secret=$(cat "$HOME_DIR/secrets/synapse/turn_secret")"
     echo "cli-password=$(cat "$HOME_DIR/secrets/synapse/turn_cli_password")"
     printf 'redis-statsdb="ip=127.0.0.1 port=6390 user=coturn password=%s dbname=0 connect_timeout=30"\n' \
@@ -1566,7 +1573,7 @@ pull_images() {
 
 start() {
   OLD_IMAGES=$(container_images)
-  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计${PUSH_DOMAIN:+，推送网关}）"
+  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计，443 端口的分流${PUSH_DOMAIN:+，推送网关}）"
   if [ -z "$PUSH_DOMAIN" ]; then
     # `up` leaves a service alone whose profile is off, and its network.
     compose --profile push rm --stop --force push >/dev/null 2>&1 || true
@@ -1575,7 +1582,7 @@ start() {
   if ! compose up -d --force-recreate --remove-orphans --wait --wait-timeout 300; then
     compose ps || true
     rollback_hint
-    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn、turn-stats${PUSH_DOMAIN:+、push}）"
+    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、port443、turn、turn-stats${PUSH_DOMAIN:+、push}）"
   fi
 }
 
@@ -1662,7 +1669,7 @@ summary() {
   else
     echo "  证书：Let's Encrypt，自动续期"
   fi
-  echo "  中继：$PUBLIC_IP 的 3478 端口（UDP 和 TCP），转发用 UDP 49152-49999"
+  echo "  中继：$PUBLIC_IP 的 3478 端口（UDP 和 TCP）和 443 端口（TCP，和网页共用），转发用 UDP 49152-49999"
   echo "  中继的流量：每个账号每天 2 GiB，超过后当天不能再用。改：usir-admin config set relay.daily_mib=<MiB>"
   if [ -n "$SMTP_HOST" ]; then
     echo "  邮箱验证码：经 $SMTP_HOST 发送"
@@ -1686,11 +1693,11 @@ summary() {
   if [ "$UPDATE_CHECK" = no ]; then
     echo "  新版本：不查（--update-check yes 可以打开）。请自己留意安全更新"
   elif [ -n "$OPERATOR_EMAIL" ]; then
-    echo "  新版本：每天查一次，在自检里提示，有安全更新时给 $OPERATOR_EMAIL 发邮件"
+    echo "  新版本：每天查一次，在自检和网页后台里提示，有安全更新时给 $OPERATOR_EMAIL 发邮件"
   elif [ -n "$SMTP_HOST" ]; then
-    echo "  新版本：每天查一次，在自检里提示。有安全更新时想收到邮件，加上 --operator-email"
+    echo "  新版本：每天查一次，在自检和网页后台里提示。有安全更新时想收到邮件，加上 --operator-email"
   else
-    echo "  新版本：每天查一次，在自检里提示"
+    echo "  新版本：每天查一次，在自检和网页后台里提示"
   fi
   if [ -n "$FIRST_INVITES" ]; then
     echo

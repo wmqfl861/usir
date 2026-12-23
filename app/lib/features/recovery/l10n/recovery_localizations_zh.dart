@@ -65,4 +65,27 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
 
   @override
   String get recoveryPasswordSet => '恢复密码设好了';
+
+  @override
+  String get recoveryHaveKey => '恢复密钥已经设好';
+
+  @override
+  String get recoveryHavePassword => '恢复密码已经设好';
+
+  @override
+  String get recoveryHaveIntro =>
+      '换了手机，或者手机丢了，在新手机上输入它，就能接着用这个账号，找回服务器上还留着的消息。';
+
+  @override
+  String get recoveryReplace =>
+      '找不到了，或者可能被别人看到过，就换一个新的。不用输入原来的；换好以后，原来的什么也打不开了。';
+
+  @override
+  String get recoveryAnotherKey => '换一把恢复密钥';
+
+  @override
+  String get recoveryAnotherPassword => '换一个恢复密码';
+
+  @override
+  String get recoveryToKey => '改用恢复密钥';
 }
