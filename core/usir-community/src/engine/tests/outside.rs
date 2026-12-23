@@ -1,0 +1,872 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Communities the account is not in: it was invited to them or applied, on
+//! this device or on another one. The app lists them with what came along
+//! for as long as the invitation or the application stands, and does
+//! nothing on that word.
+
+use super::*;
+use crate::events::JoinMode;
+
+impl Community {
+    /// The owner invites `user` into the space.
+    async fn invites(&self, user: &UserId) {
+        self.owner.invite(&self.space, user).await.unwrap();
+    }
+
+    fn knocked(&self) -> SyncItem {
+        SyncItem::Knocked {
+            room_id: self.space.clone(),
+        }
+    }
+
+    /// Two devices of an applicant from another server than the
+    /// community's.
+    async fn two_devices_of_a_remote_applicant(&self) -> [(Member, Knobs); 2] {
+        self.two_devices_of("dave").await
+    }
+
+    async fn two_devices_of(&self, applicant: &str) -> [(Member, Knobs); 2] {
+        let devices = [self.flaky_member(applicant).await, self.flaky_member(applicant).await];
+        for (_, knobs) in &devices {
+            *knobs.creator.lock().unwrap() = Some(elsewhere_service());
+        }
+        devices[0].0.engine.apply(self.elsewhere(), None).await.unwrap();
+        for (device, _) in &devices {
+            device.settle().await;
+            assert_eq!(device.state(self), Some(CommunityState::Applied));
+        }
+        self.clock.advance(Duration::from_secs(5));
+        devices
+    }
+
+    /// The community's server tells `device`, or all devices of `applicant`,
+    /// that the application was turned down just now. The applicant's own
+    /// server does not hear of it: the knock stays.
+    fn turn_down(&self, applicant: &UserId, device: Option<&Member>) {
+        self.tell(applicant, device, "refused");
+    }
+
+    /// The same for an application that ended with `outcome`.
+    fn tell(&self, applicant: &UserId, device: Option<&Member>, outcome: &str) {
+        let device = device.map(|d| d.client.session().unwrap().device_id);
+        let now = self.clock.now();
+        let event_id = format!("$ended-{}", now.as_millis());
+        let content = closing(&self.space, ELSEWHERE, outcome, &event_id, now, Some("名额满了"));
+        self.server
+            .send_plain_to_device(
+                &elsewhere_service(),
+                applicant,
+                device.as_ref(),
+                events::APPLICATION_CLOSED,
+                content,
+            )
+            .unwrap();
+    }
+}
+
+fn elsewhere_service() -> UserId {
+    UserId::new(format!("@usir-service:{ELSEWHERE}"))
+}
+
+impl Member {
+    /// Where the app shows the user with the community; `None` if it does
+    /// not list it.
+    fn state(&self, c: &Community) -> Option<CommunityState> {
+        self.engine.view(&c.space).map(|view| view.state)
+    }
+
+    /// What the archive keeps of the community: which kinds of records.
+    async fn records(&self, c: &Community) -> Vec<&'static str> {
+        let mut kinds = Vec::new();
+        for prefix in [RECORD_PREFIX, DEVICE_RECORD_PREFIX] {
+            let records = self.archive.records(ARCHIVE_MODULE, prefix).await.unwrap();
+            if records.iter().any(|(key, _)| *key == format!("{prefix}{}", c.space)) {
+                kinds.push(prefix);
+            }
+        }
+        kinds
+    }
+
+    /// What the backup of this device has now: what matters only on one
+    /// device is not in it.
+    async fn backup(&self) -> Arc<MemoryArchive> {
+        let records = self.archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await.unwrap();
+        let records = records.into_iter().map(|(key, value)| Mutation::SetRecord {
+            module: ARCHIVE_MODULE.to_owned(),
+            key,
+            value: Some(value),
+        });
+        let backup = MemoryArchive::new();
+        backup.commit(records.collect()).await.unwrap();
+        Arc::new(backup)
+    }
+
+    /// A new phone of the account that starts with `backup`, before its
+    /// first sync.
+    async fn new_phone(&self, c: &Community, backup: Arc<MemoryArchive>) -> Member {
+        let client = c.server.logged_in_client(self.id.localpart().unwrap()).await;
+        let phone = Member::new(c, client, backup, self.id.clone());
+        phone.engine.start().await.unwrap();
+        phone
+    }
+}
+
+#[tokio::test]
+async fn an_invitation_lists_the_community_with_what_came_along() {
+    let c = Community::new("approval").await;
+    let picture = "mxc://usir.test/book";
+    let avatar = StateEvent::new("m.room.avatar", json!({ "url": picture }));
+    for state in [topic("每周一本"), avatar] {
+        c.owner.send_state(&c.space, state).await.unwrap();
+    }
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    assert_eq!(dave.settle().await, [Update::Changed(c.space.clone())]);
+
+    // No sync brings the invitation to this device again.
+    let restarted = dave.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    for dave in [&dave, &restarted] {
+        let view = dave.view(&c);
+        assert_eq!(view.state, CommunityState::Invited);
+        assert_eq!(view.name, "读书会");
+        assert_eq!(view.description.as_deref(), Some("每周一本"));
+        assert_eq!(view.avatar.as_deref(), Some(picture));
+        assert_eq!(view.join_mode, Some(JoinMode::Approval));
+        assert_eq!(view.community, c.here());
+        assert_eq!(view.since, None);
+        assert_eq!((view.channels, view.actions), (vec![], vec![]));
+        assert_eq!(dave.rules(&c), UNSET);
+    }
+
+    // It waits for the user.
+    let own = membership_in(&c.owner, &c.space, &dave.id).await;
+    assert_eq!(own, Some(Membership::Invite));
+    let community = restarted.view(&c).community;
+    restarted.engine.join(community).await.unwrap();
+    let view = restarted.view(&c);
+    assert_eq!((view.state, view.channels.len()), (CommunityState::Member, 4));
+}
+
+/// The invitations to the channels came before the user accepted the one to
+/// the community, and the app was closed in between.
+#[tokio::test]
+async fn accepting_after_a_restart_brings_the_user_into_the_channels() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let earlier = one_message_each(&c, &owner, "以前的消息").await;
+    let dave = c.cross_signed_member("dave").await;
+    let sent = owner.engine.invite(&c.space, &dave.id, &()).await.unwrap();
+    assert_eq!(sent.stopped, None);
+    dave.settle().await;
+    let dave = dave.restart(&c).await;
+    dave.engine.start().await.unwrap();
+    assert_eq!(c.channels_of(&dave.id).await, [Some(Membership::Invite); 4]);
+
+    dave.engine.join(c.here()).await.unwrap();
+    assert_eq!(c.channels_of(&dave.id).await, [Some(Membership::Join); 4]);
+    reads_every_channel(&c, &dave, &earlier).await;
+}
+
+/// A channel that the member's app could not join for good shows the
+/// invitation, and is not tried over and over.
+#[tokio::test]
+async fn a_channel_that_refuses_an_invited_member_shows_the_invitation() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let (phone, knobs) = c.flaky_admin(c.server.logged_in_client("dave").await, "dave").await;
+    owner.engine.invite(&c.space, &phone.id, &()).await.unwrap();
+    phone.settle().await;
+    let phone = phone.restart_flaky(&c, &knobs).await;
+    phone.engine.start().await.unwrap();
+
+    // The user accepts on another device, whose app is closed right away.
+    c.member("dave").await.client.join(&c.space).await.unwrap();
+    knobs.joins_over_limit.store(1, Ordering::SeqCst);
+    phone.settle().await;
+    c.owner.send_state(&c.space, topic("每周一本")).await.unwrap();
+    phone.settle().await;
+    let access = ["announcements", "files", "general", "talk"].map(|key| phone.access(&c, key));
+    assert_eq!(access, [ChannelAccess::Invited, full(), full(), full()]);
+    let own = membership_in(&c.owner, c.room("announcements"), &phone.id).await;
+    assert_eq!(own, Some(Membership::Invite));
+}
+
+#[tokio::test]
+async fn a_declined_invitation_leaves_nothing_behind() {
+    let c = Community::new("approval").await;
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    assert_eq!(dave.records(&c).await, [RECORD_PREFIX, DEVICE_RECORD_PREFIX]);
+    // The app looked at it.
+    assert_eq!(dave.engine.members(&c.space).map(|m| m.len()), Some(1));
+
+    let updates = dave.engine.leave(&c.space).await.unwrap();
+    assert_eq!(updates, [Update::Changed(c.space.clone())]);
+    {
+        let inner = dave.engine.lock();
+        assert!(!inner.invitations.contains_key(&c.space));
+        assert!(inner.handles.is_empty());
+        assert!(inner.handle_of.is_empty());
+    }
+    let own = membership_in(&c.owner, &c.space, &dave.id).await;
+    assert_eq!(own, Some(Membership::Leave));
+    for _ in 0..2 {
+        assert_eq!(dave.state(&c), None);
+        assert_eq!(dave.engine.communities(), []);
+        assert_eq!(dave.records(&c).await, [""; 0]);
+        // The event of it comes with the next sync.
+        dave.settle().await;
+    }
+
+    // Invited again, it is on the list again.
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    assert_eq!(dave.state(&c), Some(CommunityState::Invited));
+}
+
+/// Declined on another device, taken back by the owner, or the account
+/// banned: whatever ends the invitation takes the community off the list.
+#[tokio::test]
+async fn an_invitation_that_ends_elsewhere_leaves_nothing_behind() {
+    let c = Community::new("approval").await;
+    for end in ["declined", "taken back", "banned"] {
+        let (phone, tablet) = (c.member("dave").await, c.member("dave").await);
+        c.invites(&phone.id).await;
+        phone.settle().await;
+        tablet.settle().await;
+        assert_eq!(phone.state(&c), Some(CommunityState::Invited), "{end}");
+        match end {
+            "declined" => drop(tablet.engine.leave(&c.space).await.unwrap()),
+            "taken back" => c.owner.kick(&c.space, &phone.id, None).await.unwrap(),
+            _ => c.owner.ban(&c.space, &phone.id, Some("发广告")).await.unwrap(),
+        }
+        for device in [&phone, &tablet] {
+            device.settle().await;
+            assert_eq!(device.state(&c), None, "{end}");
+            assert_eq!(device.records(&c).await, [""; 0], "{end}");
+        }
+    }
+
+    // No server tells an account of another one of a ban, but the user can
+    // take it off.
+    let erin = c.member("erin").await;
+    c.server.make_remote_applicant(&erin.id);
+    c.invites(&erin.id).await;
+    erin.settle().await;
+    c.owner.ban(&c.space, &erin.id, None).await.unwrap();
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Invited));
+    erin.engine.leave(&c.space).await.unwrap();
+    assert_eq!(erin.state(&c), None);
+    assert_eq!(erin.records(&c).await, [""; 0]);
+}
+
+/// Of a community that the account was in, the phone has more than the
+/// invitation: it stays on the list, and what comes along changes nothing.
+#[tokio::test]
+async fn a_former_member_keeps_the_community_when_an_invitation_ends() {
+    let c = Community::new("approval").await;
+    let dave = c.insider("dave").await;
+    for declined in [true, false] {
+        let known = dave.view(&c).description;
+        dave.engine.leave(&c.space).await.unwrap();
+        dave.settle().await;
+        assert_eq!(dave.state(&c), Some(CommunityState::Left));
+        let since = topic(if declined { "换了一个" } else { "又换了一个" });
+        c.owner.send_state(&c.space, since).await.unwrap();
+        c.invites(&dave.id).await;
+        dave.settle().await;
+        let view = dave.view(&c);
+        assert_eq!((view.state, view.channels.len()), (CommunityState::Invited, 4));
+        assert_eq!(view.description, known);
+        if declined {
+            dave.engine.leave(&c.space).await.unwrap();
+        } else {
+            c.owner.kick(&c.space, &dave.id, None).await.unwrap();
+        }
+        dave.settle().await;
+        let view = dave.view(&c);
+        assert_eq!((view.state, view.channels.len()), (CommunityState::Left, 4));
+
+        c.invites(&dave.id).await;
+        dave.settle().await;
+        dave.engine.join(c.here()).await.unwrap();
+        dave.settle().await;
+        assert_eq!(dave.state(&c), Some(CommunityState::Member));
+    }
+    // Taking an invitation back removes nobody; this does.
+    c.owner.kick(&c.space, &dave.id, None).await.unwrap();
+    dave.settle().await;
+    assert!(matches!(dave.state(&c), Some(CommunityState::Removed { .. })));
+}
+
+#[tokio::test]
+async fn invitations_to_other_rooms_list_no_community() {
+    let c = Community::new("open").await;
+    let (alice, knobs) = c.flaky_member("alice").await;
+    let mallory = c.server.logged_in_client("mallory").await;
+    // A direct chat that also looks like a community, a room like any
+    // other, and a space whose creator the servers do not say.
+    let chat = vec![
+        settings("open"),
+        StateEvent::new(events::DIRECT_CHAT_MARKER, json!({ "v": 1 })),
+    ];
+    let broken = vec![StateEvent::new(events::SETTINGS, json!({ "v": 1 }))];
+    for initial_state in [chat, broken, Vec::new()] {
+        let request = CreateRoom {
+            name: Some("读书会".into()),
+            initial_state,
+            invite: vec![alice.id.clone()],
+            ..CreateRoom::default()
+        };
+        mallory.create_room(request).await.unwrap();
+        assert_eq!(alice.settle().await, []);
+    }
+    knobs.creator_unknown.store(true, Ordering::SeqCst);
+    c.invites(&alice.id).await;
+    assert_eq!(alice.settle().await, []);
+    assert_eq!(alice.engine.communities(), []);
+}
+
+/// What came along is signed by nobody. The app shows it until the user is
+/// in, and lets no channel go unencrypted on its word.
+#[tokio::test]
+async fn made_up_settings_do_not_count_once_the_user_is_in() {
+    let c = Community::new("approval").await;
+    let (dave, knobs) = c.flaky_member("dave").await;
+    let made_up = settings("open").content;
+    knobs.held.lock().unwrap().insert(events::SETTINGS.into(), made_up);
+    let service = UserId::new(format!("@usir-service:{ELSEWHERE}"));
+    *knobs.creator.lock().unwrap() = Some(service);
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    let view = dave.view(&c);
+    assert_eq!(view.join_mode, Some(JoinMode::Open));
+    assert_eq!(view.community, c.elsewhere());
+
+    // In, but this device cannot read the space yet.
+    *knobs.creator.lock().unwrap() = None;
+    knobs.state_unreadable.store(true, Ordering::SeqCst);
+    dave.engine.join(view.community).await.unwrap();
+    let view = dave.view(&c);
+    assert_eq!((view.state, view.join_mode), (CommunityState::Member, None));
+    assert_eq!(view.name, "读书会");
+
+    knobs.state_unreadable.store(false, Ordering::SeqCst);
+    dave.settle().await;
+    let view = dave.view(&c);
+    assert_eq!(view.join_mode, Some(JoinMode::Approval));
+    assert_eq!(view.community, c.here());
+}
+
+/// The user applied on the phone. The tablet shows it too, and both go in
+/// with the approval.
+#[tokio::test]
+async fn an_application_shows_on_every_device() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let phone = c.cross_signed_member("dave").await;
+    let tablet = c.member("dave").await;
+    phone.engine.apply(c.here(), Some("想一起读书")).await.unwrap();
+    for device in [&phone, &tablet] {
+        device.settle().await;
+        let view = device.view(&c);
+        assert_eq!((view.state, view.name.as_str()), (CommunityState::Applied, "读书会"));
+        assert!(device.shown_encrypted(&c));
+    }
+    owner.settle().await;
+    let sent = owner.engine.approve(&c.space, &phone.id, &()).await.unwrap();
+    assert_eq!(sent.stopped, None);
+    for device in [&tablet, &phone] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Member));
+        assert_eq!(device.rules(&c), ENCRYPTED);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_or_withdrawn_application_ends_on_every_device() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let (phone, tablet) = (c.cross_signed_member("dave").await, c.member("dave").await);
+    for (withdrawn, end) in [(false, CommunityState::Rejected), (true, CommunityState::Left)] {
+        phone.engine.apply(c.here(), None).await.unwrap();
+        tablet.settle().await;
+        assert_eq!(tablet.state(&c), Some(CommunityState::Applied));
+        if withdrawn {
+            phone.engine.leave(&c.space).await.unwrap();
+        } else {
+            owner.settle().await;
+            owner.engine.reject(&c.space, &phone.id, None).await.unwrap();
+        }
+        for device in [&tablet, &phone] {
+            device.settle().await;
+            assert_eq!(device.state(&c), Some(end), "withdrawn: {withdrawn}");
+        }
+    }
+}
+
+/// The sync under way still has an application that the user withdrew on
+/// this device in the meantime.
+#[tokio::test]
+async fn a_late_word_of_an_application_does_not_stay() {
+    let c = Community::new("approval").await;
+    let dave = c.member("dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    dave.engine.leave(&c.space).await.unwrap();
+    dave.engine.handle(&c.knocked()).await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.state(&c), Some(CommunityState::Left));
+
+    // The user applied again before it came: the older leave comes with the
+    // approval of the new application, which the app accepts.
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    erin.engine.leave(&c.space).await.unwrap();
+    erin.engine.apply(c.here(), None).await.unwrap();
+    erin.engine.handle(&c.knocked()).await.unwrap();
+    c.invites(&erin.id).await;
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Member));
+}
+
+/// The server of an applicant from elsewhere never hears that the
+/// community turned the application down: it goes on telling new devices of
+/// it. What the community's server said stays, until the user applies again.
+#[tokio::test]
+async fn a_new_phone_does_not_take_a_refused_application_for_a_new_one() {
+    let c = Community::new("approval").await;
+    let [(dave, knobs), _] = c.two_devices_of_a_remote_applicant().await;
+    // It cannot be taken back at the applicant's own server.
+    knobs.leaves_to_fail.store(1, Ordering::SeqCst);
+    c.turn_down(&dave.id, Some(&dave));
+    dave.settle().await;
+    assert_eq!(dave.state(&c), Some(CommunityState::Rejected));
+    let there = membership_in(&c.owner, &c.space, &dave.id).await;
+    assert_eq!(there, Some(Membership::Knock));
+    assert_eq!(dave.engine.handle(&c.knocked()).await.unwrap(), []);
+    let phone = dave.new_phone(&c, dave.backup().await).await;
+    phone.settle().await;
+    for device in [&dave, &phone] {
+        assert_eq!(device.state(&c), Some(CommunityState::Rejected));
+    }
+    dave.engine.apply(c.elsewhere(), None).await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.state(&c), Some(CommunityState::Applied));
+
+    // The community's own server knows better: this is a new application.
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    c.closed(&erin.id, "refused", "$refused-erin", None);
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Rejected));
+    let there = membership_in(&c.owner, &c.space, &erin.id).await;
+    assert_eq!(there, Some(Membership::Knock), "nothing to take back");
+    erin.engine.handle(&c.knocked()).await.unwrap();
+    assert_eq!(erin.state(&c), Some(CommunityState::Applied));
+}
+
+/// The applicant's own server does not hear how an application to a
+/// community on another one ended. The first device to be told takes it
+/// back there, and every device shows what the community's server said.
+#[tokio::test]
+async fn an_application_turned_down_elsewhere_ends_at_the_applicants_server() {
+    let c = Community::new("approval").await;
+    let [(dave, _), (tablet, knobs)] = c.two_devices_of_a_remote_applicant().await;
+    c.turn_down(&dave.id, Some(&dave));
+    assert_eq!(dave.settle().await, [Update::Changed(c.space.clone())]);
+    let there = membership_in(&c.owner, &c.space, &dave.id).await;
+    assert_eq!(there, Some(Membership::Leave));
+    // The other device is told after the application was taken back, which
+    // was earlier by the clock of the applicant's server.
+    tablet.settle().await;
+    assert_eq!(tablet.state(&c), Some(CommunityState::Left));
+    c.clock.advance(Duration::from_secs(60));
+    c.turn_down(&dave.id, Some(&tablet));
+    knobs.leaves_to_fail.store(1, Ordering::SeqCst);
+    tablet.settle().await;
+    let tried = knobs.leaves_to_fail.load(Ordering::SeqCst);
+    assert_eq!(tried, 1, "it asks the server for nothing");
+    assert_eq!(dave.settle().await, []);
+    let dave = dave.restart(&c).await;
+    dave.engine.start().await.unwrap();
+    for device in [&dave, &tablet] {
+        let view = device.view(&c);
+        assert_eq!(view.state, CommunityState::Rejected);
+        assert_eq!(view.reason.as_deref(), Some("名额满了"));
+    }
+    let phone = dave.new_phone(&c, Arc::new(MemoryArchive::new())).await;
+    phone.settle().await;
+    assert_eq!(phone.state(&c), None);
+
+    // One that waits there now is a new one.
+    phone.engine.apply(c.elsewhere(), None).await.unwrap();
+    for device in [&dave, &tablet, &phone] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+    }
+}
+
+/// Both devices are told, and both take the application back: the second
+/// one finds nothing to take back, which is as good.
+#[tokio::test]
+async fn devices_told_together_know_that_the_application_was_taken_back() {
+    let c = Community::new("approval").await;
+    let [(dave, _), (tablet, _)] = c.two_devices_of_a_remote_applicant().await;
+    c.turn_down(&dave.id, None);
+    for device in [&dave, &tablet, &dave] {
+        device.settle().await;
+    }
+    for device in [&dave, &tablet] {
+        let device = device.restart(&c).await;
+        device.engine.start().await.unwrap();
+        assert_eq!(device.state(&c), Some(CommunityState::Rejected));
+        device.engine.handle(&c.knocked()).await.unwrap();
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+    }
+}
+
+/// What happens to the account after it was turned down counts, also when
+/// this device hears only of the last of it.
+#[tokio::test]
+async fn what_happens_after_a_refusal_counts() {
+    let c = Community::new("approval").await;
+    let [(dave, _), (tablet, _)] = c.two_devices_of_a_remote_applicant().await;
+    c.turn_down(&dave.id, None);
+    for device in [&dave, &tablet, &dave] {
+        device.settle().await;
+    }
+    c.invites(&dave.id).await;
+    tablet.engine.join(c.elsewhere()).await.unwrap();
+    for item in dave.client.sync_once(Duration::ZERO).await.unwrap() {
+        if !matches!(item, SyncItem::Invited { .. }) {
+            dave.engine.handle(&item).await.unwrap();
+        }
+    }
+    assert_eq!(dave.state(&c), Some(CommunityState::Member));
+
+    let [(erin, knobs), _] = c.two_devices_of("erin").await;
+    knobs.leaves_to_fail.store(1, Ordering::SeqCst);
+    c.turn_down(&erin.id, Some(&erin));
+    erin.settle().await;
+    c.clock.advance(Duration::from_secs(60));
+    c.owner.ban(&c.space, &erin.id, Some("骚扰")).await.unwrap();
+    erin.settle().await;
+    let view = erin.view(&c);
+    assert_eq!(view.state, CommunityState::Banned { by_operator: false });
+    assert_eq!(view.reason.as_deref(), Some("骚扰"));
+}
+
+/// A notice may come late: the account's own server said since how a later
+/// application ended, or the user declined an invitation.
+#[tokio::test]
+async fn a_late_notice_changes_nothing() {
+    let c = Community::new("approval").await;
+    let [(dave, _), _] = c.two_devices_of_a_remote_applicant().await;
+    c.turn_down(&dave.id, Some(&dave));
+    c.clock.advance(Duration::from_secs(60));
+    c.owner.kick(&c.space, &dave.id, Some("第二次")).await.unwrap();
+    let mut items = dave.client.sync_once(Duration::ZERO).await.unwrap();
+    // As a server orders one sync.
+    items.sort_by_key(|item| matches!(item, SyncItem::ToDevice(_)));
+    for item in &items {
+        dave.engine.handle(item).await.unwrap();
+    }
+    assert_eq!(dave.state(&c), Some(CommunityState::Rejected));
+    assert_eq!(dave.view(&c).reason.as_deref(), Some("第二次"));
+
+    let [(erin, _), _] = c.two_devices_of("erin").await;
+    c.turn_down(&erin.id, Some(&erin));
+    erin.settle().await;
+    c.clock.advance(Duration::from_secs(60));
+    c.invites(&erin.id).await;
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Invited));
+    erin.engine.leave(&c.space).await.unwrap();
+    c.turn_down(&erin.id, Some(&erin));
+    erin.settle().await;
+    assert_eq!(erin.state(&c), Some(CommunityState::Left));
+
+    // On the community's own server the notice is never the first to say
+    // so: the user withdrew.
+    let frank = c.member("frank").await;
+    frank.engine.apply(c.here(), None).await.unwrap();
+    frank.engine.leave(&c.space).await.unwrap();
+    c.closed(&frank.id, "refused", "$refused-frank", None);
+    frank.settle().await;
+    assert_eq!(frank.state(&c), Some(CommunityState::Left));
+}
+
+/// With somebody else of the applicant's server in the space, that server
+/// hears of the end itself, before or after the notice comes. One that
+/// waits there after that is a new one.
+#[tokio::test]
+async fn an_application_after_an_end_the_applicants_server_knows_of_is_a_new_one() {
+    let banned = CommunityState::Banned { by_operator: false };
+    for (outcome, state) in [("refused", CommunityState::Rejected), ("banned", banned)] {
+        for told_first in [false, true] {
+            let c = Community::new("approval").await;
+            let [(dave, knobs), _] = c.two_devices_of_a_remote_applicant().await;
+            if told_first {
+                knobs.leaves_to_fail.store(1, Ordering::SeqCst);
+                c.tell(&dave.id, Some(&dave), outcome);
+                dave.settle().await;
+            }
+            let reason = Some("名额满了");
+            match outcome {
+                "banned" => c.owner.ban(&c.space, &dave.id, reason).await.unwrap(),
+                _ => c.owner.kick(&c.space, &dave.id, reason).await.unwrap(),
+            }
+            dave.settle().await;
+            if !told_first {
+                c.tell(&dave.id, Some(&dave), outcome);
+                dave.settle().await;
+            }
+            assert_eq!(dave.state(&c).as_ref(), Some(&state));
+            dave.engine.handle(&c.knocked()).await.unwrap();
+            assert_eq!(dave.state(&c), Some(CommunityState::Applied), "{outcome}, {told_first}");
+        }
+    }
+}
+
+/// The user applies again before the sync brings that the first
+/// application was taken back. If they do on another device, the sync may
+/// bring the new application alone.
+#[tokio::test]
+async fn an_application_right_after_a_refusal_stays() {
+    for on_this_device in [true, false] {
+        let c = Community::new("approval").await;
+        let [(dave, _), _] = c.two_devices_of_a_remote_applicant().await;
+        c.turn_down(&dave.id, Some(&dave));
+        let items = dave.client.sync_once(Duration::ZERO).await.unwrap();
+        for item in items {
+            dave.engine.handle(&item).await.unwrap();
+        }
+        let dave = dave.restart(&c).await;
+        dave.engine.start().await.unwrap();
+        assert_eq!(dave.state(&c), Some(CommunityState::Rejected));
+        if on_this_device {
+            dave.engine.apply(c.elsewhere(), None).await.unwrap();
+            dave.settle().await;
+        } else {
+            dave.engine.handle(&c.knocked()).await.unwrap();
+        }
+        let view = dave.view(&c);
+        assert_eq!(view.state, CommunityState::Applied);
+        assert_eq!(view.since, on_this_device.then(|| c.clock.now()));
+    }
+}
+
+/// Nothing to say about an application the user withdrew: no server said
+/// so to the admin, who turned it down later.
+#[tokio::test]
+async fn a_refusal_long_after_the_withdrawal_changes_nothing() {
+    let c = Community::new("approval").await;
+    let [(dave, _), (tablet, _)] = c.two_devices_of_a_remote_applicant().await;
+    dave.engine.leave(&c.space).await.unwrap();
+    c.clock.advance(Duration::from_secs(10 * 60));
+    c.turn_down(&dave.id, None);
+    for device in [&dave, &tablet] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Left));
+        assert_eq!(device.view(&c).reason, None);
+    }
+}
+
+/// What the backup says of invitations and applications may be over. One
+/// that stands comes with the first sync of the new phone.
+#[tokio::test]
+async fn a_backup_brings_back_only_what_still_stands() {
+    let c = Community::new("approval").await;
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    let phone = dave.new_phone(&c, dave.backup().await).await;
+    assert_eq!(phone.state(&c), None);
+    assert_eq!(phone.records(&c).await, [""; 0]);
+    phone.settle().await;
+    assert_eq!(phone.state(&c), Some(CommunityState::Invited));
+
+    // Nothing says that an application ended which the user withdrew after
+    // the backup, but the user can take it off.
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    let (backup, another) = (erin.backup().await, erin.backup().await);
+    erin.engine.leave(&c.space).await.unwrap();
+    let phone = erin.new_phone(&c, backup).await;
+    phone.settle().await;
+    assert_eq!(phone.state(&c), Some(CommunityState::Applied));
+    phone.engine.leave(&c.space).await.unwrap();
+    assert_eq!(phone.state(&c), Some(CommunityState::Left));
+    // Withdrawn on the other phone: no event of this one is still to come
+    // that would be mistaken for it.
+    phone.engine.apply(c.here(), None).await.unwrap();
+    for device in [&erin, &phone] {
+        device.settle().await;
+        assert_eq!(device.state(&c), Some(CommunityState::Applied));
+    }
+    erin.engine.leave(&c.space).await.unwrap();
+    phone.settle().await;
+    assert_eq!(phone.state(&c), Some(CommunityState::Left));
+
+    // A server that does not know the room does not keep the user from it.
+    let client = FakeMatrix::new(SERVER).logged_in_client("erin").await;
+    let phone = Member::new(&c, client, another, erin.id.clone());
+    phone.engine.start().await.unwrap();
+    assert_eq!(phone.state(&c), Some(CommunityState::Applied));
+    phone.engine.leave(&c.space).await.unwrap();
+    assert_eq!(phone.state(&c), Some(CommunityState::Left));
+}
+
+/// An error that says nothing about the invitation leaves it as it is.
+#[tokio::test]
+async fn an_invitation_stays_while_the_server_cannot_be_reached() {
+    let c = Community::new("approval").await;
+    let (dave, knobs) = c.flaky_member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    knobs.leaves_to_fail.store(1, Ordering::SeqCst);
+    let error = dave.engine.leave(&c.space).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Network);
+    assert_eq!(dave.state(&c), Some(CommunityState::Invited));
+    dave.engine.leave(&c.space).await.unwrap();
+    assert_eq!(dave.state(&c), None);
+
+    // Nor is a member out because the server refuses the leave, as it does
+    // for the owner.
+    let erin = c.insider("erin").await;
+    c.owner.kick(&c.space, &erin.id, None).await.unwrap();
+    let error = erin.engine.leave(&c.space).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Forbidden);
+    assert_eq!(erin.state(&c), Some(CommunityState::Member));
+}
+
+/// A phone that starts with nothing: its first sync has the rooms in no set
+/// order.
+#[tokio::test]
+async fn a_new_phone_knows_when_the_user_joined_the_channels() {
+    let mut without_history = settings("approval");
+    without_history.content["history_visible"] = json!(false);
+    let c = Community::new("approval").await;
+    c.show_settings(without_history).await;
+    let dave = c.insider("dave").await;
+    let joined_at = Some(c.clock.now());
+    c.clock.advance(Duration::from_secs(60 * 60));
+    for channels_first in [true, false] {
+        let phone = c.member("dave").await;
+        let mut items = phone.client.sync_once(Duration::ZERO).await.unwrap();
+        let of_space = |item: &SyncItem| matches!(item, SyncItem::State(e) if e.room_id == c.space);
+        items.sort_by_key(|item| of_space(item) == channels_first);
+        for item in &items {
+            phone.engine.handle(item).await.unwrap();
+            // The user changed their name since, which is no other join.
+            if let SyncItem::State(event) = item
+                && channels_first
+                && !of_space(item)
+            {
+                let mut renamed = event.clone();
+                renamed.origin_server_ts = c.clock.now();
+                phone.engine.handle(&SyncItem::Timeline(renamed)).await.unwrap();
+            }
+        }
+        assert_eq!(phone.rules(&c), ENCRYPTED);
+        for (key, kind) in [("general", "chat"), ("files", "files"), ("talk", "chat")] {
+            let since = HistoryAccess::SinceJoined {
+                joined_at,
+                reason: SinceJoinedReason::HistoryOff,
+            };
+            let history = if kind == "chat" { since } else { HistoryAccess::Full };
+            let access = phone.access(&c, key);
+            assert_eq!(access, ChannelAccess::Joined { history }, "{key}, {channels_first}");
+        }
+    }
+    drop(dave);
+}
+
+/// A room left before this device learns that it is a channel counts from
+/// the next join.
+#[tokio::test]
+async fn the_time_of_an_earlier_join_does_not_count() {
+    let mut without_history = settings("approval");
+    without_history.content["history_visible"] = json!(false);
+    let c = Community::new("approval").await;
+    c.show_settings(without_history).await;
+    let dave = c.insider("dave").await;
+    let phone = c.member("dave").await;
+    let of_channels = |item: &SyncItem| !matches!(item, SyncItem::State(e) if e.room_id == c.space);
+    let general = c.room("general").clone();
+    let first = phone.client.sync_once(Duration::ZERO).await.unwrap();
+    for item in first.iter().filter(|item| of_channels(item)) {
+        phone.engine.handle(item).await.unwrap();
+    }
+    c.clock.advance(Duration::from_secs(60));
+    dave.client.leave(&general).await.unwrap();
+    c.owner.invite(&general, &dave.id).await.unwrap();
+    c.clock.advance(Duration::from_secs(60));
+    dave.client.join(&general).await.unwrap();
+    let joined_at = Some(c.clock.now());
+    phone.settle().await;
+    for item in first.iter().filter(|item| !of_channels(item)) {
+        phone.engine.handle(item).await.unwrap();
+    }
+    let history = HistoryAccess::SinceJoined {
+        joined_at,
+        reason: SinceJoinedReason::HistoryOff,
+    };
+    assert_eq!(phone.access(&c, "general"), ChannelAccess::Joined { history });
+}
+
+/// Accepted on another device, and a server undid the join: that is worth
+/// showing.
+#[tokio::test]
+async fn an_undone_join_on_another_device_says_why() {
+    let c = Community::new("open").await;
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    let full = undone(&c, &dave.id, &user("usir-service"), "members", 5000);
+    dave.engine.handle(&full).await.unwrap();
+    assert!(matches!(dave.state(&c), Some(CommunityState::JoinUndone { .. })));
+    assert_eq!(dave.records(&c).await, [RECORD_PREFIX]);
+}
+
+/// An invitation once accepted is no approval of a later application.
+#[tokio::test]
+async fn an_earlier_invitation_does_not_approve_a_later_application() {
+    let c = Community::new("approval").await;
+    let applied = Some(CommunityState::Applied);
+    // Accepted and left on this device, which has not synced since.
+    let dave = c.member("dave").await;
+    c.invites(&dave.id).await;
+    dave.settle().await;
+    dave.engine.join(c.here()).await.unwrap();
+    dave.engine.leave(&c.space).await.unwrap();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    // Both on another device, and the same applied there again.
+    let (erin, tablet) = (c.member("erin").await, c.member("erin").await);
+    c.invites(&erin.id).await;
+    erin.settle().await;
+    tablet.engine.join(c.here()).await.unwrap();
+    erin.settle().await;
+    tablet.engine.leave(&c.space).await.unwrap();
+    erin.settle().await;
+    tablet.engine.apply(c.here(), None).await.unwrap();
+    erin.settle().await;
+    // A sync that has only the last of it.
+    let frank = c.member("frank").await;
+    c.invites(&frank.id).await;
+    frank.settle().await;
+    frank.client.leave(&c.space).await.unwrap();
+    frank.client.knock(&c.space, &[], None).await.unwrap();
+    frank.engine.handle(&c.knocked()).await.unwrap();
+
+    for applicant in [dave, erin, frank] {
+        assert_eq!(applicant.state(&c), applied, "{}", applicant.id);
+        let restarted = applicant.restart(&c).await;
+        restarted.engine.start().await.unwrap();
+        assert_eq!(restarted.state(&c), applied, "{}", applicant.id);
+    }
+}

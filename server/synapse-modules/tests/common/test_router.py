@@ -153,6 +153,19 @@ def test_head_is_answered_like_get(router: Router) -> None:
     assert dispatch(router, Group.PUBLIC, FakeRequest("HEAD", f"{PUBLIC}/info"))[0] == 200
 
 
+def test_a_handler_may_write_its_answer_itself(router: Router) -> None:
+    """A file, for example. Synapse's resource sends nothing more when it gets None."""
+    seen: list[Call] = []
+
+    async def handler(call: Call) -> None:
+        seen.append(call)
+
+    router.add(Group.PUBLIC, "GET", "/file", handler, access=Access.NONE, owner="t")
+    request = FakeRequest("GET", PUBLIC + "/file")
+    assert dispatch(router, Group.PUBLIC, request) is None
+    assert [call.request for call in seen] == [request]
+
+
 def test_path_parameters_are_percent_decoded(router: Router) -> None:
     handler = Recorder()
     router.add(
@@ -283,6 +296,9 @@ def test_user_routes_need_a_valid_access_token(api: FakeModuleApi, router: Route
     e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/me"))
     assert (e.code, e.errcode) == (401, "M_MISSING_TOKEN")
     e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/me", access_token="nope"))
+    assert (e.code, e.errcode) == (401, "M_UNKNOWN_TOKEN")
+    # Synapse reads the header as ASCII.
+    e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/me", access_token="é"))
     assert (e.code, e.errcode) == (401, "M_UNKNOWN_TOKEN")
     assert handler.calls == []
 

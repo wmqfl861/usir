@@ -72,6 +72,15 @@ def test_the_device_id_must_be_the_granted_one(server: Server) -> None:
     assert server.api.devices("@alice:hs1.usir.test") == set()
 
 
+@pytest.mark.parametrize("device_id", [["A"], {"A": 1}, 1, True, 1.5, "A\x00", "A\ud800"])
+def test_what_names_no_device_is_refused(server: Server, device_id: Any) -> None:
+    """Synapse hands on what the client wrote as its ``device_id``."""
+    for kind in ("email", "dev"):
+        result = granted(server, kind=kind)
+        assert refused(server, result["login_token"], device_id) == REFUSED
+    assert grants(server) == 2, "the check used a grant up"
+
+
 def test_grants_are_per_account(server: Server) -> None:
     alice = granted(server, "alice")
     bob = resolve(server.api.register_user("bob"))

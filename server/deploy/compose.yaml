@@ -36,7 +36,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    image: postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     network_mode: host
     # Over TCP only with the password (config/pg_hba.conf): on the host's
     # network every program on the machine reaches 127.0.0.1.
@@ -56,6 +56,14 @@ services:
       - random_page_cost=1.1
       - -c
       - recursive_worktable_factor=1
+      # By default an error goes into the log with its whole statement, values included,
+      # and with the values of the row or key it is about: accounts, access tokens, the
+      # messages of channels without encryption. Errors are part of normal operation (two
+      # transactions at the same moment). These two leave the error's own line.
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
     environment:
       POSTGRES_USER: synapse
       POSTGRES_DB: synapse

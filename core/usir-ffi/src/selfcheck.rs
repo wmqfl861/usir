@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The self-check of an app build (G0 item 6): SQLCipher, the SDK's stores
-//! and WebRTC, each opened and used once on the device. Runs without a
-//! network and leaves nothing behind.
+//! and WebRTC, each opened and used once on the device, and on request one
+//! HTTPS request to a homeserver. Leaves nothing behind.
 
 use std::fs;
 use std::path::Path;
@@ -12,20 +12,22 @@ use usir_types::{Clock, Result, Rng, Timestamp, UsirError};
 
 pub use crate::api::selfcheck::SelfcheckReport;
 
-/// Runs all three checks in a scratch directory under `dir`, with fresh
-/// random keys. Blocks the calling thread; call it off the UI thread.
-pub fn run_selfcheck(dir: &Path) -> Result<SelfcheckReport> {
+/// Runs the checks in a scratch directory under `dir`, with fresh random
+/// keys, and asks `server` for its versions if one is given. Blocks the
+/// calling thread; call it off the UI thread.
+pub fn run_selfcheck(dir: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
+    usir_platform::check_ready()?;
     install_tls_provider();
     let scratch = dir.join("usir-selfcheck");
     reset(&scratch)?;
-    let report = run(&scratch);
+    let report = run(&scratch, server);
     let cleaned = fs::remove_dir_all(&scratch).map_err(|e| io("clean up", e));
     let report = report?;
     cleaned?;
     Ok(report)
 }
 
-fn run(scratch: &Path) -> Result<SelfcheckReport> {
+fn run(scratch: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
     let mut store_key = [0u8; 32];
     let mut matrix_key = [0u8; 32];
     OsRng.fill_bytes(&mut store_key);
@@ -51,6 +53,14 @@ fn run(scratch: &Path) -> Result<SelfcheckReport> {
         ((matrix, matrix_ms), (p2p, millis_since(&clock, start)))
     });
     let (matrix, p2p) = (matrix?, p2p?);
+    let server_ms = match server {
+        Some(url) => {
+            let start = clock.now();
+            runtime.block_on(usir_matrix::selfcheck::ask_versions(url))?;
+            Some(millis_since(&clock, start))
+        }
+        None => None,
+    };
 
     Ok(SelfcheckReport {
         core_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -61,6 +71,7 @@ fn run(scratch: &Path) -> Result<SelfcheckReport> {
         sqlcipher_ms,
         matrix_ms,
         webrtc_ms,
+        server_ms,
     })
 }
 
@@ -87,11 +98,12 @@ mod tests {
     #[test]
     fn selfcheck_passes_on_the_host() {
         let dir = tempfile::tempdir().unwrap();
-        let report = run_selfcheck(dir.path()).unwrap();
+        let report = run_selfcheck(dir.path(), None).unwrap();
         assert_eq!(report.core_version, env!("CARGO_PKG_VERSION"));
         assert!(!report.sqlcipher_version.is_empty());
         assert!(!report.matrix_device_key.is_empty());
         assert!(report.webrtc_offer_len > 0);
+        assert_eq!(report.server_ms, None);
         assert!(!dir.path().join("usir-selfcheck").exists());
     }
 }

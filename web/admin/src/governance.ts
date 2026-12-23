@@ -103,10 +103,13 @@ export function blockedServerEntry(value: string): string | null {
   return entry.length <= 255 && ENTRY_RE.test(entry) ? entry : null;
 }
 
-/** The server name and media ID of an mxc:// URI, or null when it is none. */
+/**
+ * The server name and media ID of an mxc:// URI, or null when it is none. Each may have
+ * 255 characters, as in the paths: a server can have a name so long that the URI has more.
+ * As strict as the app, and as the module when it keeps the files of a report.
+ */
 export function parseMxc(value: string): { serverName: string; mediaId: string } | null {
-  const uri = value.trim();
-  const match = uri.length <= 255 ? /^mxc:\/\/([^/]+)\/([^/]+)$/.exec(uri) : null;
+  const match = /^mxc:\/\/([^/]{1,255})\/([^/]+)$/.exec(value);
   if (match === null) {
     return null;
   }

@@ -18,9 +18,11 @@ use matrix_sdk::deserialized_responses::{
     ProcessedToDeviceEvent, RawAnySyncOrStrippedState, TimelineEvent, TimelineEventKind,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
+use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
+use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
@@ -43,22 +45,25 @@ use matrix_sdk::{
     Client, EncryptionState, HttpError, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore,
     SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
 };
-use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::olm::SenderData;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
+use matrix_sdk_base::crypto::types::SecretsBundle;
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
 use matrix_sdk_base::crypto::{CollectStrategy, DeviceData, UserIdentityData};
 use matrix_sdk_base::store::{IntoStateStore, StateStoreDataKey, StateStoreDataValue};
+use matrix_sdk_base::{BaseClient, DmRoomDefinition, RoomInfoNotableUpdateReasons, ThreadingSupport};
 use serde_json::{Value, json};
+use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningReset, MasterKey, OwnCrossSigning, PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome,
-    RecoverySecret, RecoveryState, RoomKeyExport,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, OldKeyBackups, OwnCrossSigning,
+    PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
-    SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, GapPage, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, RoomListCheck,
+    Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes,
@@ -67,11 +72,12 @@ use usir_types::{
 
 use crate::convert::{self, Senders, SendingDevice, SessionSender};
 use crate::error::{http_error, join_error, sdk};
-use crate::history::{self, AfterPage, History};
+use crate::history::{self, AfterPage, Gap, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of, vouches_for};
+use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
-use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
+use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Some events of one room, as the SDK made them.
 type Timeline<'a> = (&'a MatrixRoomId, &'a [TimelineEvent]);
@@ -113,9 +119,11 @@ pub struct MatrixConfig {
     pub device_display_name: Option<String>,
     /// The clock for what the server gives no time for: when this device
     /// sent with its own room keys and when it took a key bundle (see
-    /// [`MatrixGateway::invite_with_history`]). Without one, those sessions
-    /// stay out of later bundles until a sync or a fetched event shows them
-    /// used. The app passes its system clock.
+    /// [`MatrixGateway::invite_with_history`]), and how long a key rotation
+    /// waits for an upload ([`CryptoGateway::pause_for_key_rotation`]).
+    /// Without one, those sessions stay out of later bundles until a sync or
+    /// a fetched event shows them used, and the wait ends with the upload.
+    /// The app passes its system clock.
     pub clock: Option<Arc<dyn Clock>>,
 }
 
@@ -159,11 +167,17 @@ impl std::fmt::Debug for MatrixConfig {
 /// directory. Syncs run one at a time.
 pub struct MatrixClient {
     client: Client,
+    /// The base of `client`, for its crypto machine, which `client` keeps to
+    /// itself: importing room keys, and answering other devices of the
+    /// account that ask for some.
+    base: BaseClient,
     rules: Arc<KeyRules>,
     /// The SDK's crypto store, read directly for what the SDK has no
     /// interface for: exporting an inbound Megolm session, and when this
     /// device saw each session used ([`crate::history`]).
     crypto_store: Arc<DynCryptoStore>,
+    /// The room keys that matrix-sdk is uploading to the key backup.
+    handed_out: Arc<HandedOut>,
     history: Arc<History>,
     /// One history invite at a time, each with its own cutoff. A restore
     /// from the key backup holds it around each room's download: the SDK
@@ -174,11 +188,15 @@ pub struct MatrixClient {
     rule_lock: AsyncMutex<()>,
     key_recipients: KeyRecipients,
     device_display_name: Option<String>,
-    sync_lock: AsyncMutex<()>,
+    clock: Option<Arc<dyn Clock>>,
+    /// Held during a sync: one at a time.
+    room_list: AsyncMutex<RoomListCheck>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
-    /// New cross-signing keys waiting for their second verification.
+    /// Whether a key rotation pauses this device.
+    pause: Arc<RotationPause>,
+    /// New cross-signing keys that the server has not taken yet.
     pending_reset: AsyncMutex<Option<PendingReset>>,
 }
 
@@ -189,13 +207,17 @@ impl MatrixClient {
     /// [`MatrixGateway::login_with_token`] or
     /// [`MatrixGateway::restore_session`] next.
     pub async fn new(config: MatrixConfig, store_key: &[u8; 32]) -> Result<Self> {
-        let rules = Arc::new(KeyRules::default());
         let history = Arc::new(History::new(config.clock.clone()));
-        let (stores, crypto_store) = open_stores(&config.store_dir, store_key, &rules, &history).await?;
+        let stores = open_stores(&config.store_dir, store_key, &history).await?;
+        // What the builder would make of the stores and the strategy itself.
+        // It keeps no way to the crypto machine open, except to a base client
+        // that it is given (hidden from its documentation, so to be checked
+        // with every upgrade).
+        let mut base = BaseClient::new(stores.config, ThreadingSupport::Disabled, DmRoomDefinition::MatrixSpec);
+        base.room_key_recipient_strategy = config.key_recipients.strategy();
         let client = Client::builder()
             .homeserver_url(&config.homeserver_url)
-            .store_config(stores)
-            .with_room_key_recipient_strategy(config.key_recipients.strategy())
+            .base_client(base.clone())
             // Key bundles (MSC4268): `invite_with_history` hands them over
             // through the SDK's invite, `invite` sends the bare request; a
             // device that joins after an invite takes the inviter's bundle.
@@ -208,16 +230,20 @@ impl MatrixClient {
             .map_err(|e| UsirError::internal(format!("open the matrix client: {e}")))?;
         Ok(Self {
             client,
-            rules,
-            crypto_store,
+            base,
+            rules: stores.rules,
+            crypto_store: stores.crypto,
+            handed_out: stores.handed_out,
             history,
             history_lock: AsyncMutex::new(()),
             rule_lock: AsyncMutex::new(()),
             key_recipients: config.key_recipients,
             device_display_name: config.device_display_name,
-            sync_lock: AsyncMutex::new(()),
+            clock: config.clock,
+            room_list: AsyncMutex::new(RoomListCheck::default()),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
+            pause: stores.pause,
             pending_reset: AsyncMutex::new(None),
         })
     }
@@ -225,9 +251,41 @@ impl MatrixClient {
     fn recovery(&self) -> Result<Recovery<'_>> {
         Ok(Recovery {
             client: &self.client,
+            base: &self.base,
             store: self.crypto_store.as_ref(),
+            handed_out: &self.handed_out,
+            pause: &self.pause,
             user: self.own_user()?,
         })
+    }
+
+    /// Whether matrix-sdk hands a room key to another device of the account
+    /// that asks for it, one that the self-signing key signed: not while a
+    /// key rotation pauses this device. To be set for every new crypto
+    /// machine, before its first sync brings a request.
+    async fn answer_room_key_requests(&self) {
+        if let Some(machine) = self.base.olm_machine().await.as_ref() {
+            machine.set_room_key_forwarding_enabled(!self.pause.is_paused());
+        }
+    }
+
+    /// Has the pending new cross-signing keys, which the server has just
+    /// taken, replace those of this device.
+    async fn take_reset_keys(&self, pending: &mut Option<PendingReset>) -> Result<()> {
+        let Some(new) = pending.as_ref() else {
+            return Err(reset::not_started());
+        };
+        let bundle = SecretsBundle {
+            cross_signing: new.secrets(),
+            backup: None,
+        };
+        let recovery = self.recovery()?;
+        recovery.take_keys(&bundle).await?;
+        recovery.fetch_own_identity().await?;
+        // Kept until now: when any of this fails, submitting again uploads
+        // the same keys, which the server has already, and does the rest.
+        *pending = None;
+        Ok(())
     }
 
     fn own_user(&self) -> Result<OwnedUserId> {
@@ -433,8 +491,18 @@ impl MatrixClient {
         Ok(value.and_then(StateStoreDataValue::into_sync_token))
     }
 
+    /// The rooms of `followed` that are not in the server's list of the
+    /// account's rooms; `None` when it gives no list.
+    async fn unlisted_rooms(&self, followed: &HashSet<OwnedRoomId>) -> Option<Vec<OwnedRoomId>> {
+        let response = self.client.send(joined_rooms::v3::Request::new()).await.ok()?;
+        let listed: HashSet<OwnedRoomId> = response.joined_rooms.into_iter().collect();
+        let mut unlisted: Vec<OwnedRoomId> = followed.difference(&listed).cloned().collect();
+        unlisted.sort();
+        Some(unlisted)
+    }
+
     /// Keeps, for later history invites, the gap of each joined room whose
-    /// timeline this sync limited ([`history::Gap`]): `since` is the token
+    /// timeline this sync limited ([`Gap`]): `since` is the token
     /// the sync started from.
     async fn note_gaps(&self, response: &SyncResponse, since: Option<String>) -> Result<()> {
         for (room, joined) in &response.rooms.joined {
@@ -442,7 +510,7 @@ impl MatrixClient {
             let (true, Some(prev_batch)) = (timeline.limited, &timeline.prev_batch) else {
                 continue;
             };
-            let gap = history::Gap {
+            let gap = Gap {
                 from: prev_batch.clone(),
                 to: since.clone(),
             };
@@ -498,7 +566,7 @@ impl MatrixClient {
                     AfterPage::Next(end) => (end, false),
                     AfterPage::Reached(end) => (end, true),
                 };
-                let left = history::Gap {
+                let left = Gap {
                     from: end,
                     to: current.to.clone(),
                 };
@@ -633,12 +701,9 @@ impl MatrixClient {
         }
     }
 
-    /// Whether `item` may reach callers: in a direct chat only the events of
-    /// the account itself and of the peer do.
-    fn passes_key_rule(&self, item: &SyncItem, own_user: &OwnedUserId) -> bool {
-        let (SyncItem::Timeline(event) | SyncItem::State(event)) = item else {
-            return true;
-        };
+    /// Whether `event` may reach callers: in a direct chat only those of the
+    /// account itself and of the peer do.
+    fn shows(&self, event: &RoomEvent, own_user: &OwnedUserId) -> bool {
         let Ok(room_id) = parse_room(&event.room_id) else {
             return true;
         };
@@ -747,14 +812,20 @@ async fn record_encryption(room: &Room, content: Option<PossiblyRedactedRoomEncr
     .map_err(|e| UsirError::internal(format!("record encryption: {e}")))
 }
 
+/// The SDK's stores, with what their wrappers ask.
+struct Stores {
+    config: StoreConfig,
+    /// The crypto store without its wrapper.
+    crypto: Arc<DynCryptoStore>,
+    handed_out: Arc<HandedOut>,
+    rules: Arc<KeyRules>,
+    pause: Arc<RotationPause>,
+}
+
 /// The SDK's four SQLite stores in `dir`, encrypted with `key`; the state
-/// store and the crypto store are wrapped for the key rules.
-async fn open_stores(
-    dir: &Path,
-    key: &[u8; 32],
-    rules: &Arc<KeyRules>,
-    history: &Arc<History>,
-) -> Result<(StoreConfig, Arc<DynCryptoStore>)> {
+/// store and the crypto store are wrapped for the key rules and the pause of
+/// a key rotation.
+async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Result<Stores> {
     let config = SqliteStoreConfig::new(dir).key(Some(key));
     let (state, crypto, event_cache, media) = futures::try_join!(
         SqliteStateStore::open_with_config(&config),
@@ -764,17 +835,28 @@ async fn open_stores(
     )
     .map_err(|e| UsirError::internal(format!("open the matrix stores: {e}")))?;
     let crypto = crypto.into_crypto_store();
+    let pause = Arc::new(RotationPause::load(crypto.as_ref()).await?);
+    let rules = Arc::new(KeyRules::new(Arc::clone(&pause)));
+    let handed_out = Arc::new(HandedOut::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
-        .state_store(KeyRuleStateStore::new(state.into_state_store(), Arc::clone(rules)))
+        .state_store(KeyRuleStateStore::new(state.into_state_store(), Arc::clone(&rules)))
         .crypto_store(KeyRuleCryptoStore::new(
             Arc::clone(&crypto),
-            Arc::clone(rules),
+            Arc::clone(&rules),
             Arc::clone(history),
+            Arc::clone(&pause),
+            Arc::clone(&handed_out),
         ))
         .event_cache_store(event_cache)
         .media_store(media);
-    Ok((config, crypto))
+    Ok(Stores {
+        config,
+        crypto,
+        handed_out,
+        rules,
+        pause,
+    })
 }
 
 /// The error of a message that its key rule kept from going out.
@@ -790,6 +872,7 @@ fn refusal_error(refusal: Refusal) -> UsirError {
             matrix_codes::PEER_KEY_CHANGED,
             "the peer does not have the registered master key",
         ),
+        Refusal::Paused => pause::under_way(),
         Refusal::NotARecipient | Refusal::Unreadable => UsirError::internal(refusal.to_string()),
     }
 }
@@ -827,6 +910,7 @@ impl MatrixGateway for MatrixClient {
         }
         let response = login.send().await.map_err(|e| sdk("log in", e))?;
         self.rules.set_own_user(response.user_id);
+        self.answer_room_key_requests().await;
         self.session()
             .ok_or_else(|| UsirError::internal("no session after login"))
     }
@@ -853,6 +937,7 @@ impl MatrixGateway for MatrixClient {
             .await
             .map_err(|e| sdk("restore session", e))?;
         self.rules.set_own_user(user_id);
+        self.answer_room_key_requests().await;
         Ok(())
     }
 
@@ -868,15 +953,26 @@ impl MatrixGateway for MatrixClient {
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
-        let _one_at_a_time = self.sync_lock.lock().await;
+        let mut room_list = self.room_list.lock().await;
+        // Without a clock the time stands still: compared once.
+        let now = || self.history.now().unwrap_or(Timestamp::UNIX_EPOCH);
         let since = self.sync_token().await?;
-        let followed = self
+        let followed: HashSet<OwnedRoomId> = self
             .client
             .joined_rooms()
             .into_iter()
             .filter(|room| room.is_state_fully_synced())
             .map(|room| room.room_id().to_owned())
             .collect();
+        let unlisted = if room_list.is_due(now()) {
+            self.unlisted_rooms(&followed).await
+        } else {
+            None
+        };
+        let timeout = match &unlisted {
+            Some(rooms) if !rooms.is_empty() => Duration::ZERO,
+            _ => timeout,
+        };
         let response = self
             .client
             .sync_once(SyncSettings::default().timeout(timeout))
@@ -890,10 +986,25 @@ impl MatrixGateway for MatrixClient {
             .map(|(room, timeline)| (&**room, &*timeline.events))
             .collect();
         self.note_sessions_used(&timelines).await?;
-        self.note_gaps(&response, since).await?;
+        self.note_gaps(&response, since.clone()).await?;
         let senders = self.senders(&timelines, &response.to_device).await?;
-        let mut items = convert::sync_items(own_user.as_str(), &response, &followed, &senders);
-        items.retain(|item| self.passes_key_rule(item, &own_user));
+        let mut items = convert::sync_items(own_user.as_str(), &response, &followed, since.as_deref(), &senders);
+        items.retain(|item| match item {
+            SyncItem::Timeline(event) | SyncItem::State(event) => self.shows(event, &own_user),
+            _ => true,
+        });
+        for room in unlisted.iter().flatten() {
+            if rooms.iter_all_room_ids().any(|known| known == room) {
+                continue;
+            }
+            self.base
+                .room_left(room)
+                .await
+                .map_err(|e| UsirError::internal(format!("note that a room is gone: {e}")))?;
+            let room_id = RoomId::new(room.as_str());
+            items.push(SyncItem::Gone { room_id });
+        }
+        room_list.synced(now(), unlisted.is_some());
         items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
@@ -1007,7 +1118,21 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
-        self.room(room)?.leave().await.map_err(|e| sdk("leave", e))
+        let room = self.room(room)?;
+        match room.leave().await {
+            // Nothing is left to leave: the server has deleted the room. The
+            // SDK takes only a refusal as that.
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|answer| answer.status_code.as_u16() == 404) =>
+            {
+                self.base
+                    .room_left(room.room_id())
+                    .await
+                    .map_err(|e| UsirError::internal(format!("leave: {e}")))
+            }
+            left => left.map_err(|e| sdk("leave", e)),
+        }
     }
 
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
@@ -1099,7 +1224,7 @@ impl MatrixGateway for MatrixClient {
         let senders = self.senders(&timeline, &[]).await?;
         let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event, &senders)
             .ok_or_else(|| UsirError::internal("the server sent an event that cannot be read"))?;
-        if !self.passes_key_rule(&SyncItem::Timeline(event.clone()), &own_user) {
+        if !self.shows(&event, &own_user) {
             return Err(UsirError::new(
                 ErrorKind::NotFound,
                 codes::M_NOT_FOUND,
@@ -1107,6 +1232,41 @@ impl MatrixGateway for MatrixClient {
             ));
         }
         Ok(event)
+    }
+
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        let own_user = self.own_user()?;
+        let sdk_room = self.room(room)?;
+        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
+        let mut options = MessagesOptions::backward().from(gap.from.as_str());
+        options.to = gap.to.clone();
+        options.limit = u32::try_from(limit).unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE).into();
+        let page = sdk_room
+            .messages(options)
+            .await
+            .map_err(|e| match e.as_client_api_error() {
+                Some(answer) if answer.status_code.as_u16() == 400 => UsirError::new(
+                    ErrorKind::NotFound,
+                    matrix_codes::GAP_REFUSED,
+                    "the server does not take the gap any more",
+                ),
+                _ => sdk("fill a gap", e),
+            })?;
+        let timeline = [(sdk_room.room_id(), page.chunk.as_slice())];
+        self.note_sessions_used(&timeline).await?;
+        let senders = self.senders(&timeline, &[]).await?;
+        let room_id = sdk_room.room_id().to_owned();
+        let events = page.chunk.iter().rev();
+        let mut events: Vec<RoomEvent> = events
+            .filter_map(|event| convert::room_event(&room_id, event, &senders))
+            .collect();
+        // Nothing comes before the creation of the room.
+        let end = page
+            .end
+            .filter(|end| *end != gap.from && events.first().is_none_or(|event| event.event_type != "m.room.create"));
+        events.retain(|event| self.shows(event, &own_user));
+        let left = end.map(|from| Gap { from, to: gap.to }.to_text());
+        Ok(GapPage { events, left })
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -1209,6 +1369,9 @@ impl MatrixGateway for MatrixClient {
         match self.rules.rule(room.room_id()) {
             None => return Err(refusal_error(Refusal::NoRule)),
             Some(_) if encrypted => {
+                if self.pause.is_paused() {
+                    return Err(pause::under_way());
+                }
                 check_encryptable(event_type, &content)?;
                 self.check_key_rule(&room).await?;
             }
@@ -1446,33 +1609,11 @@ impl CryptoGateway for MatrixClient {
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
-        let own_user = self.own_user()?;
-        let encryption = self.client.encryption();
-        // The server has the truth: another device may have set it up.
-        let identity = encryption
-            .request_user_identity(&own_user)
-            .await
-            .map_err(|e| sdk("query own identity", e))?;
-        // The private keys count only when they are those of the keys the
-        // server shows now.
-        let private = self
-            .crypto_store
-            .load_identity()
-            .await
-            .map_err(|e| UsirError::internal(format!("read the private cross-signing keys: {e}")))?;
-        let has_private_keys = match private {
-            Some(private) if private.status().await.is_complete() => self.recovery()?.is_current(&private).await?,
-            _ => false,
-        };
-        let device = encryption
-            .get_own_device()
-            .await
-            .map_err(|e| UsirError::internal(format!("read own device: {e}")))?;
-        Ok(OwnCrossSigning {
-            master_key: identity.as_ref().and_then(master_key),
-            has_private_keys,
-            device_signed: device.is_some_and(|d| d.is_cross_signed_by_owner()),
-        })
+        self.recovery()?.own_cross_signing().await
+    }
+
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.recovery()?.held_master_key().await
     }
 
     async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
@@ -1532,7 +1673,7 @@ impl CryptoGateway for MatrixClient {
         let identity = self.identity(&parse_user(user)?).await?;
         Ok(PeerCrossSigning {
             master_key: identity.as_ref().and_then(master_key),
-            verified: identity.is_some_and(|i| i.is_verified()),
+            verified: !self.pause.is_paused() && identity.is_some_and(|i| i.is_verified()),
         })
     }
 
@@ -1546,7 +1687,7 @@ impl CryptoGateway for MatrixClient {
             .map_err(|e| sdk("query identity", e))?;
         Ok(PeerCrossSigning {
             master_key: identity.as_ref().and_then(master_key),
-            verified: identity.is_some_and(|i| i.is_verified()),
+            verified: !self.pause.is_paused() && identity.is_some_and(|i| i.is_verified()),
         })
     }
 
@@ -1556,6 +1697,11 @@ impl CryptoGateway for MatrixClient {
 
     async fn recovery_state(&self) -> Result<RecoveryState> {
         self.recovery()?.state().await
+    }
+
+    async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        self.own_user()?;
+        recovery::default_key_id(&self.client).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
@@ -1581,10 +1727,6 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.reset_backup(recovery).await
     }
 
-    async fn delete_other_key_backups(&self) -> Result<()> {
-        self.recovery()?.delete_other_backups().await
-    }
-
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         self.recovery()?.app_secret(recovery, name).await
     }
@@ -1593,45 +1735,91 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.set_app_secret(recovery, name, value).await
     }
 
-    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
-        self.recovery()?.set_app_secret_under(recovery, name, value).await
-    }
-
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
         self.recovery()?.master_secret(recovery).await
     }
 
-    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
-        self.recovery()?.add_key(current, new).await
+    async fn prepare_key_rotation(
+        &self,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+        chain: &canonical_json::Value,
+    ) -> Result<KeyRotationPrepared> {
+        self.recovery()?.prepare(current, new, chain).await
+    }
+
+    async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        self.recovery()?.rotation_chain(recovery).await
+    }
+
+    async fn pause_for_key_rotation(&self) -> Result<()> {
+        let recovery = self.recovery()?;
+        self.pause.begin(self.crypto_store.as_ref()).await?;
+        self.answer_room_key_requests().await;
+        recovery.let_upload_end(self.clock.as_deref()).await;
+        Ok(())
+    }
+
+    async fn resume_after_key_rotation(&self) -> Result<()> {
+        self.own_user()?;
+        self.pause.end(self.crypto_store.as_ref()).await?;
+        self.answer_room_key_requests().await;
+        Ok(())
+    }
+
+    fn paused_for_key_rotation(&self) -> Result<bool> {
+        self.own_user()?;
+        Ok(self.pause.is_paused())
+    }
+
+    async fn abandon_key_rotation(&self, new: &RecoverySecret) -> Result<()> {
+        let recovery = self.recovery()?;
+        let key = recovery.key_to_abandon(new).await?;
+        self.resume_after_key_rotation().await?;
+        match key {
+            Some(key) => recovery.abandon_key(&key).await,
+            None => Ok(()),
+        }
     }
 
     async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
         self.recovery()?.set_default(new).await
     }
 
-    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
-        self.recovery()?.remove_others(recovery).await
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+        self.recovery()?.create_default(secret).await
     }
 
-    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+    async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
+        let new = PendingReset::new(self.own_user()?);
+        let master_key = new.master_key();
+        let mut pending = self.pending_reset.lock().await;
+        self.pause.note_reset(self.crypto_store.as_ref(), &master_key).await?;
+        *pending = Some(new);
+        Ok(master_key)
+    }
+
+    async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
         self.own_user()?;
         let mut pending = self.pending_reset.lock().await;
-        // Another start replaces the keys that wait.
-        if let Some(earlier) = pending.take() {
-            earlier.cancel().await;
+        let new = pending.as_mut().ok_or_else(reset::not_started)?;
+        let outcome = new.submit(&self.client).await?;
+        if outcome == CrossSigningReset::Done {
+            self.take_reset_keys(&mut pending).await?;
         }
-        let (outcome, waiting) = reset::start(&self.client).await?;
-        *pending = waiting;
         Ok(outcome)
     }
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
-        let own_user = self.own_user()?;
+        self.own_user()?;
         let mut pending = self.pending_reset.lock().await;
-        let waiting = pending.as_ref().ok_or_else(reset::not_started)?;
-        reset::finish(waiting, &own_user, credential).await?;
-        *pending = None;
-        Ok(())
+        let new = pending.as_ref().ok_or_else(reset::not_started)?;
+        new.finish(&self.client, credential).await?;
+        self.take_reset_keys(&mut pending).await
+    }
+
+    async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        self.recovery()?.store_cross_signing_keys(recovery, master_key).await
     }
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
@@ -1642,6 +1830,11 @@ impl CryptoGateway for MatrixClient {
                 .map_err(|e| sdk("discard the outbound room key", e))?;
         }
         Ok(())
+    }
+
+    async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
+        let synced = self.sync_token().await?.is_some();
+        self.recovery()?.finish_rotation(recovery, synced).await
     }
 }
 

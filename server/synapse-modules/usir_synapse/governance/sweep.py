@@ -23,10 +23,12 @@ communities of a third server both stay, neither of them is this server's to rem
 The events say that a block is the reason, and whether of the server or of the community
 (``causes``), so the app can tell the user.
 
-Synapse's list names no creator for a room it first knew from an invite, also once the
-invite was accepted; the sweep then goes by the room's create event. Invites held from
-before the block are left alone: nobody here knows who created a room this server only
-has an invite to, and accepting one is checked by the guards.
+Who created a room is what its create event says. Synapse's list has a creator too, but
+that is no evidence: Synapse writes it down when a server answers a join, before it checks
+the answer, and never corrects it. So a server that lets a join fail can put any name
+there, for a room it has nothing to do with. Invites held from before the block are left
+alone: nobody here knows who created a room this server only has an invite to, and
+accepting one is checked by the guards.
 
 The sweep runs in the background after an entry is added to either list and once a
 day. It is safe to run again: the pages are offsets, so a room created meanwhile can be
@@ -46,7 +48,7 @@ from usir_synapse.common.error_codes import (
     USIR_GOVERNANCE_COMMUNITY_BLOCKED,
     USIR_GOVERNANCE_SERVER_BLOCKED,
 )
-from usir_synapse.common.service import RoomPage, RoomSummary
+from usir_synapse.common.service import RoomPage
 from usir_synapse.governance.guard import server_of
 from usir_synapse.governance.removals import Removals
 
@@ -151,36 +153,44 @@ class Sweep:
                 if room.joined_local_members <= 0:
                     continue
                 try:
-                    if room.creator == self._service_user_id:
-                        if servers and self._removals is not None:
-                            removals = await self._removals.run(room.room_id)
-                            result.removed += removals.removed
-                            result.failed += removals.failed
-                    elif communities is not None and await communities.blocks_now(room.room_id):
-                        members = await self._admin.room_members(room.room_id)
-                        code = USIR_GOVERNANCE_COMMUNITY_BLOCKED
-                        await self._leave_all(room.room_id, members, code, result)
-                    elif servers:
-                        await self._room(room, result)
+                    await self._room(room.room_id, servers, communities, result)
                 except Exception as e:  # deleted since it was listed, for one
                     result.failed += 1
                     logger.warning("could not look at a room after a block (%s)", type(e).__name__)
             start = page.next_start
         return result
 
-    async def _room(self, room: RoomSummary, result: SweepResult) -> None:
-        creator = room.creator or await self._creator_of(room.room_id)
-        if creator is None:
+    async def _room(
+        self,
+        room_id: str,
+        servers: bool,
+        communities: CommunityRooms | None,
+        result: SweepResult,
+    ) -> None:
+        """One room that this server's users are in; ``servers``: servers are blocked,
+        ``communities``: so are communities."""
+        creator = await self._creator_of(room_id)
+        if creator == self._service_user_id:
+            if servers and self._removals is not None:
+                removals = await self._removals.run(room_id)
+                result.removed += removals.removed
+                result.failed += removals.failed
+            return
+        if communities is not None and await communities.blocks_now(room_id):
+            members = await self._admin.room_members(room_id)
+            await self._leave_all(room_id, members, USIR_GOVERNANCE_COMMUNITY_BLOCKED, result)
+            return
+        if not servers or creator is None:
             return
         if self._is_blocked(server_of(creator)):
-            members = await self._admin.room_members(room.room_id)
+            members = await self._admin.room_members(room_id)
         elif self._is_mine(creator):
-            members = await self._admin.room_members(room.room_id)
+            members = await self._admin.room_members(room_id)
             if not any(self._is_blocked(server_of(m)) for m in members):
                 return
         else:
             return
-        await self._leave_all(room.room_id, members, USIR_GOVERNANCE_SERVER_BLOCKED, result)
+        await self._leave_all(room_id, members, USIR_GOVERNANCE_SERVER_BLOCKED, result)
 
     async def _leave_all(
         self, room_id: str, members: list[str], errcode: str, result: SweepResult

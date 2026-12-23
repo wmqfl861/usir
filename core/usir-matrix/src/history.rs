@@ -46,6 +46,7 @@ use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use serde_json::{Value, json};
+use usir_types::matrix::TimelineGap;
 use usir_types::{Clock, MasterKey, Timestamp};
 
 use crate::key_rules::{Refusal, master_key_of};
@@ -161,6 +162,29 @@ pub(crate) struct Gap {
     pub(crate) to: Option<String>,
 }
 
+impl Gap {
+    /// The gap as whoever keeps the messages of the room stores it.
+    pub(crate) fn to_text(&self) -> TimelineGap {
+        TimelineGap::new(self.to_json().to_string())
+    }
+
+    /// The gap behind such a text; `None` for any other text.
+    pub(crate) fn from_text(text: &TimelineGap) -> Option<Self> {
+        Self::from_json(&serde_json::from_str(text.as_str()).ok()?)
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "from": self.from, "to": self.to })
+    }
+
+    fn from_json(json: &Value) -> Option<Self> {
+        Some(Self {
+            from: json.get("from")?.as_str()?.to_owned(),
+            to: json.get("to").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+}
+
 /// What paging back through a gap does after a page.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AfterPage {
@@ -203,25 +227,14 @@ async fn load_gaps(store: &DynCryptoStore, room: &RoomId) -> Result<Vec<Gap>, Cr
     let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(Vec::new());
     };
-    Ok(items
-        .iter()
-        .filter_map(|item| {
-            Some(Gap {
-                from: item.get("from")?.as_str()?.to_owned(),
-                to: item.get("to").and_then(Value::as_str).map(str::to_owned),
-            })
-        })
-        .collect())
+    Ok(items.iter().filter_map(Gap::from_json).collect())
 }
 
 async fn store_gaps(store: &DynCryptoStore, room: &RoomId, gaps: &[Gap]) -> Result<(), CryptoStoreError> {
     if gaps.is_empty() {
         return store.remove_custom_value(&gaps_key(room)).await;
     }
-    let items: Vec<Value> = gaps
-        .iter()
-        .map(|gap| json!({ "from": gap.from, "to": gap.to }))
-        .collect();
+    let items = gaps.iter().map(Gap::to_json).collect();
     store
         .set_custom_value(&gaps_key(room), Value::Array(items).to_string().into_bytes())
         .await
@@ -275,6 +288,26 @@ pub(crate) fn check_invitee(user: &UserId, identity: Option<&UserIdentityData>) 
         return Err(CryptoStoreError::backend(Refusal::PeerKey));
     }
     Ok(())
+}
+
+tokio::task_local! {
+    /// This task imports room keys that say nothing about when they were
+    /// used.
+    static IMPORTING: ();
+}
+
+/// Runs `import`, which stores room keys from an old key backup or a file.
+/// They get no time of use from it, as those from the current key backup get
+/// none: matrix-sdk keeps the sender data of a session from a key bundle when
+/// it takes an earlier message index for it, and the crypto store wrapper
+/// would take it for one that came in a bundle just now.
+pub(crate) async fn importing<F: Future>(import: F) -> F::Output {
+    IMPORTING.scope((), import).await
+}
+
+/// Whether this task runs within [`importing`].
+pub(crate) fn is_importing() -> bool {
+    IMPORTING.try_with(|()| ()).is_ok()
 }
 
 /// Ends a history invite's cutoff when dropped, also when the invite fails
@@ -445,6 +478,16 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_comes_back_from_its_text() {
+        for gap in [gap("p1", None), gap("p2", Some("s1"))] {
+            assert_eq!(Gap::from_text(&gap.to_text()), Some(gap));
+        }
+        for text in ["", "p1", "[]", r#"{"to":"s1"}"#, r#"{"from":1}"#] {
+            assert_eq!(Gap::from_text(&TimelineGap::new(text)), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_oldest_gaps_merge_beyond_the_limit() {
         usir_testkit::block_on(async {
             let store = MemoryStore::new().into_crypto_store();
@@ -507,7 +550,8 @@ mod tests {
     async fn a_history_invite_sees_only_the_expected_identity() {
         let inner = MemoryStore::new().into_crypto_store();
         let rules = Arc::new(KeyRules::default());
-        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, Arc::new(History::new(None)));
+        let history = Arc::new(History::new(None));
+        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, history, Arc::default(), Arc::default());
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;
         let erins = show_new_identity(&inner, &erin).await;

@@ -30,6 +30,13 @@ export class ApiError extends Error {
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+/** An answer that is a file (viewMedia). */
+export interface FileAnswer {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** The report the module kept it for; null when it is the file as it is now. */
+  keptFor: string | null;
+}
+
 export class AdminApi {
   readonly #fetch: Fetch;
 
@@ -38,15 +45,40 @@ export class AdminApi {
   }
 
   async call<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    return (await readJson(await this.#send(method, path, body))) as T;
+  }
+
+  /** An answer that is a file; an aborted ``signal`` ends the transfer. */
+  async file(path: string, body: unknown, signal: AbortSignal): Promise<FileAnswer> {
+    const response = await this.#send("POST", path, body, signal);
+    try {
+      return {
+        bytes: new Uint8Array(await response.arrayBuffer()),
+        keptFor: response.headers.get("Usir-Kept-For-Report"),
+      };
+    } catch {
+      throw new ApiError(0, "NETWORK"); // it broke off
+    }
+  }
+
+  async #send(
+    method: Method,
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const init: RequestInit = {
       method,
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
-      headers: { Accept: "application/json" },
+      headers: { Accept: signal === undefined ? "application/json" : "*/*" },
     };
+    if (signal !== undefined) {
+      init.signal = signal;
+    }
     if (body !== undefined || (method !== "GET" && method !== "DELETE")) {
-      init.headers = { Accept: "application/json", "Content-Type": "application/json" };
+      init.headers = { ...init.headers, "Content-Type": "application/json" };
       init.body = JSON.stringify(body ?? { v: 1 });
     }
     let response: Response;
@@ -55,16 +87,15 @@ export class AdminApi {
     } catch {
       throw new ApiError(0, "NETWORK");
     }
-    const data = await readJson(response);
     if (!response.ok) {
-      const { errcode, error: _message, ...params } = data;
+      const { errcode, error: _message, ...params } = await readJson(response);
       throw new ApiError(
         response.status,
         typeof errcode === "string" ? errcode : "M_UNKNOWN",
         params,
       );
     }
-    return data as T;
+    return response;
   }
 }
 

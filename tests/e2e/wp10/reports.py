@@ -11,22 +11,30 @@ the Megolm messages are made inside the hs1 container (megolm_sender.py), which 
 code of this checkout. The admin session comes from a one-time login link; neither is
 printed, nor is a message key. Every account is new (a timestamp in the name).
 
-bob of hs2 has a listed community; alice of hs1 is in its chat channel. bob sends five
-end-to-end encrypted messages there, four of one Megolm session, the last of them an
-edit of the third, and a plain one. alice reports the community with the keys of the
-second and the third message and of the edit: hs1 opens those three, and shows what the
-third said before and after the edit. The messages around them do not open with these
-keys: she cites the first with the second's key and the one of the other session with
-the third's, and both fail. The plain message is read from hs1's copy. carol of hs2
+bob of hs2 has a listed community; alice of hs1 is in its chat channel. bob sends six
+end-to-end encrypted messages there, five of one Megolm session, the fourth of them an
+edit of the third and the fifth a picture, and a plain one. alice reports the community
+with the keys of the second and the third message, of the edit and of the picture: hs1
+opens those four, and shows what the third said before and after the edit. The messages
+around them do not open with these keys: she cites the first with the second's key and
+the one of the other session with the third's, and both fail. The plain message is read
+from hs1's copy. The opened picture message says where the encrypted picture is and what
+opens it; it is on hs2 only, and hs1's operator gets it from there. carol of hs2
 harasses alice in a private chat; alice reports her with a message of the chat and two
-direct messages, which stay unverified. hs1's operator sees the reports, the content
-only through decrypt, and resolves one; hs1's database and log hold neither the message
-keys nor the content.
+direct messages, which stay unverified. dave of hs1 sends alice a picture in a private
+chat and deletes it once she has reported it: no user gets it any more, but hs1 kept it
+with the report, so that its operator does, until they delete it. hs1's operator sees the
+reports, the content only through decrypt, and resolves one; hs1's database and log hold
+neither the message keys nor the content, the pictures' keys included.
 """
 
 import atexit
+import base64
 import datetime
+import hashlib
 import json
+import re
+import secrets
 import sys
 import time
 
@@ -39,16 +47,23 @@ from devenv import (
     arrives,
     community,
     compose,
+    confirm_file,
+    download,
     join,
     login,
     logs,
+    look,
+    look_kept,
     megolm_session,
     need,
     psql,
     put_state,
+    redact,
     req,
     send,
     send_encrypted,
+    upload,
+    upload_for_chat,
     wait_healthy,
 )
 
@@ -70,6 +85,27 @@ def admin(method, path, body=None):
 
 def got(st, res):
     return f"http {st} {res.get('errcode')}"
+
+
+def b64(data):
+    return base64.b64encode(data).decode().rstrip("=")
+
+
+def encrypted_file(uri, stored):
+    """What a message says of its encrypted file: where it is and what opens it."""
+    return {
+        "v": "v2",
+        "url": uri,
+        "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": True,
+            "k": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("="),
+            "key_ops": ["encrypt", "decrypt"],
+        },
+        "iv": b64(secrets.token_bytes(8) + bytes(8)),
+        "hashes": {"sha256": b64(hashlib.sha256(stored).digest())},
+    }
 
 
 def report(body, token):
@@ -94,14 +130,26 @@ for room in (space, chat):
 bodies = [f"第一条 {tag}", f"第二条辱骂 {tag}", f"第三条辱骂 {tag}"]
 edited, elsewhere = f"第三条改过了 {tag}", f"另一批 {tag}"
 new_content = {"msgtype": "m.text", "body": edited}
+# A picture as it lies on the server, encrypted. What is in it, the operator's page finds
+# out (browser/governance.mjs); here it is any bytes.
+picture = secrets.token_bytes(50_000)
+picture_uri = upload(HS2, bob, picture, "application/octet-stream")
+picture_file = encrypted_file(picture_uri, picture)
+picture_key = picture_file["key"]["k"]
 first = megolm_session(
-    chat, [*bodies, {"msgtype": "m.text", "body": f"* {edited}", "m.new_content": new_content}]
+    chat,
+    [
+        *bodies,
+        {"msgtype": "m.text", "body": f"* {edited}", "m.new_content": new_content},
+        {"msgtype": "m.image", "body": "dot.png", "file": picture_file},
+    ],
 )
 other = megolm_session(chat, [elsewhere])
 encrypted = [send_encrypted(HS2, bob, chat, first, i) for i in range(3)]
 edit = {"rel_type": "m.replace", "event_id": encrypted[2]}
 encrypted.append(send_encrypted(HS2, bob, chat, first, 3, relates_to=edit))
 encrypted.append(send_encrypted(HS2, bob, chat, other, 0))
+encrypted.append(send_encrypted(HS2, bob, chat, first, 4))
 plain = send(HS2, bob, chat, f"明文广告 {tag}")
 own = send(HS1, alice, chat, f"alice 自己的 {tag}")
 need(
@@ -109,10 +157,10 @@ need(
     200 if all(arrives(HS1, alice, chat, e) for e in [*encrypted, plain]) else 0,
     {},
 )
-# The key alice hands over for each. For the first and the last, which she does not mean
-# to open, those of messages next to them.
-second_key, third_key, edit_key = first["message_keys"][1:]
-keys = [second_key, second_key, third_key, edit_key, third_key]
+# The key alice hands over for each. For the first and the one of the other session, which
+# she does not mean to open, those of messages next to them.
+second_key, third_key, edit_key, image_key = first["message_keys"][1:]
+keys = [second_key, second_key, third_key, edit_key, third_key, image_key]
 comment = f"群主在群里骂人 {tag}"
 
 # The reporter's own event cannot be cited.
@@ -158,8 +206,8 @@ check("alice's report of the community is taken", st == 200, got(st, res))
 report_id = res.get("report_id", "")
 statuses = [(e.get("event_id"), e.get("status")) for e in res.get("evidence", [])]
 check(
-    "the messages whose keys she handed over are verified, the edit too",
-    statuses[1:4] == [(e, "verified") for e in encrypted[1:4]],
+    "the messages whose keys she handed over are verified, the edit and the picture too",
+    [*statuses[1:4], *statuses[5:6]] == [(e, "verified") for e in [*encrypted[1:4], encrypted[5]]],
     statuses,
 )
 check(
@@ -167,7 +215,7 @@ check(
     statuses[0] == (encrypted[0], "failed") and statuses[4] == (encrypted[4], "failed"),
     statuses,
 )
-check("the plain message is read from hs1's copy", statuses[5:] == [(plain, "verified")], statuses)
+check("the plain message is read from hs1's copy", statuses[6:] == [(plain, "verified")], statuses)
 check(
     "recipients: hs1, bob's server and the directory",
     res.get("recipients")
@@ -186,20 +234,20 @@ check(
     "the operator sees the report, the reporter and the results",
     details.get("reporter") == alice_id
     and details.get("comment") == comment
-    and details.get("verified_count") == 4
+    and details.get("verified_count") == 5
     and details.get("listed") is True,
     got(st, res),
 )
 failures = [e.get("failure") for e in details.get("evidence", [])]
 check(
     "why they failed: bad_mac",
-    failures == ["bad_mac", None, None, None, "bad_mac", None],
+    failures == ["bad_mac", None, None, None, "bad_mac", None, None],
     failures,
 )
 check(
     "the details hold no content and no key",
     all("content" not in e for e in details.get("evidence", []))
-    and not any(k in json.dumps(details) for k in keys),
+    and not any(k in json.dumps(details) for k in [*keys, picture_key]),
     "content or key in the details",
 )
 st, res = admin("POST", f"/reports/{report_id}/decrypt")
@@ -207,15 +255,35 @@ contents = [e.get("content", {}) for e in res.get("evidence", [])] if st == 200 
 shown = [c.get("body") for c in contents]
 check(
     "decrypt shows what bob sent, and nothing of the two that failed",
-    shown == [None, bodies[1], bodies[2], f"* {edited}", None, f"明文广告 {tag}"],
+    shown == [None, bodies[1], bodies[2], f"* {edited}", None, "dot.png", f"明文广告 {tag}"],
     got(st, res),
 )
 check(
     "of the edited message, what it said before and after, and that one replaces the other",
-    len(contents) == 6
+    len(contents) == 7
     and contents[3].get("m.new_content") == new_content
     and contents[3].get("m.relates_to") == edit,
     got(st, res),
+)
+named = contents[5].get("file") if len(contents) == 7 else None
+check("of the picture, where it is and what opens it", named == picture_file, "another file object")
+answer = look(HS1, cookie, picture_uri)
+check(
+    "the operator learns that hs1 holds no copy of the picture",
+    answer == (404, "USIR_GOVERNANCE_MEDIA_NOT_HELD"),
+    answer,
+)
+answer = look(HS1, cookie, picture_uri, fetch=True)
+check(
+    "and has hs1 get it from hs2: the bytes whose hash the message names",
+    answer == picture,
+    answer if isinstance(answer, tuple) else "other bytes",
+)
+answer = look_kept(HS1, cookie, picture_uri, report_id=report_id)
+check(
+    "it was not kept with the report: hs1 did not hold it then",
+    answer == (picture, None),
+    answer if answer[0] != picture else answer[1],
 )
 st, res = admin("GET", f"/reports/{report_id}")
 check(
@@ -296,6 +364,70 @@ check(
     got(st, res),
 )
 
+# A picture in a private chat on hs1, which dave deletes once alice has reported it.
+dave, dave_id = login(HS1, f"dave{tag}")
+st, res = req(
+    HS1,
+    "POST",
+    "/_matrix/client/v3/createRoom",
+    {"preset": "trusted_private_chat", "is_direct": True, "invite": [dave_id]},
+    alice,
+)
+need("alice starts a private chat with dave", st, res)
+dave_room = res["room_id"]
+st, res = join(HS1, dave, dave_room, "hs1.usir.test")
+need("dave joins", st, res)
+photo = secrets.token_bytes(50_000)
+photo_uri, claim = upload_for_chat(HS1, dave, photo)
+photo_file = encrypted_file(photo_uri, photo)
+photo_session = megolm_session(
+    dave_room, [{"msgtype": "m.image", "body": "dot.png", "file": photo_file}]
+)
+photo_event = send_encrypted(HS1, dave, dave_room, photo_session, 0)
+confirm_file(HS1, dave, claim, dave_room, photo_event)
+[photo_key] = photo_session["message_keys"]
+keys += [photo_key, photo_file["key"]["k"]]
+cited = {"event_id": photo_event, "message_key": photo_key}
+st, res = report(
+    {
+        "v": 1,
+        "target": {"kind": "dm", "room_id": dave_room, "user_id": dave_id},
+        "reason": "harassment",
+        "evidence": [{"type": "megolm", "room_id": dave_room, "events": [cited]}],
+    },
+    alice,
+)
+photo_report = res.get("report_id", "")
+check(
+    "alice reports a picture that dave sent her",
+    st == 200 and [e.get("status") for e in res.get("evidence", [])] == ["verified"],
+    got(st, res),
+)
+check("she can load it, as it is encrypted", download(HS1, alice, photo_uri) == photo)
+redact(HS1, dave, dave_room, photo_event)
+for _ in range(60):
+    answer = download(HS1, alice, photo_uri)
+    if answer == 404:
+        break
+    time.sleep(0.5)
+check("dave deletes his message: nobody can load it any more", answer == 404)
+answers = [
+    look_kept(HS1, cookie, photo_uri, **asked)
+    for asked in ({"report_id": photo_report}, {"report_id": report_id}, {})
+]
+check(
+    "the operator still can, as it was kept with the report, and learns with which one",
+    answers == [(photo, photo_report)] * 3,
+    [kept_for for _, kept_for in answers],
+)
+st, res = admin("DELETE", f"/media/{photo_uri.removeprefix('mxc://')}")
+answer = look(HS1, cookie, photo_uri, report_id=photo_report)
+check(
+    "until the operator deletes it",
+    st == 200 and answer == (404, "M_NOT_FOUND"),
+    (got(st, res), answer if isinstance(answer, tuple) else "still there"),
+)
+
 # Resolving and the list.
 st, res = admin(
     "PUT",
@@ -333,19 +465,39 @@ rows = psql("hs1-db", "synapse", "synapse", "SELECT r::text FROM usir_governance
 check("hs1's database has the reports", report_id in rows and dm_report in rows, "rows missing")
 check(
     "hs1's database holds neither the message keys nor the content",
-    not any(s in rows for s in [*keys, *said]),
+    not any(s in rows for s in [*keys, picture_key, *said]),
     "key or content stored in the clear",
 )
+stored = compose("exec", "-T", "hs1", "ls", "/data/media_store/usir_reports").split()
+rows = psql("hs1-db", "synapse", "synapse", "SELECT file_id FROM usir_governance_report_files")
+check(
+    "hs1's media store holds the kept files that its database has, and nothing else beside them",
+    sorted(stored) == sorted(re.findall(r"\b[0-9a-f]{32}\b", rows)),
+    f"{len(stored)} files",
+)
 log = logs("hs1", started)
-check("hs1's log records the reports", f"report {report_id} taken: 6 evidence entries" in log, "")
+check("hs1's log records the reports", f"report {report_id} taken: 7 evidence entries" in log, "")
+check(
+    "and how many files it kept, not which",
+    f"report {photo_report} names 1 files: 1 are here, 1 kept" in log
+    and f"report {report_id} names 1 files: 0 are here, 0 kept" in log,
+    "",
+)
 check(
     "hs1's log has no key, content, comment or note",
-    not any(s in log for s in [*keys, *said, comment, f"已转交 {tag}"]),
+    not any(s in log for s in [*keys, picture_key, *said, comment, f"已转交 {tag}"]),
     "found in the log",
 )
 check(
     "hs1's log has the operator's actions",
-    f"report.view_evidence {report_id}" in log and f"report.resolve {dm_report}" in log,
+    all(
+        action in log
+        for action in (
+            f"report.view_evidence {report_id}",
+            f"media.view {picture_uri}",
+            f"report.resolve {dm_report}",
+        )
+    ),
     "",
 )
 

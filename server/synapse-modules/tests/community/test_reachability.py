@@ -160,6 +160,17 @@ def test_requests_during_a_probe_wait_for_it() -> None:
     assert probes.calls == [HS2]
 
 
+def test_a_crowd_during_a_probe_is_answered() -> None:
+    """The members of a big community when its server is down. With a lock that they took
+    in turn, the first hundred were answered and nobody after them until a restart."""
+    server, probes = probed()
+    probes.pending = defer.Deferred()
+    waiting = [started(request(server, HS2, f"member{i}")) for i in range(500)]
+    probes.pending.callback(False)
+    assert [resolve(d)[0] for d in waiting] == [200] * 500
+    assert probes.calls == [HS2]
+
+
 def test_servers_this_server_does_not_deal_with_are_not_probed() -> None:
     server, probes = probed()
     policy = FakePolicy()

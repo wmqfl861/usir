@@ -12,31 +12,51 @@
 #![cfg(feature = "devserver")]
 
 use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
-use std::path::Path;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
 use matrix_sdk::ruma::api::client::to_device::send_event_to_device;
+use matrix_sdk::ruma::events::EventContentFromType;
+use matrix_sdk::ruma::events::secret::request::SecretName;
+use matrix_sdk::ruma::events::secret_storage::key::SecretStorageKeyEventContent;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId as RumaDeviceId, OwnedDeviceId, OwnedRoomId, OwnedUserId, TransactionId};
+use matrix_sdk::{SqliteCryptoStore, SqliteStoreConfig};
+use matrix_sdk_base::crypto::secret_storage::SecretStorageKey;
+use matrix_sdk_base::crypto::store::types::{BackupDecryptionKey, Changes, SecretsInboxItem};
+use matrix_sdk_base::crypto::store::{DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::{Curve25519PublicKey, Curve25519SecretKey};
-use matrix_sdk_base::crypto::{CollectStrategy, EncryptionSettings, OlmMachine};
+use matrix_sdk_base::crypto::{CollectStrategy, EncryptionSettings, LocalTrust, OlmMachine, OlmMachineBuilder};
 use serde_json::{Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
+use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
-use usir_types::crypto::ReauthCredential;
-use usir_types::matrix::SyncItem;
-use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId, UserId};
+use usir_types::clock::timeout;
+use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoverySecret};
+use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, TimelineGap, codes};
+use usir_types::{
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
+    canonical_json,
+};
+
+/// The directory and the key of a client's stores.
+type Store = (PathBuf, [u8; 32]);
 
 struct SynapseHarness {
     server: DevServer,
     dir: tempfile::TempDir,
     next: AtomicU64,
+    /// Where each device keeps its stores, for a restart.
+    stores: Mutex<HashMap<DeviceId, Store>>,
     /// The accounts of `new_reauth_account`, for their second verifications.
     google: Mutex<HashMap<UserId, GoogleAccount>>,
 }
@@ -51,7 +71,8 @@ impl SynapseHarness {
             server,
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(0),
-            google: Mutex::new(HashMap::new()),
+            stores: Mutex::default(),
+            google: Mutex::default(),
         }
     }
 
@@ -71,10 +92,45 @@ impl SynapseHarness {
             .await
             .expect("log in");
         assert_eq!(session.device_id, login.device_id, "the device of the login result");
+        self.stores
+            .lock()
+            .expect("the stores")
+            .insert(session.device_id, (dir, key));
         TestAccount::new(Arc::new(client))
     }
 
-    fn new_store(&self) -> (std::path::PathBuf, [u8; 32]) {
+    fn store_of(&self, account: &TestAccount) -> Store {
+        let stores = self.stores.lock().expect("the stores");
+        stores.get(&account.device_id()).cloned().expect("a device of this run")
+    }
+
+    /// A second look at the crypto store that the device of `account` has
+    /// open, by itself and as a crypto machine.
+    async fn crypto_store(&self, account: &TestAccount) -> (Arc<DynCryptoStore>, OlmMachine) {
+        let (dir, key) = self.store_of(account);
+        let config = SqliteStoreConfig::new(&dir).key(Some(&key));
+        let store = SqliteCryptoStore::open_with_config(&config).await;
+        let store = store.expect("open the crypto store").into_crypto_store();
+        let user: OwnedUserId = account.user_id.as_str().try_into().expect("a user ID");
+        let machine = OlmMachineBuilder::new(&user, account.device_id().as_str().into())
+            .with_crypto_store(Arc::clone(&store))
+            .build()
+            .await;
+        (store, machine.expect("open the crypto machine"))
+    }
+
+    /// The to-device messages that wait for `receiver` on the server.
+    async fn waiting_to_device(&self, receiver: &TestAccount) -> Vec<Value> {
+        let token = receiver.matrix.session().expect("session").access_token;
+        // A sync without `since` acknowledges nothing, so the messages stay
+        // for the receiver's own sync. The filter leaves out the rooms.
+        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
+        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
+        sync["to_device"]["events"].as_array().cloned().unwrap_or_default()
+    }
+
+    fn new_store(&self) -> Store {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).expect("random store key");
@@ -123,6 +179,15 @@ impl MatrixHarness for SynapseHarness {
         ReauthCredential::new(credential)
     }
 
+    async fn delete_room(&self, member: &TestAccount, room: &RoomId) {
+        let token = member.matrix.session().expect("session").access_token;
+        self.server.delete_room(room, &token).await.expect("delete the room");
+    }
+
+    async fn refused_gap(&self) -> TimelineGap {
+        TimelineGap::new(r#"{"from":"nonsense","to":null}"#)
+    }
+
     async fn new_device(&self, account: &TestAccount) -> TestAccount {
         let localpart = account
             .user_id
@@ -136,12 +201,15 @@ impl MatrixHarness for SynapseHarness {
             .await
             .expect("development login of another device");
         assert!(!login.new_account, "the account exists");
-        let (dir, key) = self.new_store();
+        self.logged_in(&login).await
+    }
+
+    async fn restart(&self, account: TestAccount) -> TestAccount {
+        let session = account.matrix.session().expect("session");
+        let (dir, key) = self.store_of(&account);
+        drop(account);
         let client = self.client_in(&dir, &key).await;
-        client
-            .login_with_token(&login.login_token, &login.device_id)
-            .await
-            .expect("log in");
+        client.restore_session(session).await.expect("restore the session");
         TestAccount::new(Arc::new(client))
     }
 
@@ -166,11 +234,37 @@ impl MatrixHarness for SynapseHarness {
             .expect("write account data");
     }
 
+    async fn write_secret(
+        &self,
+        account: &TestAccount,
+        key_id: &str,
+        recovery: &RecoverySecret,
+        name: &str,
+        text: &str,
+    ) {
+        let RecoverySecret::Key(recovery) = recovery else {
+            panic!("the cases write secrets under recovery keys only");
+        };
+        let event_type = format!("m.secret_storage.key.{key_id}");
+        let description = self.account_data(account, &event_type).await.expect("the key");
+        let description = serde_json::value::to_raw_value(&description).expect("JSON");
+        let description = SecretStorageKeyEventContent::from_parts(&event_type, &description);
+        let description = description.expect("a description of a key");
+        let key = SecretStorageKey::from_account_data(recovery.expose(), description).expect("open the key");
+        let copy = key.encrypt(text.as_bytes().to_vec(), &SecretName::from(name));
+        let mut content = self
+            .account_data(account, name)
+            .await
+            .unwrap_or_else(|| json!({ "encrypted": {} }));
+        content["encrypted"][key_id] = serde_json::to_value(copy).expect("an encrypted secret");
+        self.put_account_data(account, name, content).await;
+    }
+
     async fn key_backup(&self, account: &TestAccount, version: Option<&str>) -> Option<KeyBackupVersion> {
         let token = account.matrix.session().expect("session").access_token;
         let path = match version {
             None => "/_matrix/client/v3/room_keys/version".to_owned(),
-            Some(version) => format!("/_matrix/client/v3/room_keys/version/{}", encode(version)),
+            Some(version) => key_backup_path(version),
         };
         match self.server.get_json(&path, &token).await {
             Ok(info) => Some(KeyBackupVersion {
@@ -200,11 +294,23 @@ impl MatrixHarness for SynapseHarness {
 
     async fn delete_key_backup(&self, account: &TestAccount, version: &str) {
         let token = account.matrix.session().expect("session").access_token;
-        let path = format!("/_matrix/client/v3/room_keys/version/{}", encode(version));
         self.server
-            .delete_json(&path, &token)
+            .delete_json(&key_backup_path(version), &token)
             .await
             .expect("delete the key backup version");
+    }
+
+    async fn swap_backup_key(&self, account: &TestAccount, version: &str) {
+        let token = account.matrix.session().expect("session").access_token;
+        let path = key_backup_path(version);
+        let mut info = self.server.get_json(&path, &token).await.expect("read the version");
+        let other = Curve25519PublicKey::from(&Curve25519SecretKey::new());
+        info["auth_data"]["public_key"] = json!(other.to_base64());
+        let body = json!({ "algorithm": info["algorithm"], "auth_data": info["auth_data"] });
+        self.server
+            .put_json(&path, &token, &body)
+            .await
+            .expect("change the version");
     }
 
     async fn send_plain_to_device(
@@ -276,29 +382,18 @@ impl MatrixHarness for SynapseHarness {
     }
 
     async fn check_to_device_encrypted(&self, receiver: &TestAccount, event_type: &str, plaintext: &str) {
-        let token = receiver.matrix.session().expect("session").access_token;
-        // A sync without `since` acknowledges nothing, so the messages stay
-        // for the receiver's own sync. The filter leaves out the rooms.
-        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
-        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
-        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
-        let events = sync["to_device"]["events"].as_array().cloned().unwrap_or_default();
+        let events = self.waiting_to_device(receiver).await;
         assert!(!events.is_empty(), "no to-device message is waiting for the receiver");
         for event in &events {
             assert_eq!(event["type"], "m.room.encrypted", "a to-device message in the clear");
         }
-        let waiting = sync["to_device"].to_string();
+        let waiting = Value::from(events).to_string();
         assert!(!waiting.contains(event_type), "the server sees the event type");
         assert!(!waiting.contains(plaintext), "the server has the plaintext");
     }
 
     async fn check_no_to_device_from(&self, receiver: &TestAccount, senders: &[&TestAccount]) {
-        let token = receiver.matrix.session().expect("session").access_token;
-        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
-        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
-        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
-        let events = sync["to_device"]["events"].as_array().cloned().unwrap_or_default();
-        for event in &events {
+        for event in &self.waiting_to_device(receiver).await {
             let sender = event["sender"].as_str().unwrap_or_default();
             assert!(
                 senders.iter().all(|s| s.user_id.as_str() != sender),
@@ -432,6 +527,11 @@ fn account_data_path(account: &TestAccount, event_type: &str) -> String {
     )
 }
 
+/// Where the server has version `version` of the key backup.
+fn key_backup_path(version: &str) -> String {
+    format!("/_matrix/client/v3/room_keys/version/{}", encode(version))
+}
+
 /// Percent-encodes everything but the unreserved characters.
 fn encode(text: &str) -> String {
     text.bytes()
@@ -503,7 +603,7 @@ fn declining_an_invite() {
         let harness = SynapseHarness::new();
         let alice = harness.new_account().await;
         let bob = harness.new_account().await;
-        let request = usir_types::matrix::CreateRoom {
+        let request = CreateRoom {
             invite: vec![bob.user_id.clone()],
             ..Default::default()
         };
@@ -558,5 +658,495 @@ fn profile_fields_across_servers() {
             .await
             .expect("read a field that is not set");
         assert_eq!(unset, None);
+    });
+}
+
+/// `account` with cross-signing and secret storage under a new recovery key.
+async fn enable_recovery(account: &TestAccount) -> RecoverySecret {
+    let crypto = &account.crypto;
+    crypto.bootstrap_cross_signing().await.expect("set up cross-signing");
+    let key = RecoverySecret::Key(crypto.generate_recovery_key().expect("a recovery key"));
+    crypto.enable_recovery(&key).await.expect("enable recovery");
+    key
+}
+
+/// Rounds of syncs that a room key request and its answer get.
+const REQUEST_ROUNDS: usize = 6;
+
+/// A phone of the account that misses a room key asks the others for it, and
+/// one that has it answers a phone that the account signed. Not while a key
+/// rotation pauses it, also after a restart: whoever has the old seed can
+/// have a phone signed (C7 `identity.md`, "停下的几件事").
+#[test]
+fn a_pause_answers_no_room_key_requests() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let key = enable_recovery(&alice).await;
+        let room = alice.matrix.create_room(CreateRoom::default()).await;
+        let room = room.expect("create a room");
+        alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        let rule = alice.matrix.set_key_rule(&room, KeyRule::Community).await;
+        rule.expect("set the key rule");
+        let content = json!({ "msgtype": "m.text", "body": "from before the phones" });
+        let sent = alice.matrix.send_message(&room, "m.room.message", content).await;
+        let sent = sent.expect("send a message");
+
+        // A new phone that the account signed comes across the message, for
+        // which it has no key. Answers whether its request came to `alice`,
+        // and whether the phone reads the message in the end.
+        let asks = async |alice: &TestAccount| {
+            let phone = harness.new_device(alice).await;
+            phone.crypto.recover(&key).await.expect("recover");
+            // `alice` learns that the phone is signed before it asks.
+            alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let mut asked = false;
+            for _ in 0..REQUEST_ROUNDS {
+                phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+                let seen = phone.matrix.event(&room, &sent).await.expect("fetch the message");
+                if matches!(seen.encryption, EventEncryption::Decrypted { .. }) {
+                    return (asked, true);
+                }
+                let waiting = harness.waiting_to_device(alice).await;
+                asked |= waiting.iter().any(|event| event["type"] == "m.room_key_request");
+                alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            }
+            (asked, false)
+        };
+        assert_eq!(asks(&alice).await, (true, true), "without a pause");
+        alice.crypto.pause_for_key_rotation().await.expect("pause");
+        let alice = harness.restart(alice).await;
+        assert_eq!(asks(&alice).await, (true, false), "during the pause");
+    });
+}
+
+/// What a [`Gateway`] does with an upload of room keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Uploads {
+    PassOn,
+    /// Nothing, until it is told something else.
+    Hold,
+    /// Answers that it failed.
+    Refuse,
+    /// Answers that the server took it, which never hears of it.
+    Swallow,
+}
+
+/// A way to the development server that passes every request on, except the
+/// uploads of room keys, with which it does as it is told.
+struct Gateway {
+    url: String,
+    state: Arc<GatewayState>,
+}
+
+struct GatewayState {
+    server: String,
+    /// What the first line of a request says when it is such an upload.
+    upload: &'static str,
+    uploads: Mutex<Uploads>,
+    told: Condvar,
+    /// How many uploads came that it did not pass on at once.
+    caught: AtomicU64,
+}
+
+impl Gateway {
+    fn to(homeserver_url: &str, upload: &'static str, uploads: Uploads) -> Self {
+        let server = homeserver_url.strip_prefix("http://").expect("plain HTTP");
+        let state = Arc::new(GatewayState {
+            server: server.trim_end_matches('/').to_owned(),
+            upload,
+            uploads: Mutex::new(uploads),
+            told: Condvar::new(),
+            caught: AtomicU64::new(0),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let shared = Arc::clone(&state);
+        thread::spawn(move || {
+            for client in listener.incoming().map_while(Result::ok) {
+                let state = Arc::clone(&shared);
+                thread::spawn(move || state.answer(client));
+            }
+        });
+        Self { url, state }
+    }
+
+    /// From now on it does `uploads`, also with those that it holds.
+    fn tell(&self, uploads: Uploads) {
+        *self.state.uploads.lock().expect("what to do") = uploads;
+        self.state.told.notify_all();
+    }
+
+    /// Waits until it has caught an upload.
+    async fn catches_one(&self) {
+        let caught = async {
+            while self.state.caught.load(Ordering::SeqCst) == 0 {
+                DevClock.sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let caught = timeout(&DevClock, Duration::from_secs(10), caught).await;
+        caught.expect("the upload goes out");
+    }
+}
+
+impl GatewayState {
+    /// Answers the one request of the connection `client`.
+    fn answer(&self, mut client: TcpStream) -> io::Result<()> {
+        let mut request = BufReader::new(client.try_clone()?);
+        let mut head = String::new();
+        request.read_line(&mut head)?;
+        let is_upload = head.contains(self.upload);
+        head.push_str("Connection: close\r\n");
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            if request.read_line(&mut header)? == 0 {
+                return Ok(());
+            }
+            let lower = header.to_ascii_lowercase();
+            if let Some(value) = lower.strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+            if !lower.starts_with("connection:") {
+                head.push_str(&header);
+            }
+            if header == "\r\n" {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        request.read_exact(&mut body)?;
+        let uploads = if is_upload { self.catch() } else { Uploads::PassOn };
+        let made_up = match uploads {
+            Uploads::PassOn | Uploads::Hold => None,
+            Uploads::Refuse => Some(("502 Bad Gateway", json!({ "errcode": "M_UNKNOWN", "error": "refused" }))),
+            Uploads::Swallow => Some(("200 OK", json!({ "etag": "1", "count": 1 }))),
+        };
+        if let Some((status, answer)) = made_up {
+            let answer = answer.to_string();
+            let length = answer.len();
+            return write!(
+                client,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{answer}"
+            );
+        }
+        let mut server = TcpStream::connect(&self.server)?;
+        server.write_all(head.as_bytes())?;
+        server.write_all(&body)?;
+        io::copy(&mut server, &mut client)?;
+        Ok(())
+    }
+
+    /// What to do with an upload that came, once it is not to be held.
+    fn catch(&self) -> Uploads {
+        let uploads = self.uploads.lock().expect("what to do");
+        if *uploads != Uploads::PassOn {
+            self.caught.fetch_add(1, Ordering::SeqCst);
+        }
+        let told = self.told.wait_while(uploads, |uploads| *uploads == Uploads::Hold);
+        *told.expect("what to do")
+    }
+}
+
+/// A server that never answers the upload of room keys does not hold up a
+/// key rotation: the pause has begun before it waits for the upload, and the
+/// wait ends by this device's clock.
+#[test]
+fn a_pause_waits_only_so_long_for_an_upload() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let key = enable_recovery(&alice).await;
+        alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+
+        let gateway = Gateway::to(harness.server.homeserver_url(), "/room_keys/keys", Uploads::Hold);
+        let clock = Arc::new(ManualClock::new(Timestamp::from_millis(1_800_000_000_000)));
+        let session = alice.matrix.session().expect("session");
+        let (dir, store_key) = harness.store_of(&alice);
+        drop(alice);
+        let config = MatrixConfig::new(&gateway.url, &dir).with_clock(clock.clone());
+        let alice = MatrixClient::new(config, &store_key).await.expect("open the client");
+        alice.restore_session(session).await.expect("restore the session");
+        let room = alice.create_room(CreateRoom::default()).await.expect("create a room");
+        alice.sync_once(Duration::ZERO).await.expect("sync");
+        let rule = alice.set_key_rule(&room, KeyRule::Community).await;
+        rule.expect("set the key rule");
+        let content = json!({ "msgtype": "m.text", "body": "before the pause" });
+        let sent = alice.send_message(&room, "m.room.message", content).await;
+        sent.expect("send a message");
+        alice.sync_once(Duration::ZERO).await.expect("sync");
+        gateway.catches_one().await;
+
+        let mut pausing = alice.pause_for_key_rotation();
+        let waiting = timeout(&DevClock, Duration::from_secs(1), &mut pausing).await;
+        assert!(waiting.is_err(), "it waits for the upload");
+        assert!(alice.paused_for_key_rotation().expect("the pause"));
+        clock.advance(Duration::from_secs(10));
+        let paused = timeout(&DevClock, Duration::from_secs(5), pausing).await;
+        paused.expect("the wait ends").expect("pause");
+    });
+}
+
+/// A phone at the end of a key rotation, behind a [`Gateway`]: it has a room
+/// key from the second message on, the old key backup has it from the first
+/// on, and the gateway has caught the upload of the phone's copy to the new
+/// one.
+struct EndingRotation {
+    harness: SynapseHarness,
+    /// The device that made the old key backup and has sent both messages.
+    alice: TestAccount,
+    gateway: Gateway,
+    phone: MatrixClient,
+    new: RecoverySecret,
+    room: RoomId,
+    messages: [EventId; 2],
+    /// How many room keys the old key backup has.
+    sessions: u64,
+}
+
+impl EndingRotation {
+    async fn behind(uploads: Uploads) -> Self {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let old = enable_recovery(&alice).await;
+        alice.crypto.reset_key_backup(&old).await.expect("a key backup");
+        // Someone else's room: a new device of the creator changes the
+        // session of a community's room.
+        let request = CreateRoom {
+            invite: vec![alice.user_id.clone()],
+            ..CreateRoom::default()
+        };
+        let room = harness.new_account().await.matrix.create_room(request).await;
+        let room = room.expect("create a room");
+        sync_until(&harness, &alice, "the invite", |item| {
+            matches!(item, SyncItem::Invited { room_id, .. } if *room_id == room).then_some(())
+        })
+        .await;
+        alice.matrix.join(&room).await.expect("join");
+        while alice.matrix.set_key_rule(&room, KeyRule::Community).await.is_err() {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        // matrix-sdk starts new sessions until it has the room's members.
+        let mut first = send_text(&alice, &room, "before the phone").await;
+        let mut sessions = 1;
+        loop {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let next = send_text(&alice, &room, "before the phone").await;
+            let keys = alice.crypto.export_room_keys(&room, &[first, next.clone()]).await;
+            first = next;
+            if keys.expect("the room keys").len() == 1 {
+                break;
+            }
+            sessions += 1;
+        }
+        while harness.key_backup(&alice, None).await.expect("the version").count < sessions {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+
+        let phone = harness.new_device(&alice).await;
+        phone.crypto.recover(&old).await.expect("recover on the phone");
+        let is_signed = async || {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            let devices = alice.matrix.devices(&alice.user_id).await.expect("the devices");
+            let signed = |device: &DeviceInfo| device.device_id == phone.device_id() && device.signed_by.is_some();
+            devices.iter().any(signed)
+        };
+        while !is_signed().await {}
+        let second = send_text(&alice, &room, "to the phone too").await;
+        phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        while !reads(phone.matrix.as_ref(), &room, &second).await {
+            phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        assert!(!reads(phone.matrix.as_ref(), &room, &first).await);
+
+        // The second version of a new account.
+        let gateway = Gateway::to(harness.server.homeserver_url(), "/room_keys/keys?version=2", uploads);
+        let session = phone.matrix.session().expect("session");
+        let (dir, store_key) = harness.store_of(&phone);
+        drop(phone);
+        let config = MatrixConfig::new(&gateway.url, &dir).with_clock(Arc::new(DevClock));
+        let phone = MatrixClient::new(config, &store_key).await.expect("open the client");
+        phone.restore_session(session).await.expect("restore the session");
+
+        // Without a reset of cross-signing, which the end does not ask about.
+        let new = RecoverySecret::Key(phone.generate_recovery_key().expect("a recovery key"));
+        let statement = [("seq".to_owned(), canonical_json::Value::Integer(1))];
+        let chain = canonical_json::Value::Array(vec![canonical_json::Value::Object(statement.into())]);
+        phone.prepare_key_rotation(&old, &new, &chain).await.expect("prepare");
+        phone.set_default_recovery_key(&new).await.expect("the new default");
+        let master_key = phone.held_master_key().await.expect("the identity");
+        let master_key = master_key.expect("its private keys");
+        phone
+            .store_cross_signing_keys(&new, &master_key)
+            .await
+            .expect("store the keys");
+        phone.reset_key_backup(&new).await.expect("a new key backup");
+        phone.sync_once(Duration::ZERO).await.expect("sync");
+        gateway.catches_one().await;
+        Self {
+            harness,
+            alice,
+            gateway,
+            phone,
+            new,
+            room,
+            messages: [first, second],
+            sessions,
+        }
+    }
+
+    /// The rotation `ended`, with `room_keys` restored: the old key backup is
+    /// gone, and another phone reads both messages with the new one.
+    async fn is_over(&self, ended: Result<OldKeyBackups, UsirError>, room_keys: u64) {
+        let left = Vec::new();
+        assert_eq!(
+            ended.expect("end the rotation"),
+            OldKeyBackups::Restored { room_keys, left }
+        );
+        assert_eq!(self.harness.key_backup(&self.alice, Some("1")).await, None);
+        let next = self.harness.new_device(&self.alice).await;
+        next.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        next.crypto.recover(&self.new).await.expect("recover on the next phone");
+        let restored = next.crypto.restore_room_keys_from_backup().await;
+        assert_eq!(restored.expect("restore the room keys"), self.sessions);
+        for message in &self.messages {
+            assert!(reads(next.matrix.as_ref(), &self.room, message).await);
+        }
+    }
+}
+
+async fn send_text(sender: &TestAccount, room: &RoomId, body: &str) -> EventId {
+    let content = json!({ "msgtype": "m.text", "body": body });
+    let sent = sender.matrix.send_message(room, "m.room.message", content).await;
+    sent.expect("send a message")
+}
+
+/// Whether `reader` has the room key of `message`.
+async fn reads(reader: &dyn MatrixGateway, room: &RoomId, message: &EventId) -> bool {
+    let seen = reader.event(room, message).await.expect("fetch the message");
+    matches!(seen.encryption, EventEncryption::Decrypted { .. })
+}
+
+/// The end of a key rotation restores a room key from its first message on
+/// while the upload of the later copy is under way: the server gets the
+/// restored one too before the old key backup goes.
+#[test]
+fn a_rotation_ends_while_an_upload_is_under_way() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Hold).await;
+        let restored = async {
+            while !reads(&ending.phone, &ending.room, &ending.messages[0]).await {
+                DevClock.sleep(Duration::from_millis(50)).await;
+            }
+            ending.gateway.tell(Uploads::PassOn);
+        };
+        let (ended, ()) = futures::join!(ending.phone.finish_key_rotation(&ending.new), restored);
+        ending.is_over(ended, ending.sessions).await;
+    });
+}
+
+/// The same after that upload failed: matrix-sdk keeps it and sends it once
+/// more, as it was.
+#[test]
+fn a_rotation_ends_after_an_upload_failed() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Refuse).await;
+        ending.gateway.tell(Uploads::PassOn);
+        let ended = ending.phone.finish_key_rotation(&ending.new).await;
+        ending.is_over(ended, ending.sessions).await;
+    });
+}
+
+/// The old key backup stays until the server shows the restored room keys in
+/// the new one, whatever it answered to the uploads.
+#[test]
+fn a_rotation_does_not_end_while_the_server_loses_uploads() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::Swallow).await;
+        let refused = ending.phone.finish_key_rotation(&ending.new).await;
+        let refused = refused.expect_err("the server does not have the room key");
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Unavailable, codes::SECRET_NOT_KEPT)
+        );
+        let old = ending.harness.key_backup(&ending.alice, Some("1")).await;
+        assert_eq!(old.map(|backup| backup.count), Some(ending.sessions));
+        ending.gateway.tell(Uploads::PassOn);
+        let ended = ending.phone.finish_key_rotation(&ending.new).await;
+        // The first try restored it on the phone.
+        ending.is_over(ended, 0).await;
+    });
+}
+
+/// Private cross-signing keys that a device takes, from a reset or from a
+/// recovery, end the trust that it alone noted in another device, and drop
+/// the backup key that one sent: matrix-sdk would hand it the keys and use
+/// its backup key (`tests/old_phone.rs`).
+#[test]
+fn cross_signing_keys_end_earlier_trust() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_reauth_account().await;
+        let key = enable_recovery(&alice).await;
+        let tablet = harness.new_device(&alice).await;
+        tablet.crypto.recover(&key).await.expect("recover on the tablet");
+        let old_phone = harness.new_device(&alice).await;
+        old_phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        let user: OwnedUserId = alice.user_id.as_str().try_into().expect("a user ID");
+        let old_phone: OwnedDeviceId = old_phone.device_id().as_str().into();
+
+        // As comparing emoji with the old phone leaves it, and a request for
+        // its backup key.
+        let trust = async |device: &TestAccount| {
+            device
+                .matrix
+                .devices(&device.user_id)
+                .await
+                .expect("learn of the old phone");
+            let (store, machine) = harness.crypto_store(device).await;
+            let known = machine.get_device(&user, &old_phone, None).await;
+            let known = known.expect("read the device").expect("the old phone");
+            known.set_local_trust(LocalTrust::Verified).await.expect("trust it");
+            let sent = SecretsInboxItem {
+                secret_name: SecretName::RecoveryKey,
+                secret: BackupDecryptionKey::new().to_base64().into(),
+            };
+            let changes = Changes {
+                secrets: vec![sent],
+                ..Changes::default()
+            };
+            store.save_changes(changes).await.expect("take its backup key");
+        };
+        let trusts = async |device: &TestAccount| {
+            let (store, machine) = harness.crypto_store(device).await;
+            let known = machine.get_device(&user, &old_phone, None).await;
+            let known = known.expect("read the device").expect("the old phone");
+            let inbox = store.get_secrets_from_inbox(&SecretName::RecoveryKey).await;
+            (known.is_locally_trusted(), !inbox.expect("read the inbox").is_empty())
+        };
+        trust(&alice).await;
+        trust(&tablet).await;
+
+        let crypto = &alice.crypto;
+        let made = crypto.start_cross_signing_reset().await.expect("make the keys");
+        let submitted = crypto.submit_cross_signing_reset().await.expect("submit them");
+        let CrossSigningReset::NeedsReauth { uia_session } = submitted else {
+            panic!("resetting existing cross-signing needs a second verification");
+        };
+        assert_eq!(trusts(&alice).await, (true, true), "nothing changed yet");
+        let credential = harness.reauth_credential(&alice, &uia_session).await;
+        let finished = crypto.finish_cross_signing_reset(&credential).await;
+        finished.expect("finish the reset");
+        assert_eq!(trusts(&alice).await, (false, false), "after the reset");
+
+        let stored = crypto.store_cross_signing_keys(&key, &made).await;
+        stored.expect("store the new keys");
+        assert_eq!(trusts(&tablet).await, (true, true), "the tablet has the old keys");
+        tablet.crypto.recover(&key).await.expect("recover the new keys");
+        assert_eq!(trusts(&tablet).await, (false, false), "after the recovery");
+        trust(&tablet).await;
+        tablet.crypto.recover(&key).await.expect("recover them again");
+        assert_eq!(trusts(&tablet).await, (false, false), "the same keys again");
     });
 }

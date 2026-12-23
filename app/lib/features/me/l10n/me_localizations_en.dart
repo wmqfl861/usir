@@ -35,6 +35,10 @@ class MeLocalizationsEn extends MeLocalizations {
   String get meReadOnly => 'Read-only: this device can no longer send';
 
   @override
+  String get meArchiveUnavailable =>
+      'The messages on this phone cannot be opened';
+
+  @override
   String meCoreVersion(String version) {
     return 'Core library $version';
   }

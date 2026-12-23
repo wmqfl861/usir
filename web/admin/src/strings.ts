@@ -234,17 +234,53 @@ export const MEDIA_TEXT = {
   unquarantine: "解除隔离",
   delete: "删除",
   quarantineHint:
-    "隔离以后这台服务器不再提供这个文件。本服务器的文件，和别的服务器的文件在这里的副本，都可以隔离；别的服务器保存的副本不受影响。",
+    "隔离以后这台服务器不再提供这个文件。本服务器的文件，和别的服务器的文件在这里的副本，都可以隔离；别的服务器保存的副本不受影响。内容一模一样的文件一起隔离，包括以后再传上来的；解除时也一起解除。",
   deleteHint:
-    "删除不能撤销，只能删除本服务器的文件，社群的文件空间随之退回。别的服务器的文件请隔离。",
+    "删除不能撤销，只能删除本服务器的文件，社群的文件空间随之退回。为举报留下的那一份也一起删掉，以后就没有证据了；只是不让用户看到的话，请隔离。别的服务器的文件也请隔离。",
   confirmDelete: "确认删除",
   quarantined: "已经隔离。",
   unquarantined: "已经解除隔离。",
   deleted: "已经删除。",
   quarantinedFlag: "已隔离",
   uploaded: (user: string, time: string) => `${user} 在 ${time} 上传`,
-  notFound: "这台服务器上没有这个文件。",
+  notFound: "已经没有这个文件：过了保留期、消息撤回了、文件删除了，或者从来没有传完。",
   notLocal: "这是别的服务器的文件，不能在这里删除，请隔离。",
+  unreachable: "那台服务器连不上，或者没有给出这个文件，请稍后再试。",
+  tooLarge: "这个文件超过了这台服务器收文件的上限，取不来。",
+} as const;
+
+/** Looking at one file, on the files page and in the evidence of a report. */
+export const FILE_TEXT = {
+  inMessage: (n: number) => `消息里的文件（${n} 个）`,
+  inMessageHint: "点“查看内容”才会去取，每次查看都记进治理日志。",
+  keptHint:
+    "收到举报时这台服务器上有的文件会留下一份，和举报的内容一起删除：消息撤回或者文件到期以后，这里照样看得到。",
+  thumbnailHint: "缩略图是另一个文件，要隔离就两个都隔离。",
+  parts: { file: "文件", thumbnail: "缩略图" },
+  encrypted: "端到端加密的，消息里有它的密钥",
+  plain: "没有加密",
+  stated: "发送人写的：",
+  badAddress: "这个地址不是服务器上的文件，后台不去打开它。",
+  incomplete: "消息里解开它的密钥不完整，App 也打不开这个文件。",
+  show: "查看内容",
+  close: "收起",
+  loading: "正在取文件……",
+  picture: "这个文件是一张图片",
+  notHeld: (server: string) =>
+    `这台服务器没有存这个文件。可以向 ${server} 取一份：那台服务器会知道是这台服务器来取的，给什么也由它决定。`,
+  fetch: (server: string) => `向 ${server} 取`,
+  kept: "这是收到举报时留下的那一份，原来的文件可能已经没有了。",
+  keptForOther: (reportId: string) => `原来的文件已经没有了，这是为举报 ${reportId} 留下的那一份。`,
+  notKept: "收到举报时没有留下这个文件，这是现在的。",
+  unchecked: "别的服务器的文件如果没有加密，就核对不了，不一定是当初发的那个。",
+  other: "取到的文件和消息里写的校验值对不上，不是发送人发的那个，App 也打不开它。",
+  broken: "这个浏览器显示不了它，可以保存下来再看。",
+  unknown: "不是后台认得的图片、声音或者视频，只能保存下来再看。",
+  unknownOrEncrypted:
+    "不是后台认得的图片、声音或者视频，只能保存下来再看。端到端加密的文件在这里只是密文；被举报的，在举报的证据里才看得到内容。",
+  save: (name: string) => `保存为 ${name}`,
+  saveHint:
+    "它可能就是用来害人的，所以存成 .bin，双击不会运行。要改名打开，先查毒，或者在不怕出事的电脑上开。",
 } as const;
 
 export const SERVER_TEXT = {
@@ -493,6 +529,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "community.block": "屏蔽社群",
   "community.note": "改屏蔽的社群的备注",
   "community.unblock": "解除屏蔽社群",
+  "media.view": "查看文件的内容",
   "media.quarantine": "隔离文件",
   "media.unquarantine": "解除隔离文件",
   "media.delete": "删除文件",
@@ -607,6 +644,9 @@ export function mediaNotice(error: unknown): string {
     }
     if (error.status === 404) {
       return MEDIA_TEXT.notFound;
+    }
+    if (error.status === 502) {
+      return error.errcode === "M_TOO_LARGE" ? MEDIA_TEXT.tooLarge : MEDIA_TEXT.unreachable;
     }
   }
   return adminNotice(error);

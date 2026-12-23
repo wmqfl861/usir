@@ -224,6 +224,18 @@ impl Engine {
         self.may(space, &Permission::Member(MemberAction::Ban, user))?;
         let reason = reason_given(reason)?;
         self.take_admin_role(space, user).await?;
+        // A server with nobody in the space hears of an invitation taken
+        // back, but not of a ban: the invitation would stay there.
+        if self.membership_in(space, user) == Some(Membership::Invite) {
+            let taken_back = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
+                self.matrix.kick(space, user, reason)
+            });
+            match taken_back.await {
+                // They declined it just now.
+                Err(e) if e.kind == ErrorKind::Forbidden => {}
+                other => drop(other?),
+            }
+        }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
             self.matrix.ban(space, user, reason)
         })

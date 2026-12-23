@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 from synapse.module_api.errors import SynapseError
 
 from tests.auth.harness import Server, errcode
+from usir_synapse.auth.logouts import REPEAT_MS
 from usir_synapse.common.testing import resolve
 
 ALICE = "@alice:hs1.usir.test"
@@ -16,12 +19,25 @@ MINUTE = 60_000
 NOT_FOUND = "USIR_AUTH_TAKEOVER_NOT_FOUND"
 
 
+def verified(server: Server, *, new_account: bool = False) -> dict[str, Any]:
+    """The login result of alice, who has shown who she is; no device yet."""
+    return resolve(server.auth.logins.issue(ALICE, kind="email", new_account=new_account)).body()
+
+
 def log_in(server: Server, *, new_account: bool = False) -> tuple[dict[str, Any], str]:
     """A verified login of alice on a new device: the result and the access token."""
     if ALICE not in server.api.users:
         resolve(server.api.register_user("alice"))
-    result = resolve(server.auth.logins.issue(ALICE, kind="email", new_account=new_account)).body()
+    result = verified(server, new_account=new_account)
     return result, server.matrix_login(result)
+
+
+def let_in(server: Server) -> str:
+    """A login that passed the check, but Synapse has not created its device yet."""
+    device_id = str(verified(server)["device_id"])
+    used = resolve(server.auth.logins.check_login(ALICE, device_id, None, [], "usir"))
+    assert used == "NOT_SPAM"
+    return device_id
 
 
 def status(server: Server, token: str) -> dict[str, Any]:
@@ -142,12 +158,156 @@ def test_a_newer_login_replaces_a_pending_takeover(
     assert server.api.devices(ALICE) == {second["device_id"]}
 
 
+def test_a_device_replaced_before_synapse_created_it(server: Server) -> None:
+    """The login check let the first new phone through; the second one overtook it."""
+    _, old = log_in(server, new_account=True)
+    first = let_in(server)
+    second, newest = log_in(server)
+    resolve(server.api.register_device(ALICE, first))  # only now
+    assert first in server.api.devices(ALICE)
+    server.run_sweep()
+    assert first not in server.api.devices(ALICE)
+    assert status(server, old)["new_device_id"] == second["device_id"]
+    server.post("/auth/takeover/complete", {"v": 1}, token=newest)
+    assert server.api.devices(ALICE) == {second["device_id"]}
+    server.api.clock.advance(REPEAT_MS)
+    server.run_sweep()
+    assert server.api.db.query("SELECT 1 FROM usir_auth_logouts") == []
+
+
+@contextmanager
+def meanwhile(server: Server, event: Callable[[], object]) -> Iterator[None]:
+    """``event`` happens once, right after the account's devices were listed."""
+    admin = server.module.ctx.admin
+    works = admin.list_devices
+    waiting = [event]
+
+    async def list_devices(user_id: str) -> list[str]:
+        devices = await works(user_id)
+        while waiting:
+            waiting.pop()()
+        return devices
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(admin, "list_devices", list_devices)
+        yield
+    assert not waiting
+
+
+def test_two_logins_at_the_same_moment(server: Server) -> None:
+    """Both see only the old phone. Whichever is second replaces the other."""
+    first, old = log_in(server, new_account=True)
+    second = verified(server)
+    with meanwhile(server, lambda: log_in(server)):
+        new = server.matrix_login(second)
+    assert server.api.devices(ALICE) == {first["device_id"], second["device_id"]}
+    assert status(server, old)["new_device_id"] == second["device_id"]
+    server.post("/auth/takeover/complete", {"v": 1}, token=new)
+    assert server.api.devices(ALICE) == {second["device_id"]}
+
+
+def test_two_first_logins_at_the_same_moment(server: Server) -> None:
+    """Without an old phone neither is a takeover: both are in, until the next takeover
+    completes (docs/threat-models/wp1-login.md)."""
+    resolve(server.api.register_user("alice"))
+    first = verified(server)
+    with meanwhile(server, lambda: log_in(server)):
+        token = server.matrix_login(first)
+    assert len(server.api.devices(ALICE)) == 2
+    assert status(server, token) == {"v": 1, "state": "none"}
+    last, new = log_in(server)
+    server.post("/auth/takeover/complete", {"v": 1}, token=new)
+    assert server.api.devices(ALICE) == {last["device_id"]}
+
+
+def test_a_login_right_before_a_takeover_completes(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    """The newer login wins, and the old phone stays: nothing was completed."""
+    old, new, _ = two_devices
+    newer = verified(server)
+    with meanwhile(server, lambda: server.matrix_login(newer)):
+        assert fails(server, "/auth/takeover/complete", new) == NOT_FOUND
+    assert new not in server.api.access_tokens and old in server.api.access_tokens
+    assert status(server, old)["new_device_id"] == newer["device_id"]
+    assert len(server.api.devices(ALICE)) == 2
+
+
+def test_a_takeover_that_completes_right_before_a_login(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    """The phone that has just taken over is the old one now."""
+    old, new, first = two_devices
+    newer = verified(server)
+    with meanwhile(server, lambda: server.post("/auth/takeover/complete", {"v": 1}, token=new)):
+        server.matrix_login(newer)
+    assert old not in server.api.access_tokens
+    assert server.api.devices(ALICE) == {first["device_id"], newer["device_id"]}
+    assert status(server, new)["new_device_id"] == newer["device_id"]
+
+
+def test_a_takeover_that_times_out_while_it_completes(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    old, new, _ = two_devices
+    with meanwhile(server, lambda: server.api.clock.advance(10 * MINUTE)):
+        assert fails(server, "/auth/takeover/complete", new) == NOT_FOUND
+    assert old in server.api.access_tokens
+    server.run_sweep()
+    assert new not in server.api.access_tokens and old in server.api.access_tokens
+
+
+@pytest.mark.parametrize("way", ["replaced", "completed", "timed out"])
+def test_a_logout_that_fails_is_made_up_for(
+    server: Server,
+    two_devices: tuple[str, str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+) -> None:
+    """The takeover ends all the same, and the sweep logs out who lost it."""
+    old, new, _ = two_devices
+
+    async def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("Synapse is restarting")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server.module.ctx.admin, "logout_devices", unavailable)
+        if way == "replaced":
+            log_in(server)
+        elif way == "completed":
+            assert server.post("/auth/takeover/complete", {"v": 1}, token=new) == {"v": 1}
+        else:
+            server.api.clock.advance(10 * MINUTE)
+            server.run_sweep()
+        assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_takeovers") == [
+            (1 if way == "replaced" else 0,)
+        ]
+    lost, stays = (old, new) if way == "completed" else (new, old)
+    assert lost in server.api.access_tokens
+    server.api.clock.advance(5 * MINUTE)
+    server.run_sweep()
+    assert lost not in server.api.access_tokens and stays in server.api.access_tokens
+
+
 def test_no_takeover_once_the_old_devices_are_gone(server: Server) -> None:
     _, old = log_in(server, new_account=True)
     resolve(server.api.invalidate_access_token(old))  # the user logged the old phone out
     result, token = log_in(server)
     assert result["takeover_required"] is False
     assert status(server, token) == {"v": 1, "state": "none"}
+
+
+def test_no_takeover_goes_on_once_every_device_is_gone(
+    server: Server, two_devices: tuple[str, str, dict[str, Any]]
+) -> None:
+    for token in two_devices[:2]:
+        resolve(server.api.invalidate_access_token(token))
+    result, token = log_in(server)
+    assert result["takeover_required"] is False
+    assert status(server, token) == {"v": 1, "state": "none"}
+    server.api.clock.advance(10 * MINUTE)
+    server.run_sweep()
+    assert server.api.devices(ALICE) == {result["device_id"]}
 
 
 def test_takeover_routes_need_a_login(server: Server) -> None:

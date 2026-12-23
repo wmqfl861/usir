@@ -21,6 +21,12 @@ String listTime(BuildContext context, DateTime time) {
   return DateFormat.yMMMd(language).format(time);
 }
 
+/// The time of day as the phone is set: 14:05 or 2:05 PM.
+String timeOfDay(BuildContext context, DateTime time) => _timeOfDay(
+  context,
+  Localizations.localeOf(context).languageCode,
+).format(time.toLocal());
+
 /// When something happened, with the date and the time.
 String fullTime(BuildContext context, DateTime time) {
   final language = Localizations.localeOf(context).languageCode;
@@ -29,7 +35,6 @@ String fullTime(BuildContext context, DateTime time) {
       '${_timeOfDay(context, language).format(time)}';
 }
 
-/// The time of day as the phone is set: 14:05 or 2:05 PM.
 DateFormat _timeOfDay(BuildContext context, String language) =>
     MediaQuery.alwaysUse24HourFormatOf(context)
     ? DateFormat.Hm(language)

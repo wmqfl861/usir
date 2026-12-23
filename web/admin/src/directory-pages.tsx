@@ -3,11 +3,12 @@
 // communities the directory knows, the review queue, the directory's reports, refused
 // servers, keywords and categories. Each calls the directory's /admin/v1 through
 // DirectoryApi (contracts/http/directory.yaml). Text from the directory (names,
-// descriptions, notes, reported messages) is only ever rendered as text.
+// descriptions, notes, reported messages) is only ever rendered as text. The files in
+// reported messages come from this server, which asks their own server when it has to.
 
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { segment } from "./api.ts";
+import { type AdminApi, segment } from "./api.ts";
 import {
   type Categories,
   type Category,
@@ -19,6 +20,7 @@ import {
   type Page,
   type StringList,
 } from "./directory.ts";
+import { EvidenceList } from "./evidence.tsx";
 import { asServerName } from "./governance.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
@@ -28,7 +30,7 @@ import {
   reasonLabel,
   STATUS_LABELS,
 } from "./strings.ts";
-import { EvidenceList, Failure, NoteForm, useFailure as useNotice } from "./ui.tsx";
+import { Failure, NoteForm, useFailure as useNotice } from "./ui.tsx";
 
 const MAX_ITEM = 255;
 const MAX_NAME = 64;
@@ -37,11 +39,13 @@ const CATEGORY_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
 export interface DirectoryPageProps {
   page: DirectoryPath;
   directory: DirectoryApi;
+  /** This server's admin API, for the files in reported messages. */
+  api: AdminApi;
   /** The backend session ended while a call was made: back to the login notice. */
   onSessionEnded: () => void;
 }
 
-export function DirectoryPage({ page, directory, onSessionEnded }: DirectoryPageProps) {
+export function DirectoryPage({ page, directory, api, onSessionEnded }: DirectoryPageProps) {
   const props = { directory, onSessionEnded };
   switch (page) {
     case "directory":
@@ -49,7 +53,7 @@ export function DirectoryPage({ page, directory, onSessionEnded }: DirectoryPage
     case "directory/review":
       return <Listings {...props} review={true} />;
     case "directory/reports":
-      return <Reports {...props} />;
+      return <Reports {...props} api={api} />;
     case "directory/servers":
       return <StringListPage {...props} path="/rejected_servers" kind="server" />;
     case "directory/keywords":
@@ -316,7 +320,7 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
 
 // ---- The directory's reports ---------------------------------------------------------
 
-function Reports({ directory, onSessionEnded }: CallProps) {
+function Reports({ directory, api, onSessionEnded }: CallProps & { api: AdminApi }) {
   const [state, setState] = useState<"open" | "resolved">("open");
   const [items, setItems] = useState<DirectoryReport[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -397,6 +401,8 @@ function Reports({ directory, onSessionEnded }: CallProps) {
               <ReportEntry
                 report={report}
                 directory={directory}
+                api={api}
+                onSessionEnded={onSessionEnded}
                 fail={fail}
                 clear={clear}
                 onChanged={replace}
@@ -419,12 +425,16 @@ type ReportAction = "resolve" | "reopen" | "note" | "remove";
 function ReportEntry({
   report,
   directory,
+  api,
+  onSessionEnded,
   fail,
   clear,
   onChanged,
 }: {
   report: DirectoryReport;
   directory: DirectoryApi;
+  api: AdminApi;
+  onSessionEnded: () => void;
   fail: (error: unknown) => void;
   clear: () => void;
   onChanged: (report: DirectoryReport) => void;
@@ -494,7 +504,12 @@ function ReportEntry({
       {details.comment !== undefined && details.comment !== "" && (
         <p class="comment">{D.comment(details.comment)}</p>
       )}
-      <EvidenceList evidence={details.evidence} />
+      <EvidenceList
+        evidence={details.evidence}
+        api={api}
+        onSessionEnded={onSessionEnded}
+        reportId={null}
+      />
       {report.note !== undefined && report.note !== "" && <p class="note">{D.note(report.note)}</p>}
       {acting === null ? (
         <p class="actions">

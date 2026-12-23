@@ -57,6 +57,57 @@ describe("AdminApi", () => {
     expect(error).toMatchObject({ status: 0, errcode: "NETWORK" });
   });
 
+  it("gives the bytes of a file, whatever they are, with a request that can be ended", async () => {
+    const server = new FakeServer();
+    const stored = Uint8Array.of(0, 255, 123, 125, 10);
+    server.answer("POST", "/_usir/admin/v1/media/hs1.usir.test/a/view", 200, stored);
+    const { signal } = new AbortController();
+    const api = new AdminApi(server.fetch);
+    expect(await api.file("/media/hs1.usir.test/a/view", { v: 1 }, signal)).toEqual({
+      bytes: stored,
+      keptFor: null,
+    });
+    const [call] = server.calls;
+    expect(call?.body).toEqual({ v: 1 });
+    expect(call?.init).toMatchObject({
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { Accept: "*/*", "Content-Type": "application/json" },
+    });
+    expect(call?.init.signal).toBe(signal);
+  });
+
+  it("says for which report the module kept a file", async () => {
+    const server = new FakeServer();
+    const headers = { "usir-kept-for-report": "r_7Kq2VxZ1aB3cD4eF5gH6jw" };
+    server.answer(
+      "POST",
+      "/_usir/admin/v1/media/hs1.usir.test/a/view",
+      200,
+      Uint8Array.of(1),
+      headers,
+    );
+    const file = await new AdminApi(server.fetch).file(
+      "/media/hs1.usir.test/a/view",
+      { v: 1 },
+      new AbortController().signal,
+    );
+    expect(file).toEqual({ bytes: Uint8Array.of(1), keptFor: "r_7Kq2VxZ1aB3cD4eF5gH6jw" });
+  });
+
+  it("turns an error in place of a file into ApiError too", async () => {
+    const server = new FakeServer();
+    server.answer("POST", "/_usir/admin/v1/media/hs1.usir.test/a/view", 404, {
+      errcode: "USIR_GOVERNANCE_MEDIA_NOT_HELD",
+    });
+    const error = await new AdminApi(server.fetch)
+      .file("/media/hs1.usir.test/a/view", { v: 1 }, new AbortController().signal)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404, errcode: "USIR_GOVERNANCE_MEDIA_NOT_HELD" });
+  });
+
   it("does not trust a body that is not a JSON object", async () => {
     const server = new FakeServer();
     server.answer("GET", "/_usir/admin/v1/session", 502, ["not", "an", "object"]);

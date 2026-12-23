@@ -22,7 +22,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 - 规则从上到下排列，最后一条匹配的生效，与 GitHub 的 CODEOWNERS 相同。`dir/` 表示目录，`*` 不跨路径层级，`**` 跨层级。
 - 负责方是 `wp0` 到 `wp10`，或者 `shared`。`shared` 的文件谁都可以改，例如 `contracts/CHANGELOG.md` 和锁文件。
-- `caretakers` 列出还没有开启的工作包和代管它们文件的工作包。代管方改这些文件不算跨包。协调者开启一个工作包时，集成值守删掉对应的一行。
+- `caretakers` 列出还没有开启的工作包和代管它们文件的工作包。代管方改这些文件不算跨包。协调者开启一个工作包时，集成值守删掉对应的一行。现在全部开启了，这一项是空的。
 - 负责的工作包决定目录里的结构，并负责解决合并冲突。其他工作包可以提小改动，结构性的改动先向负责方提出。
 - 新建的文件按最近的规则归属。要在别人的目录里放自己的文件，先请负责方在 `OWNERS.yaml` 里登记。
 - 几个工作包都要往里加东西的地方一律做成各写各的文件：`usir-ffi` 和 Mock 按接口对象分文件，存档的表按模块加前缀并自带升级脚本，`usir-core` 的装配和 `usir-cli` 的命令用注册的方式，`usir-testkit` 里的假实现归实现真实版本的工作包，贯通测试的步骤每个工作包一个文件，界面文案按功能目录分开。
@@ -64,7 +64,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 提 PR 之前先跑 `tools/check.sh`：它按改动挑出 CI 会跑的流水线，在本机跑这些流水线的检查。
 
-`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属和 SPDX 许可标识，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
+`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识和架构决定记录的编号，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
 
 主干上一次跑一个、等一个，PR 接连合并时，GitHub 会丢掉中间那几次运行。所以主干上的运行不只看自己那次合并，而是看从上一次通过的提交以来的全部改动：最新一次通过，就说明到这里的主干都查过；没有通过时，后面的运行会把同样的检查再跑一遍，直到修好。
 
@@ -74,14 +74,14 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过，再在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
-| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译 |
+| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy |
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
-| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
+| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试。Android 上还让核心库连七台证书有好有坏的 HTTPS 服务器（`tests/e2e/wp9/android_https.sh`），并核对发布包里有联网的权限和核心库按名字找的类（`app/android/check_release.sh`）。主干上失败时建一条 issue |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
-| advisories | 每天，或手动触发 | 按 `core/deny.toml` 和 `server/directory/deny.toml` 查主干上锁定的 Rust 依赖有没有新的安全公告；查出来就建一条 issue 给集成值守和依赖的负责方，同一条还没关就不再建 |
+| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么；这种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
@@ -152,4 +152,5 @@ flutter test --tags host-core              # 对着本机版的核心库
 - 对着真实核心库的测试打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
 - `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
 - `app/test/scenarios/` 里的场景对着 Mock 核心和真实核心库各跑一遍，`integration_test/smoke_test.dart` 再在两个平台的模拟器上跑接 Mock 核心的那一遍，防止两者越走越远。新场景按同样的办法写，两边都调用它。
-- 截图比对在 `app/test/mock_core/goldens_test.dart`，截图放在旁边的 `goldens/`。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了布局就在 Linux 上运行 `flutter test --update-goldens test/mock_core/goldens_test.dart`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- 截图比对用 `app/test/support/page_goldens.dart`：`pageGolden` 把一个页面按中英文 × 浅色深色画进一张图，放在测试文件旁边的 `goldens/`，同时检查点按的大小、读屏的名称、文字的对比度，以及小屏幕加两倍字号时有没有溢出。测试放在和页面对应的目录，例如 `app/test/features/me/`；怎样写见 `app/README.md` 的“写一个页面”。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了页面就在 Linux 上对那个测试文件运行 `flutter test --update-goldens`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- `app/test/checks/` 读 `app/lib/` 的源码：界面里不能有写死的文字，不能访问网络，`app/lib/design/` 不引用别的目录，新加的直接依赖要在那里写明理由。

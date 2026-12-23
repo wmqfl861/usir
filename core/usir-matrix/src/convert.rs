@@ -18,12 +18,14 @@ use matrix_sdk::deserialized_responses::{
     AlgorithmInfo, EncryptionInfo, ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind,
 };
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
-use matrix_sdk::sync::{State, SyncResponse};
+use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde_json::Value;
 use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
 use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
+
+use crate::history::Gap;
 
 /// What this device knows of who encrypted something. A device that no
 /// identity signed is in neither map.
@@ -55,25 +57,28 @@ impl SessionSender {
     }
 }
 
-/// The items of one sync, in this order: per room the state changes that its
-/// timeline leaves out, the timeline and the room account data; then the
-/// invites, the knocks and the to-device messages. In one sync, a room can be
-/// both among those left and among the invites or knocks: the account left
-/// it and was invited or knocked again.
+/// The items of one sync, in this order: per room the gap in its timeline,
+/// the state changes that the timeline leaves out, the timeline and the room
+/// account data; then the invites, the knocks and the to-device messages. In
+/// one sync, a room can be both among those left and among the invites or
+/// knocks: the account left it and was invited or knocked again.
 ///
 /// `followed` are the rooms this device had as joined, with their state,
-/// before the sync. Of any other room the state section is the whole state,
-/// and the member events of other accounts stay out.
+/// before the sync, which started from the token `since`. Of any other room
+/// the state section is the whole state, and the member events of other
+/// accounts stay out.
 pub(crate) fn sync_items(
     own_user: &str,
     response: &SyncResponse,
     followed: &HashSet<OwnedRoomId>,
+    since: Option<&str>,
     senders: &Senders,
 ) -> Vec<SyncItem> {
     let mut items = Vec::new();
 
     for (room_id, joined) in &response.rooms.joined {
         let all_members = followed.contains(room_id);
+        items.extend(gap_item(room_id, &joined.timeline, since.filter(|_| all_members)));
         let timeline = &joined.timeline.events;
         items.extend(state_items(own_user, room_id, &joined.state, timeline, all_members));
         items.extend(timeline_items(room_id, timeline, senders));
@@ -94,6 +99,7 @@ pub(crate) fn sync_items(
 
     for (room_id, left) in &response.rooms.left {
         let all_members = followed.contains(room_id);
+        items.extend(gap_item(room_id, &left.timeline, since.filter(|_| all_members)));
         let timeline = &left.timeline.events;
         items.extend(state_items(own_user, room_id, &left.state, timeline, all_members));
         items.extend(timeline_items(room_id, timeline, senders));
@@ -127,6 +133,28 @@ pub(crate) fn sync_items(
             .map(SyncItem::ToDevice),
     );
     items
+}
+
+/// What the sync left out of a room before `timeline`, up to the token `to`,
+/// or without one to the beginning of the room.
+///
+/// Synapse calls the timeline of a room that is new to the account limited
+/// also when it has everything.
+fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>) -> Option<SyncItem> {
+    let from = timeline.prev_batch.clone().filter(|_| timeline.limited)?;
+    let first = timeline.events.first().map(TimelineEvent::raw);
+    let first_type = first.and_then(|event| event.get_field::<String>("type").ok()?);
+    if first_type.as_deref() == Some("m.room.create") {
+        return None;
+    }
+    let gap = Gap {
+        from,
+        to: to.map(ToOwned::to_owned),
+    };
+    Some(SyncItem::Gap {
+        room_id: RoomId::new(room_id.as_str()),
+        gap: gap.to_text(),
+    })
 }
 
 /// The state section of a room, without what the timeline has a later event
@@ -385,6 +413,7 @@ mod tests {
     /// What tells the items of a sync apart, in a word each.
     fn labels(items: &[SyncItem]) -> Vec<String> {
         let label = |item: &SyncItem| match item {
+            SyncItem::Gap { gap, .. } => format!("gap {gap}"),
             SyncItem::State(event) => format!("state {}", event.event_id),
             SyncItem::Timeline(event) => format!("timeline {}", event.event_id),
             SyncItem::RoomAccountData { event_type, .. } => format!("account data {event_type}"),
@@ -437,7 +466,8 @@ mod tests {
         rooms.invited.insert(left.clone(), invited);
         rooms.knocked.insert(left.clone(), KnockedRoom::default());
 
-        let items = sync_items(OWN, &response, &HashSet::from([joined]), &Senders::default());
+        let followed = HashSet::from([joined]);
+        let items = sync_items(OWN, &response, &followed, Some("s1"), &Senders::default());
         assert_eq!(
             labels(&items),
             [
@@ -451,6 +481,60 @@ mod tests {
                 "org.usir.test.ping",
             ]
         );
+    }
+
+    #[test]
+    fn a_limited_timeline_leaves_a_gap_before_it() {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let of_sync = |timeline: Timeline, joined: bool, followed: bool| {
+            let mut response = SyncResponse::default();
+            let state = state(vec![sent("$1", "m.room.topic", Some(""))]);
+            if joined {
+                let update = JoinedRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.joined.insert(room.clone(), update);
+            } else {
+                let update = LeftRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.left.insert(room.clone(), update);
+            }
+            let followed: HashSet<OwnedRoomId> = followed.then(|| room.clone()).into_iter().collect();
+            labels(&sync_items(OWN, &response, &followed, Some("s1"), &Senders::default()))
+        };
+        let limited = |first: Value| Timeline {
+            limited: true,
+            prev_batch: Some("p1".to_owned()),
+            ..timeline(vec![first, sent("$3", "m.room.message", None)])
+        };
+        let message = || sent("$2", "m.room.message", None);
+        let rest = ["state $1", "timeline $2", "timeline $3"];
+
+        for joined in [true, false] {
+            let up_to_the_last_sync = of_sync(limited(message()), joined, true);
+            assert_eq!(up_to_the_last_sync[0], r#"gap {"from":"p1","to":"s1"}"#);
+            assert_eq!(up_to_the_last_sync[1..], rest);
+            let up_to_the_beginning = of_sync(limited(message()), joined, false);
+            assert_eq!(up_to_the_beginning[0], r#"gap {"from":"p1","to":null}"#);
+            assert_eq!(up_to_the_beginning[1..], rest);
+        }
+        let complete = Timeline {
+            limited: false,
+            ..limited(message())
+        };
+        let without_a_token = Timeline {
+            prev_batch: None,
+            ..limited(message())
+        };
+        let from_the_creation = limited(sent("$2", "m.room.create", Some("")));
+        for timeline in [complete, without_a_token, from_the_creation] {
+            assert_eq!(of_sync(timeline, true, false), rest);
+        }
     }
 
     #[test]
@@ -473,7 +557,7 @@ mod tests {
         };
         response.rooms.joined.insert(room.clone(), update);
 
-        let known = sync_items(OWN, &response, &HashSet::from([room]), &Senders::default());
+        let known = sync_items(OWN, &response, &HashSet::from([room]), None, &Senders::default());
         assert_eq!(
             labels(&known),
             [
@@ -485,7 +569,7 @@ mod tests {
                 "timeline $7"
             ]
         );
-        let new = sync_items(OWN, &response, &HashSet::new(), &Senders::default());
+        let new = sync_items(OWN, &response, &HashSet::new(), None, &Senders::default());
         assert_eq!(
             labels(&new),
             ["state $2", "state $3", "state $5", "timeline $6", "timeline $7"],

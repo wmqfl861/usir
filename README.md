@@ -47,7 +47,7 @@ curl -s -X POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login \
 
 ```sh
 pip install -r tools/requirements.txt
-pip install -r server/synapse-modules/requirements-dev.txt   # 改服务器模块时需要，包含 Synapse 1.167.0
+pip install -r server/synapse-modules/requirements-dev.txt   # 改服务器模块时需要，包含 Synapse 1.167.1
 
 tools/check.sh                   # 按改动挑出 CI 会跑的流水线，在本机跑它们的检查
 tools/check.sh server tools      # 只跑这几条；--all 跑全部

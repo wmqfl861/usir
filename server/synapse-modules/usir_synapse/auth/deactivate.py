@@ -14,7 +14,9 @@ In order:
    the account leaves every room, its profile (display name, avatar) is cleared, and
    users who were not in a room when one of its messages was sent see that message
    redacted. The account ID can never be registered again. If the call fails, the
-   credential is given back.
+   credential is given back. Synapse logs the devices out before it marks the account,
+   and a login that comes in between would stay: ``on_user_deactivation_status_changed``
+   logs everything out again, for a minute (logouts.py).
 4. The module drops what it kept of the account: identities (an address can register a
    new account; not for a suspended account, below), keys (a key identity can never
    register again: its ID is taken), its login passphrase, a pending takeover, login
@@ -98,7 +100,8 @@ class Deactivation:
             owner=OWNER,
         )
         self.ctx.api.register_third_party_rules_callbacks(
-            check_can_deactivate_user=self.check_can_deactivate_user
+            check_can_deactivate_user=self.check_can_deactivate_user,
+            on_user_deactivation_status_changed=self.on_user_deactivation_status_changed,
         )
 
     async def check_can_deactivate_user(self, user_id: str, by_admin: bool) -> bool:
@@ -106,6 +109,16 @@ class Deactivation:
         if not by_admin:
             logger.info("refused a deactivation through the Matrix API")
         return by_admin
+
+    async def on_user_deactivation_status_changed(
+        self, user_id: str, deactivated: bool, by_admin: bool
+    ) -> None:
+        """Synapse's callback, for the owner's deactivation and the operator's alike. From
+        here on Synapse refuses the account's logins."""
+        if deactivated:
+            await self.service.logouts.log_out_everything(user_id)
+        else:
+            await self.service.logouts.forget(user_id)
 
     async def deactivate(self, call: Call) -> tuple[int, dict[str, Any]]:
         body = call.json()
@@ -158,14 +171,25 @@ class Deactivation:
 
     async def sweep(self) -> None:
         """Finish deactivations a crash interrupted; drop marks Synapse never followed."""
-        now = self.ctx.clock_ms()
-        for user_id, requested_ts in await self.marks.older_than(now - SWEEP_AFTER_MS):
-            info = await self.ctx.api.get_userinfo_by_id(user_id)
-            if info is not None and info.is_deactivated:
-                await self.finish(user_id, keep_identities=bool(info.suspended))
-                logger.info("finished an interrupted deactivation")
-            elif requested_ts <= now - GIVE_UP_MS:
-                await self.marks.unmark(user_id)
+        for user_id, requested_ts in await self.marks.older_than(
+            self.ctx.clock_ms() - SWEEP_AFTER_MS
+        ):
+            try:
+                await self._follow_up(user_id, requested_ts)
+            except Exception:
+                logger.exception(
+                    "could not finish an interrupted deactivation; the next sweep tries again"
+                )
+
+    async def _follow_up(self, user_id: str, requested_ts: int) -> None:
+        info = await self.ctx.api.get_userinfo_by_id(user_id)
+        if info is not None and info.is_deactivated:
+            # Synapse may have been stopped before it called back.
+            await self.service.logouts.log_out_everything(user_id)
+            await self.finish(user_id, keep_identities=bool(info.suspended))
+            logger.info("finished an interrupted deactivation")
+        elif requested_ts <= self.ctx.clock_ms() - GIVE_UP_MS:
+            await self.marks.unmark(user_id)
 
 
 def _mark_txn(txn: Any, user_id: str, now: int) -> None:

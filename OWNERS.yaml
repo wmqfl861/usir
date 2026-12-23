@@ -17,9 +17,9 @@ version: 1
 
 # Work packages that have not started yet. Their files are looked after by the
 # caretaker, which may change them without the cross-wp label. The integration
-# on-call removes a line when the coordinator opens that work package.
-caretakers:
-  wp8: wp0
+# on-call removes a line when the coordinator opens that work package. All of
+# them have started.
+caretakers: {}
 
 paths:
   # Everything not listed below: repository basics (README, LICENSE, CONTRIBUTING,
@@ -306,8 +306,36 @@ paths:
     owner: wp8
   - pattern: app/lib/features/communities/
     owner: wp8
+  - pattern: app/lib/features/community_admin/
+    owner: wp8
+  - pattern: app/lib/features/conversation/
+    owner: wp8
+  - pattern: app/lib/features/directory/
+    owner: wp8
+  - pattern: app/lib/features/reports/
+    owner: wp8
   - pattern: app/lib/features/me/
     owner: wp7
+  - pattern: app/test/features/messages/
+    owner: wp8
+  - pattern: app/test/features/communities/
+    owner: wp8
+  - pattern: app/test/features/community_admin/
+    owner: wp8
+  - pattern: app/test/features/conversation/
+    owner: wp8
+  - pattern: app/test/features/directory/
+    owner: wp8
+  - pattern: app/test/features/reports/
+    owner: wp8
+  # The demo data that the mock core shows (app/lib/core_api/demo/) is WP7's,
+  # apart from what the pages of WP8 show.
+  - pattern: app/lib/core_api/demo/demo_chats.dart
+    owner: wp8
+  - pattern: app/lib/core_api/demo/demo_communities.dart
+    owner: wp8
+  - pattern: app/lib/core_api/demo/demo_directory.dart
+    owner: wp8
   - pattern: app/licenses/
     owner: wp9
     note: Gradle 和 CocoaPods 依赖的许可证名单，初版只列 Flutter 自己带进来的依赖

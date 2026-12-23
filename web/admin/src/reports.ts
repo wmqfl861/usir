@@ -3,7 +3,7 @@
 // (listReports), one report (getReport), the content of its evidence
 // (decryptReportEvidence) and its resolution (resolveReport, reopenReport).
 
-import type { EvidenceItem } from "./ui.tsx";
+import type { EvidenceItem } from "./evidence.tsx";
 
 export type ReportState = "open" | "resolved";
 export type ReportOrigin = "local" | "inbound";

@@ -243,6 +243,24 @@ def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> Non
     assert len(set(versions.values())) == 1, versions
 
 
+def test_the_daily_check_asks_for_updates_of_the_server_and_opens_issues_only_on_main(tmp_path: Path) -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "advisories.yml").read_text(encoding="utf-8"))["jobs"]
+    step = jobs["servers"]["steps"][-1]
+    python = tmp_path / "python3"
+    python.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+
+    def run(ref: str) -> str:
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF": ref}
+        command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]]
+        return subprocess.run(command, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert run("refs/heads/main") == "tools/ci/upstreams.py check --repo o/r --create"
+    assert run("refs/heads/claude/wp0-trial") == "tools/ci/upstreams.py check --repo o/r"
+    assert jobs["servers"]["permissions"] == {"contents": "read", "issues": "write"}
+    assert set(jobs["report"]["needs"]) == {"rust", "servers"}
+
+
 def test_downloads_are_tried_again_when_the_server_cannot_be_reached() -> None:
     """curl's --retry covers time-outs and answers like 503, but not a connection that cannot
     be made: one such moment failed the Android build of main in run 51066689571."""

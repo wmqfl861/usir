@@ -36,6 +36,9 @@ pub const LISTING: &str = "org.usir.community.listing";
 pub const JOIN_QUESTION: &str = "org.usir.community.join_question";
 /// `org.usir.channel`: the marker of a channel room.
 pub const CHANNEL_MARKER: &str = "org.usir.channel";
+/// `org.usir.dm`: the marker of a direct chat's room, which is no community
+/// whatever else it has.
+pub const DIRECT_CHAT_MARKER: &str = "org.usir.dm";
 /// The field on membership and power-level events the reconciler sends:
 /// the event that caused the action.
 pub const CAUSE_FIELD: &str = "org.usir.cause";

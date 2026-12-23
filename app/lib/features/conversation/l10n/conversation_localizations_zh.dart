@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'conversation_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Chinese (`zh`).
+class ConversationLocalizationsZh extends ConversationLocalizations {
+  ConversationLocalizationsZh([String locale = 'zh']) : super(locale);
+
+  @override
+  String get conversationToday => '今天';
+
+  @override
+  String get conversationNewMessages => '以下是新消息';
+
+  @override
+  String get conversationHandedOver => '以上是这部手机来到这里之前的消息，App 核实不了是谁写的。';
+
+  @override
+  String get conversationBeginning => '会话从这里开始';
+
+  @override
+  String get conversationHistoryDeleted => '更早的消息过了保留期，服务器上已经没有了';
+
+  @override
+  String get conversationHistoryOff => '群主没有开放加入之前的消息';
+
+  @override
+  String get conversationHistoryWithoutKeys => '你加入时没有拿到更早消息的密钥，只能看到加入之后的';
+
+  @override
+  String get conversationArchiveStart => '备份文件里没有更早的消息了';
+
+  @override
+  String get conversationOlderFailed => '没有取到更早的消息，点这里再试';
+
+  @override
+  String get conversationNewerFailed => '没有取到后面的消息，点这里再试';
+
+  @override
+  String get conversationGap => '这里还有一段消息没有取来';
+
+  @override
+  String get conversationGapFailed => '这里有一段消息没有取到，点这里再试';
+
+  @override
+  String get conversationChatStarted => '私聊已经建立，可以互相发消息了';
+
+  @override
+  String get conversationPeerLeft => '对方退出了这段私聊';
+
+  @override
+  String get conversationPeerConfirmed => '你确认了对方的新身份，之后的消息都发给新的身份';
+
+  @override
+  String conversationMemberJoined(String name) {
+    return '$name 加入了社群';
+  }
+
+  @override
+  String conversationMemberLeft(String name) {
+    return '$name 退出了社群';
+  }
+
+  @override
+  String conversationMemberRemoved(String name) {
+    return '$name 被移出社群';
+  }
+
+  @override
+  String conversationMemberBanned(String name) {
+    return '$name 被移出社群并拉黑';
+  }
+
+  @override
+  String conversationByOperator(String what) {
+    return '$what，由服务器运营者执行';
+  }
+
+  @override
+  String get conversationSomebody => '一名成员';
+
+  @override
+  String conversationChannelRenamed(String name) {
+    return '频道改名为“$name”';
+  }
+
+  @override
+  String get conversationEncrypted => '从这里开始，消息端到端加密';
+
+  @override
+  String get conversationRecalledOwn => '你撤回了一条消息';
+
+  @override
+  String get conversationRecalledPeer => '对方撤回了一条消息';
+
+  @override
+  String conversationRecalledBy(String name) {
+    return '$name 撤回了一条消息';
+  }
+
+  @override
+  String get conversationDeletedByAdmin => '管理员删除了一条消息';
+
+  @override
+  String get conversationDeletedOwn => '管理员删除了你的一条消息';
+
+  @override
+  String get conversationDeletedByOperator => '服务器运营者删除了一条消息';
+
+  @override
+  String get conversationKeyMissing => '这条消息的密钥还没有到，到了会自动显示';
+
+  @override
+  String get conversationDamaged => '这条消息损坏了，读不出来';
+
+  @override
+  String get conversationUnknown => '这种消息要更新 App 之后才能看';
+
+  @override
+  String get conversationNotEncrypted => '有一条没有加密的消息，不能确定是谁写的';
+
+  @override
+  String get conversationUnknownDevice => '有一条消息来自没有经过核实的设备，不能确定是谁写的';
+
+  @override
+  String get conversationShowAnyway => '显示内容';
+
+  @override
+  String get conversationMaybeMadeUp => '内容可能是伪造的，不要当真';
+
+  @override
+  String get conversationOldBackup => '来自更换密钥之前的备份，核实不了是谁写的';
+
+  @override
+  String get conversationNameless => '没有名字的成员';
+
+  @override
+  String get conversationOwner => '群主';
+
+  @override
+  String get conversationAdmin => '管理员';
+
+  @override
+  String get conversationWholeText => '查看全文';
+
+  @override
+  String get conversationWholeTextTitle => '消息全文';
+
+  @override
+  String get conversationImage => '[图片]';
+
+  @override
+  String get conversationVoice => '[语音]';
+
+  @override
+  String get conversationVideo => '[视频]';
+
+  @override
+  String conversationFile(String name) {
+    return '[文件] $name';
+  }
+
+  @override
+  String get conversationUnknownKind => '[更新 App 之后才能看]';
+
+  @override
+  String get conversationRecalled => '[已撤回]';
+
+  @override
+  String get conversationQuoteMissing => '看不到原来的消息';
+
+  @override
+  String get conversationDirect => '直连';
+
+  @override
+  String get conversationRelayed => '经中继';
+
+  @override
+  String get conversationViaServer => '经服务器';
+
+  @override
+  String get conversationWaiting => '待发送';
+
+  @override
+  String get conversationSending => '发送中';
+
+  @override
+  String get conversationSent => '已发出';
+
+  @override
+  String get conversationDelivered => '已送达';
+
+  @override
+  String get conversationAsks => '等你确认';
+
+  @override
+  String get conversationNotReceived => '对方未收到';
+
+  @override
+  String get conversationFailed => '发送失败';
+
+  @override
+  String get conversationWaitsForNetwork => '连不上服务器，连上以后自动发出。';
+
+  @override
+  String get conversationWaitsByMyChoice =>
+      '对方现在连不上，这一条留在手机上等。对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsByPeerChoice =>
+      '对方现在连不上，而且选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsByBothChoices =>
+      '对方现在连不上，你们都选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsForPeerChoice =>
+      '对方现在连不上，还不知道对方是不是选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。';
+
+  @override
+  String get conversationWaitsForIdentity => '对方的身份还没有确认。确认以后自动发出。';
+
+  @override
+  String get conversationWaitsFromBackup => '这条消息是从备份里来的，当时还没有发出。';
+
+  @override
+  String get conversationAsksText => '对方现在连不上。允许这一条经服务器转交吗？服务器只存密文，看不到内容。';
+
+  @override
+  String get conversationAllow => '允许这一条';
+
+  @override
+  String get conversationKeepWaiting => '继续等';
+
+  @override
+  String get conversationSendNow => '发送';
+
+  @override
+  String get conversationNotReceivedText =>
+      '服务器的保留期过了，对方还没有来取，服务器已经把它删掉。对方打开 App 以后会自动再发一次。';
+
+  @override
+  String get conversationImageLabel => '图片';
+
+  @override
+  String get conversationImageFailed => '没有取到图片，点这里再试';
+
+  @override
+  String get conversationImageGone => '图片已经不在了';
+
+  @override
+  String conversationVoiceLabel(String length) {
+    return '语音，$length';
+  }
+
+  @override
+  String get conversationFileNameless => '没有名字的文件';
+
+  @override
+  String get conversationDownload => '下载';
+
+  @override
+  String get conversationStopDownload => '停止下载';
+
+  @override
+  String get conversationPreparing => '正在处理';
+
+  @override
+  String conversationProgress(String done, String total) {
+    return '$done，共 $total';
+  }
+
+  @override
+  String get conversationPaused => '已暂停，对方打开 App 以后自动继续';
+
+  @override
+  String get conversationDownloadFailed => '没有下载成功';
+
+  @override
+  String get conversationFileGone => '文件已经不在了';
+
+  @override
+  String get conversationField => '发消息';
+
+  @override
+  String get conversationSend => '发送';
+
+  @override
+  String get conversationEmoji => '表情';
+
+  @override
+  String get conversationKeyboard => '键盘';
+
+  @override
+  String get conversationBackspace => '退格';
+
+  @override
+  String conversationTooLong(int max, int over) {
+    return '最多 $max 个字，现在多了 $over 个。';
+  }
+
+  @override
+  String conversationReplyTo(String name) {
+    return '回复 $name';
+  }
+
+  @override
+  String get conversationReplyToPeer => '回复对方';
+
+  @override
+  String get conversationReplyToSelf => '回复自己';
+
+  @override
+  String get conversationReplyCancel => '不引用';
+
+  @override
+  String get conversationMe => '我';
+
+  @override
+  String get conversationPeer => '对方';
+
+  @override
+  String get conversationCopy => '复制';
+
+  @override
+  String get conversationQuote => '引用';
+
+  @override
+  String get conversationRecall => '撤回';
+
+  @override
+  String get conversationRecallTitle => '撤回这条消息？';
+
+  @override
+  String get conversationRecallText => '官方 App 会把它从大家的手机上去掉。看过的人可能已经记住或者保存了。';
+
+  @override
+  String get conversationDelete => '删除';
+
+  @override
+  String get conversationDeleteTitle => '为所有人删除这条消息？';
+
+  @override
+  String get conversationMenu => '消息的操作';
+
+  @override
+  String get conversationToEnd => '回到最新消息';
+
+  @override
+  String conversationToEndUnread(int count) {
+    return '$count 条未读，回到最新消息';
+  }
+
+  @override
+  String get conversationToMention => '去看提到你的消息';
+
+  @override
+  String get conversationMessageGone => '找不到这条消息了';
+
+  @override
+  String get conversationAdminsOnly => '只有群主和管理员能在这个频道发言';
+
+  @override
+  String get conversationMutedAll => '已经全员禁言，只有群主和管理员能发言';
+
+  @override
+  String conversationMuted(String time) {
+    return '你被禁言了，$time 之后可以发言';
+  }
+
+  @override
+  String get conversationNotInChannel => '你不在这个频道里，不能发言';
+
+  @override
+  String get conversationReadOnly => '这部手机现在只能查看，不能发送。';
+
+  @override
+  String get conversationArchive => '这是备份文件里的会话，只能查看。';
+
+  @override
+  String get conversationClosed => '现在不能在这里发消息。';
+}

@@ -28,8 +28,14 @@
 //!
 //! Each interface only has the methods its definer needs to start; the
 //! documentation of each lists what the definer still adds.
+//!
+//! Two files are no interfaces but formats of C7 that more than one module
+//! reads: [`canonical_json`] (`contracts/formats/signing.md`, by WP4), and
+//! [`key_rotation`], the transition secret of a key rotation, which the
+//! implementations of [`CryptoGateway`] share.
 
 pub mod archive;
+pub mod canonical_json;
 pub mod clock;
 pub mod connectivity;
 pub mod constants;
@@ -39,6 +45,7 @@ pub mod error;
 pub mod error_codes;
 pub mod identity;
 pub mod ids;
+pub mod key_rotation;
 pub mod lifecycle;
 pub mod matrix;
 pub mod rng;

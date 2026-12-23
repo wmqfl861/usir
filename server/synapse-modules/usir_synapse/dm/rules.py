@@ -211,9 +211,16 @@ class DmRules:
         present = await self._accounts(room_id)
         if len(present | {invitee}) > 2 and self.rules().two_person:
             return callback_rejection(USIR_DM_THIRD_ACCOUNT)
-        if invitee not in present:
-            return NOT_SPAM  # the invite of the creation request, counted there
-        return await self._request_refusal(inviter) or NOT_SPAM  # asked again
+        # The invite of the creation request was counted there, one that asks again counts.
+        if invitee in present and (refusal := await self._request_refusal(inviter)):
+            return refusal
+        # The app asks for the devices once its request is answered, which can be before
+        # on_new_event has run: Synapse does not wait for that with its own events.
+        try:
+            await recheck_devices(self._api, [invitee])
+        except Exception as e:  # the invite goes out all the same
+            _log_failed_recheck(e)
+        return NOT_SPAM
 
     async def user_may_join_room(self, user_id: str, room_id: str, is_invited: bool) -> Any:
         if self._exempt(user_id):
@@ -286,8 +293,12 @@ class DmRules:
         membership = event.content.get("membership") if event.type == MEMBER else None
         if membership not in ("invite", "join"):
             return
-        # Synapse shows the event to the apps after this; they then ask for the devices.
-        await self._recheck_devices(event, room_id)
+        # Synapse shows an event of another server to the apps after this; they then ask
+        # for the devices.
+        try:
+            await recheck_devices(self._api, await self._who_meets(event, room_id))
+        except Exception as e:  # a join is checked all the same
+            _log_failed_recheck(e)
         key = (str(event.state_key), room_id)
         if membership != "join" or key not in self._unchecked:
             return
@@ -297,19 +308,19 @@ class DmRules:
         # One task for all joins: task names end up in Synapse's metrics labels.
         self._ctx.tasks.later(CHECK_TASK, 0, self._check_joins)
 
-    async def _recheck_devices(self, event: Any, room_id: str) -> None:
-        people = {str(event.sender), str(event.state_key)}
-        try:
-            if await self.classify(room_id) is not None:
-                state = await self._api.get_room_state(room_id, [(CREATE, "")])
-                people |= {entry.sender for entry in template.entries(state).values()}
-            elif not template.is_dm(
-                template.stripped_entries(template.invite_state(event)), self._service_localpart
-            ):
-                return
-            await recheck_devices(self._api, people)
-        except Exception as e:  # the type only, as in _log_failed_check
-            logger.error("could not recheck the devices of a DM: %s", type(e).__name__)
+    async def _who_meets(self, event: Any, room_id: str) -> set[str]:
+        """The accounts that an invite or a join brings together in a DM; none elsewhere."""
+        sender = str(event.sender)
+        people = {sender}
+        # Not whom another server's account invites: that one's server has not signed
+        # anything, and invites of strangers would have this server ask theirs.
+        if self._api.is_mine(sender):
+            people.add(str(event.state_key))
+        if await self.classify(room_id) is not None:
+            state = await self._api.get_room_state(room_id, [(CREATE, "")])
+            return people | {entry.sender for entry in template.entries(state).values()}
+        invite = template.stripped_entries(template.invite_state(event))
+        return people if template.is_dm(invite, self._service_localpart) else set()
 
     # -- after the join ---------------------------------------------------------
 
@@ -368,6 +379,12 @@ class DmRules:
         logger.info("a user of this server left a room that the DM rules do not allow")
 
 
+# The type of an error only: Synapse's messages and tracebacks name rooms and accounts.
+
+
 def _log_failed_check(error: Exception) -> None:
-    # The type only: Synapse's messages and tracebacks name rooms and accounts.
     logger.error("could not check a join against the DM rules: %s", type(error).__name__)
+
+
+def _log_failed_recheck(error: Exception) -> None:
+    logger.error("could not recheck the devices of a DM: %s", type(error).__name__)

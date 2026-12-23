@@ -57,6 +57,7 @@ from usir_synapse.auth.ids import key_localpart, regular_localpart
 from usir_synapse.auth.invites import InviteCodes
 from usir_synapse.auth.login_guard import LoginGuard
 from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, LoginResult, Logins
+from usir_synapse.auth.logouts import Logouts
 from usir_synapse.auth.mail import (
     DeliveryFailedError,
     Mail,
@@ -96,9 +97,11 @@ from usir_synapse.common.error_codes import (
     USIR_AUTH_OIDC_TOKEN_INVALID,
 )
 from usir_synapse.common.errors import UsirError
+from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.ratelimit import Limit, RateLimitedError
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.common.service import SynapseHttpSender
+from usir_synapse.common.shared import SharedCalls
 from usir_synapse.common.signing import b64url
 
 if TYPE_CHECKING:
@@ -270,16 +273,20 @@ class AuthService:
                 )
         self.oidc = oidc.OidcVerifier(
             {provider.name: provider for provider in config.providers},
-            SynapseHttpSender(api),
+            TimedHttpSender(api, timeout_ms=oidc.FETCH_TIMEOUT_MS, max_bytes=oidc.MAX_JWKS_BYTES),
             ctx.clock_ms,
         )
         self._country_alerts: dict[str, int] = {}
-        self.takeovers = Takeovers(api, ctx.admin, ctx.clock_ms, self._idle_ms)
+        #: Accounts being created, by the kind and the hash of their identity.
+        self._creating: SharedCalls[tuple[str, str], tuple[str, bool]] = SharedCalls()
+        self.logouts = Logouts(api, ctx.admin, ctx.clock_ms)
+        self.takeovers = Takeovers(api, ctx.admin, self.logouts, ctx.clock_ms, self._idle_ms)
         self.logins = Logins(
             api,
             ctx.service,
             ctx.admin,
             self.takeovers,
+            self.logouts,
             ctx.clock_ms,
             config.login_token_lifetime_ms,
         )
@@ -402,16 +409,25 @@ class AuthService:
         await self.sms_budget.load()
 
     async def sweep(self) -> None:
-        await self.logins.sweep()
-        await self.nonces.sweep()
-        await self.takeovers.sweep()
-        await self.admin_sessions.sweep()
-        await self.reauth.store.sweep()
-        await self.deactivation.sweep()
-        await self.rotations.sweep()
+        """Every part by itself: one that keeps failing must not stop the others."""
+        parts: list[tuple[str, Callable[[], Awaitable[Any]]]] = [
+            ("logins", self.logins.sweep),
+            ("nonces", self.nonces.sweep),
+            ("takeovers", self.takeovers.sweep),
+            ("logouts", self.logouts.sweep),
+            ("admin sessions", self.admin_sessions.sweep),
+            ("second verifications", self.reauth.store.sweep),
+            ("deactivations", self.deactivation.sweep),
+            ("key rotations", self.rotations.sweep),
+            ("SMS budget", self.sms_budget.sweep),
+        ]
         if self.codes is not None:
-            await self.codes.sweep()
-        await self.sms_budget.sweep()
+            parts.append(("codes", self.codes.sweep))
+        for name, part in parts:
+            try:
+                await part()
+            except Exception:
+                logger.exception("sweeping the %s failed; the next round tries again", name)
 
     # -- what is switched on ----------------------------------------------------
 
@@ -741,8 +757,14 @@ class AuthService:
         await consume()
         if invite is not None:
             await self.invites.take(invite)
+        # Two requests can get here at the same moment. The account is created once, and
+        # new to one of them.
+        first = not self._creating.running((kind, digest))
         try:
-            user_id, created = await self._create_account(kind, digest, owner)
+            user_id, created = await self._creating.run(
+                (kind, digest), lambda: self._create_account(kind, digest, owner)
+            )
+            created = created and first
         except BaseException:
             if invite is not None:
                 await self.invites.give_back(invite)
@@ -752,28 +774,24 @@ class AuthService:
         return await self.logins.issue(user_id, kind=kind, new_account=created)
 
     async def _create_account(self, kind: str, digest: str, owner: str | None) -> tuple[str, bool]:
-        """A random account ID bound to the identity; False when another request won.
+        """A random account ID bound to the identity; False when the account exists by
+        now. One call at a time for an identity (``_creating``).
 
         ``owner`` is an ID the identity was bound to by an interrupted registration.
         """
         api = self.ctx.api
-        fresh = owner is None
+        fresh = None
         if owner is None:
-            user_id = api.get_qualified_user_id(regular_localpart())
-            owner = await self.identities.claim(kind, digest, user_id)
-            if owner != user_id:
-                return owner, False
+            fresh = api.get_qualified_user_id(regular_localpart())
+            owner = await self.identities.claim(kind, digest, fresh)
         try:
             await api.register_user(_localpart(owner))
-        except SynapseError as e:
-            # Finishing an interrupted registration, a parallel request may have been
-            # first. A fresh random ID that is taken is someone else's: never log in to it.
-            if e.errcode == Codes.USER_IN_USE and not fresh:
-                return owner, False
-            await self.identities.release(kind, digest, owner)
-            raise
-        except BaseException:
-            await self.identities.release(kind, digest, owner)
+        except BaseException as e:
+            if owner == fresh:
+                # Also when the random ID is taken: it is someone else's, never log in to it.
+                await self.identities.release(kind, digest, owner)
+            elif isinstance(e, SynapseError) and e.errcode == Codes.USER_IN_USE:
+                return owner, False  # another request was first
             raise
         logger.info("registered an account, verified by %s", kind)
         return owner, True
@@ -892,10 +910,12 @@ class AuthService:
         if account is None:
             if user_id != derived:
                 # Not the root key of this account ID, or an account that is not ours.
-                owner = await self.keys.owner_of(public_key)
-                if owner is not None and owner[0] == user_id:
-                    raise UsirError(USIR_AUTH_KEY_SUPERSEDED)
                 raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "no such key identity")
+            owner = await self.keys.owner_of(public_key)
+            if owner is not None and owner[0] != user_id:
+                # Another account rotated to this key: it logs in there and registers
+                # nothing here.
+                raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "the key of another account")
             info = await api.get_userinfo_by_id(user_id)
             if info is not None and info.is_deactivated:
                 raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)

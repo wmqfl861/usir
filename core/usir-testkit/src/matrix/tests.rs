@@ -5,6 +5,7 @@
 use futures::executor::block_on;
 use serde_json::json;
 use usir_types::ErrorKind;
+use usir_types::key_rotation::KEY_ROTATION_SECRET;
 
 use super::conformance::{MatrixHarness, TestAccount, sync_until};
 use super::*;
@@ -533,85 +534,73 @@ fn account_data_controls() {
     assert!(server.set_account_data(&nobody, "org.usir.test", None).is_err());
 }
 
-/// The fake deletes other key backup versions under the real client's
-/// limit: every one below a current version of at most 1000, none above
-/// (`Unsupported`), as `usir-matrix/src/recovery.rs` does.
-#[test]
-fn key_backup_deletions_stop_above_a_thousand_versions() {
-    let server = FakeMatrix::new("fake.usir.test");
-    let alice = TestAccount::new(Arc::new(block_on(server.logged_in_client("alice"))));
-    block_on(async {
-        alice.crypto.bootstrap_cross_signing().await.unwrap();
-        let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
-        alice.crypto.enable_recovery(&key).await.unwrap();
-        for _ in 0..1000 {
-            alice.crypto.reset_key_backup(&key).await.unwrap();
-        }
-        let current = server.key_backup(&alice.user_id, None).unwrap();
-        assert_eq!(current.version, "1000");
-        alice.crypto.delete_other_key_backups().await.unwrap();
-        for gone in ["1", "500", "999"] {
-            assert_eq!(server.key_backup(&alice.user_id, Some(gone)), None, "{gone}");
-        }
-        assert_eq!(server.key_backup(&alice.user_id, None), Some(current.clone()));
-
-        alice.crypto.reset_key_backup(&key).await.unwrap();
-        let refused = alice.crypto.delete_other_key_backups().await.unwrap_err();
-        assert_eq!(refused.kind, ErrorKind::Unsupported);
-        assert_eq!(
-            server.key_backup(&alice.user_id, Some("1000")),
-            Some(current),
-            "nothing deleted"
-        );
-        assert_eq!(server.key_backup(&alice.user_id, None).unwrap().version, "1001");
-    });
+fn new_recovery_key(account: &TestAccount) -> RecoverySecret {
+    RecoverySecret::Key(account.crypto.generate_recovery_key().unwrap())
 }
 
-/// An upload that fails leaves the deletion of the other key backup
-/// versions undone, with `Network`, and run again it uploads and deletes:
-/// the fake's control for what the real client answers when an upload
-/// fails (`FakeMatrix::fail_next_key_upload`).
+/// Secret storage under a new recovery key, with a key backup.
+fn enable_backup(account: &TestAccount) -> RecoverySecret {
+    let key = new_recovery_key(account);
+    block_on(account.crypto.enable_recovery(&key)).unwrap();
+    block_on(account.crypto.reset_key_backup(&key)).unwrap();
+    key
+}
+
+/// A rotation chain; nothing here looks at its statements.
+fn chain() -> canonical_json::Value {
+    canonical_json::Value::Array(vec![canonical_json::Value::from("a statement")])
+}
+
+/// An upload that fails leaves the end of a key rotation undone, with
+/// `Network`, and run again it uploads and deletes the old key backup: the
+/// fake's control for what the real client answers when an upload fails
+/// (`FakeMatrix::fail_next_key_upload`).
 #[test]
 fn failed_key_backup_uploads_delete_nothing() {
     let (harness, alice, _bob, room) = room_with_two();
     let server = harness.server();
-    let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
-    block_on(alice.crypto.enable_recovery(&key)).unwrap();
-    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
-    let first = server.key_backup(&alice.user_id, None).unwrap();
-    send(&alice, &room, "in the first version");
-    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
-    let current = server.key_backup(&alice.user_id, None).unwrap();
-    assert_ne!(current.version, first.version);
-    assert_eq!(
-        server.key_backup(&alice.user_id, Some(&first.version)).unwrap().count,
-        1,
-        "the reset let the upload to the earlier version run first"
-    );
+    let (crypto, user) = (&alice.crypto, &alice.user_id);
+    let old = enable_backup(&alice);
+    send(&alice, &room, "in the old key backup");
+    sync(&alice);
+    let old_backup = server.key_backup(user, None).unwrap();
+    assert_eq!(old_backup.count, 1);
+    let new = new_recovery_key(&alice);
+    block_on(async {
+        crypto.prepare_key_rotation(&old, &new, &chain()).await.unwrap();
+        crypto.set_default_recovery_key(&new).await.unwrap();
+        let own = crypto.own_cross_signing().await.unwrap().master_key.unwrap();
+        crypto.store_cross_signing_keys(&new, &own).await.unwrap();
+        crypto.reset_key_backup(&new).await.unwrap();
+    });
+    let current = server.key_backup(user, None).unwrap();
+    assert_ne!(current.version, old_backup.version);
 
-    server.fail_next_key_upload(&alice.user_id, &alice.device_id()).unwrap();
-    let failed = block_on(alice.crypto.delete_other_key_backups()).unwrap_err();
+    server.fail_next_key_upload(user, &alice.device_id()).unwrap();
+    let failed = block_on(crypto.finish_key_rotation(&new)).unwrap_err();
     assert_eq!(failed.kind, ErrorKind::Network);
-    assert!(
-        server.key_backup(&alice.user_id, Some(&first.version)).is_some(),
-        "nothing deleted"
+    assert_eq!(
+        server.key_backup(user, Some(&old_backup.version)),
+        Some(old_backup.clone())
     );
-    assert_eq!(server.key_backup(&alice.user_id, None), Some(current));
-    block_on(alice.crypto.delete_other_key_backups()).unwrap();
-    assert_eq!(server.key_backup(&alice.user_id, Some(&first.version)), None);
-    assert_eq!(server.key_backup(&alice.user_id, None).unwrap().count, 1);
+    assert_eq!(server.key_backup(user, None), Some(current));
+    let restored = OldKeyBackups::Restored {
+        room_keys: 0,
+        left: Vec::new(),
+    };
+    assert_eq!(block_on(crypto.finish_key_rotation(&new)).unwrap(), restored);
+    assert_eq!(server.key_backup(user, Some(&old_backup.version)), None);
+    assert_eq!(server.key_backup(user, None).unwrap().count, 1);
 }
 
 /// The room keys a restore imports count as backed up in the version they
-/// came from: the deletion of the other versions that follows has none of
-/// them to upload, so an upload that would fail is not even tried.
+/// came from: the end of a key rotation that follows has none of them to
+/// upload, so an upload that would fail is not even tried.
 #[test]
 fn restored_room_keys_count_as_backed_up() {
     let (harness, alice, bob, room) = room_with_two();
     let server = harness.server();
-    let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
-    block_on(alice.crypto.enable_recovery(&key)).unwrap();
-    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    let key = enable_backup(&alice);
     send(&alice, &room, "from alice");
     send(&bob, &room, "from bob");
     sync(&alice);
@@ -627,5 +616,134 @@ fn restored_room_keys_count_as_backed_up() {
     server
         .fail_next_key_upload(&alice.user_id, &second.device_id())
         .unwrap();
-    block_on(second.crypto.delete_other_key_backups()).unwrap();
+    assert_eq!(
+        block_on(second.crypto.finish_key_rotation(&key)).unwrap(),
+        OldKeyBackups::Missing
+    );
+}
+
+/// The transition secret is read back once it is written: the server that
+/// loses one write gets it again, and one that loses both is not taken for
+/// having it (`FakeMatrix::lose_account_data_writes`).
+#[test]
+fn transition_secrets_are_written_once_more() {
+    let (harness, alice, _bob, _room) = room_with_two();
+    let server = harness.server();
+    let old = enable_backup(&alice);
+    let new = new_recovery_key(&alice);
+    let prepare = || block_on(alice.crypto.prepare_key_rotation(&old, &new, &chain()));
+    let lose = |writes| {
+        server
+            .lose_account_data_writes(&alice.user_id, KEY_ROTATION_SECRET, writes)
+            .unwrap();
+    };
+    lose(2);
+    let refused = prepare().unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.code.as_str()),
+        (ErrorKind::Unavailable, matrix_codes::SECRET_NOT_KEPT)
+    );
+    assert_eq!(server.account_data(&alice.user_id, KEY_ROTATION_SECRET), None);
+    // The description of its key is there, but nothing is under it that
+    // would lead to it: another key takes its place.
+    lose(1);
+    prepare().unwrap();
+    let stored = block_on(alice.crypto.key_rotation_chain(&new)).unwrap();
+    assert_eq!(stored, KeyRotationChain::Chain(chain()));
+}
+
+/// When the answer to the upload of new cross-signing keys is lost, the
+/// account has them and the device does not; the same keys again need no
+/// second verification (`FakeMatrix::lose_next_identity_answer`).
+#[test]
+fn resets_without_an_answer_are_submitted_again() {
+    let (harness, alice, _bob, _room) = room_with_two();
+    let server = harness.server();
+    let crypto = &alice.crypto;
+    block_on(async {
+        let made = crypto.start_cross_signing_reset().await.unwrap();
+        let CrossSigningReset::NeedsReauth { uia_session } = crypto.submit_cross_signing_reset().await.unwrap() else {
+            panic!("the account has cross-signing");
+        };
+        let credential = server.reauth_credential(&alice.user_id, &uia_session).unwrap();
+        server.lose_next_identity_answer(&alice.user_id).unwrap();
+        let lost = crypto.finish_cross_signing_reset(&credential).await.unwrap_err();
+        assert_eq!(lost.kind, ErrorKind::Network);
+        let own = crypto.own_cross_signing().await.unwrap();
+        assert_eq!(own.master_key.as_ref(), Some(&made));
+        assert!(!own.has_private_keys && !own.device_signed, "{own:?}");
+
+        assert_eq!(
+            crypto.submit_cross_signing_reset().await.unwrap(),
+            CrossSigningReset::Done
+        );
+        let own = crypto.own_cross_signing().await.unwrap();
+        assert_eq!(own.master_key.as_ref(), Some(&made));
+        assert!(own.has_private_keys && own.device_signed, "{own:?}");
+    });
+}
+
+/// A client that keeps running learns that the server deleted a room
+/// (`FakeMatrix::delete_room`) within an hour and a sync, and nothing is left
+/// of the room; the gaps it was given before `FakeMatrix::refuse_gaps` are
+/// refused, later ones are not.
+#[test]
+fn deleted_rooms_and_refused_gaps_can_be_played() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let mut rooms = Vec::new();
+        for _ in 0..2 {
+            let request = CreateRoom {
+                encrypted: false,
+                invite: vec![UserId::new("@bob:fake.usir.test")],
+                ..Default::default()
+            };
+            let room = alice.create_room(request).await.unwrap();
+            alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+            bob.join(&room).await.unwrap();
+            rooms.push(room);
+        }
+        let [deleted, kept] = &rooms[..] else {
+            panic!("two rooms");
+        };
+        sync().await;
+        assert_eq!(sync().await, [], "compared, and all is there");
+
+        let hello = || json!({ "body": "hello" });
+        alice.send_message(deleted, "m.room.message", hello()).await.unwrap();
+        server.delete_room(deleted).unwrap();
+        assert_eq!(server.delete_room(deleted).unwrap_err().kind, ErrorKind::Forbidden);
+        assert_eq!(sync().await, [], "compared a moment ago");
+        clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(sync().await, [], "the first sync after an hour does not compare");
+        let gone = SyncItem::Gone {
+            room_id: deleted.clone(),
+        };
+        assert_eq!(sync().await, [gone]);
+        assert_eq!(sync().await, []);
+
+        let gap = async || {
+            for _ in 0..TIMELINE_LIMIT + 5 {
+                alice.send_message(kept, "m.room.message", hello()).await.unwrap();
+            }
+            sync().await.into_iter().find_map(|item| match item {
+                SyncItem::Gap { gap, .. } => Some(gap),
+                _ => None,
+            })
+        };
+        let early = gap().await.expect("messages are missing");
+        assert_eq!(bob.fill_gap(kept, &early, 100).await.unwrap().events.len(), 5);
+        server.refuse_gaps();
+        let refused = bob.fill_gap(kept, &early, 100).await.unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::NotFound, matrix_codes::GAP_REFUSED)
+        );
+        let later = gap().await.expect("messages are missing");
+        assert_eq!(bob.fill_gap(kept, &later, 100).await.unwrap().events.len(), 5);
+    });
 }

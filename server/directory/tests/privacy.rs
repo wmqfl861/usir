@@ -6,8 +6,8 @@
 //! messages and nobody else: never the reporter, and neither the message keys
 //! nor the pickup token are kept or logged. The operators' decisions are kept
 //! with their backend session, but the log has neither the assertions nor the
-//! operators' notes. One test per binary, because it installs the global log
-//! subscriber.
+//! operators' notes. The service can tell whether the database's own log takes
+//! values. One test per binary, because it installs the global log subscriber.
 
 mod common;
 
@@ -19,6 +19,7 @@ use ed25519_dalek::SigningKey;
 use serde_json::json;
 use tracing_subscriber::EnvFilter;
 use usir_directory::clock::Clock;
+use usir_directory::store::Store;
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -200,6 +201,17 @@ async fn no_accounts_or_addresses_in_database_or_log() {
         ADMIN_SESSION,
     ] {
         assert!(!log.contains(needle), "the log contains {needle}");
+    }
+
+    // What the database writes into its own log is up to whoever runs it, so the
+    // service looks at the setting when it starts, and warns.
+    let url = dir.db.as_ref().expect("database").url.clone();
+    for (setting, takes_values) in [("default", true), ("verbose", true), ("terse", false)] {
+        let url = format!("{url}?options[log_error_verbosity]={setting}");
+        let store = Store::connect(&url, 1).await.expect("connect");
+        let answer = store.logs_values().await.expect("setting");
+        assert_eq!(answer, takes_values, "{setting}");
+        store.pool().close().await;
     }
     dir.finish().await;
 }

@@ -53,10 +53,11 @@ use crate::frb_generated::StreamSink;
 
 /// A change to the list of communities; see the rules of lists in
 /// `crate::api`. The list has every community the account belongs to,
-/// applied to or was invited to, and those it left or was removed from or
-/// that were dissolved, whose content stays on the phone: first the
-/// communities the account is a member of, then the others, each group by
-/// name.
+/// applied to or was invited to, on whichever device, and those it left or
+/// was removed from or that were dissolved, whose content stays on the
+/// phone: first the communities the account is a member of, then the others,
+/// each group by name. An invitation that ends, declined or taken back,
+/// takes a community that the account was never in off the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityListDiff {
     /// The whole list; the first batch is this alone.
@@ -121,9 +122,8 @@ pub struct NewCommunity {
     /// How people join.
     pub join_mode: JoinMode,
     /// How many days the server keeps chat channel messages, within the
-    /// range the account's server allows (`retention` of its `ServerInfo`,
-    /// which C1 does not hand the app yet); `None` takes the server's
-    /// default.
+    /// range the account's server allows (`ServerInfo::retention`, from
+    /// `SettingsApi::server`); `None` takes the server's default.
     pub retention_days: Option<u32>,
 }
 
@@ -156,7 +156,9 @@ impl CommunitiesApi {
     }
 
     /// What a community shows before joining, fetched from its server
-    /// through this account's server.
+    /// through this account's server. A link to a community on another
+    /// server says so in `ask_first` of `LinkTarget::Community`: the app asks
+    /// the user before it calls this.
     pub async fn preview_community(&self, community_id: String) -> Result<CommunityPreview, UsirError> {
         let _ = community_id;
         Err(self.not_yet())
@@ -206,10 +208,11 @@ impl CommunitiesApi {
 
     /// Leaves a community, its channels first, then the community itself;
     /// withdraws an application or declines an invitation the same way.
-    /// What the phone holds stays, and the community shows as left. The
-    /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
-    /// leaves any channel, and the owner hands the community over or
-    /// dissolves it instead. Leaving again does nothing.
+    /// What the phone holds stays, and the community shows as left; only a
+    /// declined invitation to a community that the account was never in
+    /// takes it off the list. The owner cannot leave: the call fails with
+    /// `M_FORBIDDEN` before it leaves any channel, and the owner hands the
+    /// community over or dissolves it instead. Leaving again does nothing.
     ///
     /// The reviewers no longer see an application that was withdrawn, unless
     /// the community is on another server that could not be reached at that

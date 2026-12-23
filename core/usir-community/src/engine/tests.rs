@@ -42,6 +42,7 @@ use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
 mod identity;
 mod manage;
+mod outside;
 
 const SERVER: &str = "hs1.usir.test";
 const ELSEWHERE: &str = "hs2.usir.test";
@@ -579,6 +580,10 @@ struct Knobs {
     /// Joins that the account's server refuses because it is in as many
     /// communities as it may be, counting down.
     joins_over_limit: Arc<AtomicU32>,
+    /// Leaves that fail with a network error, counting down.
+    leaves_to_fail: Arc<AtomicU32>,
+    /// Removals that fail with a network error, counting down.
+    kicks_to_fail: Arc<AtomicU32>,
     /// The service account that takes the member out of the space when the
     /// app comes to the first channel, as for a join over a limit.
     undoes_join: Arc<std::sync::Mutex<Option<(FakeMatrixClient, RoomId)>>>,
@@ -637,6 +642,8 @@ impl Default for Knobs {
         Self {
             joins_to_fail: Arc::new(AtomicU32::new(0)),
             joins_over_limit: Arc::new(AtomicU32::new(0)),
+            leaves_to_fail: Arc::new(AtomicU32::new(0)),
+            kicks_to_fail: Arc::new(AtomicU32::new(0)),
             undoes_join: Arc::new(std::sync::Mutex::new(None)),
             not_heard_yet: Arc::new(std::sync::Mutex::new(None)),
             unheard_of: Arc::default(),
@@ -818,6 +825,9 @@ impl MatrixGateway for Flaky {
         self.inner.join(room).await
     }
     async fn leave(&self, room: &RoomId) -> usir_types::Result<()> {
+        if count_down(&self.knobs.leaves_to_fail) {
+            return Err(usir_types::UsirError::network("leave: connection reset"));
+        }
         self.inner.leave(room).await
     }
     async fn join_via(&self, room: &RoomId, via: &[String]) -> usir_types::Result<()> {
@@ -846,6 +856,9 @@ impl MatrixGateway for Flaky {
         self.inner.knock(room, via, reason).await
     }
     async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> usir_types::Result<()> {
+        if count_down(&self.knobs.kicks_to_fail) {
+            return Err(usir_types::UsirError::network("kick: connection reset"));
+        }
         self.inner.kick(room, user, reason).await
     }
     async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> usir_types::Result<()> {
@@ -4155,12 +4168,12 @@ async fn a_notice_about_an_earlier_application_is_ignored() {
 }
 
 /// The ban as a sync brings it to an applicant of the community's own
-/// server, from the owner.
-fn ban_of(c: &Community, applicant: &UserId, event_id: &str, ts: Timestamp) -> SyncItem {
+/// server, from `sender`.
+fn ban_of(c: &Community, applicant: &UserId, sender: &str, event_id: &str, ts: Timestamp) -> SyncItem {
     SyncItem::Timeline(RoomEvent {
         room_id: c.space.clone(),
         event_id: EventId::new(event_id),
-        sender: user("owner"),
+        sender: user(sender),
         event_type: "m.room.member".into(),
         state_key: Some(applicant.as_str().to_owned()),
         origin_server_ts: ts,
@@ -4174,17 +4187,22 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     let c = Community::new("approval").await;
     let dave = c.cross_signed_member("dave").await;
     let erin = c.cross_signed_member("erin").await;
-    for applicant in [&dave, &erin] {
+    let frank = c.cross_signed_member("frank").await;
+    for applicant in [&dave, &erin, &frank] {
         applicant.engine.apply(c.here(), None).await.unwrap();
         applicant.settle().await;
     }
     c.clock.advance(Duration::from_secs(5));
     let ts = c.clock.now();
 
-    // The ban first: an applicant cannot see the roles, so it looks like
-    // the operator's, until the notice says an owner or admin banned.
+    // The ban first: an applicant sees who the owner is, but not the
+    // admins. So one of theirs looks like the operator's, until the notice
+    // says an owner or admin banned.
+    let by_owner = ban_of(&c, &frank.id, "owner", "$ban-frank", ts);
+    frank.engine.handle(&by_owner).await.unwrap();
+    assert_eq!(frank.view(&c).state, CommunityState::Banned { by_operator: false });
     dave.engine
-        .handle(&ban_of(&c, &dave.id, "$ban-dave", ts))
+        .handle(&ban_of(&c, &dave.id, "admin", "$ban-dave", ts))
         .await
         .unwrap();
     assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: true });
@@ -4217,10 +4235,19 @@ async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
     );
     erin.settle().await;
     erin.engine
-        .handle(&ban_of(&c, &erin.id, "$ban-erin", ts))
+        .handle(&ban_of(&c, &erin.id, "admin", "$ban-erin", ts))
         .await
         .unwrap();
     assert_eq!(erin.view(&c).state, CommunityState::Banned { by_operator: false });
+
+    // It says nothing about a later ban.
+    erin.engine.apply(c.here(), None).await.unwrap();
+    let later = ts.saturating_add(Duration::from_secs(60));
+    erin.engine
+        .handle(&ban_of(&c, &erin.id, "admin", "$again", later))
+        .await
+        .unwrap();
+    assert_eq!(erin.view(&c).state, CommunityState::Banned { by_operator: true });
 }
 
 #[tokio::test]

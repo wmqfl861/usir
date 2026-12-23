@@ -335,7 +335,8 @@ class KeyStore:
         )
 
     async def add_root(self, user_id: str, root_key: bytes) -> None:
-        """Record the root key of a new key identity; nothing if it is already there."""
+        """Record the root key of a new key identity; nothing if it is already there, also
+        when another login with the same key records it at the same moment."""
         if len(root_key) != PUBLIC_KEY_BYTES or user_id[1:].split(":", 1)[0] != key_localpart(
             root_key
         ):
@@ -382,12 +383,9 @@ def _owner_txn(txn: Any, public_key: str) -> tuple[str, int] | None:
 
 
 def _add_root_txn(txn: Any, user_id: str, public_key: str, now: int) -> None:
-    txn.execute("SELECT 1 FROM usir_auth_keys WHERE user_id = ? AND position = 0", (user_id,))
-    if txn.fetchone() is not None:
-        return
     txn.execute(
         "INSERT INTO usir_auth_keys (public_key, user_id, position, statement, created_ts)"
-        " VALUES (?, ?, 0, NULL, ?)",
+        " VALUES (?, ?, 0, NULL, ?) ON CONFLICT DO NOTHING",
         (public_key, user_id, now),
     )
 

@@ -9,6 +9,12 @@ has the room and takes its list of their devices for current. When the room goes
 well, Synapse throws such a list away, but not while the two share another room: with a
 DM started in that hour the old list stays, and nothing sent to the new phone can be read
 on it.
+
+So the rules of DMs have the list asked for anew when two people meet (dm/rules.py). The
+channels of a community do not: a join would have this server ask for up to thousands of
+members one by one. Whoever got the new phone in that hour and joined a new community with
+the same people in it cannot read what they write in its channels until they write
+something themselves: Synapse asks anew when a message comes from a device it does not know.
 """
 
 from __future__ import annotations

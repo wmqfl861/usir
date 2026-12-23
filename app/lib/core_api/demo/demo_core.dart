@@ -2,11 +2,13 @@
 
 import '../generated/api/app.dart';
 import '../mock/mock_usir_app.dart';
+import 'demo_account.dart';
 import 'demo_chats.dart';
 import 'demo_communities.dart';
 import 'demo_directory.dart';
 import 'demo_people.dart';
 
+export 'demo_account.dart';
 export 'demo_chats.dart';
 export 'demo_communities.dart';
 export 'demo_directory.dart';
@@ -22,19 +24,26 @@ export 'demo_people.dart';
 /// Everything is invented. Letters beyond those of the test font show up as
 /// boxes in the pictures (`test/fonts/README.md`).
 MockUsirApp demoCore() => MockUsirApp(
-  session: SessionState(phase: SessionPhase.signedIn, userId: DemoPerson.me.id),
+  phone: demoPhone(),
   notices: demoNotices(),
   links: {
     for (final person in DemoPerson.values)
-      demoUserLink(person): LinkTarget.user(userId: person.id),
+      demoUserLink(person): LinkTarget.user(
+        userId: person.id,
+        serverName: person.server,
+        askFirst: person.server != DemoPerson.me.server,
+      ),
     for (final community in DemoCommunity.values)
       demoCommunityLink(community): LinkTarget.community(
         communityId: community.id,
+        serverName: community.server,
+        askFirst: community.server != DemoPerson.me.server,
       ),
   },
   chats: demoChatsApi(),
   communities: demoCommunitiesApi(),
   directory: demoDirectoryApi(),
+  settings: demoSettingsApi(),
 );
 
 /// A notice of every kind, the latest first.

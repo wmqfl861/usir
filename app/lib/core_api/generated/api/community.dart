@@ -144,7 +144,8 @@ abstract class Community implements RustOpaqueInterface {
   /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
   Future<void> unban({required String userId});
 
-  /// The view: the current one first, then every change. Never fails.
+  /// The view: the current one first, then every change. Never fails. A
+  /// community that goes off the list shows as left, and nothing follows.
   Stream<CommunityView> view();
 
   /// The reconciler's waiting list as the current user may see it, the
@@ -814,7 +815,8 @@ sealed class CommunityState with _$CommunityState {
   /// Applied and turned down by the owner or an admin; may apply again.
   const factory CommunityState.rejected() = CommunityState_Rejected;
 
-  /// Left on their own.
+  /// Left on their own, or withdrew the application. Also once an
+  /// invitation to come back ended.
   const factory CommunityState.left() = CommunityState_Left;
 
   /// Joined, and right after that a server undid it, for a limit that
@@ -851,6 +853,13 @@ sealed class CommunityState with _$CommunityState {
 }
 
 /// What the app shows of one community.
+///
+/// Of a community that the user is invited to or applied to, and was never
+/// in, the server name, the name, the picture, the description and the
+/// settings are what came along with that. Nobody signed it: the servers it
+/// passed through, among them that of whoever sent the invitation, can have
+/// made it up. The app says so where the user decides about an invitation.
+/// Once the user is in, the community itself says what it is.
 class CommunityView {
   /// The community; opaque, stable.
   final String communityId;
