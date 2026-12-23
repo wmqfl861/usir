@@ -1,0 +1,21 @@
+{
+  "@@locale": "en",
+  "directoryTitle": "Public communities",
+  "directoryEntry": "Find communities or paste a link",
+  "directoryField": "Keywords, or a community's link",
+  "directoryClear": "Clear",
+  "directorySearchFor": "Search for “{text}”",
+  "directoryTooLong": "Too long: at most 100 characters.",
+  "directoryOpenLink": "Open this link",
+  "directoryLinkStays": "The directory does not get to see the link.",
+  "directoryAll": "All",
+  "directoryTag": "Tag: {tag}",
+  "directoryTagOff": "Stop looking for this tag",
+  "directoryJoined": "Joined",
+  "directoryNone": "Nothing found",
+  "directoryNoneText": "Try other words or another interest. A community that is not public cannot be found here: open its link or scan its QR code.",
+  "directoryNotFinished": "Not finished yet",
+  "directoryGoOn": "Keep looking",
+  "directoryUnavailable": "The directory of communities cannot be reached now. Try again later.",
+  "directoryTags": "Tags"
+}

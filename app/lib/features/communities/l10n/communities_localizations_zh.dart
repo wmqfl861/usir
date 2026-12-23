@@ -21,7 +21,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesEmpty => '还没有加入社群';
 
   @override
-  String get communitiesEmptyHint => '打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。';
+  String get communitiesEmptyHint => '可以在上面找公开的社群，也可以打开别人发来的社群链接，或者扫社群的二维码。';
 
   @override
   String get communitiesReadOnly => '这部手机现在只能查看，不能加入社群，也不能发送。';

@@ -3,7 +3,7 @@
   "communitiesTab": "Communities",
   "communitiesTitle": "Communities",
   "communitiesEmpty": "No communities yet",
-  "communitiesEmptyHint": "Open the link of a community that somebody sent you, or scan its QR code, to see what it is and join.",
+  "communitiesEmptyHint": "Look for public communities above, open the link of a community that somebody sent you, or scan its QR code.",
   "communitiesReadOnly": "This phone can only read now, not join communities or send.",
   "communitiesInvitations": "Invitations",
   "communitiesJoined": "Your communities",

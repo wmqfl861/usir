@@ -120,7 +120,7 @@ abstract class CommunitiesLocalizations {
   /// Below communitiesEmpty: how to join a community.
   ///
   /// In zh, this message translates to:
-  /// **'打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。'**
+  /// **'可以在上面找公开的社群，也可以打开别人发来的社群链接，或者扫社群的二维码。'**
   String get communitiesEmptyHint;
 
   /// A line at the top of a page while the account can be read but not used, for example after a login on another phone.

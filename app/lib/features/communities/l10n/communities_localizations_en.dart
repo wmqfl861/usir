@@ -22,7 +22,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesEmptyHint =>
-      'Open the link of a community that somebody sent you, or scan its QR code, to see what it is and join.';
+      'Look for public communities above, open the link of a community that somebody sent you, or scan its QR code.';
 
   @override
   String get communitiesReadOnly =>

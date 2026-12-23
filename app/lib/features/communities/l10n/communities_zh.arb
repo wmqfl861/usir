@@ -12,7 +12,7 @@
   "@communitiesEmpty": {
     "description": "Shown on the Communities page while the account belongs to no community."
   },
-  "communitiesEmptyHint": "打开别人发来的社群链接，或者扫社群的二维码，就能看到它的资料并加入。",
+  "communitiesEmptyHint": "可以在上面找公开的社群，也可以打开别人发来的社群链接，或者扫社群的二维码。",
   "@communitiesEmptyHint": {
     "description": "Below communitiesEmpty: how to join a community."
   },
