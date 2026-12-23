@@ -133,8 +133,15 @@ pub struct SpaceState {
     pub join_question: Option<String>,
     /// `m.room.member`, by user.
     pub members: BTreeMap<UserId, SpaceMember>,
-    /// The service account: the creator of the community's rooms.
+    /// The service account: the creator of the community's rooms. `None`
+    /// until this device has read the space, which it can once the account
+    /// is in.
     pub service: Option<UserId>,
+    /// The name, the picture, the description and the settings are what came
+    /// with an invitation or an application ([`Self::show`]), not what the
+    /// space says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
     /// This device saw the community ask for approval or an invitation: in
     /// its settings, or by a knock on its space. See [`Self::encrypted`].
     #[serde(default)]
@@ -265,6 +272,27 @@ impl SpaceState {
             events::LISTING => self.listing = events::parse_listing(c),
             events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
             _ => {}
+        }
+    }
+
+    /// Takes in what came with an invitation to the space or an application:
+    /// some of its state, which nobody signed. The servers that passed it on
+    /// may have made it up, so it is only to show until the account is in
+    /// ([`Self::enter`]).
+    pub fn show(&mut self, came_along: impl IntoIterator<Item = StateEntry>) {
+        let shown = Self::from_entries(came_along, None);
+        self.name = shown.name;
+        self.avatar = shown.avatar;
+        self.description = shown.description;
+        self.settings = shown.settings;
+        self.outside = true;
+    }
+
+    /// The account joined the space: the settings that came along no longer
+    /// count. The rest goes on showing until the space is read.
+    pub fn enter(&mut self) {
+        if self.outside {
+            self.settings = None;
         }
     }
 
@@ -480,7 +508,7 @@ pub enum CommunityState {
     Applied,
     /// Applied and turned down by the owner or an admin; may apply again.
     Rejected,
-    /// Left on their own.
+    /// Left on their own, or invited again after that and not in.
     Left,
     /// Joined, and right after that a server undid it, for a limit that
     /// neither the owner nor an admin has a hand in; may join again later.
@@ -632,6 +660,8 @@ fn community_state(space: &SpaceState, me: &UserId) -> CommunityState {
         },
         Membership::Leave if &member.sender == me => CommunityState::Left,
         Membership::Leave if member.previous == Some(Membership::Knock) => CommunityState::Rejected,
+        // An invitation taken back removed nobody.
+        Membership::Leave if member.previous == Some(Membership::Invite) => CommunityState::Left,
         Membership::Leave => CommunityState::Removed {
             by_operator: space.by_operator(me),
         },

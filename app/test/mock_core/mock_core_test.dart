@@ -120,11 +120,11 @@ void main() {
           ),
       ]) {
         for (final (entry, target) in [
-          (LinkEntry.inPersonScan, inPerson),
-          (LinkEntry.migrationScan, migration),
-          (LinkEntry.scan, scan),
-          (LinkEntry.opened, opened),
-          (LinkEntry.paste, paste),
+          (const LinkEntry.inPersonScan(), inPerson),
+          (const LinkEntry.migrationScan(), migration),
+          (const LinkEntry.scan(), scan),
+          (const LinkEntry.opened(), opened),
+          (const LinkEntry.paste(), paste),
         ]) {
           expect(
             await core.openLink(link: link, entry: entry),
@@ -136,7 +136,13 @@ void main() {
     });
 
     test('one of ours that is not right is malformed', () async {
-      for (final entry in LinkEntry.values) {
+      for (final entry in const [
+        LinkEntry.inPersonScan(),
+        LinkEntry.migrationScan(),
+        LinkEntry.scan(),
+        LinkEntry.opened(),
+        LinkEntry.paste(),
+      ]) {
         await expectLater(
           core.openLink(link: 'usir://u#', entry: entry),
           throwsA(
@@ -155,17 +161,22 @@ void main() {
       contacts[chat] = const ContactIdentity(
         userId: '@alice:usir.test',
         kind: AccountKind.keyIdentity,
-        state: ContactIdentityState.warning(),
+        state: ContactIdentityState.warning(reason: WarningReason.notRight),
         verifiedInPerson: false,
         linkMismatch: false,
       );
       // Opening the link does not verify anything.
-      await core.openLink(link: 'usir://u#alice', entry: LinkEntry.scan);
+      await core.openLink(
+        link: 'usir://u#alice',
+        entry: const LinkEntry.scan(),
+      );
       expect(contacts.keys, [chat]);
 
       core.securityApi.impostors.add('@alice:usir.test');
-      Future<LinkTarget> scan() =>
-          core.openLink(link: 'usir://u#alice', entry: LinkEntry.inPersonScan);
+      Future<LinkTarget> scan() => core.openLink(
+        link: 'usir://u#alice',
+        entry: const LinkEntry.inPersonScan(contact: chat),
+      );
       await expectLater(
         scan(),
         throwsA(
@@ -185,6 +196,71 @@ void main() {
         expect(identity.verifiedInPerson, isTrue);
         expect(identity.state, const ContactIdentityState.fine());
       }
+    });
+
+    test('the code of another account verifies nobody', () async {
+      const member = ContactRef.member(communityId: 'reading', memberId: 'm1');
+      const chat = ContactRef.chat(chatId: 'chat-1');
+      ContactIdentity of(String? userId) => ContactIdentity(
+        userId: userId,
+        kind: AccountKind.regular,
+        state: const ContactIdentityState.fine(),
+        verifiedInPerson: false,
+        linkMismatch: false,
+      );
+      final security = core.securityApi
+        ..contacts[chat] = of('@bob:usir.test')
+        // A community does not show the accounts of its members.
+        ..contacts[member] = of(null)
+        ..accounts[member] = '@bob:usir.test';
+      Future<LinkTarget> scan(ContactRef? contact) => core.openLink(
+        link: 'usir://u#alice',
+        entry: LinkEntry.inPersonScan(contact: contact),
+      );
+      for (final bob in [
+        chat,
+        member,
+        const ContactRef.user(userId: '@bob:usir.test'),
+      ]) {
+        expect(
+          await scan(bob),
+          const LinkTarget.anotherAccount(userId: '@alice:usir.test'),
+        );
+      }
+      expect(security.contacts.keys, [chat, member]);
+      expect(
+        security.contacts.values.where((known) => known.verifiedInPerson),
+        isEmpty,
+      );
+      await expectLater(
+        scan(const ContactRef.chat(chatId: 'gone')),
+        throwsA(
+          isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.notFound),
+        ),
+      );
+
+      security.accounts[member] = '@alice:usir.test';
+      expect(
+        await scan(member),
+        const LinkTarget.verifiedInPerson(userId: '@alice:usir.test'),
+      );
+      expect(security.contacts[member]!.verifiedInPerson, isTrue);
+      expect(security.contacts[chat]!.verifiedInPerson, isFalse);
+    });
+
+    test('the own code verifies nobody', () async {
+      core.session.value = const SessionState(
+        phase: SessionPhase.signedIn,
+        userId: '@alice:usir.test',
+      );
+      expect(
+        await core.openLink(
+          link: 'usir://u#alice',
+          entry: const LinkEntry.inPersonScan(),
+        ),
+        const LinkTarget.notHere(kind: LinkKind.user),
+      );
+      expect(core.securityApi.contacts, isEmpty);
     });
   });
 

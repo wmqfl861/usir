@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A stand-in for the admin API: answers by method and path, and records the calls.
+// A stand-in for the admin API: answers by method and path, and records the calls. An
+// answer's body goes out as JSON, or as it is when it is bytes.
 
 import type { Fetch } from "../src/api.ts";
 
@@ -53,6 +54,9 @@ export class FakeServer {
       answer();
     }
     const { status, body: payload } = answer as { status: number; body?: unknown };
+    if (payload instanceof Uint8Array) {
+      return new Response(payload as Uint8Array<ArrayBuffer>, { status });
+    }
     return new Response(payload === undefined ? "" : JSON.stringify(payload), { status });
   };
 }

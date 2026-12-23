@@ -116,6 +116,762 @@ abstract class MessagesLocalizations {
   /// In zh, this message translates to:
   /// **'还没有私聊'**
   String get messagesEmpty;
+
+  /// Below messagesEmpty: how to start a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'用对方的链接或账号 ID 发起私聊，也可以从社群的成员列表里发起。'**
+  String get messagesEmptyHint;
+
+  /// Button that opens the page for starting a private chat, and the title of that page.
+  ///
+  /// In zh, this message translates to:
+  /// **'发起私聊'**
+  String get messagesStart;
+
+  /// A line at the top of a page while the account can be read but not used, for example after a login on another phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机现在只能查看，不能发送。'**
+  String get messagesReadOnly;
+
+  /// Stands for the name of somebody whose name and account ID the app does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的账号'**
+  String get messagesNameless;
+
+  /// What screen readers say for the sign of a chat whose notifications are off.
+  ///
+  /// In zh, this message translates to:
+  /// **'免打扰'**
+  String get messagesMuted;
+
+  /// What screen readers say for the number of unread messages of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条未读'**
+  String messagesUnread(int count);
+
+  /// How a message travelled: straight from phone to phone. A word before the latest message of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连'**
+  String get messagesDirect;
+
+  /// How a message travelled: through relays that keep nothing. A word before the latest message of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'经中继'**
+  String get messagesRelayed;
+
+  /// How a message travelled: through the servers, which keep it encrypted. A word before the latest message of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'经服务器'**
+  String get messagesViaServer;
+
+  /// The latest message of a chat waits on this phone until it can be sent. A word before the message.
+  ///
+  /// In zh, this message translates to:
+  /// **'待发送'**
+  String get messagesWaiting;
+
+  /// The latest message of a chat, sent by the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'我：{text}'**
+  String messagesOwn(String text);
+
+  /// The latest message of a chat is an image.
+  ///
+  /// In zh, this message translates to:
+  /// **'[图片]'**
+  String get messagesImage;
+
+  /// The latest message of a chat is a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'[语音]'**
+  String get messagesVoice;
+
+  /// The latest message of a chat is a video.
+  ///
+  /// In zh, this message translates to:
+  /// **'[视频]'**
+  String get messagesVideo;
+
+  /// The latest message of a chat is a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'[文件] {name}'**
+  String messagesFile(String name);
+
+  /// The latest message of a chat was recalled by the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'你撤回了一条消息'**
+  String get messagesRecalledOwn;
+
+  /// The latest message of a chat was recalled by the peer.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方撤回了一条消息'**
+  String get messagesRecalledPeer;
+
+  /// The latest message of a chat is of a kind that this version of the app does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'[更新 App 之后才能看]'**
+  String get messagesUnknownKind;
+
+  /// State of a private chat in the list: the user's request has no answer yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求已发出，等对方接受'**
+  String get messagesRequested;
+
+  /// State of a private chat in the list: the peer declined the request.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方没有接受请求'**
+  String get messagesDeclined;
+
+  /// State of a private chat in the list: the peer left it. A tag.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方已退出'**
+  String get messagesPeerLeft;
+
+  /// State of a private chat in the list: the user blocked the peer. A tag.
+  ///
+  /// In zh, this message translates to:
+  /// **'已拉黑'**
+  String get messagesBlocked;
+
+  /// Short alert of a private chat: its room has a third account.
+  ///
+  /// In zh, this message translates to:
+  /// **'多出了一个别的账号'**
+  String get messagesExtraAccount;
+
+  /// Explains messagesExtraAccount on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。'**
+  String get messagesExtraAccountText;
+
+  /// Short alert of a private chat: the peer's encryption identity changed.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份变了，确认之前不能发送'**
+  String get messagesIdentityChanged;
+
+  /// Explains messagesIdentityChanged on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。'**
+  String get messagesIdentityChangedText;
+
+  /// Short alert of a private chat: the peer is changing its identity key right now.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方正在更新，暂时不能发送'**
+  String get messagesIdentityUpdating;
+
+  /// Explains messagesIdentityUpdating on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方正在更换身份密钥，一般几秒钟就好。这期间什么都不会发给对方，好了会自己恢复，不用你做什么。'**
+  String get messagesIdentityUpdatingText;
+
+  /// Short alert of a private chat: the peer's identity fails its check.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份没有通过核对，不能发送'**
+  String get messagesIdentityRefused;
+
+  /// Explains messagesIdentityRefused on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能有人在冒充对方，比如用对方已经换掉的密钥。请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。'**
+  String get messagesIdentityRefusedText;
+
+  /// Short alert of a private chat restored from the server: the phone does not know which account is the peer.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要确认对方，确认之前不能发送'**
+  String get messagesPeerChoice;
+
+  /// Explains messagesPeerChoice on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊是从服务器恢复的，里面不止一个别的账号，手机分不出哪个是对方。你选定之前，什么都不会发出去。'**
+  String get messagesPeerChoiceText;
+
+  /// Short alert of a private chat restored from the server: the user has not confirmed the peer on this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方没有经过本机确认，不能发送'**
+  String get messagesPeerUnconfirmed;
+
+  /// Explains messagesPeerUnconfirmed on the page of the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊是从服务器恢复的，对方是谁，手机只能听服务器的。最好当面扫对方手机上的二维码核对，也可以自己确认。在这之前，什么都不会发出去。'**
+  String get messagesPeerUnconfirmedText;
+
+  /// Row above the private chats that opens what waits for the user, and the title of that page.
+  ///
+  /// In zh, this message translates to:
+  /// **'通知'**
+  String get messagesNotices;
+
+  /// What screen readers say for the number of notices.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条通知'**
+  String messagesNoticeCount(int count);
+
+  /// Shown on the page of notices when there are none.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有通知'**
+  String get messagesNoNotices;
+
+  /// Below messagesNoNotices.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊请求、入群申请、举报、身份变化和运营者的公告会出现在这里。'**
+  String get messagesNoNoticesHint;
+
+  /// Kind of notice: somebody asks for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊请求'**
+  String get messagesNoticeRequest;
+
+  /// Kind of notice: somebody applied to join a community that the user manages.
+  ///
+  /// In zh, this message translates to:
+  /// **'入群申请'**
+  String get messagesNoticeApplication;
+
+  /// Kind of notice: a member of a community that the user manages reported something.
+  ///
+  /// In zh, this message translates to:
+  /// **'新的举报'**
+  String get messagesNoticeReport;
+
+  /// Kind of notice: the encryption identity of a contact changed.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份变了'**
+  String get messagesNoticeIdentity;
+
+  /// Kind of notice: the operator of the user's server announced something.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器公告'**
+  String get messagesNoticeAnnouncement;
+
+  /// A notice on one line: what kind it is, then the person or community it is about. Also a person and the note of their request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'{what}：{whom}'**
+  String messagesNoticeAbout(String what, String whom);
+
+  /// Title of the page of an incoming request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊请求'**
+  String get messagesRequestTitle;
+
+  /// Where the two found each other, on the page of a request.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自社群“{name}”的成员列表'**
+  String messagesRequestSource(String name);
+
+  /// As messagesRequestSource, when the app does not know the community's name.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自一个社群的成员列表'**
+  String get messagesRequestSourceUnknown;
+
+  /// Heading above the text that came with a request.
+  ///
+  /// In zh, this message translates to:
+  /// **'附言'**
+  String get messagesNote;
+
+  /// Stands for the note of a request without one.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方没有写附言。'**
+  String get messagesNoNote;
+
+  /// Title of the hint on the page of an incoming request, while the switch below it is off.
+  ///
+  /// In zh, this message translates to:
+  /// **'接受以后，对方可能看到你的 IP 地址'**
+  String get messagesIpTitle;
+
+  /// Explains messagesIpTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'两部手机直接相连时，双方看得到彼此的 IP 地址。'**
+  String get messagesIpText;
+
+  /// Title of the hint on the page of an incoming request, while the switch below it is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方看不到你的 IP 地址'**
+  String get messagesIpHiddenTitle;
+
+  /// Explains messagesIpHiddenTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'你们的消息改经中继转发，中继不保存消息。'**
+  String get messagesIpHiddenText;
+
+  /// Switch on the page of an incoming request.
+  ///
+  /// In zh, this message translates to:
+  /// **'对这个人隐藏 IP'**
+  String get messagesHideIpForPeer;
+
+  /// Below messagesHideIpForPeer.
+  ///
+  /// In zh, this message translates to:
+  /// **'以后可以在私聊信息里改。'**
+  String get messagesHideIpForPeerText;
+
+  /// Why the switch for hiding the IP address is off.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器没有中继，不能隐藏 IP。'**
+  String get messagesNoRelay;
+
+  /// Button that accepts a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'接受'**
+  String get messagesAccept;
+
+  /// Button that declines a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'拒绝'**
+  String get messagesDecline;
+
+  /// Shown for a moment after the user declined a request.
+  ///
+  /// In zh, this message translates to:
+  /// **'已拒绝'**
+  String get messagesDeclinedToast;
+
+  /// Shown on the page of a request that is not there any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个请求已经不在了'**
+  String get messagesRequestGone;
+
+  /// Below messagesRequestGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方可能撤回了请求。'**
+  String get messagesRequestGoneText;
+
+  /// Label of the field on the page for starting a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的链接或账号 ID'**
+  String get messagesStartField;
+
+  /// Explains messagesStartField.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方可以在“我的”页里复制自己的链接。账号 ID 的样子是 @名字:服务器。'**
+  String get messagesStartHelper;
+
+  /// Button that puts the text of the clipboard into the field.
+  ///
+  /// In zh, this message translates to:
+  /// **'粘贴'**
+  String get messagesStartPaste;
+
+  /// Error: what the user typed is neither a user link nor an account ID.
+  ///
+  /// In zh, this message translates to:
+  /// **'认不出这个链接或账号 ID，请核对一遍。'**
+  String get messagesStartUnknown;
+
+  /// Error: what the user entered looks like a link of this app but is broken.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个链接不完整或者有错，请对方重新复制一次。'**
+  String get messagesStartMalformed;
+
+  /// Error: the user gave the link of a community where that of a person was asked for.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是社群的链接，不是一个人的。请到“社群”页打开它。'**
+  String get messagesStartCommunity;
+
+  /// Error: the user gave their own link or account ID.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是你自己的账号。'**
+  String get messagesStartSelf;
+
+  /// Title of the page on which the user writes a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送私聊请求'**
+  String get messagesComposeTitle;
+
+  /// At the top of the page of a new request.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方接受以后，你们才能互相发消息。'**
+  String get messagesComposeText;
+
+  /// Label of the field for the note of a request.
+  ///
+  /// In zh, this message translates to:
+  /// **'附言，可以不写'**
+  String get messagesNoteField;
+
+  /// Explains messagesNoteField.
+  ///
+  /// In zh, this message translates to:
+  /// **'只能写文字，不能带文件，链接也点不开。附言会加密，经服务器转交。'**
+  String get messagesNoteHelper;
+
+  /// Error: the note of a request is too long.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多 {max} 个字，现在多了 {over} 个。'**
+  String messagesNoteTooLong(int max, int over);
+
+  /// Button that sends a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送请求'**
+  String get messagesSendRequest;
+
+  /// Shown for a moment when the user started a chat with somebody they already have one with.
+  ///
+  /// In zh, this message translates to:
+  /// **'你们已经有一段私聊，没有再发请求。'**
+  String get messagesAlreadyChatting;
+
+  /// Title of the question before a note is sent while “never through the server” is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'附言要经服务器转交'**
+  String get messagesNoteServerTitle;
+
+  /// Explains messagesNoteServerTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'你开着“绝不使用服务器”，可是附言要在对方接受之前送到，只能加密后经服务器转交。服务器看不到内容。不想这样，就去掉附言，只发请求。'**
+  String get messagesNoteServerText;
+
+  /// Button that confirms messagesNoteServerTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'带附言发送'**
+  String get messagesNoteServerConfirm;
+
+  /// Error: a private chat with somebody whom the user blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'你拉黑了对方，先取消拉黑才能私聊。'**
+  String get messagesErrorBlocked;
+
+  /// Error: the peer does not exist or cannot be written to yet; the two look the same.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。'**
+  String get messagesErrorUnavailable;
+
+  /// Error: the peer's identity changed since the user last accepted it.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份变了，要先确认是本人。什么都没有发出去。'**
+  String get messagesErrorIdentityChanged;
+
+  /// Error: the peer is changing its identity key right now. The placeholder is one of the commonWait texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方正在更换身份密钥，一般几秒钟就好。请 {wait}后再试。'**
+  String messagesErrorIdentityUpdating(String wait);
+
+  /// Error: the peer's identity fails its check, or its server shows no proof for its key.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有核对出对方的身份：对方的服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。'**
+  String get messagesErrorIdentityRefused;
+
+  /// Error: too many requests for private chats today. The placeholder is one of the commonWait texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'今天发出的私聊请求已经到了上限，请 {wait}后再试。'**
+  String messagesErrorRequestLimit(String wait);
+
+  /// Error: the chat is no longer in the state that the action needs.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊刚刚有了变化，请返回再看一眼。'**
+  String get messagesErrorState;
+
+  /// Error: the chat was deleted or withdrawn.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊已经不在了。'**
+  String get messagesErrorGone;
+
+  /// Button on the page of a chat, and the title of the page that it opens.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊信息'**
+  String get messagesInfo;
+
+  /// Shown on the page of a chat that is not there any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊已经删除'**
+  String get messagesGone;
+
+  /// At the bottom of the page of a chat whose request has no answer yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求已发出。对方接受以后，你们才能互相发消息。'**
+  String get messagesRequestedPanel;
+
+  /// At the bottom of the page of a chat whose request was declined.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方没有接受请求。'**
+  String get messagesDeclinedPanel;
+
+  /// At the bottom of the page of a chat that the peer left.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方退出了这段私聊，你发的消息对方收不到。记录还在这部手机上。'**
+  String get messagesPeerLeftPanel;
+
+  /// At the bottom of the page of a chat whose peer the user blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'你拉黑了对方，收不到对方的消息，也不能发送。'**
+  String get messagesBlockedPanel;
+
+  /// Button for a chat whose request was declined or whose peer left.
+  ///
+  /// In zh, this message translates to:
+  /// **'再发一次请求'**
+  String get messagesRequestAgain;
+
+  /// Row with the account ID of the peer, which a tap copies.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号 ID'**
+  String get messagesAccountId;
+
+  /// Heading above the delivery settings of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息怎么送达'**
+  String get messagesDelivery;
+
+  /// Setting of a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'绝不使用服务器'**
+  String get messagesNeverServer;
+
+  /// Explains messagesNeverServer: exactly what does and what does not go through servers.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息不在任何服务器上保存；对方不在线时，每条消息都先问你。登录、建立连接和“叫对方上线”的提醒仍然经过服务器；直连打不通或者开了“隐藏 IP”时，消息经不保存内容的中继转发。'**
+  String get messagesNeverServerText;
+
+  /// Setting of a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏 IP'**
+  String get messagesHideIp;
+
+  /// Explains messagesHideIp.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息改经中继转发，对方看不到你的 IP 地址。中继只转发，不保存。'**
+  String get messagesHideIpText;
+
+  /// Warning: hiding the IP address is on while the server has no relay.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器现在没有中继，所以和对方建立不了连接。消息会经服务器送达，开着“绝不使用服务器”时就留在手机上等。'**
+  String get messagesHideIpStuck;
+
+  /// Value of a setting of a chat that follows the default for all chats, which is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随默认：开'**
+  String get messagesFollowsOn;
+
+  /// Value of a setting of a chat that follows the default for all chats, which is off.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随默认：关'**
+  String get messagesFollowsOff;
+
+  /// Value of a setting of a chat, and a choice for it.
+  ///
+  /// In zh, this message translates to:
+  /// **'开'**
+  String get messagesOn;
+
+  /// Value of a setting of a chat, and a choice for it.
+  ///
+  /// In zh, this message translates to:
+  /// **'关'**
+  String get messagesOff;
+
+  /// Choice for a setting of a chat: the default for all chats applies.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随默认设置'**
+  String get messagesFollow;
+
+  /// Explains messagesFollow.
+  ///
+  /// In zh, this message translates to:
+  /// **'在“我的”页里改默认设置，这段私聊跟着变。'**
+  String get messagesFollowText;
+
+  /// Button that blocks the peer of a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑对方'**
+  String get messagesBlock;
+
+  /// Title of the question before somebody is blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑{name}？'**
+  String messagesBlockTitle(String name);
+
+  /// Explains messagesBlockTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。'**
+  String get messagesBlockText;
+
+  /// Button that confirms messagesBlockTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑'**
+  String get messagesBlockConfirm;
+
+  /// Shown for a moment after somebody was blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已拉黑'**
+  String get messagesBlockedToast;
+
+  /// Button that unblocks somebody.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消拉黑'**
+  String get messagesUnblock;
+
+  /// Shown for a moment after somebody was unblocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消拉黑'**
+  String get messagesUnblockedToast;
+
+  /// Button that deletes a chat, and the title of the question before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除私聊'**
+  String get messagesDelete;
+
+  /// What deleting an active chat does.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录会从这部手机上删掉，找不回来。对方会看到你退出了。'**
+  String get messagesDeleteText;
+
+  /// What deleting a chat does that the peer has left already.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录会从这部手机上删掉，找不回来。'**
+  String get messagesDeleteLeftText;
+
+  /// What stays on the phone after a chat was deleted; follows one of the other texts about deleting.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机和以后的备份里仍留着对方的账号 ID 和身份密钥，不留消息。这样，以后有人冒充这个账号，手机认得出来。'**
+  String get messagesDeleteKept;
+
+  /// Button that confirms deleting a chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get messagesDeleteConfirm;
+
+  /// Shown for a moment after a chat was deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除'**
+  String get messagesDeletedToast;
+
+  /// Button that withdraws a request that has no answer yet, and the title of the question before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回请求'**
+  String get messagesWithdraw;
+
+  /// What withdrawing a request does.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方不会再看到这个请求，附言也从这部手机上删掉。'**
+  String get messagesWithdrawText;
+
+  /// Button that confirms messagesWithdraw.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回'**
+  String get messagesWithdrawConfirm;
+
+  /// Shown for a moment after a request was withdrawn.
+  ///
+  /// In zh, this message translates to:
+  /// **'已撤回请求'**
+  String get messagesWithdrawnToast;
+
+  /// Title of the page with the accounts that the user blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑名单'**
+  String get messagesBlockedTitle;
+
+  /// Shown on the page of blocked accounts when there are none.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有拉黑任何人'**
+  String get messagesBlockedEmpty;
+
+  /// Stands for the account ID of a blocked account that the user knows only from a member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自社群的成员列表'**
+  String get messagesBlockedFromMembers;
 }
 
 class _MessagesLocalizationsDelegate

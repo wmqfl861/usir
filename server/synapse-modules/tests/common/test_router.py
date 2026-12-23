@@ -153,6 +153,19 @@ def test_head_is_answered_like_get(router: Router) -> None:
     assert dispatch(router, Group.PUBLIC, FakeRequest("HEAD", f"{PUBLIC}/info"))[0] == 200
 
 
+def test_a_handler_may_write_its_answer_itself(router: Router) -> None:
+    """A file, for example. Synapse's resource sends nothing more when it gets None."""
+    seen: list[Call] = []
+
+    async def handler(call: Call) -> None:
+        seen.append(call)
+
+    router.add(Group.PUBLIC, "GET", "/file", handler, access=Access.NONE, owner="t")
+    request = FakeRequest("GET", PUBLIC + "/file")
+    assert dispatch(router, Group.PUBLIC, request) is None
+    assert [call.request for call in seen] == [request]
+
+
 def test_path_parameters_are_percent_decoded(router: Router) -> None:
     handler = Recorder()
     router.add(
