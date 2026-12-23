@@ -32,6 +32,9 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// fails: without communities, or without an account on this device,
   /// the list is empty. The stream ends only when the core library
   /// closes; nothing comes after the end, and the list stays as it is.
+  ///
+  /// What a function below changes, the list gives before that function
+  /// returns: a community just created, joined or applied to is there.
   Stream<List<CommunityListDiff>> communityList();
 
   /// Creates a community on the account's server, with the account as

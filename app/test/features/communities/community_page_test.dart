@@ -197,6 +197,24 @@ void main() {
     expect(key('outside.again'), findsNothing);
   });
 
+  testWidgets('has the way back in where a server blocked the community', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+      preview: previewOf(),
+    );
+    await pumpPage(tester, signedIn(communities), page);
+    communities.block(hiking, CommunityBlock.serverHere);
+    await settle(tester);
+    expect(find.text('你被移出了社群'), findsOneWidget);
+    expect(find.text('以前收到的内容还在这部手机上。'), findsOneWidget);
+
+    await tapOn(tester, key('outside.again'));
+    expect(find.byType(CommunityPreviewPage), findsOneWidget);
+    expect(key('preview.known'), findsNothing);
+  });
+
   testWidgets('leaves a community after a question', (tester) async {
     final communities = TestCommunities(
       views: [communityIn(const CommunityState.member())],

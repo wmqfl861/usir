@@ -836,7 +836,8 @@ pub struct GapPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
-    /// The logged-in account was invited to a room.
+    /// The logged-in account was invited to a room; also once more, by
+    /// another member, while it had not answered yet.
     Invited {
         /// The room.
         room_id: RoomId,
@@ -1071,6 +1072,11 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Runs one sync: waits at most `timeout` for news, processes the
     /// response and returns its items. Every subscriber gets the same items.
+    ///
+    /// The first sync of a new device has the rooms the account is in, its
+    /// open invites and knocks, and the rooms that others removed or banned
+    /// it from, up to the event that did it. It has nothing of the rooms that
+    /// the account left itself.
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
 
     /// The items of every later sync.
@@ -1184,9 +1190,9 @@ pub trait MatrixGateway: Send + Sync {
     /// name, the picture, the topic, the join rule, the encryption, the
     /// markers of communities, channels and direct chats
     /// (`org.usir.community`, `org.usir.channel`, `org.usir.dm`), and the
-    /// member event of the account itself. This stripped state is not
-    /// signed, see [`Self::room_creator`]. Of any other state there is `None`
-    /// until the account is in the room.
+    /// member events of the account itself and of who invited it. This
+    /// stripped state is not signed, see [`Self::room_creator`]. Of any other
+    /// state there is `None` until the account is in the room.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
 
     /// One event of `room`, asked of the server and decrypted on this
@@ -1409,6 +1415,28 @@ pub trait MatrixGateway: Send + Sync {
     /// (`M_INVALID_PARAM`), a field name over 255 bytes (`M_KEY_TOO_LARGE`)
     /// and a profile of more than 64 KiB as JSON (`M_PROFILE_TOO_LARGE`).
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()>;
+}
+
+/// Reads single events for notifications, beside the app's
+/// [`MatrixGateway`]: in the iOS notification extension or a background
+/// service of Android, while the app runs or after it ended.
+///
+/// It changes nothing, neither what the app keeps on the phone nor what the
+/// server keeps for it, so the app receives everything as if nobody had read
+/// it before.
+#[async_trait]
+pub trait EventReader: Send + Sync {
+    /// The event `event` of `room`, asked of the server and decrypted on this
+    /// device if it can: [`EventEncryption::UnableToDecrypt`] when neither the
+    /// app has its room key nor the server has it waiting.
+    ///
+    /// `rule` is the one that the app sets for the room. With
+    /// [`KeyRule::Direct`] an event of a third account is `NotFound`
+    /// (`M_NOT_FOUND`), as in [`MatrixGateway::event`]; whether the event is
+    /// encrypted at all, and by whom, is for the caller to compare with the
+    /// rule. Fails with `Unauthorized` when the server does not take the
+    /// session any more.
+    async fn event(&self, room: &RoomId, event: &EventId, rule: &KeyRule) -> Result<RoomEvent>;
 }
 
 #[cfg(test)]

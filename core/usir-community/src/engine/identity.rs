@@ -75,8 +75,9 @@ pub enum Registered {
     Lost,
 }
 
-/// The direct chats of this account, which register who their peers are
-/// (WP5). `usir-core` puts the engine of the direct chats behind it.
+/// The direct chats of this account, which register who their peers are and
+/// keep whom the user blocked (WP5). `usir-core` puts the engine of the
+/// direct chats behind it.
 #[async_trait]
 pub trait DirectContacts: Send + Sync {
     /// What the direct chats know `user` by. Asks no server. What the user
@@ -84,6 +85,10 @@ pub trait DirectContacts: Send + Sync {
     /// are not read from the archive yet it waits, and does not say
     /// [`Registered::Nothing`].
     async fn registered(&self, user: &UserId) -> Result<Registered>;
+
+    /// Whether the user blocked `user`. While the chats are not read from
+    /// the archive yet it waits.
+    async fn blocked(&self, user: &UserId) -> Result<bool>;
 }
 
 impl Engine {

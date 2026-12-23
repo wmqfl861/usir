@@ -173,6 +173,7 @@ extension GroupOfCommunity on CommunityView {
     CommunityState_Left() ||
     CommunityState_Removed() ||
     CommunityState_Banned() ||
+    CommunityState_Blocked() ||
     CommunityState_Dissolved() => CommunityGroup.past,
   };
 

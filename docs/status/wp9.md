@@ -27,16 +27,22 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 
 测量 App 有了前三项，给测试者用，入口是 `app/lib/main_measure.dart`。
 
-- 连接测试服务器：域名解析、连接、握手、两个请求、中继的两种查询各要多久，默认 10 轮。做法和结果的格式见[验证报告 03](../verification/03-mainland-connectivity.md)。
+- 连接测试服务器：域名解析、连接、握手、两个请求、中继的三种查询各要多久，默认 10 轮。做法和结果的格式见[验证报告 03](../verification/03-mainland-connectivity.md)。
 - 手机上的聊天记录：先写进一百万条编造的消息，关掉 App 再打开，然后量打开存档、第一屏、往上翻、跳到日期、搜索和全部读出。步骤和 `core/usir-store/examples/archive_bench.rs` 一样，存档用另外的目录和密钥，量完就删。
 - 滚动很长的聊天：WP8 的自测页（#657），结果在那一页上复制。
 - 前两项由核心库的 `core/usir-measure` 测，用的是 App 自己连服务器和存消息的代码。结果只留在手机上，由测试者自己分享出来，每行一个 JSON，`tests/e2e/wp1/mainland_probe.py report` 汇总，里面没有消息内容、账号和 IP 地址。
 - Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每次都编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
 - 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。
 
+通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。还没有接进 App。
+
+- `core/usir-matrix` 的 `MatrixReader`（C2 的 `EventReader`）：推送说了是哪个房间的哪一条，它向服务器取回、解密。App 开着、关着都行，手机上的数据库和服务器给 App 留着的消息都不改，所以 App 以后收到时和没有人读过一样。
+- 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。iOS 的通知扩展大约有 24 MB。
+- 测试：`core/usir-matrix/tests/reader.rs` 对着一台小的测试服务器，核对它发哪些请求、不读哪些数据库；`tests/devserver/reader.rs` 在开发服务器上，核对通知和 App 先后读、同时读都不出错。
+
 ## 下一步
 
-1. `usir-notify` 经 UniFFI 接进 Swift 和 Kotlin，通知扩展的外壳；实测扩展取回并解密一条消息的内存，以及主程序和扩展同时读写存储。iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
+1. 通知扩展的外壳，把 `usir-notify` 接进 Swift 和 Kotlin；在 iOS 模拟器上量扩展取回并解密一条消息的内存。iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
 2. 推送的约定（C6）和 `PushApi` 的签名，登记推送的附加字段（#430）。
 3. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里。
 4. 三种提醒通道的原型，选定国内安卓手机的路线。

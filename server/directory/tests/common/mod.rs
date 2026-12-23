@@ -150,6 +150,9 @@ struct FakeState {
     /// Answer of `/version`; `None` shows the module with the feature listing.
     version: Mutex<Option<Answer>>,
     down: Mutex<bool>,
+    /// Listings it still serves before it says that it is asked too often.
+    allowance: Mutex<Option<usize>>,
+    turned_away: AtomicUsize,
     requests: AtomicUsize,
     version_requests: AtomicUsize,
     /// Report ID → its pickup token and what the pickup answers, once.
@@ -188,6 +191,13 @@ async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<Strin
     state.requests.fetch_add(1, Ordering::SeqCst);
     if *state.down.lock().expect("lock") {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if let Some(left) = state.allowance.lock().expect("lock").as_mut() {
+        if *left == 0 {
+            state.turned_away.fetch_add(1, Ordering::SeqCst);
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
+        }
+        *left -= 1;
     }
     let answer = state.answers.lock().expect("lock").get(&space_id).cloned();
     match answer {
@@ -302,6 +312,21 @@ impl FakeHomeserver {
 
     pub fn set_down(&self, down: bool) {
         *self.state.down.lock().expect("lock") = down;
+    }
+
+    /// Answers `more` further requests of listings, then 429.
+    pub fn allow(&self, more: usize) {
+        *self
+            .state
+            .allowance
+            .lock()
+            .expect("lock")
+            .get_or_insert_default() += more;
+    }
+
+    /// Requests of listings that got a 429 for it.
+    pub fn turned_away(&self) -> usize {
+        self.state.turned_away.load(Ordering::SeqCst)
     }
 
     /// Requests of listings.
@@ -455,12 +480,10 @@ impl TestDirectory {
             hosts.insert(name, Url::parse(&base).expect("url"));
         }
         let well_known = Arc::new(HttpsWellKnown(fetcher.clone()));
-        let discovery = Arc::new(Discovery::new(
-            fetcher,
-            well_known,
-            hosts,
-            Arc::clone(&clock_arc),
-        ));
+        let discovery = Arc::new(
+            Discovery::new(fetcher, well_known, hosts, Arc::clone(&clock_arc))
+                .with_own_server(config.fetch.own_server.clone()),
+        );
         let inbox = Inbox::new(
             store.clone(),
             Arc::new(ReportFetcher::new(

@@ -253,4 +253,177 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityDeviceGone =>
       'This device isn’t logged in to the account any more.';
+
+  @override
+  String get securityLogOut => 'Log out';
+
+  @override
+  String get securityLogOutText =>
+      'After that, this phone gets no new messages and sends none. The account stays, and you can log in again.';
+
+  @override
+  String get securityMessagesHere => 'Messages on this phone';
+
+  @override
+  String get securityMessagesKeep => 'Keep them';
+
+  @override
+  String get securityMessagesKeepLogOut =>
+      'You can read them, and go on with them once you log in again.';
+
+  @override
+  String get securityMessagesKeepDelete => 'You can still read them.';
+
+  @override
+  String get securityMessagesDelete => 'Delete them all';
+
+  @override
+  String get securityMessagesDeleteText =>
+      'Messages, keys and settings are deleted from this phone. Private messages that went directly from phone to phone are nowhere else and cannot be brought back.';
+
+  @override
+  String get securityLogOutKeyLeaves => 'The key does not stay on this phone';
+
+  @override
+  String get securityLogOutKeyLeavesText =>
+      'To log in again you need your 12 words or your key file. Without them the account is gone for good. Check your backup first.';
+
+  @override
+  String get securityLogOutCheck => 'Check it';
+
+  @override
+  String get securityLogOutNoRecovery =>
+      'After you log in again, nobody can read the encrypted messages on the server, not even you. Set up a recovery key before you log out.';
+
+  @override
+  String get securityLogOutSure => 'Do you have a backup?';
+
+  @override
+  String get securityLogOutSureText =>
+      'Without the 12 words or the key file, the account is gone once you log out.';
+
+  @override
+  String get securityLogOutSureGo => 'Yes, log out';
+
+  @override
+  String get securityLogOutDelete => 'Log out and delete the messages?';
+
+  @override
+  String get securityLogOutDeleteText =>
+      'The messages, keys and settings of this account are deleted from this phone and cannot be brought back.';
+
+  @override
+  String get securityLogOutDeleteGo => 'Log out and delete';
+
+  @override
+  String get securityLoggedOut => 'Logged out';
+
+  @override
+  String get securityRemoveAccount => 'Remove the account from this phone';
+
+  @override
+  String get securityRemoveAccountText =>
+      'The messages and settings of this account are deleted from this phone and cannot be brought back. After that you can log in to another account.';
+
+  @override
+  String get securityDelete => 'Delete account';
+
+  @override
+  String get securityDeleteText => 'Deleting the account cannot be undone.';
+
+  @override
+  String securityDeleteOwns(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'You still own $count communities',
+      one: 'You still own a community',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get securityDeleteOwnsText =>
+      'First hand over or dissolve every community you own.';
+
+  @override
+  String get securityDeleteOwnsError =>
+      'This account still owns communities. First hand over or dissolve them.';
+
+  @override
+  String get securityDeleteAfter => 'What happens';
+
+  @override
+  String get securityDeleteLeaves =>
+      'You leave every device, chat and community';
+
+  @override
+  String get securityDeleteLeavesText =>
+      'Your name and picture are cleared, too.';
+
+  @override
+  String get securityDeleteStays => 'Your messages stay';
+
+  @override
+  String get securityDeleteStaysText =>
+      'Whoever was in a chat at the time can still see them; people who join later cannot. Copies on other servers cannot be deleted.';
+
+  @override
+  String get securityDeleteId => 'The account ID is used up';
+
+  @override
+  String securityDeleteIdText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'Nobody can register it again, not even you: your key cannot register on this server any more.',
+      'other': 'Nobody can register it again. The email address, phone number, or Google or Apple account can register again and gets a new account.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityDeleteVerify =>
+      'As soon as you are verified, the account is deleted. There is no way back.';
+
+  @override
+  String get securityDeleteGuard =>
+      'The code is right. This account has a login passphrase, and deleting the account needs it, too.';
+
+  @override
+  String get securityDeleteGuardForgot =>
+      'Go back to Me and open Account and backup. There you can change the passphrase or turn it off with a code. Then come back here.';
+
+  @override
+  String get securityDeleteSure => 'Delete the account?';
+
+  @override
+  String get securityDeleteSureText =>
+      'The account is deleted at once, and there is no way back.';
+
+  @override
+  String get securityDeleted => 'Account deleted';
+
+  @override
+  String get securityDeletedKept =>
+      'The messages on this phone are still there to read. You can delete them on the page Me.';
+
+  @override
+  String get securityDeletedAll =>
+      'The messages on this phone are deleted, too.';
+
+  @override
+  String get securityDeletedApple => 'One step is left for you';
+
+  @override
+  String get securityDeletedAppleText =>
+      'U社 is still on Apple’s list of the apps you sign in to with Apple, and the server cannot take it off. On your iPhone, open Settings, tap your name, tap Sign in with Apple, choose U社 and tap Delete.';
+
+  @override
+  String get securityDeletedAppleHelp => 'Apple’s instructions';
+
+  @override
+  String get securityDeletedAppleUrl =>
+      'https://support.apple.com/en-us/102571';
+
+  @override
+  String get securityDone => 'OK';
 }

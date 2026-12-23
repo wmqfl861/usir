@@ -21,7 +21,8 @@ import 'service_visit.dart';
 
 /// Signs up or logs in with a Google or Apple account: with the component
 /// that this phone has for the service, or else on the service's page in the
-/// browser. When there is neither, it says to use another way.
+/// browser. When there is neither, it says to use another way, unless the
+/// account has no other ([LoginDraft.isAgain]).
 class ServicePage extends StatefulWidget {
   const ServicePage({super.key, required this.draft, required this.service});
 
@@ -112,6 +113,7 @@ class _ServicePageState extends State<ServicePage> {
       final texts = AccountLocalizations.of(context);
       final name = serviceName(context, widget.service);
       final method = serviceMethod(widget.service);
+      final isAgain = widget.draft.isAgain;
       final progress = _visit.progress;
       return StepPage(
         heading: progress is ServiceAnswered
@@ -119,13 +121,20 @@ class _ServicePageState extends State<ServicePage> {
             : texts.accountWithService(name),
         intro: switch (progress) {
           ServiceNext() => texts.accountServiceIntro(name),
-          ServiceInBrowser() => texts.accountServiceInBrowser(name),
+          ServiceInBrowser() =>
+            isAgain
+                ? texts.accountReauthServiceInBrowser(name)
+                : texts.accountServiceInBrowser(name),
           ServiceNoWay() || ServiceGaveToken() || ServiceAnswered() => null,
         },
         actions: _actions(texts, progress),
         children: [
           if (progress is ServiceNoWay)
-            NoticeCard(text: texts.accountServiceNoWay(name)),
+            NoticeCard(
+              text: isAgain
+                  ? texts.accountReauthServiceNoWay(name)
+                  : texts.accountServiceNoWay(name),
+            ),
           if (progress case ServiceAnswered(:final email)) ...[
             Section(
               children: [
@@ -147,7 +156,7 @@ class _ServicePageState extends State<ServicePage> {
                   : texts.accountServiceAsk,
             ),
           ],
-          if (widget.draft.server.inviteCodeRequired &&
+          if (widget.draft.asksForInviteCode &&
               progress is! ServiceInBrowser &&
               progress is! ServiceNoWay)
             InviteCodeField(
@@ -158,12 +167,16 @@ class _ServicePageState extends State<ServicePage> {
           if (_visit.error case final error?)
             ErrorNotice(
               error: error,
-              text: startErrorText(context, error, method),
+              text: isAgain
+                  ? startAgainErrorText(context, error, method)
+                  : startErrorText(context, error, method),
             )
           else if (_logInError case final error?)
             ErrorNotice(
               error: error,
-              text: serviceErrorText(context, error, widget.service),
+              text: isAgain
+                  ? logInAgainErrorText(context, error, method)
+                  : serviceErrorText(context, error, widget.service),
             ),
           if (_humanCheck?.done case final done? when _logIn.running)
             ProgressLine(label: texts.accountHumanCheck, value: done),
@@ -189,7 +202,10 @@ class _ServicePageState extends State<ServicePage> {
 
   List<Widget> _actions(AccountLocalizations texts, ServiceProgress progress) =>
       switch (progress) {
-        ServiceNext() => [
+        ServiceNoWay() when !widget.draft.isAgain => [
+          _otherWay(texts, ButtonRank.primary),
+        ],
+        ServiceNext() || ServiceNoWay() => [
           UsirButton(
             key: const Key('service.go'),
             label: CommonLocalizations.of(context).commonNext,
@@ -205,9 +221,8 @@ class _ServicePageState extends State<ServicePage> {
             busy: _busy,
             onPressed: () => _visit.openAgain(SystemScope.of(context), url),
           ),
-          _otherWay(texts, ButtonRank.plain),
+          if (!widget.draft.isAgain) _otherWay(texts, ButtonRank.plain),
         ],
-        ServiceNoWay() => [_otherWay(texts, ButtonRank.primary)],
         ServiceGaveToken(:final idToken) => [
           UsirButton(
             key: const Key('service.logIn'),

@@ -27,6 +27,14 @@ pub(super) struct Login {
     pub(super) expired: bool,
 }
 
+/// The way to the server. Only logging in and out, the list of the devices and
+/// the server modules go by it.
+#[derive(Default)]
+pub(super) struct Network {
+    down: bool,
+    lose_next_answer: bool,
+}
+
 /// A takeover that is under way.
 #[derive(Clone)]
 pub(crate) struct PendingTakeover {
@@ -137,6 +145,28 @@ impl FakeMatrix {
     /// The login tokens of `user` that nobody has used stop working.
     pub(crate) fn forget_logins(&self, user: &UserId) {
         self.lock().login_tokens.retain(|_, grant| grant.user != *user);
+    }
+
+    /// Has the server do `request`, as far as the network lets it.
+    pub(crate) fn over_network<T>(&self, request: impl FnOnce() -> Result<T>) -> Result<T> {
+        if self.lock().network.down {
+            return Err(UsirError::network("the server cannot be reached"));
+        }
+        let answer = request();
+        if std::mem::take(&mut self.lock().network.lose_next_answer) {
+            return Err(UsirError::network("the answer was lost"));
+        }
+        answer
+    }
+
+    /// See [`crate::server_api::FakeServer::set_reachable`].
+    pub(crate) fn set_reachable(&self, reachable: bool) {
+        self.lock().network.down = !reachable;
+    }
+
+    /// See [`crate::server_api::FakeServer::lose_next_answer`].
+    pub(crate) fn lose_next_answer(&self) {
+        self.lock().network.lose_next_answer = true;
     }
 
     /// The device that `access_token` belongs to.
