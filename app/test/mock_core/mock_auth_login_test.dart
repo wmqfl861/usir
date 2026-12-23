@@ -531,6 +531,41 @@ void main() {
       expect(phone.security.value.encryption, EncryptionState.ready);
     });
 
+    test('or on another phone brings what is set up for recovery', () async {
+      final phone = MockPhone.regular();
+      final core = MockUsirApp(phone: phone);
+      final address = switch (MockPhone.defaultIdentity) {
+        LoginIdentity_Email(:final address) => address,
+        _ => throw StateError('the mock logs in with an email address'),
+      };
+      Future<void> newPhone() async {
+        await core.auth().logOut(keepMessages: false);
+        await core.auth().sendLoginCode(
+          server: _server,
+          to: CodeAddress.email(address: address),
+        );
+        await core.auth().logInWithCode(code: MockCodeCheck.code);
+        expect(phone.security.value.encryption, EncryptionState.notHeld);
+      }
+
+      await core.security().setRecovery(secret: 'correct horse battery');
+      await newPhone();
+      expect(phone.security.value.recovery, RecoveryState.password);
+      final restored = await core.backup().restoreFromServer(
+        secret: 'correct horse battery',
+      );
+      await restored.wait();
+      expect(phone.security.value.encryption, EncryptionState.ready);
+
+      final key = core.security().generateRecoveryKey();
+      await core.security().resetIdentity(secret: key);
+      await core.securityApi.reauths.single.verified();
+      await newPhone();
+      expect(phone.security.value.recovery, RecoveryState.key);
+      await (await core.backup().restoreFromServer(secret: key)).wait();
+      expect(phone.security.value.encryption, EncryptionState.ready);
+    });
+
     test('lets no other account in, new or not', () async {
       final phone = MockPhone.regular();
       final core = MockUsirApp(phone: phone);
@@ -573,6 +608,85 @@ void main() {
       expect(phone.session.value.reason, SessionReason.loggedOut);
       expect(await auth.loginIdentity(), const LoginIdentity.key());
       await expectLater(auth.logInAgainWithKey(), throwsNoKey);
+    });
+
+    test('with a key identity whose archive is lost', () async {
+      final phone = MockPhone.keyIdentity();
+      final userId = phone.session.value.userId;
+      final auth = MockUsirApp(phone: phone).auth();
+      for (final reason in [
+        SessionReason.archiveDamaged,
+        SessionReason.archiveKeyMissing,
+      ]) {
+        phone.endSession(reason);
+        expect(await auth.loginIdentity(), const LoginIdentity.key());
+        phone.serverError = MockErrors.offline;
+        await expectLater(
+          auth.logInAgainWithKey(),
+          _throwsUsir('USIR_CLIENT_NETWORK', ErrorKind.network),
+        );
+        expect(phone.session.value.reason, reason);
+        phone.serverError = null;
+        await auth.logInAgainWithKey();
+        expect(
+          phone.session.value,
+          SessionState(phase: SessionPhase.signedIn, userId: userId),
+        );
+        expect(phone.key, isNotNull);
+      }
+
+      // Not one that a newer version of the app wrote: updating brings it
+      // back.
+      final throwsNoKey = _throwsUsir(
+        'USIR_SECURITY_NO_KEY_IDENTITY',
+        ErrorKind.notFound,
+      );
+      phone.endSession(SessionReason.archiveTooNew);
+      expect(await auth.loginIdentity(), const LoginIdentity.key());
+      await expectLater(auth.logInAgainWithKey(), throwsNoKey);
+
+      // Starting over takes the key along.
+      phone.endSession(SessionReason.archiveDamaged);
+      await auth.logOut(keepMessages: false);
+      expect(await auth.loginIdentity(), isNull);
+      await expectLater(auth.logInAgainWithKey(), throwsNoKey);
+
+      final regular = MockPhone.regular()
+        ..endSession(SessionReason.archiveDamaged);
+      final regularAuth = MockUsirApp(phone: regular).auth();
+      expect(await regularAuth.loginIdentity(), isNull);
+      await expectLater(regularAuth.logInAgainWithKey(), throwsNoKey);
+    });
+
+    test('with a key identity whose key is damaged as well', () async {
+      final phone = MockPhone.keyIdentity();
+      final core = MockUsirApp(phone: phone);
+      final auth = core.auth();
+      phone.endSession(SessionReason.logInAgain);
+      final inUse = _throwsUsir(
+        'USIR_SECURITY_KEY_IDENTITY_IN_USE',
+        ErrorKind.conflict,
+      );
+      await expectLater(auth.discardKeyIdentity(), inUse);
+
+      core.authApi.storedKeyError = MockSecurityErrors.keyIdentityUnreadable;
+      await expectLater(
+        auth.logInAgainWithKey(),
+        _throwsUsir(
+          'USIR_SECURITY_KEY_IDENTITY_UNREADABLE',
+          ErrorKind.internal,
+        ),
+      );
+      await auth.discardKeyIdentity();
+      await auth.logInWithMnemonic(
+        server: _server,
+        mnemonic: MockMnemonics.text(0),
+      );
+      expect(phone.session.value.phase, SessionPhase.signedIn);
+
+      // Not while the account is in use.
+      core.authApi.storedKeyError = MockSecurityErrors.keyIdentityUnreadable;
+      await expectLater(auth.discardKeyIdentity(), inUse);
     });
   });
 

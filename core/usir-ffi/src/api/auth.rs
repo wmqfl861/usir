@@ -590,7 +590,10 @@ impl AuthApi {
     }
 
     /// How the account on this phone logs in, for the user to look up, and
-    /// for logging in again; `None` without an account.
+    /// for logging in again; `None` without an account. When the archive
+    /// cannot be opened (`SessionPhase::ArchiveUnavailable`), this is
+    /// [`LoginIdentity::Key`] as long as the phone still has the key of a
+    /// key identity, which is not in the archive, and `None` otherwise.
     pub async fn login_identity(&self) -> Result<Option<LoginIdentity>, UsirError> {
         Err(self.not_yet())
     }
@@ -619,10 +622,14 @@ impl AuthApi {
     /// phone either way.
     ///
     /// The app says first what the user could lose: without the 12 words or
-    /// the key file a key identity is gone; without a recovery key and a
-    /// backup file nobody can read what the server keeps of a regular
-    /// account; and private messages that went from phone to phone are
-    /// nowhere else.
+    /// the key file a key identity is gone, so it offers to check them now
+    /// (`SecurityApi::check_mnemonic_backup`, `SecurityApi::check_key_file`);
+    /// without a recovery key and a backup file nobody can read what the
+    /// server keeps of a regular account; and private messages that went
+    /// from phone to phone are nowhere else. The user of a key identity who
+    /// wants a backup file exports it before: with the key gone, a file
+    /// written from the messages that stayed can only be read, and never be
+    /// imported.
     ///
     /// While a takeover is pending (`SessionPhase::TakeoverPending`), this
     /// gives it up, and the account stays on the old phone. A phone that had
@@ -646,8 +653,11 @@ impl AuthApi {
     ///   over or dissolved first;
     /// - says that the account ID can never be used again, by nobody, and
     ///   that messages on other servers and phones stay there;
-    /// - for a key identity, which gets `None`, asks once more, since then
-    ///   it is done.
+    /// - for a key identity, which gets `None`, asks for the app lock, or
+    ///   for what unlocks the phone, as [`crate::api::security`] says under
+    ///   "The app lock": there is no second verification that would stop
+    ///   whoever has the unlocked phone in their hands. Then it asks once
+    ///   more, since after this it is done.
     ///
     /// Gives the second verification that the user has to pass first, after
     /// which the core library does the rest. That, or this function for a
@@ -769,13 +779,28 @@ impl AuthApi {
         Err(self.no_key_identities_yet())
     }
 
-    /// Logs in again to the key identity whose messages are on this phone,
-    /// with the key that is still here: only when the user just has to log
-    /// in once more (`SessionReason::LogInAgain`), so that nobody has to
-    /// look for their 12 words because of that. A phone that lost the
-    /// account in another way does not get it back without the backup. Fails
-    /// with `USIR_SECURITY_NO_KEY_IDENTITY` then, and with
-    /// `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this key.
+    /// Logs in again to the key identity of this phone with the key that is
+    /// still here, so that nobody has to look for their 12 words, or loses
+    /// the account because this key is all they have of it. Only
+    ///
+    /// - when the user just has to log in once more
+    ///   (`SessionReason::LogInAgain`): the messages are here and go on;
+    /// - when nobody can read the archive any more
+    ///   (`SessionReason::ArchiveDamaged`,
+    ///   `SessionReason::ArchiveKeyMissing`): what is left of it is deleted
+    ///   once the server has let the phone in, and the messages can be
+    ///   brought back as on a new phone. The server may still count on the
+    ///   phone as it was before; the login then ends in
+    ///   `SessionPhase::TakeoverPending`, and that phone is this one.
+    ///
+    /// A phone that lost the account in another way does not get it back
+    /// without the backup: fails with `USIR_SECURITY_NO_KEY_IDENTITY` then,
+    /// and when the key is not here. Fails with `USIR_AUTH_KEY_SUPERSEDED`
+    /// when the account has replaced this key; and with
+    /// `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when what damaged the rest
+    /// damaged the key as well: the app asks the user, calls
+    /// [`Self::discard_key_identity`], and they log in with the backup. An
+    /// error changes nothing on this phone.
     pub async fn log_in_again_with_key(&self) -> Result<(), UsirError> {
         Err(self.no_key_identities_yet())
     }

@@ -460,7 +460,11 @@ enum SessionPhase {
   /// There is an account on this device, and its archive cannot be opened;
   /// [`SessionState::reason`] says why. Nothing else works. The app shows
   /// that instead of the pages, and offers to start over, which deletes
-  /// what is left (`AuthApi::log_out`), where nothing else helps.
+  /// what is left (`AuthApi::log_out`), where nothing else helps. That
+  /// deletes the key of a key identity, too, which is not in the archive
+  /// and may be all the user has of the account: where it is still here
+  /// (`AuthApi::login_identity`), the app first offers to go on with it
+  /// (`AuthApi::log_in_again_with_key`).
   archiveUnavailable,
 }
 

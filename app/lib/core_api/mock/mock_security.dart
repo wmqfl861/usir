@@ -459,6 +459,11 @@ class MockPhone {
   /// account.
   int? key;
 
+  /// The key of the key identity whose archive cannot be opened
+  /// ([SessionPhase.archiveUnavailable]): the key is not in there, and
+  /// still on this phone.
+  int? keyWithoutArchive;
+
   /// The recovery key or password of the regular account that is logged in.
   String? recoverySecret;
 
@@ -534,6 +539,7 @@ class MockPhone {
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
     _hadMessages = before != null;
     this.key = key;
+    keyWithoutArchive = null;
     loginIdentity = key == null ? identity : const LoginIdentity.key();
     session.value = SessionState(
       phase: inUseElsewhere.contains(userId)
@@ -577,7 +583,11 @@ class MockPhone {
       SessionReason.archiveDamaged ||
       SessionReason.archiveTooNew => SessionPhase.archiveUnavailable,
     };
-    if (phase != SessionPhase.readOnly) _forgetAccount();
+    if (phase != SessionPhase.readOnly) {
+      final left = phase == SessionPhase.archiveUnavailable ? key : null;
+      _forgetAccount();
+      keyWithoutArchive = left;
+    }
     session.value = SessionState(
       phase: phase,
       userId: phase == SessionPhase.readOnly ? session.value.userId : null,
@@ -593,6 +603,7 @@ class MockPhone {
 
   void _forgetAccount() {
     key = null;
+    keyWithoutArchive = null;
     recoverySecret = null;
     loginIdentity = null;
     profile.value = null;
@@ -635,6 +646,11 @@ class MockPhone {
   /// The account on this phone as its server has it; `null` for a key
   /// identity, and without an account.
   MockAccount? get account => ownServer?.accounts[loginIdentity];
+
+  /// The server where [key] is an account.
+  String serverWithKey(int key) => serverOf(
+    serverKeys.entries.firstWhere((entry) => entry.value.contains(key)).key,
+  );
 
   /// Logs in to the account that has [key] on [server].
   void signInWithKey(int key, String server) {
@@ -1102,10 +1118,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone
       ..throwServerError()
-      ..recoverySecret = secret
-      ..account?.recovery = recovery
       ..updateSecurity(recovery: recovery);
+    _remember(secret, recovery);
   }
+
+  /// [secret] opens the copy of the account's keys from now on, on every
+  /// phone that logs in to it.
+  void _remember(String secret, RecoveryState recovery) => phone
+    ..recoverySecret = secret
+    ..account?.recoverySecret = secret
+    ..account?.recovery = recovery;
 
   @override
   Future<Reauth?> resetIdentity({String? secret}) async {
@@ -1122,7 +1144,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone.throwServerError();
     return _reauth(() {
-      phone.recoverySecret = secret;
+      _remember(secret, recovery);
       _newIdentity(recovery);
     });
   }

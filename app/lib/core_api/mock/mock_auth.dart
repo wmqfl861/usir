@@ -367,7 +367,10 @@ class MockAuthApi with MockOpaque implements AuthApi {
   }
 
   @override
-  Future<LoginIdentity?> loginIdentity() async => phone.loginIdentity;
+  Future<LoginIdentity?> loginIdentity() async =>
+      phone.keyWithoutArchive == null
+      ? phone.loginIdentity
+      : const LoginIdentity.key();
 
   @override
   Future<void> completeTakeover() async {
@@ -533,12 +536,25 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<void> discardKeyIdentity() async {
-    if (phone.key != null) throw MockSecurityErrors.keyIdentityInUse;
+    if ((phone.key ?? phone.keyWithoutArchive) != null) {
+      final loggedIn = switch (phone.session.value.phase) {
+        SessionPhase.signedIn || SessionPhase.takeoverPending => true,
+        SessionPhase.signedOut ||
+        SessionPhase.readOnly ||
+        SessionPhase.archiveUnavailable => false,
+      };
+      if (loggedIn || storedKeyError == null) {
+        throw MockSecurityErrors.keyIdentityInUse;
+      }
+    }
     if (storedKeyError == MockSecurityErrors.keyIdentityNewer) {
       throw MockSecurityErrors.keyIdentityNewer;
     }
     storedKeyError = null;
     unregistered = null;
+    phone
+      ..key = null
+      ..keyWithoutArchive = null;
   }
 
   @override
@@ -558,12 +574,16 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<void> logInAgainWithKey() async {
-    final now = phone.session.value;
-    final key = phone.key;
-    if (now.reason != SessionReason.logInAgain || key == null) {
-      throw MockSecurityErrors.noKeyIdentity;
-    }
-    phone.signInWithKey(key, MockPhone.serverOf(now.userId!));
+    final mayLogIn = switch (phone.session.value.reason) {
+      SessionReason.logInAgain ||
+      SessionReason.archiveDamaged ||
+      SessionReason.archiveKeyMissing => true,
+      _ => false,
+    };
+    final key = phone.key ?? phone.keyWithoutArchive;
+    if (!mayLogIn || key == null) throw MockSecurityErrors.noKeyIdentity;
+    _throwStoredKeyError();
+    phone.signInWithKey(key, phone.serverWithKey(key));
   }
 
   @override
