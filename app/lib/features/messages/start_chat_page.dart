@@ -62,7 +62,7 @@ class _StartChatPageState extends State<StartChatPage> {
       final opened = await _open.run(
         () async => target = await core.openLink(
           link: _input.text,
-          entry: LinkEntry.paste,
+          entry: const LinkEntry.paste(),
         ),
       );
       if (!opened || !mounted) return;
@@ -75,6 +75,7 @@ class _StartChatPageState extends State<StartChatPage> {
           setState(() => _problem = texts.messagesStartCommunity);
           return;
         case LinkTarget_VerifiedInPerson() ||
+            LinkTarget_AnotherAccount() ||
             LinkTarget_Migration() ||
             LinkTarget_LoginCallback() ||
             LinkTarget_Web() ||

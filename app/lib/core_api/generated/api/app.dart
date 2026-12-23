@@ -62,18 +62,21 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// takes it apart itself.
   ///
   /// Asks no server, except on two pages. With
-  /// [`LinkEntry::InPersonScan`] it compares what the code names with what
-  /// the servers show, and marks the contact as verified in person when
-  /// both agree; `USIR_SECURITY_IN_PERSON_MISMATCH` when they do not, and
-  /// the app warns. With [`LinkEntry::MigrationScan`] it asks this
+  /// [`LinkEntry::InPersonScan`] it compares what the code names with the
+  /// contact that the user came from and with what the servers show, and
+  /// marks the contact as verified in person when all agree;
+  /// [`LinkTarget::AnotherAccount`] when it is somebody else's code, and
+  /// `USIR_SECURITY_IN_PERSON_MISMATCH` when the servers show something
+  /// else, and the app warns. With [`LinkEntry::MigrationScan`] it asks this
   /// account's server which phone is taking the account over;
   /// `USIR_BACKUP_MIGRATION_OTHER_PHONE` when it is not that one.
   ///
   /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
-  /// that is not complete or not right, and with
-  /// `USIR_LINK_NEWER_VERSION` (`Unsupported`) for the QR code of a new
-  /// phone whose app is newer or older: the app asks the user to update
-  /// both.
+  /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
+  /// (`Unsupported`) for the QR code of a new phone whose app is newer or
+  /// older: the app asks the user to update both; and with
+  /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
+  /// from is gone.
   Future<LinkTarget> openLink({required String link, required LinkEntry entry});
 
   /// Push registration.
@@ -160,27 +163,32 @@ class HostServices {
           network == other.network;
 }
 
-/// Where a link or QR code came into the app. The same one may do different
-/// things (C7 `links.md`, "入口"): only a code that the user scanned from
-/// the contact's own phone, on the page for that, says who the contact is,
-/// because a server that lies can send a link too.
-enum LinkEntry {
-  /// Scanned on the page for verifying a contact in person.
-  inPersonScan,
+@freezed
+sealed class LinkEntry with _$LinkEntry {
+  const LinkEntry._();
 
-  /// Scanned on the old phone's page for moving to a new one.
-  migrationScan,
+  /// Scanned with the camera on the page for verifying a contact in
+  /// person.
+  const factory LinkEntry.inPersonScan({
+    /// The contact whose page or chat the user came from to that page;
+    /// `None` when they did not come from anybody's.
+    ContactRef? contact,
+  }) = LinkEntry_InPersonScan;
 
-  /// Scanned anywhere else.
-  scan,
+  /// Scanned with the camera on the old phone's page for moving to a new
+  /// one.
+  const factory LinkEntry.migrationScan() = LinkEntry_MigrationScan;
+
+  /// Scanned anywhere else, or found in a picture.
+  const factory LinkEntry.scan() = LinkEntry_Scan;
 
   /// Opened: a link that the system handed to the app, the answer of a
   /// login service among them, or one the user tapped in a chat or a
   /// profile.
-  opened,
+  const factory LinkEntry.opened() = LinkEntry_Opened;
 
   /// Pasted into a field.
-  paste,
+  const factory LinkEntry.paste() = LinkEntry_Paste;
 }
 
 /// The kinds of links and QR codes.
@@ -236,11 +244,23 @@ sealed class LinkTarget with _$LinkTarget {
   }) = LinkTarget_Community;
 
   /// [`LinkEntry::InPersonScan`] only: the user has verified this contact
-  /// in person. The app says whom, by the name the user knows them by.
+  /// in person. The app says whom, by the name the user knows them by, and
+  /// shows the account ID as well unless the user came from the contact's
+  /// page: contacts choose their names themselves.
   const factory LinkTarget.verifiedInPerson({
     /// The account; opaque.
     required String userId,
   }) = LinkTarget_VerifiedInPerson;
+
+  /// [`LinkEntry::InPersonScan`] with a `contact` only: the code is of
+  /// another account than that contact, and nobody was verified. The app
+  /// says that the person in front of the user has another account than
+  /// the one they came from, and that somebody may be posing as them
+  /// there.
+  const factory LinkTarget.anotherAccount({
+    /// The account in the code; opaque.
+    required String userId,
+  }) = LinkTarget_AnotherAccount;
 
   /// [`LinkEntry::MigrationScan`] only: the new phone that is taking this
   /// account over. The app shows the phone, says what goes to it, asks,
@@ -269,8 +289,9 @@ sealed class LinkTarget with _$LinkTarget {
   /// It does nothing here; the app never opens it. For a
   /// [`LinkKind::Migration`] it says to scan the code on the old phone's
   /// page for moving, and where something else was to be scanned, what
-  /// belongs there. A [`LinkKind::LoginCallback`] that no login waits for
-  /// the app ignores.
+  /// belongs there. With [`LinkEntry::InPersonScan`] a [`LinkKind::User`]
+  /// is the user's own code. A [`LinkKind::LoginCallback`] that no login
+  /// waits for the app ignores.
   const factory LinkTarget.notHere({
     /// What it is.
     required LinkKind kind,

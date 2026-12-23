@@ -22,11 +22,23 @@ part 'backup.freezed.dart';
 abstract class BackupApi implements RustOpaqueInterface {
   /// Writes everything of this account to the new backup file `path`,
   /// encrypted with `password`: messages, chats, settings and keys. The
-  /// app says that whoever has the file and the password can log in as the
-  /// user, that both are for nobody else, and, while this phone does not
-  /// hold the encryption identity (`EncryptionState::NotHeld`), that the
-  /// file can later only be read. It does not put the account ID into the
-  /// file's name.
+  /// app says that
+  ///
+  /// - whoever has the file and the password can log in as the user, so
+  ///   both are for nobody else;
+  /// - exporting again with another password does not help once the
+  ///   password got out: the user then replaces the key, or with a regular
+  ///   account starts over with a new encryption identity
+  ///   (`SecurityApi::reset_identity`), and deletes the old file;
+  /// - the file can later only be read, while this phone does not hold the
+  ///   encryption identity (`EncryptionState::NotHeld`): the user better
+  ///   brings that back first.
+  ///
+  /// It does not put the account ID into the file's name.
+  ///
+  /// Asks no server, so it also works while the account can only be read
+  /// (`SessionPhase::ReadOnly`), for example after it was logged out or
+  /// deactivated, or when its server is gone.
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
   /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
@@ -37,7 +49,8 @@ abstract class BackupApi implements RustOpaqueInterface {
 
   /// Writes the user's contacts and communities to the new file `path` as
   /// text that anyone can read, with a link for each. The file is not
-  /// encrypted, which the app says first.
+  /// encrypted, which the app says first. Works while the account can only
+  /// be read, as [`Self::export_backup`] does.
   Future<ContactsReport> exportContacts({required String path});
 
   /// Opens the backup file or key file `path`, with or without an account
@@ -64,6 +77,10 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// already, and once the old phone has verified this one
   /// (`SecurityApi::start_verification`).
   ///
+  /// The app says before that this phone will not know whom the user had
+  /// confirmed or verified in person: private chats ask again, one by one.
+  /// Only a backup file and the old phone bring that along.
+  ///
   /// Fails with the `USIR_MATRIX_*` codes of the module documentation, and
   /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
   /// phone does not hold the encryption identity.
@@ -73,7 +90,10 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// `link` the user scanned (`LinkTarget::Migration`). The app first says
   /// what goes, which is all messages and keys, and the identity itself,
   /// and shows the phone it goes to, which must be in the user's own
-  /// hands; then it asks. Fails with `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+  /// hands. It adds that nobody else ever has a reason to have the user
+  /// scan a code here, such as to call off a login: they want all of the
+  /// messages. Then it asks. Fails with
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
   Future<Migration> sendToNewPhone({required String link});
 }
 
@@ -120,12 +140,16 @@ abstract class Migration implements RustOpaqueInterface {
   /// Stops it on both phones. Does nothing once it has ended.
   Future<void> cancel();
 
-  /// The user compared the digits on the two phones: `same` or not. When
-  /// they differ, somebody is in between, and nothing is taken over
-  /// (`USIR_BACKUP_MIGRATION_REFUSED`). Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` when nothing is asked
-  /// ([`MigrationState::CompareNumbers`]).
-  Future<void> confirmNumbers({required bool same});
+  /// The digits that the user typed; anything between them is left out.
+  /// `true`: they are right, and it goes on. `false`: they are not, and the
+  /// user can try again. With the third wrong ones it ends, and nothing is
+  /// taken over ([`MigrationState::Failed`] with
+  /// `USIR_BACKUP_MIGRATION_REFUSED`).
+  ///
+  /// Fails with `USIR_CLIENT_INVALID_INPUT` when they are not six digits,
+  /// which is no try, or when none are asked for
+  /// ([`MigrationState::EnterNumbers`]).
+  Future<bool> enterNumbers({required String digits});
 
   /// Where it stands: the current state first, then every change. Ends
   /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
@@ -387,15 +411,18 @@ sealed class MigrationState with _$MigrationState {
   /// The two phones are connecting.
   const factory MigrationState.connecting() = MigrationState_Connecting;
 
-  /// Both phones show the same six digits; only with a regular account.
-  const factory MigrationState.compareNumbers({
+  /// On the old phone, only with a regular account: it shows these six
+  /// digits, for the user to type on the new one.
+  const factory MigrationState.showNumbers({
     /// The digits.
     required String digits,
+  }) = MigrationState_ShowNumbers;
 
-    /// This phone asks the user whether they are the same, and waits for
-    /// [`Migration::confirm_numbers`]; the other one only shows them.
-    required bool ask,
-  }) = MigrationState_CompareNumbers;
+  /// On the new phone, only with a regular account: the user types the six
+  /// digits that the old phone shows ([`Migration::enter_numbers`]). This
+  /// phone shows none. When the old phone shows none either, somebody else
+  /// has connected in its place: the app says so, and to cancel then.
+  const factory MigrationState.enterNumbers() = MigrationState_EnterNumbers;
 
   /// The data is on its way.
   const factory MigrationState.transferring({
