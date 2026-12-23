@@ -292,6 +292,9 @@ def http_checks() -> None:
 
     status, _ = request("GET", "/_synapse/admin/v1/server_version")
     report(status == 404, f"Synapse 的管理接口不对外（{status}）")
+    # Synapse would take the dots for the name of a room, and ask for a login: 401.
+    status, _ = request("GET", "/_synapse/admin/v1/rooms/..%2f..%2f..%2f..%2fx")
+    report(status == 404, f"路径里带 .. 的请求不往里转（{status}）")
     status, _ = request("GET", "/_usir/internal/v1/federation_check")
     report(status == 404, f"只给入口代理问的接口不对外（{status}）")
 

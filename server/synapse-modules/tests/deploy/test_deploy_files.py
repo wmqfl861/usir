@@ -318,6 +318,22 @@ def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
     assert line in CADDY_LINES
 
 
+def test_no_path_gets_past_the_rules_with_dots() -> None:
+    # Caddy resolves a path before it compares it, and passes it on as it was sent.
+    rule = "@dots vars_regexp {path} "
+    dots = re.compile(next(line for line in CADDY_LINES if line.startswith(rule))[len(rule) :])
+    for path in ("/_matrix/federation/v1/send/../../../../x", "/a/..", "/..", "/../a"):
+        assert dots.search(path), path
+    for path in ("/x/a..b", "/x/@..:usir.test", "/x/...", "/x/..y", "/x/y..", "/x/./y"):
+        assert not dots.search(path), path
+    # The first of the handles, of which only one is taken.
+    first = next(i for i, line in enumerate(CADDY_LINES) if line.startswith("handle "))
+    assert CADDY_LINES[first] == "handle @dots {"
+    refused = CADDY_LINES[first + 1 : CADDY_LINES.index("}", first)]
+    start = CADDY_LINES.index("handle @internal {")
+    assert refused == CADDY_LINES[start + 1 : CADDY_LINES.index("}", start)]
+
+
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert sum("{remote_host}" in line for line in CADDY_LINES) == 1
     # Every way to Synapse drops the forwarding headers, and all but that one the address.
@@ -346,14 +362,18 @@ def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
     assert passes_on < CADDY_LINES.index("handle {")
 
 
-def test_both_ingress_proxies_have_the_same_rules_for_federation() -> None:
+def test_both_ingress_proxies_have_the_same_rules() -> None:
     dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
     dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
 
-    def rules(text: str) -> str:
-        return text[text.index("\t@internal path ") : text.index("\t@client_address path ")]
+    def rules(text: str, start: str, end: str) -> str:
+        return text[text.index(start) : text.index(end)]
 
-    assert rules(dev) == rules(CADDYFILE)
+    for part in (
+        ("\t# Every rule below ", "\t# Federation goes to port 443."),
+        ("\t@internal path ", "\t@client_address path "),
+    ):
+        assert rules(dev, *part) == rules(CADDYFILE, *part)
 
 
 def test_the_proxy_answers_the_server_well_known_itself() -> None:

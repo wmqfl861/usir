@@ -24,7 +24,7 @@ ingress checks need. Against the running environment it checks:
    echo proxy, the client address only on ``/_usir/client/v1/auth/`` and
    ``/_usir/public/``, and never a forwarding header; every federation request,
    however its path is spelt, only after the module was asked, and refused as the
-   module says;
+   module says; no path with ``..`` in it at all;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
    with a wrong password; then the relay credentials of each server's module,
    with that server's addresses, on its own coturn (so both use one secret), and
@@ -484,6 +484,7 @@ def spellings(path: str) -> tuple[str, ...]:
         f"/{first.upper()}/{second}/{rest}",
         f"/{first}/./{second}/{rest}",
         f"/{first}/x/../{second}/{rest}",
+        f"/{first}/{second}/{rest}/..%2f..%2f..%2f..%2f..%2fx",
         f"/{first}%2f{second}/{rest}",
         f"//{first}/{second}/{rest}",
     )
@@ -568,6 +569,13 @@ def check_ingress(tls: ssl.SSLContext) -> None:
     federation = "/_matrix/federation/v1/version"
     for path in spellings(federation):
         status, asked = echo(path, {**named, "X-Fakes-Check-Status": "403"})
+        if ".." in path:
+            # Resolved it can be another path than the one Synapse sees: not passed on.
+            check(
+                (status, asked.get("errcode")) == (404, "M_UNRECOGNIZED"),
+                f"{path} reaches Synapse: {status} {asked}",
+            )
+            continue
         check(
             status == 403 and (asked.get("method"), asked.get("path")) == ("GET", FEDERATION_CHECK),
             f"{path} reaches Synapse without the module being asked: {status} {asked}",

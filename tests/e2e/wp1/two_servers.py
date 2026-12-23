@@ -92,6 +92,7 @@ SPELLINGS = (
     "/%5F{2}/{1}",
     "/{0};x/{1}",
     "/{0}/{1}?x=/_matrix/client/versions",
+    "/{0}/{1}/..%2f..%2f..%2f..%2fx",
 )
 #: Addresses behind the relay: this machine, Docker's network, private and cloud ones.
 INSIDE = ("127.0.0.1", "172.17.0.1", "10.0.0.1", "192.168.0.1", "169.254.169.254")
@@ -416,7 +417,7 @@ def open_ports(host: str) -> set[int]:
 
 def closed(server: Server) -> None:
     # Synapse itself answers both with 200, without a login; the second also with "//"
-    # and "%5F" in front.
+    # and "%5F" in front, and with anything behind it.
     for prefix, rest in (
         ("_synapse", "admin/v1/server_version"),
         ("_usir", "internal/v1/federation_check"),
@@ -425,6 +426,11 @@ def closed(server: Server) -> None:
             path = spelling.format(prefix, rest, prefix.removeprefix("_"))
             status = server.ask("GET", path).status
             check(status == 404, f"{server.name} 从外面访问得到 {path}：{status}")
+    # Synapse takes the dots for a name: 401. The proxy would take them for a way out of
+    # what it does not pass on, or asks the module about first.
+    for path in ("/_synapse/admin/v1/rooms/", "/_matrix/federation/v1/event/"):
+        status = server.ask("GET", path + "..%2f..%2f..%2f..%2fx").status
+        check(status == 404, f"{server.name} 的 {path} 用 .. 绕得过入口代理的规则：{status}")
     plain = server.ask("GET", f"http://{server.name}/_synapse/admin/v1/server_version")
     check(
         plain.status == 308 and plain.headers["Location"].startswith(f"https://{server.name}/"),
