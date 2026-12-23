@@ -371,6 +371,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PushApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
+    dynamic raw,
+  );
+
+  @protected
   ReadOnlyArchive
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReadOnlyArchive(
     dynamic raw,
@@ -656,6 +662,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<OwnLink> dco_decode_StreamSink_own_link_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<PushState> dco_decode_StreamSink_push_state_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<SecurityState> dco_decode_StreamSink_security_state_Sse(
     dynamic raw,
   );
@@ -672,6 +681,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<TaskProgress> dco_decode_StreamSink_task_progress_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<int> dco_decode_StreamSink_u_32_Sse(dynamic raw);
 
   @protected
   RustStreamSink<VerificationState>
@@ -887,7 +899,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoSendReason dco_decode_box_autoadd_no_send_reason(dynamic raw);
 
   @protected
+  NoticePlace dco_decode_box_autoadd_notice_place(dynamic raw);
+
+  @protected
   OwnProfile dco_decode_box_autoadd_own_profile(dynamic raw);
+
+  @protected
+  PushTarget dco_decode_box_autoadd_push_target(dynamic raw);
+
+  @protected
+  PushWay dco_decode_box_autoadd_push_way(dynamic raw);
 
   @protected
   Quote dco_decode_box_autoadd_quote(dynamic raw);
@@ -1376,6 +1397,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticeKind dco_decode_notice_kind(dynamic raw);
 
   @protected
+  NoticePlace dco_decode_notice_place(dynamic raw);
+
+  @protected
   NotificationContent dco_decode_notification_content(dynamic raw);
 
   @protected
@@ -1466,7 +1490,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoSendReason? dco_decode_opt_box_autoadd_no_send_reason(dynamic raw);
 
   @protected
+  NoticePlace? dco_decode_opt_box_autoadd_notice_place(dynamic raw);
+
+  @protected
   OwnProfile? dco_decode_opt_box_autoadd_own_profile(dynamic raw);
+
+  @protected
+  PushWay? dco_decode_opt_box_autoadd_push_way(dynamic raw);
 
   @protected
   Quote? dco_decode_opt_box_autoadd_quote(dynamic raw);
@@ -1503,6 +1533,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PreviewKind dco_decode_preview_kind(dynamic raw);
+
+  @protected
+  PushState dco_decode_push_state(dynamic raw);
+
+  @protected
+  PushTarget dco_decode_push_target(dynamic raw);
+
+  @protected
+  PushWay dco_decode_push_way(dynamic raw);
 
   @protected
   Quote dco_decode_quote(dynamic raw);
@@ -1880,6 +1919,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PushApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReadOnlyArchive
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReadOnlyArchive(
     SseDeserializer deserializer,
@@ -2183,6 +2228,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<PushState> sse_decode_StreamSink_push_state_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<SecurityState> sse_decode_StreamSink_security_state_Sse(
     SseDeserializer deserializer,
   );
@@ -2199,6 +2249,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<TaskProgress> sse_decode_StreamSink_task_progress_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<int> sse_decode_StreamSink_u_32_Sse(
     SseDeserializer deserializer,
   );
 
@@ -2464,7 +2519,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NoticePlace sse_decode_box_autoadd_notice_place(SseDeserializer deserializer);
+
+  @protected
   OwnProfile sse_decode_box_autoadd_own_profile(SseDeserializer deserializer);
+
+  @protected
+  PushTarget sse_decode_box_autoadd_push_target(SseDeserializer deserializer);
+
+  @protected
+  PushWay sse_decode_box_autoadd_push_way(SseDeserializer deserializer);
 
   @protected
   Quote sse_decode_box_autoadd_quote(SseDeserializer deserializer);
@@ -3035,6 +3099,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticeKind sse_decode_notice_kind(SseDeserializer deserializer);
 
   @protected
+  NoticePlace sse_decode_notice_place(SseDeserializer deserializer);
+
+  @protected
   NotificationContent sse_decode_notification_content(
     SseDeserializer deserializer,
   );
@@ -3163,9 +3230,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NoticePlace? sse_decode_opt_box_autoadd_notice_place(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OwnProfile? sse_decode_opt_box_autoadd_own_profile(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PushWay? sse_decode_opt_box_autoadd_push_way(SseDeserializer deserializer);
 
   @protected
   Quote? sse_decode_opt_box_autoadd_quote(SseDeserializer deserializer);
@@ -3212,6 +3287,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PreviewKind sse_decode_preview_kind(SseDeserializer deserializer);
+
+  @protected
+  PushState sse_decode_push_state(SseDeserializer deserializer);
+
+  @protected
+  PushTarget sse_decode_push_target(SseDeserializer deserializer);
+
+  @protected
+  PushWay sse_decode_push_way(SseDeserializer deserializer);
 
   @protected
   Quote sse_decode_quote(SseDeserializer deserializer);
@@ -3636,6 +3720,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
+    PushApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReadOnlyArchive(
     ReadOnlyArchive self,
     SseSerializer serializer,
@@ -3991,6 +4082,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_push_state_Sse(
+    RustStreamSink<PushState> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_security_state_Sse(
     RustStreamSink<SecurityState> self,
     SseSerializer serializer,
@@ -4011,6 +4108,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_task_progress_Sse(
     RustStreamSink<TaskProgress> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_u_32_Sse(
+    RustStreamSink<int> self,
     SseSerializer serializer,
   );
 
@@ -4383,10 +4486,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_notice_place(
+    NoticePlace self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_own_profile(
     OwnProfile self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_push_target(
+    PushTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_push_way(PushWay self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_quote(Quote self, SseSerializer serializer);
@@ -5124,6 +5242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_notice_kind(NoticeKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_notice_place(NoticePlace self, SseSerializer serializer);
+
+  @protected
   void sse_encode_notification_content(
     NotificationContent self,
     SseSerializer serializer,
@@ -5282,8 +5403,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_notice_place(
+    NoticePlace? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_own_profile(
     OwnProfile? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_push_way(
+    PushWay? self,
     SseSerializer serializer,
   );
 
@@ -5340,6 +5473,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_preview_kind(PreviewKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_state(PushState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_target(PushTarget self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_way(PushWay self, SseSerializer serializer);
 
   @protected
   void sse_encode_quote(Quote self, SseSerializer serializer);

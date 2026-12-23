@@ -297,6 +297,18 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationVoicePlay => 'play';
+
+  @override
+  String get conversationVoicePause => 'pause';
+
+  @override
+  String get conversationVoiceGone => 'The voice message is gone';
+
+  @override
+  String get conversationVoiceBroken => 'This voice message cannot be played';
+
+  @override
   String get conversationFileNameless => 'File without a name';
 
   @override
@@ -324,6 +336,50 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFileGone => 'The file is gone';
 
   @override
+  String conversationFileTooLarge(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': 'This file is too large.',
+      'other': 'This file is too large. The most is $limit.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get conversationFileUnreadable =>
+      'This file cannot be read. It may be only in cloud storage: download it to this phone first, then try again.';
+
+  @override
+  String conversationSpaceCommunity(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'This community’s space for files$_temp0 is used up. More can go up once the owner or an admin has deleted some group files.';
+  }
+
+  @override
+  String conversationSpaceMember(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'Your space for files in this community$_temp0 is used up. More can go up once you have deleted some of the group files that you uploaded.';
+  }
+
+  @override
+  String conversationSpaceAccount(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'Your account’s space for files$_temp0 is used up. More can go up once you have deleted some of the group files that you uploaded.';
+  }
+
+  @override
+  String get conversationSpaceUnknown =>
+      'The server has no space left for this file.';
+
+  @override
   String get conversationField => 'Message';
 
   @override
@@ -334,6 +390,220 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationKeyboard => 'Keyboard';
+
+  @override
+  String get conversationSpeak => 'Voice message';
+
+  @override
+  String get conversationVoiceHold => 'Hold to talk';
+
+  @override
+  String get conversationVoiceRecord => 'Record a voice message';
+
+  @override
+  String get conversationVoiceReleaseSend =>
+      'Let go to send, slide up to cancel';
+
+  @override
+  String get conversationVoiceReleaseDiscard => 'Let go to cancel';
+
+  @override
+  String get conversationVoiceRecording => 'Recording';
+
+  @override
+  String conversationVoiceLeft(int seconds) {
+    String _temp0 = intl.Intl.pluralLogic(
+      seconds,
+      locale: localeName,
+      other: '$seconds seconds',
+      one: 'One second',
+    );
+    return '$_temp0 left';
+  }
+
+  @override
+  String conversationVoiceFull(int seconds) {
+    return 'That is the full $seconds seconds';
+  }
+
+  @override
+  String get conversationVoiceBrokenOff =>
+      'The recording broke off. What came before is still here';
+
+  @override
+  String get conversationMicrophoneNotAllowed =>
+      'U社 cannot use the microphone yet';
+
+  @override
+  String get conversationMicrophoneNotAllowedText =>
+      'Recording needs the microphone. Allow it in the phone’s settings. What you record stays on this phone until you send it.';
+
+  @override
+  String get conversationMicrophoneMissing =>
+      'This phone has no working microphone';
+
+  @override
+  String get conversationMicrophoneBusy =>
+      'The microphone did not start. Another app may be using it, for a call for example. Try again when it is done.';
+
+  @override
+  String get conversationAttach => 'Pictures and files';
+
+  @override
+  String get conversationPictures => 'Pictures';
+
+  @override
+  String get conversationFiles => 'File';
+
+  @override
+  String get conversationReading => 'Reading';
+
+  @override
+  String conversationRouteDirect(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': ', however large they are',
+      'other': ', up to $limit',
+    });
+    return 'Files go straight to their phone now$_temp0.';
+  }
+
+  @override
+  String conversationRouteRelayed(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ', up to $limit',
+    });
+    return 'Files go through a relay now$_temp0.';
+  }
+
+  @override
+  String conversationRouteServer(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ', up to $limit',
+    });
+    return 'Files go through the server$_temp0.';
+  }
+
+  @override
+  String get conversationRouteWaits =>
+      'Their phone cannot be reached now. Files go once it can.';
+
+  @override
+  String conversationFileSend(String name) {
+    return 'Send “$name”?';
+  }
+
+  @override
+  String get conversationFileAsItIs =>
+      'Photos and videos often say where and when they were taken. The app cannot take that out of this one, and whoever gets it can see it.';
+
+  @override
+  String get conversationFileSendAsItIs => 'Send as it is';
+
+  @override
+  String get conversationPicturesTitle => 'Send pictures';
+
+  @override
+  String conversationPictureOf(int number, int count, String size) {
+    return 'Picture $number of $count, $size';
+  }
+
+  @override
+  String get conversationPictureTooLarge => 'Too large';
+
+  @override
+  String conversationPictureLeaveOut(int number) {
+    return 'Leave out picture $number';
+  }
+
+  @override
+  String conversationPicturesUnreadable(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count pictures could not be read and are not here. They may still be',
+      one: 'One picture could not be read and is not here. It may still be',
+    );
+    return '$_temp0 in cloud storage: choose again once there is a network.';
+  }
+
+  @override
+  String conversationPicturesTooMany(int max, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count more are',
+      one: 'One more is',
+    );
+    return 'At most $max pictures go at a time. $_temp0 not here.';
+  }
+
+  @override
+  String conversationOriginal(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'originals',
+      one: 'original',
+    );
+    return 'Send the $_temp0';
+  }
+
+  @override
+  String conversationOriginalText(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$size in all. Otherwise smaller versions go',
+      one: '$size. Otherwise a smaller version goes',
+    );
+    return '$_temp0, which is faster and takes less data.';
+  }
+
+  @override
+  String get conversationOriginalEither =>
+      'Either way, where a picture was taken and with what camera is taken out.';
+
+  @override
+  String conversationPicturesTooLarge(int count, String limit) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pictures are',
+      one: 'One picture is',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'them',
+      one: 'it',
+    );
+    return '$_temp0 larger than $limit, which is too large for the original. Turn the originals off, or leave $_temp1 out.';
+  }
+
+  @override
+  String conversationPicturesBroken(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'The first picture cannot be read and does not go. Leave it out, then send the others.',
+      one: 'This picture cannot be read and does not go.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationPicturesSend(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count pictures',
+      one: 'Send',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get conversationBackspace => 'Delete';

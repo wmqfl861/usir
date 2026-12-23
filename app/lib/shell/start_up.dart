@@ -53,9 +53,7 @@ class _StartUpState extends State<StartUp> {
         final home => UsirShell(core: core, home: home),
       },
       (null, final error?) => UsirFrame(
-        home: Scaffold(
-          body: PageError(error: error, onRetry: _open),
-        ),
+        home: StartUpErrorPage(error: error, onRetry: _open),
       ),
       (null, null) => const UsirFrame(home: Scaffold(body: PageLoading())),
     },

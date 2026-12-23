@@ -9,9 +9,9 @@ import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
-import 'loaded_window.dart';
 import 'message_files.dart';
 import 'thumbnail.dart';
 
@@ -22,7 +22,7 @@ class MessageImagePage extends StatefulWidget {
   const MessageImagePage({
     super.key,
     required this.message,
-    required this.window,
+    required this.messages,
     required this.host,
   });
 
@@ -30,10 +30,10 @@ class MessageImagePage extends StatefulWidget {
   final MessageView message;
 
   /// The messages around it, which know how the image gets on.
-  final LoadedWindow window;
+  final ShownMessages messages;
 
   /// The page that opened this one.
-  final ConversationHost host;
+  final FileHost host;
 
   @override
   State<MessageImagePage> createState() => _MessageImagePageState();
@@ -58,20 +58,20 @@ class _MessageImagePageState extends State<MessageImagePage> {
   @override
   void initState() {
     super.initState();
-    widget.window.addListener(_onChange);
+    widget.messages.addListener(_onChange);
     _goOn();
   }
 
   @override
   void dispose() {
-    widget.window.removeListener(_onChange);
+    widget.messages.removeListener(_onChange);
     _image?.evict();
     _fetching.dispose();
     super.dispose();
   }
 
   void _onChange() {
-    final now = widget.window.message(_message.messageId);
+    final now = widget.messages.message(_message.messageId);
     if (now == null || now == _message) return;
     setState(() => _message = now);
     _goOn();
@@ -79,7 +79,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
 
   void _goOn() {
     if (_message.content case MessageContent_Image(:final file)) {
-      switch (file.state) {
+      switch (stateHere(_message, file)) {
         case AttachmentState_Remote() || AttachmentState_Failed():
           // Opening the page asks for it, once.
           if (!_asked) _fetch();
@@ -136,7 +136,10 @@ class _MessageImagePageState extends State<MessageImagePage> {
       ),
       body: Builder(
         builder: (context) => switch (_message.content) {
-          MessageContent_Image(:final file) => _shown(context, file.state),
+          MessageContent_Image(:final file) => _shown(
+            context,
+            stateHere(_message, file),
+          ),
           _ => PagePlaceholder(
             icon: Icons.hide_image_outlined,
             title: ConversationLocalizations.of(context).conversationImageGone,

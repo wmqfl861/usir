@@ -230,11 +230,15 @@ pub struct HttpFetcher {
     few_redirects: reqwest::Client,
 }
 
-/// Redirect policy of the well-known lookup: at most five hops, never to an
+/// Redirects that the well-known lookup follows.
+const MAX_REDIRECTS: usize = 5;
+
+/// Redirect policy of the well-known lookup: at most [`MAX_REDIRECTS`], never to an
 /// IP literal that is not public (host names go through the resolver).
 fn checked_redirects(allow_private: bool) -> redirect::Policy {
     redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= 5 {
+        // The first of them is the URL that was asked for.
+        if attempt.previous().len() > MAX_REDIRECTS {
             return attempt.error(FetchError::Redirect);
         }
         if !allow_private && url_host_is_non_public_ip(attempt.url()) {
@@ -473,10 +477,98 @@ impl Dns for StaticDns {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::Router;
+    use axum::extract::{Path, State};
+    use axum::http::header::LOCATION;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+
     use super::*;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().expect("ip")
+    }
+
+    fn fetcher(allow_private_addresses: bool) -> HttpFetcher {
+        let mut dns = StaticDns::default();
+        dns.hosts
+            .insert("inside.usir.test".into(), vec![ip("127.0.0.1")]);
+        let config = FetchConfig {
+            allow_private_addresses,
+            ..FetchConfig::default()
+        };
+        HttpFetcher::new(&config, Arc::new(dns)).expect("fetcher")
+    }
+
+    /// A server on this machine. `/left/{n}` leads to its `/end` in `n` redirects and
+    /// `/to/{host}` in one, by that name; `/end` answers, and counts who asks.
+    async fn redirecting() -> (SocketAddr, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let to = |url: String| (StatusCode::FOUND, [(LOCATION, url)]).into_response();
+        let app = Router::new()
+            .route(
+                "/left/{n}",
+                get(move |Path(n): Path<usize>| async move {
+                    match n {
+                        0 => "end".into_response(),
+                        1 => to("/end".into()),
+                        n => to(format!("/left/{}", n - 1)),
+                    }
+                }),
+            )
+            .route(
+                "/to/{host}",
+                get(move |Path(host): Path<String>| async move {
+                    to(format!("http://{host}:{}/end", addr.port()))
+                }),
+            )
+            .route(
+                "/end",
+                get(|State(asked): State<Arc<AtomicUsize>>| async move {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    "end"
+                }),
+            )
+            .with_state(Arc::clone(&asked));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (addr, asked)
+    }
+
+    #[tokio::test]
+    async fn the_well_known_lookup_follows_five_redirects() {
+        let (addr, asked) = redirecting().await;
+        let get = async |redirects: usize| {
+            let url = Url::parse(&format!("http://{addr}/left/{redirects}")).expect("url");
+            fetcher(true).get_following_redirects(&url).await
+        };
+        assert_eq!(get(5).await.expect("followed").body, "end");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(matches!(get(6).await, Err(FetchError::Redirect)));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn no_redirect_leads_inside() {
+        let (addr, asked) = redirecting().await;
+        let outside = fetcher(false);
+        for host in ["127.0.0.1", "[::1]", "inside.usir.test"] {
+            // The server stands for a public one that redirects inside: what `check_url`
+            // would refuse at once is asked for here.
+            let request = outside
+                .few_redirects
+                .get(format!("http://{addr}/to/{host}"));
+            let answer = outside.send(request, 1024).await;
+            assert!(matches!(answer, Err(FetchError::NotPublic)), "{host}");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]

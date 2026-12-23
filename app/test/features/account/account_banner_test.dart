@@ -69,6 +69,7 @@ void main() {
   for (final (name, alert) in [
     ('banner_alert', SecurityAlert.identityReplaced),
     ('banner_alert_info', SecurityAlert.updateNeeded),
+    ('banner_no_recovery', SecurityAlert.recoveryMissing),
   ]) {
     pageGolden(
       name,

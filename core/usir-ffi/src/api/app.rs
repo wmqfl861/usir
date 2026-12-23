@@ -561,7 +561,7 @@ impl UsirApp {
 
 #[cfg(test)]
 mod tests {
-    use usir_types::ErrorKind;
+    use usir_types::{ErrorKind, NetworkState};
 
     use super::*;
 
@@ -592,9 +592,9 @@ mod tests {
         let app = UsirApp::open(config(), host(dir.path())).await.unwrap();
         assert_eq!(app.core_version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(app.core.user_id(), None);
-        assert_eq!(app.core.host_state(), (true, NetworkKind::Wifi));
+        assert_eq!(app.core.host_state(), (true, NetworkState::Wifi));
         app.set_foreground(false);
         app.set_network(NetworkKind::Cellular);
-        assert_eq!(app.core.host_state(), (false, NetworkKind::Cellular));
+        assert_eq!(app.core.host_state(), (false, NetworkState::Cellular));
     }
 }

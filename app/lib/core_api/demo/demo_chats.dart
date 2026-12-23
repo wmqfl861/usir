@@ -240,7 +240,7 @@ MockConversation _conversation(ChatSummary chat) {
     );
   }
   final started = messages.firstOrNull?.sentAtMs;
-  final conversation = MockConversation(
+  final conversation = DemoConversation(
     chat.chatId,
     items: [
       if (started != null && start is HistoryStart_Beginning)
@@ -273,6 +273,7 @@ MockConversation _conversation(ChatSummary chat) {
           ],
       ],
     ),
+    route: demoRoute(_wayTo(person)),
     clock: _now,
   );
   for (final message in messages) {
@@ -467,21 +468,29 @@ void _deliver(
     // The user took it back meanwhile.
     if (conversation.message(messageId)?.sending is! SendState_Sending) return;
     final peer = DemoPerson.values.firstWhere((p) => p.id == chat.peerUserId);
-    final (sending, path) = switch (peer) {
-      DemoPerson.yuan => (const SendState.delivered(), MessagePath.direct),
-      DemoPerson.jiaming when !again => (const SendState.asksForServer(), null),
-      DemoPerson.gu ||
-      DemoPerson.jiaming => (const SendState.sent(), MessagePath.server),
-      DemoPerson.shuqing => (
+    final (sending, path) = switch (_wayTo(peer)) {
+      null when peer == DemoPerson.shuqing => (
         const SendState.waiting(reason: WaitReason.peerChoice),
         null,
       ),
-      _ => (const SendState.delivered(), MessagePath.relayed),
+      null when !again => (const SendState.asksForServer(), null),
+      null => (const SendState.sent(), MessagePath.server),
+      MessagePath.server => (const SendState.sent(), MessagePath.server),
+      final way => (const SendState.delivered(), way),
     };
     conversation.setSending(messageId, sending, path: path);
     _showLatest(chats, chat.chatId, conversation);
   });
 }
+
+/// Which way what the user sends to [person] goes; null for one who cannot
+/// be reached now.
+MessagePath? _wayTo(DemoPerson person) => switch (person) {
+  DemoPerson.yuan => MessagePath.direct,
+  DemoPerson.gu => MessagePath.server,
+  DemoPerson.jiaming || DemoPerson.shuqing => null,
+  _ => MessagePath.relayed,
+};
 
 /// The list shows the latest message of [conversation].
 void _showLatest(

@@ -207,6 +207,12 @@ abstract class AccountLocalizations {
   /// **'密钥身份'**
   String get accountMethodKey;
 
+  /// As accountMethodEmail and the others, in a list after the first one: languages with capital letters begin only the list with one
+  ///
+  /// In zh, this message translates to:
+  /// **'{method, select, email{邮箱} phone{手机号} google{Google 账号} apple{Apple 账号} other{密钥身份}}'**
+  String accountMethodInList(String method);
+
   /// Between the entries of a list in one line.
   ///
   /// In zh, this message translates to:
@@ -654,7 +660,7 @@ abstract class AccountLocalizations {
   /// Added to the question before starting over: what key identities need.
   ///
   /// In zh, this message translates to:
-  /// **'密钥身份的账号要用助记词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。'**
+  /// **'密钥身份的账号要用 12 个词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。'**
   String get accountArchiveStartOverKey;
 
   /// Heading after the login has made a new account.
@@ -672,7 +678,7 @@ abstract class AccountLocalizations {
   /// For whoever expected to get into their old account.
   ///
   /// In zh, this message translates to:
-  /// **'本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。'**
+  /// **'本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的那一个登录。'**
   String get accountNewUnexpected;
 
   /// Button on the first page that signs up or logs in with a key identity.
@@ -768,7 +774,7 @@ abstract class AccountLocalizations {
   /// Signing up with this Google or Apple account needs an invite code; the field for it is on the same page.
   ///
   /// In zh, this message translates to:
-  /// **'这个 {service} 账号在这台服务器上还没有账号。注册新账号要邀请码，请填好再继续。'**
+  /// **'这个 {service} 账号还没有在这台服务器上注册过。注册新账号要邀请码，请填好再继续。'**
   String accountErrorServiceInvite(String service);
 
   /// Button that goes back to the first page, where the user chooses how to log in.
@@ -828,7 +834,7 @@ abstract class AccountLocalizations {
   /// The phone has no way to the login page of Google or Apple, which the user needs to confirm that it is them
   ///
   /// In zh, this message translates to:
-  /// **'这台手机打不开 {service} 的登录页。等它能打开网页了，再来一次。'**
+  /// **'这台手机打不开 {service} 的登录页。先装一个能打开网页的 App，再试一次。'**
   String accountReauthServiceNoWay(String service);
 
   /// Google or Apple sent the user back without confirming that it is them

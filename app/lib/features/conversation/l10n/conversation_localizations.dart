@@ -114,7 +114,7 @@ abstract class ConversationLocalizations {
   /// A line below the history that somebody else handed over, or whose keys came from a backup.
   ///
   /// In zh, this message translates to:
-  /// **'以上是这部手机来到这里之前的消息，App 核实不了是谁写的。'**
+  /// **'以上是这台手机来到这里之前的消息，App 核实不了是谁写的。'**
   String get conversationHandedOver;
 
   /// Above the first message of a conversation.
@@ -573,6 +573,30 @@ abstract class ConversationLocalizations {
   /// **'语音，{length}'**
   String conversationVoiceLabel(String length);
 
+  /// What a tap on a voice message does, for screen readers, which say it after their own words for the tap: Double tap to play.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放'**
+  String get conversationVoicePlay;
+
+  /// What a tap on a voice message does while it plays, as conversationVoicePlay.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停'**
+  String get conversationVoicePause;
+
+  /// On a voice message that is neither on the phone nor anywhere else.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音已经不在了'**
+  String get conversationVoiceGone;
+
+  /// On a voice message that the phone cannot play.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条语音放不出来'**
+  String get conversationVoiceBroken;
+
   /// Stands for the name of a file that has none.
   ///
   /// In zh, this message translates to:
@@ -621,6 +645,42 @@ abstract class ConversationLocalizations {
   /// **'文件已经不在了'**
   String get conversationFileGone;
 
+  /// Why a file did not go. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}'**
+  String conversationFileTooLarge(String limit);
+
+  /// Why the file that the user chose in the dialog of the phone did not go.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不了这个文件。它可能只存在网盘里，先下载到手机上再试。'**
+  String get conversationFileUnreadable;
+
+  /// Why the server did not take a file. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。'**
+  String conversationSpaceCommunity(String limit);
+
+  /// Why the server did not take a file: one member can take only so much. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'你在这个社群里的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。'**
+  String conversationSpaceMember(String limit);
+
+  /// Why the server did not take a file: all files of an account can take only so much. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。'**
+  String conversationSpaceAccount(String limit);
+
+  /// Why the server did not take a file, where it does not say whose space is used up.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上的文件空间用完了。'**
+  String get conversationSpaceUnknown;
+
   /// Hint in the field for writing.
   ///
   /// In zh, this message translates to:
@@ -644,6 +704,222 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'键盘'**
   String get conversationKeyboard;
+
+  /// Button beside the field for writing, a microphone: a bar to hold down while speaking takes the place of the field.
+  ///
+  /// In zh, this message translates to:
+  /// **'发语音'**
+  String get conversationSpeak;
+
+  /// On the bar in place of the field for writing. The user holds it down while they speak.
+  ///
+  /// In zh, this message translates to:
+  /// **'按住说话'**
+  String get conversationVoiceHold;
+
+  /// For screen readers in place of conversationVoiceHold: a tap starts the recording.
+  ///
+  /// In zh, this message translates to:
+  /// **'录语音'**
+  String get conversationVoiceRecord;
+
+  /// While the user holds the bar down and speaks.
+  ///
+  /// In zh, this message translates to:
+  /// **'松开发送，上滑取消'**
+  String get conversationVoiceReleaseSend;
+
+  /// While the user holds the bar down and has slid their finger up.
+  ///
+  /// In zh, this message translates to:
+  /// **'松开取消'**
+  String get conversationVoiceReleaseDiscard;
+
+  /// While the phone records without a finger on the bar.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在录音'**
+  String get conversationVoiceRecording;
+
+  /// In the last seconds before a voice message is as long as it can be.
+  ///
+  /// In zh, this message translates to:
+  /// **'还能说 {seconds} 秒'**
+  String conversationVoiceLeft(int seconds);
+
+  /// A voice message is as long as it can be, and the recording has stopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'录满 {seconds} 秒了'**
+  String conversationVoiceFull(int seconds);
+
+  /// The phone ended the recording, because a call came in for example. The user can still send it.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音断了，前面录的还在'**
+  String get conversationVoiceBrokenOff;
+
+  /// Title of a dialog, when the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'U社 还不能使用麦克风'**
+  String get conversationMicrophoneNotAllowed;
+
+  /// Below conversationMicrophoneNotAllowed, above a button that opens the settings.
+  ///
+  /// In zh, this message translates to:
+  /// **'录语音要用麦克风，请在手机的设置里允许。录下来的，发送之前只在这台手机里。'**
+  String get conversationMicrophoneNotAllowedText;
+
+  /// When the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机没有能用的麦克风'**
+  String get conversationMicrophoneMissing;
+
+  /// When the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'麦克风打不开。可能有别的 App 正在用它，比如正在通话。等它用完再试一次。'**
+  String get conversationMicrophoneBusy;
+
+  /// Button beside the field for writing, a plus sign: what the user can send besides text.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片和文件'**
+  String get conversationAttach;
+
+  /// Button that lets the user choose pictures to send, below a picture of one. Short.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片'**
+  String get conversationPictures;
+
+  /// Button that lets the user choose a file to send, below a picture of one. Short.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件'**
+  String get conversationFiles;
+
+  /// For screen readers, while the phone copies what the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在读取'**
+  String get conversationReading;
+
+  /// How a file would travel in a private chat, and how large it may be. The limit is none where there is none.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件现在直接发到对方的手机{limit, select, none{，大小不限} other{，最大 {limit}}}。'**
+  String conversationRouteDirect(String limit);
+
+  /// How a file would travel in a private chat, and how large it may be: the smaller one of the limits of both sides. The limit is none where there is none.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件现在经中继发送{limit, select, none{} other{，最大 {limit}}}。'**
+  String conversationRouteRelayed(String limit);
+
+  /// How a file would travel, and how large it may be. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。'**
+  String conversationRouteServer(String limit);
+
+  /// How a file would travel in a private chat: not yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在连不上对方的手机，文件等连上以后再发。'**
+  String get conversationRouteWaits;
+
+  /// Asked before a file goes.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送“{name}”？'**
+  String conversationFileSend(String name);
+
+  /// Below conversationFileSend, for a photo or a video from which the app cannot take out where it was taken.
+  ///
+  /// In zh, this message translates to:
+  /// **'照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。'**
+  String get conversationFileAsItIs;
+
+  /// Button that agrees to conversationFileSend after conversationFileAsItIs.
+  ///
+  /// In zh, this message translates to:
+  /// **'原样发送'**
+  String get conversationFileSendAsItIs;
+
+  /// Title of the page with the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送图片'**
+  String get conversationPicturesTitle;
+
+  /// For screen readers: one of the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {number} 张，共 {count} 张，{size}'**
+  String conversationPictureOf(int number, int count, String size);
+
+  /// On a picture that is too large to send as the original. Very short.
+  ///
+  /// In zh, this message translates to:
+  /// **'太大'**
+  String get conversationPictureTooLarge;
+
+  /// Button on one of the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉第 {number} 张'**
+  String conversationPictureLeaveOut(int number);
+
+  /// Above the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 张读不出来，没有放进来。{count, plural, =1{它} other{它们}}可能还在网盘里，连上网以后再选一次。'**
+  String conversationPicturesUnreadable(int count);
+
+  /// Above the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'一次最多发 {max} 张，多选的 {count} 张没有放进来。'**
+  String conversationPicturesTooMany(int max, int count);
+
+  /// Switch: the pictures go as they are, instead of smaller versions.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{发送原图}}'**
+  String conversationOriginal(int count);
+
+  /// Below conversationOriginal.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{原图 {size}} other{原图一共 {size}}}。不开的话，发的是压缩过的，更快，也更省流量。'**
+  String conversationOriginalText(int count, String size);
+
+  /// Below the switch conversationOriginal.
+  ///
+  /// In zh, this message translates to:
+  /// **'不管发哪一种，拍摄的地点和相机的信息都会去掉。'**
+  String get conversationOriginalEither;
+
+  /// Above the button that sends the pictures, which does nothing then.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 张超过 {limit}，发不了原图。关掉“发送原图”，或者去掉{count, plural, =1{它} other{它们}}。'**
+  String conversationPicturesTooLarge(int count, String limit);
+
+  /// Why sending stopped. The count is how many are left.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{这张图片读不出来，发不了。} other{第 1 张图片读不出来，发不了。去掉它，再发别的。}}'**
+  String conversationPicturesBroken(int count);
+
+  /// Button that sends the pictures.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{发送} other{发送 {count} 张}}'**
+  String conversationPicturesSend(int count);
 
   /// Button that deletes the character before the cursor.
   ///
@@ -828,7 +1104,7 @@ abstract class ConversationLocalizations {
   /// In place of the field for writing while the account can only be read on this phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机现在只能查看，不能发送。'**
+  /// **'这台手机现在只能查看，不能发送。'**
   String get conversationReadOnly;
 
   /// In place of the field for writing.

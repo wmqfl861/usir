@@ -96,6 +96,10 @@ pub struct SpaceMember {
     /// When. For somebody who is in: since when, whatever other name or
     /// picture they took meanwhile.
     pub since: Option<Timestamp>,
+    /// `since` is when this device did it, by its own clock: the event with
+    /// the server's time has not come yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assumed: bool,
     /// The reason given with the change: for a knock, the answer to the
     /// join question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,7 +233,7 @@ impl SpaceState {
                     let kept = old.filter(|_| out && c.get("displayname").is_none());
                     let display_name = c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned);
                     let display_name = display_name.or_else(|| kept.and_then(|old| old.display_name.clone()));
-                    let was_in = old.filter(|old| m == Membership::Join && old.membership == m);
+                    let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
                     self.members.insert(
                         user,
                         SpaceMember {
@@ -240,6 +244,7 @@ impl SpaceState {
                             sender_name: None,
                             cause: events::parse_cause(c),
                             since: earlier(entry.ts, was_in.and_then(|old| old.since)),
+                            assumed: false,
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
@@ -301,6 +306,7 @@ impl SpaceState {
             sender_name: None,
             cause: None,
             since: None,
+            assumed: false,
             reason: None,
             previous: Some(member.membership),
             undone: None,
@@ -347,7 +353,7 @@ impl SpaceState {
         for (user, member) in &mut self.members {
             let was_in = old.members.get(user).filter(|old| {
                 let both = [old.membership, member.membership];
-                both == [Membership::Join; 2]
+                both == [Membership::Join; 2] && !old.assumed
             });
             member.since = earlier(member.since, was_in.and_then(|old| old.since));
         }
@@ -683,7 +689,8 @@ pub struct CommunityView {
     pub unread: u32,
     /// What the user may do now.
     pub actions: Vec<Action>,
-    /// Admins: applications waiting for review.
+    /// Admins: applications waiting for review, as many as [`applications`]
+    /// lists.
     pub applications: u32,
     /// Hints.
     pub hints: Vec<Hint>,
@@ -895,15 +902,8 @@ pub fn compute(
     if let Some(until) = muted_until {
         hints.push(Hint::Muted { until });
     }
-    let applications = if is_member && role.is_admin() {
-        u32::try_from(
-            space
-                .members
-                .values()
-                .filter(|m| m.membership == Membership::Knock)
-                .count(),
-        )
-        .unwrap_or(u32::MAX)
+    let applications = if actions.contains(&Action::ReviewApplications) {
+        u32::try_from(applicants(space).count()).unwrap_or(u32::MAX)
     } else {
         0
     };
@@ -1133,6 +1133,14 @@ pub struct Application {
     pub since: Option<Timestamp>,
 }
 
+/// Whoever knocked and has no answer yet. They stay there when the owner
+/// changes how people join, and nobody can approve them until the community
+/// asks for approval again.
+fn applicants(space: &SpaceState) -> impl Iterator<Item = (&UserId, &SpaceMember)> {
+    let members = space.members.iter();
+    members.filter(|(_, m)| m.membership == Membership::Knock)
+}
+
 /// The applications `viewer` may review, the oldest first: for the owner
 /// and admins of a community that asks for approval, while it is not
 /// dissolved.
@@ -1149,10 +1157,7 @@ pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
     if !reviewer {
         return Vec::new();
     }
-    let mut out: Vec<Application> = space
-        .members
-        .iter()
-        .filter(|(_, m)| m.membership == Membership::Knock)
+    let mut out: Vec<Application> = applicants(space)
         .map(|(user, m)| Application {
             user_id: user.clone(),
             display_name: m.display_name.clone(),
@@ -1541,6 +1546,27 @@ mod tests {
         assert_eq!(admin_view.applications, 1);
         assert!(admin_view.actions.contains(&Action::CompleteInvites));
         assert!(admin_view.actions.contains(&Action::ReviewApplications));
+    }
+
+    /// The owner stops taking applications while one is open: it is counted
+    /// where it can be reviewed, as the list has it.
+    #[test]
+    fn applications_count_only_where_they_can_be_reviewed() {
+        for (join_mode, waiting) in [("approval", 1), ("invite", 0), ("open", 0)] {
+            let mut w = world(join_mode, true);
+            w.entries.push(member(&w.bob, &w.bob, "knock"));
+            let mut space = space_of(&w);
+            let count = |space: &SpaceState, viewer: &UserId| {
+                let view = compute(&reference(), space, viewer, &BTreeMap::new(), &context());
+                assert_eq!(view.applications as usize, applications(space, viewer).len());
+                view.applications
+            };
+            assert_eq!(count(&space, &w.owner), waiting, "{join_mode}");
+            assert_eq!(count(&space, &w.admin), waiting, "{join_mode}");
+            assert_eq!(count(&space, &w.alice), 0, "{join_mode}");
+            space.dissolved = Some(Timestamp::from_millis(9_000));
+            assert_eq!(count(&space, &w.owner), 0, "{join_mode}, dissolved");
+        }
     }
 
     #[test]

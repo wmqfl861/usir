@@ -1,6 +1,6 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）。界面底座（#593）、登录和设置的接口（#632）已经合并，WP8 已经开工；正在做注册登录和“我的”页对着 Mock 核心的主要界面
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库，等 WP3 的同步循环和 WP4 的密钥身份；这段时间先做第四阶段的走查
 - 更新时间：2026-12-23
 
 ## 做到哪一步
@@ -21,7 +21,7 @@
   - 密钥身份，在 `app/lib/features/keys/`：三点风险逐条打勾才能生成密钥，抄下 12 个词，填对三个位置的词才能注册；填错了回去再看一遍，下次问别的位置。中途退出的，下次打开时第一页提醒接着做，或者丢掉。用 12 个词登录时边输入边检查；没有账号的词绝不注册，页面写明不要输入钱包的助记词。显示和输入这些词的页面用 `SecretScreen` 挡住截屏。
   - 密钥文件，也在 `app/lib/features/keys/`：不想抄词的，把密钥存成一个加密的文件，密码自己设（至少 12 个字符）或者让 App 生成；存好以后把文件选回来，再输一遍密码打开它，核对过才能注册。登录时选文件、输密码，先显示是哪个账号，用户确认是自己的才登录。文件和密码谁拿到谁就能登录，页面上写明了（#557）。
   - 用 Google 或 Apple 账号注册和登录：手机有登录组件就用组件，没有就在浏览器里登录，两样都没有时请用户换一种方式。去之前先写明服务器留下什么、Google 或 Apple 会知道什么。从浏览器回来的答复可能被看得到它的人换成别人的账号，所以先显示是哪个账号，用户说是自己的才登录；Apple 的答复里没有账号，写明登录以后要看一眼（威胁模型 [wp4-links.md](../threat-models/wp4-links.md) 的 T9）。
-  - 注册之后引导保存恢复密钥，在 `app/lib/features/recovery/`：先写明手机丢了又没有恢复密钥和备份文件时聊天记录找不回来，再让用户选 App 生成的恢复密钥，或者自己想的恢复密码（至少 12 个字符）。恢复密钥要把最后 4 个字符输回来才能继续。可以先跳过，跳过之前再说一次后果。两页也给以后在“我的”里更换时用。密钥身份的 12 个词和密钥文件就是它的恢复办法，不经过这一步。
+  - 注册之后引导保存恢复密钥，在 `app/lib/features/recovery/`：先写明手机丢了又没有恢复密钥和备份文件时聊天记录找不回来，再让用户选 App 生成的恢复密钥，或者自己想的恢复密码（至少 12 个字符）。恢复密钥要把最后 4 个字符输回来才能继续。可以先跳过，跳过之前再说一次后果；跳过的，三天以后三个底部页面的标题下面有一行提醒，点开可以现在设一个，也可以再推迟，三十天以后再提醒（`SecurityAlert::RecoveryMissing`，什么时候出现由核心库决定）。两页也给以后在“我的”里更换时用。密钥身份的 12 个词和密钥文件就是它的恢复办法，不经过这一步。
   - 第一个页面由 `app/lib/shell/session_gate.dart` 按会话的状态决定，会话变了就换，上面开着的页面一起关掉。
 - “我的”页的第一部分，在 `app/lib/features/me/`：
   - 个人资料：头像、名字（最多 64 个字，可以不填）和账号 ID。密钥身份一开始没有名字和头像，页面写明填了以后谁看得到。
@@ -83,11 +83,11 @@
 - 需要再验证一次身份的操作共用 `verifyAgain`，`app/lib/features/account/reauth.dart`：先说明要确认什么，再发验证码，或者去 Google、Apple 登录一次；登录的不是这个账号用的那一个时不算，写明该用哪一个。
 - 页面要用到手机的地方（现在有打开浏览器、挡住截屏、让屏幕一直亮着、手机的解锁验证、复制密码、选图片、选文件和存文件、相机、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
 - 发布版的日志里，没有接住的错误只写类型和代码位置，不写错误的文字。
+- 走查：WP7 的 980 多条文字逐条读过，中文和英文互相对过，同一件事统一成一种说法，规则写在 `app/README.md` 的“措辞”；浅色和深色的截图逐张看过。小屏幕加大字体的走查在做。
 - 需求追踪表里 WP7 牵头的 14 行都写了测试或计划。
 
 ## 下一步
 
-- 一直没有设恢复密钥的，过一阵子再提醒一次。
 - Android 的目标版本升到 37 时，面对面迁移要在显示二维码和扫码之前先问 `ACCESS_LOCAL_NETWORK` 权限，两台手机都要（`docs/protocol/wp5-session.md` 第 8.2 节）。现在的目标版本是 36，不用问。
 
 ## 已经达到的验收标准
@@ -113,7 +113,7 @@
 - 账号只能看以后，照样导得出聊天记录，以及联系人和社群的清单：`app/test/features/backup/backup_page_test.dart`、`app/test/features/account/read_only_page_test.dart`，对着 Mock 核心。
 - 更换密钥的页面写明两点：拿到旧密钥的人可能抢先更换，账号收不回来；他还能到别的服务器上注册出同样的身份，见过新密钥的联系人会看到警告，没见过的分辨不出来。新密钥的备份核对过才能换上：`app/test/features/keys/replace_key_page_test.dart`，对着 Mock 核心。
 - 移除丢了的手机以后，接着更换密钥或者重新设置加密；重新设置加密之前写明后果，常规账号要再验证一次身份：`app/test/features/security/devices_page_test.dart`、`app/test/features/recovery/reset_identity_page_test.dart`，对着 Mock 核心。
-- 核心库报出来的八种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。
+- 核心库报出来的九种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。
 - 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
@@ -134,7 +134,7 @@
 ## 正在等什么
 
 - WP3 实现登录和设置的接口（C1）。界面先对着 Mock 写，不用等。
-- WP9 实现 `SystemServices` 里的手机功能，相机（接口在 `app/lib/shell/code_camera.dart`）和解锁验证也在内。没有实现时，页面写明这部手机做不到，给出别的办法。
+- WP9 实现 `SystemServices` 里的手机功能，相机（接口在 `app/lib/shell/code_camera.dart`）和解锁验证也在内。没有实现时，页面写明这台手机做不到，给出别的办法。
 
 ## 需要的真实凭据
 

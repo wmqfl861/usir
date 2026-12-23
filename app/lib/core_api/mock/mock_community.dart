@@ -806,11 +806,16 @@ class MockCommunity with MockOpaque implements Community {
         identityProblems[user] ??
         (stopped ? MockCommunityErrors.identityChanged : null);
     if (problem == null) return;
+    _ask(user, problem);
+    throw problem;
+  }
+
+  /// The app asks about [problem], if the user can answer it.
+  void _ask(String user, UsirError problem) {
     if (problem == MockCommunityErrors.identityChanged ||
         problem == MockCommunityErrors.identityNoRecord) {
       _asked.add(user);
     }
-    throw problem;
   }
 
   @override
@@ -1283,11 +1288,7 @@ class MockCommunity with MockOpaque implements Community {
       case CommunityChange_TransferTo(:final userId):
         _setRole(userId, CommunityRole.owner);
         _setRole(this.userId, CommunityRole.member);
-        current = copyView(
-          current,
-          role: CommunityRole.member,
-          applications: 0,
-        );
+        current = copyView(current, role: CommunityRole.member);
         _update();
         _refreshMembers();
         _countChanged();
@@ -1359,6 +1360,12 @@ class MockCommunity with MockOpaque implements Community {
     final mode = joinMode ?? current.joinMode ?? JoinMode.open;
     final now = settings ?? _settings;
     final everyone = mutedAll ?? _mutedAll;
+    final actions = actionsFor(
+      current.role,
+      mode,
+      uploaders: now.fileUploaders,
+      muted: everyone,
+    );
     current = copyView(
       current,
       joinMode: mode,
@@ -1375,12 +1382,10 @@ class MockCommunity with MockOpaque implements Community {
               hint is! CommunityHint_MutedAll)
             hint,
       ],
-      actions: actionsFor(
-        current.role,
-        mode,
-        uploaders: now.fileUploaders,
-        muted: everyone,
-      ),
+      actions: actions,
+      applications: actions.contains(CommunityAction.reviewApplications)
+          ? _applications.items.length
+          : 0,
     );
   }
 
@@ -1887,6 +1892,7 @@ class MockCommunity with MockOpaque implements Community {
         if (error == MockCommunityErrors.identityChanged) {
           _confirmed.remove(user);
         }
+        _ask(user, error);
         break;
       }
       invited.add(key);

@@ -396,7 +396,8 @@ impl SecretStore for SeenSecretStore {
 pub(super) struct Keys {
     pub(super) device: Arc<dyn CryptoGateway>,
     pub(super) network: Arc<Network>,
-    /// What opening secret storage fails with.
+    /// What opening secret storage fails with, and asking for a device of the
+    /// account.
     pub(super) fails: Mutex<Option<UsirError>>,
     /// The server refuses to store a secret.
     pub(super) refuses_secrets: AtomicBool,
@@ -421,7 +422,8 @@ impl Keys {
         }
     }
 
-    /// Opening secret storage fails with `code` from now on, or works.
+    /// Opening secret storage fails with `code` from now on, or works; and
+    /// so does asking for a device of the account.
     pub(super) fn fail(&self, code: Option<&str>) {
         let kind = if code == Some(client_codes::NETWORK) {
             ErrorKind::Network
@@ -558,6 +560,16 @@ impl CryptoGateway for Keys {
     async fn import_room_keys(&self, room_keys: Vec<Json>) -> Result<RoomKeysImported> {
         self.network.arrives("import_room_keys").await;
         self.device.import_room_keys(room_keys).await
+    }
+
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        self.network.arrives("sign_with_device_key").await;
+        self.device.sign_with_device_key(message).await
+    }
+
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        self.opened("own_device_signing_key").await?;
+        self.device.own_device_signing_key(device).await
     }
 }
 

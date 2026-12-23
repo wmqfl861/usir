@@ -7,6 +7,7 @@ import '../core_api/generated/api/auth.dart';
 import '../core_api/generated/api/error.dart';
 import 'code_camera.dart';
 import 'opened_links.dart';
+import 'voice.dart';
 
 /// What the pages need from the phone, beyond what Flutter gives and the
 /// core library does on its own. WP9 implements it in `lib/platform/`; tests
@@ -112,6 +113,24 @@ abstract interface class SystemServices {
   /// works on itself, such as the one of an account.
   Future<Uint8List?> pickPicture({required int limit});
 
+  /// Lets the user choose pictures to send, at most [most], in the picker of
+  /// [pickPicture]. Copies each to a file of its own in the app's cache, one
+  /// after the other, in a form that the core library can read: JPEG, PNG,
+  /// WebP and GIF files as they are, any other, HEIC for example, as an
+  /// upright JPEG, and of a live photo the picture without the video. Nothing
+  /// is taken out of them: the core library does that when it sends them.
+  ///
+  /// What is only in cloud storage comes from there first, which can take
+  /// some seconds, so the page shows that it waits. The user may leave it
+  /// meanwhile; the page then deletes the copies, as it deletes one from
+  /// [newFile], and so it does with each that the core library has not taken
+  /// over.
+  ///
+  /// Fails with a [UsirError], and leaves nothing behind, when there is no
+  /// room for them (`USIR_ARCHIVE_STORAGE_FULL`). What it cannot read is
+  /// only missing ([ChosenPictures.unreadable]).
+  Future<ChosenPictures> pickPictures({required int most});
+
   /// Writes [bytes] to a new file in the app's cache, for the core library
   /// to read, and gives its path. The page deletes it as one from [newFile].
   /// Fails with a [UsirError] when there is no room
@@ -131,8 +150,34 @@ abstract interface class SystemServices {
   /// One is open at a time.
   CodeCamera openCamera();
 
+  /// Whether the app may use the microphone; asks the user if they have not
+  /// said so yet. The page asks when the user wants to record, and not
+  /// before.
+  Future<MicrophoneAccess> askForMicrophone();
+
+  /// Starts to record the user's voice into the file [to], from [newFile]:
+  /// one channel of AAC in an MP4 container, about 240 KB a minute. Done when
+  /// the microphone listens. One recording goes on at a time. A voice message
+  /// that plays is paused.
+  ///
+  /// The phone ends it when it falls asleep, as it does whenever the app goes
+  /// to the background, so the page keeps it awake ([KeepScreenOn]), as well
+  /// as for [openVoice].
+  ///
+  /// Fails with a [UsirError], and leaves nothing behind, when another app
+  /// has the microphone ([SystemErrorCodes.microphoneBusy]), when this app
+  /// may not use it, and when there is no room
+  /// (`USIR_ARCHIVE_STORAGE_FULL`).
+  Future<VoiceRecorder> recordVoice({required String to});
+
+  /// Plays [sound], the bytes of a voice message, as soon as it is ready.
+  /// One plays at a time: another one is paused, now and whenever this one
+  /// goes on.
+  VoicePlayer openVoice(Uint8List sound);
+
   /// Opens the page of the phone's settings where the user lets this app use
-  /// the camera, or not. False when the phone does not open it.
+  /// the camera or the microphone, or not. False when the phone does not open
+  /// it.
   Future<bool> openAppSettings();
 }
 
@@ -187,6 +232,50 @@ enum OwnerCheck {
   noScreenLock,
 }
 
+/// What comes of [SystemServices.pickPictures]: nothing when the user closed
+/// the picker.
+@immutable
+class ChosenPictures {
+  const ChosenPictures({
+    this.pictures = const [],
+    this.unreadable = 0,
+    this.tooMany = 0,
+  });
+
+  /// The pictures, in the order in which the user chose them.
+  final List<ChosenPicture> pictures;
+
+  /// How many more the phone cannot read, for example because they are only
+  /// in cloud storage and there is no network, or because it does not know
+  /// their format.
+  final int unreadable;
+
+  /// How many the user chose beyond the most that the page takes: some older
+  /// phones have no picker that stops them there.
+  final int tooMany;
+}
+
+/// A picture that the user chose to send.
+@immutable
+class ChosenPicture {
+  const ChosenPicture({
+    required this.path,
+    required this.bytes,
+    required this.image,
+  });
+
+  /// Its copy in the app's cache.
+  final String path;
+
+  /// How large that is.
+  final int bytes;
+
+  /// The copy, for showing it. A page decodes it no larger than it shows it
+  /// ([ResizeImage]): a photo of 48 megapixels takes 190 MB of memory as it
+  /// is.
+  final ImageProvider image;
+}
+
 /// What the functions about files fail with, besides having no room
 /// (`USIR_ARCHIVE_STORAGE_FULL`).
 abstract final class SystemErrorCodes {
@@ -196,6 +285,9 @@ abstract final class SystemErrorCodes {
   /// The phone cannot read the file, for example because it is only in
   /// cloud storage and there is no network.
   static const fileUnreadable = 'USIR_APP_FILE_UNREADABLE';
+
+  /// Another app has the microphone, a call for example.
+  static const microphoneBusy = 'USIR_APP_MICROPHONE_BUSY';
 }
 
 /// A phone that has none of it.
@@ -255,6 +347,10 @@ class NoSystemServices implements SystemServices {
       throw _noDialogs;
 
   @override
+  Future<ChosenPictures> pickPictures({required int most}) async =>
+      throw _noDialogs;
+
+  @override
   Future<String> writeFile(Uint8List bytes) async => throw _noDialogs;
 
   @override
@@ -263,6 +359,20 @@ class NoSystemServices implements SystemServices {
 
   @override
   CodeCamera openCamera() => const NoCamera();
+
+  @override
+  Future<MicrophoneAccess> askForMicrophone() async => MicrophoneAccess.missing;
+
+  @override
+  Future<VoiceRecorder> recordVoice({required String to}) async =>
+      throw const UsirError(
+        kind: ErrorKind.unsupported,
+        code: 'USIR_CLIENT_UNSUPPORTED',
+        message: 'this phone has no microphone',
+      );
+
+  @override
+  VoicePlayer openVoice(Uint8List sound) => const NoVoicePlayer();
 
   @override
   Future<bool> openAppSettings() async => false;

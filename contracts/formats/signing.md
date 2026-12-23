@@ -56,6 +56,7 @@ U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对
 | `usir:key-rotation-proof:v1` | 更换密钥时新密钥的持有证明，见 [identity.md](identity.md) | WP4 |
 | `usir:key-login:v1` | 密钥登录对挑战的签名，见 [identity.md](identity.md) | WP4 |
 | `usir:key-reauth:v1` | 二次验证时对 `reauth_id` 和用途的签名，见 [identity.md](identity.md) | WP4 |
+| `usir:migration:v1` | 面对面迁移时两台手机互相认出来的第一帧，常规账号的由设备自己的 Ed25519 密钥签，见 [wp4-migration.md](../../docs/protocol/wp4-migration.md) | WP4 |
 | `usir:android-release:v1` | 安卓版本清单，见 [android-release.md](android-release.md) | WP9 |
 | `usir:release-key-rotation:v1` | 安卓发布密钥的更换，见 [android-release.md](android-release.md) | WP9 |
 | `usir:server-release:v1` | 服务器版本清单，见 [server-release.md](server-release.md) | WP1 |

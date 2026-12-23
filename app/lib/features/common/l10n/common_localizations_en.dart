@@ -89,15 +89,15 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonErrorNetwork =>
-      'Can’t reach the server. Check your connection and try again.';
+      'Cannot reach the server. Check your connection and try again.';
 
   @override
   String get commonErrorUnavailable =>
-      'The server can’t do this right now. Try again later.';
+      'The server cannot do this right now. Try again later.';
 
   @override
   String commonErrorUnavailableWait(String wait) {
-    return 'The server can’t do this right now. Try again in $wait.';
+    return 'The server cannot do this right now. Try again in $wait.';
   }
 
   @override
@@ -110,25 +110,25 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonErrorUnauthorized =>
-      'You are no longer signed in. Sign in again.';
+      'You are no longer logged in. Log in again.';
 
   @override
-  String get commonErrorForbidden => 'This account can’t do that.';
+  String get commonErrorForbidden => 'This account cannot do that.';
 
   @override
   String get commonErrorNotFound => 'Not found. It may have been deleted.';
 
   @override
   String get commonErrorConflict =>
-      'This didn’t go through because something changed meanwhile. Check how things are now and try again.';
+      'This did not go through because something changed meanwhile. Check how things are now and try again.';
 
   @override
   String get commonErrorInvalidInput =>
-      'Something you entered isn’t valid. Check it and try again.';
+      'Something you entered is not valid. Check it and try again.';
 
   @override
   String get commonErrorUnsupported =>
-      'This version of the app can’t do that yet. Update the app and try again.';
+      'This version of the app cannot do that yet. Update the app and try again.';
 
   @override
   String get commonErrorCancelled => 'Cancelled.';
@@ -151,11 +151,11 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonErrorArchiveUnreadable =>
-      'Part of the message history on this phone can’t be read; the file may be damaged. The rest is unchanged.';
+      'Part of the message history on this phone cannot be read; the file may be damaged. The rest is unchanged.';
 
   @override
   String get commonErrorArchiveTooNew =>
-      'The message history on this phone was written by a newer version of the app, and this version can’t open it. Update the app. Nothing was changed.';
+      'The message history on this phone was written by a newer version of the app, and this version cannot open it. Update the app. Nothing was changed.';
 
   @override
   String get commonErrorArchiveBusy =>
@@ -170,5 +170,5 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonNoSettings =>
-      'The settings didn’t open. Look for U社 in the phone’s settings.';
+      'The settings did not open. Look for U社 in the phone’s settings.';
 }

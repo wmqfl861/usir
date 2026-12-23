@@ -496,6 +496,27 @@ void main() {
       expect(mention.target, member);
     });
 
+    test('gives a picture the name that the app gives it, if any', () async {
+      final conversation = MockConversation('c');
+      Future<String?> nameOf(String? name) async {
+        final id = await conversation.send(
+          message: NewMessage(
+            content: NewContent.image(
+              path: '/cache/20260701_143000.jpg',
+              original: true,
+              name: name,
+            ),
+          ),
+        );
+        final content = conversation.message(id)!.content;
+        return (content as MessageContent_Image).file.name;
+      }
+
+      expect(await nameOf('路线图.jpg'), '路线图.jpg');
+      // The name of the copy is nobody's business.
+      expect(await nameOf(null), isNull);
+    });
+
     test('takes nothing in when the phone cannot', () async {
       final conversation = MockConversation('c')..refusal = MockErrors.offline;
       const message = NewMessage(
@@ -842,6 +863,57 @@ void main() {
         conversation.download(messageId: 'text'),
         _throwsCode('USIR_CLIENT_INVALID_INPUT'),
       );
+    });
+
+    test('that the user sends are here until they are taken back', () async {
+      final conversation = MockConversation('c');
+      final id = await conversation.send(
+        message: const NewMessage(
+          content: NewContent.image(path: '/cache/x1', original: false),
+        ),
+      );
+      conversation.mediaBytes[id] = Uint8List.fromList([1, 2, 3]);
+      for (final sending in const [
+        SendState.sending(),
+        SendState.waiting(reason: WaitReason.peerChoice),
+        SendState.failed(error: MockErrors.offline),
+      ]) {
+        conversation.setSending(id, sending);
+        expect(await conversation.media(messageId: id), [1, 2, 3]);
+      }
+      conversation
+        ..finishTransfer(id)
+        ..setSending(id, const SendState.sent());
+      expect(await conversation.media(messageId: id), [1, 2, 3]);
+      await conversation.recall(messageId: id);
+      await expectLater(
+        conversation.media(messageId: id),
+        _throwsCode('USIR_CLIENT_NOT_FOUND'),
+      );
+    });
+
+    test('that the user sent from another phone have to come', () async {
+      final conversation = MockConversation(
+        'c',
+        items: [
+          TimelineItem.message(
+            message: _message(
+              'old',
+              outgoing: true,
+              content: const MessageContent.image(
+                file: AttachmentInfo(state: AttachmentState.remote()),
+              ),
+            ),
+          ),
+        ],
+      )..mediaBytes['old'] = Uint8List.fromList([1, 2, 3]);
+      await expectLater(
+        conversation.media(messageId: 'old'),
+        _throwsCode('USIR_CLIENT_NOT_FOUND'),
+      );
+      await conversation.download(messageId: 'old');
+      conversation.finishTransfer('old');
+      expect(await conversation.media(messageId: 'old'), [1, 2, 3]);
     });
 
     test('leave with the message that has them', () async {

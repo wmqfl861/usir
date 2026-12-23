@@ -28,7 +28,7 @@
   "@scanBusyText": {
     "description": "Why the camera may not start."
   },
-  "scanMissingTitle": "这部手机没有能用的相机",
+  "scanMissingTitle": "这台手机没有能用的相机",
   "@scanMissingTitle": {
     "description": "In place of the picture of the camera: the phone has none."
   },

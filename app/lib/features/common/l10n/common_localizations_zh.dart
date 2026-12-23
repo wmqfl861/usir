@@ -116,7 +116,7 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonErrorArchiveKeyMissing =>
-      '手机上有聊天记录，但是打开它的密钥不在了，常见的原因是记录从另一部手机复制过来。记录没有改动，也没有删除。可以用备份文件或恢复密钥找回。';
+      '手机上有聊天记录，但是打开它的密钥不在了，常见的原因是记录从另一台手机复制过来。记录没有改动，也没有删除。可以用备份文件或恢复密钥找回。';
 
   @override
   String get commonErrorArchiveUnreadable =>

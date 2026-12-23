@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
+import '../conversation/message_menu.dart';
 import 'channel_tabs.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
+import 'group_files_view.dart';
 import 'l10n/communities_localizations.dart';
 import 'member_page.dart';
+import 'pinned_news.dart';
 import 'profile_page.dart';
 
 /// The channels of a community of the account, also of one that it is not in
@@ -188,7 +195,6 @@ class _Channel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
-    final id = community.communityId;
     final room = channel.roomId;
     if (room == null) {
       return PagePlaceholder(
@@ -198,6 +204,62 @@ class _Channel extends StatelessWidget {
       );
     }
     final wait = _member ? _waitText(context) : null;
+    if (channel.kind == ChannelKind.files) {
+      return GroupFilesView(community: community, channel: channel, wait: wait);
+    }
+    if (channel.kind != ChannelKind.announcement) {
+      return _messages(context, room, wait);
+    }
+    return ReadOnlyValue(
+      builder: (context, readOnly) => OpenedCommunity(
+        communityId: community.communityId,
+        builder: (context, opened) => CoreValue(
+          stream: (_) => opened.pinnedAnnouncements(),
+          arguments: [opened],
+          builder: (context, pinned) => _messages(
+            context,
+            room,
+            wait,
+            above: (context, host) => pinned == null || pinned.isEmpty
+                ? const SizedBox.shrink()
+                : PinnedBar(
+                    pinned: pinned,
+                    onOpen: () => unawaited(_openPinned(context, host)),
+                  ),
+            commands: mayPin(community, readOnly: readOnly)
+                ? (context, message) => pinCommands(
+                    context,
+                    opened,
+                    message,
+                    pinned: pinned ?? const [],
+                  )
+                : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Shows all pinned announcements, and then the one that the user chose
+  /// there among the others.
+  Future<void> _openPinned(BuildContext context, ConversationHost host) async {
+    final chosen = await openPage<String>(
+      context,
+      PinnedPage(communityId: community.communityId),
+    );
+    if (chosen != null && context.mounted) host.goTo(chosen);
+  }
+
+  Widget _messages(
+    BuildContext context,
+    String room,
+    ({String title, String text})? wait, {
+    Widget Function(BuildContext context, ConversationHost host)? above,
+    List<MessageCommand> Function(BuildContext context, MessageView message)?
+    commands,
+  }) {
+    final texts = CommunitiesLocalizations.of(context);
+    final id = community.communityId;
     return ConversationView(
       id: room,
       open: (core) => withCommunity(
@@ -207,6 +269,8 @@ class _Channel extends StatelessWidget {
       ),
       describe: memberErrorText,
       showsSenders: true,
+      above: above,
+      commands: commands,
       onSender: _member
           ? (context, sender) => openPage<void>(
               context,
@@ -231,8 +295,6 @@ class _Channel extends StatelessWidget {
         ),
         _ => null,
       },
-      // Files do not come in as messages that somebody writes.
-      writes: channel.kind != ChannelKind.files || !_member || wait != null,
       hint: channel.kind == ChannelKind.announcement
           ? texts.communitiesWriteNews
           : null,

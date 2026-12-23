@@ -65,9 +65,13 @@
 //!   reach each other. The app asks the user to connect both to the same
 //!   Wi-Fi.
 //! - `USIR_BACKUP_MIGRATION_REFUSED` (`Conflict`): the phone on the other
-//!   end is not this account's old phone, or the digits were wrong three
-//!   times. Nothing was taken over. The app warns: somebody else may have
-//!   connected in its place.
+//!   end is not this account's old phone, or somebody used up three QR codes
+//!   before it, or the digits were wrong three times. Nothing was taken
+//!   over. The app warns: somebody else may have connected in its place.
+//! - `USIR_BACKUP_MIGRATION_INTERRUPTED` (`Network`): the phones lost each
+//!   other, or the other one could not go on. The old phone goes on as
+//!   before. What came over so far stays on the new one, and the app offers
+//!   to move again, which takes only what is missing.
 //!
 //! Restoring from the server passes on what opening the copy of the keys
 //! gives:
@@ -127,8 +131,8 @@ pub struct BackupInfo {
 /// chooses both. Only the keys in it do, which nobody else has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackupOrigin {
-    /// The user: it holds the keys of the account that is logged in.
-    /// Everything can be imported.
+    /// The user: it holds the keys of the account that is logged in, which a
+    /// suspended one still is. Everything can be imported.
     Own,
     /// It holds a key that this key identity has replaced. The user may have
     /// written it, or somebody who got hold of that key. Only messages can
@@ -413,7 +417,7 @@ impl fmt::Debug for MigrationQrCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MigrationState {
     /// The new phone shows this QR code for the old one to scan. A new one
-    /// comes before this one expires, and after an attempt that failed.
+    /// comes when this one expires, and after somebody else used it up.
     ShowQrCode {
         /// The QR code.
         code: MigrationQrCode,

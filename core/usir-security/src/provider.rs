@@ -23,7 +23,8 @@
 //! every [`SyncItem`] to [`DeviceIdentity::handle`].
 //!
 //! What goes into a backup besides the archive, and what comes from one, is
-//! in `provider/backup.rs`.
+//! in `provider/backup.rs`; how the account's two phones know each other face
+//! to face in `provider/migration.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
 //! mnemonic, which need more steps from C2; the rotation notice; handing the
@@ -71,6 +72,7 @@ use crate::signing::PublicKey;
 use crate::{b64, key_login, key_reauth};
 
 mod backup;
+mod migration;
 mod record_key;
 
 pub(crate) use backup::KeysTaken;

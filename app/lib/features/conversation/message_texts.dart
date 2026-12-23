@@ -8,11 +8,59 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../generated/usir_error_codes.g.dart';
+import '../../shell/system_services.dart';
 import '../common/common.dart';
 import 'l10n/conversation_localizations.dart';
 
 /// Puts an error into words.
 typedef DescribeError = String Function(BuildContext context, UsirError error);
+
+/// What to tell the user about [error] where they send, fetch or save a file.
+/// What has nothing to do with files is for [otherwise].
+String fileErrorText(
+  BuildContext context,
+  UsirError error, {
+  DescribeError otherwise = errorText,
+}) {
+  final texts = ConversationLocalizations.of(context);
+  final params = error.params;
+  String size(int? bytes) => bytes == null ? 'none' : byteSize(context, bytes);
+  return switch (error.code) {
+    SystemErrorCodes.fileUnreadable => texts.conversationFileUnreadable,
+    UsirErrorCodes.mediaTooLarge => texts.conversationFileTooLarge(
+      size(params?.maxBytes),
+    ),
+    UsirErrorCodes.mediaQuotaExceeded => switch (params?.scope) {
+      'community' => texts.conversationSpaceCommunity(size(params?.limitBytes)),
+      'member' => texts.conversationSpaceMember(size(params?.limitBytes)),
+      'account' => texts.conversationSpaceAccount(size(params?.limitBytes)),
+      _ => texts.conversationSpaceUnknown,
+    },
+    _ => otherwise(context, error),
+  };
+}
+
+/// Which way a file goes that the user sends now, and how large it may be.
+/// The files of a channel all go through the server.
+String routeText(
+  BuildContext context,
+  FileRoute route, {
+  required bool inChannel,
+}) {
+  final texts = ConversationLocalizations.of(context);
+  final limit = switch (route.maxBytes) {
+    null => 'none',
+    final bytes => byteSize(context, bytes.toInt()),
+  };
+  return switch (route.path) {
+    MessagePath.direct => texts.conversationRouteDirect(limit),
+    MessagePath.relayed => texts.conversationRouteRelayed(limit),
+    MessagePath.server => texts.conversationRouteServer(limit),
+    null when inChannel => texts.conversationRouteServer(limit),
+    null => texts.conversationRouteWaits,
+  };
+}
 
 /// How the messages of a private chat travel, with the same words and icons
 /// everywhere. Null stands for one that waits on this phone.

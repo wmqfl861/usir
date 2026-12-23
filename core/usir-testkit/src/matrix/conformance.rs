@@ -42,8 +42,9 @@
 //!
 //! The cases of a key rotation and of a reset of cross-signing are in
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
-//! those of the rooms of a community in [`community`], and those of a server
-//! that shows an identity from before a reset in [`replaced_identity`]. The
+//! those of the rooms of a community in [`community`], those of the
+//! registrations for push in [`push`], and those of a server that shows an
+//! identity from before a reset in [`replaced_identity`]. The
 //! last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
@@ -55,6 +56,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
+use ed25519_dalek::{Signature, VerifyingKey};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use usir_types::crypto::{
@@ -68,19 +70,21 @@ use usir_types::matrix::{
     PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
 };
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
-    UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, RoomId, SecretBytes, Timestamp,
+    UserId, UsirError,
 };
 
 mod backup_file;
 mod community;
 mod gaps;
+mod push;
 mod replaced_identity;
 mod rotation;
 
 pub use backup_file::*;
 pub use community::*;
 pub use gaps::*;
+pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
 
@@ -92,16 +96,19 @@ pub struct TestAccount {
     pub matrix: Arc<dyn MatrixGateway>,
     /// The same device as a [`CryptoGateway`].
     pub crypto: Arc<dyn CryptoGateway>,
+    /// The same device as [`Pushers`].
+    pub pushers: Arc<dyn Pushers>,
 }
 
 impl TestAccount {
     /// Wraps a logged-in client.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
         let user_id = client.session().expect("the test account is logged in").user_id;
         Self {
             user_id,
             matrix: client.clone(),
-            crypto: client,
+            crypto: client.clone(),
+            pushers: client,
         }
     }
 
@@ -295,6 +302,7 @@ macro_rules! matrix_conformance_tests {
             login_gives_a_session,
             logged_in_devices_are_listed_until_they_log_out,
             cross_signing_is_set_up_once,
+            devices_sign_with_their_own_keys,
             peers_see_the_master_key,
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
@@ -399,6 +407,9 @@ macro_rules! matrix_conformance_tests {
             transition_secrets_of_newer_apps_stay,
             an_old_default_key_put_back_gets_nothing_new,
             a_default_key_can_be_made_anew,
+            push_registrations_belong_to_the_account,
+            phones_that_change_hands_are_registered_once,
+            push_ends_when_a_device_logs_out,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -820,6 +831,47 @@ pub async fn cross_signing_is_set_up_once(harness: &dyn MatrixHarness) {
     alice.crypto.bootstrap_cross_signing().await.expect("set up again");
     let again = alice.crypto.own_cross_signing().await.expect("status again");
     assert_eq!(again.master_key, after.master_key);
+}
+
+/// Two devices of an account, neither of them cross-signed, tell each other
+/// apart by what each signs with its own key: the server shows the key, also
+/// to a device that has not synced since the other one logged in. A device
+/// that holds the master key signs with its own key all the same.
+pub async fn devices_sign_with_their_own_keys(harness: &dyn MatrixHarness) {
+    let old = harness.new_account().await;
+    old.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let new = harness.new_device(&old).await;
+    new.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+
+    let mut keys = Vec::new();
+    for (signer, other) in [(&old, &new), (&new, &old)] {
+        let device_id = signer.device_id();
+        let key = other.crypto.own_device_signing_key(&device_id).await;
+        let key = key.expect("ask the server").expect("the device is there");
+        let of_itself = signer.crypto.own_device_signing_key(&device_id).await;
+        assert_eq!(of_itself.expect("ask the server"), Some(key));
+        for text in ["{\"ctx\":\"usir:test:v1\"}", "", "两台手机"] {
+            let signature = signer.crypto.sign_with_device_key(text).await.expect("sign");
+            assert!(signed_by(&key, text, &signature), "{text:?}");
+            assert!(!signed_by(&key, "another text", &signature));
+        }
+        keys.push(key);
+    }
+    assert_ne!(keys[0], keys[1]);
+
+    old.crypto.bootstrap_cross_signing().await.expect("set up");
+    let signature = old.crypto.sign_with_device_key("text").await.expect("sign");
+    assert!(signed_by(&keys[0], "text", &signature), "not with the master key");
+    let nobody = DeviceId::new("NOBODYSDEVICE");
+    let unknown = old.crypto.own_device_signing_key(&nobody).await;
+    assert_eq!(unknown.expect("ask the server"), None);
+}
+
+/// Whether `signature` is one of `text` with the Ed25519 key `key`.
+fn signed_by(key: &[u8; 32], text: &str, signature: &[u8; 64]) -> bool {
+    let key = VerifyingKey::from_bytes(key).expect("an Ed25519 key");
+    key.verify_strict(text.as_bytes(), &Signature::from_bytes(signature))
+        .is_ok()
 }
 
 /// Another account sees the current master key, unverified.

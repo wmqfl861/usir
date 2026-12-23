@@ -2,6 +2,8 @@
 
 // What the tests of the conversation share.
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,7 @@ import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 
@@ -51,6 +54,25 @@ const incomingActions = [
   MessageAction.forward,
   MessageAction.report,
 ];
+
+/// A private chat that remembers what the app has handed over.
+class SendingConversation extends MockConversation {
+  SendingConversation({super.items, super.route, super.fetch})
+    : super('chat', clock: () => pictureTime.millisecondsSinceEpoch);
+
+  final List<NewMessage> sent = [];
+
+  /// What a message waits for before it is taken over, if anything.
+  Completer<void>? taking;
+
+  @override
+  Future<String> send({required NewMessage message}) async {
+    await taking?.future;
+    final id = await super.send(message: message);
+    sent.add(message);
+    return id;
+  }
+}
 
 /// An error of the network.
 const offline = UsirError(
@@ -176,7 +198,8 @@ Widget conversationPage(
 );
 
 /// Shows [page] of the app in Chinese, on top of another page, at
-/// [pictureTime].
+/// [pictureTime]. It runs on a [FakeSystem], which the test gets with
+/// [systemOf].
 Future<void> pumpPage(WidgetTester tester, Widget page) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
@@ -184,6 +207,7 @@ Future<void> pumpPage(WidgetTester tester, Widget page) =>
           // A new state every time.
           key: UniqueKey(),
           core: MockUsirApp(),
+          system: FakeSystem(),
           locale: const Locale('zh'),
           home: Scaffold(
             body: Builder(

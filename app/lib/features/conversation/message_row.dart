@@ -309,17 +309,25 @@ class _Bubble extends StatelessWidget {
     final colors = UsirColors.of(context);
     final content = message.content;
     final body = switch (content) {
-      MessageContent_Text(:final text, :final mentions) => _text(
-        context,
-        text,
-        mentions,
+      // A text itself, for a last line that it shares with the time.
+      MessageContent_Text(:final text, :final mentions)
+          when beginningOf(text) == null =>
+        MessageText(text: text, mentions: mentions),
+      MessageContent_Text(:final text, :final mentions) => ShortenedText(
+        text: text,
+        mentions: mentions,
+        onWhole: () => host.openText(message),
       ),
       MessageContent_Image() => MessageImage(
         message: message,
         content: content,
         host: host,
       ),
-      MessageContent_Voice() => MessageVoice(content: content),
+      MessageContent_Voice() => MessageVoice(
+        message: message,
+        content: content,
+        host: host,
+      ),
       MessageContent_File(:final file) => MessageFile(
         message: message,
         file: file,
@@ -361,25 +369,6 @@ class _Bubble extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _text(BuildContext context, String text, List<Mention> mentions) {
-    final beginning = beginningOf(text);
-    if (beginning == null) return MessageText(text: text, mentions: mentions);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MessageText(text: '$beginning…', mentions: mentions),
-        UsirButton(
-          key: const Key('message.wholeText'),
-          label: ConversationLocalizations.of(context).conversationWholeText,
-          rank: ButtonRank.plain,
-          expand: false,
-          onPressed: () => host.openText(message),
-        ),
-      ],
     );
   }
 }

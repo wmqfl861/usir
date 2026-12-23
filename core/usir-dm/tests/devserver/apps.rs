@@ -21,10 +21,11 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::future::{Either, select};
 use tokio::task::JoinHandle;
+use usir_core::HttpServers;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
 use usir_dm::engine::{ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, LinkConfig, Progress, StartChat};
 use usir_p2p::MatrixSignaling;
-use usir_p2p::webrtc::{IceServer, StaticIceServers, WebRtcConnector};
+use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
@@ -32,8 +33,9 @@ use usir_types::archive::Window;
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::DeviceTarget;
+use usir_types::server_api::ServerAddress;
 use usir_types::signaling::SignalingConfig;
-use usir_types::{Archive, LifecycleState};
+use usir_types::{Archive, LifecycleState, Servers};
 
 use super::*;
 
@@ -51,10 +53,9 @@ fn two_open_apps_talk_through_the_relays_of_both_servers() {
 /// moment that he accepts.
 async fn talk_past_both_servers(path: Path) {
     let world = World::new();
-    let relays = path == Path::Relayed;
-    let alice = App::new(&world, &world.first, relays).await;
-    let bob = App::new(&world, &world.second, relays).await;
-    let chat = start_chat(&alice, &bob, relays).await;
+    let alice = App::new(&world, &world.first).await;
+    let bob = App::new(&world, &world.second).await;
+    let chat = start_chat(&alice, &bob, path == Path::Relayed).await;
 
     // The apps are closed.
     for (app, body) in [(&alice, "1"), (&bob, "2")] {
@@ -90,8 +91,8 @@ async fn talk_past_both_servers(path: Path) {
 fn what_the_user_allows_is_all_that_the_servers_get() {
     usir_testkit::block_on(async {
         let world = World::new();
-        let alice = App::new(&world, &world.first, false).await;
-        let bob = App::new(&world, &world.second, false).await;
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
         let chat = start_chat(&alice, &bob, false).await;
         let choice = alice.engine.set_never_server(&chat, Some(true)).await;
         choice.expect("never through the server");
@@ -130,8 +131,8 @@ fn both_conversations_tell_of_a_third_account() {
     let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     usir_testkit::block_on(async {
         let world = World::new();
-        let alice = App::new(&world, &world.first, false).await;
-        let bob = App::new(&world, &world.second, false).await;
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
         let carol = world.phone(&world.first).await;
         let chat = start_chat(&alice, &bob, false).await;
         let room = room_of(&chat);
@@ -193,9 +194,8 @@ impl Drop for App {
 }
 
 impl App {
-    /// The app of a new account on `server`, with its relays or with no
-    /// servers for its channels at all.
-    async fn new(world: &World, server: &DevServer, relays: bool) -> Self {
+    /// The app of a new account on `server`, whose relay its channels use.
+    async fn new(world: &World, server: &DevServer) -> Self {
         let phone = Arc::new(world.phone(server).await);
         let (matrix, clock) = (phone.matrix.clone(), Arc::new(DevClock));
         let archive = Arc::new(MemoryArchive::new());
@@ -216,14 +216,21 @@ impl App {
 
         let signaling = MatrixSignaling::new(matrix.clone(), clock.clone(), SignalingConfig::default());
         let signaling = Arc::new(signaling);
-        let relays = if relays { vec![phone.relay().await] } else { Vec::new() };
+        let connectivity = Arc::new(ManualConnectivity::default());
+        let own_server = ServerAddress {
+            name: phone.id.server_name().expect("a server name").to_owned(),
+            url: server.homeserver_url().to_owned(),
+        };
+        let servers = HttpServers::new(clock.clone()).expect("a client for the servers");
+        let own_server = servers.open(&own_server, Some(&phone.token()));
+        let relay = OwnRelay::new(own_server, &*connectivity, clock.clone(), rng.clone());
         let connector = WebRtcConnector::new(
             DeviceTarget {
                 user_id: phone.id.clone(),
                 device_id: matrix.session().expect("logged in").device_id,
             },
             signaling.clone(),
-            Arc::new(StaticIceServers(relays)),
+            Arc::new(relay),
             clock.clone(),
             rng.clone(),
         );
@@ -234,7 +241,7 @@ impl App {
             archive: archive.clone(),
             clock,
             rng,
-            connectivity: Arc::new(ManualConnectivity::default()),
+            connectivity,
             lifecycle: lifecycle.clone(),
             signaling,
             connector: Arc::new(connector),
@@ -368,21 +375,6 @@ impl App {
                 self.phone.id
             );
             DevClock.sleep(Duration::from_millis(200)).await;
-        }
-    }
-}
-
-impl Phone {
-    /// The relay of the account's server (C3 `getRelayCredentials`).
-    async fn relay(&self) -> IceServer {
-        let path = "/_usir/client/v1/relay/credentials";
-        let given = self.server.get_json(path, &self.token()).await;
-        let given = given.expect("relay credentials");
-        let text = |value: &Value| value.as_str().expect("a string").to_owned();
-        IceServer {
-            urls: given["uris"].as_array().expect("uris").iter().map(text).collect(),
-            username: text(&given["username"]),
-            credential: text(&given["password"]),
         }
     }
 }

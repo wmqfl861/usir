@@ -12,7 +12,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
   AccountLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get accountSlogan => 'Open-source communities and private chats';
+  String get accountSlogan => 'Open-source communities and chats';
 
   @override
   String get accountServer => 'Server';
@@ -72,6 +72,18 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountMethodKey => 'Key identity';
 
   @override
+  String accountMethodInList(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': 'email',
+      'phone': 'phone number',
+      'google': 'Google account',
+      'apple': 'Apple account',
+      'other': 'key identity',
+    });
+    return '$_temp0';
+  }
+
+  @override
   String get accountListComma => ', ';
 
   @override
@@ -79,7 +91,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountServerIntro =>
-      'Your account lives on one server and can’t move to another later. People on different U社 servers can chat with each other and join each other’s communities.';
+      'Your account lives on one server and cannot move to another later. People on different U社 servers can chat with each other and join each other’s communities.';
 
   @override
   String get accountServerOwnHint =>
@@ -97,7 +109,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountServerTrust =>
-      'Only use a server run by someone you trust. Its operator can’t read encrypted chats, but does see which communities you are in, who you are in contact with, when you send and receive messages, and your IP address.';
+      'Only use a server run by someone you trust. Its operator cannot read encrypted chats, but does see which communities you are in, who you are in contact with, when you send and receive messages, and your IP address.';
 
   @override
   String get accountServerSignUp => 'Sign up with';
@@ -159,7 +171,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountEmailIntro =>
-      'You’ll get a 6-digit code there. The server doesn’t keep the address itself, only a value computed from it that finds your account when you log in. Other users can’t see your address.';
+      'A 6-digit code will be sent there. The server does not keep the address itself, only a value computed from it that finds your account when you log in. Other users cannot see your address.';
 
   @override
   String get accountEmailLabel => 'Email address';
@@ -169,7 +181,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountPhoneIntro =>
-      'You’ll get a 6-digit code by text message. The server doesn’t keep the number itself, only a value computed from it that finds your account when you log in. Other users can’t see your number.';
+      'You will get a 6-digit code by text message. The server does not keep the number itself, only a value computed from it that finds your account when you log in. Other users cannot see your number.';
 
   @override
   String get accountPhoneLabel => 'Phone number with country code';
@@ -190,7 +202,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountSendCode => 'Send code';
 
   @override
-  String get accountHumanCheck => 'Checking that you’re not a robot';
+  String get accountHumanCheck => 'Checking that you are not a robot';
 
   @override
   String get accountCodeHeading => 'Enter the code';
@@ -203,7 +215,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
       other: '$minutes minutes',
       one: '1 minute',
     );
-    return 'We sent it to $address. It’s valid for $_temp0.';
+    return 'We sent it to $address. It is valid for $_temp0.';
   }
 
   @override
@@ -243,7 +255,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountGuardForgotText(String server) {
-    return 'If another phone is still logged in to this account, open “Account and backup” under “Me” there: with a code you can change the passphrase or turn it off.\n\nIf you have no such phone, contact the operator of $server. Once they have made sure that it’s you, they can turn the passphrase off. There is no automatic way.';
+    return 'If another phone is still logged in to this account, open “Account and backup” under “Me” there: with a code you can change the passphrase or turn it off.\n\nIf you have no such phone, contact the operator of $server. Once they have made sure that it is you, they can turn the passphrase off. There is no automatic way.';
   }
 
   @override
@@ -251,16 +263,16 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorNotServerName =>
-      'This isn’t a server name. Enter the name you got from the operator, such as chat.example.org, not the address of a web page.';
+      'This is not a server name. Enter the name you got from the operator, such as chat.example.org, not the address of a web page.';
 
   @override
   String accountErrorServerUnreachable(String server) {
-    return 'Can’t reach $server. Check the name, then your connection.';
+    return 'Cannot reach $server. Check the name, then your connection.';
   }
 
   @override
   String accountErrorServerUnsupported(String server) {
-    return '$server is not a U社 server, or this app can’t use its version.';
+    return '$server is not a U社 server, or this app cannot use its version.';
   }
 
   @override
@@ -270,11 +282,11 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorEmailInvalid =>
-      'This isn’t a complete email address. Check it.';
+      'This is not a complete email address. Check it.';
 
   @override
   String get accountErrorPhoneInvalid =>
-      'This number can’t get text messages. Write it with its country code, such as +86 138 0013 8000. Landlines don’t work.';
+      'This number cannot get text messages. Write it with its country code, such as +86 138 0013 8000. Landlines do not work.';
 
   @override
   String accountErrorMethodDisabled(String method) {
@@ -312,7 +324,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorInviteInvalid =>
-      'This invite code doesn’t work: it’s mistyped, expired or used up. If you have an account, leave it empty.';
+      'This invite code does not work: it is mistyped, expired or used up. If you have an account, leave it empty.';
 
   @override
   String get accountErrorTooManyCodes =>
@@ -325,23 +337,22 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorDelivery =>
-      'The code couldn’t be sent. Try again in a while, or go back and choose another way.';
+      'The code could not be sent. Try again in a while, or go back and choose another way.';
 
   @override
-  String get accountErrorCodeInvalid =>
-      'That code isn’t right. Check it and try again';
+  String get accountErrorCodeInvalid => 'That code is not right. Try again';
 
   @override
   String get accountErrorCodeExpired =>
-      'This code can’t be used any more: it’s too old, or was wrong too often. Send another one.';
+      'This code cannot be used any more: it is too old, or was wrong too often. Send another one.';
 
   @override
   String get accountErrorGuardInvalid =>
-      'That passphrase isn’t right. Try again';
+      'That passphrase is not right. Try again';
 
   @override
   String accountErrorGuardWait(String wait) {
-    return 'That passphrase isn’t right, and there were too many wrong ones. Try again in $wait. Until then not even the right one works.';
+    return 'That passphrase is not right, and there were too many wrong ones. Try again in $wait. Until then not even the right one works.';
   }
 
   @override
@@ -353,18 +364,18 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'That was the login of another account, and nothing changed on this phone. Log in to the account you had here.';
 
   @override
-  String get accountArchiveHeading => 'Can’t open the messages on this phone';
+  String get accountArchiveHeading => 'Cannot open the messages on this phone';
 
   @override
   String get accountArchiveKeyMissing =>
       'The key that opens them is gone, most often because the files were copied from another phone. Nobody can open these any more. If you still have that other phone, the messages on it are fine.';
 
   @override
-  String get accountArchiveDamaged => 'The file is damaged and can’t be read.';
+  String get accountArchiveDamaged => 'The file is damaged and cannot be read.';
 
   @override
   String get accountArchiveTooNew =>
-      'A newer version of the app wrote them, and this version can’t open them. Update the app. Nothing was changed or deleted.';
+      'A newer version of the app wrote them, and this version cannot open them. Update the app. Nothing was changed or deleted.';
 
   @override
   String get accountArchiveStartOver => 'Start over';
@@ -385,7 +396,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNewIntro =>
-      'Nothing about your email address or phone number is in the account. Others can’t see what you signed up with.';
+      'Nothing about your email address or phone number is in the account. Others cannot see what you signed up with.';
 
   @override
   String get accountNewUnexpected =>
@@ -412,7 +423,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountServiceInBrowser(String service) {
-    return 'Log in to $service in the browser. You’ll come back here after that. If its page is closed or doesn’t open, you can open it again or use another way.';
+    return 'Log in to $service in the browser. You come back here after that. If its page is closed or does not open, you can open it again or use another way.';
   }
 
   @override
@@ -423,11 +434,11 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountServiceAsk =>
-      'If this isn’t the account you just logged in with, stop here: it would be somebody else’s account, and they could read whatever you write in it.';
+      'If this is not the account you just logged in with, stop here: it would be somebody else’s account, and they could read whatever you write in it.';
 
   @override
   String accountServiceUnknown(String service) {
-    return '$service didn’t say which account this is. If it turns out not to be yours once you’re in, log out and try another way.';
+    return '$service did not say which account this is. If it turns out not to be yours once you are in, log out and try another way.';
   }
 
   @override
@@ -435,17 +446,17 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountServiceNoWay(String service) {
-    return '$service login doesn’t work on this phone. Please use another way.';
+    return '$service login does not work on this phone. Please use another way.';
   }
 
   @override
   String accountErrorServiceFailed(String service) {
-    return '$service didn’t let you in, or the login was cancelled. Try again, or go back and choose another way.';
+    return '$service did not let you in, or the login was cancelled. Try again, or go back and choose another way.';
   }
 
   @override
   String accountErrorServiceAnswer(String service) {
-    return 'The server didn’t accept $service’s answer. Log in there once more. If that doesn’t help, go back and choose another way.';
+    return 'The server did not accept $service’s answer. Log in there once more. If that does not help, go back and choose another way.';
   }
 
   @override
@@ -454,7 +465,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountErrorServiceInvite(String service) {
-    return 'There is no account with this $service account on this server yet. A new one needs an invite code: enter it and go on.';
+    return 'This $service account has not been used on this server yet. A new account needs an invite code: enter it and go on.';
   }
 
   @override
@@ -473,7 +484,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountReauthCode =>
-      'You’ll get a 6-digit code there, to show that it’s you.';
+      'A 6-digit code will be sent there, to show that it is you.';
 
   @override
   String accountErrorCodeInvalidLeft(int count) {
@@ -483,12 +494,12 @@ class AccountLocalizationsEn extends AccountLocalizations {
       other: '$count tries',
       one: '1 try',
     );
-    return 'That code isn’t right. $_temp0 left';
+    return 'That code is not right. $_temp0 left';
   }
 
   @override
   String accountReauthService(String service) {
-    return 'Log in with $service once more, to show that it’s you.';
+    return 'Log in with $service once more, to show that it is you.';
   }
 
   @override
@@ -498,32 +509,32 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountReauthServiceInBrowser(String service) {
-    return 'Log in to $service in the browser. You’ll come back here after that. If its page is closed or doesn’t open, you can open it again.';
+    return 'Log in to $service in the browser. You come back here after that. If its page is closed or does not open, you can open it again.';
   }
 
   @override
   String accountReauthServiceNoWay(String service) {
-    return 'This phone can’t open the login page of $service. Install a browser, then try again.';
+    return 'This phone cannot open the login page of $service. Install a browser, then try again.';
   }
 
   @override
   String accountErrorReauthFailed(String service) {
-    return '$service didn’t let you in, or the login was cancelled. Try again.';
+    return '$service did not let you in, or the login was cancelled. Try again.';
   }
 
   @override
   String accountErrorReauthAnswer(String service) {
-    return 'The server didn’t accept $service’s answer. Log in there once more.';
+    return 'The server did not accept $service’s answer. Log in there once more.';
   }
 
   @override
   String accountErrorReauthOther(String service) {
-    return 'That isn’t the $service account that this account logs in with. Try another one.';
+    return 'That is not the $service account that this account logs in with. Try another one.';
   }
 
   @override
   String accountErrorReauthOtherThan(String service, String email) {
-    return 'That isn’t the $service account that this account logs in with. Log in there as $email.';
+    return 'That is not the $service account that this account logs in with. Log in there as $email.';
   }
 
   @override
@@ -535,7 +546,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNoticeDeviceGone =>
-      'This phone is no longer logged in and can only be read';
+      'No longer logged in on this phone. You can only read here';
 
   @override
   String get accountNoticeDeleted =>
@@ -550,7 +561,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'The last login was not finished. You can only read here';
 
   @override
-  String get accountNoNetwork => 'No network. Messages are waiting for it';
+  String get accountNoNetwork => 'No network. Messages wait until it is back';
 
   @override
   String get accountServerSilent => 'Your server does not answer. Trying again';
@@ -599,7 +610,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountDeletedText =>
-      'Nobody can log in to this account or register it again. The messages that stayed on this phone are only there to read. If you do not want them any more, or to use another account, delete this one from the phone.';
+      'Nobody can log in to this account or register it again. The messages that stayed on this phone are only there to read. If you do not want them any more, or to use another account, first remove this one from the phone.';
 
   @override
   String get accountSuspendedHeading => 'The account is suspended';
@@ -637,7 +648,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountLogInAgainMethod => 'How this account logs in';
 
   @override
-  String get accountLogInAgainCode => 'Log in again sends a code there.';
+  String get accountLogInAgainCode => '“Log in again” sends a code there.';
 
   @override
   String get accountLogInAgainStoredKey =>
@@ -677,5 +688,5 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNoticeNotHeld =>
-      'This phone can’t read encrypted messages yet';
+      'This phone cannot read encrypted messages yet';
 }

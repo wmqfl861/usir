@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use usir_types::clock::timeout;
+use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
 use usir_types::{DeviceId, ErrorKind, Result, UsirError};
 
@@ -19,6 +20,15 @@ const ASK_EVERY: Duration = Duration::from_secs(150);
 
 /// How long it waits after a failure.
 const ASK_AGAIN: Duration = Duration::from_secs(15);
+
+/// How long the user waits, step by step, for the server to log out whoever
+/// has lost.
+const LOGGING_OUT: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 
 impl State {
     /// Whether this phone is taking the account over as `device`.
@@ -84,8 +94,8 @@ impl Inner {
         match login.server.keep_takeover().await {
             Ok(takeover) => Some((takeover.valid_for / 4).clamp(ASK_AGAIN, ASK_EVERY)),
             Err(e) if is_over(&e) => match self.takeover_is_over(login).await {
-                Ok(_) => None,
-                Err(_) => Some(ASK_AGAIN),
+                Ok(Some(_)) => None,
+                Ok(None) | Err(_) => Some(ASK_AGAIN),
             },
             Err(e) => Some(e.retry_after_ms.map_or(ASK_AGAIN, Duration::from_millis)),
         }
@@ -101,31 +111,51 @@ impl Inner {
         };
         let completed = match login.server.complete_takeover().await {
             Ok(()) => self.takeover_is_done(&login).await,
-            Err(e) if is_over(&e) => self.takeover_is_over(&login).await?,
+            Err(e) if is_over(&e) => self.when_takeover_is_over(&login).await?,
             Err(e) => return Err(e),
         };
         completed.then_some(()).ok_or_else(no_takeover)
     }
 
+    /// [`Self::takeover_is_over`], once that is settled.
+    async fn when_takeover_is_over(self: &Arc<Self>, login: &Login) -> Result<bool> {
+        for wait in LOGGING_OUT {
+            if let Some(done) = self.takeover_is_over(login).await? {
+                return Ok(done);
+            }
+            self.clock.sleep(wait).await;
+            let now = self.state.borrow().clone();
+            if !now.is_taking_over_as(&login.device_id) {
+                return Ok(now.is_logged_in_as(&login.device_id));
+            }
+        }
+        Err(UsirError::new(
+            ErrorKind::Unavailable,
+            codes::TIMEOUT,
+            "the server has not logged out whoever has lost yet",
+        ))
+    }
+
     /// The server says that this phone is not taking the account over any
-    /// more. Either an earlier word that it is done has arrived, and its
-    /// answer was lost, or the takeover has come to nothing. Answers whether
-    /// the account is on this phone; an error when it cannot tell.
-    async fn takeover_is_over(self: &Arc<Self>, login: &Login) -> Result<bool> {
-        let done = match self.is_alone(login, &[]).await {
-            Ok(alone) => alone,
-            Err(e) if e.is_login_over() => false,
+    /// more. Either a word that it is done has arrived, whose answer was lost
+    /// or is still on its way, or the takeover has come to nothing. Answers
+    /// whether the account is on this phone; `None` when that is not settled
+    /// yet: the server ends a takeover first and then logs out whoever has
+    /// lost, and as long as this phone and another one are there, that can be
+    /// either.
+    async fn takeover_is_over(self: &Arc<Self>, login: &Login) -> Result<Option<bool>> {
+        match self.is_alone(login, &[]).await {
+            Ok(true) => return Ok(Some(self.takeover_is_done(login).await)),
+            Ok(false) => return Ok(None),
+            Err(e) if e.is_login_over() => {}
             Err(e) => return Err(e),
-        };
-        if done {
-            return Ok(self.takeover_is_done(login).await);
         }
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
         if now.is_taking_over_as(&login.device_id) {
             self.end_takeover(&mut held, now).await;
         }
-        Ok(false)
+        Ok(Some(false))
     }
 
     /// The account is on this phone, and on no other. Answers `false` when

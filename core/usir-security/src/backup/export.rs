@@ -120,6 +120,11 @@ impl Export {
         Ok(None)
     }
 
+    /// Whether all keys are written and the rest is from the archive.
+    pub(crate) fn has_keys(&self) -> bool {
+        self.room_keys.is_none()
+    }
+
     /// What was written so far, all of it once [`Self::next`] gave `None`.
     pub fn exported(&self) -> Exported {
         self.exported

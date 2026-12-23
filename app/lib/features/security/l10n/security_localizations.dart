@@ -108,7 +108,7 @@ abstract class SecurityLocalizations {
   /// Below securityLockedTitle: how the user gets in.
   ///
   /// In zh, this message translates to:
-  /// **'用这部手机的指纹、面容或者锁屏密码打开。'**
+  /// **'用这台手机的指纹、面容或者锁屏密码打开。'**
   String get securityLockedText;
 
   /// Button that opens the dialog of the system for unlocking.
@@ -126,7 +126,7 @@ abstract class SecurityLocalizations {
   /// Shown for a moment when the app lock is on and the phone has no screen lock any more.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机没有设锁屏密码，App 锁现在不起作用。'**
+  /// **'这台手机没有设锁屏密码，App 锁现在不起作用。'**
   String get securityLockUseless;
 
   /// Switch in the settings: the app asks for what unlocks the phone.
@@ -162,7 +162,7 @@ abstract class SecurityLocalizations {
   /// Below securityNoScreenLockTitle.
   ///
   /// In zh, this message translates to:
-  /// **'App 锁用的就是手机自己的锁屏密码、指纹或者面容，这部手机还没有设。请在手机的设置里设好，再来打开 App 锁。'**
+  /// **'App 锁用的就是手机自己的锁屏密码、指纹或者面容，这台手机还没有设。请在手机的设置里设好，再来打开 App 锁。'**
   String get securityNoScreenLockText;
 
   /// Title of the page about how the account logs in and what brings it back, and of the row on the Me tab that opens it. accountGuardForgotText names it.
@@ -354,7 +354,7 @@ abstract class SecurityLocalizations {
   /// Below securityRecoveryMissing.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机要是丢了，聊天记录就找不回来了，谁也没有办法替你恢复。'**
+  /// **'这台手机要是丢了，聊天记录就找不回来了，谁也没有办法替你恢复。'**
   String get securityRecoveryMissingText;
 
   /// Button below securityRecoveryMissingText.
@@ -366,7 +366,7 @@ abstract class SecurityLocalizations {
   /// Why the recovery key cannot be changed on this phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。'**
+  /// **'这台手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。'**
   String get securityRecoveryNotHeld;
 
   /// Title of a section: the 12 words and the key file of a key identity.
@@ -428,6 +428,12 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'最近在线：{time}'**
   String securityDeviceSeen(String time);
+
+  /// In place of securityDeviceSeen, when the server does not know when the device was online
+  ///
+  /// In zh, this message translates to:
+  /// **'最近在线：没有记录'**
+  String get securityDeviceNotSeen;
 
   /// Label of the time when the server last heard from a device
   ///
@@ -666,7 +672,7 @@ abstract class SecurityLocalizations {
   /// The same in full
   ///
   /// In zh, this message translates to:
-  /// **'昵称和头像也会清空。'**
+  /// **'名字和头像也会清空。'**
   String get securityDeleteLeavesText;
 
   /// What deleting the account does not do: in short
@@ -1094,6 +1100,12 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'他手里有你的 12 个词或者密钥文件，换了才挡得住他。'**
   String get securityIntruderKeyText;
+
+  /// Line on the main pages some days after signing up without a recovery key or password; a tap leads to setting one up
+  ///
+  /// In zh, this message translates to:
+  /// **'没有恢复密钥，手机丢了就找不回记录'**
+  String get securityAlertRecovery;
 }
 
 class _SecurityLocalizationsDelegate

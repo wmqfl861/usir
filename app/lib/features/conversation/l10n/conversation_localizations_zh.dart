@@ -18,7 +18,7 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationNewMessages => '以下是新消息';
 
   @override
-  String get conversationHandedOver => '以上是这部手机来到这里之前的消息，App 核实不了是谁写的。';
+  String get conversationHandedOver => '以上是这台手机来到这里之前的消息，App 核实不了是谁写的。';
 
   @override
   String get conversationBeginning => '会话从这里开始';
@@ -274,6 +274,18 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String get conversationVoicePlay => '播放';
+
+  @override
+  String get conversationVoicePause => '暂停';
+
+  @override
+  String get conversationVoiceGone => '语音已经不在了';
+
+  @override
+  String get conversationVoiceBroken => '这条语音放不出来';
+
+  @override
   String get conversationFileNameless => '没有名字的文件';
 
   @override
@@ -300,6 +312,48 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationFileGone => '文件已经不在了';
 
   @override
+  String conversationFileTooLarge(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '文件太大了。',
+      'other': '文件太大了，最大只能 $limit。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get conversationFileUnreadable => '读不了这个文件。它可能只存在网盘里，先下载到手机上再试。';
+
+  @override
+  String conversationSpaceCommunity(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '社群的文件空间$_temp0用完了。群主或管理员删掉一些群文件以后，可以再上传。';
+  }
+
+  @override
+  String conversationSpaceMember(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '你在这个社群里的文件空间$_temp0用完了。删掉一些自己上传的群文件以后，可以再上传。';
+  }
+
+  @override
+  String conversationSpaceAccount(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '你的账号的文件空间$_temp0用完了。删掉一些自己上传的群文件以后，可以再上传。';
+  }
+
+  @override
+  String get conversationSpaceUnknown => '服务器上的文件空间用完了。';
+
+  @override
   String get conversationField => '发消息';
 
   @override
@@ -310,6 +364,194 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationKeyboard => '键盘';
+
+  @override
+  String get conversationSpeak => '发语音';
+
+  @override
+  String get conversationVoiceHold => '按住说话';
+
+  @override
+  String get conversationVoiceRecord => '录语音';
+
+  @override
+  String get conversationVoiceReleaseSend => '松开发送，上滑取消';
+
+  @override
+  String get conversationVoiceReleaseDiscard => '松开取消';
+
+  @override
+  String get conversationVoiceRecording => '正在录音';
+
+  @override
+  String conversationVoiceLeft(int seconds) {
+    return '还能说 $seconds 秒';
+  }
+
+  @override
+  String conversationVoiceFull(int seconds) {
+    return '录满 $seconds 秒了';
+  }
+
+  @override
+  String get conversationVoiceBrokenOff => '录音断了，前面录的还在';
+
+  @override
+  String get conversationMicrophoneNotAllowed => 'U社 还不能使用麦克风';
+
+  @override
+  String get conversationMicrophoneNotAllowedText =>
+      '录语音要用麦克风，请在手机的设置里允许。录下来的，发送之前只在这台手机里。';
+
+  @override
+  String get conversationMicrophoneMissing => '这台手机没有能用的麦克风';
+
+  @override
+  String get conversationMicrophoneBusy =>
+      '麦克风打不开。可能有别的 App 正在用它，比如正在通话。等它用完再试一次。';
+
+  @override
+  String get conversationAttach => '图片和文件';
+
+  @override
+  String get conversationPictures => '图片';
+
+  @override
+  String get conversationFiles => '文件';
+
+  @override
+  String get conversationReading => '正在读取';
+
+  @override
+  String conversationRouteDirect(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '，大小不限',
+      'other': '，最大 $limit',
+    });
+    return '文件现在直接发到对方的手机$_temp0。';
+  }
+
+  @override
+  String conversationRouteRelayed(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '，最大 $limit',
+    });
+    return '文件现在经中继发送$_temp0。';
+  }
+
+  @override
+  String conversationRouteServer(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '，最大 $limit',
+    });
+    return '文件经服务器发送$_temp0。';
+  }
+
+  @override
+  String get conversationRouteWaits => '现在连不上对方的手机，文件等连上以后再发。';
+
+  @override
+  String conversationFileSend(String name) {
+    return '发送“$name”？';
+  }
+
+  @override
+  String get conversationFileAsItIs =>
+      '照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。';
+
+  @override
+  String get conversationFileSendAsItIs => '原样发送';
+
+  @override
+  String get conversationPicturesTitle => '发送图片';
+
+  @override
+  String conversationPictureOf(int number, int count, String size) {
+    return '第 $number 张，共 $count 张，$size';
+  }
+
+  @override
+  String get conversationPictureTooLarge => '太大';
+
+  @override
+  String conversationPictureLeaveOut(int number) {
+    return '去掉第 $number 张';
+  }
+
+  @override
+  String conversationPicturesUnreadable(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们',
+      one: '它',
+    );
+    return '有 $count 张读不出来，没有放进来。$_temp0可能还在网盘里，连上网以后再选一次。';
+  }
+
+  @override
+  String conversationPicturesTooMany(int max, int count) {
+    return '一次最多发 $max 张，多选的 $count 张没有放进来。';
+  }
+
+  @override
+  String conversationOriginal(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '发送原图',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationOriginalText(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '原图一共 $size',
+      one: '原图 $size',
+    );
+    return '$_temp0。不开的话，发的是压缩过的，更快，也更省流量。';
+  }
+
+  @override
+  String get conversationOriginalEither => '不管发哪一种，拍摄的地点和相机的信息都会去掉。';
+
+  @override
+  String conversationPicturesTooLarge(int count, String limit) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们',
+      one: '它',
+    );
+    return '有 $count 张超过 $limit，发不了原图。关掉“发送原图”，或者去掉$_temp0。';
+  }
+
+  @override
+  String conversationPicturesBroken(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '第 1 张图片读不出来，发不了。去掉它，再发别的。',
+      one: '这张图片读不出来，发不了。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationPicturesSend(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '发送 $count 张',
+      one: '发送',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get conversationBackspace => '退格';
@@ -410,7 +652,7 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationNotInChannel => '你不在这个频道里，不能发言';
 
   @override
-  String get conversationReadOnly => '这部手机现在只能查看，不能发送。';
+  String get conversationReadOnly => '这台手机现在只能查看，不能发送。';
 
   @override
   String get conversationArchive => '这是备份文件里的会话，只能查看。';

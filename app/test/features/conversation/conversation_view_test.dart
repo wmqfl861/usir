@@ -374,7 +374,7 @@ void main() {
       final conversation = _conversation(chatter(40));
       await pumpPage(tester, conversationPage(conversation));
       await _scroll(tester, 600);
-      expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
+      expect(key('input.send'), findsNothing);
 
       await tester.enterText(_field, '  我到了\n');
       await tester.pump();
@@ -395,7 +395,7 @@ void main() {
       await tester.enterText(_field, ' \n ');
       await tester.pump();
 
-      expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
+      expect(key('input.send'), findsNothing);
     });
 
     testWidgets('puts back what could not be sent, and says why', (
@@ -799,7 +799,7 @@ void main() {
         '你被禁言了，2026年7月2日 14:30 之后可以发言',
       ),
       ('not in it', const NoSendReason.notInChannel(), '你不在这个频道里，不能发言'),
-      ('read-only', const NoSendReason.accountReadOnly(), '这部手机现在只能查看，不能发送。'),
+      ('read-only', const NoSendReason.accountReadOnly(), '这台手机现在只能查看，不能发送。'),
       ('a backup', const NoSendReason.archive(), '这是备份文件里的会话，只能查看。'),
       ('not active', const NoSendReason.chatNotActive(), '现在不能在这里发消息。'),
     ]) {
@@ -864,6 +864,49 @@ void main() {
       await settle(tester);
       expect(key('message.download'), findsNothing);
       expect(find.text('2 MB'), findsOneWidget);
+    });
+
+    testWidgets('of the user stop when they come back, not when they leave', (
+      tester,
+    ) async {
+      MessageView own(String id, AttachmentState state, SendState sending) =>
+          outgoing(
+            id,
+            '',
+            content: MessageContent.file(file: AttachmentInfo(state: state)),
+            sending: sending,
+          );
+      final conversation = _conversation([
+        item(
+          own(
+            'leaves',
+            const AttachmentState.transferring(),
+            const SendState.sending(),
+          ),
+        ),
+        item(
+          own(
+            'failed',
+            const AttachmentState.failed(error: offline),
+            const SendState.failed(error: offline),
+          ),
+        ),
+        item(
+          own('old', const AttachmentState.remote(), const SendState.sent()),
+        ),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      expect(key('message.cancelDownload'), findsNothing);
+      expect(find.text('没有下载成功'), findsNothing);
+      await _tap(tester, key('message.download'));
+      await _tap(
+        tester,
+        find.descendant(
+          of: bubble('old'),
+          matching: key('message.cancelDownload'),
+        ),
+      );
+      expect(key('message.download'), findsOneWidget);
     });
 
     testWidgets('an image that did not come can be tried again', (

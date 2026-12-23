@@ -528,7 +528,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesServiceDeviceText =>
-      'The service account that set up this community should never have a device of its own, but now there is one: somebody signed in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
+      'The service account that set up this community should never have a device of its own, but now there is one: somebody logged in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
 
   @override
   String get communitiesServerDownText =>
@@ -629,6 +629,169 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesKeptPanel =>
       'You are not in this community. Here is only what is still on this phone.';
+
+  @override
+  String get communitiesFilesNone => 'No group files yet';
+
+  @override
+  String get communitiesFilesNoneText =>
+      'Files stay here until whoever uploaded them, the owner or an admin deletes them.';
+
+  @override
+  String get communitiesFilesUpload => 'Upload a file';
+
+  @override
+  String communitiesFilesUploadLimit(String limit) {
+    return 'Up to $limit per file';
+  }
+
+  @override
+  String get communitiesFilesOlder => 'Fetching older files';
+
+  @override
+  String get communitiesFilesOlderFailed =>
+      'Older files did not arrive. Tap here to try again.';
+
+  @override
+  String get communitiesFilesHandedOver =>
+      'The files below were here before this phone was, so the app cannot check who uploaded them.';
+
+  @override
+  String get communitiesFilesOldBackup =>
+      'From a backup from before the keys changed: the app cannot check who uploaded it';
+
+  @override
+  String get communitiesFilesKeyMissing =>
+      'The key of this file is not here yet. The file shows as soon as it is.';
+
+  @override
+  String get communitiesFilesDamaged =>
+      'There is a file here whose details are damaged and cannot be read';
+
+  @override
+  String get communitiesFilesNotEncrypted =>
+      'One file is not encrypted, and nobody can tell who uploaded it, so the app does not open it';
+
+  @override
+  String get communitiesFilesUnknownDevice =>
+      'One file came from a device that nobody vouches for, and nobody can tell who uploaded it, so the app does not open it';
+
+  @override
+  String communitiesFilesAsItIs(String name) {
+    return 'Upload “$name” as it is?';
+  }
+
+  @override
+  String get communitiesFilesAsItIsText =>
+      'Photos and videos often say where and when they were taken. The app cannot take that out of this one. Once it is up, everyone in the community can get it.';
+
+  @override
+  String get communitiesFilesAsItIsConfirm => 'Upload as it is';
+
+  @override
+  String communitiesFilesUploaded(String name, String time) {
+    return 'Uploaded by $name on $time';
+  }
+
+  @override
+  String get communitiesFilesStopUpload => 'Stop uploading';
+
+  @override
+  String get communitiesFilesForget => 'Do not upload it';
+
+  @override
+  String get communitiesFilesLook => 'View the image';
+
+  @override
+  String get communitiesFilesSave => 'Save a copy';
+
+  @override
+  String get communitiesFilesSaved => 'Copy saved';
+
+  @override
+  String communitiesFilesDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get communitiesFilesDeleteText =>
+      'The official app takes it off everybody’s group files, and the servers delete it. Whoever saved a copy still has it.';
+
+  @override
+  String get communitiesFilesDeleted => 'Deleted';
+
+  @override
+  String communitiesFilesSpace(String used, String limit) {
+    return '$used of $limit used';
+  }
+
+  @override
+  String get communitiesFilesSpaceTitle => 'Space for files';
+
+  @override
+  String communitiesFilesSpaceText(String server, String limit) {
+    return 'Files that members with an account on $server upload in this community can take $limit altogether. Files in announcements count too, and so do images, voice messages and files in the chat channels until they expire. Members with an account on another server use the space there.';
+  }
+
+  @override
+  String get communitiesFilesFull =>
+      'The space for files is used up, so nothing can be uploaded now. That changes once the owner or an admin has deleted some group files.';
+
+  @override
+  String get communitiesFilesFullAdmin =>
+      'The space for files is used up, so nobody can upload now. That changes once you have deleted some group files.';
+
+  @override
+  String get communitiesFilesUsage => 'See how much each member uses';
+
+  @override
+  String get communitiesFilesAdminsOnly =>
+      'Only the owner and the admins can upload group files';
+
+  @override
+  String get communitiesFilesMutedAll =>
+      'Everyone is muted: only the owner and the admins can upload';
+
+  @override
+  String communitiesFilesMuted(String time) {
+    return 'You are muted. You can upload again after $time.';
+  }
+
+  @override
+  String get communitiesPinned => 'Pinned announcements';
+
+  @override
+  String communitiesPinnedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pinned announcements',
+      one: '1 pinned announcement',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get communitiesPinnedNone => 'No pinned announcements';
+
+  @override
+  String get communitiesPin => 'Pin';
+
+  @override
+  String get communitiesUnpin => 'Unpin';
+
+  @override
+  String get communitiesPinnedShow => 'Show in the channel';
+
+  @override
+  String communitiesErrorTooManyPinned(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return 'At most $maxString announcements can be pinned. Unpin one first, then pin this one.';
+  }
 
   @override
   String get communitiesFindMember => 'Find by nickname';

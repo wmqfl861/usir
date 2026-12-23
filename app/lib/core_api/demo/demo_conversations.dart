@@ -3,6 +3,7 @@
 // What is in the conversations of the demo data, and one that is long enough
 // to measure how the list scrolls.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -11,6 +12,7 @@ import 'package:clock/clock.dart';
 
 import '../generated/api/chats.dart' show MessagePath;
 import '../generated/api/conversation.dart';
+import '../generated/api/task.dart';
 import '../mock/mock_conversation.dart';
 
 /// A private chat of [length] messages and notes, up to now: texts of every
@@ -74,7 +76,7 @@ MockConversation demoLongConversation({int length = 10000}) {
     items.add(TimelineItem.message(message: message));
     last = message;
   }
-  final conversation = MockConversation('demo-long', items: items);
+  final conversation = DemoConversation('demo-long', items: items);
   for (final id in pictures) {
     conversation.thumbnailBytes[id] = demoPicture;
     conversation.mediaBytes[id] = demoPicture;
@@ -150,7 +152,7 @@ MessageContent demoImage() => MessageContent.image(
 MessageContent demoVoice({required int seconds}) => MessageContent.voice(
   file: AttachmentInfo(
     size: BigInt.from(4000 * seconds),
-    mediaType: 'audio/ogg',
+    mediaType: 'audio/mp4',
     state: const AttachmentState.local(),
   ),
   durationMs: seconds * 1000,
@@ -160,16 +162,147 @@ MessageContent demoVoice({required int seconds}) => MessageContent.voice(
   ]),
 );
 
-/// The content of a message with a file that is not on this phone yet.
-MessageContent demoFile(String name, String mediaType, int size) =>
-    MessageContent.file(
-      file: AttachmentInfo(
-        name: name,
-        size: BigInt.from(size),
-        mediaType: mediaType,
-        state: const AttachmentState.remote(),
-      ),
-    );
+/// A hum of [milliseconds], as the bytes of a WAV file. [loudness] says how
+/// loud it is, from 0 to 100, in stretches of the same length.
+Uint8List demoHum(int milliseconds, List<int> loudness) {
+  const samplesPerSecond = 8000;
+  const header = 44;
+  final samples = samplesPerSecond * milliseconds ~/ 1000;
+  final file = ByteData(header + samples);
+  void write(int offset, String text) =>
+      file.buffer.asUint8List().setAll(offset, ascii.encode(text));
+  write(0, 'RIFF');
+  file.setUint32(4, header - 8 + samples, Endian.little);
+  write(8, 'WAVEfmt ');
+  file
+    ..setUint32(16, 16, Endian.little)
+    // Samples as they are, for one loudspeaker.
+    ..setUint16(20, 1, Endian.little)
+    ..setUint16(22, 1, Endian.little)
+    ..setUint32(24, samplesPerSecond, Endian.little)
+    ..setUint32(28, samplesPerSecond, Endian.little)
+    // Each has one byte of eight bits.
+    ..setUint16(32, 1, Endian.little)
+    ..setUint16(34, 8, Endian.little);
+  write(36, 'data');
+  file.setUint32(40, samples, Endian.little);
+  for (var sample = 0; sample < samples; sample++) {
+    final loud = loudness.isEmpty
+        ? 50
+        : loudness[sample * loudness.length ~/ samples];
+    final wave = sin(sample * 2 * pi * 220 / samplesPerSecond);
+    file.setUint8(header + sample, 128 + (wave * loud).round());
+  }
+  return file.buffer.asUint8List();
+}
+
+/// The content of a message with a file, which is not on this phone yet
+/// unless it is [here].
+MessageContent demoFile(
+  String name,
+  String mediaType,
+  int size, {
+  bool here = false,
+}) => MessageContent.file(
+  file: AttachmentInfo(
+    name: name,
+    size: BigInt.from(size),
+    mediaType: mediaType,
+    state: here
+        ? const AttachmentState.local()
+        : const AttachmentState.remote(),
+  ),
+);
+
+/// The way of a file by [path], or through the server in a channel, and the
+/// largest one that goes that way: 100 MB through a server or a relay.
+FileRoute demoRoute(MessagePath? path, {bool inChannel = false}) {
+  final limited =
+      inChannel || path == MessagePath.relayed || path == MessagePath.server;
+  return FileRoute(
+    path: path,
+    maxBytes: limited ? BigInt.from(100 << 20) : null,
+  );
+}
+
+/// A conversation whose attachments arrive a few seconds after the user asks
+/// for them.
+class DemoConversation extends MockConversation {
+  DemoConversation(
+    super.id, {
+    super.items,
+    super.gaps,
+    super.state,
+    super.start,
+    super.route,
+    super.clock,
+  });
+
+  static const _steps = 12;
+
+  /// A picture that the user sends looks like the one of the demo: nothing
+  /// here reads files.
+  @override
+  Future<String> send({required NewMessage message}) async {
+    final messageId = await super.send(message: message);
+    if (message.content is NewContent_Image) {
+      thumbnailBytes[messageId] = mediaBytes[messageId] = demoPicture;
+    }
+    return messageId;
+  }
+
+  /// A voice message is a hum as loud as its bars are high.
+  @override
+  Future<Uint8List> media({required String messageId}) async {
+    if (message(messageId)?.content case MessageContent_Voice(
+      :final durationMs?,
+      :final waveform,
+    )) {
+      mediaBytes[messageId] ??= demoHum(durationMs, waveform);
+    }
+    return super.media(messageId: messageId);
+  }
+
+  @override
+  void setSending(String messageId, SendState sending, {MessagePath? path}) {
+    super.setSending(messageId, sending, path: path);
+    final arrived = sending is SendState_Sent || sending is SendState_Delivered;
+    if (arrived && _file(messageId)?.state is AttachmentState_Transferring) {
+      finishTransfer(messageId);
+    }
+  }
+
+  AttachmentInfo? _file(String messageId) =>
+      switch (message(messageId)?.content) {
+        MessageContent_File(:final file) ||
+        MessageContent_Image(:final file) ||
+        MessageContent_Voice(:final file) => file,
+        _ => null,
+      };
+
+  @override
+  Future<void> download({required String messageId}) async {
+    await super.download(messageId: messageId);
+    var step = 0;
+    Timer.periodic(const Duration(milliseconds: 250), (timer) {
+      final file = _file(messageId);
+      // The user stopped it, or it was deleted.
+      if (file?.state is! AttachmentState_Transferring) return timer.cancel();
+      if (++step == _steps) {
+        timer.cancel();
+        return finishTransfer(messageId);
+      }
+      reportTransfer(
+        messageId,
+        TaskProgress(
+          done: file!.size! * BigInt.from(step) ~/ BigInt.from(_steps),
+          total: file.size,
+          stage: 'download',
+        ),
+      );
+    });
+  }
+}
 
 /// A picture of a landscape, 480 by 360 pixels, as the bytes of a PNG file.
 final Uint8List demoPicture = base64Decode(_demoPicture);

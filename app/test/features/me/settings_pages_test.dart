@@ -191,7 +191,7 @@ void main() {
 
     await tapOn(tester, key('language.english'));
     expect(settingsOf(phone).language, AppLanguage.english);
-    expect(find.text('Same as the phone'), findsOneWidget);
+    expect(find.text('Same as phone'), findsOneWidget);
     await goBack(tester);
     expect(find.text('My QR code'), findsOneWidget);
 
@@ -202,7 +202,7 @@ void main() {
     expect(find.text('跟随手机'), findsOneWidget);
     await tapOn(tester, key('language.phone'));
     expect(settingsOf(phone).language, isNull);
-    expect(find.text('Same as the phone'), findsOneWidget);
+    expect(find.text('Same as phone'), findsOneWidget);
   });
 
   testWidgets('changes nothing while the account can only be read', (

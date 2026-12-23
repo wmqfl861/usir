@@ -47,7 +47,7 @@
 从 `contracts/constants.yaml` 有了公钥（`server_release_keys`）起这样做，之前服务器装的是 `main`。
 
 1. **加一版。** 哪个 PR 要加、改哪两处，见 [RELEASES.md](../../server/deploy/RELEASES.md) 的“什么时候加一版”。合并以后，工作流 `server-release` 把那个提交的代码包和 `install.sh` 放进 GitHub 的 Release `server-v<编号>`，建一条 issue“服务器第 N 版等签名”。这时服务器还装不到它。修漏洞的 PR 合并之前，先和项目方约好签名的时间，当天走完下面几步；过了一天还没有签，issue 里每天提醒一次。
-2. **集成值守核对**：`git fetch origin main && python3 tools/release/server_release.py check <编号>`。它自己从那个提交再打一遍包，和 Release 里的逐字节比，然后给出核对码和要签的一行。把这一行发给项目方。
+2. **集成值守核对**：`git fetch origin main && python3 tools/release/server_release.py check <编号>`。它自己从那个提交再打一遍包，和 Release 里的逐字节比，然后给出核对码和要签的一行。正式的值还没有定的（`contracts/constants.yaml` 里标着 `placeholder: true`，例如官方服务器的名字），它也列出来：服务器用得到的，定下来以后再发这一版。没有问题，就把要签的一行发给项目方。
 3. **安全评审核对**，在自己的线程里，不抄集成值守的结果：
    - 跑同一条命令。它还给出一条 `git diff`，列出从上一次签过的提交到这一次，代码包、这些脚本和公钥改了什么；代码包里新加了目录的，另给一条，要整个看。全部看完。签名只说明是项目方签的，混进来的恶意改动只有这一步拦得住。
    - 没有问题，就写下它给出的核对码（check code），告诉项目方可以签了。

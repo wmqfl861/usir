@@ -6,6 +6,7 @@ import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../account/account_banner.dart';
 import '../communities/community_texts.dart';
+import 'l10n/community_admin_localizations.dart';
 
 /// A page on which the user manages [community]. Its name stands below the
 /// title: whoever manages several must not take one for another.
@@ -61,5 +62,21 @@ class AdminPage extends StatelessWidget {
         children: children,
       ),
     };
+  }
+}
+
+/// What an [AdminPage] has instead of its content for somebody who may not
+/// do this, such as an admin whose role the owner has just taken away.
+class NotAllowed extends StatelessWidget {
+  const NotAllowed({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunityAdminLocalizations.of(context);
+    return PagePlaceholder(
+      icon: Icons.admin_panel_settings_outlined,
+      title: texts.adminOff,
+      text: texts.adminOffText,
+    );
   }
 }

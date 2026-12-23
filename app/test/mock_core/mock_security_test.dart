@@ -83,6 +83,22 @@ void main() {
     ]);
   });
 
+  test('a recovery secret ends the reminder of it', () async {
+    for (final setUp in <Future<void> Function(MockSecurityApi)>[
+      (security) => security.setRecovery(secret: _password),
+      (security) async {
+        await security.resetIdentity(secret: _password);
+        await security.reauths.single.verified();
+      },
+    ]) {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      core.phone.updateSecurity(alerts: [SecurityAlert.recoveryMissing]);
+      await setUp(core.securityApi);
+      expect(core.phone.security.value.recovery, RecoveryState.password);
+      expect(core.phone.security.value.alerts, isEmpty);
+    }
+  });
+
   test('the QR code is not shown while its key is in doubt', () async {
     final core = MockUsirApp(phone: MockPhone.keyIdentity());
     final phone = core.phone;

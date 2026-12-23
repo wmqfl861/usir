@@ -8,7 +8,7 @@
   "@conversationNewMessages": {
     "description": "The line above the first message the user has not read."
   },
-  "conversationHandedOver": "以上是这部手机来到这里之前的消息，App 核实不了是谁写的。",
+  "conversationHandedOver": "以上是这台手机来到这里之前的消息，App 核实不了是谁写的。",
   "@conversationHandedOver": {
     "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
   },
@@ -376,6 +376,22 @@
       }
     }
   },
+  "conversationVoicePlay": "播放",
+  "@conversationVoicePlay": {
+    "description": "What a tap on a voice message does, for screen readers, which say it after their own words for the tap: Double tap to play."
+  },
+  "conversationVoicePause": "暂停",
+  "@conversationVoicePause": {
+    "description": "What a tap on a voice message does while it plays, as conversationVoicePlay."
+  },
+  "conversationVoiceGone": "语音已经不在了",
+  "@conversationVoiceGone": {
+    "description": "On a voice message that is neither on the phone nor anywhere else."
+  },
+  "conversationVoiceBroken": "这条语音放不出来",
+  "@conversationVoiceBroken": {
+    "description": "On a voice message that the phone cannot play."
+  },
   "conversationFileNameless": "没有名字的文件",
   "@conversationFileNameless": {
     "description": "Stands for the name of a file that has none."
@@ -418,6 +434,54 @@
   "@conversationFileGone": {
     "description": "Below the name of a file that nobody has any more."
   },
+  "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
+  "@conversationFileTooLarge": {
+    "description": "Why a file did not go. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationFileUnreadable": "读不了这个文件。它可能只存在网盘里，先下载到手机上再试。",
+  "@conversationFileUnreadable": {
+    "description": "Why the file that the user chose in the dialog of the phone did not go."
+  },
+  "conversationSpaceCommunity": "社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。",
+  "@conversationSpaceCommunity": {
+    "description": "Why the server did not take a file. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceMember": "你在这个社群里的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。",
+  "@conversationSpaceMember": {
+    "description": "Why the server did not take a file: one member can take only so much. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceAccount": "你的账号的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。",
+  "@conversationSpaceAccount": {
+    "description": "Why the server did not take a file: all files of an account can take only so much. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceUnknown": "服务器上的文件空间用完了。",
+  "@conversationSpaceUnknown": {
+    "description": "Why the server did not take a file, where it does not say whose space is used up."
+  },
   "conversationField": "发消息",
   "@conversationField": {
     "description": "Hint in the field for writing."
@@ -433,6 +497,260 @@
   "conversationKeyboard": "键盘",
   "@conversationKeyboard": {
     "description": "Button that shows the keyboard instead of the emoji."
+  },
+  "conversationSpeak": "发语音",
+  "@conversationSpeak": {
+    "description": "Button beside the field for writing, a microphone: a bar to hold down while speaking takes the place of the field."
+  },
+  "conversationVoiceHold": "按住说话",
+  "@conversationVoiceHold": {
+    "description": "On the bar in place of the field for writing. The user holds it down while they speak."
+  },
+  "conversationVoiceRecord": "录语音",
+  "@conversationVoiceRecord": {
+    "description": "For screen readers in place of conversationVoiceHold: a tap starts the recording."
+  },
+  "conversationVoiceReleaseSend": "松开发送，上滑取消",
+  "@conversationVoiceReleaseSend": {
+    "description": "While the user holds the bar down and speaks."
+  },
+  "conversationVoiceReleaseDiscard": "松开取消",
+  "@conversationVoiceReleaseDiscard": {
+    "description": "While the user holds the bar down and has slid their finger up."
+  },
+  "conversationVoiceRecording": "正在录音",
+  "@conversationVoiceRecording": {
+    "description": "While the phone records without a finger on the bar."
+  },
+  "conversationVoiceLeft": "还能说 {seconds} 秒",
+  "@conversationVoiceLeft": {
+    "description": "In the last seconds before a voice message is as long as it can be.",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "8"
+      }
+    }
+  },
+  "conversationVoiceFull": "录满 {seconds} 秒了",
+  "@conversationVoiceFull": {
+    "description": "A voice message is as long as it can be, and the recording has stopped.",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "60"
+      }
+    }
+  },
+  "conversationVoiceBrokenOff": "录音断了，前面录的还在",
+  "@conversationVoiceBrokenOff": {
+    "description": "The phone ended the recording, because a call came in for example. The user can still send it."
+  },
+  "conversationMicrophoneNotAllowed": "U社 还不能使用麦克风",
+  "@conversationMicrophoneNotAllowed": {
+    "description": "Title of a dialog, when the user wants to record a voice message."
+  },
+  "conversationMicrophoneNotAllowedText": "录语音要用麦克风，请在手机的设置里允许。录下来的，发送之前只在这台手机里。",
+  "@conversationMicrophoneNotAllowedText": {
+    "description": "Below conversationMicrophoneNotAllowed, above a button that opens the settings."
+  },
+  "conversationMicrophoneMissing": "这台手机没有能用的麦克风",
+  "@conversationMicrophoneMissing": {
+    "description": "When the user wants to record a voice message."
+  },
+  "conversationMicrophoneBusy": "麦克风打不开。可能有别的 App 正在用它，比如正在通话。等它用完再试一次。",
+  "@conversationMicrophoneBusy": {
+    "description": "When the user wants to record a voice message."
+  },
+  "conversationAttach": "图片和文件",
+  "@conversationAttach": {
+    "description": "Button beside the field for writing, a plus sign: what the user can send besides text."
+  },
+  "conversationPictures": "图片",
+  "@conversationPictures": {
+    "description": "Button that lets the user choose pictures to send, below a picture of one. Short."
+  },
+  "conversationFiles": "文件",
+  "@conversationFiles": {
+    "description": "Button that lets the user choose a file to send, below a picture of one. Short."
+  },
+  "conversationReading": "正在读取",
+  "@conversationReading": {
+    "description": "For screen readers, while the phone copies what the user chose to send."
+  },
+  "conversationRouteDirect": "文件现在直接发到对方的手机{limit, select, none{，大小不限} other{，最大 {limit}}}。",
+  "@conversationRouteDirect": {
+    "description": "How a file would travel in a private chat, and how large it may be. The limit is none where there is none.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteRelayed": "文件现在经中继发送{limit, select, none{} other{，最大 {limit}}}。",
+  "@conversationRouteRelayed": {
+    "description": "How a file would travel in a private chat, and how large it may be: the smaller one of the limits of both sides. The limit is none where there is none.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteServer": "文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。",
+  "@conversationRouteServer": {
+    "description": "How a file would travel, and how large it may be. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteWaits": "现在连不上对方的手机，文件等连上以后再发。",
+  "@conversationRouteWaits": {
+    "description": "How a file would travel in a private chat: not yet."
+  },
+  "conversationFileSend": "发送“{name}”？",
+  "@conversationFileSend": {
+    "description": "Asked before a file goes.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "route.gpx"
+      }
+    }
+  },
+  "conversationFileAsItIs": "照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。",
+  "@conversationFileAsItIs": {
+    "description": "Below conversationFileSend, for a photo or a video from which the app cannot take out where it was taken."
+  },
+  "conversationFileSendAsItIs": "原样发送",
+  "@conversationFileSendAsItIs": {
+    "description": "Button that agrees to conversationFileSend after conversationFileAsItIs."
+  },
+  "conversationPicturesTitle": "发送图片",
+  "@conversationPicturesTitle": {
+    "description": "Title of the page with the pictures that the user chose to send."
+  },
+  "conversationPictureOf": "第 {number} 张，共 {count} 张，{size}",
+  "@conversationPictureOf": {
+    "description": "For screen readers: one of the pictures that the user chose to send.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      },
+      "count": {
+        "type": "int",
+        "example": "5"
+      },
+      "size": {
+        "type": "String",
+        "example": "3.2 MB"
+      }
+    }
+  },
+  "conversationPictureTooLarge": "太大",
+  "@conversationPictureTooLarge": {
+    "description": "On a picture that is too large to send as the original. Very short."
+  },
+  "conversationPictureLeaveOut": "去掉第 {number} 张",
+  "@conversationPictureLeaveOut": {
+    "description": "Button on one of the pictures that the user chose to send.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "conversationPicturesUnreadable": "有 {count} 张读不出来，没有放进来。{count, plural, =1{它} other{它们}}可能还在网盘里，连上网以后再选一次。",
+  "@conversationPicturesUnreadable": {
+    "description": "Above the pictures that the user chose to send.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationPicturesTooMany": "一次最多发 {max} 张，多选的 {count} 张没有放进来。",
+  "@conversationPicturesTooMany": {
+    "description": "Above the pictures that the user chose to send.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "9"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationOriginal": "{count, plural, other{发送原图}}",
+  "@conversationOriginal": {
+    "description": "Switch: the pictures go as they are, instead of smaller versions.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationOriginalText": "{count, plural, =1{原图 {size}} other{原图一共 {size}}}。不开的话，发的是压缩过的，更快，也更省流量。",
+  "@conversationOriginalText": {
+    "description": "Below conversationOriginal.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "size": {
+        "type": "String",
+        "example": "12.4 MB"
+      }
+    }
+  },
+  "conversationOriginalEither": "不管发哪一种，拍摄的地点和相机的信息都会去掉。",
+  "@conversationOriginalEither": {
+    "description": "Below the switch conversationOriginal."
+  },
+  "conversationPicturesTooLarge": "有 {count} 张超过 {limit}，发不了原图。关掉“发送原图”，或者去掉{count, plural, =1{它} other{它们}}。",
+  "@conversationPicturesTooLarge": {
+    "description": "Above the button that sends the pictures, which does nothing then.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationPicturesBroken": "{count, plural, =1{这张图片读不出来，发不了。} other{第 1 张图片读不出来，发不了。去掉它，再发别的。}}",
+  "@conversationPicturesBroken": {
+    "description": "Why sending stopped. The count is how many are left.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationPicturesSend": "{count, plural, =1{发送} other{发送 {count} 张}}",
+  "@conversationPicturesSend": {
+    "description": "Button that sends the pictures.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "conversationBackspace": "退格",
   "@conversationBackspace": {
@@ -582,7 +900,7 @@
   "@conversationNotInChannel": {
     "description": "In place of the field for writing."
   },
-  "conversationReadOnly": "这部手机现在只能查看，不能发送。",
+  "conversationReadOnly": "这台手机现在只能查看，不能发送。",
   "@conversationReadOnly": {
     "description": "In place of the field for writing while the account can only be read on this phone."
   },

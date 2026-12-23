@@ -95,10 +95,12 @@ impl Server {
     }
 
     /// Logs out the devices of `user` that `over` picks: they are gone, and
-    /// with them their access tokens and a takeover that one of them was at.
+    /// with them their access tokens, their registrations for push and a
+    /// takeover that one of them was at.
     pub(super) fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
         if let Some(account) = self.accounts.get_mut(user) {
             account.devices.retain(|device, _| !over(device));
+            account.pushers.retain(|(device, _)| !over(device));
         }
         self.takeovers
             .retain(|of, takeover| of != user || !over(&takeover.new_device));
@@ -199,6 +201,11 @@ impl FakeMatrix {
             takeover.deadline = deadline;
             takeover.clone()
         })
+    }
+
+    /// The takeover is over, and every device is still there.
+    pub(crate) fn end_takeover(&self, user: &UserId) {
+        self.lock().takeovers.remove(user);
     }
 
     /// Leaves the account to `device` alone, which ends every takeover.

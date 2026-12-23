@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from tests.deploy.scripts import DEPLOY, bash, configure, constants
-from usir_synapse.common.constants import APP_ID
+from usir_synapse.common.constants import APP_ID, PUSH_SERVICES
 
 PUSH = "push.example.org"
 VAPID = "secrets/push/vapid_private_key.pem"
@@ -206,6 +206,8 @@ def test_the_push_services_can_be_chosen_but_never_be_all(tmp_path: Path) -> Non
     assert configure(tmp_path, "--push-endpoints", "").returncode == 0
     default = constants("install.sh", "DEFAULT_PUSH_ENDPOINTS").partition("=")[2].split(",")
     assert apps(tmp_path)["org.usir.app.unifiedpush"]["allowed_endpoints"] == default
+    # The app compares a phone's push service with the same list before it registers.
+    assert default == list(PUSH_SERVICES)
 
 
 @pytest.mark.parametrize(

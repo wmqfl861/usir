@@ -36,6 +36,16 @@ String cutTo(int length, String text) {
   return characters.length <= length ? text : '${characters.take(length - 1)}…';
 }
 
+/// Whether [text], without the white space around it, has more than [max]
+/// characters. The core library counts them the same way.
+bool isTooLong(String text, int max) => text.trim().runes.length > max;
+
+/// What a field says while [text] is too long for it.
+String? tooLongText(BuildContext context, String text, int max) =>
+    isTooLong(text, max)
+    ? CommunitiesLocalizations.of(context).communitiesTooLong(max)
+    : null;
+
 /// How the app shows how people join a community.
 extension JoinModeTexts on JoinMode {
   /// Its name.
@@ -115,6 +125,9 @@ String limitText(BuildContext context, JoinLimit limit, int? max) {
   };
 }
 
+/// How many announcements can be pinned (`Community.pinnedAnnouncements`).
+const _mostPinned = 10;
+
 /// Why something with a community did not work.
 String communityErrorText(BuildContext context, UsirError error) {
   final texts = CommunitiesLocalizations.of(context);
@@ -139,8 +152,11 @@ String communityErrorText(BuildContext context, UsirError error) {
       },
       _ => texts.communitiesLimitUnknown,
     },
+    'USIR_COMMUNITY_TOO_MANY_PINNED' => texts.communitiesErrorTooManyPinned(
+      _mostPinned,
+    ),
     'M_FORBIDDEN' => texts.communitiesErrorForbidden,
-    _ => errorText(context, error),
+    _ => fileErrorText(context, error),
   };
 }
 

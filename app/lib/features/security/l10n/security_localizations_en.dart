@@ -102,7 +102,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'email': 'change the password of your mailbox now',
       'other': 'ask your carrier now whether your number was moved to another SIM card',
     });
-    return 'It happened $_temp0, last on $time. The passphrase is only asked for after the right code. If that wasn’t you, somebody can read the codes sent to you: $_temp1.';
+    return 'It happened $_temp0, last on $time. The passphrase is only asked for after the right code. If that was not you, somebody can read the codes sent to you: $_temp1.';
   }
 
   @override
@@ -116,7 +116,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityGuardNewIntro =>
-      'At least 8 characters; a few unrelated words in a row work well. Don’t use the password of your mailbox, your number or a birthday. Remember it well: if you lose this phone and have forgotten it, only the operator of your server can help.';
+      'At least 8 characters; a few unrelated words in a row work well. Do not use the password of your mailbox, your number or a birthday. Remember it well: if you lose this phone and have forgotten it, only the operator of your server can help.';
 
   @override
   String get securityGuardNew => 'Passphrase';
@@ -171,7 +171,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityRecoveryNotHeld =>
-      'This phone doesn’t have the encryption keys of this account yet. Once you have brought them over with your old phone, a backup file or the recovery key, you can change the recovery key here.';
+      'This phone does not have the encryption keys of this account yet. Once you have brought them over with your old phone, a backup file or the recovery key, you can change the recovery key here.';
 
   @override
   String get securityIdentityBackup => 'Identity backup';
@@ -201,12 +201,15 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   String get securityDeviceNoName => 'Device without a name';
 
   @override
-  String get securityDeviceTakingOver => 'Logging in to this account right now';
+  String get securityDeviceTakingOver => 'Logging in to this account now';
 
   @override
   String securityDeviceSeen(String time) {
     return 'Last online: $time';
   }
+
+  @override
+  String get securityDeviceNotSeen => 'Last online: not known';
 
   @override
   String get securityDeviceSeenTitle => 'Last online';
@@ -229,7 +232,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'key': 'If not, somebody has your 12 words or your key file: remove the device, then replace the key.',
       'other': 'If not, somebody got into your account: remove the device, then change the password of your mailbox, Google or Apple account. If you log in with codes, also set a login passphrase.',
     });
-    return 'It can’t read encrypted messages. If it’s a new phone on which you are logging in right now, go on there. $_temp0';
+    return 'It cannot read encrypted messages. If it is a new phone on which you are logging in right now, go on there. $_temp0';
   }
 
   @override
@@ -252,7 +255,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityDeviceGone =>
-      'This device isn’t logged in to the account any more.';
+      'This device is not logged in to the account any more.';
 
   @override
   String get securityLogOut => 'Log out';
@@ -390,7 +393,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityDeleteGuardForgot =>
-      'Go back to Me and open Account and backup. There you can change the passphrase or turn it off with a code. Then come back here.';
+      'Go back to “Me” and open “Account and backup”. There you can change the passphrase or turn it off with a code. Then come back here.';
 
   @override
   String get securityDeleteSure => 'Delete the account?';
@@ -404,7 +407,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityDeletedKept =>
-      'The messages on this phone are still there to read. You can delete them on the page Me.';
+      'The messages on this phone are still there to read. You can delete them under “Me”.';
 
   @override
   String get securityDeletedAll =>
@@ -449,7 +452,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'Then go on with it there. It tells you if there is anything to do here.';
 
   @override
-  String get securityNewPhoneNotYou => 'Is it not you?';
+  String get securityNewPhoneNotYou => 'Not you?';
 
   @override
   String securityNewPhoneNotYouText(String kind) {
@@ -517,7 +520,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   }
 
   @override
-  String get securityRemovedStranger => 'You don’t know it?';
+  String get securityRemovedStranger => 'You do not know it?';
 
   @override
   String get securityRemovedStrangerText =>
@@ -580,15 +583,15 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'When the key was replaced, the server did not give back all of their keys. You can still read them on this phone. When you change phones, transfer them from this one or use a backup file.';
 
   @override
-  String get securityAlertHistory => 'Contacts can’t check your identity';
+  String get securityAlertHistory => 'Contacts cannot check your identity';
 
   @override
   String get securityAlertHistoryText =>
-      'The key of this account was replaced before, but this phone can’t find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.';
+      'The key of this account was replaced before, but this phone cannot find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.';
 
   @override
   String get securityAlertUnreadable =>
-      'This phone can’t read the key of the account';
+      'This phone cannot read the key of the account';
 
   @override
   String get securityAlertUnreadableText =>
@@ -610,7 +613,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityAlertUpdateText =>
-      'This account has been used with a newer version of the app, and this version can’t read some of what it left. An update puts that right.';
+      'This account has been used with a newer version of the app, and this version cannot read some of what it left. An update puts that right.';
 
   @override
   String get securityIntruder => 'Somebody got into your account';
@@ -620,7 +623,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'Do these things one after the other. If another phone asks to be verified, always decline.';
 
   @override
-  String get securityIntruderDevices => 'Remove devices you don’t know';
+  String get securityIntruderDevices => 'Remove devices you do not know';
 
   @override
   String get securityIntruderDevicesText => 'Look through “Logged-in devices”.';
@@ -656,4 +659,8 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityIntruderKeyText =>
       'They have your 12 words or a key file, and only a new key keeps them out.';
+
+  @override
+  String get securityAlertRecovery =>
+      'No recovery key: if this phone is lost, so are your messages';
 }
