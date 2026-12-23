@@ -85,6 +85,9 @@ class FakeMetadata:
     def is_soft_failed(self) -> bool:
         return self.soft_failed
 
+    def is_outlier(self) -> bool:
+        return self.outlier
+
 
 @dataclass
 class FakeEvent:
@@ -256,15 +259,28 @@ class FakeDeviceMessageHandler:
 
 
 class FakeFederationSender:
-    """Synapse's ``FederationSender.wake_destination``."""
+    """Synapse's ``FederationSender.wake_destination``, and the transactions that
+    ``community.reminders`` sends."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
         #: Every server woken, in order, with how many events were stored by then.
         self.woken: list[tuple[str, int]] = []
+        #: The events of every transaction, in order, with the server it went to.
+        self.transactions: list[tuple[str, list[FakeEvent]]] = []
+        #: Raised by the next transaction, if set.
+        self.failure: Exception | None = None
+        self._transaction_manager = SimpleNamespace(send_new_transaction=self._send)
 
     def wake_destination(self, destination: str) -> None:
         self.woken.append((destination, self._server._stored))
+
+    async def _send(self, destination: str, events: list[FakeEvent], edus: list[Any]) -> None:
+        assert not edus
+        if self.failure is not None:
+            error, self.failure = self.failure, None
+            raise error
+        self.transactions.append((destination, events))
 
 
 class FakeFederationHandler:
@@ -273,6 +289,8 @@ class FakeFederationHandler:
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
+        self.on_get_missing_events: Any = None
+        self.get_persisted_pdu: Any = None
 
     async def on_make_join_request(self, origin: str, room_id: str, user_id: str) -> FakeEvent:
         room = self._server.rooms[room_id]
@@ -309,6 +327,19 @@ class FakeStore:
     async def get_users_in_room(self, room_id: str) -> list[str]:
         room = self._server.rooms.get(room_id)
         return sorted(room.members()) if room is not None else []
+
+    async def get_rooms_for_user(self, user_id: str) -> frozenset[str]:
+        rooms = self._server.rooms.items()
+        return frozenset(room_id for room_id, room in rooms if user_id in room.members())
+
+    async def is_host_joined(self, room_id: str, host: str) -> bool:
+        if "%" in host or "_" in host:
+            raise Exception("Invalid host name")
+        users = await self.get_users_in_room(room_id)
+        return any(user.split(":", 1)[1] == host for user in users)
+
+    async def is_partial_state_room(self, room_id: str) -> bool:
+        return False
 
     async def handle_potentially_left_users(self, user_ids: set[str]) -> None:
         shared = {user for room in self._server.rooms.values() for user in room.members()}
@@ -471,6 +502,7 @@ class FakePaginationHandler:
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self._server = server
+        self.hostname = server.server_name
         self.clock = Clock(task.Clock(), server.server_name)  # type: ignore[arg-type]
         self.member_handler = FakeMemberHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
@@ -479,11 +511,17 @@ class FakeHomeServer:
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
         self.datastores = SimpleNamespace(main=FakeStore(server))
         self.event_rules = FakeEventRules(server)
-        # The parts that ``community.restricted_joins`` and ``community.withdrawals`` build
-        # on have tests of their own: the fake rooms check joins themselves, and nobody
-        # here knocks on rooms of other servers.
-        self.event_auth = SimpleNamespace(get_user_which_could_invite=None)
+        # The parts that ``community.restricted_joins``, ``community.withdrawals`` and
+        # ``community.removals`` build on have tests of their own: the fake rooms check joins
+        # themselves, nobody here knocks on rooms of other servers, and no server asks this
+        # one what happened in a room.
+        self.event_auth = SimpleNamespace(
+            get_user_which_could_invite=None, assert_host_in_room=None
+        )
         self.federation = FakeFederationHandler(server)
+        self.federation_server = SimpleNamespace(
+            on_state_ids_request=None, on_room_state_request=None, on_event_auth=None
+        )
         # Nor does an invitation go through Synapse's requests here, see
         # ``RoomServer.signature``.
         self.transport = SimpleNamespace(send_invite_v2=None)
@@ -522,6 +560,9 @@ class FakeHomeServer:
 
     def get_federation_handler(self) -> FakeFederationHandler:
         return self.federation
+
+    def get_federation_server(self) -> SimpleNamespace:
+        return self.federation_server
 
     def get_federation_client(self) -> SimpleNamespace:
         return SimpleNamespace()
