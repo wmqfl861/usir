@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 import server_package
 import server_release
+import trial_release
 import usir_ref as ref
 from server_release import ReleaseError
 from wp1 import release_ref
@@ -518,3 +519,64 @@ def test_the_first_pair_is_not_just_replaced(waiting: Repo) -> None:
     waiting.sign(waiting.check(3), "b1")
     with pytest.raises(ReleaseError, match="a server with release 2 refuses the manifest: bad_signature"):
         waiting.verify()
+
+
+# ---- For the tests of others -----------------------------------------------------------
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    """This repository as CI has it: only the newest commit, and no branch."""
+    folder = tmp_path / "usir"
+    here = server_package.REPO_ROOT
+    server_package.git(here, "clone", "-q", "--depth", "1", "--no-tags", here.as_uri(), str(folder))
+    install = folder / server_package.INSTALL
+    script = install.read_text(encoding="utf-8")
+    if not trial_release.KEYS_LINE.search(script):
+        install.write_text(script.replace("\n", "\nRELEASE_KEYS=()\n", 1), encoding="utf-8")
+        server_package.git(folder, *trial_release.AUTHOR, "commit", "-q", "-a", "-m", "with the line for the keys")
+    server_package.git(folder, "checkout", "-q", "--detach")
+    return folder
+
+
+def test_a_trial_release_is_like_a_real_one(checkout: Path, tmp_path: Path) -> None:
+    before = server_package.git(checkout, "rev-parse", "HEAD")
+    private = trial_release.private_keys(tmp_path / "keys.json")
+    now = server_package.release_at(checkout, "HEAD")["release"]
+    for number, asked in ((now, None), (now + 1, now + 1)):
+        folder = tmp_path / str(number)
+        manifest = trial_release.trial(checkout, folder, private, asked)
+        assert manifest["release"] == number and manifest["security"] <= number
+        archive = folder / f"usir-server-{number}.tar.gz"
+        assert {file.name for file in folder.iterdir()} == {"signed-release.json", archive.name, "install.sh"}
+        assert manifest["archive_sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+        assert manifest["install_sha256"] == hashlib.sha256((folder / "install.sh").read_bytes()).hexdigest()
+
+        # Whoever trusts the keys that are in the package takes the manifest.
+        with tarfile.open(archive) as tar:
+            inside = {name: tar.extractfile(f"usir-server-{number}/{name}").read() for name in (  # type: ignore[union-attr]
+                server_package.INSTALL,
+                server_package.RELEASE_JSON,
+                "server/synapse-modules/usir_synapse/common/constants.py",
+            )}
+        script, about, constants = inside.values()
+        assert script == (folder / "install.sh").read_bytes() and json.loads(about)["release"] == number
+        module: dict[str, Any] = {}
+        exec(constants, module)
+        keys = module["SERVER_RELEASE_KEYS"]
+        assert f"\nRELEASE_KEYS=({' '.join(keys)})\n" in script.decode()
+        text = (folder / "signed-release.json").read_text()
+        assert release_ref.read(text, [ref.b64url_decode(key) for key in keys]) == manifest
+
+    # The same keys again, and nothing has changed in the repository.
+    assert trial_release.private_keys(tmp_path / "keys.json") == private and len({*private}) == 2
+    assert server_package.git(checkout, "rev-parse", "HEAD") == before
+    assert server_package.git(checkout, "status", "--porcelain") == b""
+
+
+def test_a_trial_needs_the_line_for_the_keys(checkout: Path, tmp_path: Path) -> None:
+    install = checkout / server_package.INSTALL
+    install.write_text(trial_release.KEYS_LINE.sub("", install.read_text(encoding="utf-8")), encoding="utf-8")
+    server_package.git(checkout, *trial_release.AUTHOR, "commit", "-q", "-a", "-m", "without the line")
+    with pytest.raises(ReleaseError, match="has 0 lines"):
+        trial_release.trial(checkout, tmp_path / "out", trial_release.private_keys(tmp_path / "keys.json"))
