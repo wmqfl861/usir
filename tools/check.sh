@@ -10,7 +10,8 @@
 #   tools/check.sh --all           every pipeline
 #
 # The policy checks run first every time: OWNERS.yaml, the SPDX identifiers of
-# the changed files and the requirements trace table. A check whose tools are
+# the changed files, the numbers of the decision records and the requirements
+# trace table. A check whose tools are
 # not installed is skipped with a note, and the summary lists what did not run;
 # CI runs everything. Left to CI because they download tools or take minutes:
 # the Redocly and json-schema-ref-parser review and the TypeScript and Dart
@@ -95,6 +96,7 @@ check_policy() {
   if [ ${#files[@]} -gt 0 ]; then
     step "SPDX identifiers" python3 tools/ci/spdx.py "${files[@]}"
   fi
+  step "decision records" python3 tools/ci/adr_numbers.py
   step "trace table" python3 tools/ci/trace_table.py validate
 }
 

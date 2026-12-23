@@ -22,7 +22,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 - 规则从上到下排列，最后一条匹配的生效，与 GitHub 的 CODEOWNERS 相同。`dir/` 表示目录，`*` 不跨路径层级，`**` 跨层级。
 - 负责方是 `wp0` 到 `wp10`，或者 `shared`。`shared` 的文件谁都可以改，例如 `contracts/CHANGELOG.md` 和锁文件。
-- `caretakers` 列出还没有开启的工作包和代管它们文件的工作包。代管方改这些文件不算跨包。协调者开启一个工作包时，集成值守删掉对应的一行。
+- `caretakers` 列出还没有开启的工作包和代管它们文件的工作包。代管方改这些文件不算跨包。协调者开启一个工作包时，集成值守删掉对应的一行。现在全部开启了，这一项是空的。
 - 负责的工作包决定目录里的结构，并负责解决合并冲突。其他工作包可以提小改动，结构性的改动先向负责方提出。
 - 新建的文件按最近的规则归属。要在别人的目录里放自己的文件，先请负责方在 `OWNERS.yaml` 里登记。
 - 几个工作包都要往里加东西的地方一律做成各写各的文件：`usir-ffi` 和 Mock 按接口对象分文件，存档的表按模块加前缀并自带升级脚本，`usir-core` 的装配和 `usir-cli` 的命令用注册的方式，`usir-testkit` 里的假实现归实现真实版本的工作包，贯通测试的步骤每个工作包一个文件，界面文案按功能目录分开。
@@ -64,7 +64,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 提 PR 之前先跑 `tools/check.sh`：它按改动挑出 CI 会跑的流水线，在本机跑这些流水线的检查。
 
-`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属和 SPDX 许可标识，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
+`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识和架构决定记录的编号，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
 
 主干上一次跑一个、等一个，PR 接连合并时，GitHub 会丢掉中间那几次运行。所以主干上的运行不只看自己那次合并，而是看从上一次通过的提交以来的全部改动：最新一次通过，就说明到这里的主干都查过；没有通过时，后面的运行会把同样的检查再跑一遍，直到修好。
 
@@ -152,4 +152,5 @@ flutter test --tags host-core              # 对着本机版的核心库
 - 对着真实核心库的测试打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
 - `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
 - `app/test/scenarios/` 里的场景对着 Mock 核心和真实核心库各跑一遍，`integration_test/smoke_test.dart` 再在两个平台的模拟器上跑接 Mock 核心的那一遍，防止两者越走越远。新场景按同样的办法写，两边都调用它。
-- 截图比对在 `app/test/mock_core/goldens_test.dart`，截图放在旁边的 `goldens/`。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了布局就在 Linux 上运行 `flutter test --update-goldens test/mock_core/goldens_test.dart`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- 截图比对用 `app/test/support/page_goldens.dart`：`pageGolden` 把一个页面按中英文 × 浅色深色画进一张图，放在测试文件旁边的 `goldens/`，同时检查点按的大小、读屏的名称、文字的对比度，以及小屏幕加两倍字号时有没有溢出。测试放在和页面对应的目录，例如 `app/test/features/me/`；怎样写见 `app/README.md` 的“写一个页面”。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了页面就在 Linux 上对那个测试文件运行 `flutter test --update-goldens`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- `app/test/checks/` 读 `app/lib/` 的源码：界面里不能有写死的文字，不能访问网络，`app/lib/design/` 不引用别的目录，新加的直接依赖要在那里写明理由。
