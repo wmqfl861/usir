@@ -829,7 +829,10 @@ pub struct LoginGuard {
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelayCredentials {
     /// The addresses of the relay, such as
-    /// `turn:turn.example.org:3478?transport=udp`.
+    /// `turn:turn.example.org:3478?transport=udp`, in the order to try them.
+    /// The first that works does for all: each address in use holds a port of
+    /// the relay until the connection ends, and both the account and the
+    /// server have only so many (ADR 0021).
     pub uris: Vec<String>,
     /// The user name.
     pub username: String,
