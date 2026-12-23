@@ -2429,7 +2429,7 @@ fn is_signed_by(key: &IdentityPublicKey, object: &Value, ctx: &str) -> bool {
     unsigned.get("ctx").and_then(Value::as_str) == Some(ctx) && fake_signature(key, &unsigned) == sig
 }
 
-fn signed(key: &IdentityPublicKey, mut object: Value) -> Value {
+pub(crate) fn signed(key: &IdentityPublicKey, mut object: Value) -> Value {
     let sig = fake_signature(key, &object);
     object["sig"] = Value::String(sig);
     object
@@ -2644,6 +2644,13 @@ fn public_key(seed: &[u8; SEED_BYTES]) -> IdentityPublicKey {
     IdentityPublicKey::new(b64url(&key_bytes(seed)))
 }
 
+/// The account that a key identity with the root key `key` has on a server;
+/// `None` when that is no key of a fake. For fakes of the server side.
+pub fn account_of_key(key: &IdentityPublicKey, server_name: &str) -> Option<UserId> {
+    let root = fake_root_id(key)?;
+    Some(UserId::new(format!("@k{root}:{server_name}")))
+}
+
 /// The fake root ID: the right shape, not the derivation of `account-id.md`.
 fn fake_root_id(key: &IdentityPublicKey) -> Option<String> {
     let bytes = b64url_decode(key.as_str())?;
@@ -2841,7 +2848,7 @@ fn b64url_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn base32_lower(bytes: &[u8]) -> String {
+pub(crate) fn base32_lower(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let mut out = String::new();
     let (mut buffer, mut bits) = (0u32, 0u32);

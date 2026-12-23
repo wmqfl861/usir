@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Who may log in to a [`FakeMatrix`], and which device has to go: the part
+//! that the U社 server modules have a say in. For `crate::server_api`,
+//! which decides it as they do.
+
+use std::time::Duration;
+
+use super::*;
+
+/// An unused login token.
+pub(super) struct Grant {
+    pub(super) user: UserId,
+    pub(super) device: DeviceId,
+    /// Logging in takes the account over from the device it is on. Not so
+    /// for [`FakeMatrix::login_token`], as for the development login.
+    pub(super) takes_over: bool,
+}
+
+/// A takeover that is under way.
+#[derive(Clone)]
+pub(crate) struct PendingTakeover {
+    /// The device that takes the account over.
+    pub(crate) new_device: DeviceId,
+    /// When the new device is logged out, unless it says before that it is
+    /// still at it.
+    pub(crate) deadline: Timestamp,
+}
+
+/// How long a takeover waits for a word of the new device
+/// (`auth.takeover_idle_minutes`).
+const TAKEOVER_IDLE: Duration = Duration::from_secs(10 * 60);
+
+impl Server {
+    /// The device of `grant` is about to log in: a takeover begins when the
+    /// account has another one. A takeover that yet another device had begun
+    /// is over either way, and so is that device.
+    pub(super) fn begin_takeover(&mut self, grant: &Grant) {
+        if !grant.takes_over {
+            return;
+        }
+        let replaced = self.takeovers.remove(&grant.user);
+        if let Some(replaced) = replaced {
+            self.log_out(&grant.user, |device| *device == replaced.new_device);
+        }
+        if self.has_devices(&grant.user) {
+            let takeover = PendingTakeover {
+                new_device: grant.device.clone(),
+                deadline: self.clock.now().saturating_add(TAKEOVER_IDLE),
+            };
+            self.takeovers.insert(grant.user.clone(), takeover);
+        }
+    }
+
+    /// Ends the takeovers of new devices that have not been heard of for too
+    /// long: the accounts stay on their old devices.
+    pub(super) fn end_overdue_takeovers(&mut self) {
+        if self.takeovers.is_empty() {
+            return;
+        }
+        let now = self.clock.now();
+        let overdue: Vec<_> = self
+            .takeovers
+            .iter()
+            .filter(|(_, takeover)| takeover.deadline <= now)
+            .map(|(user, takeover)| (user.clone(), takeover.new_device.clone()))
+            .collect();
+        for (user, new_device) in overdue {
+            self.takeovers.remove(&user);
+            self.log_out(&user, |device| *device == new_device);
+        }
+    }
+
+    fn has_devices(&self, user: &UserId) -> bool {
+        self.accounts
+            .get(user)
+            .is_some_and(|account| !account.devices.is_empty())
+    }
+
+    /// Logs out the devices of `user` that `over` picks: they are gone, and
+    /// their access tokens with them.
+    fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
+        if let Some(account) = self.accounts.get_mut(user) {
+            account.devices.retain(|device, _| !over(device));
+        }
+        self.access_tokens
+            .retain(|_, (owner, device)| owner != user || !over(device));
+    }
+}
+
+impl FakeMatrix {
+    /// The name of the server.
+    pub fn server_name(&self) -> String {
+        self.lock().name.clone()
+    }
+
+    pub(crate) fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.lock().clock)
+    }
+
+    /// A number that this server has not used yet, to make things up from.
+    pub(crate) fn next_number(&self) -> u64 {
+        self.lock().next()
+    }
+
+    /// A login token for `user` as a login of the server modules gives it
+    /// out, creating the account if needed; and whether the account has a
+    /// device that the new one would take it over from.
+    pub(crate) fn grant_login(&self, user: &UserId) -> (FakeLogin, bool) {
+        let mut server = self.lock();
+        let takes_over = server.has_devices(user);
+        (server.new_login(user, true), takes_over)
+    }
+
+    /// The login tokens of `user` that nobody has used stop working.
+    pub(crate) fn forget_logins(&self, user: &UserId) {
+        self.lock().login_tokens.retain(|_, grant| grant.user != *user);
+    }
+
+    /// The device that `access_token` belongs to.
+    pub(crate) fn device_of(&self, access_token: &str) -> Result<(UserId, DeviceId)> {
+        let server = self.lock();
+        server.access_tokens.get(access_token).cloned().ok_or_else(unknown_token)
+    }
+
+    pub(crate) fn takeover(&self, user: &UserId) -> Option<PendingTakeover> {
+        self.lock().takeovers.get(user).cloned()
+    }
+
+    /// Gives `device` more time, if it is taking the account over.
+    pub(crate) fn keep_takeover(&self, user: &UserId, device: &DeviceId) -> Option<PendingTakeover> {
+        let mut server = self.lock();
+        let deadline = server.clock.now().saturating_add(TAKEOVER_IDLE);
+        let takeover = server.takeovers.get_mut(user)?;
+        (takeover.new_device == *device).then(|| {
+            takeover.deadline = deadline;
+            takeover.clone()
+        })
+    }
+
+    /// Leaves the account to `device` alone, which ends every takeover.
+    pub(crate) fn leave_account_to(&self, user: &UserId, device: &DeviceId) {
+        let mut server = self.lock();
+        server.takeovers.remove(user);
+        server.log_out(user, |other| other != device);
+    }
+
+    /// The account is deleted: it has no device and is in no room any more.
+    pub(crate) fn delete_account(&self, user: &UserId) {
+        let mut server = self.lock();
+        server.takeovers.remove(user);
+        server.login_tokens.retain(|_, grant| grant.user != *user);
+        server.log_out(user, |_| true);
+        let rooms: Vec<_> = server.rooms.keys().cloned().collect();
+        for room in rooms {
+            if let Ok(Some(Membership::Join | Membership::Invite | Membership::Knock)) = server.membership(&room, user)
+            {
+                server
+                    .set_membership(&room, user, user, Membership::Leave)
+                    .expect("everybody may leave");
+            }
+        }
+    }
+}

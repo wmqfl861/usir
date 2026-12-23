@@ -95,6 +95,7 @@
 //! rooms, but no account data.
 
 pub mod conformance;
+mod logins;
 mod secrets;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -220,9 +221,9 @@ struct Server {
     clock: Arc<dyn Clock>,
     next: u64,
     accounts: BTreeMap<UserId, Account>,
-    /// Login token to the account and the device ID issued with it.
-    login_tokens: HashMap<String, (UserId, DeviceId)>,
+    login_tokens: HashMap<String, logins::Grant>,
     access_tokens: HashMap<String, (UserId, DeviceId)>,
+    takeovers: BTreeMap<UserId, logins::PendingTakeover>,
     rooms: BTreeMap<RoomId, Room>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
@@ -985,6 +986,24 @@ impl Server {
         DeviceId::new(String::from_utf8_lossy(&id).into_owned())
     }
 
+    /// A login token for `user`, creating the account if needed.
+    fn new_login(&mut self, user: &UserId, takes_over: bool) -> FakeLogin {
+        self.accounts.entry(user.clone()).or_default();
+        let login_token = format!("fake_login_{}", self.next());
+        let device_id = self.new_device_id();
+        let grant = logins::Grant {
+            user: user.clone(),
+            device: device_id.clone(),
+            takes_over,
+        };
+        self.login_tokens.insert(login_token.clone(), grant);
+        FakeLogin {
+            user_id: user.clone(),
+            login_token,
+            device_id,
+        }
+    }
+
     fn new_device(&mut self, user: &UserId, device_id: DeviceId) -> Session {
         let n = self.next();
         let public_key = fake_public_key(n);
@@ -1634,6 +1653,7 @@ impl FakeMatrix {
                 accounts: BTreeMap::new(),
                 login_tokens: HashMap::new(),
                 access_tokens: HashMap::new(),
+                takeovers: BTreeMap::new(),
                 rooms: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
@@ -1645,7 +1665,9 @@ impl FakeMatrix {
     }
 
     fn lock(&self) -> MutexGuard<'_, Server> {
-        self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        let mut server = self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        server.end_overdue_takeovers();
+        server
     }
 
     /// Creates the account `localpart` if needed and returns a one-time
@@ -1655,17 +1677,7 @@ impl FakeMatrix {
     pub fn login_token(&self, localpart: &str) -> FakeLogin {
         let mut server = self.lock();
         let user_id = server.user_id(localpart);
-        server.accounts.entry(user_id.clone()).or_default();
-        let login_token = format!("fake_login_{}", server.next());
-        let device_id = server.new_device_id();
-        server
-            .login_tokens
-            .insert(login_token.clone(), (user_id.clone(), device_id.clone()));
-        FakeLogin {
-            user_id,
-            login_token,
-            device_id,
-        }
+        server.new_login(&user_id, false)
     }
 
     /// A client for one device, not logged in yet.
@@ -2091,18 +2103,19 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let session = {
             let mut server = self.server.lock();
-            let (user, issued) = server
+            let grant = server
                 .login_tokens
                 .remove(token)
                 .ok_or_else(|| forbidden("invalid login token"))?;
-            if issued != *device_id {
+            if grant.device != *device_id {
                 return Err(UsirError::new(
                     ErrorKind::Forbidden,
                     USIR_AUTH_LOGIN_NOT_ALLOWED,
                     "the login token was issued for another device",
                 ));
             }
-            server.new_device(&user, issued)
+            server.begin_takeover(&grant);
+            server.new_device(&grant.user, grant.device)
         };
         self.lock().session = Some(session.clone());
         Ok(session)

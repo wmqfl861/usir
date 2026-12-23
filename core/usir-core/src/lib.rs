@@ -7,10 +7,14 @@
 //! Modules depend only on `usir-types`. The C1 entry object `UsirApp` in
 //! `usir-ffi` is a thin layer over what is assembled here.
 //!
-//! 0B provides the real implementations of two basic interfaces
-//! ([`SystemClock`], [`OsRng`]) and [`install_tls_provider`]; WP3 adds the
-//! rest.
+//! So far it has the real implementations of two basic interfaces
+//! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
+//! server modules ([`HttpServers`]) and [`puzzle`]; the login and the sync
+//! loop follow.
 
 mod platform;
+pub mod puzzle;
+mod server;
 
 pub use platform::{OsRng, SystemClock, install_tls_provider};
+pub use server::HttpServers;
