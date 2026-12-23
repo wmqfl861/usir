@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.3
+  version: 0.5.4
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -853,7 +853,14 @@ paths:
                     type: array
                     minItems: 1
                     maxItems: 10
-                    description: For example turn:turn.example.org:3478?transport=udp and turns:turn.example.org:443?transport=tcp.
+                    description: >
+                      In the order to try them. An installed server gives three: over UDP, over TCP,
+                      and over TCP on port 443, for networks that let out nothing but the web. For
+                      example turn:hs1.example.org:3478?transport=udp,
+                      turn:hs1.example.org:3478?transport=tcp and
+                      turn:hs1.example.org:443?transport=tcp. Stop at the first that works: each
+                      address in use holds an allocation until the connection ends, and an account
+                      and a server have only so many of them.
                     items: {type: string, pattern: '^turns?:'}
                   max_file_bytes:
                     type: integer

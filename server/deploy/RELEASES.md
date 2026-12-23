@@ -1,6 +1,6 @@
 # 服务器的版本
 
-每台 U社 服务器每天从这个仓库读一次最新版本的编号，和自己的比（怎样做、为什么这样做，见 [ADR 0019](../../docs/adr/0019-newer-versions.md)）。有新版本时 `bin/selfcheck` 会说；有安全更新时日志里每天有一条警告，用 `--operator-email` 留了邮箱的还会收到一封邮件。
+每台 U社 服务器每天从这个仓库读一次最新版本的编号，和自己的比（怎样做、为什么这样做，见 [ADR 0019](../../docs/adr/0019-newer-versions.md)）。有新版本时 `bin/selfcheck` 和网页后台的“概况”页会说；有安全更新时后台的每一页都有提示，日志里每天有一条警告，用 `--operator-email` 留了邮箱的还会收到一封邮件。
 
 ## 怎样升级
 
@@ -31,7 +31,7 @@ sudo bash install.sh
 
 给改服务器的人看的。一处改动要让别的服务器的运营者也装上时，在同一个 PR 里加一版：
 
-- 固定的组件（Synapse、PostgreSQL、Caddy、coturn、Valkey、Sygnal）换了版本；
+- 固定的组件（Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey、Sygnal）换了版本；
 - 服务器自己的漏洞修好了，不论是哪个工作包的；
 - 会丢数据、或者让功能用不了的错误修好了。
 

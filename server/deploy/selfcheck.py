@@ -16,9 +16,10 @@
                           get, one JSON object a line
 
 Every request goes to the ingress proxy on this host (127.0.0.1:443, with the server
-name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, so
-the check needs no DNS and leaves this host only through its own addresses. It
-prints one line per check and exits 1 if any failed. It prints no secret.
+name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP (port
+3478, and port 443, which the two share), so the check needs no DNS and leaves this
+host only through its own addresses. It prints one line per check and exits 1 if any
+failed. It prints no secret.
 
 What the server was set up to use elsewhere (Google, Apple, a community directory:
 install.sh) is asked once, the way the module does it. No answer is a note, not a
@@ -76,6 +77,8 @@ CA = os.environ.get("USIR_CHECK_CA") or None
 RELAY_IP = os.environ.get("USIR_CHECK_RELAY_IP", "")
 PUBLIC_IP = os.environ.get("USIR_CHECK_PUBLIC_IP", "")
 TURN_PORT = 3478
+#: HAProxy passes it on to the ingress proxy or to the relay (port443/haproxy.cfg).
+SHARED_PORT = 443
 TURN_SECRET_PATH = "/run/usir/turn_secret"  # noqa: S105 - a path
 # The relay's statistics and command line (compose.yaml, install.sh).
 STATS_PORT, CLI_PORT = 6390, 5766
@@ -125,7 +128,7 @@ class LocalHTTPS(http.client.HTTPSConnection):
     """To the ingress proxy on this host, checked against the name it is made for."""
 
     def connect(self) -> None:
-        sock = socket.create_connection(("127.0.0.1", 443), self.timeout)
+        sock = socket.create_connection(("127.0.0.1", SHARED_PORT), self.timeout)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -968,6 +971,21 @@ def local_only_check(addresses: list[Address]) -> None:
         report(not reached, f"{name}（TCP {port}）只在 127.0.0.1 上{where}")
 
 
+def shared_port_check(addresses: list[Address]) -> None:
+    """Port 443 answers on ``addresses`` (this host's others), on those of IPv6 too: whether
+    there is IPv6, HAProxy's container looks only as it starts (compose.yaml)."""
+    if not addresses:
+        return
+    closed = [str(a) for a in addresses if not reaches(a, SHARED_PORT)]
+    where = f"，{'、'.join(closed)} 连不上" if closed else ""
+    kinds = Counter(a.version for a in addresses)
+    counted = "、".join(f"IPv{version} {n} 个" for version, n in sorted(kinds.items()))
+    report(
+        not closed,
+        f"网页和中继共用的 TCP {SHARED_PORT} 在本机别的地址上都连得上（{counted}）{where}",
+    )
+
+
 def stats_acl_check(endpoint: Any) -> None:
     """Without a password the relay's statistics do nothing; the module's user may only
     subscribe to the traffic reports, not to the status messages (they carry the phones'
@@ -1095,9 +1113,12 @@ def main(argv: list[str]) -> int:
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
     turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)
+    turn_check("TCP 443", lambda: Tcp((RELAY_IP, SHARED_PORT)), check_peers=False)
     traffic_check()
     relay = _address(RELAY_IP)
-    local_only_check(other_addresses(host_addresses() | ({relay} if relay is not None else set())))
+    others = other_addresses(host_addresses() | ({relay} if relay is not None else set()))
+    shared_port_check(others)
+    local_only_check(others)
     own = host_addresses() | {a for a in map(_address, (RELAY_IP, PUBLIC_IP)) if a is not None}
     database_checks(own)
     if os.environ.get("USIR_CHECK_LOGS") == "stdin":

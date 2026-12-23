@@ -4,8 +4,13 @@
 # server name) and USIR_TLS: "acme" gets a certificate from Let's Encrypt
 # (ports 80 and 443 must be reachable and the domain must point here), and
 # "internal" uses Caddy's own CA, for tests only (other servers and the apps do
-# not trust it). Caddy runs in the host's network, so {remote_host} is the real
-# client address, for IPv6 clients too.
+# not trust it).
+#
+# Port 443 belongs to HAProxy, which passes on what is not for the relay
+# (../port443/haproxy.cfg), over a socket that no other program on this machine
+# can open and with the client's address in front (PROXY protocol). So
+# {remote_host} is the real client address, for IPv6 clients too. Port 80 is
+# Caddy's own.
 #
 # The rules are those of the dev environment (server/deploy/dev/ingress/), which
 # its smoke test checks header by header:
@@ -29,9 +34,23 @@
 {
 	admin off
 	skip_install_trust
+	# Let's Encrypt only, not Caddy's default fallback to a second CA. Here and not in
+	# the site: there Caddy would take the site's socket for the address on which to
+	# answer the CA's challenges, and get no certificate.
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	# No HTTP/3, on neither of the two: UDP 443 is not open, and clients are not told
+	# to try it.
 	servers {
-		# No HTTP/3: UDP 443 stays free, and clients are not told to try it.
 		protocols h1 h2
+	}
+	servers unix//run/usir/https.sock|0222 {
+		protocols h1 h2
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+			}
+			tls
+		}
 	}
 	log {
 		level ERROR
@@ -39,15 +58,22 @@
 	}
 }
 
-# Let's Encrypt only, not Caddy's default fallback to a second CA.
+# As Caddy does it by itself, with the CA above.
 (tls_acme) {
-	tls {
-		issuer acme
-	}
 }
 
 (tls_internal) {
 	tls internal
+}
+
+# The site is behind port 443. Caddy adds the redirect from http:// itself only where
+# it listens on 443.
+(port443) {
+	bind unix//run/usir/https.sock|0222
+}
+
+(to_https) {
+	redir https://{host}{uri} 308
 }
 
 # Caddy adds X-Forwarded-For, -Proto and -Host by default; clients may send
@@ -66,7 +92,12 @@ http://127.0.0.1:2080 {
 	respond /health 200
 }
 
+http://{$USIR_DOMAIN} {
+	import to_https
+}
+
 {$USIR_DOMAIN} {
+	import port443
 	import tls_{$USIR_TLS}
 
 	# Federation goes to port 443. The proxy says so itself rather than passing

@@ -659,6 +659,27 @@ def test_services_meant_for_this_host_alone(
     assert "本机没有别的地址" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("bind", "reached"), [("0.0.0.0", True), ("127.0.0.1", False)])  # noqa: S104
+def test_port_443_answers_on_every_address(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bind: str,
+    reached: bool,
+) -> None:
+    with socket.create_server((bind, 0)) as service:
+        monkeypatch.setattr(sc, "SHARED_PORT", service.getsockname()[1])
+        sc.shared_port_check([ipaddress.ip_address("127.0.0.2")])
+    out = capsys.readouterr().out
+    assert "IPv4 1 个" in out
+    assert (failures == []) is reached
+    assert ("127.0.0.2 连不上" in out) is not reached
+    # A machine with no other address has nothing to try.
+    sc.shared_port_check([])
+    assert capsys.readouterr().out == ""
+
+
 def stats_endpoint(valkey: FakeValkey) -> Endpoint:
     return Endpoint("127.0.0.1", valkey.port, STATS_PASSWORD, user="usir")
 
