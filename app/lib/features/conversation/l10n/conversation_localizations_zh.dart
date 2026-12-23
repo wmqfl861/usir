@@ -18,7 +18,7 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationNewMessages => '以下是新消息';
 
   @override
-  String get conversationHandedOver => '以上是这部手机来到这里之前的消息，App 核实不了是谁写的。';
+  String get conversationHandedOver => '以上是这台手机来到这里之前的消息，App 核实不了是谁写的。';
 
   @override
   String get conversationBeginning => '会话从这里开始';
@@ -452,7 +452,7 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationNotInChannel => '你不在这个频道里，不能发言';
 
   @override
-  String get conversationReadOnly => '这部手机现在只能查看，不能发送。';
+  String get conversationReadOnly => '这台手机现在只能查看，不能发送。';
 
   @override
   String get conversationArchive => '这是备份文件里的会话，只能查看。';

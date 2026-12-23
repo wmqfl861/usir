@@ -669,7 +669,7 @@ void main() {
       fileOf('c', 'c.pdf'),
     ]);
     await open(tester, now.core);
-    final line = find.textContaining('在这部手机来到这里之前就有了');
+    final line = find.textContaining('在这台手机来到这里之前就有了');
     expect(line, findsOneWidget);
     final at = tester.getCenter(line).dy;
     expect(tester.getCenter(row('c')).dy, lessThan(at));

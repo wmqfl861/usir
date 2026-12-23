@@ -112,10 +112,10 @@ class _CreateCommunityPageState extends State<CreateCommunityPage> {
         ],
       );
     }
-    final name = _tooLong(context, _name, CreateCommunityPage.maxName);
-    final description = _tooLong(
+    final name = tooLongText(context, _name.text, CreateCommunityPage.maxName);
+    final description = tooLongText(
       context,
-      _description,
+      _description.text,
       CreateCommunityPage.maxDescription,
     );
     return StepPage(
@@ -158,11 +158,6 @@ class _CreateCommunityPageState extends State<CreateCommunityPage> {
       ],
     );
   }
-
-  String? _tooLong(BuildContext context, TextEditingController text, int max) =>
-      text.text.trim().runes.length > max
-      ? CommunitiesLocalizations.of(context).communitiesTooLong(max)
-      : null;
 }
 
 /// The step that asks how people join: also the choice whether the community

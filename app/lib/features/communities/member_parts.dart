@@ -73,6 +73,83 @@ class MemberRow extends StatelessWidget {
   }
 }
 
+/// Finds members among thousands by what the user writes into a field: the
+/// nickname and, for those who see them, the account.
+class MemberFinder extends StatefulWidget {
+  const MemberFinder({
+    super.key,
+    required this.byAccount,
+    required this.builder,
+  });
+
+  /// Whether the user sees the accounts.
+  final bool byAccount;
+
+  /// Builds on the field and on whether somebody is one of those that the
+  /// user looks for.
+  final Widget Function(
+    BuildContext context,
+    Widget field,
+    bool Function(MemberEntry member) fits,
+  )
+  builder;
+
+  @override
+  State<MemberFinder> createState() => _MemberFinderState();
+}
+
+class _MemberFinderState extends State<MemberFinder> {
+  final _find = TextEditingController();
+
+  @override
+  void dispose() {
+    _find.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _find,
+    builder: (context, _) {
+      final words = _find.text.trim().toLowerCase();
+      return widget.builder(
+        context,
+        _field(context),
+        (member) =>
+            words.isEmpty ||
+            (member.displayName?.toLowerCase().contains(words) ?? false) ||
+            (member.userId?.contains(words) ?? false),
+      );
+    },
+  );
+
+  Widget _field(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
+      child: TextField(
+        key: const Key('members.find'),
+        controller: _find,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: widget.byAccount
+              ? texts.communitiesFindMemberOrId
+              : texts.communitiesFindMember,
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _find.text.isEmpty
+              ? null
+              : IconButton(
+                  key: const Key('members.clear'),
+                  tooltip: texts.communitiesFindClear,
+                  icon: const Icon(Icons.close),
+                  onPressed: _find.clear,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Until when a member cannot write, for the member and for those who can
 /// lift it; it is nobody else's business.
 String? mutedText(BuildContext context, MemberEntry member) {

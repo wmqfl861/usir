@@ -126,7 +126,7 @@ abstract class CommunitiesLocalizations {
   /// A line at the top of a page while the account can be read but not used, for example after a login on another phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机现在只能查看，不能加入社群，也不能发送。'**
+  /// **'这台手机现在只能查看，不能加入社群，也不能发送。'**
   String get communitiesReadOnly;
 
   /// Heading of the communities that the user is invited to.
@@ -504,7 +504,7 @@ abstract class CommunitiesLocalizations {
   /// On the page of a community that the user is no longer in.
   ///
   /// In zh, this message translates to:
-  /// **'以前收到的内容还在这部手机上。'**
+  /// **'以前收到的内容还在这台手机上。'**
   String get communitiesKept;
 
   /// Shown on the page of a community after it went off the list, such as when an invitation was taken back.
@@ -954,13 +954,13 @@ abstract class CommunitiesLocalizations {
   /// Explains communitiesLeaveTitle for an open community.
   ///
   /// In zh, this message translates to:
-  /// **'以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。'**
+  /// **'以前收到的内容留在这台手机上，以后的消息不再收到。你随时可以再加入。'**
   String get communitiesLeaveOpenText;
 
   /// Explains communitiesLeaveTitle for a community that is not open.
   ///
   /// In zh, this message translates to:
-  /// **'以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。'**
+  /// **'以前收到的内容留在这台手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。'**
   String get communitiesLeaveText;
 
   /// Button that leaves the community.
@@ -1122,7 +1122,7 @@ abstract class CommunitiesLocalizations {
   /// A line between the group files. The first file below it was handed over by an admin or came with the key backup.
   ///
   /// In zh, this message translates to:
-  /// **'下面的文件在这部手机来到这里之前就有了，App 核实不了是谁上传的。'**
+  /// **'下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。'**
   String get communitiesFilesHandedOver;
 
   /// On a group file that came with an old backup file.

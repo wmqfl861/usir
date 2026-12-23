@@ -344,7 +344,7 @@ void main() {
 
   testWidgets('an account that nobody knows', (tester) async {
     await pumpPage(tester, _core(null), _page);
-    expect(find.text('查不到这个账号，或者这部手机还没有核对过对方。'), findsOneWidget);
+    expect(find.text('查不到这个账号，或者这台手机还没有核对过对方。'), findsOneWidget);
   });
 
   testWidgets('says so when the chat is gone', (tester) async {

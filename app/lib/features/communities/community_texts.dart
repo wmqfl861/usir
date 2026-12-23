@@ -36,6 +36,16 @@ String cutTo(int length, String text) {
   return characters.length <= length ? text : '${characters.take(length - 1)}…';
 }
 
+/// Whether [text], without the white space around it, has more than [max]
+/// characters. The core library counts them the same way.
+bool isTooLong(String text, int max) => text.trim().runes.length > max;
+
+/// What a field says while [text] is too long for it.
+String? tooLongText(BuildContext context, String text, int max) =>
+    isTooLong(text, max)
+    ? CommunitiesLocalizations.of(context).communitiesTooLong(max)
+    : null;
+
 /// How the app shows how people join a community.
 extension JoinModeTexts on JoinMode {
   /// Its name.
