@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon from Android 8 on, which the phone cuts to its own shape. It is
+     drawn after app/lib/design/app_mark.dart. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+    <!-- For a home screen in one colour (Android 13), which takes only the
+         shape. -->
+    <monochrome android:drawable="@drawable/ic_launcher_foreground"/>
+</adaptive-icon>
