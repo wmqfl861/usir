@@ -459,6 +459,9 @@ struct Device {
     /// The master key of every account the user verified in person, while
     /// the account uses it.
     in_person: HashMap<UserId, MasterKey>,
+    /// The master key the user confirmed last or verified in person, of
+    /// every account that is no key identity, whatever it uses now.
+    accepted: HashMap<UserId, MasterKey>,
     /// Per root ID of an unbound key identity verified in person, the
     /// current key scanned, until a declaration is seen.
     scanned: HashMap<String, Scan>,
@@ -906,6 +909,7 @@ impl Device {
             master_key: fetched.master_key.clone(),
             verified: (fetched.verified && signatures_count) || in_person,
             verified_in_person: in_person,
+            accepted: self.accepted.get(user).cloned(),
             key_identity,
         }
     }
@@ -915,6 +919,14 @@ impl Device {
     fn reread(&self, user: &UserId, fetched: &Fetched) -> IdentityCheck {
         let declaration = root_id_of(user).map(|root| self.declaration_status(user, root, fetched).0);
         self.finish(user, fetched, declaration)
+    }
+
+    /// The user accepts `master_key` for an account that is no key identity:
+    /// for one, what is remembered for its root ID says so.
+    fn accept(&mut self, user: &UserId, master_key: &MasterKey) {
+        if root_id_of(user).is_none() {
+            self.accepted.insert(user.clone(), master_key.clone());
+        }
     }
 
     /// Stores `check` as the last check of `user` and sends
@@ -964,6 +976,7 @@ impl FakeIdentity {
                 roots: HashMap::new(),
                 last_checks: HashMap::new(),
                 in_person: HashMap::new(),
+                accepted: HashMap::new(),
                 scanned: HashMap::new(),
                 storage_opens: true,
                 kept_record_key: None,
@@ -1732,13 +1745,17 @@ impl IdentityProvider for FakeIdentity {
         };
         // The accounts the root ID is known from first, so that a rotation
         // they show counts. One that cannot be checked, or whose check is a
-        // warning, is said so.
+        // warning, is said so. Read once all were checked: what one shows
+        // changes how the others read.
         let mut rechecked = true;
         for other in &others {
+            rechecked &= self.check_account(other, true).await.is_ok();
+        }
+        for other in &others {
             let counts = self
-                .check_account(other, true)
-                .await
-                .is_ok_and(|check| valid_status(&check) && check.verdict() != IdentityVerdict::Warning);
+                .last_check(other)
+                .await?
+                .is_some_and(|check| valid_status(&check) && check.verdict() != IdentityVerdict::Warning);
             rechecked &= counts;
         }
         self.check_account(user, rechecked).await
@@ -1796,6 +1813,7 @@ impl IdentityProvider for FakeIdentity {
             memory.set_account(user, &master_key, *ts, Source::Confirmed);
             device.scanned.remove(root);
         }
+        device.accept(user, &master_key);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),
@@ -1875,6 +1893,7 @@ impl IdentityProvider for FakeIdentity {
             }
         }
         device.in_person.insert(user.clone(), master_key.clone());
+        device.accept(user, master_key);
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),

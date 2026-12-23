@@ -349,6 +349,10 @@ pub(crate) struct Contact {
     /// The master key the user verified in person, while the account uses
     /// it.
     pub(crate) in_person: Option<MasterKey>,
+    /// For an account that is no key identity, the master key the user
+    /// confirmed last or verified in person, whatever the account uses now.
+    /// For a key identity `root` holds it.
+    pub(crate) accepted: Option<MasterKey>,
     pub(crate) last: Option<Checked>,
 }
 
@@ -360,6 +364,7 @@ impl Contact {
             root: None,
             scan: None,
             in_person: None,
+            accepted: None,
             last: None,
         }
     }
@@ -464,6 +469,7 @@ impl Contact {
             master_key: fetched.master_key.clone(),
             verified: fetched.verified || in_person,
             verified_in_person: in_person,
+            accepted: self.accepted.clone(),
             key_identity,
         }
     }
@@ -549,6 +555,7 @@ impl Contact {
             self.root = Some(memory);
             self.scan = None;
         }
+        self.accept(&master_key);
         Ok(self.confirmed(fetched, master_key, false))
     }
 
@@ -598,7 +605,16 @@ impl Contact {
             }
         }
         self.in_person = Some(master_key.clone());
+        self.accept(master_key);
         Ok(self.confirmed(fetched, master_key.clone(), true))
+    }
+
+    /// The user accepts `master_key` for an account that is no key identity:
+    /// for one, what is remembered for its root ID says so.
+    fn accept(&mut self, master_key: &MasterKey) {
+        if account_kind(&self.user) != AccountKind::Key {
+            self.accepted = Some(master_key.clone());
+        }
     }
 
     /// The check of `fetched` as it reads after a confirmation, and the
@@ -718,4 +734,65 @@ fn substance(check: &IdentityCheck) -> String {
         json!([declaration, k.remembered.as_ref().map(end), accounts])
     });
     json!([check.kind, check.master_key, verdict, key_identity]).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is remembered for a root ID, as this version writes it: backups
+    /// and later versions of the app have it.
+    #[test]
+    fn the_memory_of_a_root_id_stays_readable() {
+        let [first, second, third] = ["first", "second", "third"].map(|key| IdentityPublicKey::new(key.to_owned()));
+        let account = |server: &str, from| AccountMemory {
+            user: UserId::new(format!("@alice:{server}")),
+            master_key: MasterKey::new(server),
+            ts: 1,
+            from,
+        };
+        let seen = RootMemory {
+            chain: KnownChain::Keys(vec![first.clone(), second.clone()]),
+            chain_from: Source::Confirmed,
+            pending: None,
+            disputed: false,
+            accounts: vec![account("a", Source::FirstSight), account("b", Source::Confirmed)],
+        };
+        let from_a_record = RootMemory {
+            chain: KnownChain::End(ChainEnd {
+                length: 1,
+                key: second.clone(),
+            }),
+            chain_from: Source::Record { updated_ts: 2 },
+            pending: Some(vec![first, second, third]),
+            disputed: true,
+            accounts: vec![
+                account("a", Source::Record { updated_ts: 2 }),
+                account("b", Source::InPerson),
+            ],
+        };
+        for (memory, text) in [
+            (
+                seen,
+                concat!(
+                    r#"{"chain":{"keys":["first","second"]},"chain_from":{"kind":"confirmed"},"#,
+                    r#""pending":null,"disputed":false,"accounts":["#,
+                    r#"{"user":"@alice:a","master_key":"a","ts":1,"from":{"kind":"first_sight"}},"#,
+                    r#"{"user":"@alice:b","master_key":"b","ts":1,"from":{"kind":"confirmed"}}]}"#,
+                ),
+            ),
+            (
+                from_a_record,
+                concat!(
+                    r#"{"chain":{"end":{"length":1,"key":"second"}},"chain_from":{"kind":"record","updated_ts":2},"#,
+                    r#""pending":["first","second","third"],"disputed":true,"accounts":["#,
+                    r#"{"user":"@alice:a","master_key":"a","ts":1,"from":{"kind":"record","updated_ts":2}},"#,
+                    r#"{"user":"@alice:b","master_key":"b","ts":1,"from":{"kind":"in_person"}}]}"#,
+                ),
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&memory).unwrap(), text);
+            assert_eq!(serde_json::from_str::<RootMemory>(text).unwrap(), memory);
+        }
+    }
 }

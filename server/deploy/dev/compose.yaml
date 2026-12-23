@@ -22,6 +22,10 @@ name: usir-dev
 
 x-db: &db
   image: &postgres postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+  # What a random read costs on an SSD. With the default, made for spinning disks,
+  # PostgreSQL reads the whole table of the auth chains for each change of a
+  # membership or a power level, where an index has the few rows (#566).
+  command: ["postgres", "-c", "random_page_cost=1.1"]
   environment:
     POSTGRES_USER: synapse
     POSTGRES_DB: synapse

@@ -19,9 +19,7 @@ version: 1
 # caretaker, which may change them without the cross-wp label. The integration
 # on-call removes a line when the coordinator opens that work package.
 caretakers:
-  wp7: wp0
   wp8: wp0
-  wp9: wp0
 
 paths:
   # Everything not listed below: repository basics (README, LICENSE, CONTRIBUTING,
@@ -202,6 +200,9 @@ paths:
     owner: wp6
   - pattern: core/usir-notify/
     owner: wp9
+  - pattern: core/usir-platform/
+    owner: wp9
+    note: 手机系统直接给核心库的东西：Android 的 JNI 入口，SecretStore 的原生实现
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
@@ -378,6 +379,9 @@ paths:
     note: 冲突时在最新的主干上重新生成，不手工合并
   - pattern: app/lib/platform/
     owner: wp9
+  - pattern: app/integration_test/https_test.dart
+    owner: wp9
+    note: 模拟器上经核心库连 HTTPS 服务器；这个目录里其余的测试归 app/
   - pattern: app/android/
     owner: wp9
   - pattern: app/ios/

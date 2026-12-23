@@ -489,6 +489,60 @@ def test_the_kind_follows_the_state(server: Server) -> None:
     assert resolve(kinds.classify(SPACE)).kind is RoomKind.SPACE
 
 
+# -- the devices of someone on another server -------------------------------------------------
+
+
+def joins(user_id: str, room_id: str) -> FakeEvent:
+    return FakeEvent(room_id, "m.room.member", user_id, {"membership": "join"}, user_id)
+
+
+def test_the_devices_of_the_other_are_asked_for_anew(server: Server) -> None:
+    lists = server.api.device_lists
+    lists.current = {BOB, ERIN}
+    room_id = dm(server)  # ALICE invites BOB
+    assert lists.current == {ERIN}
+    lists.current.add(BOB)  # an app asked
+    server.remote(joins(BOB, room_id))
+    assert lists.current == {ERIN}
+
+
+def test_so_are_those_of_who_started_a_dm_from_elsewhere(server: Server) -> None:
+    lists = server.api.device_lists
+    lists.current = {BOB, ERIN}
+    room_id = server.remote_room(BOB, members=[CAROL])
+    assert server.federated_invite(server.invite_from_elsewhere(room_id, BOB, CAROL)) == NOT_SPAM
+    assert lists.current == {ERIN}
+    lists.current.add(BOB)
+    server.join(CAROL, room_id)  # right after the invite: the room was not known then
+    assert lists.current == {ERIN}
+
+
+def test_other_rooms_leave_the_lists_alone(server: Server) -> None:
+    lists = server.api.device_lists
+    lists.current = {BOB, ERIN}
+    server.remote(joins(BOB, CHANNEL))
+    channel = server.remote_room(ERIN, dm=False, extra=[("org.usir.channel", "", {"v": 1})])
+    assert server.federated_invite(server.invite_from_elsewhere(channel, ERIN, CAROL)) == NOT_SPAM
+    server.join(CAROL, channel)
+    server.leave(BOB, dm(server, invitee=DAVE))
+    assert lists.current == {BOB, ERIN}
+
+
+def test_a_join_is_checked_also_when_the_devices_cannot_be(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fail(user_ids: Any) -> Any:
+        raise RuntimeError(f"no connection for {BOB}")
+
+    server.api.device_lists.get_users_whose_devices_are_cached = fail  # type: ignore[method-assign]
+    crowded = server.remote_room(BOB, members=[CAROL, ERIN])
+    server.join(CAROL, crowded)
+    server.advance(1)
+    assert server.membership(CAROL, crowded) == "leave"  # the third account
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert errors == ["could not recheck the devices of a DM: RuntimeError"]
+
+
 # -- with WP10's usage check --------------------------------------------------------------
 
 

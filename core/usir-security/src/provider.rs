@@ -231,6 +231,8 @@ impl DeviceIdentity {
         if let Some(root) = contacts::root_id(user) {
             contact.root = self.stored(&root_record(root)).await?;
             contact.scan = self.stored(&scan_record(root)).await?;
+        } else {
+            contact.accepted = self.stored(&accepted_record(user)).await?;
         }
         contact.in_person = self.stored(&in_person_record(user)).await?;
         contact.last = self.stored(&check_record(user)).await?;
@@ -254,6 +256,8 @@ impl DeviceIdentity {
             put_changed(&mut mutations, root_record(root), &before.root, &after.root);
             put_changed(&mut mutations, scan_record(root), &before.scan, &after.scan);
         }
+        let accepted = accepted_record(user);
+        put_changed(&mut mutations, accepted, &before.accepted, &after.accepted);
         put_changed(
             &mut mutations,
             in_person_record(user),
@@ -859,12 +863,15 @@ impl IdentityProvider for DeviceIdentity {
             .unwrap_or_default();
         // The accounts the root ID is known from first, so that a rotation
         // they show counts. One that cannot be checked, or whose check is a
-        // warning, does not count as checked again.
+        // warning, does not count as checked again. Read once all were
+        // checked: what one shows changes how the others read, whichever
+        // answers first.
         let checks = join_all(others.iter().map(|other| self.check_account(other, true))).await;
-        let rechecked = checks.iter().all(|check| {
-            let check = check.as_ref();
-            check.is_ok_and(|check| check.verdict() != IdentityVerdict::Warning)
-        });
+        let mut rechecked = checks.iter().all(Result::is_ok);
+        for other in &others {
+            let check = self.last_check(other).await?;
+            rechecked &= check.is_some_and(|check| check.verdict() != IdentityVerdict::Warning);
+        }
         self.check_account(user, rechecked).await
     }
 
@@ -1014,6 +1021,10 @@ fn scan_record(root_id: &str) -> String {
 
 fn in_person_record(user: &UserId) -> String {
     format!("in_person/{user}")
+}
+
+fn accepted_record(user: &UserId) -> String {
+    format!("accepted/{user}")
 }
 
 fn check_record(user: &UserId) -> String {

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 from usir_synapse import UsirModule
@@ -82,9 +82,25 @@ def dm_body(invitee: str, **extra: Any) -> dict[str, Any]:
     return body
 
 
+class FakeDeviceLists:
+    """What Synapse remembers of the devices of other servers' users."""
+
+    def __init__(self) -> None:
+        #: The accounts whose list Synapse takes for current.
+        self.current: set[str] = set()
+
+    async def get_users_whose_devices_are_cached(self, user_ids: Iterable[str]) -> set[str]:
+        return self.current & set(user_ids)
+
+    async def mark_remote_users_device_caches_as_stale(self, user_ids: Iterable[str]) -> None:
+        self.current -= set(user_ids)
+
+
 class DmServer(FakeModuleApi):
     def __init__(self, server_name: str = HERE) -> None:
         super().__init__(server_name)
+        self.device_lists = FakeDeviceLists()
+        self._hs = SimpleNamespace(get_datastores=lambda: SimpleNamespace(main=self.device_lists))
         #: Room ID -> state, for the rooms this server is in.
         self.rooms: dict[str, dict[tuple[str, str], FakeEvent]] = {}
         #: Rooms of other servers, before a user of this server joined them.
@@ -170,7 +186,9 @@ class Server:
         room = self.api.rooms.setdefault(event.room_id, {})
         if event.state_key is not None:
             room[(event.type, event.state_key)] = event
-        state = dict(room)
+        return self._tell(event, dict(room))
+
+    def _tell(self, event: FakeEvent, state: dict[tuple[str, str], FakeEvent]) -> FakeEvent:
         for callback in self.api.module_callbacks.get("on_new_event", []):
             resolve(callback(event, state))
         return event
@@ -259,7 +277,11 @@ class Server:
         self.persist(event)
 
     def federated_invite(self, event: FakeEvent) -> Any:
-        return self.ask("federated_user_may_invite", event)
+        """An invite from another server; Synapse stores it without the room's state."""
+        answer = self.ask("federated_user_may_invite", event)
+        if answer == NOT_SPAM:
+            self._tell(event, {})
+        return answer
 
     # -- rooms of other servers ---------------------------------------------------
 
