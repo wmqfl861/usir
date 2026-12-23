@@ -631,7 +631,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
   String movingSendAskText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': 'All of your messages, the encryption keys and the key of the account go there. Whoever has that phone can read everything and log in to your account.',
-      'other': 'All of your messages and the encryption keys go there. Whoever has that phone can read everything.',
+      'other': 'All of your messages and the encryption keys go there. Whoever has that phone can read everything and write in your name.',
     });
     return '$_temp0';
   }

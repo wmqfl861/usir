@@ -1094,6 +1094,12 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'他手里有你的 12 个词或者密钥文件，换了才挡得住他。'**
   String get securityIntruderKeyText;
+
+  /// Line on the main pages some days after signing up without a recovery key or password; a tap leads to setting one up
+  ///
+  /// In zh, this message translates to:
+  /// **'没有恢复密钥，手机丢了就找不回记录'**
+  String get securityAlertRecovery;
 }
 
 class _SecurityLocalizationsDelegate

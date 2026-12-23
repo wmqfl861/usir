@@ -8,12 +8,13 @@ import 'package:flutter/foundation.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/list_changes.dart';
 import 'anchored_list.dart';
+import 'conversation_host.dart';
 import 'timeline.dart';
 
 /// The messages around one place of a conversation: a [MessageWindow] of the
 /// core library, kept up to date, which brings more of them before the user
 /// gets to its ends.
-class LoadedWindow extends ChangeNotifier {
+class LoadedWindow extends ChangeNotifier implements ShownMessages {
   LoadedWindow(this._window) : place = _window.place() {
     _items = _window.items().listen(_takeItems);
     _edges = _window.edges().listen(_takeEdges);
@@ -83,7 +84,15 @@ class LoadedWindow extends ChangeNotifier {
     return null;
   }
 
-  /// The message [messageId]; `null` when it is not in the window.
+  /// The latest message in the window; `null` when there is none.
+  MessageView? get last {
+    for (final item in _all.reversed) {
+      if (item case TimelineItem_Message(:final message)) return message;
+    }
+    return null;
+  }
+
+  @override
   MessageView? message(String messageId) {
     for (final item in _all) {
       if (item case TimelineItem_Message(:final message)

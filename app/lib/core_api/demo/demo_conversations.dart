@@ -3,6 +3,7 @@
 // What is in the conversations of the demo data, and one that is long enough
 // to measure how the list scrolls.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -11,6 +12,7 @@ import 'package:clock/clock.dart';
 
 import '../generated/api/chats.dart' show MessagePath;
 import '../generated/api/conversation.dart';
+import '../generated/api/task.dart';
 import '../mock/mock_conversation.dart';
 
 /// A private chat of [length] messages and notes, up to now: texts of every
@@ -74,7 +76,7 @@ MockConversation demoLongConversation({int length = 10000}) {
     items.add(TimelineItem.message(message: message));
     last = message;
   }
-  final conversation = MockConversation('demo-long', items: items);
+  final conversation = DemoConversation('demo-long', items: items);
   for (final id in pictures) {
     conversation.thumbnailBytes[id] = demoPicture;
     conversation.mediaBytes[id] = demoPicture;
@@ -160,16 +162,67 @@ MessageContent demoVoice({required int seconds}) => MessageContent.voice(
   ]),
 );
 
-/// The content of a message with a file that is not on this phone yet.
-MessageContent demoFile(String name, String mediaType, int size) =>
-    MessageContent.file(
-      file: AttachmentInfo(
-        name: name,
-        size: BigInt.from(size),
-        mediaType: mediaType,
-        state: const AttachmentState.remote(),
-      ),
-    );
+/// The content of a message with a file, which is not on this phone yet
+/// unless it is [here].
+MessageContent demoFile(
+  String name,
+  String mediaType,
+  int size, {
+  bool here = false,
+}) => MessageContent.file(
+  file: AttachmentInfo(
+    name: name,
+    size: BigInt.from(size),
+    mediaType: mediaType,
+    state: here
+        ? const AttachmentState.local()
+        : const AttachmentState.remote(),
+  ),
+);
+
+/// A conversation whose attachments arrive a few seconds after the user asks
+/// for them.
+class DemoConversation extends MockConversation {
+  DemoConversation(
+    super.id, {
+    super.items,
+    super.gaps,
+    super.state,
+    super.start,
+    super.clock,
+  });
+
+  static const _steps = 12;
+
+  @override
+  Future<void> download({required String messageId}) async {
+    await super.download(messageId: messageId);
+    var step = 0;
+    Timer.periodic(const Duration(milliseconds: 250), (timer) {
+      final message = this.message(messageId);
+      final file = switch (message?.content) {
+        MessageContent_File(:final file) ||
+        MessageContent_Image(:final file) ||
+        MessageContent_Voice(:final file) => file,
+        _ => null,
+      };
+      // The user stopped it, or it was deleted.
+      if (file?.state is! AttachmentState_Transferring) return timer.cancel();
+      if (++step == _steps) {
+        timer.cancel();
+        return finishTransfer(messageId);
+      }
+      reportTransfer(
+        messageId,
+        TaskProgress(
+          done: file!.size! * BigInt.from(step) ~/ BigInt.from(_steps),
+          total: file.size,
+          stage: 'download',
+        ),
+      );
+    });
+  }
+}
 
 /// A picture of a landscape, 480 by 360 pixels, as the bytes of a PNG file.
 final Uint8List demoPicture = base64Decode(_demoPicture);

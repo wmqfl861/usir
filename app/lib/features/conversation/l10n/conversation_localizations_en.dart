@@ -324,6 +324,50 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFileGone => 'The file is gone';
 
   @override
+  String conversationFileTooLarge(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': 'This file is too large.',
+      'other': 'This file is too large. The most is $limit.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get conversationFileUnreadable =>
+      'This file can’t be read. It may be only in cloud storage: download it to this phone first, then try again.';
+
+  @override
+  String conversationSpaceCommunity(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'This community’s space for files$_temp0 is used up. More can go up once the owner or an admin has deleted some group files.';
+  }
+
+  @override
+  String conversationSpaceMember(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'Your space for files in this community$_temp0 is used up. More can go up once you have deleted some of the group files that you uploaded.';
+  }
+
+  @override
+  String conversationSpaceAccount(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': ' ($limit)',
+    });
+    return 'Your account’s space for files$_temp0 is used up. More can go up once you have deleted some of the group files that you uploaded.';
+  }
+
+  @override
+  String get conversationSpaceUnknown =>
+      'The server has no space left for this file.';
+
+  @override
   String get conversationField => 'Message';
 
   @override

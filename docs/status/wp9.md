@@ -34,15 +34,22 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 - Android 上它有自己的名字和应用编号（`org.usir.app.measure`），能和正式的 App 装在同一部手机上。手机编译流水线每次都编出它的安装包（附件 `measuring-app`），签名是临时的，装新的一版要先卸载旧的。iOS 上编号还和正式的 App 一样，等有了苹果的开发者账号再分开。
 - 测试：`app/integration_test/measure_test.dart` 在模拟器上打开它，量一份两千条消息的存档，再连一台不存在的服务器，核对两种测量都走得完。
 
-通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。还没有接进 App。
+通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
 
 - `core/usir-matrix` 的 `MatrixReader`（C2 的 `EventReader`）：推送说了是哪个房间的哪一条，它向服务器取回、解密。App 开着、关着都行，手机上的数据库和服务器给 App 留着的消息都不改，所以 App 以后收到时和没有人读过一样。
 - 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。iOS 的通知扩展大约有 24 MB。
 - 测试：`core/usir-matrix/tests/reader.rs` 对着一台小的测试服务器，核对它发哪些请求、不读哪些数据库；`tests/devserver/reader.rs` 在开发服务器上，核对通知和 App 先后读、同时读都不出错。
 
+App 没有打开时，手机也问得到核心库推送说的是什么消息了，做法和理由见 [ADR 0023](../adr/0023-notification-extension.md)。登录信息还没有地方存，所以现在答的都是“没有设置好”，通知照推送自带的文字显示。
+
+- `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信。怎样都有答案，读不到时说停在哪一步。
+- iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`，App 和扩展用同一份。
+- Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的后台服务以后调用它。
+- 测试：`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再用一条广播代替推送，每次手机编译都跑。iOS 的扩展在模拟器上手动试过一次，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
+
 ## 下一步
 
-1. 通知扩展的外壳，把 `usir-notify` 接进 Swift 和 Kotlin；在 iOS 模拟器上量扩展取回并解密一条消息的内存。iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
+1. 在 iOS 模拟器上量通知扩展取回并解密一条消息用多少内存，App 开着时两边同时读写。iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
 2. 推送的约定（C6）和 `PushApi` 的签名，登记推送的附加字段（#430）。
 3. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里。
 4. 三种提醒通道的原型，选定国内安卓手机的路线。
@@ -77,6 +84,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
 - 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（#399）。安装包没有问题，不急。
+- 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
 
 ## 正在等什么
 

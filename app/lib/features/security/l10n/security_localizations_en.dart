@@ -656,4 +656,8 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityIntruderKeyText =>
       'They have your 12 words or a key file, and only a new key keeps them out.';
+
+  @override
+  String get securityAlertRecovery =>
+      'No recovery key: if this phone is lost, so are your messages';
 }

@@ -984,10 +984,10 @@ abstract class MovingLocalizations {
   /// **'全都传给这台手机？'**
   String get movingSendAsk;
 
-  /// Below movingSendAsk. kind is key for a key identity
+  /// Below movingSendAsk: what goes there, and what that means. The kind is key for a key identity, whose own key goes as well.
   ///
   /// In zh, this message translates to:
-  /// **'{kind, select, key{全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。} other{全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息。}}'**
+  /// **'{kind, select, key{全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。} other{全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能冒充你发消息。}}'**
   String movingSendAskText(String kind);
 
   /// On the old phone: the identifier of the new one

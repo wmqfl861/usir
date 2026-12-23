@@ -104,6 +104,20 @@ abstract interface class SystemServices {
   /// when it cannot be read ([SystemErrorCodes.fileUnreadable]).
   Future<String?> pickFile({required String to, int? limit});
 
+  /// Lets the user choose one picture in the system's picker, which shows
+  /// them all of theirs and gives the app only that one, without asking for
+  /// a permission. Gives the bytes of the file as it is; `null` when they
+  /// closed the picker. Fails as [pickFile] does when it has more than
+  /// [limit] bytes and when it cannot be read. For a picture that the app
+  /// works on itself, such as the one of an account.
+  Future<Uint8List?> pickPicture({required int limit});
+
+  /// Writes [bytes] to a new file in the app's cache, for the core library
+  /// to read, and gives its path. The page deletes it as one from [newFile].
+  /// Fails with a [UsirError] when there is no room
+  /// (`USIR_ARCHIVE_STORAGE_FULL`).
+  Future<String> writeFile(Uint8List bytes);
+
   /// Lets the user choose in the system's dialog where to keep a copy of
   /// the file at [path], as [name] unless they change that. True once all of
   /// it is written and the file is closed; false when they closed the
@@ -235,6 +249,13 @@ class NoSystemServices implements SystemServices {
   @override
   Future<String?> pickFile({required String to, int? limit}) async =>
       throw _noDialogs;
+
+  @override
+  Future<Uint8List?> pickPicture({required int limit}) async =>
+      throw _noDialogs;
+
+  @override
+  Future<String> writeFile(Uint8List bytes) async => throw _noDialogs;
 
   @override
   Future<bool> keepFile(String path, {required String name}) async =>

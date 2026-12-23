@@ -17,6 +17,8 @@
 # - /_synapse/admin is never forwarded. Synapse's admin API is only for the
 #   module and the command line on the server itself. Nor is /_usir/internal/,
 #   what the module answers to this proxy only.
+# - Nor is anything that neither the apps nor other servers nor the back end ask for,
+#   Synapse's own web pages above all.
 # - Federation requests of a server on the block list are refused. The module
 #   keeps the list and is asked before each request is passed on
 #   (docs/adr/0004-server-blocking.md, item 6).
@@ -94,12 +96,12 @@
 	}
 }
 
-# What none of the rules of the server's own site below is about: Synapse's too. Where
-# the website has the same name as the server (USIR_SITE_HERE=yes) it is in
-# website.caddy.
+# What is none of the server's. Where the website has the same name as the server
+# (USIR_SITE_HERE=yes) it is in website.caddy.
 (rest_no) {
 	handle {
-		import synapse
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
 	}
 }
 
@@ -173,6 +175,18 @@ http://{$USIR_DOMAIN} {
 			header_up X-Usir-Client-Address {remote_host}
 			import no_forwarding_headers
 		}
+	}
+
+	# Synapse has web pages of its own. Nobody asks for them here, but they would have the
+	# same origin as the back end at /admin/, so that a hole in one of them would be a way
+	# into an operator's session. What is passed on is only what the apps, other servers
+	# and the back end ask for. Among it are still some pages, for a login in a browser:
+	# they run no script and have no origin.
+	@matrix path /_matrix/*
+	header @matrix >Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+	@served path /_matrix/client/* /_matrix/media/* /_matrix/key/* /_usir/* /admin /admin/* /.well-known/matrix/*
+	handle @served {
+		import synapse
 	}
 
 	import rest_{$USIR_SITE_HERE:no}

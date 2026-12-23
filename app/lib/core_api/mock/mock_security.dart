@@ -1106,6 +1106,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       SecurityAlert.oldKeyUsed,
       SecurityAlert.earlierMessagesLost,
       SecurityAlert.identityRebuilt,
+      // The core library brings it back after 30 days.
+      SecurityAlert.recoveryMissing,
     };
     if (dismissible.contains(alert)) phone.settle({alert});
   }
@@ -1169,7 +1171,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone
       ..throwServerError()
-      ..updateSecurity(recovery: recovery);
+      ..updateSecurity(recovery: recovery)
+      ..settle({SecurityAlert.recoveryMissing});
     _remember(secret, recovery);
   }
 
@@ -1207,7 +1210,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     phone
       ..encryptionIdentity += 1
       ..updateSecurity(encryption: EncryptionState.ready, recovery: recovery)
-      ..settle({SecurityAlert.identityReplaced});
+      ..settle({SecurityAlert.identityReplaced, SecurityAlert.recoveryMissing});
   }
 
   MockReauth _reauth(void Function() goOn) {

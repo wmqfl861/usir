@@ -167,9 +167,10 @@ pub enum RecoveryState {
     /// Not known, as with [`EncryptionState::Unknown`].
     Unknown,
     /// Nothing: a regular account that has set up neither. The app leads the
-    /// user to [`SecurityApi::set_recovery`] when they start and reminds
-    /// them later: without it, and without the old phone or a backup file,
-    /// nobody can bring the messages back.
+    /// user to [`SecurityApi::set_recovery`] when they start, and
+    /// [`SecurityAlert::RecoveryMissing`] reminds them later: without it, and
+    /// without the old phone or a backup file, nobody can bring the messages
+    /// back.
     Missing,
     /// The recovery key.
     Key,
@@ -258,6 +259,20 @@ pub enum SecurityAlert {
     /// A newer version of the app wrote something of this account that this
     /// version cannot read. The app asks the user to update it.
     UpdateNeeded,
+    /// This regular account still has neither a recovery key nor a recovery
+    /// password ([`RecoveryState::Missing`]), three days after this phone
+    /// first held its encryption identity without one: the user put it off.
+    /// The app says what happens when the phone is lost, and leads to
+    /// [`SecurityApi::set_recovery`].
+    ///
+    /// The least urgent one. It is there only while the account is logged in
+    /// (`SessionPhase::SignedIn`) and this phone holds the encryption identity
+    /// ([`EncryptionState::Ready`]), as setting up recovery needs its keys. The
+    /// three days are counted on this phone and are in no backup; they start
+    /// again on a new phone, and after an account had one and lost it, as with
+    /// [`SecurityApi::reset_identity`]. Goes away once the account has one, and
+    /// for 30 days with [`SecurityApi::dismiss_alert`].
+    RecoveryMissing,
 }
 
 /// This account's own user link, for the QR code page and for copying.
@@ -706,8 +721,9 @@ impl SecurityApi {
 
     /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
     /// [`SecurityAlert::EarlierMessagesLost`] and
-    /// [`SecurityAlert::IdentityRebuilt`] go away with it; the others stay
-    /// until what they are about is settled.
+    /// [`SecurityAlert::IdentityRebuilt`] go away with it, and
+    /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
+    /// what they are about is settled.
     pub async fn dismiss_alert(&self, alert: SecurityAlert) -> Result<(), UsirError> {
         let _ = alert;
         Err(self.not_yet())

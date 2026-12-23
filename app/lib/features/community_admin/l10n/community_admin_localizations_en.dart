@@ -311,4 +311,37 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
     );
     return '$_temp0 once those above are done.';
   }
+
+  @override
+  String get adminFileUsage => 'Space for files';
+
+  @override
+  String get adminFileUsageRowText =>
+      'How much each member uses, and deleting group files';
+
+  @override
+  String adminFileUsageText(String server) {
+    return 'Only members with an account on $server count here, those who use the most first. It is not only group files: files in announcements count too, and so do images, voice messages and files in the chat channels until they expire. Tap a member to see the group files that they uploaded.';
+  }
+
+  @override
+  String get adminFileUsageNone => 'Nobody uses any space yet';
+
+  @override
+  String get adminFileUsageOff => 'You cannot see the space for files now';
+
+  @override
+  String get adminFileUsageOffText => 'Only the owner and the admins can.';
+
+  @override
+  String adminFilesOf(String name) {
+    return 'Group files of $name';
+  }
+
+  @override
+  String get adminFilesOfNone => 'This member has no group files';
+
+  @override
+  String get adminFilesOfNoneText =>
+      'The space goes to files in announcements, or to images, voice messages and files in the chat channels. Those in the chat channels go by themselves when they expire.';
 }

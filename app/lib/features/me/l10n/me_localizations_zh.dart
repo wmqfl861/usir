@@ -58,11 +58,11 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meName => '名字';
 
   @override
-  String get meNameWho => '知道你账号的人都看得到这个名字。在每个社群里可以另外用别的名字。';
+  String get meNameWho => '知道你账号的人都看得到名字和头像。在每个社群里可以另外用别的名字。';
 
   @override
   String get meNameKeyIdentity =>
-      '密钥身份一开始没有名字。起了名字，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。';
+      '密钥身份一开始没有名字和头像。填了名字、放了头像，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。';
 
   @override
   String get meNameHeading => '你的名字';
@@ -295,4 +295,22 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get meCleared => '清理好了';
+
+  @override
+  String get mePicture => '头像';
+
+  @override
+  String get meNoPicture => '没有';
+
+  @override
+  String get mePictureNew => '换一张';
+
+  @override
+  String get mePictureRemove => '去掉头像';
+
+  @override
+  String get mePictureQuota => '账号在服务器上的文件空间用完了，头像传不上去。';
+
+  @override
+  String get mePictureUnsupported => '这张图片用不了，换一张试试。';
 }

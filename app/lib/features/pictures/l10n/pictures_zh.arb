@@ -1,0 +1,44 @@
+{
+  "@@locale": "zh",
+  "picturesCut": "选取要显示的部分",
+  "@picturesCut": {
+    "description": "Title of the page on which the user cuts a picture of theirs to a square, for the picture of an account or a community"
+  },
+  "picturesCutText": "{kind, select, person{拖动图片，或者放大，让圆圈里是你要的部分。} other{拖动图片，或者放大，让方框里是你要的部分。}}",
+  "@picturesCutText": {
+    "description": "Below the picture. The kind is person for the picture of an account, which is round, and community for one with corners.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "picturesChosen": "选好的图片",
+  "@picturesChosen": {
+    "description": "Read out for the picture itself"
+  },
+  "picturesZoom": "放大",
+  "@picturesZoom": {
+    "description": "Read out for the slider that makes the picture larger"
+  },
+  "picturesUse": "用这张图片",
+  "@picturesUse": {
+    "description": "Button below picturesCutText"
+  },
+  "picturesUnreadable": "这张图片打不开",
+  "@picturesUnreadable": {
+    "description": "Title of a dialog: the file that the user chose is no picture, or a damaged one"
+  },
+  "picturesUnreadableText": "换一张试试，比如用手机拍的照片。",
+  "@picturesUnreadableText": {
+    "description": "Below picturesUnreadable"
+  },
+  "picturesTooLarge": "这张图片太大了",
+  "@picturesTooLarge": {
+    "description": "Title of a dialog: the file of the picture is larger than the app takes"
+  },
+  "picturesTooLargeText": "换一张小一些的。",
+  "@picturesTooLargeText": {
+    "description": "Below picturesTooLarge"
+  }
+}

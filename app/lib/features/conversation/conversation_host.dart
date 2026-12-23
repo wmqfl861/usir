@@ -5,22 +5,37 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 
-/// What the messages of a conversation ask of the page around them.
-abstract interface class ConversationHost {
+/// Messages that a page shows and that change meanwhile.
+abstract interface class ShownMessages implements Listenable {
+  /// The message [messageId] as it is now; `null` when it is not among them.
+  MessageView? message(String messageId);
+}
+
+/// What the files and images of messages ask of the page around them.
+abstract interface class FileHost {
   /// The conversation. It is there for as long as the messages are.
   Conversation get conversation;
 
   /// Names it among all conversations.
   String get conversationId;
 
+  /// What to tell the user about an error.
+  String describe(BuildContext context, UsirError error);
+
+  /// Fetches the file of [message].
+  void download(MessageView message);
+
+  /// Stops fetching it.
+  void cancelDownload(MessageView message);
+}
+
+/// What the messages of a conversation ask of the page around them.
+abstract interface class ConversationHost implements FileHost {
   /// Whether each message says who sent it, as in a channel.
   bool get showsSenders;
 
   /// Opens the page about who sent a message, where there is one.
   ValueChanged<MessageSender>? get onSender;
-
-  /// What to tell the user about an error.
-  String describe(BuildContext context, UsirError error);
 
   /// Shows what the user can do with [message].
   void openMenu(MessageView message);
@@ -39,12 +54,6 @@ abstract interface class ConversationHost {
 
   /// Sends a message that waits for the user, or failed.
   void sendNow(MessageView message);
-
-  /// Fetches the file of [message].
-  void download(MessageView message);
-
-  /// Stops fetching it.
-  void cancelDownload(MessageView message);
 
   /// Fetches the messages that are missing at a gap.
   void fillGap(String gapId);

@@ -148,7 +148,7 @@
   "movingNotCode": "This is not the code of a new phone",
   "movingNotCodeText": "Scan the one on the screen of your own new phone.",
   "movingSendAsk": "Send everything to this phone?",
-  "movingSendAskText": "{kind, select, key{All of your messages, the encryption keys and the key of the account go there. Whoever has that phone can read everything and log in to your account.} other{All of your messages and the encryption keys go there. Whoever has that phone can read everything.}}",
+  "movingSendAskText": "{kind, select, key{All of your messages, the encryption keys and the key of the account go there. Whoever has that phone can read everything and log in to your account.} other{All of your messages and the encryption keys go there. Whoever has that phone can read everything and write in your name.}}",
   "movingNewPhone": "ID of the new phone",
   "movingNewPhoneText": "It is that phone only if its screen shows the same ID.",
   "movingSendCalled": "Did somebody tell you to scan?",

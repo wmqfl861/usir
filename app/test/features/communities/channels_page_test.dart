@@ -20,7 +20,7 @@ import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
 
 import '../conversation/conversations.dart' as talk;
-import 'communities.dart';
+import 'group_files.dart';
 
 void main() {
   setUpGoldens();
@@ -70,10 +70,16 @@ void main() {
     for (final channel in now.inside.current.channels) {
       final room = channel.roomId;
       if (room == null) continue;
+      final id = '${channel.key}-1';
+      final text = '在 ${channel.key} 里';
       now.inside.channels[channel.key] = MockConversation(
         room,
         items: [
-          talk.item(talk.incoming('${channel.key}-1', '在 ${channel.key} 里')),
+          talk.item(
+            channel.kind == ChannelKind.files
+                ? fileOf(id, text)
+                : talk.incoming(id, text),
+          ),
         ],
       );
     }
@@ -104,6 +110,8 @@ void main() {
         name,
         core: demoCore,
         page: () => CommunityPage(communityId: community.id, channel: channel),
+        // Files and announcements open the community first, then the channel.
+        act: channel == null ? null : settle,
       );
 
   demoPicture('channels', DemoCommunity.hiking);
@@ -143,6 +151,8 @@ void main() {
     expect(messageIn('general'), findsOneWidget);
     for (final channel in ['announcements', 'files', 'trips', 'general']) {
       await tapOn(tester, key('channel.$channel'));
+      // Some open the community first.
+      await settle(tester);
       expect(messageIn(channel), findsOneWidget);
       expect(find.textContaining(' 里'), findsOneWidget);
     }
@@ -438,6 +448,7 @@ void main() {
     expect(key('channels.profile'), findsNothing);
     expect(key('sender.ada'), findsNothing);
     await tapOn(tester, key('channel.files'));
+    await settle(tester);
     expect(messageIn('files'), findsOneWidget);
     expect(find.textContaining('只有留在手机上的内容'), findsOneWidget);
   });

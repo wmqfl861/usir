@@ -10,15 +10,37 @@ import 'l10n/conversation_localizations.dart';
 /// What the user can do with a message.
 enum MessageChoice { copy, quote, sendNow, allowServer, recall, delete }
 
-/// Lets the user choose what to do with [message]; `null` when they choose
-/// nothing, and when there is nothing to choose.
-Future<MessageChoice?> chooseForMessage(
+/// Something that the user can do with a message only where it is, such as
+/// pinning an announcement: the page around the conversation adds it to the
+/// menu.
+class MessageCommand {
+  const MessageCommand({
+    required this.label,
+    required this.icon,
+    required this.run,
+  });
+
+  /// What it does, in a word or two.
+  final String label;
+
+  /// A picture beside the words.
+  final IconData icon;
+
+  /// Does it. When it fails, the conversation says so.
+  final Future<void> Function() run;
+}
+
+/// Lets the user choose what to do with [message]: a [MessageChoice], or one
+/// of the [more] commands. `null` when they choose nothing, and when there is
+/// nothing to choose.
+Future<Object?> chooseForMessage(
   BuildContext context,
-  MessageView message,
-) async {
+  MessageView message, {
+  List<MessageCommand> more = const [],
+}) async {
   final texts = ConversationLocalizations.of(context);
   final can = message.actions.contains;
-  final choices = [
+  final choices = <Choice<Object>>[
     if (message.content is MessageContent_Text)
       Choice(
         value: MessageChoice.copy,
@@ -31,6 +53,8 @@ Future<MessageChoice?> chooseForMessage(
         label: texts.conversationQuote,
         icon: Icons.format_quote,
       ),
+    for (final command in more)
+      Choice(value: command, label: command.label, icon: command.icon),
     if (can(MessageAction.sendNow))
       Choice(
         value: MessageChoice.sendNow,

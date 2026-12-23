@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The reports of the admin API: listing, details, showing the evidence, resolving and
-reopening, and deleting the content after the retention period (admin-governance.yaml,
-R03-15, R10-05)."""
+reopening, and deleting the content and the reporter after the retention period
+(admin-governance.yaml, R03-15, R10-05)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,12 @@ from wp10_report_fakes import (
 
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_REPORT_NOT_FOUND
 from usir_synapse.common.testing import resolve
-from usir_synapse.governance.reports import PAGE_SIZE, PURGE_TASK, REPORT_RETENTION_DAYS
+from usir_synapse.governance.reports import (
+    PAGE_SIZE,
+    PURGE_TASK,
+    REPORT_RETENTION_DAYS,
+    Report,
+)
 
 DAY_MS = 24 * 60 * 60 * 1000
 
@@ -307,31 +312,60 @@ def test_bad_list_queries_are_refused(world: World, query: dict[str, str]) -> No
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
-# ---- The retention period of the content ------------------------------------------------
+# ---- The retention period of the content and the reporter --------------------------------
 
 
-def test_the_content_of_resolved_reports_goes_after_the_retention_period(world: World) -> None:
+def purge(world: World, *report_ids: str) -> list[Report]:
+    """The reports once the task has run."""
+    resolve(world.module.ctx.tasks.run_now(PURGE_TASK))
+    return [resolve(world.governance.reports.store.get(report_id)) for report_id in report_ids]
+
+
+def test_the_content_and_the_reporter_go_after_the_retention_period(world: World) -> None:
     resolve(world.module.ctx.tunables.update({REPORT_RETENTION_DAYS: 30}))
     done = encrypted_report(world)
-    still_open = submit(world, report_body(community(), room(OPEN, "$spam")))
-    resolve_report(world, done, "action_taken")
+    still_open = submit(world, report_body(community(), room(OPEN, "$spam"), comment="广告"))
+    resolve_report(world, done, "action_taken", "关闭了社群")
     world.api.clock.advance(30 * DAY_MS - 1)
-    resolve(world.module.ctx.tasks.run_now(PURGE_TASK))
-    assert resolve(world.governance.reports.store.get(done)).content is not None
+    [kept] = purge(world, done)
+    assert kept.content is not None
+    assert (kept.reporter, kept.comment) == (ALICE, "群里发辱骂")
     world.api.clock.advance(2)
-    resolve(world.module.ctx.tasks.run_now(PURGE_TASK))
-    gone = resolve(world.governance.reports.store.get(done))
-    assert gone.content is None
-    assert [e["status"] for e in gone.evidence] == ["verified", "verified"]  # results stay
+    gone, waiting = purge(world, done, still_open)
+    assert (gone.content, gone.reporter, gone.comment) == (None, None, None)
+    # What was reported, the results and the outcome stay.
+    shown = get(world, done)
+    assert "reporter" not in shown and "comment" not in shown
+    assert (shown["target"], shown["reason"]) == (community(), "harassment")
+    assert [e["status"] for e in shown["evidence"]] == ["verified", "verified"]
+    assert (shown["resolution"]["outcome"], shown["resolution"]["note"]) == (
+        "action_taken",
+        "关闭了社群",
+    )
     _, answer = world.admin("POST", f"/reports/{done}/decrypt")
     assert all("content" not in e for e in answer["evidence"])
-    # Open reports keep it, however old; reopening does not bring it back.
-    assert resolve(world.governance.reports.store.get(still_open)).content is not None
+    # Open reports keep it all, however old; reopening does not bring it back.
+    assert waiting.content is not None
+    assert (waiting.reporter, waiting.comment) == (ALICE, "广告")
     world.admin("DELETE", f"/reports/{done}/resolution")
-    assert resolve(world.governance.reports.store.get(done)).content is None
+    [reopened] = purge(world, done)
+    assert (reopened.content, reopened.reporter, reopened.comment) == (None, None, None)
 
 
-def test_the_content_task_runs_hourly(world: World) -> None:
+def test_a_report_without_content_forgets_the_reporter_too(world: World) -> None:
+    """One whose evidence revealed nothing, and one without any."""
+    reports = [
+        submit(world, report_body(community(), room(CHANNEL, "$gone"))),
+        submit(world, report_body(community())),
+    ]
+    for report_id in reports:
+        resolve_report(world, report_id, "no_action")
+    assert [(r.content, r.reporter) for r in purge(world, *reports)] == [(None, ALICE)] * 2
+    world.api.clock.advance(90 * DAY_MS + 1)
+    assert [r.reporter for r in purge(world, *reports)] == [None, None]
+
+
+def test_the_retention_task_runs_hourly(world: World) -> None:
     assert any(c.desc == f"usir_{PURGE_TASK}" for c in world.api.looping_calls)
 
 

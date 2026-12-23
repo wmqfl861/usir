@@ -265,6 +265,20 @@ describe("a report's details", () => {
     );
     expect(articles()[0]).toContain(R.inbound);
     expect(root.textContent).not.toContain(R.reporter(""));
+    expect(root.textContent).not.toContain(R.reporterGone);
+  });
+
+  it("say that the reporter was deleted, once the retention period is over", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    show(server);
+    const { reporter: _deleted, comment: _too, ...rest } = report();
+    await shows(R.details);
+    server.answer("GET", REPORT, 200, { v: 1, report: rest });
+    click(button(R.details));
+    await shows(R.reporterGone);
+    expect(root.textContent).not.toContain(R.reporter(""));
+    expect(root.textContent).not.toContain(C.comment(""));
   });
 
   it("show the content of the evidence only after the operator confirms", async () => {

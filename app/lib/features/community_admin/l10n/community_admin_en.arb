@@ -70,5 +70,14 @@
   "adminWaitingSureText": "They also get what was in these channels before. Make sure that they belong to your community.",
   "adminWaitingSent": "Every invitation is out.",
   "adminWaitingGone": "Nothing is missing any more. Another phone sent the rest, or they left.",
-  "adminWaitingMore": "{count, plural, =1{1 more member is waiting and shows} other{{count} more members are waiting and show}} once those above are done."
+  "adminWaitingMore": "{count, plural, =1{1 more member is waiting and shows} other{{count} more members are waiting and show}} once those above are done.",
+  "adminFileUsage": "Space for files",
+  "adminFileUsageRowText": "How much each member uses, and deleting group files",
+  "adminFileUsageText": "Only members with an account on {server} count here, those who use the most first. It is not only group files: files in announcements count too, and so do images, voice messages and files in the chat channels until they expire. Tap a member to see the group files that they uploaded.",
+  "adminFileUsageNone": "Nobody uses any space yet",
+  "adminFileUsageOff": "You cannot see the space for files now",
+  "adminFileUsageOffText": "Only the owner and the admins can.",
+  "adminFilesOf": "Group files of {name}",
+  "adminFilesOfNone": "This member has no group files",
+  "adminFilesOfNoneText": "The space goes to files in announcements, or to images, voice messages and files in the chat channels. Those in the chat channels go by themselves when they expire."
 }

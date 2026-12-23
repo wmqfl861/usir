@@ -688,8 +688,8 @@ class MockConversation with MockOpaque implements Conversation {
     const leaving = AttachmentState.transferring();
     return switch (content) {
       NewContent_Text(:final text, :final mentions) => _textOf(text, mentions),
-      NewContent_Image(:final path) => MessageContent.image(
-        file: AttachmentInfo(name: _nameIn(path), state: leaving),
+      NewContent_Image(:final name) => MessageContent.image(
+        file: AttachmentInfo(name: name, state: leaving),
       ),
       NewContent_Voice(:final path, :final durationMs, :final waveform) =>
         MessageContent.voice(

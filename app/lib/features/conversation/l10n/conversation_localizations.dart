@@ -621,6 +621,42 @@ abstract class ConversationLocalizations {
   /// **'文件已经不在了'**
   String get conversationFileGone;
 
+  /// Why a file did not go. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}'**
+  String conversationFileTooLarge(String limit);
+
+  /// Why the file that the user chose in the dialog of the phone did not go.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不了这个文件。它可能只存在网盘里，先下载到手机上再试。'**
+  String get conversationFileUnreadable;
+
+  /// Why the server did not take a file. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。'**
+  String conversationSpaceCommunity(String limit);
+
+  /// Why the server did not take a file: one member can take only so much. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'你在这个社群里的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。'**
+  String conversationSpaceMember(String limit);
+
+  /// Why the server did not take a file: all files of an account can take only so much. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。'**
+  String conversationSpaceAccount(String limit);
+
+  /// Why the server did not take a file, where it does not say whose space is used up.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上的文件空间用完了。'**
+  String get conversationSpaceUnknown;
+
   /// Hint in the field for writing.
   ///
   /// In zh, this message translates to:
