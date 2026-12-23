@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The HTTP contracts of WP1, and the module's answers held against them.
+"""The HTTP contracts of WP1 and WP2, and the module's answers held against them.
 
 The tests of the login, the relay and the development login send their requests through
-``dispatch``: whatever a test makes the module answer, the contract has to say too.
+``dispatch``, and those of the communities and their files let ``check`` see every answer:
+whatever a test makes the module answer, the contract has to say too.
 """
 
 from __future__ import annotations
@@ -26,13 +27,21 @@ from usir_synapse.common.router import Group, Router
 from usir_synapse.common.testing import FakeRequest, resolve
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
-FILES = ("client-auth.yaml", "admin-auth.yaml", "dev.yaml")
+FILES = (
+    "client-auth.yaml",
+    "admin-auth.yaml",
+    "dev.yaml",
+    "client-community.yaml",
+    "public-community.yaml",
+)
 METHODS = ("get", "put", "post", "patch", "delete")
 BASE = "https://contracts.invalid/"
 
 
 @dataclass(frozen=True)
 class Operation:
+    #: The work package that the contract is of.
+    owner: str
     name: str
     method: str
     path: str
@@ -96,11 +105,13 @@ def _operations() -> Iterator[Operation]:
                 op = item[method]
                 here = f"{name}#/paths/{quote(path.replace('/', '~1'), safe='~')}/{method}"
                 given = [find(here, p)[1] for p in op.get("parameters", [])]
+                login = op.get("security", files[name].get("security", ()))
                 yield Operation(
+                    owner=files[name]["info"]["x-usir-owner"],
                     name=op["operationId"],
                     method=method.upper(),
                     path=path,
-                    login=next((name for way in op["security"] for name in way), ""),
+                    login=next((scheme for way in login for scheme in way), ""),
                     in_path=tuple(p["name"] for p in given if p["in"] == "path"),
                     in_query=tuple(p["name"] for p in given if p["in"] == "query"),
                     has_body="requestBody" in op,
@@ -124,13 +135,13 @@ def dispatch(router: Router, group: Group, request: FakeRequest) -> tuple[int, d
     try:
         status, answer = resolve(router.dispatch(group, request))  # type: ignore[arg-type]
     except SynapseError as e:
-        _check(method, path, e.code, e.error_dict(None))
+        check(method, path, e.code, e.error_dict(None))
         raise
-    _check(method, path, status, answer)
+    check(method, path, status, answer)
     return status, answer
 
 
-def _check(method: str, path: str, status: int, answer: dict[str, Any]) -> None:
+def check(method: str, path: str, status: int, answer: dict[str, Any]) -> None:
     operation = next((op for op in operations() if op.matches(method, path)), None)
     code = answer.get("errcode", "")
     if isinstance(code, Codes):

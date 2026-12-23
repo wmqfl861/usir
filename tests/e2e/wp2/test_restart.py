@@ -7,6 +7,8 @@ SIGKILL while the reconciler is applying it, and the database shows how far it g
 After the restart nothing new happens in the community, so only the start-up pass
 can finish the job. A kill that came too early or too late is undone and tried
 again with another delay, until one lands half-way.
+
+The last test kills hs1 while it creates communities.
 """
 
 from __future__ import annotations
@@ -14,17 +16,20 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import pytest
 
-from harness import CHANNELS, MUTE_ALL, Homeserver, User, kill, sql, start, wait_for
+from harness import CHANNELS, MUTE_ALL, SETTINGS, Homeserver, User, kill, sql, start, wait_for
 
 CHANNEL_COUNT = 30
 ATTEMPTS = 8
 # The reconciler waits 500 ms for more changes before a pass.
 FIRST_DELAY_S = 0.7
 SETTLE_S = 60
+#: When the kill comes after a request to create a community, which takes about a second.
+CREATION_DELAYS_S = (0.0, 0.1, 0.2, 0.3, 0.6)
 
 
 def thirty_channels(owner: User, space_id: str) -> dict[str, str]:
@@ -161,3 +166,52 @@ def test_muting_everyone_killed_half_way_is_completed_after_the_restart(
     )
     at_kill, seconds = kill_half_way(hs1, change)
     report(change, at_kill, seconds, hs1)
+
+
+def how_far(server: Homeserver, owner: User) -> str:
+    """What the database has of the only community of an account."""
+    space_id = sql(
+        server, f"SELECT space_id FROM usir_community_spaces WHERE owner = '{owner.user_id}'"
+    )
+    if not space_id:
+        return "nothing"
+    settings, channels = (
+        sql(server, f"SELECT count(*) FROM {what} AND {column} = '{space_id}'")
+        for what, column in (
+            (f"current_state_events WHERE type = '{SETTINGS}'", "room_id"),
+            ("usir_community_channels WHERE room_id IS NOT NULL", "space_id"),
+        )
+    )
+    return f"the space and {channels} channels" if settings == "1" else "a space without settings"
+
+
+@pytest.mark.parametrize("delay", CREATION_DELAYS_S)
+def test_a_creation_cut_off_by_a_restart_makes_one_community(
+    hs1: Homeserver, stamp: str, delay: float
+) -> None:
+    """The app gets no answer, and sends the same request until it gets one. However far the
+    server had come, there is one community then, and it is whole."""
+    owner = hs1.login(f"founder{stamp}")
+    body = {"v": 1, "name": "断电", "join_mode": "open", "request_id": f"r-{stamp}"}
+
+    def send() -> str | None:
+        try:
+            status, answer = owner.call("POST", "/_usir/client/v1/communities", body)
+        except OSError:  # no answer
+            return None
+        return str(answer["space_id"]) if status == 200 else None
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(send)
+        time.sleep(delay)
+        kill(hs1)
+        answered = first.result()
+    stage = how_far(hs1, owner)
+    start(hs1)
+    space_id = wait_for("an answer", send)
+    assert answered in (None, space_id)
+    rooms = {space_id, *owner.channels(space_id).values()}
+    wait_for("the owner in every room", lambda: rooms <= owner.joined_rooms())
+    assert send() == space_id
+    assert owner.joined_rooms() == rooms and len(rooms) == 4
+    print(f"\nMEASURE creation killed after {delay} s: the database had {stage}")

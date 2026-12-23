@@ -14,6 +14,7 @@ import hashlib
 import time
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -76,6 +77,29 @@ def test_a_new_community_has_its_space_and_three_channels(synapse: Synapse) -> N
     general = owner.state(channels["general"])
     assert general[("m.room.retention", "")]["content"] == {"max_lifetime": 90 * 86_400_000}
     assert ("m.room.retention", "") not in owner.state(channels["announcements"])
+
+
+def test_a_creation_that_is_sent_again_makes_one_community(synapse: Synapse) -> None:
+    """The connection breaks before the answer comes, and the app sends the request again,
+    here while the first one may still be under way."""
+    owner = login(synapse, "impatient")
+    body = {"v": 1, "name": "断线", "join_mode": "approval", "request_id": "3f6c0e8a-1"}
+
+    def send() -> tuple[int, Any]:
+        return owner.call("POST", "/_usir/client/v1/communities", body)
+
+    with ThreadPoolExecutor(4) as pool:
+        answers = [sent.result() for sent in [pool.submit(send) for _ in range(4)]]
+    for status, answer in answers:
+        assert status == 200 or (status, answer["retry_after_ms"]) == (429, 2000), answer
+    status, last = send()
+    assert status == 200, last
+    assert {answer["space_id"] for status, answer in answers if status == 200} == {last["space_id"]}
+    rooms = wait_for(
+        "the space and its three channels",
+        lambda: rooms if len(rooms := owner.joined_rooms()) >= 4 else None,
+    )
+    assert len(rooms) == 4 and last["space_id"] in rooms
 
 
 def room_id_from(create: dict[str, Any]) -> str:
