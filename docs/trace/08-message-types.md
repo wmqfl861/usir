@@ -5,7 +5,7 @@
 | 编号 | 需求 | 范围 | 负责 | 测试或验收记录 |
 | --- | --- | --- | --- | --- |
 | R08-01 | 首版在社群频道和私聊中都支持五类消息，这一节是补充方案，已默认采纳。 | 说明 | - |  |
-| R08-02 | 文字：支持引用回复和 @成员。 | 首版 | wp8, wp3, wp5 | 引用时带上原文的摘要，点引用跳到原文，提到人的文字标出来 `app/test/features/conversation/conversation_view_test.dart`、`app/test/features/conversation/conversation_pictures_test.dart`（对着 Mock 核心）；计划：输入 @ 时从成员里选人，同样的截图比对和交互测试；引用和提及经核心库发出由 WP3、WP5 测 |
+| R08-02 | 文字：支持引用回复和 @成员。 | 首版 | wp8, wp3, wp5 | 引用时带上原文的摘要，点引用跳到原文，提到人的文字标出来 `app/test/features/conversation/conversation_view_test.dart`、`app/test/features/conversation/conversation_pictures_test.dart`；输入 @ 或者长按头像，从成员里选人，@ 到的人跟着文字移动，整个删掉，草稿里和发不出去时不丢 `app/test/features/conversation/mention_test.dart`、`app/test/features/conversation/mentioning_test.dart`、`app/test/features/communities/mention_page_test.dart`（都对着 Mock 核心）；计划：引用和提及经核心库发出由 WP3、WP5 测 |
 | R08-03 | 图片：默认发送压缩图，可以选择发送原图。 | 首版 | wp8, wp3 | 选好图片以后的发送页：默认交给核心库的是压缩图，打开“发送原图”以后是原图，发原图之前先核对大小上限 `app/test/features/conversation/attachments_test.dart`（对着 Mock 核心，有截图比对）；计划：压缩由 WP3 测 |
 | R08-04 | 表情：内置表情。自定义表情包放到后续版本。 | 首版 | wp8 | 表情面板，选中的表情插到光标处，发出去的是普通文字 `app/test/features/conversation/conversation_view_test.dart`、`app/test/features/conversation/conversation_pictures_test.dart`（对着 Mock 核心） |
 | R08-05 | 语音消息：录好后发送的语音条，不是实时通话。 | 首版 | wp8, wp3 | 录好才发送，可以取消，发出去的带着时长和波形，播放时显示进度，一次只放一条 `app/test/features/conversation/voice_test.dart`（对着 Mock 核心，有截图比对）；计划：麦克风和扬声器在真机上人工验收，要看的几项列在 `docs/status/wp8.md`；录音经核心库发出由 WP3、WP5 测 |

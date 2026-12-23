@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
+import 'mentioning.dart';
 
-/// What the user writes in a conversation: the text and the message that it
-/// answers. What is not sent stays on the phone as a draft.
+/// What the user writes in a conversation: the text, whom it mentions, and
+/// the message that it answers. What is not sent stays on the phone as a
+/// draft.
 class Composer extends ChangeNotifier {
   Composer(this._conversation, {required this.find}) {
     text.addListener(_changed);
@@ -18,6 +21,9 @@ class Composer extends ChangeNotifier {
   /// The longest text in characters, as the core library counts them.
   static const maxLength = 10000;
 
+  /// The most members that a text mentions, besides everyone.
+  static const maxMentions = 50;
+
   /// How long the user pauses before the draft is stored.
   static const _pause = Duration(seconds: 1);
 
@@ -26,8 +32,8 @@ class Composer extends ChangeNotifier {
   /// Looks for a message among those that are loaded.
   final MessageView? Function(String messageId) find;
 
-  /// The text and where the cursor is.
-  final text = TextEditingController();
+  /// The text, where the cursor is, and whom it mentions.
+  final text = MentioningController();
 
   /// The message that the text answers.
   String? get replyTo => _replyTo;
@@ -44,7 +50,8 @@ class Composer extends ChangeNotifier {
   UsirError? get error => _error;
   UsirError? _error;
 
-  String _lastText = '';
+  /// What the user has written so far.
+  (String, List<Mention>) _last = ('', const []);
   Draft? _saved;
   Timer? _timer;
   bool _disposed = false;
@@ -57,11 +64,24 @@ class Composer extends ChangeNotifier {
     return over > 0 ? over : 0;
   }
 
+  /// How many members too many it mentions.
+  int get tooMany {
+    final members = {
+      for (final mention in text.mentions)
+        if (mention.target case MentionTarget_Member(:final memberId)) memberId,
+    };
+    return math.max(0, members.length - maxMentions);
+  }
+
+  /// Whether it mentions everyone.
+  bool get mentionsEveryone =>
+      text.mentions.any((mention) => mention.target is MentionTarget_Everyone);
+
   /// Whether there is no text, or nothing but spaces.
   bool get isEmpty => text.text.trim().isEmpty;
 
   /// Whether there is something to send.
-  bool get ready => !isEmpty && over == 0;
+  bool get ready => !isEmpty && over == 0 && tooMany == 0;
 
   /// The text answers [message] from now on.
   void answer(MessageView message) {
@@ -110,7 +130,7 @@ class Composer extends ChangeNotifier {
   /// why.
   Future<bool> send() async {
     if (!ready) return false;
-    final written = text.text;
+    final (written, mentions) = (text.text, text.mentions);
     final (replyTo, answered) = (_replyTo, _answered);
     _error = null;
     _replyTo = _answered = null;
@@ -118,7 +138,7 @@ class Composer extends ChangeNotifier {
     try {
       await _conversation.send(
         message: NewMessage(
-          content: NewContent.text(text: written, mentions: const []),
+          content: NewContent.text(text: written, mentions: mentions),
           replyTo: replyTo,
         ),
       );
@@ -126,15 +146,10 @@ class Composer extends ChangeNotifier {
       return true;
     } on UsirError catch (error) {
       if (_disposed) return false;
-      // The user may have gone on writing.
-      final since = text.text;
-      final both = since.isEmpty ? written : '$written\n$since';
       _replyTo ??= replyTo;
       _answered ??= answered;
-      text.value = TextEditingValue(
-        text: both,
-        selection: TextSelection.collapsed(offset: both.length),
-      );
+      // The user may have gone on writing.
+      text.putBack(written, mentions);
       _error = error;
       notifyListeners();
       return false;
@@ -161,12 +176,13 @@ class Composer extends ChangeNotifier {
       final draft = await _conversation.draft();
       // The user may have been faster.
       if (_disposed || draft == null || text.text.isNotEmpty) return;
-      _saved = draft;
       _replyTo ??= draft.replyTo;
-      _lastText = draft.text;
-      text.value = TextEditingValue(
+      text.putBack(draft.text, draft.mentions);
+      // Two lists are only the same when they are one.
+      _saved = Draft(
         text: draft.text,
-        selection: TextSelection.collapsed(offset: draft.text.length),
+        mentions: text.mentions,
+        replyTo: draft.replyTo,
       );
       notifyListeners();
     } on UsirError {
@@ -175,9 +191,10 @@ class Composer extends ChangeNotifier {
   }
 
   void _changed({bool always = false}) {
+    final now = (text.text, text.mentions);
     // The cursor moved, and nothing else.
-    if (!always && text.text == _lastText) return;
-    _lastText = text.text;
+    if (!always && now == _last) return;
+    _last = now;
     if (text.text.isNotEmpty) _error = null;
     _timer?.cancel();
     _timer = Timer(_pause, _save);
@@ -188,7 +205,7 @@ class Composer extends ChangeNotifier {
     _timer?.cancel();
     final draft = text.text.trim().isEmpty && _replyTo == null
         ? null
-        : Draft(text: text.text, mentions: const [], replyTo: _replyTo);
+        : Draft(text: text.text, mentions: text.mentions, replyTo: _replyTo);
     if (draft == _saved) return;
     _saved = draft;
     // Losing a draft is not worth a word: the user sees what they wrote.

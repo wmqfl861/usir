@@ -73,6 +73,80 @@ class MemberRow extends StatelessWidget {
   }
 }
 
+/// Members under headings that count them. A group without any does not show.
+class MemberGroups extends StatelessWidget {
+  const MemberGroups({super.key, required this.groups, required this.onChosen});
+
+  /// The groups, some with an explanation below the heading.
+  final List<
+    ({
+      String Function(int count) heading,
+      List<MemberEntry> members,
+      String? note,
+    })
+  >
+  groups;
+
+  /// Takes the member whom the user taps.
+  final ValueChanged<MemberEntry> onChosen;
+
+  @override
+  Widget build(BuildContext context) {
+    if (groups.every((group) => group.members.isEmpty)) {
+      return PagePlaceholder(
+        icon: Icons.person_search_outlined,
+        title: CommunitiesLocalizations.of(context).communitiesNobodyFound,
+      );
+    }
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        for (final (:heading, :members, :note) in groups)
+          if (members.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: ListHeading(text: heading(members.length)),
+            ),
+            if (note != null) SliverToBoxAdapter(child: _Note(text: note)),
+            SliverList.separated(
+              itemCount: members.length,
+              itemBuilder: (context, index) {
+                final member = members[index];
+                return MemberRow(
+                  key: Key('member.${member.handle}'),
+                  member: member,
+                  onTap: () => onChosen(member),
+                );
+              },
+              separatorBuilder: (context, index) => const ListRowDivider(),
+            ),
+          ],
+        SliverPadding(
+          padding: EdgeInsets.only(
+            bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// An explanation below a heading.
+class _Note extends StatelessWidget {
+  const _Note({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.s),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall!
+          .copyWith(color: UsirColors.of(context).muted),
+    ),
+  );
+}
+
 /// Finds members among thousands by what the user writes into a field: the
 /// nickname and, for those who see them, the account.
 class MemberFinder extends StatefulWidget {

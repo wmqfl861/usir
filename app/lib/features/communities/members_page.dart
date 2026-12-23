@@ -61,77 +61,26 @@ class MembersPage extends StatelessWidget {
           : team;
       group.add(member);
     }
-    if (team.isEmpty && others.isEmpty && invited.isEmpty) {
-      return PagePlaceholder(
-        icon: Icons.person_search_outlined,
-        title: texts.communitiesNobodyFound,
-      );
-    }
-    return CustomScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: [
-        ..._group(texts.communitiesTeamCount(team.length), team),
-        ..._group(texts.communitiesOthersCount(others.length), others),
-        ..._group(
-          texts.communitiesInvitedCount(invited.length),
-          invited,
+    return MemberGroups(
+      groups: [
+        (heading: texts.communitiesTeamCount, members: team, note: null),
+        (heading: texts.communitiesOthersCount, members: others, note: null),
+        (
+          heading: texts.communitiesInvitedCount,
+          members: invited,
           note: community.joinMode == JoinMode.open
               ? null
               : texts.communitiesInvitedKeys,
         ),
-        SliverPadding(
-          padding: EdgeInsets.only(
-            bottom: Gaps.xl + MediaQuery.paddingOf(context).bottom,
-          ),
-        ),
       ],
+      onChosen: (member) => openPage<void>(
+        context,
+        MemberPage(
+          communityId: communityId,
+          memberId: member.handle,
+          name: member.displayName,
+        ),
+      ),
     );
   }
-
-  List<Widget> _group(
-    String heading,
-    List<MemberEntry> members, {
-    String? note,
-  }) => members.isEmpty
-      ? const []
-      : [
-          SliverToBoxAdapter(child: ListHeading(text: heading)),
-          if (note != null) SliverToBoxAdapter(child: _Note(text: note)),
-          SliverList.separated(
-            itemCount: members.length,
-            itemBuilder: (context, index) {
-              final member = members[index];
-              return MemberRow(
-                key: Key('member.${member.handle}'),
-                member: member,
-                onTap: () => openPage<void>(
-                  context,
-                  MemberPage(
-                    communityId: communityId,
-                    memberId: member.handle,
-                    name: member.displayName,
-                  ),
-                ),
-              );
-            },
-            separatorBuilder: (context, index) => const ListRowDivider(),
-          ),
-        ];
-}
-
-/// An explanation below a heading of the list.
-class _Note extends StatelessWidget {
-  const _Note({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.s),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.bodySmall!
-          .copyWith(color: UsirColors.of(context).muted),
-    ),
-  );
 }

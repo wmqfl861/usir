@@ -339,6 +339,12 @@ abstract class ConversationLocalizations {
   /// **'{name} 的资料'**
   String conversationOpenMember(String name);
 
+  /// What screen readers say that a long press on the picture beside a message does.
+  ///
+  /// In zh, this message translates to:
+  /// **'提醒这个人'**
+  String get conversationMention;
+
   /// Beside the name of the owner of the community.
   ///
   /// In zh, this message translates to:
@@ -968,6 +974,30 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'最多 {max} 个字，现在多了 {over} 个。'**
   String conversationTooLong(int max, int over);
+
+  /// Above the field for writing, when the text mentions too many people to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多提醒 {max} 个人，现在多了 {over} 个。'**
+  String conversationTooMany(int max, int over);
+
+  /// What a message calls all members of a channel when it mentions them, after an @.
+  ///
+  /// In zh, this message translates to:
+  /// **'所有人'**
+  String get conversationEveryone;
+
+  /// Tick above the field for writing an announcement: the text begins with an @ and “conversationEveryone” then.
+  ///
+  /// In zh, this message translates to:
+  /// **'提醒全体成员'**
+  String get conversationMentionEveryone;
+
+  /// Below “conversationMentionEveryone” once it is ticked.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群端到端加密，设了免打扰的人不会收到提醒。'**
+  String get conversationMentionMuted;
 
   /// Above the field for writing: whose message the user answers.
   ///
