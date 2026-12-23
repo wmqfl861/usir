@@ -22,7 +22,6 @@ import re
 import subprocess
 import sys
 import threading
-import unicodedata
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -85,7 +84,8 @@ def check_code(value: dict[str, Any]) -> str:
 
 
 def key_file(key: dict[str, str], purpose: str, passphrase: str) -> str:
-    """The file of a key of the test vectors, made as README.md describes it."""
+    """The file of a key of the test vectors, made as README.md describes it. The passphrase
+    has no capitals, spaces or hyphens."""
     rest = {
         "format": "usir-signing-key-v1",
         "purpose": purpose,
@@ -115,15 +115,24 @@ def playwright() -> Iterator[Playwright]:
 
 
 @pytest.fixture(scope="session", params=os.environ.get("USIR_BROWSERS", "chromium").split(","))
-def browser(request: pytest.FixtureRequest, playwright: Playwright) -> Iterator[Browser]:
-    name = request.param
-    if name in ("firefox", "webkit"):
-        browser = getattr(playwright, name).launch()
-    elif name == "chromium" and INSTALLED.exists():
-        browser = playwright.chromium.launch(executable_path=INSTALLED)
+def browser_name(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
+def installed(name: str) -> dict[str, Any]:
+    """Where Playwright finds a browser that it did not install itself."""
+    if name == "chromium" and INSTALLED.exists():
+        return {"executable_path": INSTALLED}
+    return {"channel": "chrome" if name == "chromium" else name}
+
+
+@pytest.fixture(scope="session")
+def browser(browser_name: str, playwright: Playwright) -> Iterator[Browser]:
+    if browser_name in ("firefox", "webkit"):
+        browser = getattr(playwright, browser_name).launch()
     else:
-        browser = playwright.chromium.launch(channel="chrome" if name == "chromium" else name)
-    print(f"{name} {browser.version}")
+        browser = playwright.chromium.launch(**installed(browser_name))
+    print(f"{browser_name} {browser.version}")
     yield browser
     browser.close()
 
@@ -154,9 +163,11 @@ class Owner:
         page = self.page
         if not page.locator("details").get_attribute("open"):
             page.locator("details").evaluate("(details) => { details.open = true; }")
+        if page.is_visible("#another"):
+            page.click("#another")
         page.check(f'input[name="purpose"][value="{purpose}"]')
         page.check(f'input[name="spare"][value="{spare}"]')
-        passphrase = page.input_value("#new-passphrase")
+        passphrase = page.inner_text("#new-passphrase")
         with page.expect_download() as download:
             page.click("#create")
         file = self.folder / download.value.suggested_filename
@@ -247,12 +258,12 @@ def test_signatures(page: Page) -> None:
 
 def test_from_a_new_key_to_a_signature(owner: Owner) -> None:
     file, passphrase = owner.create()
-    assert re.fullmatch(r"usir-android-main-\d{4}-\d\d-\d\d\.json", file.name)
+    assert re.fullmatch(r"usir-android-main-\d{4}-\d\d-\d\d-\d{6}\.json", file.name)
     assert re.fullmatch(r"([a-hjkmnp-z2-9]{4}-){3}[a-hjkmnp-z2-9]{4}", passphrase)
     public_key = json.loads(file.read_text())["public_key"]
 
-    # As typed from paper.
-    opened = owner.open(file, f"  {passphrase} ")
+    # As somebody may type it from paper.
+    opened = owner.open(file, f"  {passphrase.upper().replace('-', ' ')} ")
     assert "打开了：签安卓 App 的版本，平时用的一把" in opened
     assert owner.page.input_value("#passphrase") == ""
     assert owner.page.input_value("#public-key") == public_key
@@ -292,7 +303,7 @@ def test_a_key_file_opens_without_the_page(owner: Owner) -> None:
     assert (data["format"], data["purpose"], data["spare"]) == ("usir-signing-key-v1", "server", True)
     assert (data["kdf"], data["rounds"], data["cipher"]) == ("PBKDF2-HMAC-SHA256", 2_000_000, "AES-256-GCM")
 
-    public_key = readme["open_key"](file, f" {passphrase}\n").public_key()
+    public_key = readme["open_key"](file, f" {passphrase.upper().replace('-', '')}\n").public_key()
     raw = public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     assert raw == b64url(data["public_key"])
     with pytest.raises(InvalidTag):
@@ -309,38 +320,59 @@ def test_the_vectors_of_server_releases(owner: Owner) -> None:
     assert {case["object"]["ctx"] for case in data["sign"]} == {"usir:server-release:v1", "usir:server-release-keys:v1"}
     for case in data["sign"]:
         file = owner.folder / f"{case['key']}.json"
-        file.write_text(key_file(keys[case["key"]], "server", "a passphrase"))
-        assert "打开了：签服务器的版本" in owner.open(file, "a passphrase")
+        file.write_text(key_file(keys[case["key"]], "server", "passphrase"))
+        assert "打开了：签服务器的版本" in owner.open(file, "passphrase")
         text = case["text"] if "text" in case else canonical(case["signed"]) + "\n"
         assert agree(owner.page, owner.sign(case["object"]), text.removesuffix("\n"), keys[case["key"]]["public_key"])
 
 
-def test_a_passphrase_of_ones_own(owner: Owner) -> None:
-    page = owner.page
-    page.locator("details").evaluate("(details) => { details.open = true; }")
-    page.fill("#new-passphrase", " 太短的口令 ")
-    page.click("#create")
-    expect(page.locator("#created")).to_have_text("口令至少 12 个字")
-    # Decomposed as macOS writes it, and composed as others do.
-    page.fill("#new-passphrase", unicodedata.normalize("NFD", "déjà vu 天黑请闭眼睛"))
-    with page.expect_download() as download:
-        page.click("#create")
-    file = owner.folder / "key.json"
-    download.value.save_as(file)
-    assert "打开了" in owner.open(file, unicodedata.normalize("NFC", "déjà vu 天黑请闭眼睛"))
-
-
 def test_every_key_gets_a_passphrase_of_its_own(owner: Owner) -> None:
-    (_, first), (_, second) = owner.create(spare="no"), owner.create(spare="yes")
-    assert first != second
+    """Which the page picks, and shows until the key is made: then the paper has to do."""
+    page = owner.page
+    seen = {owner.create(spare=spare)[1] for spare in ("no", "yes", "yes")}
+    assert len(seen) == 3
+    expect(page.locator("#new-passphrase")).to_be_hidden()
+    expect(page.locator("#create")).to_be_hidden()
+    expect(page.locator("#new-passphrase")).to_be_empty()
+    # Another choice asks for another key as well.
+    page.check('input[name="spare"][value="no"]')
+    expect(page.locator("#create")).to_be_visible()
+    expect(page.locator("#created")).to_be_empty()
+    assert page.inner_text("#new-passphrase") not in {"", *seen}
+
+
+def test_no_passphrase_gets_to_the_disk(browser_name: str, playwright: Playwright, tmp_path: Path) -> None:
+    """Browsers write down what is in the fields of a page, to show it again after a crash."""
+    if browser_name in ("firefox", "webkit"):
+        pytest.skip("under Playwright it writes nothing down")
+    profile = tmp_path / "profile"
+    # The old headless mode writes nothing down either.
+    options = {**installed(browser_name), "args": ["--headless=new"]}
+    with playwright.chromium.launch_persistent_context(profile, **options) as context:
+        page = context.new_page()
+        page.goto(SIGN_PAGE.as_uri())
+        owner = Owner(page, tmp_path)
+        file, passphrase = owner.create()
+        written = passphrase.upper().replace("-", " ")
+        assert "打开了" in owner.open(file, written)
+        public_key = page.input_value("#public-key")
+        page.goto("about:blank")
+        page.wait_for_timeout(4000)
+
+    def found(text: str) -> list[Path]:
+        forms = text.encode(), text.encode("utf-16-le")
+        return [f for f in profile.rglob("*") if f.is_file() and any(form in f.read_bytes() for form in forms)]
+
+    assert found(public_key), "the public key is in a field, so it is there"
+    assert found(passphrase) + found(passphrase.replace("-", "")) + found(written) == []
 
 
 def test_a_key_file_that_does_not_open(owner: Owner) -> None:
     owner.page.click("#open")
     expect(owner.page.locator("#opened")).to_have_text("先选密钥文件")
     file, passphrase = owner.create()
-    wrong = "打不开：口令不对（分大小写），或者密钥文件坏了"
-    assert owner.open(file, passphrase.upper()) == wrong
+    wrong = "打不开：口令不对，或者密钥文件坏了"
+    assert owner.open(file, passphrase[:-1]) == wrong
     changed = {**json.loads(file.read_text(encoding="utf-8")), "purpose": "server"}
     other = owner.folder / "other.json"
     other.write_text(json.dumps(changed))
