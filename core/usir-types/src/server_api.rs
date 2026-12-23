@@ -214,10 +214,11 @@ pub trait ServerApi: Send + Sync {
     /// `USIR_AUTH_KEY_SUPERSEDED`, `USIR_AUTH_KEY_NOT_REGISTERED` (with
     /// `login_only`) and `M_USER_DEACTIVATED`. For a new account also with
     /// `USIR_AUTH_METHOD_DISABLED`, `USIR_AUTH_CHALLENGE_REQUIRED`,
-    /// `USIR_AUTH_CHALLENGE_INVALID`, `USIR_AUTH_INVITE_CODE_REQUIRED` and
-    /// `USIR_AUTH_INVITE_CODE_INVALID`: the server looks at these before it
-    /// uses the signature up, so the same one can be sent again with what was
-    /// missing.
+    /// `USIR_AUTH_INVITE_CODE_REQUIRED` and `USIR_AUTH_INVITE_CODE_INVALID`:
+    /// the server looks at these before it uses the signature up, so the same
+    /// one can be sent again with what was missing. It looks at the answer to
+    /// the puzzle after that: `USIR_AUTH_CHALLENGE_INVALID` takes another
+    /// [`Self::key_challenge`] and signature as well as another puzzle.
     async fn verify_key(&self, login: &KeyLogin) -> Result<LoginResult> {
         let _ = login;
         Err(UsirError::unsupported("verify_key"))

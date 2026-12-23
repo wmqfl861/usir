@@ -274,6 +274,36 @@ fn puzzles_become_harder() {
     });
 }
 
+/// The server looks at the answer to the puzzle after it has used the
+/// signature up.
+#[test]
+fn a_wrong_answer_uses_the_signature_up() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let server = h.server.api(None);
+        let key = h.key();
+        let challenge = server.key_challenge(None).await.unwrap();
+        let mut login = KeyLogin {
+            public_key: key.public_key(),
+            user_id: None,
+            signature: key.sign_login(&challenge.challenge).await,
+            login_only: false,
+            answer: Some(solve(&server.challenge(LoginMethod::Email).await.unwrap())),
+            invite_code: None,
+        };
+        let refused = server.verify_key(&login).await;
+        assert_eq!(refusal(refused).1, USIR_AUTH_CHALLENGE_INVALID);
+
+        login.answer = Some(solve(&server.challenge(LoginMethod::Key).await.unwrap()));
+        let refused = server.verify_key(&login).await;
+        assert_eq!(refusal(refused).1, USIR_AUTH_KEY_SIGNATURE_INVALID);
+        let challenge = server.key_challenge(None).await.unwrap();
+        login.signature = key.sign_login(&challenge.challenge).await;
+        // The answer was not looked at the second time.
+        server.verify_key(&login).await.unwrap();
+    });
+}
+
 #[test]
 fn the_network_loses_requests_and_answers() {
     block_on(async {
