@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
 import '../design/design.dart';
+import '../features/backup/l10n/backup_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/preview_page.dart';
 import '../features/messages/person_page.dart';
+import '../features/moving/l10n/moving_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import 'core_scope.dart';
 import 'navigation.dart';
@@ -18,6 +20,10 @@ import 'website.dart';
 abstract final class LinkErrorCodes {
   /// It is one of ours, but not complete or not right.
   static const malformed = 'USIR_LINK_MALFORMED';
+
+  /// It is the QR code of a new phone whose app is newer or older than this
+  /// one.
+  static const newerVersion = 'USIR_LINK_NEWER_VERSION';
 }
 
 /// The page that shows what [link], the text of a link or a QR code, is
@@ -91,7 +97,10 @@ Future<void> followLink(
       await tell(
         context,
         title: texts.scanMigrationTitle,
-        text: texts.scanMigrationText,
+        text: texts.scanMigrationText(
+          BackupLocalizations.of(context).backupTitle,
+          MovingLocalizations.of(context).movingSend,
+        ),
       );
     // The answer of a login service, for the page that waits for it, if any
     // does (`OpenedLinks`).

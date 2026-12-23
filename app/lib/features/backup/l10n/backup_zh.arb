@@ -600,5 +600,9 @@
   "backupUnknownDeleted": "这个账号已经注销了，聊天记录没有地方可以导入。",
   "@backupUnknownDeleted": {
     "description": "Below backupUnknown: the account of the file is on this phone, and has been deleted on its server"
+  },
+  "backupBringOver": "用备份文件，或者从服务器恢复",
+  "@backupBringOver": {
+    "description": "Subtitle of the row that leads to the page about bringing messages over: the ways that are there."
   }
 }

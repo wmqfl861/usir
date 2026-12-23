@@ -60,7 +60,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String get movingNone => '这些办法都没有了';
 
   @override
-  String get movingNoneText => '重新设置加密，从现在开始用';
+  String get movingNoneText => '重新设置加密，从现在开始用。';
 
   @override
   String get movingCame => '带过来了。还缺什么的话，再用另一种办法补上。';
@@ -400,4 +400,214 @@ class MovingLocalizationsZh extends MovingLocalizations {
 
   @override
   String get movingVerify => '核对图案';
+
+  @override
+  String get movingPhone => '从旧手机直接传';
+
+  @override
+  String get movingPhoneText => '两台手机放在一起，聊天记录和密钥全都过来。';
+
+  @override
+  String get movingSend => '传到新手机';
+
+  @override
+  String get movingSendText => '两台手机放在一起，把聊天记录和密钥全都传过去';
+
+  @override
+  String get movingShow => '用旧手机扫这个码';
+
+  @override
+  String movingShowText(String strip, String button) {
+    return '两台手机连同一个 Wi-Fi。在旧手机上打开 U社，点最上面的“$strip”，再点“$button”。';
+  }
+
+  @override
+  String get movingShowCode => '给旧手机扫的二维码';
+
+  @override
+  String get movingShowAgain => '刚才没有连上。这是新的码，再扫一次。';
+
+  @override
+  String get movingThisPhone => '这台手机的编号';
+
+  @override
+  String get movingThisPhoneText => '旧手机扫完会显示同样的编号。这个码只给自己的旧手机扫。';
+
+  @override
+  String get movingConnecting => '正在连接';
+
+  @override
+  String get movingConnectingOld => '正在连接旧手机';
+
+  @override
+  String get movingConnectingNew => '正在连接新手机';
+
+  @override
+  String get movingDigits => '在新手机上输入这六位数字';
+
+  @override
+  String get movingDigitsText => '新手机靠它认出这台手机。只输到你手里的那一台上，不要告诉别人。';
+
+  @override
+  String get movingEnter => '输入旧手机上的六位数字';
+
+  @override
+  String get movingEnterText => '它们现在就在旧手机的屏幕上。';
+
+  @override
+  String get movingEnterField => '六位数字';
+
+  @override
+  String get movingEnterWrong => '不对。再看一眼旧手机的屏幕。';
+
+  @override
+  String get movingNoDigits => '旧手机上没有数字？';
+
+  @override
+  String get movingNoDigitsText => '那连上来的就不是它，可能有人在冒充。马上停下。';
+
+  @override
+  String get movingNoDigitsGo => '没有数字，停下';
+
+  @override
+  String get movingComing => '正在传过来';
+
+  @override
+  String get movingGoing => '正在传过去';
+
+  @override
+  String get movingStayBoth => '传完以前，两台手机都停在这一页，不要锁屏，也不要分开太远。';
+
+  @override
+  String get movingAllHere => '都过来了';
+
+  @override
+  String movingAllHereText(int messages, int conversations) {
+    return '$messages 条消息，来自 $conversations 个聊天和频道。';
+  }
+
+  @override
+  String get movingAllSent => '都传过去了';
+
+  @override
+  String movingAllSentText(String button) {
+    return '接着在新手机上点“$button”，这台手机就会退出登录。这里的聊天记录还留着，只能看。';
+  }
+
+  @override
+  String movingLeftOut(int count) {
+    return '有 $count 条读不出来，没有传。别的都在。';
+  }
+
+  @override
+  String get movingUpdate => '还有这一版 App 读不了的内容';
+
+  @override
+  String get movingUpdateText => '先不要开始使用：更新这台手机上的 App，再从旧手机传一次。';
+
+  @override
+  String get movingStopped => '已经停下';
+
+  @override
+  String get movingStoppedText => '什么都没有传。';
+
+  @override
+  String get movingStoppedPart => '已经到新手机上的会留着，再来一次只传还缺的。';
+
+  @override
+  String get movingBroken => '传到一半断了';
+
+  @override
+  String get movingBrokenText => '两台手机上什么都没有丢。再来一次，只传还缺的。';
+
+  @override
+  String get movingFar => '两台手机连不上';
+
+  @override
+  String get movingFarText =>
+      '把它们连到同一个 Wi-Fi，再扫一次。有的 Wi-Fi 不让手机互相连接，比如酒店里的：换一个网络，或者改用备份文件。';
+
+  @override
+  String get movingRefusedNew => '没有连上旧手机';
+
+  @override
+  String get movingRefusedNewText => '连上来的不是它，或者六位数字输错了三次。可能有人在冒充它。什么都没有带过来。';
+
+  @override
+  String get movingRefusedOld => '新手机没有接受';
+
+  @override
+  String get movingRefusedOldText => '六位数字输错了三次，或者连上的不是正在登录的那台手机。什么都没有传过去。';
+
+  @override
+  String get movingRefusedGo => '换一个网络再来，或者改用备份文件。';
+
+  @override
+  String get movingFailed => '没有传成';
+
+  @override
+  String movingScanText(String way) {
+    return '在新手机上登录这个账号，选“$way”，再扫它屏幕上的码。两台手机连同一个 Wi-Fi。';
+  }
+
+  @override
+  String get movingScanMissing => '换手机可以改用备份文件。';
+
+  @override
+  String get movingScanAgain => '再扫一次';
+
+  @override
+  String get movingOtherPhone => '这不是正在登录的那台手机';
+
+  @override
+  String get movingOtherPhoneText => '先在新手机上登录这个账号，再扫它屏幕上的码。什么都没有传出去。';
+
+  @override
+  String get movingVersions => '两台手机上的 App 版本不一样';
+
+  @override
+  String get movingVersionsText => '把两台都更新到最新版，再扫一次。';
+
+  @override
+  String get movingNotCode => '这不是新手机上的码';
+
+  @override
+  String get movingNotCodeText => '这里只扫自己的新手机屏幕上的那一个。';
+
+  @override
+  String get movingSendAsk => '全都传给这台手机？';
+
+  @override
+  String movingSendAskText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。',
+      'other': '全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get movingNewPhone => '新手机的编号';
+
+  @override
+  String get movingNewPhoneText => '和新手机屏幕上的编号一样，才是那一台。';
+
+  @override
+  String get movingSendCalled => '有人叫你来扫码？';
+
+  @override
+  String get movingSendCalledText =>
+      '没有人有理由让你在这里扫码，说是为了“取消登录”也一样：让你扫的人想拿走你的全部聊天记录。新手机必须在你自己手里。';
+
+  @override
+  String get movingSendGo => '它在我手里，开始传';
+
+  @override
+  String get movingSendReason => '把聊天记录和密钥传到新手机';
+
+  @override
+  String get movingLocalNetwork => '“本地网络”打开了吗？';
+
+  @override
+  String get movingLocalNetworkText => '没有这个权限，iPhone 连不到旁边的手机。在手机的设置里打开。';
 }

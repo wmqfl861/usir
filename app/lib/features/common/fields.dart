@@ -100,6 +100,7 @@ class CodeField extends StatelessWidget {
     required this.controller,
     required this.label,
     this.length = 6,
+    this.isFromMessage = true,
     this.error,
     this.enabled = true,
     this.onCompleted,
@@ -113,6 +114,10 @@ class CodeField extends StatelessWidget {
 
   /// How many digits the code has.
   final int length;
+
+  /// Whether the code comes in a message, from which the phone can fill it
+  /// in.
+  final bool isFromMessage;
 
   /// What is wrong with it.
   final String? error;
@@ -129,7 +134,7 @@ class CodeField extends StatelessWidget {
       controller: controller,
       enabled: enabled,
       autofocus: true,
-      autofillHints: const [AutofillHints.oneTimeCode],
+      autofillHints: isFromMessage ? const [AutofillHints.oneTimeCode] : null,
       keyboardType: TextInputType.number,
       inputFormatters: [
         FilteringTextInputFormatter.digitsOnly,

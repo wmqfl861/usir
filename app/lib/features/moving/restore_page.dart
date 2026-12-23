@@ -97,9 +97,9 @@ class _RestorePageState extends State<RestorePage> {
         builder: (context, _) {
           final texts = MovingLocalizations.of(context);
           if (_restore.isUnderWay) {
-            return TransferPage(
+            return TransferPage.ofTask(
+              _restore,
               heading: texts.movingRestoring,
-              task: _restore,
               countsBytes: false,
             );
           }
@@ -244,9 +244,9 @@ class _RecoverySecretPageState extends State<RecoverySecretPage> {
     builder: (context, _) {
       final texts = MovingLocalizations.of(context);
       if (_restore.isUnderWay) {
-        return TransferPage(
+        return TransferPage.ofTask(
+          _restore,
           heading: texts.movingRestoring,
-          task: _restore,
           countsBytes: false,
         );
       }

@@ -187,5 +187,13 @@
   "commonNoBrowser": "手机上没有能打开网页的 App，请用别的设备打开这个地址",
   "@commonNoBrowser": {
     "description": "Title of the dialog with the address of a web page that this phone cannot open."
+  },
+  "commonOpenSettings": "打开手机的设置",
+  "@commonOpenSettings": {
+    "description": "Button that opens the app's page in the settings of the phone, where the user gives it a permission"
+  },
+  "commonNoSettings": "打不开手机的设置，请自己到设置里找到 U社。",
+  "@commonNoSettings": {
+    "description": "After commonOpenSettings, when the settings did not open"
   }
 }

@@ -126,6 +126,28 @@ void main() {
     expect(system.openedCamera, isNull);
   });
 
+  testWidgets('gives the same code again after another page', (tester) async {
+    final (page, system) = await _show(tester);
+    system.showCode('one');
+    // The page works on it, and goes on to the next one.
+    page.setActive(active: false);
+    final navigator = Navigator.of(page.context)
+      ..push(MaterialPageRoute<void>(builder: (context) => const Scaffold()));
+    await settle(tester);
+    navigator.pop();
+    page.setActive(active: true);
+    await tester.pump();
+    // As after any other break: the user gets a moment, and need not move.
+    for (var i = 0; i < 3; i++) {
+      system.showCode('one');
+      expect(page.codes, ['one']);
+      await tester.pump(CodeScanner.rest ~/ 3);
+    }
+    await tester.pump(const Duration(milliseconds: 10));
+    system.showCode('one');
+    expect(page.codes, ['one', 'one']);
+  });
+
   testWidgets('says when the user does not allow the camera', (tester) async {
     final (page, system) = await _show(tester, camera: CameraState.notAllowed);
     expect(find.text('U社 还不能使用相机'), findsOneWidget);

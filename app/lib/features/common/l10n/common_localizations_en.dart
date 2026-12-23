@@ -164,4 +164,11 @@ class CommonLocalizationsEn extends CommonLocalizations {
   @override
   String get commonNoBrowser =>
       'No app on this phone opens web pages. Open this address on another device';
+
+  @override
+  String get commonOpenSettings => 'Open the phone’s settings';
+
+  @override
+  String get commonNoSettings =>
+      'The settings didn’t open. Look for U社 in the phone’s settings.';
 }

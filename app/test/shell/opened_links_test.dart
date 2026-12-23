@@ -59,7 +59,7 @@ void main() {
 
     // Somebody may want the user to send everything to their phone.
     await _openLink(tester, migration);
-    expect(find.text('请在旧手机的迁移页面里扫码。'), findsOneWidget);
+    expect(find.textContaining('要用旧手机来扫'), findsOneWidget);
     await tapOn(tester, key('dialog.ok'));
 
     // The answer to a login that is over.

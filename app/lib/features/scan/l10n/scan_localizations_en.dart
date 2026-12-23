@@ -29,13 +29,6 @@ class ScanLocalizationsEn extends ScanLocalizations {
       'Scanning needs the camera. Allow it in the phone’s settings. The picture is only used to find QR codes: it is not kept or sent to anyone.';
 
   @override
-  String get scanOpenSettings => 'Open the phone’s settings';
-
-  @override
-  String get scanNoSettings =>
-      'The settings didn’t open. Look for U社 in the phone’s settings.';
-
-  @override
   String get scanBusyTitle => 'The camera didn’t start';
 
   @override
@@ -85,8 +78,9 @@ class ScanLocalizationsEn extends ScanLocalizations {
   String get scanMigrationTitle => 'This QR code is for moving to a new phone';
 
   @override
-  String get scanMigrationText =>
-      'Scan it on the old phone, on the page for moving.';
+  String scanMigrationText(String page, String button) {
+    return 'To move to that phone, scan it with the old one: under “Me”, open “$page” and tap “$button”.';
+  }
 
   @override
   String get scanWebTitle => 'Open this web page?';
