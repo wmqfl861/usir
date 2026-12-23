@@ -10,6 +10,8 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/read_only_page.dart';
 import '../common/common.dart';
+import '../keys/l10n/keys_localizations.dart';
+import '../keys/replace_key_page.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_value.dart';
 import 'remove_device.dart';
@@ -155,13 +157,21 @@ class _NewPhonePageState extends State<NewPhonePage> {
   /// gave up. Whoever that was can still try again.
   Widget _isOver(BuildContext context, LoginIdentity login) {
     final texts = SecurityLocalizations.of(context);
+    final isKeyIdentity = login is LoginIdentity_Key;
     return StepPage(
       heading: texts.securityNewPhoneOver,
       intro: texts.securityNewPhoneOverText,
       actions: [
+        if (isKeyIdentity)
+          UsirButton(
+            key: const Key('newPhone.replaceKey'),
+            label: KeysLocalizations.of(context).keysReplace,
+            onPressed: () => openPage<void>(context, const ReplaceKeyPage()),
+          ),
         UsirButton(
           key: const Key('newPhone.done'),
           label: CommonLocalizations.of(context).commonDone,
+          rank: isKeyIdentity ? ButtonRank.plain : ButtonRank.primary,
           onPressed: () => closePage(context),
         ),
       ],

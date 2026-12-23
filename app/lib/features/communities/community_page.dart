@@ -2,13 +2,16 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../messages/chat_actions.dart';
 import 'channels_page.dart';
+import 'community_texts.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'outside_page.dart';
@@ -32,17 +35,20 @@ class CommunityPage extends StatefulWidget {
 class _CommunityPageState extends State<CommunityPage> {
   final _join = UserAction();
   final _leave = UserAction();
+  final _block = UserAction();
 
   @override
   void dispose() {
     _join.dispose();
     _leave.dispose();
+    _block.dispose();
     super.dispose();
   }
 
   Future<void> _onAccept() async {
     final communities = CoreScope.of(context).communities();
     _leave.clear();
+    _block.clear();
     await _join.run(
       () => communities.joinCommunity(communityId: widget.communityId),
     );
@@ -62,6 +68,24 @@ class _CommunityPageState extends State<CommunityPage> {
     closePage(context);
   }
 
+  /// Blocks first: who sent the invitation is known only for as long as it
+  /// is there.
+  Future<void> _onBlock(CommunityInviter inviter) async {
+    _join.clear();
+    _leave.clear();
+    final blocked = await blockAccount(
+      context,
+      _block,
+      ChatTarget.member(
+        communityId: widget.communityId,
+        memberId: inviter.handle,
+      ),
+      name: inviterName(context, inviter),
+      also: CommunitiesLocalizations.of(context).communitiesBlockInviterText,
+    );
+    if (blocked && await _out() && mounted) closePage(context);
+  }
+
   Future<void> _onWithdraw() async {
     final texts = CommunitiesLocalizations.of(context);
     final sure = await confirm(
@@ -79,6 +103,7 @@ class _CommunityPageState extends State<CommunityPage> {
     if (!mounted) return false;
     final communities = CoreScope.of(context).communities();
     _join.clear();
+    _block.clear();
     return _leave.run(
       () => communities.leaveCommunity(communityId: widget.communityId),
     );
@@ -95,8 +120,10 @@ class _CommunityPageState extends State<CommunityPage> {
               readOnly: readOnly,
               join: _join,
               leave: _leave,
+              block: _block,
               onAccept: _onAccept,
               onDecline: _onDecline,
+              onBlock: _onBlock,
               onWithdraw: _onWithdraw,
             ),
           ),

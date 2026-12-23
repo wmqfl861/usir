@@ -876,5 +876,9 @@
         "type": "String"
       }
     }
+  },
+  "accountNoticeKeyReplacement": "密钥换到一半，发不了加密的消息",
+  "@accountNoticeKeyReplacement": {
+    "description": "At the top of the tabs: replacing the key of the account has stopped half way. A tap goes on"
   }
 }
