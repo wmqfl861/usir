@@ -62,7 +62,7 @@ choose() {
 
 # Chooses the first two of the pictures that a dialog shows.
 choose_two_pictures() {
-  local at=() place
+  local at=() place finish='(add|done)( \([0-9]+\))?'
   until_true 30 not_in_front "$package/" || fail 'no dialog'
   for _ in $(seq 20); do
     mapfile -t at <<<"$(places "$a_picture")"
@@ -76,12 +76,14 @@ choose_two_pictures() {
     touch "${place[@]}"
   else
     # The older dialog lets the user choose several once they have held one.
+    # What it calls "Done" there drops the choice.
     hold "${place[@]}"
+    finish='open|select'
   fi
   sleep 1
   read -ra place <<<"${at[1]}"
   touch "${place[@]}"
-  choose '(add|done|select|open)( \([0-9]+\))?'
+  choose "$finish"
 }
 
 # The color in the middle of the screen, as in "00ff00". Up to Android 11 the
@@ -129,7 +131,15 @@ put_picture() {
   until_true 60 timeout 60 "$adb" -s "$serial" push "$file" "$pictures/$2" </dev/null >/dev/null 2>&1 ||
     fail 'the picture is not on the phone'
   rm "$file"
-  shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$2" >/dev/null
+  until_true 60 lists_picture "$2" || fail 'the phone does not list the picture'
+}
+
+# lists_picture <name>: whether the phone knows of it. It has to be told, and
+# just after its start it can miss that.
+lists_picture() {
+  shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$pictures/$1" >/dev/null
+  sleep 1
+  grep -qF "_display_name=$1" <<<"$(shell 'content query --uri content://media/external/images/media --projection _display_name')"
 }
 
 # The system holds this lock while a window keeps the screen on.

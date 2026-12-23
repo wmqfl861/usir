@@ -41,6 +41,9 @@ internal class FileDialogs(private val activity: Activity) {
     /** What is to happen once the user has chosen, while a dialog is open. */
     private var waiting: Waiting? = null
 
+    /** Which dialog that is: [REQUEST] or the number after it. */
+    private var open = 0
+
     private val files get() = activity.contentResolver
 
     /** Copies a file of the user's to [to] and answers with its name, or with null. */
@@ -107,7 +110,8 @@ internal class FileDialogs(private val activity: Activity) {
         resultCode: Int,
         data: Intent?,
     ): Boolean {
-        if (requestCode != REQUEST) return false
+        if (requestCode !in REQUEST..REQUEST + 1) return false
+        if (requestCode != open) return true
         val waiting = waiting ?: return true
         this.waiting = null
         val chosen = if (resultCode == Activity.RESULT_OK) chosen(data) else emptyList()
@@ -140,10 +144,13 @@ internal class FileDialogs(private val activity: Activity) {
         vararg dialogs: Intent,
     ) {
         if (waiting != null) return next.result.success(next.closed)
-        for (dialog in dialogs) {
+        for ((at, dialog) in dialogs.withIndex()) {
             try {
-                activity.startActivityForResult(dialog, REQUEST)
+                // Each has its own number: for one that the phone does not have, the system also
+                // sends the answer of a user who has closed it.
+                activity.startActivityForResult(dialog, REQUEST + at)
                 waiting = next
+                open = REQUEST + at
                 return
             } catch (_: ActivityNotFoundException) {
                 // Then the next one.
