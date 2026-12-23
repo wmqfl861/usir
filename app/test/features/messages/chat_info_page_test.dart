@@ -8,6 +8,8 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/features/messages/chat_info_page.dart';
+import 'package:usir_app/features/messages/choose_peer_page.dart';
+import 'package:usir_app/features/messages/contact_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 
 import '../../support/page_goldens.dart';
@@ -68,6 +70,31 @@ void main() {
     page: () => _page,
     core: () => signedIn(SilentChats()),
   );
+
+  testWidgets('opens what the phone knows about the peer', (tester) async {
+    await pumpPage(tester, signedIn(MockChatsApi(chats: [chatWith()])), _page);
+    await tapOn(tester, key('info.identity'));
+    expect(find.byType(ContactPage), findsOneWidget);
+
+    // It has no peer yet.
+    await pumpPage(
+      tester,
+      signedIn(
+        MockChatsApi(
+          chats: [
+            chatWith(
+              name: null,
+              user: null,
+              alerts: [ChatAlert.peerChoiceNeeded],
+            ),
+          ],
+        ),
+      ),
+      _page,
+    );
+    await tapOn(tester, key('info.identity'));
+    expect(find.byType(ChoosePeerPage), findsOneWidget);
+  });
 
   testWidgets('each setting can be on, off or as the default', (tester) async {
     final chats = MockChatsApi(chats: [chatWith()], hideIpByDefault: true);
@@ -196,6 +223,9 @@ void main() {
       signedIn(chats, phase: SessionPhase.readOnly),
       _page,
     );
+    // This one would ask the servers.
+    await tapOn(tester, key('info.identity'));
+    expect(find.byType(ContactPage), findsNothing);
     for (final row in ['neverServer', 'hideIp', 'block', 'delete']) {
       await tapOn(tester, key('info.$row'));
       expect(agree, findsNothing, reason: row);

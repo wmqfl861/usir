@@ -807,6 +807,414 @@ abstract class MessagesLocalizations {
   /// **'已撤回请求'**
   String get messagesWithdrawnToast;
 
+  /// Title of the page that says whether the phone can be sure who somebody is, and the row that opens it.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份'**
+  String get messagesContact;
+
+  /// Explains messagesContact in the row that opens the page.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机凭什么认出对方，当面怎样核对'**
+  String get messagesContactRow;
+
+  /// On the page of messagesContact: the user scanned the QR code on the phone of the contact.
+  ///
+  /// In zh, this message translates to:
+  /// **'当面核对过'**
+  String get messagesContactVerified;
+
+  /// Explains messagesContactVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'你扫过对方手机上的二维码，和服务器给出的身份一致。'**
+  String get messagesContactVerifiedText;
+
+  /// Below what the phone knows about the identity of a contact, while nothing is wrong with it.
+  ///
+  /// In zh, this message translates to:
+  /// **'以后这个身份变了，手机会提醒你。'**
+  String get messagesContactWatch;
+
+  /// On the page of messagesContact: the identity passed its check, but the user has not verified it in person.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有发现问题'**
+  String get messagesContactFine;
+
+  /// Explains messagesContactFine for a regular account.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方是谁，现在只有服务器说了算。见面时扫一下对方手机上的二维码，就能确定服务器说的是真的。'**
+  String get messagesContactFineText;
+
+  /// Explains messagesContactFine for a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方用自己的密钥证明了这个身份。可是手机不知道拿着密钥的是不是你认识的那个人，见面时扫一下对方手机上的二维码就能确定。'**
+  String get messagesContactFineKey;
+
+  /// Explains messagesContactFine for an account of another kind of server.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是 U社 的账号。对方是谁只有它的服务器能说明，手机核对不了。'**
+  String get messagesContactFineOther;
+
+  /// On the page of messagesContact: nothing can be encrypted to the contact yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方还没有设置好加密'**
+  String get messagesContactNotSetUp;
+
+  /// Explains messagesContactNotSetUp.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在什么都发不过去。对方登录以后，App 会自己设好，不用你做什么。'**
+  String get messagesContactNotSetUpText;
+
+  /// On the page of messagesContact: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的加密身份变了'**
+  String get messagesContactReset;
+
+  /// Explains messagesContactReset for an account that its server vouches for.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能是对方重新设置了加密，比如丢了手机又没有备份。也可能是对方的服务器换上了自己的一份。这两种情况在手机上看起来一样。'**
+  String get messagesContactResetText;
+
+  /// Explains messagesContactReset for a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能是对方重新设置了加密，比如丢了手机。新的身份有对方的密钥证明，不会是服务器换的，但是拿到对方密钥的人也换得了。'**
+  String get messagesContactResetKey;
+
+  /// On the page of messagesContact: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方换了身份密钥'**
+  String get messagesContactKeyReplaced;
+
+  /// Explains messagesContactKeyReplaced.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的密钥证明了新的这一把。可能是对方自己换的，也可能是拿到旧密钥的人换的。这两种情况在手机上看起来一样。'**
+  String get messagesContactKeyReplacedText;
+
+  /// On the page of messagesContact: a warning. The phone knows this key identity from another account.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方用了另一个账号'**
+  String get messagesContactOtherAccount;
+
+  /// Explains messagesContactOtherAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的手机认识这个密钥身份，不过是在另一个账号上。可能是对方换了服务器，也可能是拿到对方密钥的人在这台服务器上注册的。这两种情况在手机上看起来一样。'**
+  String get messagesContactOtherAccountText;
+
+  /// Follows messagesContactOtherAccountText when the phone could not check the other account again.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的那个账号现在查不到。对方要是在那边换过密钥，这里看不出来。'**
+  String get messagesContactOtherUnchecked;
+
+  /// Advice after the identity of a contact changed that the user had verified in person.
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的身份是你当面核对过的，最好再见一次面，扫对方手机上新的二维码。'**
+  String get messagesContactMeetAgain;
+
+  /// Advice after the identity of a contact changed.
+  ///
+  /// In zh, this message translates to:
+  /// **'先当面或者打电话问一问，不要在聊天里问：在那里回答你的，就是拿着新身份的人。确认之前，什么都不会发给对方。'**
+  String get messagesContactAsk;
+
+  /// On the page of messagesContact: a warning after the chats were restored from the server only.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有在这部手机上确认过'**
+  String get messagesContactUnconfirmed;
+
+  /// Explains messagesContactUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。'**
+  String get messagesContactUnconfirmedText;
+
+  /// Advice below messagesContactUnconfirmedText.
+  ///
+  /// In zh, this message translates to:
+  /// **'最好当面扫对方手机上的二维码，也可以打电话问清楚再确认。确认之前，什么都不会发给对方。'**
+  String get messagesContactUnconfirmedAsk;
+
+  /// On the page of messagesContact: passes by itself.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方正在更换密钥'**
+  String get messagesContactUpdating;
+
+  /// Explains messagesContactUpdating.
+  ///
+  /// In zh, this message translates to:
+  /// **'一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。'**
+  String get messagesContactUpdatingText;
+
+  /// On the page of messagesContact: a key identity whose app has not published the proof yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方还拿不出身份证明'**
+  String get messagesContactUnproven;
+
+  /// Explains messagesContactUnproven.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方用的是密钥身份，应该由对方自己的密钥来证明，可是对方的服务器拿不出这份证明。'**
+  String get messagesContactUnprovenText;
+
+  /// Advice below messagesContactUnprovenText.
+  ///
+  /// In zh, this message translates to:
+  /// **'先当面扫对方手机上的二维码，才能和对方私聊，或者邀请对方进社群。对方的 App 联网以后会补上证明，也可以过一会儿再来看。'**
+  String get messagesContactUnprovenAsk;
+
+  /// Below messagesContactUnprovenText when the user verified the contact in person.
+  ///
+  /// In zh, this message translates to:
+  /// **'你当面核对过，所以可以照常聊天。'**
+  String get messagesContactUnprovenVerified;
+
+  /// On the page of messagesContact: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'看不懂对方的身份证明'**
+  String get messagesContactUpdateNeeded;
+
+  /// Explains messagesContactUpdateNeeded.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能对方的 App 比你的新，也可能有人改动过这份证明。请先把 U社 更新到最新版本，再来看一次。'**
+  String get messagesContactUpdateNeededText;
+
+  /// On the page of messagesContact: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的密钥泄露过'**
+  String get messagesContactKeyLeaked;
+
+  /// Explains messagesContactKeyLeaked.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方以前的一把密钥换成了两把不同的，说明别人也拿到过它。你的手机以前认识的那个身份，也不一定是对方的。'**
+  String get messagesContactKeyLeakedText;
+
+  /// On the page of messagesContact: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份没有通过核对'**
+  String get messagesContactNotRight;
+
+  /// Explains messagesContactNotRight.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给出的身份证明不对：可能缺了一部分，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。'**
+  String get messagesContactNotRightText;
+
+  /// Advice below the warnings that only verifying in person ends.
+  ///
+  /// In zh, this message translates to:
+  /// **'请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。'**
+  String get messagesContactScan;
+
+  /// On the page that a link opens: a warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'链接和服务器说的不一样'**
+  String get messagesContactLink;
+
+  /// Explains messagesContactLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'链接里的身份，和服务器给出的不是同一个。可能链接是旧的，也可能链接或者服务器是假的。请向对方要一个新的链接，或者当面扫对方手机上的二维码。'**
+  String get messagesContactLinkText;
+
+  /// A fixed identifier of what is wrong with the identity of a contact, below the warning.
+  ///
+  /// In zh, this message translates to:
+  /// **'反馈问题时请写上：{detail}'**
+  String messagesContactDetail(String detail);
+
+  /// Button that accepts the identity of a contact as it is now.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认是对方'**
+  String get messagesContactConfirm;
+
+  /// Title of the question before the identity of a contact is accepted.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认这就是对方？'**
+  String get messagesContactConfirmTitle;
+
+  /// Explains messagesContactConfirmTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认以后，消息会发给现在的这个身份。还没有当面或者打电话问过，就先不要确认。'**
+  String get messagesContactConfirmText;
+
+  /// Shown for a moment after the user accepted the identity of a contact.
+  ///
+  /// In zh, this message translates to:
+  /// **'已确认'**
+  String get messagesContactConfirmed;
+
+  /// Error: the user confirmed an identity that is not the present one any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'你看的时候，对方的身份又变了。下面是现在的情况，请重新看一遍。'**
+  String get messagesContactChangedAgain;
+
+  /// Error: there is nothing the user could confirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个身份不能直接确认，要当面扫码核对。'**
+  String get messagesContactNotConfirmable;
+
+  /// Error on the page of messagesContact.
+  ///
+  /// In zh, this message translates to:
+  /// **'查不到这个账号，或者这部手机还没有核对过对方。'**
+  String get messagesContactGone;
+
+  /// Error on the page of messagesContact. The placeholder says why.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在查不到对方的身份。这不说明对方有什么问题。{reason}'**
+  String messagesContactUnknown(String reason);
+
+  /// Button at the alert of a private chat that opens the page of messagesContact.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看并确认'**
+  String get messagesContactCheck;
+
+  /// Button at the alert of a private chat that opens the page of messagesContact.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看原因'**
+  String get messagesContactWhy;
+
+  /// Button at the alert of a private chat that came back from the server with more than one other account, and the title of the page that it opens.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择对方'**
+  String get messagesChoose;
+
+  /// At the top of the page for choosing the peer of a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊是从服务器恢复的，手机分不出你原来在和哪个账号聊。名字是账号自己起的，谁都可以叫一样的名字，请看清账号 ID。最好先当面扫对方手机上的二维码。'**
+  String get messagesChooseText;
+
+  /// Title of the question after the user chose the peer of a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认这个账号是对方？'**
+  String get messagesChooseTitle;
+
+  /// Explains messagesChooseTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'{account}\n\n选定以后，这段私聊只和这个账号继续，不能再改。选错了，消息就会发给别人。'**
+  String messagesChooseConfirmText(String account);
+
+  /// Button that confirms messagesChooseTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'是对方'**
+  String get messagesChooseConfirm;
+
+  /// Shown for a moment after the user chose the peer of a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'已选定，可以继续聊了'**
+  String get messagesChosen;
+
+  /// Error: the account that the user chose left the chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号已经不在这段私聊里了。'**
+  String get messagesChooseGone;
+
+  /// Shown on the page for choosing the peer of a private chat when there is nothing to choose any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方已经选定了'**
+  String get messagesChooseSettled;
+
+  /// Title of the page that the link or QR code of a person opens.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get messagesPerson;
+
+  /// Row with the name of the server that an account is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器'**
+  String get messagesPersonServer;
+
+  /// Title of the question before the app asks the server of somebody whose link the user opened.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方在别的服务器上'**
+  String get messagesPersonAsk;
+
+  /// Explains messagesPersonAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'要核对对方的身份，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器，但是不会知道是你。'**
+  String messagesPersonAskText(String server);
+
+  /// Button that answers messagesPersonAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续'**
+  String get messagesPersonGoOn;
+
+  /// Button on the page of a person.
+  ///
+  /// In zh, this message translates to:
+  /// **'发起私聊'**
+  String get messagesPersonChat;
+
+  /// Button on the page of a person with whom the user has a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开私聊'**
+  String get messagesPersonOpen;
+
+  /// Button on the page of a person whose link does not fit what the servers show.
+  ///
+  /// In zh, this message translates to:
+  /// **'仍然发起私聊'**
+  String get messagesPersonAnyway;
+
+  /// Title of the question after messagesPersonAnyway.
+  ///
+  /// In zh, this message translates to:
+  /// **'链接对不上，仍然发起私聊？'**
+  String get messagesPersonAnywayTitle;
+
+  /// Explains messagesPersonAnywayTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'收到你消息的，可能不是给你链接的那个人。'**
+  String get messagesPersonAnywayText;
+
   /// Title of the page with the accounts that the user blocked.
   ///
   /// In zh, this message translates to:

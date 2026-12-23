@@ -398,6 +398,237 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesWithdrawnToast => '已撤回请求';
 
   @override
+  String get messagesContact => '对方的身份';
+
+  @override
+  String get messagesContactRow => '手机凭什么认出对方，当面怎样核对';
+
+  @override
+  String get messagesContactVerified => '当面核对过';
+
+  @override
+  String get messagesContactVerifiedText => '你扫过对方手机上的二维码，和服务器给出的身份一致。';
+
+  @override
+  String get messagesContactWatch => '以后这个身份变了，手机会提醒你。';
+
+  @override
+  String get messagesContactFine => '没有发现问题';
+
+  @override
+  String get messagesContactFineText =>
+      '对方是谁，现在只有服务器说了算。见面时扫一下对方手机上的二维码，就能确定服务器说的是真的。';
+
+  @override
+  String get messagesContactFineKey =>
+      '对方用自己的密钥证明了这个身份。可是手机不知道拿着密钥的是不是你认识的那个人，见面时扫一下对方手机上的二维码就能确定。';
+
+  @override
+  String get messagesContactFineOther => '这不是 U社 的账号。对方是谁只有它的服务器能说明，手机核对不了。';
+
+  @override
+  String get messagesContactNotSetUp => '对方还没有设置好加密';
+
+  @override
+  String get messagesContactNotSetUpText =>
+      '现在什么都发不过去。对方登录以后，App 会自己设好，不用你做什么。';
+
+  @override
+  String get messagesContactReset => '对方的加密身份变了';
+
+  @override
+  String get messagesContactResetText =>
+      '可能是对方重新设置了加密，比如丢了手机又没有备份。也可能是对方的服务器换上了自己的一份。这两种情况在手机上看起来一样。';
+
+  @override
+  String get messagesContactResetKey =>
+      '可能是对方重新设置了加密，比如丢了手机。新的身份有对方的密钥证明，不会是服务器换的，但是拿到对方密钥的人也换得了。';
+
+  @override
+  String get messagesContactKeyReplaced => '对方换了身份密钥';
+
+  @override
+  String get messagesContactKeyReplacedText =>
+      '以前的密钥证明了新的这一把。可能是对方自己换的，也可能是拿到旧密钥的人换的。这两种情况在手机上看起来一样。';
+
+  @override
+  String get messagesContactOtherAccount => '对方用了另一个账号';
+
+  @override
+  String get messagesContactOtherAccountText =>
+      '你的手机认识这个密钥身份，不过是在另一个账号上。可能是对方换了服务器，也可能是拿到对方密钥的人在这台服务器上注册的。这两种情况在手机上看起来一样。';
+
+  @override
+  String get messagesContactOtherUnchecked =>
+      '以前的那个账号现在查不到。对方要是在那边换过密钥，这里看不出来。';
+
+  @override
+  String get messagesContactMeetAgain => '以前的身份是你当面核对过的，最好再见一次面，扫对方手机上新的二维码。';
+
+  @override
+  String get messagesContactAsk =>
+      '先当面或者打电话问一问，不要在聊天里问：在那里回答你的，就是拿着新身份的人。确认之前，什么都不会发给对方。';
+
+  @override
+  String get messagesContactUnconfirmed => '没有在这部手机上确认过';
+
+  @override
+  String get messagesContactUnconfirmedText =>
+      '这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。';
+
+  @override
+  String get messagesContactUnconfirmedAsk =>
+      '最好当面扫对方手机上的二维码，也可以打电话问清楚再确认。确认之前，什么都不会发给对方。';
+
+  @override
+  String get messagesContactUpdating => '对方正在更换密钥';
+
+  @override
+  String get messagesContactUpdatingText => '一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。';
+
+  @override
+  String get messagesContactUnproven => '对方还拿不出身份证明';
+
+  @override
+  String get messagesContactUnprovenText =>
+      '对方用的是密钥身份，应该由对方自己的密钥来证明，可是对方的服务器拿不出这份证明。';
+
+  @override
+  String get messagesContactUnprovenAsk =>
+      '先当面扫对方手机上的二维码，才能和对方私聊，或者邀请对方进社群。对方的 App 联网以后会补上证明，也可以过一会儿再来看。';
+
+  @override
+  String get messagesContactUnprovenVerified => '你当面核对过，所以可以照常聊天。';
+
+  @override
+  String get messagesContactUpdateNeeded => '看不懂对方的身份证明';
+
+  @override
+  String get messagesContactUpdateNeededText =>
+      '可能对方的 App 比你的新，也可能有人改动过这份证明。请先把 U社 更新到最新版本，再来看一次。';
+
+  @override
+  String get messagesContactKeyLeaked => '对方的密钥泄露过';
+
+  @override
+  String get messagesContactKeyLeakedText =>
+      '对方以前的一把密钥换成了两把不同的，说明别人也拿到过它。你的手机以前认识的那个身份，也不一定是对方的。';
+
+  @override
+  String get messagesContactNotRight => '对方的身份没有通过核对';
+
+  @override
+  String get messagesContactNotRightText =>
+      '服务器给出的身份证明不对：可能缺了一部分，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。';
+
+  @override
+  String get messagesContactScan => '请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。';
+
+  @override
+  String get messagesContactLink => '链接和服务器说的不一样';
+
+  @override
+  String get messagesContactLinkText =>
+      '链接里的身份，和服务器给出的不是同一个。可能链接是旧的，也可能链接或者服务器是假的。请向对方要一个新的链接，或者当面扫对方手机上的二维码。';
+
+  @override
+  String messagesContactDetail(String detail) {
+    return '反馈问题时请写上：$detail';
+  }
+
+  @override
+  String get messagesContactConfirm => '确认是对方';
+
+  @override
+  String get messagesContactConfirmTitle => '确认这就是对方？';
+
+  @override
+  String get messagesContactConfirmText =>
+      '确认以后，消息会发给现在的这个身份。还没有当面或者打电话问过，就先不要确认。';
+
+  @override
+  String get messagesContactConfirmed => '已确认';
+
+  @override
+  String get messagesContactChangedAgain => '你看的时候，对方的身份又变了。下面是现在的情况，请重新看一遍。';
+
+  @override
+  String get messagesContactNotConfirmable => '这个身份不能直接确认，要当面扫码核对。';
+
+  @override
+  String get messagesContactGone => '查不到这个账号，或者这部手机还没有核对过对方。';
+
+  @override
+  String messagesContactUnknown(String reason) {
+    return '现在查不到对方的身份。这不说明对方有什么问题。$reason';
+  }
+
+  @override
+  String get messagesContactCheck => '查看并确认';
+
+  @override
+  String get messagesContactWhy => '查看原因';
+
+  @override
+  String get messagesChoose => '选择对方';
+
+  @override
+  String get messagesChooseText =>
+      '这段私聊是从服务器恢复的，手机分不出你原来在和哪个账号聊。名字是账号自己起的，谁都可以叫一样的名字，请看清账号 ID。最好先当面扫对方手机上的二维码。';
+
+  @override
+  String get messagesChooseTitle => '确认这个账号是对方？';
+
+  @override
+  String messagesChooseConfirmText(String account) {
+    return '$account\n\n选定以后，这段私聊只和这个账号继续，不能再改。选错了，消息就会发给别人。';
+  }
+
+  @override
+  String get messagesChooseConfirm => '是对方';
+
+  @override
+  String get messagesChosen => '已选定，可以继续聊了';
+
+  @override
+  String get messagesChooseGone => '这个账号已经不在这段私聊里了。';
+
+  @override
+  String get messagesChooseSettled => '对方已经选定了';
+
+  @override
+  String get messagesPerson => '账号';
+
+  @override
+  String get messagesPersonServer => '服务器';
+
+  @override
+  String get messagesPersonAsk => '对方在别的服务器上';
+
+  @override
+  String messagesPersonAskText(String server) {
+    return '要核对对方的身份，得去问 $server。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器，但是不会知道是你。';
+  }
+
+  @override
+  String get messagesPersonGoOn => '继续';
+
+  @override
+  String get messagesPersonChat => '发起私聊';
+
+  @override
+  String get messagesPersonOpen => '打开私聊';
+
+  @override
+  String get messagesPersonAnyway => '仍然发起私聊';
+
+  @override
+  String get messagesPersonAnywayTitle => '链接对不上，仍然发起私聊？';
+
+  @override
+  String get messagesPersonAnywayText => '收到你消息的，可能不是给你链接的那个人。';
+
+  @override
   String get messagesBlockedTitle => '拉黑名单';
 
   @override

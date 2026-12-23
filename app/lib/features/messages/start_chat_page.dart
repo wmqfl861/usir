@@ -14,6 +14,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'compose_request_page.dart';
 import 'l10n/messages_localizations.dart';
+import 'person_page.dart';
 
 /// Asks whom the user wants to chat with: their link or their account ID.
 class StartChatPage extends StatefulWidget {
@@ -50,52 +51,55 @@ class _StartChatPageState extends State<StartChatPage> {
     _changed();
   }
 
-  /// Goes on to the request, unless the input is not a person or is the
+  /// Goes on to the person whose link it is, or to the request for the
+  /// account that the user typed, unless the input is not a person or is the
   /// user's own account, [me].
   Future<void> _next(String? me) async {
     final texts = MessagesLocalizations.of(context);
     final core = CoreScope.of(context);
     _changed();
-    var user = accountIdIn(_input.text);
-    if (user == null) {
-      LinkTarget? target;
-      final opened = await _open.run(
-        () async => target = await core.openLink(
-          link: _input.text,
-          entry: const LinkEntry.paste(),
+    final typed = accountIdIn(_input.text);
+    if (typed != null) {
+      if (typed == me) {
+        setState(() => _problem = texts.messagesStartSelf);
+        return;
+      }
+      // Without a link there is nothing to compare. The core library checks
+      // the identity itself before the request goes out.
+      openPage<void>(
+        context,
+        ComposeRequestPage(
+          target: ChatTarget.user(userId: typed),
+          userId: typed,
+          overTabs: true,
         ),
       );
-      if (!opened || !mounted) return;
-      switch (target!) {
-        // Nothing asks the server of the account before the user sends the
-        // request, so there is nothing to ask first (`askFirst`).
-        case LinkTarget_User(:final userId):
-          user = userId;
-        case LinkTarget_Community():
-          setState(() => _problem = texts.messagesStartCommunity);
-          return;
-        case LinkTarget_VerifiedInPerson() ||
-            LinkTarget_AnotherAccount() ||
-            LinkTarget_Migration() ||
-            LinkTarget_LoginCallback() ||
-            LinkTarget_Web() ||
-            LinkTarget_NotHere():
-          setState(() => _problem = texts.messagesStartUnknown);
-          return;
-      }
-    }
-    if (user == me) {
-      setState(() => _problem = texts.messagesStartSelf);
       return;
     }
-    openPage<void>(
-      context,
-      ComposeRequestPage(
-        target: ChatTarget.user(userId: user),
-        userId: user,
-        overTabs: true,
+    final link = _input.text.trim();
+    LinkTarget? target;
+    final opened = await _open.run(
+      () async => target = await core.openLink(
+        link: link,
+        entry: const LinkEntry.paste(),
       ),
     );
+    if (!opened || !mounted) return;
+    switch (target!) {
+      case LinkTarget_User(:final userId) when userId == me:
+        setState(() => _problem = texts.messagesStartSelf);
+      case final LinkTarget_User target:
+        openPage<void>(context, PersonPage(link: link, target: target));
+      case LinkTarget_Community():
+        setState(() => _problem = texts.messagesStartCommunity);
+      case LinkTarget_VerifiedInPerson() ||
+          LinkTarget_AnotherAccount() ||
+          LinkTarget_Migration() ||
+          LinkTarget_LoginCallback() ||
+          LinkTarget_Web() ||
+          LinkTarget_NotHere():
+        setState(() => _problem = texts.messagesStartUnknown);
+    }
   }
 
   @override

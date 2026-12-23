@@ -105,9 +105,9 @@ class MockMember {
 /// account from [peers]; a seeded chat with `blocked` set blocks its peer.
 ///
 /// An open conversation goes with its chat in the list: it says why nothing
-/// can be sent there, and the list takes the unread count and the
-/// notifications from it. A test that wants messages in one puts it into
-/// [conversations] before the app opens it.
+/// can be sent there, and the list takes the unread count, the notifications
+/// and the peer that the user chose from it. A test that wants messages in
+/// one puts it into [conversations] before the app opens it.
 class MockChatsApi with MockOpaque implements ChatsApi {
   MockChatsApi({
     this.userId = '@me:usir.test',
@@ -449,6 +449,37 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     _update(chat, _copy(chat.summary, state: ChatState.peerLeft));
   }
 
+  /// The user confirmed that the account [userId] is who they think, or
+  /// verified it in person ([MockSecurityApi.onTrusted]): the alerts about
+  /// its identity are over.
+  void trustPeer(String userId) {
+    for (final chat in _chats) {
+      if (chat.peer == userId) {
+        _dropAlerts(chat, const {
+          ChatAlert.identityChanged,
+          ChatAlert.identityUpdating,
+          ChatAlert.identityRefused,
+          ChatAlert.peerUnconfirmed,
+        });
+      }
+    }
+  }
+
+  void _dropAlerts(_MockChat chat, Set<ChatAlert> over) {
+    final alerts = chat.summary.alerts;
+    if (!alerts.any(over.contains)) return;
+    _update(
+      chat,
+      _copy(
+        chat.summary,
+        alerts: [
+          for (final alert in alerts)
+            if (!over.contains(alert)) alert,
+        ],
+      ),
+    );
+  }
+
   /// Replaces what the list shows of the chat [summary] names, for example
   /// its latest message, unread count or alerts. A newer latest message
   /// moves the chat to the top, in one batch with both changes.
@@ -622,10 +653,22 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   /// The list shows what the user did in the conversation of [chat].
   void _onConversation(_MockChat chat, ConversationState state) {
+    if (!_chats.contains(chat)) return;
+    final chosen = chat.conversation?.chosenPeer;
+    if (chosen != null &&
+        chat.summary.alerts.contains(ChatAlert.peerChoiceNeeded)) {
+      chat
+        ..peer = chosen
+        ..summary = _copy(
+          chat.summary,
+          peerName: () => names[chosen],
+          peerUserId: () => chosen,
+        );
+      _dropAlerts(chat, const {ChatAlert.peerChoiceNeeded});
+    }
     final summary = chat.summary;
-    if (!_chats.contains(chat) ||
-        (summary.unreadCount == state.unread &&
-            summary.muted == state.mute.muted)) {
+    if (summary.unreadCount == state.unread &&
+        summary.muted == state.mute.muted) {
       return;
     }
     _update(
@@ -637,14 +680,16 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   static ChatSummary _copy(
     ChatSummary summary, {
     ChatState? state,
+    String? Function()? peerName,
     String? Function()? peerUserId,
     ChatRequest? Function()? request,
     int? unreadCount,
     bool? muted,
     bool? blocked,
+    List<ChatAlert>? alerts,
   }) => ChatSummary(
     chatId: summary.chatId,
-    peerName: summary.peerName,
+    peerName: peerName == null ? summary.peerName : peerName(),
     peerUserId: peerUserId == null ? summary.peerUserId : peerUserId(),
     state: state ?? summary.state,
     request: request == null ? summary.request : request(),
@@ -652,7 +697,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     unreadCount: unreadCount ?? summary.unreadCount,
     muted: muted ?? summary.muted,
     blocked: blocked ?? summary.blocked,
-    alerts: summary.alerts,
+    alerts: alerts ?? summary.alerts,
   );
 }
 
@@ -664,7 +709,7 @@ class _MockChat {
   ChatSummary summary;
 
   /// The peer's account, also while [summary] does not show it.
-  final String? peer;
+  String? peer;
 
   /// The chat's own choices; `null` follows the default.
   bool? neverServer;
