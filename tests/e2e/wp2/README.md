@@ -91,6 +91,8 @@ python3 purge_scale.py --server hs1 --keep --out purge.jsonl   # 只测 hs1，�
 | `purge-first-hs1-tasks.jsonl` | 同一次的第一轮里 Synapse 自己记下的每个清除任务的耗时，以及第二轮任务调度的停顿，从 hs1 的日志整理 |
 | `e2e-retention-loose.txt` | 宽松限速下跑 `test_retention.py`，带每一步的耗时 |
 
+`results/2026-12-22/purge-5000.jsonl` 是 5000 人、30 个频道的社群所在的两台服务器上的清除。`version` 是 `before`（每轮问遍全部房间）或 `only what came due`（只问有消息到期的，第一轮和每天一轮除外）；`usual days` 是平常的天数，把间隔改成 10 秒读三轮；带 `days` 的几行是 `purge_scale.py --server hs1`。
+
 解散的做法改过以后（报告 07），在 `results/2026-12-22/`：
 
 | 文件 | 内容 |
