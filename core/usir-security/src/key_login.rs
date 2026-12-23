@@ -137,6 +137,12 @@ impl fmt::Display for KeyLoginError {
 
 impl std::error::Error for KeyLoginError {}
 
+/// Whether a server whose clock is at `there` takes what a phone signs whose
+/// clock is at `here`.
+pub fn is_in_time(here: Timestamp, there: Timestamp) -> bool {
+    signed::within_skew(here.as_millis(), there.as_millis())
+}
+
 /// Checks a key-login signature as the server does, in the order of
 /// identity.md. Whether the challenge was already used is the server's own
 /// bookkeeping and not checked here.

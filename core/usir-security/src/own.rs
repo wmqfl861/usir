@@ -5,15 +5,18 @@
 //! that they never get out of step.
 //!
 //! The secret is a version byte, the 16 bytes of the seed, and then the
-//! account ID and the chain as canonical JSON. The seed is not part of the
-//! JSON: reading it would leave copies in memory that nothing wipes.
+//! account ID and the chain as canonical JSON, and for a key that was made
+//! here and has not logged in yet the field `new` ([`New`]). The seed is not
+//! part of the JSON: reading it would leave copies in memory that nothing
+//! wipes.
 
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
-use usir_types::identity::{IdentityPublicKey, OwnKeyIdentity, codes};
+use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, OwnKeyIdentity, codes};
 use usir_types::{ErrorKind, Result, SecretBytes, UserId, UsirError};
 
 use crate::account_id::{self, AccountIdError};
 use crate::canonical_json::{self, Object, Value};
+use crate::mnemonic::Language;
 use crate::own_chain::{self, OwnChain};
 use crate::seed::{IdentitySeed, SEED_BYTES};
 use crate::signed::has_fields;
@@ -24,6 +27,8 @@ pub(crate) const SECRET_NAME: &str = "identity.key";
 
 const VERSION: u8 = 1;
 const FIELDS: [&str; 2] = ["chain", "user_id"];
+const NEW: &str = "new";
+const NEW_FIELDS: [&str; 2] = ["backed_up", "language"];
 
 /// The public part of this device's key identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +64,45 @@ impl Own {
     }
 }
 
+/// What there is to know about a key that this phone made, until its account
+/// is on this phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct New {
+    /// The words that the user is shown.
+    pub(crate) language: MnemonicLanguage,
+    /// The user has shown that they have a backup of it.
+    pub(crate) backed_up: bool,
+}
+
+impl New {
+    fn to_json(self) -> Value {
+        Value::Object(Object::from([
+            ("backed_up".to_owned(), Value::Bool(self.backed_up)),
+            ("language".to_owned(), Value::from(word_list(self.language).name())),
+        ]))
+    }
+
+    fn from_json(json: &Value) -> Option<Self> {
+        let object = json.as_object().filter(|object| has_fields(object, &NEW_FIELDS, &[]))?;
+        let Value::Bool(backed_up) = *object.get("backed_up")? else {
+            return None;
+        };
+        let name = object.get("language")?.as_str()?;
+        let language = [MnemonicLanguage::English, MnemonicLanguage::ChineseSimplified]
+            .into_iter()
+            .find(|language| word_list(*language).name() == name)?;
+        Some(Self { language, backed_up })
+    }
+}
+
+/// The word list of the mnemonics in `language`.
+pub(crate) fn word_list(language: MnemonicLanguage) -> Language {
+    match language {
+        MnemonicLanguage::English => Language::English,
+        MnemonicLanguage::ChineseSimplified => Language::ChineseSimplified,
+    }
+}
+
 /// This device's key identity with its seed. Read from the secure storage
 /// only to sign or to open secret storage, and dropped right after, which
 /// wipes the seed.
@@ -66,6 +110,9 @@ impl Own {
 pub(crate) struct OwnKey {
     pub(crate) own: Own,
     pub(crate) seed: IdentitySeed,
+    /// `None` once the account has been on this phone, and for a key that
+    /// came from a backup.
+    pub(crate) new: Option<New>,
 }
 
 impl OwnKey {
@@ -78,7 +125,7 @@ impl OwnKey {
             user_id: UserId::new(user_id),
             chain: OwnChain::unrotated(root_key),
         };
-        Ok(Self { own, seed })
+        Ok(Self { own, seed, new: None })
     }
 
     /// What opens the account's secret storage: the passphrase that the
@@ -90,10 +137,11 @@ impl OwnKey {
 
     /// The secret to store.
     pub(crate) fn to_secret(&self) -> SecretBytes {
-        let public = Object::from([
+        let mut public = Object::from([
             ("user_id".to_owned(), Value::from(self.own.user_id.as_str())),
             ("chain".to_owned(), Value::Array(self.own.chain.statements().to_vec())),
         ]);
+        public.extend(self.new.map(|new| (NEW.to_owned(), new.to_json())));
         let public = Value::Object(public)
             .to_canonical()
             .expect("a chain that passed its checks is canonical JSON");
@@ -130,7 +178,13 @@ impl OwnKey {
         let seed = IdentitySeed::from_bytes(*seed);
         let current_key = seed.identity_key().public_key();
         let public = canonical_json::parse(std::str::from_utf8(public).ok()?).ok()?;
-        let object = public.as_object().filter(|object| has_fields(object, &FIELDS, &[]))?;
+        let object = public
+            .as_object()
+            .filter(|object| has_fields(object, &FIELDS, &[NEW]))?;
+        let new = match object.get(NEW) {
+            Some(new) => Some(New::from_json(new)?),
+            None => None,
+        };
         let user_id = UserId::new(object.get("user_id")?.as_str()?);
         let chain = object.get("chain")?;
         let chain = if chain.as_array()?.is_empty() {
@@ -142,6 +196,7 @@ impl OwnKey {
         Some(Self {
             own: Own { user_id, chain },
             seed,
+            new,
         })
     }
 }
