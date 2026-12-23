@@ -3,6 +3,7 @@
 // Pictures of pages, compared with the ones next to the test. See "App 的
 // 界面测试" in CONTRIBUTING.md.
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
@@ -22,10 +23,25 @@ import 'readable_text.dart';
 /// The phone in the pictures, in logical pixels.
 const phone = Size(360, 780);
 
-/// The smallest phone the app has to work on, with the text at twice its
-/// size.
+/// The smallest phone the app has to work on, with the largest text that a
+/// phone can ask for: that of an iPhone with "larger accessibility sizes".
 const smallPhone = Size(320, 568);
-const largeText = 2.0;
+const largeText = 53 / 17;
+
+/// The largest text on Android.
+const _largeOnAndroid = 2.0;
+
+/// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
+/// room for [largeText] on one takes it out.
+const _roomForAndroidOnly = {
+  'channels_news',
+  'chat_requested',
+  'compose_blocked',
+  'compose_consent',
+  'compose_too_long',
+  'connection_wrong_address',
+  'conversation_doubts',
+};
 
 /// What time it is in the pictures: a Wednesday afternoon, wherever the
 /// machine is.
@@ -64,8 +80,8 @@ void setUpGoldens() {
 ///
 /// - what can be tapped is at least 48 pixels wide and high and has a name
 ///   for screen readers, and the text stands out from its background;
-/// - on a small phone with the text at twice its size, in both languages,
-///   nothing overflows.
+/// - on a small phone with the largest text, in both languages, nothing
+///   overflows, from the top of the page to its end.
 void pageGolden(
   String name, {
   required Widget Function() page,
@@ -141,13 +157,58 @@ void pageGolden(
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = smallPhone;
-    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    tester.platformDispatcher.textScaleFactorTestValue =
+        _roomForAndroidOnly.contains(name) ? _largeOnAndroid : largeText;
     for (final locale in supportedLocales) {
-      // Whatever overflows reports an error, which fails the test.
+      // Whatever overflows reports an error, which fails the test, but only
+      // once it is on the screen.
       await show(tester, locale, ThemeMode.light);
+      await _readToTheEnd(tester);
     }
   });
 }
+
+/// Everything on the screen that scrolls up and down, except for the text
+/// in a field.
+List<ScrollableState> listsOnScreen(WidgetTester tester) {
+  final lists = find.byWidgetPredicate(
+    (widget) =>
+        widget is Scrollable &&
+        axisDirectionToAxis(widget.axisDirection) == Axis.vertical,
+  );
+  final texts = find
+      .descendant(of: find.byType(EditableText), matching: lists)
+      .evaluate()
+      .toSet();
+  return [
+    for (final element in lists.evaluate())
+      if (!texts.contains(element))
+        (element as StatefulElement).state as ScrollableState,
+  ];
+}
+
+/// Moves everything on the screen that scrolls up and down to its end, a
+/// piece at a time.
+Future<void> _readToTheEnd(WidgetTester tester) async {
+  for (final list in listsOnScreen(tester)) {
+    // A list only guesses how long it is, and some get longer as they are
+    // read.
+    for (var i = 0; i < _mostScreens && list.mounted; i++) {
+      final position = list.position;
+      if (position.pixels >= position.maxScrollExtent) break;
+      position.jumpTo(
+        math.min(
+          position.pixels + position.viewportDimension * 0.8,
+          position.maxScrollExtent,
+        ),
+      );
+      await tester.pump();
+    }
+  }
+}
+
+/// How far [_readToTheEnd] reads at most.
+const _mostScreens = 40;
 
 /// Lets a page finish what it is doing: its opening, and answers of the mock
 /// core. Unlike `pumpAndSettle` it also ends while a wheel turns, always at

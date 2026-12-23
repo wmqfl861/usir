@@ -12,9 +12,9 @@ import '../common/common.dart';
 import 'l10n/scan_localizations.dart';
 
 /// The picture of the camera, which looks for QR codes: every page that scans
-/// one shows this. It fills the space it gets; the title and the hints around
-/// it belong to the page. Where the camera does not work, it says why and
-/// what the user can do.
+/// one shows this. It fills the space it gets, and is a square on a page that
+/// scrolls; the title and the hints around it belong to the page. Where the
+/// camera does not work, it says why and what the user can do.
 ///
 /// It gives the page the text of a code as it is, for `UsirApp.openLink` with
 /// the entry of that page (`contracts/formats/links.md`, "入口"). Codes come
@@ -164,7 +164,7 @@ class _CodeScannerState extends State<CodeScanner> {
   @override
   Widget build(BuildContext context) {
     final camera = _camera;
-    if (camera == null) return const ColoredBox(color: Colors.black);
+    if (camera == null) return const _Space();
     return ValueListenableBuilder(
       valueListenable: camera.state,
       builder: (context, state, _) => switch (state) {
@@ -179,8 +179,7 @@ class _CodeScannerState extends State<CodeScanner> {
   Widget _picture(CodeCamera camera, CameraState state) => Semantics(
     container: true,
     label: ScanLocalizations.of(context).scanPicture,
-    child: ColoredBox(
-      color: Colors.black,
+    child: _Space(
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -225,8 +224,25 @@ class _CodeScannerState extends State<CodeScanner> {
   }
 }
 
+/// The space for the picture of the camera, which is black without one: all
+/// that there is, or a square on a page that scrolls.
+class _Space extends StatelessWidget {
+  const _Space({this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, space) => SizedBox(
+      width: space.maxWidth,
+      height: space.hasBoundedHeight ? space.maxHeight : space.maxWidth,
+      child: ColoredBox(color: Colors.black, child: child),
+    ),
+  );
+}
+
 /// The body of a page that scans codes: the picture of the camera, and below
-/// it what the page has to say. Large texts scroll there instead of pushing
+/// it what the page has to say. Long texts scroll there instead of pushing
 /// out the picture.
 class ScannerBody extends StatelessWidget {
   const ScannerBody({super.key, required this.scanner, required this.below});
@@ -238,25 +254,32 @@ class ScannerBody extends StatelessWidget {
   final Widget below;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, space) => Column(
-      children: [
-        Expanded(child: scanner),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: space.maxHeight / 2),
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              Gaps.l,
-              Gaps.l,
-              Gaps.l,
-              Gaps.l + MediaQuery.paddingOf(context).bottom,
-            ),
-            child: below,
+  Widget build(BuildContext context) {
+    final text = Padding(
+      padding: EdgeInsets.fromLTRB(
+        Gaps.l,
+        Gaps.l,
+        Gaps.l,
+        Gaps.l + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: below,
+    );
+    if (TextSizes.areLarge(context)) {
+      // Half a page has room for a few words only, so all of it scrolls.
+      return SingleChildScrollView(child: Column(children: [scanner, text]));
+    }
+    return LayoutBuilder(
+      builder: (context, space) => Column(
+        children: [
+          Expanded(child: scanner),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: space.maxHeight / 2),
+            child: SingleChildScrollView(child: text),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// Where to hold the code: a square in the middle, and what is around it a

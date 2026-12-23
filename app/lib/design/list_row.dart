@@ -2,11 +2,15 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'text_size.dart';
 import 'tokens.dart';
 
 /// One row of a long list, such as a chat: a picture, a name with a time, a
 /// line below them and perhaps a badge. The rows fill the width and have a
 /// thin line between them.
+///
+/// With large text only the name stays next to the picture. The rest goes
+/// below them, and both get more lines before they are cut.
 class ListRow extends StatelessWidget {
   const ListRow({
     super.key,
@@ -29,7 +33,7 @@ class ListRow extends StatelessWidget {
   /// When the latest thing happened, in as few letters as possible.
   final String? time;
 
-  /// What the row says about it, on one line.
+  /// What the row says about it, on one line, or a few with large text.
   final InlineSpan? line;
 
   /// More lines below, which are never cut.
@@ -51,62 +55,77 @@ class ListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = UsirColors.of(context);
     final styles = Theme.of(context).textTheme;
-    final muted = styles.bodyMedium!.copyWith(color: colors.muted);
+    final isLarge = TextSizes.areLarge(context);
+    final name = Expanded(
+      child: Text(
+        title,
+        maxLines: isLarge ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+        style: styles.titleMedium,
+      ),
+    );
+    final when = switch (time) {
+      null => null,
+      final time => Text(
+        time,
+        style: styles.bodySmall!.copyWith(color: colors.muted),
+      ),
+    };
+    final rest = [
+      if (line != null || badge != null)
+        Row(
+          spacing: Gaps.s,
+          children: [
+            Expanded(
+              child: line == null
+                  ? const SizedBox.shrink()
+                  : Text.rich(
+                      line!,
+                      maxLines: isLarge ? 3 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: styles.bodyMedium!.copyWith(color: colors.muted),
+                    ),
+            ),
+            ?badge,
+          ],
+        ),
+      ...below,
+    ];
     final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: 10),
-      child: Row(
-        spacing: Gaps.m,
-        children: [
-          leading,
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 2,
+      child: isLarge
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: Gaps.xs,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  spacing: Gaps.s,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: styles.titleMedium,
-                      ),
-                    ),
-                    if (time case final time?)
-                      Text(
-                        time,
-                        style: styles.bodySmall!.copyWith(color: colors.muted),
-                      ),
-                  ],
-                ),
-                if (line != null || badge != null)
-                  Row(
-                    spacing: Gaps.s,
+                Row(spacing: Gaps.m, children: [leading, name]),
+                ?when,
+                ...rest,
+                ?trailing,
+              ],
+            )
+          : Row(
+              spacing: Gaps.m,
+              children: [
+                leading,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 2,
                     children: [
-                      Expanded(
-                        child: line == null
-                            ? const SizedBox.shrink()
-                            : Text.rich(
-                                line!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: muted,
-                              ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        spacing: Gaps.s,
+                        children: [name, ?when],
                       ),
-                      ?badge,
+                      ...rest,
                     ],
                   ),
-                ...below,
+                ),
+                ?trailing,
               ],
             ),
-          ),
-          ?trailing,
-        ],
-      ),
     );
     return Material(
       color: colors.surface,

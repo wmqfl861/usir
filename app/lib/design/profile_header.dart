@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// Whom or what a page is about, a person or a community: a large picture,
 /// the name and a line below it.
@@ -31,7 +32,7 @@ class ProfileHeader extends StatelessWidget {
           if (name case final name?)
             Padding(
               padding: const EdgeInsets.only(top: Gaps.m),
-              child: Text(
+              child: WholeText(
                 name,
                 style: styles.headlineSmall,
                 textAlign: TextAlign.center,
