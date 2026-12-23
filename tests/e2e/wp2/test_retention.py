@@ -24,6 +24,7 @@ from harness import (
     CHANNELS,
     HS1,
     HS2,
+    MEGOLM,
     MEMBER,
     PL,
     ROLES,
@@ -31,8 +32,10 @@ from harness import (
     Homeserver,
     User,
     compose,
+    devices,
     downloadable,
     invitations,
+    new_device,
     now_ms,
     post_file,
     q,
@@ -55,7 +58,6 @@ SETTLE_S = 90
 #: A purge round, the question to the other server and the next purge round.
 ASK_S = 240
 DISSOLVED = "org.usir.community.dissolved"
-MEGOLM = "m.megolm.v1.aes-sha2"
 #: As deep as an event of a room can lie.
 MAX_DEPTH = 2**53 - 1
 
@@ -159,24 +161,6 @@ def seen_in_the_space(user: User, space_id: str, since: str) -> tuple[bool, str]
     removal = now[(MEMBER, user.user_id)]
     assert removal["content"]["membership"] == "leave"
     return (DISSOLVED, "") in now, str(removal["sender"])
-
-
-def new_device(user: User) -> str:
-    """The keys of the device the user just signed in on, for others to encrypt for it; the
-    servers pass them on without looking into them. Returns the device's ID."""
-    device_id = str(user.ok("GET", "/_matrix/client/v3/account/whoami")["device_id"])
-    keys = {f"{kind}:{device_id}": "A" * 43 for kind in ("curve25519", "ed25519")}
-    device = {"user_id": user.user_id, "device_id": device_id, "algorithms": [MEGOLM]}
-    body = {"device_keys": {**device, "keys": keys, "signatures": {}}}
-    user.ok("POST", "/_matrix/client/v3/keys/upload", body)
-    return device_id
-
-
-def devices(viewer: User, of: User) -> set[str]:
-    """The devices that the viewer's app would encrypt for."""
-    body = {"device_keys": {of.user_id: []}}
-    answer = viewer.ok("POST", "/_matrix/client/v3/keys/query", body)
-    return set(answer["device_keys"].get(of.user_id, {}))
 
 
 def private_chat(user: User, invited: User) -> str:

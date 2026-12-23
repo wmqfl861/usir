@@ -11341,8 +11341,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ErrorParams dco_decode_error_params(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ErrorParams(
       limit: dco_decode_opt_String(arr[0]),
       max: dco_decode_opt_box_autoadd_i_64(arr[1]),
@@ -11352,6 +11352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       limitBytes: dco_decode_opt_box_autoadd_i_64(arr[5]),
       usedBytes: dco_decode_opt_box_autoadd_i_64(arr[6]),
       maxBytes: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      softLogout: dco_decode_opt_box_autoadd_bool(arr[8]),
     );
   }
 
@@ -15897,6 +15898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_limitBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_usedBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_maxBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_softLogout = sse_decode_opt_box_autoadd_bool(deserializer);
     return ErrorParams(
       limit: var_limit,
       max: var_max,
@@ -15906,6 +15908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       limitBytes: var_limitBytes,
       usedBytes: var_usedBytes,
       maxBytes: var_maxBytes,
+      softLogout: var_softLogout,
     );
   }
 
@@ -21272,6 +21275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.limitBytes, serializer);
     sse_encode_opt_box_autoadd_i_64(self.usedBytes, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxBytes, serializer);
+    sse_encode_opt_box_autoadd_bool(self.softLogout, serializer);
   }
 
   @protected
@@ -23685,7 +23689,9 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// calls this without it; else everything of the account is deleted
   /// from this phone, messages, keys and settings
   /// (`SessionPhase::SignedOut`). The key of a key identity leaves the
-  /// phone either way.
+  /// phone either way. Only while the messages cannot be opened
+  /// (`SessionPhase::ArchiveUnavailable`) does keeping them change
+  /// nothing: the key stays as well.
   ///
   /// The app says first what the user could lose: without the 12 words or
   /// the key file a key identity is gone, so it offers to check them now

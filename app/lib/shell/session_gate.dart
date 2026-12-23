@@ -7,10 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/auth.dart';
 import '../features/account/archive_unavailable_page.dart';
+import '../features/account/login_draft.dart';
 import '../features/account/new_account_page.dart';
-import '../features/account/takeover_page.dart';
 import '../features/account/welcome_page.dart';
 import '../features/common/common.dart';
+import '../features/moving/bring_over_page.dart';
 import '../features/recovery/recovery_page.dart';
 import 'core_scope.dart';
 import 'home_tabs.dart';
@@ -39,9 +40,9 @@ class _SessionGateState extends State<SessionGate> {
   StreamSubscription<SessionState>? _subscription;
   SessionState? _session;
 
-  /// Whether the user has just signed up and is not through with what comes
-  /// after that.
-  bool _isNewAccount = false;
+  /// What the user has just signed up or logged in to, until they are through
+  /// with what comes after that.
+  LoggedIn? _loggedIn;
 
   @override
   void didChangeDependencies() {
@@ -57,6 +58,7 @@ class _SessionGateState extends State<SessionGate> {
   @override
   void dispose() {
     _subscription?.cancel();
+    _loggedIn?.backup?.release();
     super.dispose();
   }
 
@@ -75,21 +77,33 @@ class _SessionGateState extends State<SessionGate> {
   void _take(SessionState session) {
     final before = _session;
     final closesPages = before != null && _closesPages(before, session);
+    // The user has had the choice of what comes along before a takeover ends.
+    final isThrough = switch (session.phase) {
+      SessionPhase.signedIn => before?.phase == SessionPhase.takeoverPending,
+      SessionPhase.takeoverPending => false,
+      _ => true,
+    };
     setState(() {
       _session = session;
-      if (_stageOf(session) == _Stage.welcome) _isNewAccount = false;
+      if (isThrough) _keep(null);
     });
     if (closesPages) backToTabs(context);
   }
 
-  void _onLoggedIn(LoginOutcome outcome) {
-    if (!mounted || outcome != LoginOutcome.newAccount) return;
-    setState(() => _isNewAccount = true);
+  /// Puts [loggedIn] in place of the login before.
+  void _keep(LoggedIn? loggedIn) {
+    loggedIn?.backup?.hold();
+    _loggedIn?.backup?.release();
+    _loggedIn = loggedIn;
   }
 
-  /// The user is through with what comes after signing up.
+  void _onLoggedIn(LoggedIn result) {
+    if (mounted) setState(() => _keep(result));
+  }
+
+  /// The user is through with what comes after signing up or logging in.
   void _openTabs() {
-    setState(() => _isNewAccount = false);
+    setState(() => _keep(null));
     backToTabs(context);
   }
 
@@ -102,11 +116,16 @@ class _SessionGateState extends State<SessionGate> {
         reason: session.reason,
         onLoggedIn: _onLoggedIn,
       ),
-      _Stage.takeover => const TakeoverPage(),
-      _Stage.home when _isNewAccount => NewAccountPage(
-        onNext: () => openPage<void>(context, RecoveryPage(onDone: _openTabs)),
-      ),
-      _Stage.home => const HomeTabs(),
+      _Stage.takeover => BringOverPage.takeover(backup: _loggedIn?.backup),
+      _Stage.home => switch (_loggedIn) {
+        LoggedIn(outcome: LoginOutcome.newAccount) => NewAccountPage(
+          onNext: () =>
+              openPage<void>(context, RecoveryPage(onDone: _openTabs)),
+        ),
+        LoggedIn(outcome: LoginOutcome.existingAccount, :final backup) =>
+          BringOverPage.back(backup: backup, onDone: _openTabs),
+        null => const HomeTabs(),
+      },
       _Stage.archiveUnavailable => ArchiveUnavailablePage(
         reason: session.reason,
       ),

@@ -13,8 +13,8 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/login_draft.dart';
-import 'package:usir_app/features/account/takeover_page.dart';
 import 'package:usir_app/features/keys/key_log_in_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../../support/fake_system.dart';
@@ -101,8 +101,12 @@ void main() {
     await tapOn(tester, key('keys.logInWithWords'));
     expect(core.session.value.phase, SessionPhase.signedIn);
     expect(core.session.value.userId, _account);
-    expect(find.byType(HomeTabs), findsOneWidget);
     expect(system.screenHidden, isFalse);
+    // Its messages come next.
+    expect(find.byType(BringOverPage), findsOneWidget);
+    await tapOn(tester, key('moving.start'));
+    await tapOn(tester, key('dialog.confirm'));
+    expect(find.byType(HomeTabs), findsOneWidget);
   });
 
   testWidgets('reads Chinese words without spaces', (tester) async {
@@ -194,7 +198,7 @@ void main() {
     await _open(tester, _core(inUseElsewhere: true));
     await _type(tester, MockMnemonics.text(_key));
     await tapOn(tester, key('keys.logInWithWords'));
-    expect(find.byType(TakeoverPage), findsOneWidget);
+    expect(find.byType(BringOverPage), findsOneWidget);
   });
 
   testWidgets('warns against the words of a wallet', (tester) async {

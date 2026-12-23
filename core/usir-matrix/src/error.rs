@@ -79,11 +79,17 @@ fn fields(body: &ErrorBody) -> Map<String, Value> {
         ErrorBody::Standard(body) => {
             let mut fields = body.kind.custom_json_data().cloned().unwrap_or_default();
             fields.insert("errcode".into(), body.kind.errcode().as_str().into());
-            if let RumaErrorKind::LimitExceeded(data) = &body.kind
-                && let Some(RetryAfter::Delay(delay)) = data.retry_after
-            {
-                let ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
-                fields.insert("retry_after_ms".into(), ms.into());
+            match &body.kind {
+                RumaErrorKind::LimitExceeded(data) => {
+                    if let Some(RetryAfter::Delay(delay)) = data.retry_after {
+                        let ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+                        fields.insert("retry_after_ms".into(), ms.into());
+                    }
+                }
+                RumaErrorKind::UnknownToken(data) if data.soft_logout => {
+                    fields.insert("soft_logout".into(), true.into());
+                }
+                _ => {}
             }
             fields
         }
@@ -168,6 +174,15 @@ mod tests {
             (ErrorKind::RateLimited, Some(1500))
         );
         assert_eq!(limited.message, "test: HTTP 429 M_LIMIT_EXCEEDED");
+
+        for (left, expected) in [(json!(true), Some(true)), (json!(false), None)] {
+            let over = answered(
+                401,
+                &json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "over", "soft_logout": left }),
+            );
+            assert!(over.is_login_over());
+            assert_eq!(over.params.and_then(|params| params.soft_logout), expected);
+        }
 
         let full = answered(
             403,

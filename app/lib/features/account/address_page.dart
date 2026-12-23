@@ -90,9 +90,13 @@ class _AddressPageState extends State<AddressPage> {
         sent: sent,
         send: send,
         action: texts.accountLogIn,
-        submit: (code, loginGuard) async => draft.onLoggedIn(
-          await core.auth().logInWithCode(code: code, loginGuard: loginGuard),
-        ),
+        submit: (code, loginGuard) async {
+          final outcome = await core.auth().logInWithCode(
+            code: code,
+            loginGuard: loginGuard,
+          );
+          draft.onLoggedIn(LoggedIn(outcome));
+        },
         guardForgotten: texts.accountGuardForgotText(draft.server.serverName),
       ),
     );

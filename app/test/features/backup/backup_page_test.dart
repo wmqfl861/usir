@@ -16,6 +16,7 @@ import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/backup/export_contacts_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -38,6 +39,7 @@ void main() {
     for (final (row, page) in [
       ('backup.export', ExportBackupPage),
       ('backup.open', OpenBackupPage),
+      ('backup.bringOver', BringOverPage),
       ('backup.contacts', ExportContactsPage),
     ]) {
       await tapOn(tester, key(row));
@@ -45,10 +47,12 @@ void main() {
       await goBack(tester);
     }
     expect(find.text('导入到这个账号，或者只打开来看'), findsOneWidget);
+    expect(find.textContaining('这台手机先别退出登录'), findsOneWidget);
     // Nothing goes into an account that is only here to be read.
     core.phone.endSession(SessionReason.loggedOut);
     await settle(tester);
     expect(find.text('不用登录也能看'), findsOneWidget);
+    expect(key('backup.bringOver'), findsNothing);
   });
 
   testWidgets('writes down the contacts and communities', (tester) async {

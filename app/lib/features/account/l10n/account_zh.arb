@@ -438,30 +438,6 @@
   "@accountErrorOtherAccount": {
     "description": "The login was for another account than the one on this phone."
   },
-  "accountTakeoverHeading": "账号还在另一台手机上",
-  "@accountTakeoverHeading": {
-    "description": "Heading after a login to an account that is in use on another phone."
-  },
-  "accountTakeoverIntro": "一个账号同一时间只在一台手机上用。在这台手机上开始使用以后，那台手机会退出登录，它上面的聊天记录就不能再带过来了。",
-  "@accountTakeoverIntro": {
-    "description": "Below the heading after a login to an account that is in use on another phone."
-  },
-  "accountTakeoverGo": "不带聊天记录，直接开始用",
-  "@accountTakeoverGo": {
-    "description": "Button: ends the takeover without the messages of the other phone."
-  },
-  "accountTakeoverGoTitle": "不带聊天记录？",
-  "@accountTakeoverGoTitle": {
-    "description": "Title of the question before the takeover ends without the messages."
-  },
-  "accountTakeoverGoText": "那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。",
-  "@accountTakeoverGoText": {
-    "description": "What happens when the takeover ends without the messages."
-  },
-  "accountTakeoverStop": "取消登录",
-  "@accountTakeoverStop": {
-    "description": "Button: gives the takeover up."
-  },
   "accountArchiveHeading": "打不开手机上的聊天记录",
   "@accountArchiveHeading": {
     "description": "Heading when the message history of the account cannot be opened."
@@ -880,5 +856,9 @@
   "accountNoticeKeyReplacement": "密钥换到一半，发不了加密的消息",
   "@accountNoticeKeyReplacement": {
     "description": "At the top of the tabs: replacing the key of the account has stopped half way. A tap goes on"
+  },
+  "accountNoticeNotHeld": "这台手机还读不了加密的消息",
+  "@accountNoticeNotHeld": {
+    "description": "At the top of the tabs: this phone has not got the encryption keys of the account; a tap leads to the ways to bring them over"
   }
 }

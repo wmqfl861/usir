@@ -121,6 +121,11 @@ class UserAction extends ChangeNotifier {
 class UserTask extends UserAction {
   TaskProgress? _progress;
   Future<void> Function()? _stop;
+  bool _isUnderWay = false;
+
+  /// Whether the task is there. Until then the core library looks at what the
+  /// user has given it, which it may refuse.
+  bool get isUnderWay => _isUnderWay;
 
   /// How far it is; null while nothing runs, and until the core library has
   /// said so.
@@ -144,6 +149,7 @@ class UserTask extends UserAction {
     required Future<void> Function() stop,
   }) async {
     _stop = stop;
+    _isUnderWay = true;
     _notify();
     final updates = progress.listen((progress) {
       _progress = progress;
@@ -154,6 +160,7 @@ class UserTask extends UserAction {
     } finally {
       _progress = null;
       _stop = null;
+      _isUnderWay = false;
       unawaited(updates.cancel());
     }
   }

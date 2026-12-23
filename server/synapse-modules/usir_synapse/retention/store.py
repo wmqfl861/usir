@@ -17,6 +17,8 @@ class Store:
         #: Copies this process wrote down: a server that joins a big community is told of
         #: every removal there ever was, hundreds at once, and each names the same rooms.
         self._written: dict[str, str] = {}
+        #: ``dissolved()`` as it was read last, and those written down since.
+        self.known_dissolved: dict[str, int] = {}
 
     async def copies(self) -> dict[str, str]:
         """Room ID -> space ID of every copy written down."""
@@ -65,7 +67,9 @@ class Store:
             t.execute("SELECT space_id, dissolved_ts FROM usir_retention_dissolved")
             return {str(space_id): int(ts) for space_id, ts in t.fetchall()}
 
-        return await self._db.run_db_interaction("usir_retention_dissolved", txn)
+        rows = await self._db.run_db_interaction("usir_retention_dissolved", txn)
+        self.known_dissolved = dict(rows)
+        return rows
 
     async def add_dissolved(self, space_id: str, now: int) -> None:
         def txn(t: Any) -> None:
@@ -76,6 +80,7 @@ class Store:
             )
 
         await self._db.run_db_interaction("usir_retention_add_dissolved", txn)
+        self.known_dissolved.setdefault(space_id, now)
 
     async def forget_dissolved(self, space_ids: Iterable[str]) -> None:
         rows = [(space_id,) for space_id in space_ids]

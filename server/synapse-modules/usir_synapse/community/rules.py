@@ -12,7 +12,7 @@ writes the accepted content back over it, so the space's state shows what is in 
 from __future__ import annotations
 
 import enum
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -62,9 +62,16 @@ class Rejection(Exception):
         return UsirError(USIR_COMMUNITY_INVALID_STATE, self.detail, event_type=event_type)
 
 
+#: How much of the power levels of a channel may go to people, in bytes: the owner, the
+#: admins and whoever is muted are listed there one by one. Matrix allows an event 64 KiB; all
+#: the rest of this one takes less than 4.
+LEVELS_BYTES = 60_000
+
+
 @dataclass(frozen=True)
 class Limits:
     max_channels: int = 30
+    max_muted: int = 200
     min_retention_days: int = 7
     max_retention_days: int = 365
 
@@ -112,6 +119,15 @@ class Desired:
             if mute.until_ts is not None and mute.active(now_ms) and self.role(user) is Role.MEMBER
         }
 
+    def levels(self, now_ms: int) -> dict[str, int]:
+        """Everyone whose level in the channels is not 0. Who owns and runs the community comes
+        first, whoever is muted has what they leave of the event (``check``)."""
+        levels = {self.owner: int(Role.OWNER)}
+        levels.update({admin: int(Role.ADMIN) for admin in sorted(self.admins)})
+        muted = sorted(self.active_mutes(now_ms))
+        levels.update(dict.fromkeys(muted[: _fitting(muted, besides=levels)], -1))
+        return levels
+
     def apply(self, event_type: str, state_key: str, value: Any) -> tuple[Desired, Leftovers]:
         """The state with one accepted event applied, and what that leaves of others.
 
@@ -155,6 +171,24 @@ class Desired:
         return new, left
 
 
+def _fitting(users: Iterable[str], *, besides: Iterable[str]) -> int:
+    """How many of the users, from the first on, the power levels of a channel can list, with
+    all of ``besides`` in there."""
+    room = LEVELS_BYTES - sum(map(_listed_bytes, besides))
+    fitting = 0
+    for user in users:
+        room -= _listed_bytes(user)
+        if room < 0:
+            break
+        fitting += 1
+    return fitting
+
+
+def _listed_bytes(user_id: str) -> int:
+    """A user ID is ASCII without a quote or a backslash (``events``)."""
+    return len(f'"{user_id}":90,')
+
+
 #: Space membership of a user (join, invite, leave, ban, knock) or None.
 MembershipLookup = Callable[[str], Awaitable[str | None]]
 
@@ -176,6 +210,7 @@ async def check(
     service_user_id: str,
     limits: Limits,
     membership: MembershipLookup,
+    now_ms: int,
 ) -> Any:
     """The parsed value if the event may take effect; raises ``Rejection`` otherwise.
 
@@ -212,12 +247,11 @@ async def check(
     elif event_type == ev.LISTING:
         if value.listed and desired.settings.join_mode == "invite":
             raise Rejection(Reason.UNSUPPORTED_CHANGE, "invite-only communities are not listed")
-    elif (
-        event_type == ev.MUTE
-        and value.until_ts is not None
-        and (desired.role(target) is not Role.MEMBER or target == service_user_id)
-    ):
-        raise Rejection(Reason.INVALID_MUTE_TARGET, "only ordinary members can be muted")
+    elif event_type == ev.MUTE and value.until_ts is not None:
+        if desired.role(target) is not Role.MEMBER or target == service_user_id:
+            raise Rejection(Reason.INVALID_MUTE_TARGET, "only ordinary members can be muted")
+        if value.active(now_ms):
+            _check_muted(desired, target, limits, now_ms)
     return value
 
 
@@ -255,9 +289,29 @@ async def _check_roles(
 ) -> None:
     if desired.owner in new.admins or service_user_id in new.admins:
         raise Rejection(Reason.UNSUPPORTED_CHANGE, "neither the owner nor the service is an admin")
-    for user in sorted(set(new.admins) - desired.admins):
+    appointed = sorted(set(new.admins) - desired.admins)
+    most = _fitting(new.admins, besides=[desired.owner])
+    if appointed and most < len(new.admins):
+        raise Rejection(Reason.LIMIT_EXCEEDED, "too many admins", {"limit": "admins", "max": most})
+    for user in appointed:
         if await membership(user) != "join":
             raise Rejection(Reason.UNSUPPORTED_CHANGE, "a new admin is not a member")
+
+
+def _check_muted(desired: Desired, target: str, limits: Limits, now_ms: int) -> None:
+    """Whether one more can be muted, if ``target`` is not yet."""
+    muted = desired.active_mutes(now_ms)
+    if target in muted:
+        return
+    most = min(
+        limits.max_muted, _fitting([*muted, target], besides=[desired.owner, *desired.admins])
+    )
+    if len(muted) >= most:
+        raise Rejection(
+            Reason.LIMIT_EXCEEDED,
+            "too many muted members",
+            {"limit": "muted_members", "max": most},
+        )
 
 
 def _check_channels(desired: Desired, new: ev.Channels, limits: Limits) -> None:

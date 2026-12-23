@@ -8,7 +8,7 @@
 //!
 //! | Directory | Contents | Owner |
 //! | --- | --- | --- |
-//! | [`matrix`] | `FakeMatrix` and the Matrix conformance suite | WP3 |
+//! | [`matrix`] | `FakeMatrix`, `FakeDevices` and the Matrix conformance suite | WP3 |
 //! | [`archive`] | `MemoryArchive` and the archive conformance suite | WP3 |
 //! | [`server_api`] | `FakeServer`, `FakeServers` and the conformance suite of the server modules | WP3 |
 //! | [`clock`] | `ManualClock` | WP3 |

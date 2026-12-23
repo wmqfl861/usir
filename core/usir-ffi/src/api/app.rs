@@ -371,7 +371,7 @@ impl UsirApp {
             return Err(UsirError::invalid_input("the data directory does not exist"));
         }
         Ok(Self {
-            core: Arc::new(Core::new(config, host)),
+            core: Arc::new(Core::open(config, host).await?),
         })
     }
 
@@ -390,8 +390,8 @@ impl UsirApp {
     /// Whether this phone reaches the account's server: how it is now
     /// first, then every change.
     pub fn connection(&self, sink: StreamSink<Connection>) -> Result<(), UsirError> {
-        // Until the sessions are wired in there is no account: the state,
-        // then the stream ends early, when the sink is dropped.
+        // Until the sync loop is wired in nothing keeps a connection: the
+        // state, then the stream ends early, when the sink is dropped.
         let _ = sink.add(Connection::Idle);
         Ok(())
     }
@@ -581,17 +581,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn opens_only_on_an_existing_data_directory() {
+    #[tokio::test]
+    async fn opens_only_on_an_existing_data_directory() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
-        let error = futures::executor::block_on(UsirApp::open(config(), host(&missing)))
-            .err()
-            .expect("a missing directory fails");
+        let error = UsirApp::open(config(), host(&missing)).await;
+        let error = error.err().expect("a missing directory fails");
         assert_eq!(error.kind, ErrorKind::InvalidInput);
 
-        let app = futures::executor::block_on(UsirApp::open(config(), host(dir.path()))).unwrap();
+        let app = UsirApp::open(config(), host(dir.path())).await.unwrap();
         assert_eq!(app.core_version(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(app.core.user_id(), None);
         assert_eq!(app.core.host_state(), (true, NetworkKind::Wifi));
         app.set_foreground(false);
         app.set_network(NetworkKind::Cellular);

@@ -359,12 +359,12 @@ fn sessions_and_errors() {
     let restored = server.client();
     block_on(restored.restore_session(session.clone())).unwrap();
     assert_eq!(restored.session(), Some(session.clone()));
+    // Only a request shows that it does not count.
     let mut forged = session;
     forged.access_token = "forged".into();
-    assert_eq!(
-        block_on(server.client().restore_session(forged)).unwrap_err().kind,
-        ErrorKind::Unauthorized
-    );
+    let forger = server.client();
+    block_on(forger.restore_session(forged)).unwrap();
+    assert!(block_on(forger.sync_once(Duration::ZERO)).unwrap_err().is_login_over());
 
     let room = block_on(client.create_room(CreateRoom::default())).unwrap();
     let stranger = block_on(server.logged_in_client("erin"));

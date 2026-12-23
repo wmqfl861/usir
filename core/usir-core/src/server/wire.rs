@@ -79,6 +79,12 @@ struct WireAnnouncement {
 /// The most characters of a version that are kept.
 const MAX_VERSION_CHARS: usize = 64;
 
+/// How many announcements there are at most, and how many characters their
+/// titles and texts have (C3).
+const MAX_ANNOUNCEMENTS: usize = 10;
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_BODY_CHARS: usize = 10_000;
+
 impl Wire<ServerInfo> for Info {
     fn check(self, _: &Answer, server: &ServerAddress) -> Result<ServerInfo> {
         if self.server_name != server.name {
@@ -116,7 +122,12 @@ impl Wire<ServerInfo> for Info {
             relay_available: self.relay.available,
             relay_max_file_bytes: self.relay.max_file_bytes,
             directory: self.directory,
-            announcements: self.announcements.into_iter().filter_map(announcement).collect(),
+            announcements: self
+                .announcements
+                .into_iter()
+                .filter_map(announcement)
+                .take(MAX_ANNOUNCEMENTS)
+                .collect(),
             server_name: self.server_name,
         })
     }
@@ -127,16 +138,33 @@ fn number(fields: &Map<String, Value>, key: &str) -> Option<u32> {
 }
 
 /// An announcement; one that cannot be read does not make the server
-/// unusable.
+/// unusable. The app shows it as it is, so it gets no more than C3 allows.
 fn announcement(value: Value) -> Option<Announcement> {
     let wire: WireAnnouncement = serde_json::from_value(value).ok()?;
+    let of_an_id = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if wire.id.len() != 22 || !wire.id.bytes().all(of_an_id) {
+        return None;
+    }
+    let is_tag = |tag: &String| tag.len() <= 35 && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let title = wire.title.map(|title| plain(&title, MAX_TITLE_CHARS, |_| false));
     Some(Announcement {
         id: wire.id,
         updated: Timestamp::from_millis(wire.ts),
-        title: wire.title,
-        body: wire.body,
-        language: wire.lang,
+        title: title.filter(|title| !title.is_empty()),
+        body: plain(&wire.body, MAX_BODY_CHARS, |c| c == '\n' || c == '\t'),
+        language: wire.lang.filter(is_tag),
     })
+}
+
+/// The first `max` characters of `text` without its control characters,
+/// except those that `stays` keeps, and without those that turn around the
+/// text next to them, which would then seem to say something else.
+fn plain(text: &str, max: usize, stays: fn(char) -> bool) -> String {
+    let turns_around = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let shown = text
+        .chars()
+        .filter(|c| stays(*c) || !(c.is_control() || turns_around(*c)));
+    shown.take(max).collect()
 }
 
 #[derive(Deserialize)]

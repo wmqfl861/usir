@@ -35,3 +35,13 @@ FROM (
   ]) AS stream
 ) AS streams
 WHERE name IS NOT NULL;
+
+-- What this server keeps of the devices of other servers' users is from the time of the
+-- backup as well, and Synapse takes it for current: whoever got a new phone since then was
+-- reported before the restore and is not again, so nothing that is encrypted for them here
+-- could be read on it. Synapse asks for the lists in this table anew: when somebody wants to
+-- write to one of them, and for the rest one by one from half a minute after its start.
+INSERT INTO device_lists_remote_resync (user_id, added_ts)
+SELECT user_id, (extract(epoch FROM now()) * 1000)::bigint
+FROM device_lists_remote_extremeties
+ON CONFLICT DO NOTHING;
