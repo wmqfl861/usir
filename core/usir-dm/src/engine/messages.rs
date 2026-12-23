@@ -354,14 +354,14 @@ impl Core {
     }
 
     /// The phone that has to say when the app of the peer opens: messages
-    /// wait for that, and no channel is on its way.
+    /// wait for that, and no channel is on its way. Once there is one,
+    /// nothing waits.
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
         let may = self.is_live(chat) && !self.defaults_due;
         let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
-        let comes = self.has_channel(id) || self.waits_for_channel(id);
-        self.phone(id).filter(|_| may && waits && !comes)
+        self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
 
     /// The phone of the peer that has to hear that this app is open: it

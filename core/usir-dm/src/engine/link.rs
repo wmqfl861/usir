@@ -111,11 +111,6 @@ impl Link {
         }
     }
 
-    /// Whether there is a channel.
-    pub fn is_up(&self) -> bool {
-        matches!(self.way, Way::Channel { .. })
-    }
-
     /// When this phone may send its next offer; `None` while there is an
     /// attempt or a channel.
     pub fn next_offer(&self) -> Option<Timestamp> {
@@ -308,7 +303,7 @@ mod tests {
         link.answered();
         assert!(!waits(&mut link, at(2)));
         link.up();
-        assert!(link.is_up());
+        assert!(matches!(link.way, Way::Channel { .. }));
 
         let mut link = self::link(true);
         link.offers(1, at(0));
@@ -365,7 +360,7 @@ mod tests {
         assert!(waits(&mut link, at(151)));
         link.up();
         link.afresh(at(200));
-        assert!(link.is_up());
+        assert!(matches!(link.way, Way::Channel { .. }));
     }
 
     #[test]

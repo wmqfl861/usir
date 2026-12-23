@@ -169,6 +169,8 @@ fn a_message_brings_about_the_channel_that_it_goes_over() {
         over(Path::Direct, OutgoingState::Delivered)
     );
     assert!(alice.network.take_posts().is_empty());
+    // The other app is open, so nobody has to tell of that.
+    assert!(signals(&alice).iter().all(|kind| kind != "watch"));
 }
 
 #[test]

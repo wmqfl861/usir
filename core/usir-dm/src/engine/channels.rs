@@ -198,12 +198,6 @@ impl Core {
         connection.is_some_and(|connection| connection.link.patience().is_some())
     }
 
-    pub fn has_channel(&self, id: &ConversationId) -> bool {
-        self.connections
-            .get(id)
-            .is_some_and(|connection| connection.link.is_up())
-    }
-
     /// Sets up the channel of a chat, or closes it, when that is due.
     /// `wanted` says whether it is of use now.
     fn align_link(&mut self, id: &ConversationId, wanted: bool) {

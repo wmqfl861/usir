@@ -239,8 +239,13 @@ fn what_the_peer_wrote_before_it_left_is_all_there() {
     let all = TIMELINE_LIMIT + 130;
     count(&mut world, &alice, &chat, 0, all);
     world.delete(&alice, &chat).unwrap();
+    // He learns that she left before he has the first page.
+    let gate = bob.network.hold(Call::FillGap);
     world.sync(&bob);
     assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft));
+    assert_eq!(counted(&mut world, &bob, &chat).len(), TIMELINE_LIMIT - 1);
+    gate.open();
+    world.run();
     let everything: Vec<_> = (0..all).collect();
     assert_eq!(counted(&mut world, &bob, &chat), everything);
 }
