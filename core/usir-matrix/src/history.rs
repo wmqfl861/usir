@@ -4,7 +4,7 @@
 //! (`MatrixGateway::invite_with_history`, issue #214): the sessions this
 //! device has seen used at or after the caller's cutoff.
 //!
-//! matrix-sdk 0.20 builds the bundle from every session of the room in the
+//! matrix-sdk 0.21 builds the bundle from every session of the room in the
 //! crypto store (`build_room_key_bundle`, through
 //! `get_inbound_group_sessions_by_room_id`), so a bundle grows with the age
 //! of the room: about 529 bytes a session, 5.5 MB a year in a busy channel

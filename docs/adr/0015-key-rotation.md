@@ -75,4 +75,5 @@
   - `experimental-push-secrets` 仍然不打开；
   - `import_exported_room_keys` 仍然按位置合并，存的时候不带备份版本；
   - `import_secrets_bundle` 仍然替换本机的三把私钥，服务器摆出别的身份时仍然清掉本机的私钥。
+  - 0.21.0（2026-12-23 升级）对照源码核对过，这些都没变。
 - 升级 Synapse 时核对：上传和现在一样的一套交叉签名密钥，仍然不要二次验证就答 200；`forwarded_count` 一样时，密钥备份里仍然留开始得更早的那一份。

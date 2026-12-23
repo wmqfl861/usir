@@ -81,7 +81,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
 - WP6：启动后和加入社群时，给加密的社群的每个频道房间设 `KeyRule::Community`，写上社群的空间，给自由加入的设 `KeyRule::Unencrypted`。启动时在第一次同步之前设，同步里看到有人离开空间才来得及换密钥。刚进一个频道，要等下一次同步带来建房事件才设得了（`NotFound`），频道的下一个事件来时再设。收到 `OutsideCommunity` 要让用户看得到：频道里有一个不是成员的账号，它看不到加密的内容。是不是加密的社群要记得住：需求 R09-11 规定加密过的社群不能改回自由加入，所以见过一次“审核”或“邀请”就一直当作加密的，服务器以后说成自由加入也不信。收到 `CreatorDevice` 要提示用户：服务器替服务账号造了设备。
 - WP4：自己的设备仍然要经交叉签名才收到密钥，设备验证不受影响。对方身份变化的界面和 `PeerKeyChanged` 一起做。
 - 风险和代价：
-  - 升级 SDK 时逐项核对：`StateStore` 和 `CryptoStore` 的方法清单（新方法带默认实现时，包装不转过去就会用默认实现，悄悄地绕开里面的存储）；挑收件人是否仍然只读 `get_user_ids`；出站会话是否仍然在发出 to-device 消息之前带着待发请求存入；`PickledOutboundGroupSession::requests` 和 `ShareInfo` 是否仍然给出收件的设备和加密给的公钥。两个对抗测试在真服务器上跑，任何一道被绕开都会失败。0.20.1（2026-12-22 升级）对照源码核对过，这些都没变。
+  - 升级 SDK 时逐项核对：`StateStore` 和 `CryptoStore` 的方法清单（新方法带默认实现时，包装不转过去就会用默认实现，悄悄地绕开里面的存储）；挑收件人是否仍然只读 `get_user_ids`；出站会话是否仍然在发出 to-device 消息之前带着待发请求存入；`PickledOutboundGroupSession::requests` 和 `ShareInfo` 是否仍然给出收件的设备和加密给的公钥。两个对抗测试在真服务器上跑，任何一道被绕开都会失败。0.20.1（2026-12-22 升级）和 0.21.0（2026-12-23 升级）都对照源码核对过，这些都没变，下面两项也是。
   - 升级 SDK 时还要核对加不加密的判断：
     - 房间加密时，`prepare_message_like_event` 仍然只有 `m.reaction` 不加密，密文外面仍然只抄 `m.relates_to`（`OutboundGroupSession::encrypt`）。
     - 改加密记录的仍然只有上面“理由”里的那几处（找 `RoomInfo::set_encryption_event` 和 `mark_encryption_state_*`）。

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What matrix-sdk sends its requests with. It takes a client of ours, which
-//! does two things that its own does not:
+//! does two things:
 //!
 //! - It finds out that a connection is dead. When a phone changes to another
 //!   network, or a network forgets a connection that was quiet for a while,
-//!   nothing says so. The SDK's own client would wait a minute for the answer
-//!   to a sync, and over HTTP/2, where all requests share a connection, the
-//!   next ones would go the same way. This one asks a server that has said
-//!   nothing for a while whether it is still there, and closes the connection
-//!   when no answer comes. Over HTTP/1.1 the system does so
-//!   (`SO_KEEPALIVE`, which reqwest sets).
-//! - It says when the answer to a sync begins to come ([`Waiting`]). Until
-//!   then the sync can be given up, and afterwards it cannot: the server
-//!   gives most of a sync only once, and the SDK writes down that it has it
-//!   before anybody else has seen it.
+//!   nothing says so. A sync would wait a minute for its answer, and over
+//!   HTTP/2, where all requests share a connection, the next ones would go the
+//!   same way. This client asks a server that has said nothing for a while
+//!   whether it is still there, and closes the connection when no answer
+//!   comes. The SDK's own does that too since 0.21, but also while nobody
+//!   waits for an answer. Over HTTP/1.1 the system does so (`SO_KEEPALIVE`,
+//!   which reqwest sets).
+//! - It says when the answer to a sync begins to come ([`Waiting`]), which
+//!   `Client::sync_once` does not. Until then the sync can be given up, and
+//!   afterwards it cannot: the server gives most of a sync only once, and the
+//!   SDK writes down that it has it before anybody else has seen it.
 
 use std::error::Error;
 use std::iter;
