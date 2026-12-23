@@ -88,18 +88,18 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meAccountIdText =>
-      'Made when you signed up; it can’t be changed. A QR code or a link is an easier way for others to find you.';
+      'Made when you signed up; it cannot be changed. A QR code or a link is an easier way for others to find you.';
 
   @override
   String get meCodeHint =>
-      'Whoever scans it with U社 can start a private chat with you. When they scan it off your phone in person, they can also verify that it’s you.';
+      'Whoever scans it with U社 can start a private chat with you. When they scan it off your phone in person, they can also verify that it is you.';
 
   @override
   String get meCodeCopy => 'Copy link';
 
   @override
   String get meCodeLink =>
-      'For someone who isn’t with you. Whoever has the link can only send you a request; you chat once you accept it.';
+      'For someone who is not with you. Whoever has the link can only send you a request; you chat once you accept it.';
 
   @override
   String get meCodeNotReady =>
@@ -107,7 +107,7 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meCodeNotHeld =>
-      'This phone doesn’t have the encryption keys of this account yet, so there is no QR code.';
+      'This phone does not have the encryption keys of this account yet, so there is no QR code.';
 
   @override
   String get meCodeLeaked =>
@@ -161,7 +161,7 @@ class MeLocalizationsEn extends MeLocalizations {
       'This goes for the lock screen, too. Either way, push notifications carry nothing of the message: your phone gets a signal, fetches the message itself and then shows it.';
 
   @override
-  String get meLanguagePhone => 'Same as the phone';
+  String get meLanguagePhone => 'Same as phone';
 
   @override
   String get meLanguageChinese => '简体中文';
@@ -211,7 +211,7 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get meServerUnknown =>
-      'This phone hasn’t reached the server yet. How long it keeps messages and its limits appear here once it has.';
+      'This phone has not reached the server yet. How long it keeps messages and its limits appear here once it has.';
 
   @override
   String meCoreVersion(String version) {
@@ -227,7 +227,7 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String meNewAnnouncementsIntro(String server) {
-    return 'From the operator of $server. You find it again on the Me tab, under “Server announcements”.';
+    return 'From the operator of $server. You can find it again under “Me”, in “Server announcements”.';
   }
 
   @override
@@ -269,7 +269,7 @@ class MeLocalizationsEn extends MeLocalizations {
   String get meStorageAll => 'All chats';
 
   @override
-  String get meStorageNone => 'No chat has pictures, videos or files here.';
+  String get meStorageNone => 'No chat has pictures, videos or files.';
 
   @override
   String get meClearHeading => 'Clear pictures and files';
@@ -334,9 +334,9 @@ class MeLocalizationsEn extends MeLocalizations {
 
   @override
   String get mePictureQuota =>
-      'Your account has no space left for files on the server, so the picture can’t go there.';
+      'Your account has no space left for files on the server, so the picture cannot go there.';
 
   @override
   String get mePictureUnsupported =>
-      'This picture can’t be used. Try another one.';
+      'This picture cannot be used. Try another one.';
 }

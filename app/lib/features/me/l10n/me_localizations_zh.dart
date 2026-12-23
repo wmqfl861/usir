@@ -95,7 +95,7 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meCodeNotReady => '还在为这个账号准备加密，连上服务器就好。好了这里就有二维码和链接。';
 
   @override
-  String get meCodeNotHeld => '这部手机上还没有这个账号的加密密钥，所以现在没有二维码。';
+  String get meCodeNotHeld => '这台手机上还没有这个账号的加密密钥，所以现在没有二维码。';
 
   @override
   String get meCodeLeaked => '你的密钥可能被别人拿到了。换一把新的，才能再给人看二维码。';

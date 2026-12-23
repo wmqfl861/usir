@@ -323,7 +323,11 @@ class _Bubble extends StatelessWidget {
         content: content,
         host: host,
       ),
-      MessageContent_Voice() => MessageVoice(content: content),
+      MessageContent_Voice() => MessageVoice(
+        message: message,
+        content: content,
+        host: host,
+      ),
       MessageContent_File(:final file) => MessageFile(
         message: message,
         file: file,

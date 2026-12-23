@@ -23,7 +23,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryWarning =>
-      'If you lose this phone and have neither a recovery key nor a backup file, your messages are lost. The server can’t open them, and the people who make this app can’t bring them back either.';
+      'If you lose this phone and have neither a recovery key nor a backup file, your messages are lost. The server cannot open them, and the people who make this app cannot bring them back either.';
 
   @override
   String get recoveryMakeKey => 'Make a recovery key';
@@ -50,14 +50,14 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryKeyOnce =>
-      'Once you leave this page, you can’t see it again. If it gets lost while you still have this phone, you can make a new one under “Me”.';
+      'Once you leave this page, you cannot see it again. If it gets lost while you still have this phone, you can make a new one under “Me”.';
 
   @override
   String get recoveryPasswordHeading => 'Choose a recovery password';
 
   @override
   String get recoveryPasswordIntro =>
-      'You’ll need it when you change phones, so make it one you can remember. If you forget it, nobody can help you. A few unrelated words in a row work well.';
+      'You need it when you change phones, so choose one that you can remember. If you forget it, nobody can help you. A few unrelated words in a row work well.';
 
   @override
   String get recoveryNotReady =>
@@ -70,10 +70,10 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
   String get recoveryPasswordSet => 'Recovery password set';
 
   @override
-  String get recoveryHaveKey => 'Your recovery key is set';
+  String get recoveryHaveKey => 'Recovery key is set';
 
   @override
-  String get recoveryHavePassword => 'Your recovery password is set';
+  String get recoveryHavePassword => 'Recovery password is set';
 
   @override
   String get recoveryHaveIntro =>
@@ -81,7 +81,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryReplace =>
-      'Can’t find it, or may somebody else have seen it? Set a new one. You don’t need the old one for that, and it opens nothing afterwards.';
+      'If you cannot find it, or somebody else may have seen it, set a new one. You do not need the old one for that, and it opens nothing afterwards.';
 
   @override
   String get recoveryAnotherKey => 'Make another recovery key';
@@ -97,14 +97,14 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryResetText =>
-      'All encryption keys of the account are replaced by new ones. Do this only if you can’t bring over the present ones, or if somebody else may have them. There is no way back.';
+      'All encryption keys of the account are replaced by new ones. Do this only if you cannot bring over the present ones, or if somebody else may have them. There is no way back.';
 
   @override
   String get recoveryResetAfter => 'Once it is done';
 
   @override
   String get recoveryResetMessages =>
-      'Old messages on the server can’t be opened';
+      'Old messages on the server cannot be opened';
 
   @override
   String get recoveryResetMessagesText =>
@@ -125,7 +125,7 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
       'A recovery password, too. First set up a new one, on the next page.';
 
   @override
-  String get recoveryResetKeyTitle => 'May somebody else have your key?';
+  String get recoveryResetKeyTitle => 'Could somebody else have your key?';
 
   @override
   String get recoveryResetKeyText =>
@@ -154,14 +154,14 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
 
   @override
   String get recoveryResetDoneKeyText =>
-      'The 12 words and key files are still the same.';
+      'The 12 words and key files are the same as before and still work.';
 
   @override
   String get recoveryResetTell => 'Tell the contacts that matter';
 
   @override
   String get recoveryResetTellText =>
-      'They see that your identity has changed and can’t tell whether it was you or somebody posing as you. Tell them in person, and scan each other’s codes while you are at it.';
+      'They see that your identity has changed and cannot tell whether it was you or somebody posing as you. Tell them in person, and scan each other’s codes while you are at it.';
 
   @override
   String get recoveryResetRowText =>

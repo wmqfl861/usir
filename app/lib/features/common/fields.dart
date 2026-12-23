@@ -140,7 +140,6 @@ class CodeField extends StatelessWidget {
         FilteringTextInputFormatter.digitsOnly,
         LengthLimitingTextInputFormatter(length),
       ],
-      textAlign: TextAlign.center,
       style: Theme.of(context).textTheme.headlineSmall!
           .copyWith(letterSpacing: 8),
       decoration: InputDecoration(labelText: label, errorText: error),

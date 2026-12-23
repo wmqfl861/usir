@@ -2,6 +2,8 @@
 
 // What the tests of the conversation share.
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +54,25 @@ const incomingActions = [
   MessageAction.forward,
   MessageAction.report,
 ];
+
+/// A private chat that remembers what the app has handed over.
+class SendingConversation extends MockConversation {
+  SendingConversation({super.items, super.route, super.fetch})
+    : super('chat', clock: () => pictureTime.millisecondsSinceEpoch);
+
+  final List<NewMessage> sent = [];
+
+  /// What a message waits for before it is taken over, if anything.
+  Completer<void>? taking;
+
+  @override
+  Future<String> send({required NewMessage message}) async {
+    await taking?.future;
+    final id = await super.send(message: message);
+    sent.add(message);
+    return id;
+  }
+}
 
 /// An error of the network.
 const offline = UsirError(

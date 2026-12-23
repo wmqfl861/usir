@@ -103,6 +103,20 @@ class LoadedWindow extends ChangeNotifier implements ShownMessages {
     return null;
   }
 
+  /// The message right after [messageId], if both are in the window.
+  MessageView? after(String messageId) {
+    var found = false;
+    for (final item in _all) {
+      if (item case TimelineItem_Message(:final message)) {
+        if (found) return message;
+        found = message.messageId == messageId;
+      } else if (found && item is TimelineItem_Gap) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   /// Fetches the items before the first one.
   void loadOlder() => unawaited(_ask('older', _window.loadOlder));
 

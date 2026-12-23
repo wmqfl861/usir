@@ -34,7 +34,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingTakeoverStay =>
-      'Don’t close the app before that: if it stays closed for too long, this login is cancelled.';
+      'Do not close the app before that: if it stays closed for too long, this login is cancelled.';
 
   @override
   String get movingFile => 'With a backup file';
@@ -86,7 +86,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingWithoutText =>
-      'The other phone is logged out at once. The messages on it stay there, to read and to export, but they can’t come straight to this phone any more.';
+      'The other phone is logged out at once. The messages on it stay there, to read and to export, but they cannot come straight to this phone any more.';
 
   @override
   String get movingWithoutKeys =>
@@ -338,7 +338,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
   String get movingGive => 'Give the new phone the encryption keys';
 
   @override
-  String get movingMe => 'It’s me: compare the emoji';
+  String get movingMe => 'It is me: compare the emoji';
 
   @override
   String get movingNotMe => 'Not me';
@@ -541,7 +541,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
   }
 
   @override
-  String get movingUpdate => 'This version of the app can’t read all of it';
+  String get movingUpdate => 'This version of the app cannot read all of it';
 
   @override
   String get movingUpdateText =>
@@ -565,7 +565,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'Nothing is lost on either phone. Start once more, and only the rest is sent.';
 
   @override
-  String get movingFar => 'The phones don’t reach each other';
+  String get movingFar => 'The phones cannot reach each other';
 
   @override
   String get movingFarText =>
@@ -651,7 +651,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'Nobody has a reason to make you scan a code here, not even to “cancel a login”: whoever does wants all of your messages. The new phone must be in your own hands.';
 
   @override
-  String get movingSendGo => 'It’s in my hands: send';
+  String get movingSendGo => 'It is in my hands: send';
 
   @override
   String get movingSendReason => 'Send messages and keys to the new phone';
@@ -661,5 +661,5 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingLocalNetworkText =>
-      'Without this permission an iPhone can’t reach the phone next to it. Turn it on in the phone’s settings.';
+      'Without this permission an iPhone cannot reach the phone next to it. Turn it on in the phone’s settings.';
 }
