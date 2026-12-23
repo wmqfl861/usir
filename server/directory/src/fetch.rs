@@ -57,9 +57,12 @@ pub enum ServerCheck {
     /// status than 200, a body that is not the version object, or no
     /// `listing` among the features.
     NotUsirServer,
-    /// No usable answer: unreachable, too slow, redirected or a 5xx.
+    /// No usable answer: unreachable, too slow, redirected, a 429 or a 5xx.
     Unreachable(String),
 }
+
+/// The reason of an unreachable server that says it is asked too often.
+pub const ASKED_TOO_OFTEN: &str = "status_429";
 
 /// Where listings come from: [`ListingFetcher`] in production, a fake in
 /// tests of the worker's decisions.
@@ -154,7 +157,8 @@ impl ListingFetcher {
             Ok(f) => f,
             Err(reason) => return ServerCheck::Unreachable(reason),
         };
-        if fetched.status.is_server_error() {
+        // Asked too often says nothing about what the server runs.
+        if fetched.status.is_server_error() || fetched.status == StatusCode::TOO_MANY_REQUESTS {
             return ServerCheck::Unreachable(format!("status_{}", fetched.status.as_u16()));
         }
         let serves = fetched.status == StatusCode::OK && serves_listings(&fetched.body);
@@ -179,7 +183,7 @@ impl ListingFetcher {
         let url = endpoint_url(&endpoint, segments).ok_or_else(|| "bad_url".to_owned())?;
         self.discovery
             .fetcher()
-            .get(&url, endpoint.connect_to.as_deref())
+            .get(&url, endpoint.connect_to.as_ref())
             .await
             .map_err(|e| describe(&e))
     }

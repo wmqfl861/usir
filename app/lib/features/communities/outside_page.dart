@@ -7,6 +7,7 @@ import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import 'channels_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
 import 'l10n/communities_localizations.dart';
@@ -73,6 +74,20 @@ class OutsidePage extends StatelessWidget {
           ),
         if (_rows(context) case final rows when rows.isNotEmpty)
           Section(children: rows),
+        // The phone knows the channels of a community only from inside.
+        if (community.channels.isNotEmpty)
+          Section(
+            children: [
+              SectionRow(
+                key: const Key('outside.kept'),
+                title: texts.communitiesKeptOpen,
+                onTap: () => openPage<void>(
+                  context,
+                  ChannelsPage(communityId: community.communityId),
+                ),
+              ),
+            ],
+          ),
         ListenableBuilder(
           listenable: Listenable.merge([join, leave]),
           builder: (context, _) => Column(
@@ -151,7 +166,9 @@ class OutsidePage extends StatelessWidget {
               : texts.communitiesJoinAgain,
         ),
       ],
-      CommunityState_Removed() => [again(texts.communitiesJoinAgain)],
+      // While a server blocks it, the page for joining says which one does.
+      CommunityState_Removed() ||
+      CommunityState_Blocked() => [again(texts.communitiesJoinAgain)],
       CommunityState_Banned() ||
       CommunityState_Dissolved() ||
       CommunityState_Member() => const [],
@@ -219,6 +236,7 @@ class CommunityStanding extends StatelessWidget {
           if (wasIn) texts.communitiesKept,
         ],
       ),
+      CommunityState_Blocked() => (Tone.warning, [texts.communitiesKept]),
       CommunityState_Dissolved() => (
         Tone.info,
         [texts.communitiesDissolvedText, if (wasIn) texts.communitiesKept],

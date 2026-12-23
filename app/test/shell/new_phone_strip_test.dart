@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The strip above every page while another phone is logging in.
+
+@TestOn('linux')
+library;
+
+import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/me/me_page.dart';
+import 'package:usir_app/features/security/new_phone_page.dart';
+import 'package:usir_app/shell/session_gate.dart';
+import 'package:usir_app/shell/system_services.dart';
+import 'package:usir_app/shell/usir_shell.dart';
+
+import '../support/fake_system.dart';
+import '../support/page_goldens.dart';
+import '../support/taps.dart';
+
+const _other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
+
+final _strip = key('newPhone.strip');
+
+MockUsirApp _core() =>
+    MockUsirApp(phone: MockPhone.regular()..showNewPhone(_other));
+
+/// Starts the app with the three tabs, or with [home].
+Future<void> _start(
+  WidgetTester tester,
+  MockUsirApp core, {
+  FakeSystem? system,
+  ThemeMode mode = ThemeMode.light,
+  Widget home = const SessionGate(),
+}) => withClock(Clock.fixed(pictureTime), () async {
+  await tester.pumpWidget(
+    UsirShell(
+      core: core,
+      system: system ?? FakeSystem(core),
+      locale: const Locale('zh'),
+      themeMode: mode,
+      home: home,
+    ),
+  );
+  await settle(tester);
+});
+
+void main() {
+  setUpGoldens();
+
+  pageGolden(
+    'new_phone_strip',
+    core: _core,
+    page: () => const MePage(),
+    opened: false,
+  );
+
+  testWidgets('is above every page, and gone with the other phone', (
+    tester,
+  ) async {
+    final core = _core();
+    await _start(tester, core);
+    expect(_strip, findsOneWidget);
+    await tapOn(tester, key('tab.me'));
+    expect(_strip, findsOneWidget);
+    await tapOn(tester, key('me.profile'));
+    expect(_strip, findsOneWidget);
+
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    expect(_strip, findsNothing);
+
+    core.phone.showNewPhone(_other);
+    await settle(tester);
+    expect(_strip, findsOneWidget);
+  });
+
+  testWidgets('opens the page about it, and makes room for that', (
+    tester,
+  ) async {
+    final core = _core();
+    await _start(tester, core);
+    await tapOn(tester, _strip);
+    expect(find.byType(NewPhonePage), findsOneWidget);
+    expect(_strip, findsNothing);
+
+    // The other phone goes on all the same.
+    await goBack(tester);
+    expect(find.byType(NewPhonePage), findsNothing);
+    expect(_strip, findsOneWidget);
+
+    // Not any more once the user has seen that it is over.
+    await tapOn(tester, _strip);
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    await tapOn(tester, key('newPhone.done'));
+    expect(find.byType(NewPhonePage), findsNothing);
+    expect(_strip, findsNothing);
+  });
+
+  testWidgets('is there again when the app closed the page about it', (
+    tester,
+  ) async {
+    final core = _core();
+    await _start(tester, core);
+    await tapOn(tester, _strip);
+    expect(find.byType(NewPhonePage), findsOneWidget);
+    final session = core.session.value;
+
+    // Another first page, and the account is back.
+    core.session.value = const SessionState(
+      phase: SessionPhase.archiveUnavailable,
+      reason: SessionReason.archiveDamaged,
+    );
+    await settle(tester);
+    expect(find.byType(NewPhonePage), findsNothing);
+    expect(_strip, findsNothing);
+    core.session.value = session;
+    await settle(tester);
+    expect(_strip, findsOneWidget);
+  });
+
+  testWidgets('leaves the page as it is when it comes and goes', (
+    tester,
+  ) async {
+    final core = _core();
+    core.phone.showNewPhone(null);
+    await _start(tester, core, home: const Scaffold(body: TextField()));
+    await tester.enterText(find.byType(TextField), '写到一半');
+    final focus = FocusManager.instance.primaryFocus;
+
+    core.phone.showNewPhone(_other);
+    await settle(tester);
+    expect(_strip, findsOneWidget);
+    expect(find.text('写到一半'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    expect(find.text('写到一半'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+  });
+
+  testWidgets('keeps the top of the screen free for the system', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..padding = const FakeViewPadding(top: 40, bottom: 20);
+    addTearDown(tester.view.reset);
+    late EdgeInsets padding;
+    final page = Builder(
+      builder: (context) {
+        padding = MediaQuery.paddingOf(context);
+        return const SizedBox.expand();
+      },
+    );
+    for (final (mode, icons) in [
+      (ThemeMode.light, Brightness.dark),
+      (ThemeMode.dark, Brightness.light),
+    ]) {
+      final core = _core();
+      await _start(tester, core, home: page, mode: mode);
+      expect(tester.getTopLeft(_strip).dy, 40);
+      // The strip has taken it already.
+      expect(padding, const EdgeInsets.only(bottom: 20));
+      expect(SystemChrome.latestStyle!.statusBarIconBrightness, icons);
+
+      core.phone.showNewPhone(null);
+      await settle(tester);
+      expect(padding, const EdgeInsets.only(top: 40, bottom: 20));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('is behind the app lock like everything else', (tester) async {
+    final core = _core();
+    await core.settingsApi.setAppLock(value: true);
+    final system = FakeSystem(core)..owner = OwnerCheck.closed;
+    await _start(tester, core, system: system);
+    expect(_strip, findsNothing);
+    system.owner = OwnerCheck.confirmed;
+    await tapOn(tester, key('locked.unlock'));
+    expect(_strip, findsOneWidget);
+  });
+}

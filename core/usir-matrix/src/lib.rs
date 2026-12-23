@@ -91,6 +91,9 @@
 //! messages from unsigned devices too), refresh tokens and reporting changed
 //! tokens to the caller.
 //!
+//! Beside the client, [`MatrixReader`] reads one event for a notification,
+//! from another process if need be, and changes nothing in the stores.
+//!
 //! The integration tests run the Matrix conformance suite against the local
 //! development server: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -102,12 +105,16 @@ mod held;
 mod history;
 mod key_rules;
 mod pause;
+mod reader;
 mod recovery;
 mod reset;
 mod room_keys;
 mod rotation;
 pub mod selfcheck;
+mod senders;
+mod store_version;
 mod stores;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
+pub use reader::MatrixReader;
 pub use recovery::generate_recovery_key;

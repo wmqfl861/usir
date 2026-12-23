@@ -14,6 +14,9 @@ enum WebsitePage {
 
   /// The privacy notice.
   privacy,
+
+  /// Why accounts are suspended, and how to appeal.
+  appeals,
 }
 
 /// The address of [page] in the language of the app.

@@ -24,11 +24,23 @@ Future<T?> replacePage<T>(BuildContext context, Widget page) => Navigator.of(
 
 /// Opens [page] in place of every page above the first: the ones before it
 /// are over, and going back leads to the first page.
-Future<T?> openOverFirstPage<T>(BuildContext context, Widget page) =>
-    Navigator.of(context).pushAndRemoveUntil<T>(
-      MaterialPageRoute<T>(builder: (context) => page),
-      (route) => route.isFirst,
-    );
+///
+/// A page that [stays] is the last word about what is over, such as the
+/// account that the user has just deleted: only they close it. Without that
+/// it goes with the others when the app comes to another first page.
+Future<T?> openOverFirstPage<T>(
+  BuildContext context,
+  Widget page, {
+  bool stays = false,
+}) => Navigator.of(context).pushAndRemoveUntil<T>(
+  MaterialPageRoute<T>(
+    builder: (context) => page,
+    settings: RouteSettings(arguments: stays ? _stays : null),
+  ),
+  (route) => route.isFirst,
+);
+
+const _stays = Object();
 
 /// Closes the current page, or the dialog on top of it, with [result].
 void closePage<T>(BuildContext context, [T? result]) =>
@@ -48,6 +60,8 @@ void closePageOf<T>(BuildContext context, [T? result]) {
   }
 }
 
-/// Closes every page above the tabs.
-void backToTabs(BuildContext context) =>
-    Navigator.of(context).popUntil((route) => route.isFirst);
+/// Closes every page above the tabs, but for one that stays
+/// ([openOverFirstPage]).
+void backToTabs(BuildContext context) => Navigator.of(context).popUntil(
+  (route) => route.isFirst || identical(route.settings.arguments, _stays),
+);

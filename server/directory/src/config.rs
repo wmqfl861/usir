@@ -90,6 +90,22 @@ pub struct FetchConfig {
     /// Only for development and tests (e.g. `"hs1.usir.test" =
     /// "http://hs1.usir.test:8008"`); requires `allow_private_addresses`.
     pub static_hosts: BTreeMap<String, String>,
+    /// The server on the same machine as the directory, if there is one.
+    pub own_server: Option<OwnServer>,
+}
+
+/// A server on the same machine. Not every machine gets through to its own public
+/// address (where the network translates addresses, it depends on the provider), so this
+/// one server is reached another way.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnServer {
+    /// Its name, which is its host name too: without a port.
+    pub name: String,
+    /// The host name or address that leads to it from here, also one that is not
+    /// public. Whoever submits a community does not choose it, and only what is asked
+    /// of `name` goes there: over HTTPS, to port 443, with the certificate of `name`.
+    pub via: String,
 }
 
 impl Default for FetchConfig {
@@ -100,6 +116,7 @@ impl Default for FetchConfig {
             max_response_bytes: 256 * 1024,
             allow_private_addresses: false,
             static_hosts: BTreeMap::new(),
+            own_server: None,
         }
     }
 }
@@ -274,6 +291,12 @@ pub fn normalize_origin(text: &str) -> Option<String> {
     Some(url.origin().ascii_serialization())
 }
 
+/// A host name in lower case, or an address, without a port.
+fn is_bare_host(text: &str) -> bool {
+    crate::ids::is_server_name(text)
+        && crate::ids::ServerName::parse(text).is_some_and(|name| name.port.is_none())
+}
+
 /// Key IDs of assertions (`key_id` in contracts/http/directory.yaml).
 pub fn is_key_id(text: &str) -> bool {
     (1..=32).contains(&text.len())
@@ -367,6 +390,18 @@ impl Config {
                 )));
             }
         }
+        if let Some(own) = &self.fetch.own_server {
+            if !is_bare_host(&own.name) || own.name.parse::<IpAddr>().is_ok() {
+                return Err(ConfigError::Invalid(
+                    "fetch.own_server.name is not a server name without a port".into(),
+                ));
+            }
+            if !is_bare_host(&own.via) {
+                return Err(ConfigError::Invalid(
+                    "fetch.own_server.via is not a host name or an address".into(),
+                ));
+            }
+        }
         let r = &self.recheck;
         let positive = [
             r.interval_ms,
@@ -451,6 +486,32 @@ mod tests {
             "[fetch]\nallow_private_addresses = true\n[fetch.static_hosts]",
         );
         assert!(Config::from_toml(&text).is_ok());
+    }
+
+    #[test]
+    fn the_server_on_the_same_machine() {
+        let with = |name: &str, via: &str| {
+            Config::from_toml(&format!(
+                "[database]\nurl = \"postgres://x\"\n\
+                 [fetch.own_server]\nname = \"{name}\"\nvia = \"{via}\"\n"
+            ))
+        };
+        for via in ["host.docker.internal", "gateway", "172.17.0.1", "[fd00::1]"] {
+            let config = with("usir.example", via).expect(via);
+            assert_eq!(config.fetch.own_server.expect("own server").via, via);
+            assert!(!config.fetch.allow_private_addresses);
+        }
+        for (name, via) in [
+            ("usir.example:443", "172.17.0.1"),
+            ("Usir.example", "172.17.0.1"),
+            ("172.17.0.1", "172.17.0.1"),
+            ("", "172.17.0.1"),
+            ("usir.example", "172.17.0.1:443"),
+            ("usir.example", "http://172.17.0.1"),
+            ("usir.example", ""),
+        ] {
+            assert!(with(name, via).is_err(), "{name} via {via}");
+        }
     }
 
     #[test]

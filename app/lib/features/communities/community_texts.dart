@@ -6,23 +6,22 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../common/common.dart';
+import '../conversation/message_texts.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The name of a community to show, or words that stand for it.
-///
-/// What comes with an invitation can be anything, as nobody checked it, so
-/// this keeps to one line and to the length that the servers allow, and
-/// drops the characters that turn around the text next to them.
-String communityName(BuildContext context, String? name) {
-  final plain = (name ?? '').replaceAll(_turns, '').replaceAll(_spaces, ' ');
-  final line = cutTo(64, plain.trim());
-  return line.isEmpty
-      ? CommunitiesLocalizations.of(context).communitiesNameless
-      : line;
-}
+String communityName(BuildContext context, String? name) =>
+    nameLine(name) ?? CommunitiesLocalizations.of(context).communitiesNameless;
 
-final _spaces = RegExp(r'\s+');
-final _turns = RegExp('[\u202a-\u202e\u2066-\u2069]');
+/// The name of a channel to show, or words that stand for it.
+String channelName(BuildContext context, String name) =>
+    nameLine(name) ??
+    CommunitiesLocalizations.of(context).communitiesChannelNameless;
+
+/// The nickname of a member to show, or words that stand for it, the same as
+/// beside their messages.
+String memberName(BuildContext context, String? name) =>
+    nameOfSender(context, name, inChannel: true);
 
 /// [text], or its first [length] characters when it is longer.
 String cutTo(int length, String text) {
@@ -79,7 +78,8 @@ String? stateText(BuildContext context, CommunityView community) {
       community.channels.isEmpty
           ? texts.communitiesNotJoined
           : texts.communitiesLeft,
-    CommunityState_Removed() => texts.communitiesRemoved,
+    CommunityState_Removed() ||
+    CommunityState_Blocked() => texts.communitiesRemoved,
     CommunityState_Banned() => texts.communitiesBanned,
     CommunityState_Dissolved() => texts.communitiesDissolved,
   };
@@ -136,3 +136,9 @@ String communityErrorText(BuildContext context, UsirError error) {
     _ => errorText(context, error),
   };
 }
+
+/// Why something that a member does in a community did not work.
+String memberErrorText(BuildContext context, UsirError error) =>
+    error.code == 'M_FORBIDDEN'
+    ? CommunitiesLocalizations.of(context).communitiesErrorNotAllowed
+    : communityErrorText(context, error);

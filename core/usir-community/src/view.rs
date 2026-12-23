@@ -20,8 +20,8 @@ use usir_types::matrix::RoomEvent;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
 use crate::events::{
-    self, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinMode, JoinUndone, Listing, Mute, RejectReason,
-    Settings, Status,
+    self, Blocked, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinMode, JoinUndone, Listing, Mute,
+    RejectReason, Settings, Status,
 };
 use crate::invites::{self, Membership, Waiting};
 use crate::roles::{self, Action, MemberAction, Role, Situation};
@@ -83,6 +83,10 @@ pub struct SpaceMember {
     pub avatar: Option<String>,
     /// Who sent the membership event.
     pub sender: UserId,
+    /// The name of the sender of an invitation, as it came along with that:
+    /// it can be anybody's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
     /// The reconciler's `org.usir.cause`, when it made the change. For the
     /// end of an application, also the event that ended it once the
     /// community's server said an owner or admin sent it
@@ -103,6 +107,9 @@ pub struct SpaceMember {
     /// The leave says that a server undid the join, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undone: Option<JoinUndone>,
+    /// The space is no longer there: see [`SpaceState::gone`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// The space of a community as the app reads it.
@@ -252,11 +259,13 @@ impl SpaceState {
                             display_name,
                             avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
                             sender: entry.sender.clone(),
+                            sender_name: None,
                             cause: events::parse_cause(c),
                             since: earlier(entry.ts, was_in.and_then(|old| old.since)),
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
+                            gone: false,
                         },
                     );
                 }
@@ -286,6 +295,44 @@ impl SpaceState {
             events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
             _ => {}
         }
+    }
+
+    /// The server of the account `user` has the space no longer, and nobody
+    /// said why: whatever happened, it did while this device was off. A
+    /// server deletes the space of a community days after the community was
+    /// dissolved, and for no other reason unless its operator does so by
+    /// hand, so the community counts as dissolved. Until the account is in
+    /// the space again, or waits outside it.
+    pub fn gone(&mut self, user: &UserId) {
+        self.lose(user, true);
+    }
+
+    /// The account `user` is not in the space, nor invited to it, any more,
+    /// and nobody has said how that came about. It shows as left.
+    pub fn out(&mut self, user: &UserId) {
+        self.lose(user, false);
+    }
+
+    fn lose(&mut self, user: &UserId, gone: bool) {
+        let Some(member) = self.members.get_mut(user) else {
+            return;
+        };
+        if matches!(member.membership, Membership::Leave | Membership::Ban) {
+            return;
+        }
+        *member = SpaceMember {
+            membership: Membership::Leave,
+            display_name: member.display_name.take(),
+            avatar: member.avatar.take(),
+            sender: user.clone(),
+            sender_name: None,
+            cause: None,
+            since: None,
+            reason: None,
+            previous: Some(member.membership),
+            undone: None,
+            gone,
+        };
     }
 
     /// Takes in what came with an invitation to the space or an application:
@@ -518,6 +565,18 @@ pub struct ChannelView {
     pub unread: u32,
 }
 
+/// Which side does not deal with which, by a decision of an operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommunityBlock {
+    /// The user's own server blocks the community.
+    CommunityHere,
+    /// The user's own server does not deal with the community's.
+    ServerHere,
+    /// The community's server does not deal with the user's.
+    ServerThere,
+}
+
 /// Where the current user is with the community.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -550,10 +609,17 @@ pub enum CommunityState {
         /// Done by the server's operator, not by an admin.
         by_operator: bool,
     },
+    /// Out by a decision of an operator about a server or the community,
+    /// not about the user; content on the phone stays.
+    Blocked {
+        /// Which.
+        block: CommunityBlock,
+    },
     /// Dissolved; content on the phone stays.
     Dissolved {
-        /// When.
-        at: Timestamp,
+        /// When; `None` if the phone was off, and the account's server has
+        /// the community no longer ([`SpaceState::gone`]).
+        at: Option<Timestamp>,
     },
 }
 
@@ -600,6 +666,18 @@ pub enum Hint {
     },
 }
 
+/// Who invited the user to a community.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inviter {
+    /// An opaque handle of the account, as in [`MemberEntry::handle`].
+    /// [`compute`] leaves it empty.
+    pub handle: String,
+    /// The account, which the app does not show.
+    pub user_id: UserId,
+    /// The name it gives itself; `None` if none came with the invitation.
+    pub display_name: Option<String>,
+}
+
 /// The view of one community.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommunityView {
@@ -614,6 +692,8 @@ pub struct CommunityView {
     pub description: Option<String>,
     /// Where the current user is with it.
     pub state: CommunityState,
+    /// Who sent the invitation, while it stands and this device knows.
+    pub invited_by: Option<Inviter>,
     /// Since when; `None` for a member, and when this device does not know.
     pub since: Option<Timestamp>,
     /// The reason given when the application was turned down or the user
@@ -669,14 +749,25 @@ pub struct Context {
 }
 
 fn community_state(space: &SpaceState, me: &UserId) -> CommunityState {
-    if let Some(at) = space.dissolved {
-        return CommunityState::Dissolved { at };
+    if space.dissolved.is_some() {
+        return CommunityState::Dissolved { at: space.dissolved };
     }
     let Some(member) = space.members.get(me) else {
         return CommunityState::Left;
     };
-    if let Some(JoinUndone { limit, max }) = space.join_undone(me) {
-        return CommunityState::JoinUndone { limit, max };
+    if member.gone {
+        return CommunityState::Dissolved { at: None };
+    }
+    if let Some(JoinUndone { limit, max, blocked }) = space.join_undone(me) {
+        // The user's own server leaves in their name, the community's
+        // removes them. The latter does not block its own community.
+        let block = match (blocked, member.sender == *me) {
+            (Some(Blocked::Server), true) => CommunityBlock::ServerHere,
+            (Some(Blocked::Community), true) => CommunityBlock::CommunityHere,
+            (Some(Blocked::Server), false) => CommunityBlock::ServerThere,
+            (Some(Blocked::Community), false) | (None, _) => return CommunityState::JoinUndone { limit, max },
+        };
+        return CommunityState::Blocked { block };
     }
     match member.membership {
         Membership::Join => CommunityState::Member,
@@ -864,9 +955,17 @@ pub fn compute(
         avatar: space.avatar.clone(),
         description: space.description.clone(),
         state,
+        invited_by: match (state, space.members.get(me)) {
+            (CommunityState::Invited, Some(own)) if own.sender != *me => Some(Inviter {
+                handle: String::new(),
+                user_id: own.sender.clone(),
+                display_name: own.sender_name.clone(),
+            }),
+            _ => None,
+        },
         since: match state {
             CommunityState::Member => None,
-            CommunityState::Dissolved { at } => Some(at),
+            CommunityState::Dissolved { at } => at,
             _ => space.members.get(me).and_then(|m| m.since),
         },
         reason: match state {
@@ -1661,6 +1760,48 @@ mod tests {
         assert!(matches!(state(&w), CommunityState::Dissolved { .. }));
     }
 
+    /// What the leave says of a blocked server or community counts for the
+    /// server that sent it.
+    #[test]
+    fn a_member_who_is_out_because_of_a_block_learns_whose() {
+        const SERVER: &str = "USIR_GOVERNANCE_SERVER_BLOCKED";
+        const COMMUNITY: &str = "USIR_GOVERNANCE_COMMUNITY_BLOCKED";
+        let mut w = world("approval", true);
+        let (alice, admin, service) = (w.alice.clone(), w.admin.clone(), w.service.clone());
+        let blocked = |block| CommunityState::Blocked { block };
+        for (sender, code, expected) in [
+            (&alice, COMMUNITY, blocked(CommunityBlock::CommunityHere)),
+            (&alice, SERVER, blocked(CommunityBlock::ServerHere)),
+            (&service, SERVER, blocked(CommunityBlock::ServerThere)),
+            // It would have closed the community.
+            (
+                &service,
+                COMMUNITY,
+                CommunityState::JoinUndone { limit: None, max: None },
+            ),
+            (&admin, SERVER, CommunityState::Removed { by_operator: false }),
+        ] {
+            w.entries.push(member(&alice, &alice, "join"));
+            assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Member);
+            w.entries.push(StateEntry {
+                ts: Some(Timestamp::from_millis(7_000)),
+                ..entry(
+                    "m.room.member",
+                    alice.as_str(),
+                    sender,
+                    json!({
+                        "membership": "leave",
+                        events::CAUSE_FIELD: { "v": 1, "event_id": "$join", "error": { "errcode": code } },
+                    }),
+                )
+            });
+            let view = compute(&reference(), &space_of(&w), &alice, &BTreeMap::new(), &context());
+            assert_eq!(view.state, expected, "{sender} {code}");
+            assert_eq!(view.since, Some(Timestamp::from_millis(7_000)));
+            assert_eq!((view.reason, view.actions.len()), (None, 0));
+        }
+    }
+
     #[test]
     fn the_view_says_since_when() {
         let mut w = world("approval", true);
@@ -1797,7 +1938,7 @@ mod tests {
         assert_eq!(
             view.state,
             CommunityState::Dissolved {
-                at: Timestamp::from_millis(9_000)
+                at: Some(Timestamp::from_millis(9_000))
             }
         );
         assert!(view.actions.is_empty());

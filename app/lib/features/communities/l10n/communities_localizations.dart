@@ -891,6 +891,264 @@ abstract class CommunitiesLocalizations {
   /// **'群主不能退出，要先把社群转让给别人，或者解散它。'**
   String get communitiesOwnerStays;
 
+  /// Title of the page of a community whose channels do not exist yet: its server is still setting it up.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道还没有准备好'**
+  String get communitiesNoChannels;
+
+  /// In place of the messages of a channel that the server has not set up yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个频道还没有准备好'**
+  String get communitiesChannelComing;
+
+  /// Explains communitiesNoChannels and communitiesChannelComing.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器还在建立，好了以后会自动出现在这里。'**
+  String get communitiesComingText;
+
+  /// Stands for the name of a channel that has nothing to read in it.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的频道'**
+  String get communitiesChannelNameless;
+
+  /// Shown for a moment when the channel that the user looks at was deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道“{name}”已经没有了'**
+  String communitiesChannelGone(String name);
+
+  /// What screen readers say for the sign beside the name of a channel that the user waits to get into.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有进入'**
+  String get communitiesNotIn;
+
+  /// In place of the messages of a channel that the user is about to join.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在进入这个频道'**
+  String get communitiesEntering;
+
+  /// Explains communitiesEntering, in place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'一般几秒就好。一直没有进去的话，看看手机有没有连上网。'**
+  String get communitiesEnteringText;
+
+  /// In place of the messages of a chat channel of an encrypted community that the user waits to get into.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有进入这个频道'**
+  String get communitiesWaitingChat;
+
+  /// Explains communitiesWaitingChat, in place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'要等一位管理员打开 U社，把你加入之前的消息交给你。等到 {time} 还没有的话，你会自动进入，只是看不到那些消息。'**
+  String communitiesWaitingChatText(String time);
+
+  /// In place of the announcements of an encrypted community that the user waits for.
+  ///
+  /// In zh, this message translates to:
+  /// **'还看不到群公告'**
+  String get communitiesWaitingNews;
+
+  /// Explains communitiesWaitingNews, below it.
+  ///
+  /// In zh, this message translates to:
+  /// **'要等一位管理员打开 U社，把以前的群公告交给你。没有交接之前会一直等，你不用做什么。'**
+  String get communitiesWaitingNewsText;
+
+  /// In place of the group files of an encrypted community that the user waits for.
+  ///
+  /// In zh, this message translates to:
+  /// **'还看不到群文件'**
+  String get communitiesWaitingFiles;
+
+  /// Explains communitiesWaitingFiles, below it.
+  ///
+  /// In zh, this message translates to:
+  /// **'要等一位管理员打开 U社，把以前的群文件交给你。没有交接之前会一直等，你不用做什么。'**
+  String get communitiesWaitingFilesText;
+
+  /// In the empty field for writing in the announcements channel of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'发群公告'**
+  String get communitiesWriteNews;
+
+  /// Button on the page of a community that the user was in: opens its channels with the messages that the phone still has.
+  ///
+  /// In zh, this message translates to:
+  /// **'看留在手机上的内容'**
+  String get communitiesKeptOpen;
+
+  /// In place of the field for writing in the channels of a community that the user was in.
+  ///
+  /// In zh, this message translates to:
+  /// **'你不在这个社群里，这里只有留在手机上的内容。'**
+  String get communitiesKeptPanel;
+
+  /// Hint in the search field above the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'按昵称找'**
+  String get communitiesFindMember;
+
+  /// As communitiesFindMember, for the owner and the admins, whose list has the account IDs.
+  ///
+  /// In zh, this message translates to:
+  /// **'按昵称或账号 ID 找'**
+  String get communitiesFindMemberOrId;
+
+  /// What screen readers say for the button that empties the search field above the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'清空'**
+  String get communitiesFindClear;
+
+  /// Heading in the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主和管理员（{count}）'**
+  String communitiesTeamCount(int count);
+
+  /// Heading in the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员（{count}）'**
+  String communitiesOthersCount(int count);
+
+  /// Heading in the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经邀请，还没有加入（{count}）'**
+  String communitiesInvitedCount(int count);
+
+  /// Below communitiesInvitedCount, in encrypted communities.
+  ///
+  /// In zh, this message translates to:
+  /// **'从邀请的时候起，频道里的新消息也加密给了他们，他们加入以后看得到。'**
+  String get communitiesInvitedKeys;
+
+  /// In place of the member list when nobody fits what the user looks for.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有找到'**
+  String get communitiesNobodyFound;
+
+  /// Beside the own name in the member list.
+  ///
+  /// In zh, this message translates to:
+  /// **'我'**
+  String get communitiesMe;
+
+  /// In a line about a member who is muted.
+  ///
+  /// In zh, this message translates to:
+  /// **'禁言到 {time}'**
+  String communitiesMutedUntil(String time);
+
+  /// Title of the page about a member of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员资料'**
+  String get communitiesMember;
+
+  /// In place of the page about somebody who was in the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经不在这个社群里'**
+  String get communitiesMemberGone;
+
+  /// On the page about somebody who was invited to a community and has not joined.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有接受邀请'**
+  String get communitiesMemberInvited;
+
+  /// Explains communitiesMemberInvited.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入社群以后，才能从这里发起私聊。'**
+  String get communitiesMemberInvitedText;
+
+  /// Row on the page about a member, for the owner and the admins.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号 ID'**
+  String get communitiesAccountId;
+
+  /// Explains communitiesAccountId.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员的 App 里显示。'**
+  String get communitiesAccountIdText;
+
+  /// Button on the page about a member.
+  ///
+  /// In zh, this message translates to:
+  /// **'发起私聊'**
+  String get communitiesStartChat;
+
+  /// Row on the page about a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'我在本群的昵称'**
+  String get communitiesNickname;
+
+  /// Value of communitiesNickname.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有设置'**
+  String get communitiesNicknameNone;
+
+  /// Heading of the page for the nickname in a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'在这个社群里怎样称呼你？'**
+  String get communitiesNicknameHeading;
+
+  /// Explains communitiesNicknameHeading.
+  ///
+  /// In zh, this message translates to:
+  /// **'只用在“{name}”里。不填时，大家看到的是你的全局昵称。'**
+  String communitiesNicknameText(String name);
+
+  /// Label of the field for the nickname.
+  ///
+  /// In zh, this message translates to:
+  /// **'昵称'**
+  String get communitiesNicknameField;
+
+  /// Title of a hint on the page for the nickname.
+  ///
+  /// In zh, this message translates to:
+  /// **'换了昵称，账号还是同一个'**
+  String get communitiesNicknameNote;
+
+  /// Explains communitiesNicknameNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你的全局昵称和头像。要彻底分开，得另外注册一个账号。'**
+  String get communitiesNicknameNoteText;
+
+  /// Button that saves the nickname.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存'**
+  String get communitiesSave;
+
+  /// Shown for a moment after the nickname was saved.
+  ///
+  /// In zh, this message translates to:
+  /// **'昵称改好了，各个频道过几秒跟着变'**
+  String get communitiesNicknameSaved;
+
   /// Error when a community is looked up or joined.
   ///
   /// In zh, this message translates to:
@@ -926,6 +1184,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。'**
   String get communitiesErrorForbidden;
+
+  /// Error when a member does something in a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在不能这样做。你可能已经不在这个社群里，也可能权限变了。'**
+  String get communitiesErrorNotAllowed;
 
   /// Why the user cannot join a community, or why their joining was undone.
   ///

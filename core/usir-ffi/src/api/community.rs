@@ -243,6 +243,19 @@ pub enum JoinLimit {
     JoinedCommunities,
 }
 
+/// Which server does not deal with which: a decision of an operator, who
+/// blocked a server or a community, or does not interoperate with servers of
+/// other software.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommunityBlock {
+    /// The user's own server blocks this community.
+    CommunityHere,
+    /// The user's own server does not deal with the community's.
+    ServerHere,
+    /// The community's server does not deal with the user's own.
+    ServerThere,
+}
+
 /// Where the current user is with a community.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommunityState {
@@ -283,10 +296,20 @@ pub enum CommunityState {
         /// Done by the server's operator, not by the owner or an admin.
         by_operator: bool,
     },
+    /// Out, because one of the two servers does not deal with the community
+    /// or with the other server (any more). Nobody in the community removed
+    /// the user; what the phone holds stays. Joining again fails with the
+    /// same reason until the operator changes that.
+    Blocked {
+        /// Whose decision, and what about.
+        block: CommunityBlock,
+    },
     /// Dissolved; what the phone holds stays.
     Dissolved {
-        /// When, milliseconds since the Unix epoch.
-        at_ms: i64,
+        /// When, milliseconds since the Unix epoch; `None` if the phone was
+        /// off for so long that the servers had deleted the community when
+        /// it came on again.
+        at_ms: Option<i64>,
     },
 }
 
@@ -495,6 +518,20 @@ pub struct CommunitySettings {
     pub listing: Option<DirectoryListing>,
 }
 
+/// Who invited the current user to a community.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommunityInviter {
+    /// An opaque handle of the account, which the app does not show: for
+    /// blocking it, with
+    /// [`crate::api::chats::ChatTarget::Member`] and
+    /// [`crate::api::chats::ChatsApi::block_account`]. It goes with the
+    /// invitation, so the app blocks first and declines then.
+    pub handle: String,
+    /// The name the account gives itself, which can be anybody's; `None` if
+    /// none came with the invitation.
+    pub display_name: Option<String>,
+}
+
 /// What the app shows of one community.
 ///
 /// Of a community that the user is invited to or applied to, and was never
@@ -518,11 +555,20 @@ pub struct CommunityView {
     pub avatar: Option<String>,
     /// Its description.
     pub description: Option<String>,
+    /// The link by which others find the community and join or apply, to
+    /// copy and as a QR code. Every member may pass it on. `None` unless the
+    /// user is a member.
+    pub link: Option<String>,
     /// Where the current user is with it.
     pub state: CommunityState,
+    /// Who sent the invitation; `None` unless the user is invited, and if
+    /// the device does not know. An invitation of an account that the user
+    /// blocked does not show.
+    pub invited_by: Option<CommunityInviter>,
     /// Since when, milliseconds since the Unix epoch: when the user
     /// applied, was invited, left, was turned down, removed or banned, when
-    /// the join was undone, or when the community was dissolved. `None` for
+    /// a server let them join no longer, or when the community was
+    /// dissolved. `None` for
     /// a member, and when the device does not know. While an application
     /// waits the app shows it and offers to withdraw or to apply again: that
     /// it was turned down reaches the applicant on a best-effort basis only.

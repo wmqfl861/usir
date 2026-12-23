@@ -27,6 +27,7 @@ class CodePage extends StatefulWidget {
     required this.action,
     required this.submit,
     this.describe,
+    this.guardIntro,
     this.guardForgotten,
   });
 
@@ -53,6 +54,9 @@ class CodePage extends StatefulWidget {
   /// What to tell the user when [submit] failed for a reason of its own; null
   /// for the reasons that are those of a login.
   final String? Function(BuildContext context, UsirError error)? describe;
+
+  /// Why the login passphrase is needed, too; by default for logging in.
+  final String? guardIntro;
 
   /// What helps whoever has forgotten the login passphrase, where the server
   /// asks for it.
@@ -183,7 +187,7 @@ class _CodePageState extends State<CodePage> {
     final wrong = error?.code == UsirErrorCodes.authLoginGuardInvalid;
     return StepPage(
       heading: texts.accountGuardHeading,
-      intro: texts.accountGuardIntro,
+      intro: widget.guardIntro ?? texts.accountGuardIntro,
       actions: [
         UsirButton(
           key: const Key('code.go'),

@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Server release manifest",
+  "description": "One line of canonical JSON, signed with either release key of the project, ctx usir:server-release:v1. See server-release.md. Names of fields to come sort before sig and are in no other object of the file.",
+  "x-usir": {
+    "owner": "wp1",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "archive_sha256",
+    "archive_size",
+    "commit",
+    "ctx",
+    "date",
+    "install_sha256",
+    "release",
+    "security",
+    "sig"
+  ],
+  "properties": {
+    "archive_sha256": {
+      "description": "The code: usir-server-<release>.tar.gz.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "archive_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "commit": {
+      "description": "What the archive was made from.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "ctx": {
+      "const": "usir:server-release:v1"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "install_sha256": {
+      "description": "server/deploy/install.sh in the archive.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "next_keys": {
+      "description": "Every change of the release keys, in order: the new pair, signed by either key of the pair before it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "ctx",
+          "keys",
+          "sig"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ctx": {
+            "const": "usir:server-release-keys:v1"
+          },
+          "keys": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+            }
+          },
+          "sig": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+          }
+        }
+      }
+    },
+    "release": {
+      "description": "The number in server/synapse-modules/usir_synapse/release.json.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "security": {
+      "description": "The last release that closed a hole, 0 before the first one.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
+  "examples": [
+    {
+      "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+      "archive_size": 2912345,
+      "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+      "ctx": "usir:server-release:v1",
+      "date": "2027-01-10",
+      "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+      "release": 7,
+      "security": 5,
+      "sig": "K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ"
+    },
+    {
+      "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+      "archive_size": 2912345,
+      "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+      "ctx": "usir:server-release:v1",
+      "date": "2027-01-10",
+      "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+      "next_keys": [
+        {
+          "ctx": "usir:server-release-keys:v1",
+          "keys": [
+            "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+            "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+          ],
+          "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+        }
+      ],
+      "release": 7,
+      "security": 5,
+      "sig": "kl_tE8QJninorgZXs2lT04meAoF1mSlKNhfIKRRfvxFYLDnmp7yQQgRVvWIIJfAdPofoxG_1IMzm0lfFZQfBBA"
+    }
+  ]
+}

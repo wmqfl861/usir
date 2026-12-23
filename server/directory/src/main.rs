@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `usir-directory [--config PATH] [--health]`: runs the directory, or with
-//! `--health` asks the running one whether it is healthy. The configuration
+//! `usir-directory [--config PATH] [--health | --probe SERVER]`: runs the directory, or
+//! with `--health` asks the running one whether it is healthy. `--probe` asks a server
+//! what the first pull of a community asks it, without the database. The configuration
 //! path can also come from USIR_DIRECTORY_CONFIG.
 
 use std::collections::BTreeMap;
@@ -22,19 +23,22 @@ use usir_directory::api::{self, AppState};
 use usir_directory::clock::{Clock, SystemClock};
 use usir_directory::config::Config;
 use usir_directory::discovery::{Discovery, HttpsWellKnown};
-use usir_directory::fetch::ListingFetcher;
+use usir_directory::fetch::{ListingFetcher, ServerCheck};
+use usir_directory::ids;
 use usir_directory::net::{HickoryDns, HttpFetcher};
 use usir_directory::reports::{self, Inbox, ReportFetcher};
 use usir_directory::store::Store;
 use usir_directory::worker::Worker;
 
 const DEFAULT_CONFIG: &str = "/etc/usir-directory/config.toml";
+const USAGE: &str = "usage: usir-directory [--config PATH] [--health | --probe SERVER]";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
     Serve,
     Health,
+    Probe(String),
 }
 
 fn parse_args() -> Result<(PathBuf, Mode), String> {
@@ -45,12 +49,13 @@ fn parse_args() -> Result<(PathBuf, Mode), String> {
         match arg.as_str() {
             "--config" | "-c" => path = Some(args.next().ok_or("--config needs a path")?.into()),
             "--health" => mode = Mode::Health,
+            "--probe" => mode = Mode::Probe(args.next().ok_or("--probe needs a server name")?),
             "--version" => {
                 println!("usir-directory {}", usir_directory::VERSION);
                 std::process::exit(0);
             }
             "--help" | "-h" => {
-                println!("usage: usir-directory [--config PATH] [--health]");
+                println!("{USAGE}");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -94,6 +99,46 @@ async fn check_health(addr: SocketAddr) -> Result<(), String> {
     }
 }
 
+/// How the directory finds servers and reaches them.
+fn discovery(
+    config: &Config,
+    clock: &Arc<dyn Clock>,
+) -> Result<Arc<Discovery>, Box<dyn std::error::Error>> {
+    let dns = Arc::new(HickoryDns::from_system()?);
+    let fetcher = HttpFetcher::new(&config.fetch, dns)?;
+    let mut static_hosts = BTreeMap::new();
+    for (name, base) in &config.fetch.static_hosts {
+        static_hosts.insert(name.clone(), Url::parse(base)?);
+    }
+    let well_known = Arc::new(HttpsWellKnown(fetcher.clone()));
+    let discovery = Discovery::new(fetcher, well_known, static_hosts, Arc::clone(clock))
+        .with_own_server(config.fetch.own_server.clone());
+    Ok(Arc::new(discovery))
+}
+
+/// `--probe`, for the installer's self-check and for finding out why the communities of
+/// a server do not get in: whether this directory reaches the server and takes it for a
+/// U社 server. The answer is what a first pull would get.
+async fn probe(config: &Config, server_name: &str) -> Result<(), String> {
+    if !ids::is_server_name(server_name) {
+        return Err(format!("{server_name} is not a server name"));
+    }
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let discovery = discovery(config, &clock).map_err(|e| e.to_string())?;
+    let fetcher = ListingFetcher::new(discovery, clock);
+    let limit = Duration::from_millis(config.recheck.pull_timeout_ms.unsigned_abs());
+    match tokio::time::timeout(limit, fetcher.check(server_name)).await {
+        Ok(ServerCheck::ServesListings) => Ok(()),
+        Ok(ServerCheck::NotUsirServer) => Err(format!(
+            "{server_name} answers, but not as a U社 server that serves listings"
+        )),
+        Ok(ServerCheck::Unreachable(reason)) => {
+            Err(format!("{server_name} cannot be reached: {reason}"))
+        }
+        Err(_) => Err(format!("{server_name} cannot be reached: timeout")),
+    }
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -126,19 +171,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let dns = Arc::new(HickoryDns::from_system()?);
-    let fetcher = HttpFetcher::new(&config.fetch, dns)?;
-    let mut static_hosts = BTreeMap::new();
-    for (name, base) in &config.fetch.static_hosts {
-        static_hosts.insert(name.clone(), Url::parse(base)?);
-    }
-    let well_known = Arc::new(HttpsWellKnown(fetcher.clone()));
-    let discovery = Arc::new(Discovery::new(
-        fetcher,
-        well_known,
-        static_hosts,
-        Arc::clone(&clock),
-    ));
+    let discovery = discovery(&config, &clock)?;
     let pickups = Arc::new(ReportFetcher::new(
         Arc::clone(&discovery),
         config.reports.max_copy_bytes,
@@ -198,12 +231,19 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if mode == Mode::Health {
+    if mode != Mode::Serve {
         let checked = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| format!("cannot start the runtime: {e}"))
-            .and_then(|r| r.block_on(check_health(health_address(config.server.listen))));
+            .and_then(|runtime| {
+                runtime.block_on(async {
+                    match &mode {
+                        Mode::Probe(server_name) => probe(&config, server_name).await,
+                        _ => check_health(health_address(config.server.listen)).await,
+                    }
+                })
+            });
         return match checked {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -296,6 +336,47 @@ mod tests {
         let (addr, _served) = answering(b"").await;
         let error = check_health(addr).await.expect_err("no answer");
         assert!(error.starts_with("no answer from"), "{error}");
+    }
+
+    /// What `--probe` says of `hs1.example`, whose requests go to `addr`.
+    async fn probed(addr: SocketAddr) -> Result<(), String> {
+        let config = Config::from_toml(&format!(
+            "[database]\nurl = \"postgres://nobody@nowhere.example/none\"\n\
+             [fetch]\nallow_private_addresses = true\n\
+             [fetch.static_hosts]\n\"hs1.example\" = \"http://{addr}\"\n"
+        ))
+        .expect("configuration");
+        probe(&config, "hs1.example").await
+    }
+
+    #[tokio::test]
+    async fn probing_a_server() {
+        let (addr, served) = answering(
+            b"HTTP/1.1 200 OK\r\ncontent-length: 55\r\n\r\n\
+              {\"v\":1,\"module_version\":\"0.1.0\",\"features\":[\"listing\"]}",
+        )
+        .await;
+        assert_eq!(probed(addr).await, Ok(()));
+        let request = served.await.expect("served");
+        assert!(request.starts_with(b"GET /_usir/public/v1/version HTTP/1.1\r\n"));
+
+        let (addr, _served) =
+            answering(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n").await;
+        let error = probed(addr).await.expect_err("another program");
+        assert!(
+            error.starts_with("hs1.example answers, but not as"),
+            "{error}"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("address");
+        drop(listener);
+        let error = probed(addr).await.expect_err("nothing listens");
+        assert_eq!(error, "hs1.example cannot be reached: connect_failed");
+
+        let config = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("config");
+        let error = probe(&config, "HS1.example").await.expect_err("capitals");
+        assert_eq!(error, "HS1.example is not a server name");
     }
 
     #[test]

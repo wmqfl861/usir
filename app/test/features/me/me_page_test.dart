@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/me/about_page.dart';
 import 'package:usir_app/features/me/language_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
@@ -20,7 +21,9 @@ import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
+import 'package:usir_app/features/security/log_out_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -47,6 +50,8 @@ void main() {
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
       ('me.about', AboutPage),
+      ('me.logOut', LogOutPage),
+      ('me.delete', DeleteAccountPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);
@@ -119,6 +124,16 @@ void main() {
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);
+    await goBack(tester);
+    // The way back in is where the way out was.
+    await tapOn(tester, key('me.logIn'));
+    expect(find.byType(ReadOnlyPage), findsOneWidget);
+    await goBack(tester);
+    expect(key('me.remove'), findsOneWidget);
+    phone.endSession(SessionReason.accountDeleted);
+    await settle(tester);
+    expect(key('me.logIn'), findsNothing);
+    expect(key('me.remove'), findsOneWidget);
   });
 
   testWidgets('shows the licences of what is in the app', (tester) async {

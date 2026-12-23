@@ -8,25 +8,39 @@ import '../../core_api/generated/api/auth.dart';
 class LoginDraft {
   const LoginDraft({
     required this.server,
-    required this.inviteCode,
+    required TextEditingController this.inviteCode,
     required this.onLoggedIn,
   });
 
-  /// The server that the user chose.
+  /// Logging in again to the account that was on this phone, the way it
+  /// always did: there is no other one, and nothing to sign up for.
+  const LoginDraft.again({required this.server})
+    : inviteCode = null,
+      onLoggedIn = _ignore;
+
+  static void _ignore(LoginOutcome outcome) {}
+
+  /// The server that the user chose, or that the account is on.
   final ServerInfo server;
 
   /// The invite code, where [server] asks new accounts for one. It stays
   /// when the user goes back and tries another way.
-  final TextEditingController inviteCode;
+  final TextEditingController? inviteCode;
 
   /// Takes what a login ended with. The page that logged in may be gone by
   /// then: the app closes the pages when the session changes.
   final ValueChanged<LoginOutcome> onLoggedIn;
 
-  /// The invite code for the core library: `null` where the server asks for
-  /// none, or the user gave none because they have an account.
+  /// Whether this is [LoginDraft.again].
+  bool get isAgain => inviteCode == null;
+
+  /// Whether the pages ask for an invite code.
+  bool get asksForInviteCode => !isAgain && server.inviteCodeRequired;
+
+  /// The invite code for the core library: `null` where nobody asks for one,
+  /// or the user gave none because they have an account.
   String? get givenInviteCode {
-    final code = inviteCode.text.trim();
-    return server.inviteCodeRequired && code.isNotEmpty ? code : null;
+    final code = inviteCode?.text.trim() ?? '';
+    return asksForInviteCode && code.isNotEmpty ? code : null;
   }
 }

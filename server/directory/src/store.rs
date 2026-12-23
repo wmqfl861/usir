@@ -504,6 +504,32 @@ impl Store {
         row.as_ref().map(claimed_from_row).transpose()
     }
 
+    /// Puts the due fetches of one server `pace_ms` apart, the longest due first. Those
+    /// that are being claimed right now are left to whoever claims them.
+    pub async fn spread_due(
+        &self,
+        server_name: &str,
+        now: i64,
+        pace_ms: i64,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "WITH due AS ( \
+                 SELECT space_id, next_fetch_ts FROM entries \
+                 WHERE server_name = $1 AND next_fetch_ts <= $2 FOR UPDATE SKIP LOCKED), \
+             places AS ( \
+                 SELECT space_id, row_number() OVER (ORDER BY next_fetch_ts, space_id) AS place \
+                 FROM due) \
+             UPDATE entries SET next_fetch_ts = $2 + places.place * $3 FROM places \
+             WHERE entries.server_name = $1 AND entries.space_id = places.space_id",
+        )
+        .bind(server_name)
+        .bind(now)
+        .bind(pace_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Writes the result of a pull. Communities that an operator removed, or
     /// whose server was refused, while the pull ran are left alone.
     pub async fn apply(

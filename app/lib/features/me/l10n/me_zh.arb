@@ -271,5 +271,18 @@
   "meLicences": "用到的开源软件",
   "@meLicences": {
     "description": "Opens the licences of the packages in the app"
+  },
+  "meNewAnnouncementsIntro": "{server} 的运营者发来的。以后想再看，在“我的”里的“服务器公告”。",
+  "@meNewAnnouncementsIntro": {
+    "description": "Below the heading of the page that shows new announcements of the operator when the app starts. The words in quotation marks are those of a row on the Me tab",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "meNewAnnouncementsSeen": "知道了",
+  "@meNewAnnouncementsSeen": {
+    "description": "Button below the new announcements of the operator: closes the page"
   }
 }

@@ -143,6 +143,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationNameless => '没有名字的成员';
 
   @override
+  String conversationOpenMember(String name) {
+    return '$name 的资料';
+  }
+
+  @override
   String get conversationOwner => '群主';
 
   @override

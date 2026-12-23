@@ -9,10 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
-import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
-import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/communities/channels_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/preview_page.dart';
@@ -33,16 +32,6 @@ void main() {
         size: size ?? phone,
       );
 
-  demoPicture(
-    'community_member',
-    DemoCommunity.hiking,
-    size: const Size(360, 1060),
-  );
-  demoPicture(
-    'community_open',
-    DemoCommunity.games,
-    size: const Size(360, 1180),
-  );
   demoPicture(
     'community_invited',
     DemoCommunity.invited,
@@ -106,7 +95,7 @@ void main() {
     await tapOn(tester, key('outside.accept'));
     expect(communities.state, isA<CommunityState_Member>());
     expect(find.byType(OutsidePage), findsNothing);
-    expect(find.text('社群资料'), findsOneWidget);
+    expect(find.byType(Channels), findsOneWidget);
     // Nobody was asked what the community is like before that.
     expect(communities.previewsAsked, 0);
   });
@@ -197,85 +186,22 @@ void main() {
     expect(key('outside.again'), findsNothing);
   });
 
-  testWidgets('leaves a community after a question', (tester) async {
-    final communities = TestCommunities(
-      views: [communityIn(const CommunityState.member())],
-    )..leaveError = offline;
-    await pumpPage(tester, signedIn(communities), page);
-    await tapOn(tester, key('profile.leave'));
-    expect(find.textContaining('要重新申请或者等人邀请'), findsOneWidget);
-    await tapOn(tester, agree);
-    expect(communities.state, isA<CommunityState_Member>());
-    expect(find.textContaining('网络'), findsOneWidget);
-
-    communities.leaveError = null;
-    await tapOn(tester, key('profile.leave'));
-    await tapOn(tester, agree);
-    expect(communities.state, isA<CommunityState_Left>());
-    expect(find.text('已经退出'), findsOneWidget);
-  });
-
-  testWidgets('does not let the owner leave', (tester) async {
-    await pumpPage(
-      tester,
-      signedIn(
-        TestCommunities(
-          views: [
-            communityIn(
-              const CommunityState.member(),
-              role: CommunityRole.owner,
-            ),
-          ],
-        ),
-      ),
-      page,
-    );
-    await tester.scrollUntilVisible(find.textContaining('群主不能退出'), 100);
-    expect(key('profile.leave'), findsNothing);
-  });
-
-  testWidgets('turns the notifications of a community off and on', (
-    tester,
-  ) async {
-    final communities = TestCommunities(
-      views: [
-        communityIn(const CommunityState.member(), joinMode: JoinMode.open),
-      ],
-    );
-    MuteState now() => communities.community(hiking)!.current.mute!;
-    await pumpPage(tester, signedIn(communities), page);
-    expect(key('profile.mentions'), findsNothing);
-
-    await tapOn(tester, key('profile.mute'));
-    expect(now(), const MuteState(muted: true, mentions: true));
-    await tapOn(tester, key('profile.mentions'));
-    expect(now(), const MuteState(muted: true, mentions: false));
-
-    await tapOn(tester, key('profile.mute'));
-    expect(now().muted, isFalse);
-    expect(key('profile.mentions'), findsNothing);
-  });
-
-  testWidgets('has no choice about mentions where content is encrypted', (
+  testWidgets('has the way back in where a server blocked the community', (
     tester,
   ) async {
     final communities = TestCommunities(
       views: [communityIn(const CommunityState.member())],
+      preview: previewOf(),
     );
     await pumpPage(tester, signedIn(communities), page);
-    await tapOn(tester, key('profile.mute'));
-    expect(communities.community(hiking)!.current.mute!.muted, isTrue);
-    expect(key('profile.mentions'), findsNothing);
-  });
+    communities.block(hiking, CommunityBlock.serverHere);
+    await settle(tester);
+    expect(find.text('你被移出了社群'), findsOneWidget);
+    expect(find.text('以前收到的内容还在这部手机上。'), findsOneWidget);
 
-  testWidgets('says why the notifications stay as they are', (tester) async {
-    final communities = TestCommunities(
-      views: [communityIn(const CommunityState.member())],
-    )..openError = offline;
-    await pumpPage(tester, signedIn(communities), page);
-    await tapOn(tester, key('profile.mute'));
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-    expect(find.textContaining('网络'), findsOneWidget);
+    await tapOn(tester, key('outside.again'));
+    expect(find.byType(CommunityPreviewPage), findsOneWidget);
+    expect(key('preview.known'), findsNothing);
   });
 
   testWidgets('changes nothing while the account can only be read', (
@@ -284,19 +210,14 @@ void main() {
     final communities = TestCommunities(
       views: [communityIn(const CommunityState.invited())],
     );
-    MockUsirApp readOnly() =>
-        signedIn(communities, phase: SessionPhase.readOnly);
-    await pumpPage(tester, readOnly(), page);
+    await pumpPage(
+      tester,
+      signedIn(communities, phase: SessionPhase.readOnly),
+      page,
+    );
     expect(find.byType(StatusBanner), findsOneWidget);
     expect(canTap(tester, key('outside.accept')), isFalse);
     expect(canTap(tester, key('outside.decline')), isFalse);
-
-    await communities.joinCommunity(communityId: hiking);
-    await pumpPage(tester, readOnly(), page);
-    await tapOn(tester, key('profile.mute'));
-    expect(communities.community(hiking)!.current.mute!.muted, isFalse);
-    await tapOn(tester, key('profile.leave'));
-    expect(agree, findsNothing);
   });
 
   testWidgets('cuts what an invitation says to what servers allow', (

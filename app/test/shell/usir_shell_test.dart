@@ -56,7 +56,7 @@ void main() {
     await pumpUntilFound(tester, find.text('账号在 usir.test'));
 
     phone.endSession(SessionReason.deviceGone);
-    await pumpUntilFound(tester, find.text('这部手机现在只能查看，不能发送。'));
+    await pumpUntilFound(tester, find.text('账号不在这台手机上登录了，现在只能看'));
   });
 
   testWidgets('speaks English', (tester) async {

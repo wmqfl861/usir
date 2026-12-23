@@ -14,14 +14,16 @@
 //!
 //! An invitation that ends, whoever ended it, leaves nothing behind of a
 //! community that this device knows only by it. Anybody could otherwise put
-//! something on the user's list for good.
+//! something on the user's list for good. One from an account that the user
+//! blocked does not show at all.
 
 use super::*;
 
 impl Engine {
     /// The account was invited to `room`. The invitation it applied for is
     /// accepted, and so is one to a channel of a community it is in. Any
-    /// other is left to the user: a community then shows it.
+    /// other is left to the user: a community then shows it, unless the user
+    /// blocked who sent it.
     pub(super) async fn on_invited(&self, room: &RoomId, inviter: Option<&UserId>) -> Result<Vec<Update>> {
         enum Target {
             /// The space the member applied to: the approval.
@@ -30,10 +32,10 @@ impl Engine {
             Channel(RoomId),
             Other,
         }
-        let target = {
+        let (before, target) = {
             let mut inner = self.lock();
-            inner.invitations.insert(room.clone(), inviter.cloned());
-            match (inner.followed.get(room), inner.channel_of.get(room)) {
+            let before = inner.invitations.insert(room.clone(), inviter.cloned());
+            let target = match (inner.followed.get(room), inner.channel_of.get(room)) {
                 (Some(f), _) => {
                     let knocked = f.space.membership_of(&self.me) == Some(Membership::Knock);
                     match invites::space_invite_decision(knocked) {
@@ -43,7 +45,8 @@ impl Engine {
                 }
                 (None, Some(space)) => Target::Channel(space.clone()),
                 (None, None) => Target::Other,
-            }
+            };
+            (before, target)
         };
         match target {
             Target::AppliedSpace => self.accept_space(room).await,
@@ -51,7 +54,25 @@ impl Engine {
                 self.persist(&space).await?;
                 self.follow_up(&space).await
             }
+            Target::Other if self.unwanted(inviter).await => {
+                let mut inner = self.lock();
+                match before {
+                    // Somebody else invited the account before: that shows.
+                    Some(before) => inner.invitations.insert(room.clone(), before),
+                    None => inner.invitations.remove(room),
+                };
+                Ok(Vec::new())
+            }
             Target::Other => self.waits(room, Membership::Invite, inviter).await,
+        }
+    }
+
+    /// Whether the user blocked who sent an invitation. If that cannot be
+    /// told, the invitation shows.
+    async fn unwanted(&self, inviter: Option<&UserId>) -> bool {
+        match inviter {
+            Some(inviter) => self.contacts.blocked(inviter).await.unwrap_or(false),
+            None => false,
         }
     }
 
@@ -128,6 +149,10 @@ impl Engine {
         } else {
             self.came_along(space, membership).await
         };
+        let sender_name = match by {
+            Some(by) => self.name_along(space, by).await,
+            None => None,
+        };
         {
             let mut inner = self.lock();
             if membership == Membership::Knock {
@@ -143,7 +168,12 @@ impl Engine {
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Vec::new());
             };
-            if f.space.membership_of(&self.me) != Some(membership) {
+            f.waits = true;
+            let same = f.space.members.get(&self.me).is_some_and(|own| {
+                // Another admin may invite the account once more.
+                own.membership == membership && by.is_none_or(|by| own.sender == *by)
+            });
+            if !same {
                 // If this device left before, the event of that is older.
                 f.left = false;
                 f.space.apply(&StateEntry {
@@ -155,9 +185,20 @@ impl Engine {
                     content: json!({ "membership": membership }),
                 });
             }
+            if let Some(own) = f.space.members.get_mut(&self.me).filter(|_| by.is_some()) {
+                own.sender_name = sender_name;
+            }
         }
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// The name of `user`, who invites the account to `space`: its member
+    /// event comes along with the invitation.
+    async fn name_along(&self, space: &RoomId, user: &UserId) -> Option<String> {
+        let member = self.matrix.state(space, "m.room.member", user.as_str()).await.ok()??;
+        let name = member.get("displayname")?.as_str()?.trim();
+        (!name.is_empty()).then(|| name.to_owned())
     }
 
     /// What came with the invitation to `room` or the application to it, if

@@ -18,7 +18,7 @@ import 'service_visit.dart';
 
 /// The second verification of an account that logs in with Google or Apple:
 /// what the user is about to confirm, then the login there, after which the
-/// core library does it. Closes with true then. See [verifyAgain].
+/// core library does it and the page closes. See [verifyAgain].
 ///
 /// Nobody has to look whose account the answer is about, as with a login:
 /// the server takes only the one that this account logs in with.
@@ -27,6 +27,7 @@ class ServiceReauthPage extends StatefulWidget {
     super.key,
     required this.reauth,
     required this.texts,
+    this.onVerify,
   });
 
   /// The verification.
@@ -34,6 +35,9 @@ class ServiceReauthPage extends StatefulWidget {
 
   /// What it is for.
   final ReauthTexts texts;
+
+  /// Hears of every try, which ends without an error once it is done.
+  final void Function(Future<void> verifying)? onVerify;
 
   @override
   State<ServiceReauthPage> createState() => _ServiceReauthPageState();
@@ -88,11 +92,13 @@ class _ServiceReauthPageState extends State<ServiceReauthPage> {
       ServiceGaveToken(:final idToken) => idToken,
       _ => null,
     };
-    _isDone = await _verify.run(
-      () => widget.reauth.verifyWithService(idToken: idToken),
-    );
+    _isDone = await _verify.run(() {
+      final verifying = widget.reauth.verifyWithService(idToken: idToken);
+      widget.onVerify?.call(verifying);
+      return verifying;
+    });
     if (!mounted) return;
-    if (_isDone) return closePageOf(context, true);
+    if (_isDone) return closePageOf(context);
     final error = _verify.error;
     if (error != null && _needsNewAnswer.contains(error.code)) {
       _verify.clear();

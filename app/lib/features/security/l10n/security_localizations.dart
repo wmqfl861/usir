@@ -494,6 +494,378 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'这台设备已经不在这个账号里了。'**
   String get securityDeviceGone;
+
+  /// Page and button: log this phone out of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get securityLogOut;
+
+  /// What logging out does
+  ///
+  /// In zh, this message translates to:
+  /// **'退出以后，这台手机收不到新消息，也发不了消息。账号还在，可以重新登录。'**
+  String get securityLogOutText;
+
+  /// Heading above the choice what happens to the messages on this phone when the user logs out or deletes the account
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上的聊天记录'**
+  String get securityMessagesHere;
+
+  /// Choice: the messages stay on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'留着'**
+  String get securityMessagesKeep;
+
+  /// What keeping the messages means after logging out
+  ///
+  /// In zh, this message translates to:
+  /// **'退出以后只能看，重新登录了接着用。'**
+  String get securityMessagesKeepLogOut;
+
+  /// What keeping the messages means after the account was deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'注销以后只能看。'**
+  String get securityMessagesKeepDelete;
+
+  /// Choice: the messages are deleted from this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'全部删掉'**
+  String get securityMessagesDelete;
+
+  /// What deleting the messages means
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录、密钥和设置都从这台手机上删掉。两台手机直接传的私聊别处没有，删掉就找不回来了。'**
+  String get securityMessagesDeleteText;
+
+  /// Title of the warning for a key identity that logs out
+  ///
+  /// In zh, this message translates to:
+  /// **'退出以后，密钥不留在这台手机上'**
+  String get securityLogOutKeyLeaves;
+
+  /// The warning for a key identity that logs out
+  ///
+  /// In zh, this message translates to:
+  /// **'再登录要用 12 个词或者密钥文件。两样都没有，这个账号就永远找不回来了。先核对一遍你手里的备份。'**
+  String get securityLogOutKeyLeavesText;
+
+  /// Button in that warning: opens the page where the user checks the backup
+  ///
+  /// In zh, this message translates to:
+  /// **'去核对'**
+  String get securityLogOutCheck;
+
+  /// The warning for an account without a recovery key that logs out
+  ///
+  /// In zh, this message translates to:
+  /// **'重新登录以后，服务器上加密的聊天记录谁也读不了，包括你自己。先设一个恢复密钥，再退出。'**
+  String get securityLogOutNoRecovery;
+
+  /// Question before a key identity logs out
+  ///
+  /// In zh, this message translates to:
+  /// **'手里有备份吗？'**
+  String get securityLogOutSure;
+
+  /// The same question in full
+  ///
+  /// In zh, this message translates to:
+  /// **'没有 12 个词，也没有密钥文件的话，退出以后这个账号就找不回来了。'**
+  String get securityLogOutSureText;
+
+  /// Button: the user has a backup and logs out
+  ///
+  /// In zh, this message translates to:
+  /// **'有，退出登录'**
+  String get securityLogOutSureGo;
+
+  /// Question before the user logs out and deletes the messages
+  ///
+  /// In zh, this message translates to:
+  /// **'退出，并删掉聊天记录？'**
+  String get securityLogOutDelete;
+
+  /// The same question in full
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号的聊天记录、密钥和设置都会从这台手机上删掉，找不回来。'**
+  String get securityLogOutDeleteText;
+
+  /// Button: log out and delete the messages
+  ///
+  /// In zh, this message translates to:
+  /// **'退出并删掉'**
+  String get securityLogOutDeleteGo;
+
+  /// Shown for a moment after the user has logged out
+  ///
+  /// In zh, this message translates to:
+  /// **'已经退出登录'**
+  String get securityLoggedOut;
+
+  /// Page and button: delete what is left on this phone of an account that is not logged in any more
+  ///
+  /// In zh, this message translates to:
+  /// **'删掉这台手机上的账号'**
+  String get securityRemoveAccount;
+
+  /// What that does
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号的聊天记录和设置都会从这台手机上删掉，找不回来。之后可以登录别的账号。'**
+  String get securityRemoveAccountText;
+
+  /// Page and button: delete the account for good; the website calls it the same
+  ///
+  /// In zh, this message translates to:
+  /// **'注销账号'**
+  String get securityDelete;
+
+  /// What deleting the account means, first of all
+  ///
+  /// In zh, this message translates to:
+  /// **'注销以后，这个账号永远恢复不了。'**
+  String get securityDeleteText;
+
+  /// Title of the notice that the account owns communities, which it cannot when it is deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'名下还有 {count} 个社群'**
+  String securityDeleteOwns(int count);
+
+  /// What to do about it; the communities follow
+  ///
+  /// In zh, this message translates to:
+  /// **'先转让给别人，或者解散，才能注销。'**
+  String get securityDeleteOwnsText;
+
+  /// The server refused to delete an account that owns communities
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号名下还有社群，先转让或者解散，才能注销。'**
+  String get securityDeleteOwnsError;
+
+  /// Heading above what happens when the account is deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'注销之后'**
+  String get securityDeleteAfter;
+
+  /// What happens when the account is deleted: in short
+  ///
+  /// In zh, this message translates to:
+  /// **'退出所有的设备、聊天和社群'**
+  String get securityDeleteLeaves;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'昵称和头像也会清空。'**
+  String get securityDeleteLeavesText;
+
+  /// What deleting the account does not do: in short
+  ///
+  /// In zh, this message translates to:
+  /// **'发过的消息还在'**
+  String get securityDeleteStays;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'当时在聊天里的人仍然看得到，以后加入的人看不到。其他服务器上已有的副本删不掉。'**
+  String get securityDeleteStaysText;
+
+  /// What happens to the account ID: in short
+  ///
+  /// In zh, this message translates to:
+  /// **'账号 ID 不能再用'**
+  String get securityDeleteId;
+
+  /// The same in full. A key identity (kind is key) registered no address
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{谁也不能再注册它，包括你自己：你的密钥在这台服务器上不能再注册账号。} other{谁也不能再注册它。注册时用的邮箱、手机号或者 Google、Apple 账号可以再注册，得到的是一个新账号。}}'**
+  String securityDeleteIdText(String kind);
+
+  /// Before the user shows that the account is theirs, after which it is deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'验证通过，账号就马上注销，没有办法恢复。'**
+  String get securityDeleteVerify;
+
+  /// The account has a login passphrase, which deleting it needs, too
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码对了。这个账号设了登录保护口令，注销也要用它。'**
+  String get securityDeleteGuard;
+
+  /// What to do about a forgotten login passphrase on a phone that is logged in
+  ///
+  /// In zh, this message translates to:
+  /// **'回到“我的”，打开“账号与备份”，收一次验证码就能更改或者关掉口令。然后再来注销。'**
+  String get securityDeleteGuardForgot;
+
+  /// Last question before a key identity is deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'真的要注销吗？'**
+  String get securityDeleteSure;
+
+  /// The same question in full
+  ///
+  /// In zh, this message translates to:
+  /// **'点“注销账号”，账号就马上注销，没有办法恢复。'**
+  String get securityDeleteSureText;
+
+  /// The account was deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经注销'**
+  String get securityDeleted;
+
+  /// After deleting the account: the messages on this phone are still there
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上的聊天记录还在，只能看。不想留了，可以在“我的”里删掉。'**
+  String get securityDeletedKept;
+
+  /// After deleting the account: nothing is left on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上的聊天记录也删掉了。'**
+  String get securityDeletedAll;
+
+  /// Title of the note for somebody who logged in with Apple
+  ///
+  /// In zh, this message translates to:
+  /// **'还有一步要你自己做'**
+  String get securityDeletedApple;
+
+  /// What somebody who logged in with Apple does themselves; the words of the settings are those of an iPhone. The website says the same
+  ///
+  /// In zh, this message translates to:
+  /// **'Apple 那边仍然记着你在 U社 用过“通过 Apple 登录”，服务器去不掉。在 iPhone 上打开“设置”，点你的名字，点“通过 Apple 登录”，选 U社，再点“删除”。'**
+  String get securityDeletedAppleText;
+
+  /// Link to the page of Apple about it
+  ///
+  /// In zh, this message translates to:
+  /// **'Apple 的说明'**
+  String get securityDeletedAppleHelp;
+
+  /// The address of that page of Apple in this language
+  ///
+  /// In zh, this message translates to:
+  /// **'https://support.apple.com/zh-cn/102571'**
+  String get securityDeletedAppleUrl;
+
+  /// Button: closes a page that only tells something
+  ///
+  /// In zh, this message translates to:
+  /// **'知道了'**
+  String get securityDone;
+
+  /// Line at the top of every page while another phone is logging in to the account; a tap opens more about it
+  ///
+  /// In zh, this message translates to:
+  /// **'另一台手机正在登录你的账号'**
+  String get securityNewPhoneStrip;
+
+  /// Page about another phone that is logging in to the account right now
+  ///
+  /// In zh, this message translates to:
+  /// **'另一台手机正在登录'**
+  String get securityNewPhone;
+
+  /// What that leads to
+  ///
+  /// In zh, this message translates to:
+  /// **'登录做完以后，账号换到那台手机上用，这台手机会退出登录。'**
+  String get securityNewPhoneText;
+
+  /// Below its name
+  ///
+  /// In zh, this message translates to:
+  /// **'名字是它自己报的，不能当真。'**
+  String get securityNewPhoneNameNote;
+
+  /// Title: what to do for a user who is logging in there themselves
+  ///
+  /// In zh, this message translates to:
+  /// **'是你自己？'**
+  String get securityNewPhoneYou;
+
+  /// What to do then
+  ///
+  /// In zh, this message translates to:
+  /// **'去那台手机上接着做就行，这里什么都不用点。'**
+  String get securityNewPhoneYouText;
+
+  /// Title: what to do for a user who is not
+  ///
+  /// In zh, this message translates to:
+  /// **'不是你？'**
+  String get securityNewPhoneNotYou;
+
+  /// What that means, and what to do, by how the account logs in; emailGuard and phoneGuard are for an account that has a login passphrase already
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, email{那就有人看得到你邮箱里的验证码。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后换掉邮箱的密码。} emailGuard{那就有人看得到你邮箱里的验证码，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后换掉邮箱的密码。} phone{那就有人收得到你的短信。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后问问运营商，号码是不是被人补办了。} phoneGuard{那就有人收得到你的短信，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后问问运营商，号码是不是被人补办了。} google{那就有人进了你的 Google 账号。马上移除那台手机，然后换掉 Google 账号的密码。} apple{那就有人进了你的 Apple 账号。马上移除那台手机，然后换掉 Apple 账号的密码。} key{那就有人拿到了你的 12 个词或者密钥文件。马上移除那台手机，然后更换密钥。} other{马上移除那台手机。}}'**
+  String securityNewPhoneNotYouText(String kind);
+
+  /// Button for a user who is not logging in anywhere: sets a login passphrase, which logs the other phone out
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，设登录保护口令'**
+  String get securityNewPhoneSetGuard;
+
+  /// The same where the account has a login passphrase already
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，换登录保护口令'**
+  String get securityNewPhoneChangeGuard;
+
+  /// Button for a user who is not logging in anywhere: logs the other phone out
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我，移除那台手机'**
+  String get securityNewPhoneRemove;
+
+  /// The same, beside the button that sets a login passphrase
+  ///
+  /// In zh, this message translates to:
+  /// **'只移除那台手机'**
+  String get securityNewPhoneOnlyRemove;
+
+  /// The same page once the other phone is not logging in any more
+  ///
+  /// In zh, this message translates to:
+  /// **'那台手机不再登录了'**
+  String get securityNewPhoneOver;
+
+  /// What that means
+  ///
+  /// In zh, this message translates to:
+  /// **'账号还在这台手机上，和原来一样。'**
+  String get securityNewPhoneOverText;
+
+  /// Title: what is left to do for a user who was not logging in there
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才不是你的话'**
+  String get securityNewPhoneAfter;
+
+  /// What is left to do, by how the account logs in
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, email{还没有换邮箱密码的，现在就换：有人看得到里面的验证码。} phone{问问运营商，号码是不是被人补办了：有人收得到你的短信。} google{还没有换 Google 账号密码的，现在就换：有人进得去。} apple{还没有换 Apple 账号密码的，现在就换：有人进得去。} key{更换密钥：那个人手里有你的 12 个词或者密钥文件，随时能再登录。} other{看看“登录设备”里还有没有不认识的。}}'**
+  String securityNewPhoneAfterText(String kind);
 }
 
 class _SecurityLocalizationsDelegate

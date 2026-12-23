@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
+import '../../shell/core_picture.dart';
 import '../common/common.dart';
 import 'bubble_layout.dart';
 import 'conversation_host.dart';
@@ -117,33 +118,62 @@ class _Message extends StatelessWidget {
       message: message,
       host: host,
     ),
-    _ => Padding(
-      padding: const EdgeInsetsDirectional.only(start: Gaps.m),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: Gaps.m),
-            child: SizedBox(
-              width: _avatarSize,
-              child: row.leads
-                  ? Avatar(
-                      id: message.sender?.memberId ?? '',
-                      name: message.sender?.name,
-                      size: _avatarSize,
-                    )
-                  : null,
-            ),
-          ),
-          Expanded(
-            child: _Side(row: row, message: message, host: host),
-          ),
-        ],
-      ),
+    _ => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (row.leads)
+          _Picture(sender: message.sender, onTap: host.onSender)
+        else
+          const SizedBox(width: minTapHeight),
+        Expanded(
+          child: _Side(row: row, message: message, host: host),
+        ),
+      ],
     ),
   };
+}
 
-  static const _avatarSize = 36.0;
+/// The picture of who sent a message of a channel, with the space around it.
+class _Picture extends StatelessWidget {
+  const _Picture({required this.sender, required this.onTap});
+
+  final MessageSender? sender;
+
+  /// Opens the page about them.
+  final ValueChanged<MessageSender>? onTap;
+
+  static const _space = Gaps.m;
+  static const _size = minTapHeight - _space;
+
+  @override
+  Widget build(BuildContext context) {
+    final sender = this.sender;
+    final onTap = this.onTap;
+    final picture = Padding(
+      padding: const EdgeInsetsDirectional.only(start: _space, top: _space),
+      child: Avatar(
+        id: sender?.memberId ?? '',
+        name: sender?.name,
+        image: CorePicture.maybe(context, sender?.avatar, width: _size),
+        size: _size,
+      ),
+    );
+    if (sender == null || onTap == null) return picture;
+    final name = nameOfSender(context, sender.name, inChannel: true);
+    return Semantics(
+      button: true,
+      label: ConversationLocalizations.of(context)
+          .conversationOpenMember(oneLine(name)),
+      excludeSemantics: true,
+      onTap: () => onTap(sender),
+      child: GestureDetector(
+        key: Key('sender.${sender.memberId}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(sender),
+        child: picture,
+      ),
+    );
+  }
 }
 
 /// A bubble on the side of who sent it, with the name above it and what the
