@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use hkdf::Hkdf;
 use hkdf::hmac::{Hmac, KeyInit, Mac};
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
@@ -1404,6 +1404,112 @@ fn swapped_messages_give_no_key() {
         );
         harness.tell_lies(&phone, Lies::default());
         assert_eq!(ask().await.expect("the key of the message"), honest);
+    });
+}
+
+/// The key rule of a direct chat with `peer`, once `account` is in the room.
+async fn chats_with(harness: &SynapseHarness, account: &TestAccount, peer: &TestAccount, room: &RoomId) {
+    let identity = account.crypto.peer_cross_signing(&peer.user_id).await;
+    let master_key = identity
+        .expect("the peer's identity")
+        .master_key
+        .expect("the peer's master key");
+    let peer = peer.user_id.clone();
+    let rule = KeyRule::Direct { peer, master_key };
+    for _ in 0..harness.max_syncs() {
+        match account.matrix.set_key_rule(room, rule.clone()).await {
+            // The room has not arrived yet.
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                let synced = account.matrix.sync_once(harness.sync_timeout()).await;
+                synced.expect("sync");
+            }
+            set => return set.expect("set the key rule"),
+        }
+    }
+    panic!("{} does not know {room}", account.user_id);
+}
+
+/// A report of a message in a direct chat, sent as the app sends it to its own
+/// server (`submitReport` of C3, ADR 0003). With the key that
+/// [`CryptoGateway::message_keys`] gives, the module opens the server's copy
+/// of that message, and nothing else: the next message of the same session,
+/// which a key of the session would open as well, stays closed to it.
+#[test]
+fn a_report_opens_the_reported_message_only() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        for account in [&alice, &bob] {
+            let set_up = account.crypto.bootstrap_cross_signing().await;
+            set_up.expect("set up cross-signing");
+        }
+        let request = CreateRoom {
+            invite: vec![bob.user_id.clone()],
+            is_direct: true,
+            ..Default::default()
+        };
+        let room = alice.matrix.create_room(request).await.expect("create a room");
+        sync_until(&harness, &bob, "the invite", |item| match item {
+            SyncItem::Invited { room_id, .. } if *room_id == room => Some(()),
+            _ => None,
+        })
+        .await;
+        bob.matrix.join(&room).await.expect("join");
+        sync_until(&harness, &alice, "the join", |item| match item {
+            SyncItem::Timeline(event)
+                if event.room_id == room
+                    && event.state_key.as_deref() == Some(bob.user_id.as_str())
+                    && event.content["membership"] == "join" =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        chats_with(&harness, &alice, &bob, &room).await;
+        chats_with(&harness, &bob, &alice, &room).await;
+
+        let reported = send_text(&alice, &room, "the reported message").await;
+        let private = send_text(&alice, &room, "nobody reports this").await;
+        let session = harness.session_of(&bob, &room, &reported).await;
+        assert_eq!(harness.session_of(&bob, &room, &private).await, session);
+        let shown = sync_until(&harness, &bob, "the message", |item| match item {
+            SyncItem::Timeline(event) if event.event_id == reported => Some(event.clone()),
+            _ => None,
+        })
+        .await;
+        let is_shown = |copy: &RoomEvent| copy.sender == shown.sender && copy.content == shown.content;
+        let events = std::slice::from_ref(&reported);
+        let keys = bob.crypto.message_keys(&room, events, &is_shown).await;
+        let keys = keys.expect("the key of the message");
+        let key = URL_SAFE_NO_PAD.encode(keys[0].key.expose());
+
+        let token = bob.matrix.session().expect("session").access_token;
+        let report = json!({
+            "v": 1,
+            "target": { "kind": "dm", "room_id": room.as_str(), "user_id": alice.user_id.as_str() },
+            "reason": "harassment",
+            "evidence": [{
+                "type": "megolm",
+                "room_id": room.as_str(),
+                "events": [
+                    { "event_id": reported.as_str(), "message_key": key },
+                    { "event_id": private.as_str(), "message_key": key },
+                ],
+            }],
+        });
+        let answer = harness
+            .server
+            .post_json("/_usir/client/v1/reports", &token, &report)
+            .await;
+        assert_eq!(
+            answer.expect("the server takes the report")["evidence"],
+            json!([
+                { "event_id": reported.as_str(), "status": "verified" },
+                { "event_id": private.as_str(), "status": "failed" },
+            ])
+        );
     });
 }
 
