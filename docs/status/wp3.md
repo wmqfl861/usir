@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-社群的消息只给社群的成员，建房信息由房间 ID 证明（PR #PRN，WP6 和安全评审提出）。
+社群的消息只给社群的成员，建房信息由房间 ID 证明（PR #693，WP6 和安全评审提出）。
 
 - 原来的漏洞有三处。服务器可以把一个账号只加进频道、不加进空间，App 的成员列表取自空间，看不到它，它却收得到房间密钥；服务器可以说频道是别的账号建的，服务账号就成了普通成员；频道里的成员可以在加密的消息里自己写 `state_key`，一条 `m.room.member` 就能让别人的 App 以为第三个人退出了频道（matrix-sdk 照原样交出）。
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`KeyRule::Community { space }`，收件人要既在频道里又在空间里；`room_creation` 用服务器给的建房事件重算房间 ID，对得上才给（`core/usir-types/src/room_creation.rs`，和 `server/directory` 的算法一样）；`complete_members` 给出先补齐了的成员名单；`CreateRoom::creation_content`；`RoomEvent::replaces` 说明一个状态事件换下了哪一条，WP6 用它分清改名和加入；加密的消息没有 `state_key`。

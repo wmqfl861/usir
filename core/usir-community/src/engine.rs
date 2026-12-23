@@ -1531,7 +1531,7 @@ impl Engine {
             (joined, load, gone)
         };
         if own {
-            self.check_shown(space, &event.content);
+            self.check_shown(space, space, &event.content);
         }
         if load {
             let _ = self.load_space(space).await;
@@ -1590,7 +1590,7 @@ impl Engine {
             return Ok(Vec::new());
         };
         self.set_channel_membership(space, room, m, Some(event.origin_server_ts));
-        self.check_shown(space, &event.content);
+        self.check_shown(space, room, &event.content);
         if m == Membership::Join {
             self.ensure_key_rule(room).await;
         }
@@ -1968,7 +1968,7 @@ impl Engine {
                     inner.joined_at.get(room).copied()
                 };
                 self.set_channel_membership(space, room, m, at);
-                self.check_shown(space, &content);
+                self.check_shown(space, room, &content);
                 true
             }
             // Not in the room: no membership to see.
