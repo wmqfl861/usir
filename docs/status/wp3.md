@@ -18,6 +18,14 @@
 - 测试：一致性测试假实现和本地 Synapse 都跑，新增 `private_keys_go_to_another_phone`、`private_keys_need_the_accounts_identity`、`backup_keys_need_the_current_key_backup`、`room_keys_go_to_another_phone`、`imported_room_keys_are_backed_up_but_not_handed_over`（`core/usir-testkit/src/matrix/conformance/backup_file.rs`）；`reported_messages_open_with_their_own_keys` 和 `reported_messages_need_a_session_known_from_there` 取代原来的 `room_key_exports` 两个，在 Synapse 上用密钥去验服务器存的那份密文。单元测试 `message_keys_match_the_test_vectors` 对照和服务器共用的 `contracts/testvectors/report/megolm-evidence.json`。评审之后又加了 `replaced_identities_do_not_come_back`、`backup_files_bring_no_other_identity`（`conformance/replaced_identity.rs`）和 `room_keys_go_to_the_key_backup_taken_last`，两边都跑；只在真服务器上跑的 `swapped_messages_give_no_key`、`a_rotation_does_not_end_once_the_upload_has_stopped`；`core/usir-matrix/tests/requests.rs` 的 `logins_stay_at_the_given_address`。这几处故意改回去，对应的测试都失败。
 - `export_room_keys` 现在一次读出全部房间密钥，再一把一把交出去：matrix-sdk 的加密存储没有分页的读法，只能按房间取，而房间 ID 存成了哈希，列不出有哪些房间。实测每把占 4.2 KB 内存，2 万把 85 MB（开发机，调试版，读 6.4 秒）；20 万把要 840 MB，手机多半撑不住。改成按房间分段读要自己记下有密钥的房间，方法的样子不变，记在下一步里。
 
+存档的登记表、导出和导入（PR #624，WP4 的备份文件用），和 #522 的评审意见。
+
+- 接口（C2，`core/usir-types/src/archive.rs`）：`RECORD_KINDS` 和 `SETTING_KINDS` 登记每种记录和设置，写明随不随备份文件走，没有登记的写不进去；`export(after, limit)` 按 C7 `backup.md` 的顺序一批一批给出要带走的行，从任何一行都能接着往下取，那一行已经没有了也行；`import(rows)` 一批一个事务，只补没有的，跳过不该在备份里的并计数。各模块的记录和会话的 `data` 怎样并进去由各模块决定，不经这个方法。
+- 评审的三条“一般”和补充的一条都改了：iPhone 上每次提交等存储芯片写下去（`fullfsync`）；打开之前先比文件开头的 24 个字节，不一样就不碰它；坏了、丢了密钥以后 App 和用户怎么办，写进了 [ADR 0014](../adr/0014-local-archive.md)；读不回来的值（嵌套超过 127 层，或者带着 serde_json 自己的记号）写入时拒绝（新错误码 `USIR_ARCHIVE_NOT_STORABLE`），万一已经在里面，也只少那一行。
+- 建议也做了：打开时确认用的真是 SQLCipher，报错里没有文件的路径，App 退到后台时用 `SqlArchive::settle` 把日志搬进文件，密钥只留在这台手机上（写给 WP9）。
+- 测试：一致性测试新增 6 个，内存版和 SQLCipher 版都跑；`tests/like_memory.rs` 的随机步骤加上了导入，每一步之后比对整个导出；`tests/damage.rs` 把开头的 24 个字节逐个改错，文件一个字节也没有动。
+- 100 万条消息（开发容器，发布构建，每批 1000 行）：导出 7 秒，装进一个空的存档 14 秒，见[验证报告](../verification/08-local-archive.md)。备份文件的编码和加密在 WP4 那边。
+
 同步漏掉的消息，服务器删掉的房间（PR #622，WP5 要的补取，#526）。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`SyncItem::Gap` 告诉调用方一个房间的时间线前面缺一段，`fill_gap` 从新到旧一页一页补，给出的消息和同步里的一样。`SyncItem::Gone` 告诉调用方服务器已经把房间连同里面的人一起删了：Synapse 删房间不通知任何人，在线的手机也不知道。
@@ -141,7 +149,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展和备份文件要用）、导出和导入（WP4 的备份文件要用）、占用空间的统计和归还；Linux 的 SecretStore。
+1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）；Linux 的 SecretStore。
 2. 核对过的建房信息，`RoomEvent` 带上状态事件换掉的那一条（WP6）。
    `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
 3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。

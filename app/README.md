@@ -2,20 +2,20 @@
 
 U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-version`（3.50.3，Dart 3.14.3），核心库 `core/usir-ffi` 经 flutter_rust_bridge 2.13.0 接入，打包时由 `rust_builder/` 里的 cargokit 从源码编译进安装包，做法见 `docs/adr/0006-three-target-build.md`。
 
-现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对。为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)。
+现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对，为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)；还有对着 Mock 核心的消息页，以及首次启动里选服务器、用邮箱和手机号登录的几页。做到哪里见各工作包的进度页 `docs/status/`。
 
 | 目录 | 内容 |
 | --- | --- |
 | `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器，由 `lib/platform/` 实现（WP9，还没有） |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
-| `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`checks/` 检查源码 |
+| `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
 | `integration_test/` | 手机上的核心库自检和接 Mock 核心的冒烟测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 

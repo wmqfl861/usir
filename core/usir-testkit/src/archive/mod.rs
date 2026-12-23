@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
-use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
 
 use crate::broadcast::Subscribers;
@@ -30,10 +30,10 @@ struct Inner {
 
 #[derive(Clone, Default)]
 struct Data {
-    conversations: HashMap<ConversationId, Conversation>,
-    settings: HashMap<String, Value>,
+    conversations: BTreeMap<ConversationId, Conversation>,
+    settings: BTreeMap<String, Value>,
     /// Records by module, then by key.
-    records: HashMap<String, BTreeMap<String, Vec<u8>>>,
+    records: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
 }
 
 #[derive(Clone)]
@@ -71,7 +71,80 @@ fn no_conversation(id: &ConversationId) -> UsirError {
     UsirError::not_found(format!("no conversation {id}"))
 }
 
+/// Where a row stands in an export.
+fn place(row: &ArchiveRow) -> (u8, &str, &str, u8, Option<(Timestamp, &str)>) {
+    match row {
+        ArchiveRow::Setting { key, .. } => (0, key, "", 0, None),
+        ArchiveRow::Record { module, key, .. } => (1, module, key, 0, None),
+        ArchiveRow::Conversation(record) => (2, record.id.as_str(), "", 0, None),
+        ArchiveRow::Unread { conversation, .. } => (2, conversation.as_str(), "", 1, None),
+        ArchiveRow::Message(message) => (
+            2,
+            message.conversation.as_str(),
+            "",
+            2,
+            Some((message.timestamp, message.id.as_str())),
+        ),
+    }
+}
+
 impl Data {
+    /// Every row of a backup file, in its order.
+    fn rows(&self) -> Vec<ArchiveRow> {
+        let settings = self.settings.iter().map(|(key, value)| ArchiveRow::Setting {
+            key: key.clone(),
+            value: value.clone(),
+        });
+        let records = self.records.iter().flat_map(|(module, records)| {
+            records.iter().map(|(key, value)| ArchiveRow::Record {
+                module: module.clone(),
+                key: key.clone(),
+                value: value.clone(),
+            })
+        });
+        let mut rows: Vec<ArchiveRow> = settings.chain(records).filter(ArchiveRow::is_carried).collect();
+        for (id, conversation) in &self.conversations {
+            rows.push(ArchiveRow::Conversation(conversation.record.clone()));
+            if conversation.unread > 0 {
+                rows.push(ArchiveRow::Unread {
+                    conversation: id.clone(),
+                    count: conversation.unread,
+                });
+            }
+            let messages = conversation.order.keys().map(|(_, id)| &conversation.messages[id]);
+            rows.extend(messages.cloned().map(ArchiveRow::Message));
+        }
+        rows
+    }
+
+    /// The mutation that adds `row`; `None` when there is something in its
+    /// place.
+    fn missing(&self, row: ArchiveRow) -> Option<Mutation> {
+        match row {
+            ArchiveRow::Setting { key, value } => {
+                let value = Some(value);
+                (!self.settings.contains_key(&key)).then_some(Mutation::SetSetting { key, value })
+            }
+            ArchiveRow::Record { module, key, value } => {
+                let there = self
+                    .records
+                    .get(&module)
+                    .is_some_and(|records| records.contains_key(&key));
+                let value = Some(value);
+                (!there).then_some(Mutation::SetRecord { module, key, value })
+            }
+            ArchiveRow::Conversation(record) => {
+                (!self.conversations.contains_key(&record.id)).then_some(Mutation::PutConversation(record))
+            }
+            ArchiveRow::Unread { conversation, count } => {
+                let there = self.conversations.get(&conversation);
+                let empty = there.is_some_and(|c| c.messages.is_empty() && c.unread == 0);
+                empty.then_some(Mutation::SetUnread { conversation, count })
+            }
+            ArchiveRow::Message(message) => Some(Mutation::InsertMessage(message)),
+        }
+    }
+
     fn conversation_mut(&mut self, id: &ConversationId) -> Result<&mut Conversation> {
         self.conversations.get_mut(id).ok_or_else(|| no_conversation(id))
     }
@@ -251,6 +324,9 @@ impl Conversation {
 #[async_trait]
 impl Archive for MemoryArchive {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        for mutation in &mutations {
+            mutation.check()?;
+        }
         let mut inner = self.lock();
         let mut data = inner.data.clone();
         let mut changes = Vec::new();
@@ -344,6 +420,42 @@ impl Archive for MemoryArchive {
 
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
         self.lock().subscribers.subscribe([])
+    }
+
+    async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
+        let rows = self.lock().data.rows();
+        let after = after.map(place);
+        let rest = rows
+            .into_iter()
+            .filter(|row| after.is_none_or(|after| place(row) > after));
+        Ok(rest.take(limit).collect())
+    }
+
+    async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
+        let mut inner = self.lock();
+        let mut changes = Vec::new();
+        let mut imported = Imported::default();
+        for row in rows {
+            let conversation = match &row {
+                ArchiveRow::Unread { conversation, .. } => Some(conversation),
+                ArchiveRow::Message(message) => Some(&message.conversation),
+                _ => None,
+            };
+            let known = conversation.is_none_or(|id| inner.data.conversations.contains_key(id));
+            if !known || !row.is_carried() {
+                imported.skipped += 1;
+                continue;
+            }
+            let before = changes.len();
+            if let Some(mutation) = inner.data.missing(row) {
+                inner.data.apply(mutation, &mut changes)?;
+            }
+            imported.added += u64::from(changes.len() > before);
+        }
+        if !changes.is_empty() {
+            inner.subscribers.send(&changes);
+        }
+        Ok(imported)
     }
 }
 
