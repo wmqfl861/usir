@@ -147,23 +147,34 @@ class MockUsirApp with MockOpaque implements UsirApp {
     }
     final target = known ?? _web(text);
     final kind = switch (target) {
-      LinkTarget_User() || LinkTarget_VerifiedInPerson() => LinkKind.user,
+      LinkTarget_User() ||
+      LinkTarget_VerifiedInPerson() ||
+      LinkTarget_AnotherAccount() => LinkKind.user,
       LinkTarget_Community() => LinkKind.community,
       LinkTarget_Migration() => LinkKind.migration,
       LinkTarget_LoginCallback() => LinkKind.loginCallback,
       LinkTarget_Web() || LinkTarget_NotHere() => LinkKind.other,
     };
     switch ((entry, target)) {
-      case (LinkEntry.inPersonScan, LinkTarget_User(:final userId)):
+      case (
+        LinkEntry_InPersonScan(:final contact),
+        LinkTarget_User(:final userId),
+      ):
+        if (userId == session.value.userId) {
+          return LinkTarget.notHere(kind: kind);
+        }
+        if (contact != null && securityApi.accountOf(contact) != userId) {
+          return LinkTarget.anotherAccount(userId: userId);
+        }
         securityApi.verifyInPerson(userId);
         return LinkTarget.verifiedInPerson(userId: userId);
-      case (LinkEntry.migrationScan, LinkTarget_Migration()):
+      case (LinkEntry_MigrationScan(), LinkTarget_Migration()):
         phone.throwServerError();
         backupApi.migrationLinks.add(text);
         return target;
-      case (LinkEntry.opened, LinkTarget_LoginCallback()):
+      case (LinkEntry_Opened(), LinkTarget_LoginCallback()):
       case (
-        LinkEntry.scan || LinkEntry.opened || LinkEntry.paste,
+        LinkEntry_Scan() || LinkEntry_Opened() || LinkEntry_Paste(),
         LinkTarget_User() || LinkTarget_Community() || LinkTarget_Web(),
       ):
         return target;

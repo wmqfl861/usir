@@ -9,6 +9,7 @@ import { MediaPage } from "../src/media-pages.tsx";
 import {
   COMMON_TEXT as C,
   COMMUNITY_TEXT,
+  FILE_TEXT as F,
   formatSize,
   formatTime,
   MEDIA_TEXT as M,
@@ -92,7 +93,8 @@ describe("a file given by its address", () => {
       "mxc://hs1.usir.test/a.b",
       "mxc://hs1 usir/abc",
       "mxc:///abc",
-      `mxc://hs1.usir.test/${"a".repeat(240)}`,
+      `mxc://hs1.usir.test/${"a".repeat(256)}`,
+      `mxc://${"a".repeat(256)}/abc`,
     ]) {
       address(bad);
       expect(root.textContent).toContain(M.badUri);
@@ -110,7 +112,7 @@ describe("a file given by its address", () => {
 
     expect(entry().querySelector("h3")?.textContent).toBe("mxc://hs1.usir.test/AbCdEfGh0123");
     // Whether it is quarantined is not known: both are offered.
-    expect(page.buttons(entry())).toEqual([M.quarantine, M.unquarantine, M.delete]);
+    expect(page.buttons(entry())).toEqual([F.show, M.quarantine, M.unquarantine, M.delete]);
     page.click(page.button(M.quarantine, entry()));
     expect(entry().textContent).toContain(M.quarantineHint);
     page.type(entry().querySelector("textarea"), "儿童不宜");
@@ -118,13 +120,13 @@ describe("a file given by its address", () => {
 
     expect(await called(server, "POST", `${FILE}/quarantine`)).toEqual({ v: 1, note: "儿童不宜" });
     await page.shows(M.quarantined);
-    expect(page.buttons(entry())).toEqual([M.unquarantine, M.delete]);
+    expect(page.buttons(entry())).toEqual([F.show, M.unquarantine, M.delete]);
 
     page.click(page.button(M.unquarantine, entry()));
     await called(server, "DELETE", `${FILE}/quarantine`);
     expect(server.callsTo("DELETE", `${FILE}/quarantine`)[0]?.init.body).toBeUndefined();
     await page.shows(M.unquarantined);
-    expect(page.buttons(entry())).toEqual([M.quarantine, M.delete]);
+    expect(page.buttons(entry())).toEqual([F.show, M.quarantine, M.delete]);
   });
 
   it("is deleted only after a confirmation, and only when it is this server's", async () => {
@@ -200,9 +202,9 @@ describe("the files of a community", () => {
       `${formatSize(2_400_000)} · image/png · ${M.uploaded("@alice:hs1.usir.test", formatTime(NOW))}`,
     );
     expect(entry(0).querySelector(".ids")?.textContent).toBe(`${M.inRoom(ROOM)} · ${EVENT}`);
-    expect(page.buttons(entry(0))).toEqual([M.quarantine, M.delete]);
+    expect(page.buttons(entry(0))).toEqual([F.show, M.quarantine, M.delete]);
     expect(entry(1).textContent).toContain(M.quarantinedFlag);
-    expect(page.buttons(entry(1))).toEqual([M.unquarantine, M.delete]);
+    expect(page.buttons(entry(1))).toEqual([F.show, M.unquarantine, M.delete]);
 
     page.click(page.button(C.more));
     await vi.waitFor(() => expect(page.entries()).toHaveLength(3));
@@ -213,7 +215,9 @@ describe("the files of a community", () => {
     page.click(page.button(M.quarantine, entry(0)));
     page.submit(entry(0).querySelector("form"));
     await called(server, "POST", `${FILE}/quarantine`);
-    await vi.waitFor(() => expect(page.buttons(entry(0))).toEqual([M.unquarantine, M.delete]));
+    await vi.waitFor(() =>
+      expect(page.buttons(entry(0))).toEqual([F.show, M.unquarantine, M.delete]),
+    );
   });
 
   it("asks nothing for what is no space ID", () => {

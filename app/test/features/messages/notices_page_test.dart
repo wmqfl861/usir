@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/features/messages/notices_page.dart';
+import 'package:usir_app/features/messages/private_chat_page.dart';
+import 'package:usir_app/features/messages/request_page.dart';
+
+import '../../support/page_goldens.dart';
+import 'pages.dart';
+
+void main() {
+  setUpGoldens();
+
+  // One of every kind.
+  pageGolden('notices', page: () => const NoticesPage(), core: demoCore);
+
+  pageGolden('notices_empty', page: () => const NoticesPage());
+
+  pageGolden(
+    'notices_loading',
+    page: () => const NoticesPage(),
+    core: () => signedIn(SilentChats()),
+  );
+
+  testWidgets('opens the request and the chat they are about', (tester) async {
+    await pumpPage(tester, demoCore(), const NoticesPage());
+
+    await tapOn(tester, key('notice.request:demo-chat-hemiao'));
+    expect(find.byType(RequestPage), findsOneWidget);
+    await goBack(tester);
+
+    await tapOn(tester, key('notice.demo-notice-3'));
+    expect(find.byType(PrivateChatPage), findsOneWidget);
+    expect(key('alert.identityChanged'), findsOneWidget);
+  });
+
+  testWidgets('an answered request goes, whatever the notices say', (
+    tester,
+  ) async {
+    final chats = MockChatsApi();
+    final chat = chats.receiveRequest(from: ada, name: 'Ada')!;
+    final core = signedIn(chats)
+      ..noticeList.value = [
+        Notice(
+          id: 'notice',
+          kind: NoticeKind.dmRequest,
+          subjectId: chat,
+          createdAtMs: 0,
+        ),
+      ];
+    await pumpPage(tester, core, const NoticesPage());
+    expect(find.text('私聊请求'), findsOneWidget);
+    expect(find.text('Ada'), findsOneWidget);
+
+    await chats.declineRequest(chatId: chat);
+    await settle(tester);
+    expect(find.text('没有通知'), findsOneWidget);
+  });
+
+  testWidgets('names no community that the app does not know', (tester) async {
+    final core = signedIn(MockChatsApi())
+      ..noticeList.value = const [
+        Notice(
+          id: 'application',
+          kind: NoticeKind.joinRequest,
+          subjectId: 'unknown',
+          createdAtMs: 0,
+        ),
+        Notice(
+          id: 'report',
+          kind: NoticeKind.report,
+          subjectId: 'unknown',
+          createdAtMs: 0,
+        ),
+      ];
+    await pumpPage(tester, core, const NoticesPage());
+    expect(find.text('入群申请'), findsOneWidget);
+    expect(find.text('新的举报'), findsOneWidget);
+  });
+}

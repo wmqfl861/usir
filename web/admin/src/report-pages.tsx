@@ -2,11 +2,13 @@
 // The reports page: the reports of this server's users and those other servers handed
 // over (admin-governance.yaml). Details and resolutions come from the module; the
 // content of the evidence only on the operator's explicit request, which the module
-// records, and it stays in this component's state until the entry is closed. What
-// reporters, senders and operators wrote is only ever rendered as text.
+// records, and it stays in this component's state until the entry is closed; so do the
+// pictures and files in it, each on a request of its own (evidence.tsx). What reporters,
+// senders and operators wrote is only ever rendered as text.
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
+import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
 import {
   type EvidenceAnswer,
   type HandedOver,
@@ -30,7 +32,7 @@ import {
   REPORT_TEXT as R,
   reasonLabel,
 } from "./strings.ts";
-import { type EvidenceItem, EvidenceList, Failure, NoteForm, useFailure } from "./ui.tsx";
+import { Failure, NoteForm, useFailure } from "./ui.tsx";
 
 export interface ReportsPageProps {
   api: AdminApi;
@@ -211,6 +213,7 @@ function ReportEntry({
           report={report}
           path={path}
           api={api}
+          onSessionEnded={onSessionEnded}
           fail={fail}
           clear={clear}
           onChanged={update}
@@ -256,6 +259,7 @@ function ReportDetails({
   report,
   path,
   api,
+  onSessionEnded,
   fail,
   clear,
   onChanged,
@@ -263,6 +267,7 @@ function ReportDetails({
   report: Report;
   path: string;
   api: AdminApi;
+  onSessionEnded: () => void;
   fail: (error: unknown) => void;
   clear: () => void;
   onChanged: (report: Report) => void;
@@ -317,7 +322,12 @@ function ReportDetails({
       )}
       {report.comment !== undefined && <blockquote>{C.comment(report.comment)}</blockquote>}
       {report.handed_over !== undefined && <HandedOverList items={report.handed_over} />}
-      <EvidenceList evidence={shown ?? report.evidence} open={shown !== null} />
+      <EvidenceList
+        evidence={shown ?? report.evidence}
+        open={shown !== null}
+        api={api}
+        onSessionEnded={onSessionEnded}
+      />
       {report.evidence_viewed_ts !== undefined && (
         <p class="meta">{R.viewed(formatTime(report.evidence_viewed_ts))}</p>
       )}

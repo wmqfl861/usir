@@ -102,6 +102,14 @@ describe("mxc addresses", () => {
     });
   });
 
+  it("can be longer than 255 characters: a server's name alone can have nearly that many", () => {
+    const serverName = `${"a.".repeat(120)}example`;
+    expect(parseMxc(`mxc://${serverName}/abcdefghijklmnop`)).toEqual({
+      serverName,
+      mediaId: "abcdefghijklmnop",
+    });
+  });
+
   it.each([
     "MXC://hs1.usir.test/abc",
     "mxc://hs1.usir.test/",
@@ -111,7 +119,8 @@ describe("mxc addresses", () => {
     "mxc://hs1 usir/abc",
     "mxc:///abc",
     "mxc://hs1.usir.test/abc?x",
-    `mxc://hs1.usir.test/${"a".repeat(240)}`,
+    `mxc://hs1.usir.test/${"a".repeat(256)}`,
+    `mxc://${"a".repeat(256)}/abc`,
   ])("are not %j", (value) => {
     expect(parseMxc(value)).toBeNull();
   });

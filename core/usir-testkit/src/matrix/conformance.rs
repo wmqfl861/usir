@@ -43,6 +43,7 @@
 //! The cases of a key rotation and of a reset of cross-signing are in
 //! [`rotation`].
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,7 +59,7 @@ use usir_types::error::codes::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
-    PLAIN_TO_DEVICE_TYPES, RoomEvent, StateEvent, SyncItem, ToDeviceEvent, codes,
+    PLAIN_TO_DEVICE_TYPES, RoomEvent, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
 };
 use usir_types::{
     CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
@@ -67,8 +68,10 @@ use usir_types::{
 
 use super::base64_unpadded;
 
+mod gaps;
 mod rotation;
 
+pub use gaps::*;
 pub use rotation::*;
 
 /// One logged-in device of a test account.
@@ -197,6 +200,13 @@ pub trait MatrixHarness: Send + Sync {
     /// `uia_session` of a reset of cross-signing (purpose `matrix_uia`).
     async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential;
 
+    /// The server deletes `room` with everyone in it and tells nobody, as it
+    /// does with the channels of a dissolved community. `member` is in it.
+    async fn delete_room(&self, member: &TestAccount, room: &RoomId);
+
+    /// A gap that the server does not take.
+    async fn refused_gap(&self) -> TimelineGap;
+
     /// How long one sync may wait for news.
     fn sync_timeout(&self) -> Duration {
         Duration::ZERO
@@ -254,6 +264,12 @@ macro_rules! matrix_conformance_tests {
             leaving_and_a_new_invite_come_in_order,
             state_changes_left_out_of_the_timeline_come_as_state,
             new_rooms_bring_their_state_without_the_members,
+            messages_left_out_of_a_sync_can_be_fetched,
+            new_rooms_have_a_gap_back_to_their_beginning,
+            gaps_keep_to_the_history_visibility,
+            gaps_of_direct_chats_leave_third_accounts_out,
+            refused_gaps_have_their_own_code,
+            deleted_rooms_are_gone,
             messages_need_a_key_rule,
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,
@@ -267,6 +283,7 @@ macro_rules! matrix_conformance_tests {
             knocking_asks_to_join,
             knocks_are_seen_by_every_device_of_the_knocker,
             room_creators_are_known_before_joining,
+            invites_and_knocks_come_with_some_of_the_state,
             kicks_and_bans,
             accounts_learn_of_their_own_bans,
             room_state_lists_every_state_event,
@@ -1938,6 +1955,69 @@ pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness)
     assert_eq!(dave.matrix.room_creator(&room).await.expect("creator"), None);
     let unknown = RoomId::new(format!("!nosuchroom:{}", server_of(&dave.user_id)));
     assert_eq!(dave.matrix.room_creator(&unknown).await.expect("creator"), None);
+}
+
+/// Whoever is invited to a room or knocked on it can read what came along:
+/// what the room shows of itself, and the account's own member event. The
+/// other state waits until the account is in, and a room that the account
+/// has nothing to do with shows nothing.
+pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let dave = harness.new_account().await;
+    let shown = [
+        ("m.room.join_rules", json!({ "join_rule": "knock" })),
+        ("m.room.name", json!({ "name": "读书会" })),
+        ("m.room.topic", json!({ "topic": "每周一本" })),
+        ("m.room.avatar", json!({ "url": "mxc://usir.test/book" })),
+    ];
+    const HIDDEN: &str = "org.usir.test.state";
+    let state = shown
+        .iter()
+        .map(|(event_type, content)| StateEvent::new(*event_type, content.clone()));
+    let hidden = StateEvent::new(HIDDEN, json!({ "v": 1 }));
+    let room = plain_room(&alice, state.chain([hidden]).collect()).await;
+
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    let early = bob.matrix.state(&room, "m.room.name", "").await;
+    early.expect_err("known before the sync");
+    sync_until(harness, &bob, "the invite", |item| invited(item, &room)).await;
+    let via = [server_of(&alice.user_id)];
+    carol
+        .matrix
+        .knock(&room, &via, Some("the answer"))
+        .await
+        .expect("knock");
+    sync_until(harness, &carol, "the knock", |item| match item {
+        SyncItem::Knocked { room_id } if *room_id == room => Some(()),
+        _ => None,
+    })
+    .await;
+
+    for (account, membership) in [(&bob, "invite"), (&carol, "knock")] {
+        for (event_type, content) in &shown {
+            let read = account.matrix.state(&room, event_type, "").await.expect("came along");
+            assert_eq!(read.as_ref(), Some(content), "{membership}: {event_type}");
+        }
+        let own = account.matrix.state(&room, "m.room.member", account.user_id.as_str());
+        let own = own.await.expect("own member event").expect("came along");
+        assert_eq!(own["membership"], membership);
+        for event_type in [HIDDEN, "m.room.power_levels", "m.room.encryption"] {
+            let read = account.matrix.state(&room, event_type, "").await.expect("not there");
+            assert_eq!(read, None, "{membership}: {event_type}");
+        }
+        account.matrix.room_state(&room).await.expect_err("not in the room");
+    }
+    dave.matrix.state(&room, "m.room.name", "").await.expect_err("unknown");
+
+    bob.matrix.join(&room).await.expect("join");
+    sync_until(harness, &bob, "the join", |item| {
+        membership_event(item, &room, &bob.user_id, "join")
+    })
+    .await;
+    let read = bob.matrix.state(&room, HIDDEN, "").await.expect("in the room");
+    assert_eq!(read, Some(json!({ "v": 1 })));
 }
 
 /// The creator of `room` on `account`, syncing until it is known, at most

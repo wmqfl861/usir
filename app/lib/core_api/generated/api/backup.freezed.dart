@@ -58,13 +58,14 @@ extension MigrationStatePatterns on MigrationState {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MigrationState_ShowQrCode value)?  showQrCode,TResult Function( MigrationState_Connecting value)?  connecting,TResult Function( MigrationState_CompareNumbers value)?  compareNumbers,TResult Function( MigrationState_Transferring value)?  transferring,TResult Function( MigrationState_Done value)?  done,TResult Function( MigrationState_Failed value)?  failed,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MigrationState_ShowQrCode value)?  showQrCode,TResult Function( MigrationState_Connecting value)?  connecting,TResult Function( MigrationState_ShowNumbers value)?  showNumbers,TResult Function( MigrationState_EnterNumbers value)?  enterNumbers,TResult Function( MigrationState_Transferring value)?  transferring,TResult Function( MigrationState_Done value)?  done,TResult Function( MigrationState_Failed value)?  failed,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode() when showQrCode != null:
 return showQrCode(_that);case MigrationState_Connecting() when connecting != null:
-return connecting(_that);case MigrationState_CompareNumbers() when compareNumbers != null:
-return compareNumbers(_that);case MigrationState_Transferring() when transferring != null:
+return connecting(_that);case MigrationState_ShowNumbers() when showNumbers != null:
+return showNumbers(_that);case MigrationState_EnterNumbers() when enterNumbers != null:
+return enterNumbers(_that);case MigrationState_Transferring() when transferring != null:
 return transferring(_that);case MigrationState_Done() when done != null:
 return done(_that);case MigrationState_Failed() when failed != null:
 return failed(_that);case _:
@@ -85,13 +86,14 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MigrationState_ShowQrCode value)  showQrCode,required TResult Function( MigrationState_Connecting value)  connecting,required TResult Function( MigrationState_CompareNumbers value)  compareNumbers,required TResult Function( MigrationState_Transferring value)  transferring,required TResult Function( MigrationState_Done value)  done,required TResult Function( MigrationState_Failed value)  failed,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MigrationState_ShowQrCode value)  showQrCode,required TResult Function( MigrationState_Connecting value)  connecting,required TResult Function( MigrationState_ShowNumbers value)  showNumbers,required TResult Function( MigrationState_EnterNumbers value)  enterNumbers,required TResult Function( MigrationState_Transferring value)  transferring,required TResult Function( MigrationState_Done value)  done,required TResult Function( MigrationState_Failed value)  failed,}){
 final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode():
 return showQrCode(_that);case MigrationState_Connecting():
-return connecting(_that);case MigrationState_CompareNumbers():
-return compareNumbers(_that);case MigrationState_Transferring():
+return connecting(_that);case MigrationState_ShowNumbers():
+return showNumbers(_that);case MigrationState_EnterNumbers():
+return enterNumbers(_that);case MigrationState_Transferring():
 return transferring(_that);case MigrationState_Done():
 return done(_that);case MigrationState_Failed():
 return failed(_that);}
@@ -108,13 +110,14 @@ return failed(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MigrationState_ShowQrCode value)?  showQrCode,TResult? Function( MigrationState_Connecting value)?  connecting,TResult? Function( MigrationState_CompareNumbers value)?  compareNumbers,TResult? Function( MigrationState_Transferring value)?  transferring,TResult? Function( MigrationState_Done value)?  done,TResult? Function( MigrationState_Failed value)?  failed,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MigrationState_ShowQrCode value)?  showQrCode,TResult? Function( MigrationState_Connecting value)?  connecting,TResult? Function( MigrationState_ShowNumbers value)?  showNumbers,TResult? Function( MigrationState_EnterNumbers value)?  enterNumbers,TResult? Function( MigrationState_Transferring value)?  transferring,TResult? Function( MigrationState_Done value)?  done,TResult? Function( MigrationState_Failed value)?  failed,}){
 final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode() when showQrCode != null:
 return showQrCode(_that);case MigrationState_Connecting() when connecting != null:
-return connecting(_that);case MigrationState_CompareNumbers() when compareNumbers != null:
-return compareNumbers(_that);case MigrationState_Transferring() when transferring != null:
+return connecting(_that);case MigrationState_ShowNumbers() when showNumbers != null:
+return showNumbers(_that);case MigrationState_EnterNumbers() when enterNumbers != null:
+return enterNumbers(_that);case MigrationState_Transferring() when transferring != null:
 return transferring(_that);case MigrationState_Done() when done != null:
 return done(_that);case MigrationState_Failed() when failed != null:
 return failed(_that);case _:
@@ -134,12 +137,13 @@ return failed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( MigrationQrCode code)?  showQrCode,TResult Function()?  connecting,TResult Function( String digits,  bool ask)?  compareNumbers,TResult Function( TaskProgress progress)?  transferring,TResult Function( TransferReport report)?  done,TResult Function( UsirError error)?  failed,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( MigrationQrCode code)?  showQrCode,TResult Function()?  connecting,TResult Function( String digits)?  showNumbers,TResult Function()?  enterNumbers,TResult Function( TaskProgress progress)?  transferring,TResult Function( TransferReport report)?  done,TResult Function( UsirError error)?  failed,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode() when showQrCode != null:
 return showQrCode(_that.code);case MigrationState_Connecting() when connecting != null:
-return connecting();case MigrationState_CompareNumbers() when compareNumbers != null:
-return compareNumbers(_that.digits,_that.ask);case MigrationState_Transferring() when transferring != null:
+return connecting();case MigrationState_ShowNumbers() when showNumbers != null:
+return showNumbers(_that.digits);case MigrationState_EnterNumbers() when enterNumbers != null:
+return enterNumbers();case MigrationState_Transferring() when transferring != null:
 return transferring(_that.progress);case MigrationState_Done() when done != null:
 return done(_that.report);case MigrationState_Failed() when failed != null:
 return failed(_that.error);case _:
@@ -160,12 +164,13 @@ return failed(_that.error);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( MigrationQrCode code)  showQrCode,required TResult Function()  connecting,required TResult Function( String digits,  bool ask)  compareNumbers,required TResult Function( TaskProgress progress)  transferring,required TResult Function( TransferReport report)  done,required TResult Function( UsirError error)  failed,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( MigrationQrCode code)  showQrCode,required TResult Function()  connecting,required TResult Function( String digits)  showNumbers,required TResult Function()  enterNumbers,required TResult Function( TaskProgress progress)  transferring,required TResult Function( TransferReport report)  done,required TResult Function( UsirError error)  failed,}) {final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode():
 return showQrCode(_that.code);case MigrationState_Connecting():
-return connecting();case MigrationState_CompareNumbers():
-return compareNumbers(_that.digits,_that.ask);case MigrationState_Transferring():
+return connecting();case MigrationState_ShowNumbers():
+return showNumbers(_that.digits);case MigrationState_EnterNumbers():
+return enterNumbers();case MigrationState_Transferring():
 return transferring(_that.progress);case MigrationState_Done():
 return done(_that.report);case MigrationState_Failed():
 return failed(_that.error);}
@@ -182,12 +187,13 @@ return failed(_that.error);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( MigrationQrCode code)?  showQrCode,TResult? Function()?  connecting,TResult? Function( String digits,  bool ask)?  compareNumbers,TResult? Function( TaskProgress progress)?  transferring,TResult? Function( TransferReport report)?  done,TResult? Function( UsirError error)?  failed,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( MigrationQrCode code)?  showQrCode,TResult? Function()?  connecting,TResult? Function( String digits)?  showNumbers,TResult? Function()?  enterNumbers,TResult? Function( TaskProgress progress)?  transferring,TResult? Function( TransferReport report)?  done,TResult? Function( UsirError error)?  failed,}) {final _that = this;
 switch (_that) {
 case MigrationState_ShowQrCode() when showQrCode != null:
 return showQrCode(_that.code);case MigrationState_Connecting() when connecting != null:
-return connecting();case MigrationState_CompareNumbers() when compareNumbers != null:
-return compareNumbers(_that.digits,_that.ask);case MigrationState_Transferring() when transferring != null:
+return connecting();case MigrationState_ShowNumbers() when showNumbers != null:
+return showNumbers(_that.digits);case MigrationState_EnterNumbers() when enterNumbers != null:
+return enterNumbers();case MigrationState_Transferring() when transferring != null:
 return transferring(_that.progress);case MigrationState_Done() when done != null:
 return done(_that.report);case MigrationState_Failed() when failed != null:
 return failed(_that.error);case _:
@@ -302,49 +308,46 @@ String toString() {
 /// @nodoc
 
 
-class MigrationState_CompareNumbers extends MigrationState {
-  const MigrationState_CompareNumbers({required this.digits, required this.ask}): super._();
+class MigrationState_ShowNumbers extends MigrationState {
+  const MigrationState_ShowNumbers({required this.digits}): super._();
   
 
 /// The digits.
  final  String digits;
-/// This phone asks the user whether they are the same, and waits for
-/// [`Migration::confirm_numbers`]; the other one only shows them.
- final  bool ask;
 
 /// Create a copy of MigrationState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$MigrationState_CompareNumbersCopyWith<MigrationState_CompareNumbers> get copyWith => _$MigrationState_CompareNumbersCopyWithImpl<MigrationState_CompareNumbers>(this, _$identity);
+$MigrationState_ShowNumbersCopyWith<MigrationState_ShowNumbers> get copyWith => _$MigrationState_ShowNumbersCopyWithImpl<MigrationState_ShowNumbers>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is MigrationState_CompareNumbers&&(identical(other.digits, digits) || other.digits == digits)&&(identical(other.ask, ask) || other.ask == ask));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MigrationState_ShowNumbers&&(identical(other.digits, digits) || other.digits == digits));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,digits,ask);
+    return Object.hash(runtimeType,digits);
 }
 
 @override
 String toString() {
-    return 'MigrationState.compareNumbers(digits: $digits, ask: $ask)';
+    return 'MigrationState.showNumbers(digits: $digits)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $MigrationState_CompareNumbersCopyWith<$Res> implements $MigrationStateCopyWith<$Res> {
-  factory $MigrationState_CompareNumbersCopyWith(MigrationState_CompareNumbers value, $Res Function(MigrationState_CompareNumbers) _then) = _$MigrationState_CompareNumbersCopyWithImpl;
+abstract mixin class $MigrationState_ShowNumbersCopyWith<$Res> implements $MigrationStateCopyWith<$Res> {
+  factory $MigrationState_ShowNumbersCopyWith(MigrationState_ShowNumbers value, $Res Function(MigrationState_ShowNumbers) _then) = _$MigrationState_ShowNumbersCopyWithImpl;
 @useResult
 $Res call({
- String digits, bool ask
+ String digits
 });
 
 
@@ -352,25 +355,56 @@ $Res call({
 
 }
 /// @nodoc
-class _$MigrationState_CompareNumbersCopyWithImpl<$Res>
-    implements $MigrationState_CompareNumbersCopyWith<$Res> {
-  _$MigrationState_CompareNumbersCopyWithImpl(this._self, this._then);
+class _$MigrationState_ShowNumbersCopyWithImpl<$Res>
+    implements $MigrationState_ShowNumbersCopyWith<$Res> {
+  _$MigrationState_ShowNumbersCopyWithImpl(this._self, this._then);
 
-  final MigrationState_CompareNumbers _self;
-  final $Res Function(MigrationState_CompareNumbers) _then;
+  final MigrationState_ShowNumbers _self;
+  final $Res Function(MigrationState_ShowNumbers) _then;
 
 /// Create a copy of MigrationState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? digits = null,Object? ask = null,}) {
-  return _then(MigrationState_CompareNumbers(
+@pragma('vm:prefer-inline') $Res call({Object? digits = null,}) {
+  return _then(MigrationState_ShowNumbers(
 digits: null == digits ? _self.digits : digits // ignore: cast_nullable_to_non_nullable
-as String,ask: null == ask ? _self.ask : ask // ignore: cast_nullable_to_non_nullable
-as bool,
+as String,
   ));
 }
 
 
 }
+
+/// @nodoc
+
+
+class MigrationState_EnterNumbers extends MigrationState {
+  const MigrationState_EnterNumbers(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MigrationState_EnterNumbers);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'MigrationState.enterNumbers()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 

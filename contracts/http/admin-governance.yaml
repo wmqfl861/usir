@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.4.4
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -431,6 +431,66 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/media/{server_name}/{media_id}/view:
+    post:
+      operationId: viewMedia
+      summary: The bytes of a file, for the operator to look at
+      description: >
+        A file uploaded here, or this server's copy of another server's file, as it is
+        stored, also while it is quarantined. Every call that answers with a file is
+        recorded in the governance log first (media.view).
+
+        A file sent in an encrypted channel or a private chat is encrypted, and the
+        server has no key for it: the bytes come as they are. The key is in the content of
+        the message, which the operator sees when the message was reported
+        (decryptReportEvidence). The backend's page checks the bytes against the SHA-256
+        in the message and decrypts them.
+
+        When this server holds no copy of another server's file, the answer is 404
+        USIR_GOVERNANCE_MEDIA_NOT_HELD. With fetch true this server then asks the file's
+        server for it, as it does when a user here opens the message, and keeps the copy.
+        That server learns that this server asked, and it may hand out another file than
+        the one that was reported: with an encrypted file the SHA-256 shows that, with an
+        unencrypted one nothing does. 404 M_NOT_FOUND: there is no such file, on this
+        server or, with fetch, on the file's server: never uploaded, expired or deleted.
+
+        The answer is an attachment of type application/octet-stream that is not to be
+        cached, and never names the type its sender gave: the page decides from the bytes
+        what it shows. An answer that breaks off is shorter than its Content-Length.
+      parameters:
+        - $ref: '#/components/parameters/MediaServerName'
+        - $ref: '#/components/parameters/MediaId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                fetch:
+                  type: boolean
+                  description: Ask the file's server when this server holds no copy. false when left out.
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '502':
+          description: >
+            fetch only. The file's server could not be reached or did not hand out the
+            file (M_UNKNOWN), or the file is larger than this server takes (M_TOO_LARGE).
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_MEDIA_NOT_HELD]
   /_usir/admin/v1/media/{server_name}/{media_id}:
     delete:
       operationId: deleteMedia
@@ -963,7 +1023,7 @@ components:
           description: >
             What was done: the kind of thing, a dot and the verb. The examples are all
             there are so far; more may come, so show one you do not know by its name.
-            report.view_evidence is the only one that changes nothing.
+            report.view_evidence and media.view are the only ones that change nothing.
           pattern: '^[a-z]+\.[a-z_]+$'
           examples:
             - report.view_evidence
@@ -978,6 +1038,7 @@ components:
             - community.block
             - community.note
             - community.unblock
+            - media.view
             - media.quarantine
             - media.unquarantine
             - media.delete

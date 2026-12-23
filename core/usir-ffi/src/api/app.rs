@@ -16,7 +16,7 @@ use crate::api::communities::CommunitiesApi;
 use crate::api::diagnostics::DiagnosticsApi;
 use crate::api::directory::DirectoryApi;
 use crate::api::push::PushApi;
-use crate::api::security::SecurityApi;
+use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
@@ -115,13 +115,27 @@ pub struct Notice {
 /// things (C7 `links.md`, "入口"): only a code that the user scanned from
 /// the contact's own phone, on the page for that, says who the contact is,
 /// because a server that lies can send a link too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// It can send a picture of a QR code as well. So the pages of
+/// [`Self::InPersonScan`] and [`Self::MigrationScan`] read codes with the
+/// camera only, never from a picture, and a code that the app finds in one,
+/// from the gallery or from a chat, comes in as [`Self::Scan`]. A camera
+/// cannot tell a picture on a screen from the page of the other app, so
+/// both pages say that the code has to be opened on the other phone right
+/// now, in front of the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkEntry {
-    /// Scanned on the page for verifying a contact in person.
-    InPersonScan,
-    /// Scanned on the old phone's page for moving to a new one.
+    /// Scanned with the camera on the page for verifying a contact in
+    /// person.
+    InPersonScan {
+        /// The contact whose page or chat the user came from to that page;
+        /// `None` when they did not come from anybody's.
+        contact: Option<ContactRef>,
+    },
+    /// Scanned with the camera on the old phone's page for moving to a new
+    /// one.
     MigrationScan,
-    /// Scanned anywhere else.
+    /// Scanned anywhere else, or found in a picture.
     Scan,
     /// Opened: a link that the system handed to the app, the answer of a
     /// login service among them, or one the user tapped in a chat or a
@@ -174,9 +188,20 @@ pub enum LinkTarget {
         ask_first: bool,
     },
     /// [`LinkEntry::InPersonScan`] only: the user has verified this contact
-    /// in person. The app says whom, by the name the user knows them by.
+    /// in person. The app says whom, by the name the user knows them by, and
+    /// shows the account ID as well unless the user came from the contact's
+    /// page: contacts choose their names themselves.
     VerifiedInPerson {
         /// The account; opaque.
+        user_id: String,
+    },
+    /// [`LinkEntry::InPersonScan`] with a `contact` only: the code is of
+    /// another account than that contact, and nobody was verified. The app
+    /// says that the person in front of the user has another account than
+    /// the one they came from, and that somebody may be posing as them
+    /// there.
+    AnotherAccount {
+        /// The account in the code; opaque.
         user_id: String,
     },
     /// [`LinkEntry::MigrationScan`] only: the new phone that is taking this
@@ -202,8 +227,9 @@ pub enum LinkTarget {
     /// It does nothing here; the app never opens it. For a
     /// [`LinkKind::Migration`] it says to scan the code on the old phone's
     /// page for moving, and where something else was to be scanned, what
-    /// belongs there. A [`LinkKind::LoginCallback`] that no login waits for
-    /// the app ignores.
+    /// belongs there. With [`LinkEntry::InPersonScan`] a [`LinkKind::User`]
+    /// is the user's own code. A [`LinkKind::LoginCallback`] that no login
+    /// waits for the app ignores.
     NotHere {
         /// What it is.
         kind: LinkKind,
@@ -253,18 +279,21 @@ impl UsirApp {
     /// takes it apart itself.
     ///
     /// Asks no server, except on two pages. With
-    /// [`LinkEntry::InPersonScan`] it compares what the code names with what
-    /// the servers show, and marks the contact as verified in person when
-    /// both agree; `USIR_SECURITY_IN_PERSON_MISMATCH` when they do not, and
-    /// the app warns. With [`LinkEntry::MigrationScan`] it asks this
+    /// [`LinkEntry::InPersonScan`] it compares what the code names with the
+    /// contact that the user came from and with what the servers show, and
+    /// marks the contact as verified in person when all agree;
+    /// [`LinkTarget::AnotherAccount`] when it is somebody else's code, and
+    /// `USIR_SECURITY_IN_PERSON_MISMATCH` when the servers show something
+    /// else, and the app warns. With [`LinkEntry::MigrationScan`] it asks this
     /// account's server which phone is taking the account over;
     /// `USIR_BACKUP_MIGRATION_OTHER_PHONE` when it is not that one.
     ///
     /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
-    /// that is not complete or not right, and with
-    /// `USIR_LINK_NEWER_VERSION` (`Unsupported`) for the QR code of a new
-    /// phone whose app is newer or older: the app asks the user to update
-    /// both.
+    /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
+    /// (`Unsupported`) for the QR code of a new phone whose app is newer or
+    /// older: the app asks the user to update both; and with
+    /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
+    /// from is gone.
     pub async fn open_link(&self, link: String, entry: LinkEntry) -> Result<LinkTarget, UsirError> {
         let _ = (link, entry);
         Err(UsirError::unsupported("links are not supported yet"))

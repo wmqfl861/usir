@@ -28,9 +28,13 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// words apart.
   List<String> completeMnemonicWord({required String prefix});
 
-  /// Makes a key identity on this phone for a new account on `server`, the
-  /// name that `server_info` answered. Nothing is sent yet: the user first
-  /// makes a backup of the key. Fails with
+  /// Makes a key identity on this phone for a new account on `server`: the
+  /// name of the server that the user chose or typed, as `server_info`
+  /// found it to be right. What the key signs is for the server of this
+  /// name, so it must not be a name that only the server itself claims:
+  /// that server could use the signature to log in on another one.
+  ///
+  /// Nothing is sent yet: the user first makes a backup of the key. Fails with
   /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one waits
   /// ([`Self::unregistered_key_identity`]), and with
   /// `USIR_CLIENT_INVALID_INPUT` when `server` is not a server name in
@@ -49,9 +53,10 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// account that is logged in.
   Future<void> discardKeyIdentity();
 
-  /// Logs in to a key identity on `server` with its 12 words, as the user
-  /// typed them, in either language. This never registers an account. An
-  /// account that is in use on another phone is taken over from it.
+  /// Logs in to a key identity on `server`, as with
+  /// [`Self::create_key_identity`], with its 12 words, as the user typed
+  /// them, in either language. This never registers an account. An account
+  /// that is in use on another phone is taken over from it.
   ///
   /// Then the core library fetches the account's keys on its own
   /// (`SecurityApi::security_state`), and the app offers what brings back

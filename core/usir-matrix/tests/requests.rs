@@ -2,8 +2,9 @@
 
 //! What the client makes of a homeserver's answers, against a small server
 //! in the test: no request is retried inside, errors keep the server's code,
-//! with a code of our own only for a refused restricted join, and no message
-//! leaves in the clear because the server hides that a room is encrypted.
+//! with a code of our own only for a refused restricted join, no message
+//! leaves in the clear because the server hides that a room is encrypted, and
+//! rooms that the server's list no longer has are gone.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,8 +16,9 @@ use std::time::Duration;
 use serde_json::json;
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
+use usir_testkit::clock::ManualClock;
 use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, KeyRule, Session, codes};
+use usir_types::matrix::{CreateRoom, KeyRule, Session, SyncItem, codes};
 use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
 
 const VERSIONS: &str =
@@ -513,4 +515,82 @@ async fn the_self_check_asks_for_the_versions() {
         .expect_err("nobody listens");
     assert_eq!(err.kind, ErrorKind::Network);
     assert!(err.message.contains("Connection refused"), "{err:?}");
+}
+
+/// The client compares its rooms with the server's list of the account's
+/// rooms: not in the first sync after a start or a pause, once in an hour,
+/// and again after a sync in which the server gave no list. A room is gone
+/// when the list does not have it and the sync says nothing of it either.
+#[test]
+fn rooms_missing_from_the_servers_list_are_gone() {
+    const LISTED: &str = r#"{"joined_rooms":["!room:example.org"]}"#;
+    const NOTHING: &str = r#"{"joined_rooms":[]}"#;
+    const ROOM: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$join","sender":"@alice:example.org",
+         "origin_server_ts":1,"content":{"membership":"join"}}
+    ],"limited":false,"prev_batch":"p1"}}}}}"#;
+    const NO_NEWS: &str = r#"{"next_batch":"s2"}"#;
+
+    usir_testkit::block_on(async {
+        let script = Arc::new(Mutex::new((500, NOT_FOUND, ROOM)));
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let (script_of_server, waits_of_server) = (Arc::clone(&script), Arc::clone(&waits));
+        let answers = move |request: &str| {
+            let (status, list, sync) = *script_of_server.lock().expect("the script");
+            if request.contains("/joined_rooms") {
+                (status, list)
+            } else if request.contains("/sync") {
+                let waits = !request.contains("timeout=0");
+                waits_of_server.lock().expect("the syncs").push(waits);
+                (200, sync)
+            } else if request.contains("/keys/upload") {
+                (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let server = TestServer::new(Arc::new(answers), "/joined_rooms");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let clock = Arc::new(ManualClock::default());
+        let client = client_with(MatrixConfig::new(&server.url, dir.path()).with_clock(clock.clone())).await;
+        // What one sync says is gone, and how often the list was asked for.
+        let sync = async |status: u16, list: &'static str, sync: &'static str| {
+            *script.lock().expect("the script") = (status, list, sync);
+            let items = client.sync_once(Duration::from_secs(20)).await.expect("sync");
+            let gone = items.iter().any(|item| match item {
+                SyncItem::Gone { room_id } => {
+                    assert_eq!(room_id.as_str(), "!room:example.org");
+                    true
+                }
+                _ => false,
+            });
+            (gone, server.requests())
+        };
+        let hour = Duration::from_secs(60 * 60);
+
+        assert_eq!(sync(200, NOTHING, ROOM).await, (false, 0), "the first sync");
+        assert_eq!(sync(200, LISTED, NO_NEWS).await, (false, 1), "the next one");
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 1), "asked just now");
+        clock.advance(hour);
+        assert_eq!(
+            sync(200, NOTHING, NO_NEWS).await,
+            (false, 1),
+            "the first one after a pause"
+        );
+        assert_eq!(sync(500, NOTHING, NO_NEWS).await, (false, 2), "no list");
+        assert_eq!(sync(200, NOTHING, ROOM).await, (false, 3), "the sync has the room");
+        clock.advance(hour);
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 3), "after a pause again");
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (true, 4), "the room is gone");
+        let waited = std::mem::take(&mut *waits.lock().expect("the syncs"));
+        assert_eq!(
+            waited,
+            [true, true, true, true, true, false, true, false],
+            "news of a room at once"
+        );
+
+        clock.advance(hour);
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 4));
+        assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 5), "told once");
+    });
 }
