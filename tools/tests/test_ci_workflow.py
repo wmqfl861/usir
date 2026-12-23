@@ -68,66 +68,85 @@ def test_no_commit_of_main_goes_unchecked() -> None:
     assert "concurrency" not in notify
 
 
-def test_the_install_moves_to_another_runner_when_its_port_is_taken() -> None:
-    """install.sh needs TCP 443, which the platform holds on a few runners (#120). The first
-    job then installs nothing and passes, so the second one has to do all of it, and must not
-    pass without having done it."""
-    jobs = yaml.safe_load((WORKFLOWS / "server.yml").read_text(encoding="utf-8"))["jobs"]
-    first, second = jobs["install"], jobs["install-again"]
-    assert first["outputs"] == {"port_taken": "${{ steps.port.outputs.taken }}"}
-    assert second["needs"] == "install"
-    assert second["if"] == "needs.install.outputs.port_taken == 'true'"
-    assert second["steps"] == first["steps"]
-    assert "env" not in first
-    assert second["env"] == {"LAST_RUNNER": "true"}
-
-    checkout, port, *others = first["steps"]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert port == {"name": port["name"], "id": "port", "run": "tools/ci/tcp-443.sh"}
-    free = "steps.port.outputs.taken == 'false'"
-    assert {step["if"] for step in others} == {free, "failure()", "always()"}
+IN_ITS_NETWORK = "sudo nsenter --net=/run/netns/usir "
 
 
-def test_the_nightly_check_of_an_installed_server_waits_for_a_runner_with_a_free_port() -> None:
-    nightly = yaml.safe_load((WORKFLOWS / "e2e-nightly.yml").read_text(encoding="utf-8"))
-    checkout, port, *others = nightly["jobs"]["installed"]["steps"]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert port == {"name": port["name"], "id": "port", "run": "tools/ci/tcp-443.sh"}
-    free = "steps.port.outputs.taken == 'false'"
-    assert {step["if"] for step in others} == {free, "failure()", "always()"}
+def test_a_server_is_installed_in_a_network_of_its_own() -> None:
+    """install.sh needs TCP 443, which the platform holds on part of the runners (#120). Docker
+    has to be in the network namespace before it pulls or starts anything, and whatever talks
+    to the server from "the same machine" has to be there too."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            runs = [step["run"] for step in job.get("steps", []) if "run" in step]
+            if not any("server/deploy/install.sh" in run for run in runs):
+                continue
+            found.append((path.name, name))
+            assert runs[:2] == ["tools/ci/own-network.sh", "tools/dev/ci-docker-mirror.sh"], name
+            for run in runs[2:]:
+                talks = "/tmp/usir-install" in run and "docker compose" not in run
+                assert run.startswith(IN_ITS_NETWORK) == talks, run
+    assert found == [("e2e-nightly.yml", "installed"), ("server.yml", "install")]
 
 
-PLATFORM = 'LISTEN 0 4096 *:443 *:* users:(("outbound-proxy",pid=1938,fd=4))\\n'
+DOCKERD = "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock"
 
 
-@pytest.mark.parametrize(
-    ("listening", "last_runner", "status", "output"),
-    [
-        ("", {}, 0, "taken=false\n"),
-        ("", {"LAST_RUNNER": "true"}, 0, "taken=false\n"),
-        (PLATFORM, {}, 0, "taken=true\n"),
-        (PLATFORM * 2, {}, 0, "taken=true\n"),
-        (PLATFORM, {"LAST_RUNNER": "true"}, 1, ""),
-    ],
-)
-def test_whether_a_server_can_be_installed_on_a_runner(
-    tmp_path: Path, listening: str, last_runner: dict[str, str], status: int, output: str
-) -> None:
-    sudo = tmp_path / "sudo"
-    sudo.write_text(f"#!/bin/sh\nprintf '{listening}'\n", encoding="utf-8")
-    sudo.chmod(0o755)
-    written = tmp_path / "output"
+def _own_network(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, str]:
+    """Runs the script on a runner that only writes down what it is asked to do as root."""
+    done = tmp_path / "done"
+    done.touch()
+    programs = {
+        "sudo": f"""
+            echo "$*" >>"{done}"
+            case "$*" in
+              *" ss "*) printf "$LISTENING" ;;
+              *" getent "*) exit "$UNRESOLVED" ;;
+              tee*) cat >>"{done}" ;;
+            esac""",
+        "systemctl": f"printf '[Service]\\nExecStart=\\nExecStart={DOCKERD}\\n'",
+        # systemd-resolved's own list of resolvers.
+        "grep": "echo nameserver 192.0.2.53",
+    }
+    for name, does in programs.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{does}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
     result = subprocess.run(
-        [ROOT / "tools" / "ci" / "tcp-443.sh"],
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_OUTPUT": str(written), **last_runner},
+        [ROOT / "tools" / "ci" / "own-network.sh"],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LISTENING": "", "UNRESOLVED": "0", **env},
         capture_output=True,
         text=True,
     )
-    said = written.read_text(encoding="utf-8") if written.exists() else ""
-    assert (result.returncode, said) == (status, output), result.stderr
-    # Who has the port is on the run's page, in one annotation.
-    assert result.stdout.count("\n") == (1 if listening else 0)
-    assert ("outbound-proxy" in result.stdout) == bool(listening)
+    return result, done.read_text(encoding="utf-8")
+
+
+def test_only_a_runner_moves_its_docker_into_another_network(tmp_path: Path) -> None:
+    result, done = _own_network(tmp_path)
+    assert (result.returncode, done) == (2, "")
+
+
+def test_docker_starts_again_in_the_new_network(tmp_path: Path) -> None:
+    result, done = _own_network(tmp_path, GITHUB_ACTIONS="true")
+    assert result.returncode == 0, result.stderr
+    # The runner keeps its resolvers. One that is not on its loopback comes after them.
+    mine = Path("/etc/resolv.conf").read_text(encoding="utf-8")
+    assert f"tee /etc/resolv.conf.usir\n{mine}nameserver 192.0.2.53\n" in done
+    # The unit's own command, after the reset of it, and before Docker starts again.
+    command = f"\nExecStart=\nExecStart=/usr/bin/nsenter --net=/run/netns/usir {DOCKERD}\n"
+    before, after = done.split("systemctl daemon-reload\nsystemctl restart containerd docker\n")
+    assert before.startswith("ip netns add usir\n")
+    assert before.count(command) == 2
+    assert all(line.startswith("nsenter ") for line in after.splitlines())
+
+
+@pytest.mark.parametrize(
+    "env", [{"LISTENING": "tcp LISTEN 0 4096 *:443 *:*\\n"}, {"UNRESOLVED": "2"}]
+)
+def test_a_network_that_is_of_no_use_fails_the_job(tmp_path: Path, env: dict[str, str]) -> None:
+    result, _ = _own_network(tmp_path, GITHUB_ACTIONS="true", **env)
+    assert result.returncode == 1
+    assert "error:" in result.stderr
 
 
 def _mobile_build() -> dict:

@@ -750,9 +750,11 @@ export const COMMON_TEXT = {
   noEvidence: "没有附证据。",
   fromReported: "被举报人发的",
   fromReporter: "举报人发的",
-  editOf: (eventId: string) => `这是一次编辑，下面是改后的内容。改的是 ${eventId}`,
+  /** The ID of the edited message follows. */
+  editOf: "这是一次编辑，下面是改后的内容。改的是 ",
   wholeContent: "完整内容",
   tooLong: "内容太长了。",
+  codepoint: "这里的字符看不见，会改变文字的方向，或者容易看错，所以写成了它的编号。",
 } as const;
 
 export const DIRECTORY_TEXT = {

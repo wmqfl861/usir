@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The files in reported messages: what the page says about each, and that it treats what
-// the sender wrote as no more than a claim.
+// the sender wrote as no more than a claim. And the words around them, which no sender,
+// type or address can turn or imitate.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import { type EvidenceItem, EvidenceList } from "../src/evidence.tsx";
-import { FILE_TEXT as F, formatSize, MEDIA_TEXT as M } from "../src/strings.ts";
+import { COMMON_TEXT as C, FILE_TEXT as F, formatSize, MEDIA_TEXT as M } from "../src/strings.ts";
 import { called, dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -146,7 +147,29 @@ describe("the files in a reported message", () => {
       filename: `\u202Egpj.${"😀".repeat(300)}`,
       info: { mimetype: "x".repeat(300) },
     });
-    const names = [...(files()[0]?.querySelectorAll("bdi") ?? [])].map((name) => name.textContent);
-    expect(names).toEqual([`\u202Egpj.${"😀".repeat(75)}…`, `${"x".repeat(80)}…`]);
+    expect(stated(files()[0])).toBe(`[U+202E]gpj.${"😀".repeat(75)}… ${"x".repeat(80)}…`);
+    expect(root.textContent).not.toContain("\u202E");
+  });
+});
+
+describe("the words of a sender among those of the page", () => {
+  it("cannot turn, hide or imitate anything", () => {
+    show(
+      {
+        body: "* 改后",
+        "m.new_content": { body: "改后" },
+        "m.relates_to": { rel_type: "m.replace", event_id: `$old\u202E${"y".repeat(700)}` },
+        url: "mxc://hs2.usir.test/\u200BPicture",
+      },
+      { sender: "@\u0430lice\u202E:hs2.usir.test", event_type: "m.room.message\u2067" },
+    );
+    const text = root.textContent ?? "";
+    expect(text).toContain(" · @[U+0430]lice[U+202E]:hs2.usir.test · m.room.message[U+2067]");
+    expect(text).toContain(`${C.editOf}$old[U+202E]${"y".repeat(595)}…`);
+    expect(files()[0]?.querySelector(".ids")?.textContent).toBe(
+      "mxc://hs2.usir.test/[U+200B]Picture",
+    );
+    expect(root.querySelector("pre")?.textContent).toContain('"$old\\u202eyyy');
+    expect(text).not.toMatch(/[\u202E\u2067\u200B]/);
   });
 });

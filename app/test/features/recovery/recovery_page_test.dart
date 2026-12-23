@@ -14,12 +14,15 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/backup/made_up_secret.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/features/recovery/set_recovery_page.dart';
+import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
+import 'package:usir_app/shell/system_services.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import '../account/pages.dart';
+import '../me/pages.dart';
 
 const _password = 'four unrelated words';
 
@@ -107,6 +110,16 @@ void main() {
       await _typePassword(tester, _password);
       await tapOn(tester, key('recovery.set'));
     },
+  );
+
+  pageGolden(
+    'change_recovery_key',
+    page: () => const ChangeRecoveryPage(has: RecoveryState.key),
+  );
+
+  pageGolden(
+    'change_recovery_password',
+    page: () => const ChangeRecoveryPage(has: RecoveryState.password),
   );
 
   testWidgets('says what is lost without it before anything else', (
@@ -228,6 +241,91 @@ void main() {
     await tapOn(tester, key('dialog.confirm'));
     expect(find.byType(HomeTabs), findsOneWidget);
     expect(core.phone.security.value.recovery, RecoveryState.missing);
+  });
+
+  group('for an account that is in use', () {
+    Future<(MockPhone, FakeSystem)> start(
+      WidgetTester tester,
+      RecoveryState has,
+    ) async {
+      final phone = MockPhone.regular(
+        recovery: has,
+        recoverySecret: has == RecoveryState.missing ? null : 'the old one',
+      );
+      await showOn(tester, phone, const AccountAndBackupPage());
+      await tapOn(tester, key('account.recovery'));
+      return (phone, systemOf(tester));
+    }
+
+    testWidgets('another key takes the place of the old one', (tester) async {
+      final (phone, system) = await start(tester, RecoveryState.key);
+      expect(find.text('恢复密钥已经设好'), findsOneWidget);
+      await tapOn(tester, key('recovery.makeKey'));
+      expect(system.ownerReasons, ['换一把恢复密钥']);
+      final shown = _shownKey(tester);
+      expect(phone.recoverySecret, 'the old one');
+      await _typeEnd(tester);
+      await tapOn(tester, key('recovery.set'));
+      expect(phone.recoverySecret, shown);
+      expect(find.text('恢复密钥设好了'), findsOneWidget);
+      expect(find.byType(ChangeRecoveryPage), findsNothing);
+      expect(find.byType(AccountAndBackupPage), findsOneWidget);
+    });
+
+    testWidgets('a password can become a key', (tester) async {
+      final (phone, system) = await start(tester, RecoveryState.password);
+      expect(find.text('恢复密码已经设好'), findsOneWidget);
+      await tapOn(tester, key('recovery.makeKey'));
+      expect(system.ownerReasons, ['改用恢复密钥']);
+      await _typeEnd(tester);
+      await tapOn(tester, key('recovery.set'));
+      expect(phone.security.value.recovery, RecoveryState.key);
+      expect(find.text('恢复密钥'), findsOneWidget);
+    });
+
+    testWidgets('and a key a password', (tester) async {
+      final (phone, system) = await start(tester, RecoveryState.key);
+      await tapOn(tester, key('recovery.ownPassword'));
+      expect(system.ownerReasons, ['改用自己想的密码']);
+      await _typePassword(tester, _password);
+      await tapOn(tester, key('recovery.set'));
+      expect(phone.security.value.recovery, RecoveryState.password);
+      expect(phone.recoverySecret, _password);
+      expect(find.text('恢复密码'), findsOneWidget);
+    });
+
+    testWidgets('it says what is lost where there is none', (tester) async {
+      final (phone, _) = await start(tester, RecoveryState.missing);
+      expect(find.textContaining('又没有恢复密钥，也没有备份文件'), findsOneWidget);
+      expect(key('recovery.later'), findsNothing);
+      await tapOn(tester, key('recovery.makeKey'));
+      await _typeEnd(tester);
+      await tapOn(tester, key('recovery.set'));
+      expect(phone.security.value.recovery, RecoveryState.key);
+      expect(find.byType(AccountAndBackupPage), findsOneWidget);
+    });
+
+    testWidgets('nobody else gets further, with the phone in their hands', (
+      tester,
+    ) async {
+      final (phone, system) = await start(tester, RecoveryState.key);
+      system.owner = OwnerCheck.closed;
+      for (final button in ['recovery.makeKey', 'recovery.ownPassword']) {
+        await tapOn(tester, key(button));
+        expect(find.byType(ChangeRecoveryPage), findsOneWidget);
+      }
+      expect(system.ownerReasons, hasLength(2));
+      expect(phone.recoverySecret, 'the old one');
+    });
+
+    testWidgets('whoever goes back keeps the old one', (tester) async {
+      final (phone, _) = await start(tester, RecoveryState.key);
+      await tapOn(tester, key('recovery.makeKey'));
+      await _typeEnd(tester);
+      await goBack(tester);
+      expect(find.byType(ChangeRecoveryPage), findsOneWidget);
+      expect(phone.recoverySecret, 'the old one');
+    });
   });
 
   testWidgets('the pages that show or take a secret hide the screen', (

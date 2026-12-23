@@ -11,8 +11,9 @@
 // keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
 // carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is refused (the malformed one
 // without a request), that logging out ends the session, that the page cannot be
-// framed and the content security policy is never violated, and how the files are
-// served. USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
+// framed, that the content security policy is never violated and that it keeps a script
+// from turning text into markup, and how the files are served. USIR_E2E_CHROMIUM names a
+// Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
 import { chromium } from "playwright";
@@ -191,6 +192,18 @@ try {
   // Answers of 401 are expected: the session is asked for once it has ended.
   const unexpected = errors.filter((e) => !e.includes("401"));
   check(`no errors in the console (${unexpected.length})`, unexpected.length === 0);
+
+  // After the two checks above, because the browser reports this one as a violation.
+  const refused = await page.evaluate(() => {
+    const element = document.createElement("div");
+    try {
+      element.innerHTML = "<b>markup</b>";
+    } catch {
+      return element.childNodes.length === 0;
+    }
+    return false;
+  });
+  check("the browser refuses to turn text into markup in the console", refused);
 
   // How the files are served.
   const asset = requests

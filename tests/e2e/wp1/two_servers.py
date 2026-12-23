@@ -3,17 +3,20 @@
 
 It runs in a container of its own on the network of the two machines, and knows of the
 servers what their operators and users do: their names, and the invite codes and login
-links that install.sh printed at the end (``/out/<machine>.txt``). Three steps:
+links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
 
 ``first``  the login links open each server's backend, once, and it lists the printed
     invite codes; a code registers one account, and without one there is none. Alice on
     the first server and Bob on the second then write to each other in a direct chat,
     device to device and in a community of the first server, which Bob looks at and
     joins from his; he gets a file of hers, and what one sends through the relay of her
-    server reaches the other through the relay of his. Neither relay forwards to
-    addresses inside. From outside there is nothing but the web server and the relay:
+    server reaches the other through the relay of his, by each of the addresses that a
+    relay has: UDP, TCP, and TCP on the port of the web server. Neither relay forwards
+    to addresses inside. From outside there is nothing but the web server and the relay:
     no other TCP port is open, and no way of writing the path gets to Synapse's admin
-    API or to what the module answers the ingress proxy only;
+    API or to what the module answers the ingress proxy only. At the end it asks each
+    server for more than one address may, and claims to be another one;
+``other``  a phone on another address, right after that, is not held up;
 ``away``   the second server is gone, and Alice writes to Bob;
 ``moved``  the second server is back on another machine and address, from its backup:
     Bob's device is still logged in, he gets what Alice wrote meanwhile, and they go on
@@ -58,7 +61,6 @@ from mainland_probe import (
     StunLink,
     Target,
     connection,
-    decode,
     encode,
     parse_turn_uri,
     register,
@@ -96,6 +98,11 @@ INSIDE = ("127.0.0.1", "172.17.0.1", "10.0.0.1", "192.168.0.1", "169.254.169.254
 # TURN (RFC 8656): what two allocations need to exchange something.
 CREATE_PERMISSION, SEND, DATA_INDICATION = 0x0008, 0x0016, 0x0017
 XOR_PEER_ADDRESS, DATA = 0x0012, 0x0013
+#: The addresses of a relay, in the order that a phone tries them.
+WAYS = ("turn:{}:3478?transport=udp", "turn:{}:3478?transport=tcp", "turn:{}:443?transport=tcp")
+#: What anyone may ask for, as often as the limit for one address allows: 20 times at
+#: once, then every two seconds.
+CHALLENGE = ("POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"})
 
 
 def check(condition: bool, message: str) -> None:
@@ -137,8 +144,10 @@ class Server:
             NoRedirect,
         )
 
-    def ask(self, method: str, path: str, body: Any = None, **headers: str) -> Answer:
-        """The answer, whatever its status; waits when the server asks for it."""
+    def ask(
+        self, method: str, path: str, body: Any = None, *, patient: bool = True, **headers: str
+    ) -> Answer:
+        """The answer, whatever its status; if ``patient``, waits when the server says so."""
         data = body if isinstance(body, bytes | None) else json.dumps(body).encode()
         url = path if "://" in path else f"https://{self.name}{path}"
         while True:
@@ -152,7 +161,7 @@ class Server:
                     return Answer(response.status, dict(response.headers), response.read())
             except urllib.error.HTTPError as e:
                 answer = Answer(e.code, dict(e.headers), e.read())
-            if answer.status != 429:
+            if answer.status != 429 or not patient:
                 return answer
             time.sleep(max(int(answer.json.get("retry_after_ms", 1000)), 50) / 1000)
 
@@ -307,13 +316,14 @@ def xor_address(value: bytes) -> tuple[str, int]:
 
 
 class Relayed:
-    """An allocation on the relay of a phone's own server, over UDP."""
+    """An allocation on the relay of a phone's own server, by the address ``way``."""
 
-    def __init__(self, phone: Phone) -> None:
+    def __init__(self, phone: Phone, way: int) -> None:
         answer = phone.ok("GET", "/_usir/client/v1/relay/credentials")
-        uri = next(u for u in answer["uris"] if u.endswith("transport=udp"))
-        _, host, port, _ = parse_turn_uri(uri)
-        self.link = StunLink("udp", (host, port), None)
+        ways = [uri.format(phone.server) for uri in WAYS]
+        check(answer["uris"] == ways, f"中继的地址不是 {ways}：{answer['uris']}")
+        _, host, port, transport = parse_turn_uri(answer["uris"][way])
+        self.link = StunLink(transport, (host, port), None)
         want = [(REQUESTED_TRANSPORT, struct.pack("!B3x", UDP_PROTOCOL))]
         first = self.link.exchange(encode(ALLOCATE, want, None))
         realm, nonce = first.attributes.get(REALM, b""), first.attributes.get(NONCE, b"")
@@ -331,16 +341,16 @@ class Relayed:
 
     def send(self, to: tuple[str, int], data: bytes) -> None:
         body = [(XOR_PEER_ADDRESS, xor_peer(*to)), (DATA, data)]
-        self.link.sock.send(encode(SEND, body, None))
+        self.link.sock.sendall(encode(SEND, body, None))
 
     def receive(self) -> tuple[tuple[str, int], bytes]:
-        message = decode(self.link.sock.recv(65535))
+        message = self.link.receive()
         check(message.kind == DATA_INDICATION, "中继送来的不是数据")
         return xor_address(message.attributes[XOR_PEER_ADDRESS]), message.attributes[DATA]
 
 
-def relays(alice: Phone, bob: Phone) -> None:
-    ends = Relayed(alice), Relayed(bob)
+def relays(alice: Phone, bob: Phone, ways: tuple[int, int]) -> None:
+    ends = Relayed(alice, ways[0]), Relayed(bob, ways[1])
     for end in ends:
         for host in INSIDE:
             check(end.permit(host) == 403, "中继肯转发到内网或者本机的地址")
@@ -348,7 +358,7 @@ def relays(alice: Phone, bob: Phone) -> None:
         check(end.permit(other.address[0]) is None, "中继不肯转发到另一台服务器的中继")
     for end, other in (ends, ends[::-1]):
         data = secrets.token_bytes(900)
-        for attempt in range(3):  # UDP may lose one
+        for attempt in range(3):  # UDP may lose one, between the relays at the latest
             end.send(other.address, data)
             try:
                 sender, received = other.receive()
@@ -361,6 +371,34 @@ def relays(alice: Phone, bob: Phone) -> None:
 
 
 # -- from outside -----------------------------------------------------------------------
+
+
+def used_up(server: Server) -> None:
+    """Asks for more than one address may, and claims to be another one: in the headers,
+    and in front of the connection, as the program on port 443 tells the ingress proxy."""
+    method, path, body = CHALLENGE
+    statuses = {200}
+    for _ in range(60):
+        if 429 in statuses:
+            break
+        statuses.add(server.ask(method, path, body, patient=False).status)
+    check(statuses == {200, 429}, f"{server.name} 不限制一个地址问多少次：{statuses}")
+    claimed = "44.128.7.99"
+    for name in ("X_Usir_Client_Address", "X_Forwarded_For", "X_Real_IP"):
+        status = server.ask(method, path, body, patient=False, **{name: claimed}).status
+        check(status == 429, f"{server.name} 相信客户端在 {name} 里自称的地址")
+    addresses = socket.inet_aton(claimed) + socket.inet_aton(socket.gethostbyname(server.name))
+    for claim in (
+        f"PROXY TCP4 {claimed} {claimed} 50000 443\r\n".encode(),
+        b"\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c" + addresses + struct.pack("!HH", 50000, 443),
+    ):
+        with socket.create_connection((server.name, 443), timeout=10) as sock:
+            sock.sendall(claim)
+            try:
+                server.context.wrap_socket(sock, server_hostname=server.name)
+            except OSError:  # no TLS: taken for data
+                continue
+            check(False, f"{server.name} 的 443 端口收下了客户端自己写的 PROXY 头")
 
 
 def open_ports(host: str) -> set[int]:
@@ -464,12 +502,18 @@ def step_first(state: dict[str, Any]) -> None:
     check(bob.raw("GET", path).body == data, "从自己的服务器取到的另一台上的文件不一样")
     passed("另一台服务器上的人预览、加入社群，双方在频道里收发消息，取得到对方的文件")
 
-    relays(alice, bob)
-    passed("一头经自己服务器的中继发，另一头经对方服务器的中继收；两个中继都不转发到里面的地址")
+    for way in range(len(WAYS)):
+        relays(alice, bob, (way, (way + 1) % len(WAYS)))
+    passed(
+        "一头经自己服务器的中继发，另一头经对方服务器的中继收，UDP 3478、TCP 3478、TCP 443 都行；"
+        "两个中继都不转发到里面的地址"
+    )
 
     for server in (hs1, hs2):
         closed(server)
     passed("从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin")
+    for server in (hs1, hs2):
+        used_up(server)
     state.update(alice=asdict(alice), bob=asdict(bob), dm=dm, channel=channel)
 
 
@@ -488,6 +532,15 @@ def first_channel(owner: Phone, space: str) -> str:
                 return str(room)
         time.sleep(0.5)
     sys.exit("没通过 新的社群没有频道")
+
+
+def step_other(_: dict[str, Any]) -> None:
+    method, path, body = CHALLENGE
+    for server in SERVERS.values():
+        for _ in range(10):  # the address that used up its share would get one or two
+            status = server.ask(method, path, body, patient=False).status
+            check(status == 200, f"{server.name} 把两个地址算成了一个：{status}")
+    passed("一个地址问得太多被拒绝，自称别的地址也没有用；同时另一个地址不受影响")
 
 
 def step_away(state: dict[str, Any]) -> None:
@@ -509,7 +562,7 @@ def step_moved(state: dict[str, Any]) -> None:
 
 
 def main() -> None:
-    steps = {"first": step_first, "away": step_away, "moved": step_moved}
+    steps = {"first": step_first, "other": step_other, "away": step_away, "moved": step_moved}
     parser = argparse.ArgumentParser(description="the outside of two_servers.sh")
     parser.add_argument("step", choices=steps)
     parser.add_argument("--ca", type=Path, required=True)

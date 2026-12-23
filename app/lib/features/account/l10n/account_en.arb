@@ -121,5 +121,15 @@
   "accountServiceOtherWay": "Use another way",
   "accountServerKeeps": "How long the server keeps messages",
   "accountServerKeepsText": "After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time.",
-  "accountLinkWaits": "After you log in or sign up, the link you opened comes up again."
+  "accountLinkWaits": "After you log in or sign up, the link you opened comes up again.",
+  "accountReauthCode": "You’ll get a 6-digit code there, to show that it’s you.",
+  "accountErrorCodeInvalidLeft": "That code isn’t right. {count, plural, one{1 try} other{{count} tries}} left",
+  "accountReauthService": "Log in with {service} once more, to show that it’s you.",
+  "accountReauthServiceGo": "Verify with {service}",
+  "accountReauthServiceInBrowser": "Log in to {service} in the browser. You’ll come back here after that. If its page is closed or doesn’t open, you can open it again.",
+  "accountReauthServiceNoWay": "This phone can’t open the login page of {service}. Install a browser, then try again.",
+  "accountErrorReauthFailed": "{service} didn’t let you in, or the login was cancelled. Try again.",
+  "accountErrorReauthAnswer": "The server didn’t accept {service}’s answer. Log in there once more.",
+  "accountErrorReauthOther": "That isn’t the {service} account that this account logs in with. Try another one.",
+  "accountErrorReauthOtherThan": "That isn’t the {service} account that this account logs in with. Log in there as {email}."
 }

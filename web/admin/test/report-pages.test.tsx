@@ -377,7 +377,7 @@ describe("a report's details", () => {
     await shows("原来的话");
     const items = [...root.querySelectorAll(".evidence > ol > li")].map((item) => ({
       text: item.querySelector("blockquote")?.textContent,
-      edit: item.textContent?.includes(C.editOf("$original")),
+      edit: item.textContent?.includes(`${C.editOf}$original`),
     }));
     expect(items).toEqual([
       { text: "原来的话", edit: false },

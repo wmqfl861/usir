@@ -24,8 +24,11 @@ class KeySetup {
   /// A key file of the key.
   KeyFileJob get file => KeyFileJob(
     save: key.saveKeyFile,
-    check: key.checkKeyFile,
-    onChecked: onBackedUp,
+    check: ({required path, required password}) async =>
+        await key.checkKeyFile(path: path, password: password)
+        ? KeyBackupCheck.current
+        : KeyBackupCheck.other,
+    onChecked: (context, _) => onBackedUp(context),
   );
 
   /// The key.

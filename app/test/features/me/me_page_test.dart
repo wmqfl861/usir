@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/me/about_page.dart';
@@ -18,6 +19,10 @@ import 'package:usir_app/features/me/own_code_page.dart';
 import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
+import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/delete_account_page.dart';
+import 'package:usir_app/features/security/devices_page.dart';
+import 'package:usir_app/features/security/log_out_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -36,12 +41,16 @@ void main() {
     for (final (row, page) in [
       ('me.profile', ProfilePage),
       ('me.code', OwnCodePage),
+      ('me.account', AccountAndBackupPage),
+      ('me.devices', DevicesPage),
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
       ('me.language', LanguagePage),
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
       ('me.about', AboutPage),
+      ('me.logOut', LogOutPage),
+      ('me.delete', DeleteAccountPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);
@@ -71,11 +80,13 @@ void main() {
       of: key('me.announcements'),
       matching: find.byType(CountBadge),
     );
+    await tester.scrollUntilVisible(key('me.announcements'), 100);
     expect(tester.widget<CountBadge>(badge).count, 1);
 
     await tapOn(tester, key('me.announcements'));
     expect(find.text('周六凌晨升级服务器'), findsOneWidget);
     await goBack(tester);
+    expect(key('me.announcements'), findsOneWidget);
     expect(badge, findsNothing);
     expect(
       phone.ownServer!.info.value.announcements.where((one) => one.unread),
@@ -83,13 +94,32 @@ void main() {
     );
   });
 
+  testWidgets('says that nothing would bring the account back', (tester) async {
+    final phone = MockPhone.regular();
+    await showOn(tester, phone, const MePage());
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    phone.updateSecurity(recovery: RecoveryState.key);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsNothing);
+    phone.updateSecurity(recovery: RecoveryState.missing);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    // Then there is nothing left to bring back.
+    phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsNothing);
+  });
+
   testWidgets('says when the account can only be read', (tester) async {
     final phone = MockPhone.regular();
     await showOn(tester, phone, const MePage());
     expect(find.byType(StatusBanner), findsNothing);
+    expect(key('me.devices'), findsOneWidget);
     phone.endSession(SessionReason.deviceGone);
     await settle(tester);
     expect(find.byType(StatusBanner), findsOneWidget);
+    // The server tells its devices only to somebody who is logged in.
+    expect(key('me.devices'), findsNothing);
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);

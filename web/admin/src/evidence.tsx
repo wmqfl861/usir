@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The checked evidence of a report, on the reports page and in the directory's queue.
-// What senders wrote is only ever rendered as text, never as markup, and the pictures and
-// files in their messages come only when the operator asks for them (file-entry.tsx).
+// What senders wrote is only ever rendered as text, never as markup, what stands among the
+// page's own words cannot turn or hide them (foreign.tsx), and the pictures and files in
+// their messages come only when the operator asks for them (file-entry.tsx).
 
 import { Fragment } from "preact";
 import type { AdminApi } from "./api.ts";
 import { FileActions } from "./file-entry.tsx";
 import { type Attachment, asRecord, attachmentsOf } from "./files.ts";
+import { Foreign, jsonText } from "./foreign.tsx";
 import {
   COMMON_TEXT as C,
   EVIDENCE_LABELS,
@@ -79,13 +81,28 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
         {item.verified_by !== undefined && ` · ${C.evidenceBy(item.verified_by)}`}
         {item.from !== undefined &&
           ` · ${item.from === "reported" ? C.fromReported : C.fromReporter}`}
-        {item.sender !== undefined && ` · ${item.sender}`}
+        {item.sender !== undefined && (
+          <>
+            {" · "}
+            <Foreign id text={item.sender} />
+          </>
+        )}
         {item.origin_server_ts !== undefined && ` · ${formatTime(item.origin_server_ts)}`}
         {item.ts !== undefined && ` · ${formatTime(item.ts)}`}
-        {item.event_type !== undefined && ` · ${item.event_type}`}
+        {item.event_type !== undefined && (
+          <>
+            {" · "}
+            <Foreign id text={item.event_type} />
+          </>
+        )}
       </p>
       {item.event_id !== undefined && <p class="ids">{item.event_id}</p>}
-      {original !== null && <p class="ids">{C.editOf(original)}</p>}
+      {original !== null && (
+        <p class="ids">
+          {C.editOf}
+          <Foreign id text={original} most={MAX_ID} />
+        </p>
+      )}
       {body !== null && <blockquote>{body}</blockquote>}
       {files.length > 0 && (
         <div class="attachments">
@@ -107,25 +124,21 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
       {item.content !== undefined && item.type !== "direct" && (
         <details class="content">
           <summary>{C.wholeContent}</summary>
-          <pre>{JSON.stringify(item.content, null, 2)}</pre>
+          <pre>{jsonText(item.content)}</pre>
         </details>
       )}
     </>
   );
 }
 
-/** Longer claims than this are cut; the whole content has all of them. */
+/** Longer claims and IDs than these are cut; the whole content has all of them. */
 const MAX_CLAIM = 80;
+const MAX_ID = 600;
 
 /** The name, the type and the size of a file, as far as its sender states them. */
 function claimsOf(file: Attachment): string[] {
   const size = file.size === undefined ? undefined : formatSize(file.size);
-  return [file.name, file.type, size]
-    .filter((claim) => claim !== undefined)
-    .map((claim) => {
-      const letters = [...claim];
-      return letters.length > MAX_CLAIM ? `${letters.slice(0, MAX_CLAIM).join("")}…` : claim;
-    });
+  return [file.name, file.type, size].filter((claim) => claim !== undefined);
 }
 
 function AttachedFile({ file, ...props }: EvidenceProps & { file: Attachment }) {
@@ -140,15 +153,16 @@ function AttachedFile({ file, ...props }: EvidenceProps & { file: Attachment }) 
         <p class="meta">
           {F.stated}
           {claims.map((claim, index) => (
-            // In an element of its own: a name can hold characters that turn the text around it.
             <Fragment key={`${index} ${claim}`}>
               {index > 0 && " "}
-              <bdi>{claim}</bdi>
+              <Foreign text={claim} most={MAX_CLAIM} />
             </Fragment>
           ))}
         </p>
       )}
-      <p class="ids">{file.uri}</p>
+      <p class="ids">
+        <Foreign id text={file.uri} most={MAX_ID} />
+      </p>
       {file.target === null ? (
         <p>{F.badAddress}</p>
       ) : (

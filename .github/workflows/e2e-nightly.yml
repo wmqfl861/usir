@@ -362,24 +362,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      # On a few runners the platform holds the port (#120); then not tonight.
-      - name: TCP 443 is free on this runner
-        id: port
-        run: tools/ci/tcp-443.sh
+      # As in server.yml: the server and what talks to it from "the same machine"
+      # are in a network namespace, where TCP 443 is free on every runner (#120).
+      - name: a network of its own for the server
+        run: tools/ci/own-network.sh
       - name: pull Docker Hub images anonymously through mirror.gcr.io
-        if: steps.port.outputs.taken == 'false'
         run: tools/dev/ci-docker-mirror.sh
       - name: install a server with the one-step script
-        if: steps.port.outputs.taken == 'false'
         run: >-
-          sudo bash server/deploy/install.sh --domain usir-install.test
-          --tls internal --home /tmp/usir-install --invites 1
+          sudo nsenter --net=/run/netns/usir bash server/deploy/install.sh
+          --domain usir-install.test --tls internal --home /tmp/usir-install
+          --invites 1
       - uses: actions/setup-node@v6
-        if: steps.port.outputs.taken == 'false'
         with:
           node-version-file: tests/e2e/wp10/browser/.nvmrc
       - name: install the browser check
-        if: steps.port.outputs.taken == 'false'
         working-directory: tests/e2e/wp10/browser
         run: |
           npm run licenses
@@ -388,10 +385,10 @@ jobs:
       # Only root reads the certificate that the browser is to accept. It prints
       # neither the login links nor the cookie nor the invite code it issues.
       - name: the installed server's back end in a browser
-        if: steps.port.outputs.taken == 'false'
         working-directory: tests/e2e/wp10/browser
         run: >-
-          sudo env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright"
+          sudo nsenter --net=/run/netns/usir
+          env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright"
           USIR_E2E_INSTALL=/tmp/usir-install node settings.mjs
       - name: logs
         if: failure()

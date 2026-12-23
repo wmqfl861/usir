@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core_api/generated/api/error.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../common/common.dart';
 import 'l10n/keys_localizations.dart';
@@ -26,6 +27,13 @@ abstract final class KeyErrorCodes {
   /// The account was deleted.
   static const deactivated = 'M_USER_DEACTIVATED';
 }
+
+/// Whether a backup that turned out to be [check] opens the account: now, or
+/// once its new key is in place.
+bool isGoodBackup(KeyBackupCheck check) => switch (check) {
+  KeyBackupCheck.current || KeyBackupCheck.next => true,
+  KeyBackupCheck.earlier || KeyBackupCheck.other => false,
+};
 
 /// What to tell the user when something about a key identity on [server]
 /// failed. [registers] says that it was about a new account.

@@ -635,6 +635,66 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'服务器'**
   String get keysFileServer;
+
+  /// Asks for the 12 words of the account, to see that what the user wrote down is right. Also the row that opens the page.
+  ///
+  /// In zh, this message translates to:
+  /// **'核对 12 个词'**
+  String get keysCheckWordsHeading;
+
+  /// Below keysCheckWordsHeading.
+  ///
+  /// In zh, this message translates to:
+  /// **'看着抄下的词，按顺序输入。'**
+  String get keysCheckWordsIntro;
+
+  /// Asks for a key file of the account, to see that it is right.
+  ///
+  /// In zh, this message translates to:
+  /// **'从你存的地方选出密钥文件，输入它的密码。'**
+  String get keysCheckFileIntro;
+
+  /// Row that opens the page for saving another key file of the account. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'再存一份密钥文件'**
+  String get keysFileAnother;
+
+  /// The user’s backup of the account is right.
+  ///
+  /// In zh, this message translates to:
+  /// **'它打得开这个账号。继续收在别人看不到的地方。'**
+  String get keysBackupGood;
+
+  /// The user’s backup is right, and it is the one of the new key, which has not replaced the old one yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是新密钥的备份。更换密钥还没有做完，原来的备份也先留着。'**
+  String get keysBackupNext;
+
+  /// The user’s backup is of a key that the account has replaced.
+  ///
+  /// In zh, this message translates to:
+  /// **'这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。'**
+  String get keysBackupEarlier;
+
+  /// The 12 words are right and belong to another account.
+  ///
+  /// In zh, this message translates to:
+  /// **'这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。'**
+  String get keysBackupOtherWords;
+
+  /// The key file opens and belongs to another account.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。'**
+  String get keysBackupOtherFile;
+
+  /// Warning on the page where the user enters their 12 words to check them
+  ///
+  /// In zh, this message translates to:
+  /// **'只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。'**
+  String get keysCheckWallet;
 }
 
 class _KeysLocalizationsDelegate
