@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use usir_types::{Clock, DeviceId, ErrorKind, Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{Clock, DeviceId, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// The client API of the local development server.
 pub const DEFAULT_HOMESERVER: &str = "http://127.0.0.1:8008";
@@ -285,16 +285,8 @@ async fn read_json(path: &str, response: reqwest::Response) -> Result<Value> {
     if (200..300).contains(&status) {
         return Ok(body);
     }
-    let code = body["errcode"].as_str().unwrap_or("M_UNKNOWN").to_owned();
-    let mut error = UsirError::new(
-        ErrorKind::from_http_status(status),
-        code.clone(),
-        format!("{path}: HTTP {status} {code}"),
-    );
-    if let Some(ms) = body["retry_after_ms"].as_u64() {
-        error = error.with_retry_after_ms(ms);
-    }
-    Err(error)
+    let fields = body.as_object().cloned().unwrap_or_default();
+    Err(UsirError::from_answer(path, status, &fields))
 }
 
 fn network(path: &str, err: &reqwest::Error) -> UsirError {
