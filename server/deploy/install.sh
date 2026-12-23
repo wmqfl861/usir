@@ -1660,6 +1660,7 @@ write_push_config() {
   fi
   install -m 0644 "$here/ingress/push.caddy" "$site"
   install -m 0644 "$here/push/usir_push_log.py" "$log"
+  install -m 0644 "$here/push/usir_push_urgency.py" "$urgency"
   local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID} endpoints=${PUSH_ENDPOINTS:-$DEFAULT_PUSH_ENDPOINTS}
   local platform
   {

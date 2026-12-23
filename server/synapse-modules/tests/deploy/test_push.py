@@ -81,6 +81,7 @@ def test_a_server_without_a_gateway_has_none_of_it(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert not (tmp_path / "config/push.yaml").exists()
     assert not (tmp_path / "config/usir_push_log.py").exists()
+    assert not (tmp_path / "config/usir_push_urgency.py").exists()
     site = (tmp_path / "config/push.caddy").read_text(encoding="utf-8")
     assert all(line.startswith("#") for line in site.splitlines())
     assert not list((tmp_path / "secrets/push").iterdir())
@@ -114,6 +115,12 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     }
     site = (tmp_path / "config/push.caddy").read_text(encoding="utf-8")
     assert site == (DEPLOY / "ingress/push.caddy").read_text(encoding="utf-8")
+    # The pushkin modules are installed next to the config, byte for byte, so the bind
+    # mounts in compose.yaml find a file (not an empty dir) and Sygnal can import them.
+    for module in ("usir_push_log.py", "usir_push_urgency.py"):
+        assert (tmp_path / "config" / module).read_text(encoding="utf-8") == (
+            DEPLOY / "push" / module
+        ).read_text(encoding="utf-8")
     # Compose reads both: which services there are, and the name for the ingress proxy.
     stored = env(tmp_path)
     assert (stored["COMPOSE_PROFILES"], stored["USIR_PUSH_DOMAIN"]) == ("push", PUSH)
