@@ -57,8 +57,11 @@ class Composer extends ChangeNotifier {
     return over > 0 ? over : 0;
   }
 
+  /// Whether there is no text, or nothing but spaces.
+  bool get isEmpty => text.text.trim().isEmpty;
+
   /// Whether there is something to send.
-  bool get ready => text.text.trim().isNotEmpty && over == 0;
+  bool get ready => !isEmpty && over == 0;
 
   /// The text answers [message] from now on.
   void answer(MessageView message) {
@@ -136,6 +139,16 @@ class Composer extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  /// Sends something besides the text, which stays: as the answer, where
+  /// there is a message to answer. Fails as [Conversation.send] does.
+  Future<void> attach(NewContent content) async {
+    final replyTo = _replyTo;
+    await _conversation.send(
+      message: NewMessage(content: content, replyTo: replyTo),
+    );
+    if (!_disposed && replyTo != null && replyTo == _replyTo) answerNothing();
   }
 
   /// Stores the draft now, before the conversation goes away.

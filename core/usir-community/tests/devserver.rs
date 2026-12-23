@@ -787,15 +787,15 @@ fn members_on_both_servers_join_an_open_community() {
         let view = local.until(&space, "the reconciler's joins", settled(&local)).await;
         assert_eq!(view.role, Role::Member);
 
-        // A member on the other server joins the space over federation and
-        // the channels by the restricted rule, on their own.
+        // A member on the other server joins the space over federation. The
+        // reconciler invites them to every channel, and their app accepts.
         let remote = world.device(&world.second).await;
         remote
             .engine
             .join(community.clone())
             .await
             .expect("join across servers");
-        let view = remote.until(&space, "the joins on their own", settled(&remote)).await;
+        let view = remote.until(&space, "the channels", settled(&remote)).await;
         remote.until_known(std::slice::from_ref(&space)).await;
         remote.until_known(&rooms(&view)).await;
 

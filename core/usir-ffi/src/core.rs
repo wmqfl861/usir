@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::runtime::Handle;
+use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, MatrixDevices, Online, OsRng, SystemClock};
+use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, UsirError};
 
 use crate::api::app::{AppConfig, Connection, HostServices, NetworkKind, Notice, SessionState};
@@ -26,6 +28,8 @@ pub(crate) struct Core {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) account: Account,
     pub(crate) logins: Logins,
+    pub(crate) push: Registration,
+    _registering: Working,
     /// Whether the app is in front, and the network.
     phone: Host,
     /// Syncs for whoever is logged in.
@@ -40,6 +44,15 @@ pub(crate) struct Core {
 struct CoreState {
     notices: Vec<Notice>,
     notice_sinks: Vec<StreamSink<Vec<Notice>>>,
+}
+
+/// Something that can stop anywhere, and does when this is dropped.
+struct Working(AbortHandle);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Core {
@@ -66,6 +79,8 @@ impl Core {
         let account = Account::open(parts).await?;
         let phone = Host::new(lifecycle(host.foreground), host.network.into());
         let online = Online::start(&account, &phone, clock.clone(), rng);
+        let (gateway, runtime) = (Gateway::default(), Handle::current());
+        let (push, work) = Registration::new(gateway, account.clone(), secrets.clone(), clock.clone(), &phone);
         Ok(Self {
             config,
             host,
@@ -73,10 +88,12 @@ impl Core {
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
             account,
+            push,
+            _registering: Working(runtime.spawn(work).abort_handle()),
             phone,
             online,
             clock,
-            runtime: Handle::current(),
+            runtime,
             state: Mutex::new(CoreState {
                 notices: Vec::new(),
                 notice_sinks: Vec::new(),

@@ -112,6 +112,24 @@ abstract interface class SystemServices {
   /// works on itself, such as the one of an account.
   Future<Uint8List?> pickPicture({required int limit});
 
+  /// Lets the user choose pictures to send, at most [most], in the picker of
+  /// [pickPicture]. Copies each to a file of its own in the app's cache, one
+  /// after the other, in a form that the core library can read: JPEG, PNG,
+  /// WebP and GIF files as they are, any other, HEIC for example, as an
+  /// upright JPEG, and of a moving picture the still one. Nothing is taken
+  /// out of them: the core library does that when it sends them.
+  ///
+  /// What is only in cloud storage comes from there first, which can take
+  /// some seconds, so the page shows that it waits. The user may leave it
+  /// meanwhile; the page then deletes the copies, as it deletes one from
+  /// [newFile], and so it does with each that the core library has not taken
+  /// over.
+  ///
+  /// Fails with a [UsirError], and leaves nothing behind, when there is no
+  /// room for them (`USIR_ARCHIVE_STORAGE_FULL`). What it cannot read is
+  /// only missing ([ChosenPictures.unreadable]).
+  Future<ChosenPictures> pickPictures({required int most});
+
   /// Writes [bytes] to a new file in the app's cache, for the core library
   /// to read, and gives its path. The page deletes it as one from [newFile].
   /// Fails with a [UsirError] when there is no room
@@ -187,6 +205,50 @@ enum OwnerCheck {
   noScreenLock,
 }
 
+/// What comes of [SystemServices.pickPictures]: nothing when the user closed
+/// the picker.
+@immutable
+class ChosenPictures {
+  const ChosenPictures({
+    this.pictures = const [],
+    this.unreadable = 0,
+    this.tooMany = 0,
+  });
+
+  /// The pictures, in the order in which the user chose them.
+  final List<ChosenPicture> pictures;
+
+  /// How many more the phone cannot read, for example because they are only
+  /// in cloud storage and there is no network, or because it does not know
+  /// their format.
+  final int unreadable;
+
+  /// How many the user chose beyond the most that the page takes: some older
+  /// phones have no picker that stops them there.
+  final int tooMany;
+}
+
+/// A picture that the user chose to send.
+@immutable
+class ChosenPicture {
+  const ChosenPicture({
+    required this.path,
+    required this.bytes,
+    required this.image,
+  });
+
+  /// Its copy in the app's cache.
+  final String path;
+
+  /// How large that is.
+  final int bytes;
+
+  /// The copy, for showing it. A page decodes it no larger than it shows it
+  /// ([ResizeImage]): a photo of 48 megapixels takes 190 MB of memory as it
+  /// is.
+  final ImageProvider image;
+}
+
 /// What the functions about files fail with, besides having no room
 /// (`USIR_ARCHIVE_STORAGE_FULL`).
 abstract final class SystemErrorCodes {
@@ -252,6 +314,10 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<Uint8List?> pickPicture({required int limit}) async =>
+      throw _noDialogs;
+
+  @override
+  Future<ChosenPictures> pickPictures({required int most}) async =>
       throw _noDialogs;
 
   @override

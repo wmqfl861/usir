@@ -4,8 +4,8 @@
 //! with the real client in `usir-matrix`.
 //!
 //! [`FakeMatrix`] is one server with many accounts and devices; each
-//! [`FakeMatrixClient`] is one device and implements both
-//! [`MatrixGateway`] and [`CryptoGateway`]. Encryption is simulated with
+//! [`FakeMatrixClient`] is one device and implements [`MatrixGateway`],
+//! [`CryptoGateway`] and [`Pushers`]. Encryption is simulated with
 //! Megolm sessions that carry no cryptography: each device sends with a
 //! session of its own in each room, which reaches the devices that would
 //! get the room key (like the real client configured to send keys only to
@@ -97,7 +97,8 @@
 //! environment), media, earlier messages in the timeline of a member who just
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
-//! gap), key bundles that arrive after joining, push. The first sync of a new
+//! gap), key bundles that arrive after joining, push (the server keeps the
+//! registrations for it and sends nothing). The first sync of a new
 //! device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
 //!
@@ -141,10 +142,11 @@ use usir_types::matrix::{
     TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
     rooms_left, target_account,
 };
+use usir_types::push::Pusher;
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomCreation,
-    RoomId, SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
+    RoomCreation, RoomId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -319,6 +321,15 @@ struct Account {
     profile: BTreeMap<String, Value>,
     /// The name of the global profile ([`FakeMatrix::set_global_name`]).
     name: Option<String>,
+    /// The registrations for push, each with the device that made it.
+    pushers: Vec<(DeviceId, Pusher)>,
+}
+
+impl Account {
+    /// Ends the registration for push with this app ID and push key.
+    fn end_push(&mut self, app_id: &str, pushkey: &str) {
+        self.pushers.retain(|(_, p)| p.app_id != app_id || p.pushkey != pushkey);
+    }
 }
 
 struct Identity {
@@ -845,6 +856,14 @@ impl Server {
         self.accounts
             .get(user)
             .ok_or_else(|| not_found(format!("no account {user}")))
+    }
+
+    fn pushers_of(&self, user: &UserId) -> Vec<Pusher> {
+        let account = self.accounts.get(user).into_iter();
+        account
+            .flat_map(|account| &account.pushers)
+            .map(|(_, pusher)| pusher.clone())
+            .collect()
     }
 
     fn room(&self, room: &RoomId) -> Result<&Room> {
@@ -1993,6 +2012,11 @@ impl FakeMatrix {
         };
         room.state.insert(("m.room.create".to_owned(), String::new()), entry);
         Ok(())
+    }
+
+    /// Test control: the registrations of `user` for push.
+    pub fn pushers_of(&self, user: &UserId) -> Vec<Pusher> {
+        self.lock().pushers_of(user)
     }
 
     /// Test control: the server deletes `room` with everyone in it and tells
@@ -3459,6 +3483,33 @@ impl CryptoGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.finish_key_rotation(&me, &device, recovery)
+    }
+}
+
+#[async_trait]
+impl Pushers for FakeMatrixClient {
+    async fn pushers(&self) -> Result<Vec<Pusher>> {
+        let server = self.server.lock();
+        let (user, _) = self.me(&server)?;
+        Ok(server.pushers_of(&user))
+    }
+
+    async fn set_pusher(&self, pusher: &Pusher) -> Result<()> {
+        let mut server = self.server.lock();
+        let (user, device) = self.me(&server)?;
+        for account in server.accounts.values_mut() {
+            account.end_push(&pusher.app_id, &pusher.pushkey);
+        }
+        let account = server.accounts.entry(user).or_default();
+        account.pushers.push((device, pusher.clone()));
+        Ok(())
+    }
+
+    async fn remove_pusher(&self, app_id: &str, pushkey: &str) -> Result<()> {
+        let mut server = self.server.lock();
+        let (user, _) = self.me(&server)?;
+        server.accounts.entry(user).or_default().end_push(app_id, pushkey);
+        Ok(())
     }
 }
 

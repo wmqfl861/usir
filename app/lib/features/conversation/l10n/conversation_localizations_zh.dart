@@ -354,6 +354,149 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationKeyboard => '键盘';
 
   @override
+  String get conversationAttach => '图片和文件';
+
+  @override
+  String get conversationPictures => '图片';
+
+  @override
+  String get conversationFiles => '文件';
+
+  @override
+  String get conversationReading => '正在读取';
+
+  @override
+  String conversationRouteDirect(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '，大小不限',
+      'other': '，最大 $limit',
+    });
+    return '文件现在直接发到对方的手机$_temp0。';
+  }
+
+  @override
+  String conversationRouteRelayed(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '，最大 $limit',
+    });
+    return '文件现在经中继发送$_temp0。';
+  }
+
+  @override
+  String conversationRouteServer(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '，最大 $limit',
+    });
+    return '文件经服务器发送$_temp0。';
+  }
+
+  @override
+  String get conversationRouteWaits => '现在连不上对方的手机，文件等连上以后再发。';
+
+  @override
+  String conversationFileSend(String name) {
+    return '发送“$name”？';
+  }
+
+  @override
+  String get conversationFileAsItIs =>
+      '照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。';
+
+  @override
+  String get conversationFileSendAsItIs => '原样发送';
+
+  @override
+  String get conversationPicturesTitle => '发送图片';
+
+  @override
+  String conversationPictureOf(int number, int count, String size) {
+    return '第 $number 张，共 $count 张，$size';
+  }
+
+  @override
+  String get conversationPictureTooLarge => '太大';
+
+  @override
+  String conversationPictureLeaveOut(int number) {
+    return '去掉第 $number 张';
+  }
+
+  @override
+  String conversationPicturesUnreadable(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们',
+      one: '它',
+    );
+    return '有 $count 张读不出来，没有放进来。$_temp0可能还在网盘里，连上网以后再选一次。';
+  }
+
+  @override
+  String conversationPicturesTooMany(int max, int count) {
+    return '一次最多发 $max 张，多选的 $count 张没有放进来。';
+  }
+
+  @override
+  String conversationOriginal(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '发送原图',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationOriginalText(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '原图一共 $size',
+      one: '原图 $size',
+    );
+    return '$_temp0。不开的话，发的是压缩过的，更快，也更省流量。';
+  }
+
+  @override
+  String get conversationOriginalEither => '不管发哪一种，拍摄的地点和相机的信息都会去掉。';
+
+  @override
+  String conversationPicturesTooLarge(int count, String limit) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们',
+      one: '它',
+    );
+    return '有 $count 张超过 $limit，发不了原图。关掉“发送原图”，或者去掉$_temp0。';
+  }
+
+  @override
+  String conversationPicturesBroken(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '第 1 张图片读不出来，发不了。去掉它，再发别的。',
+      one: '这张图片读不出来，发不了。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationPicturesSend(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '发送 $count 张',
+      one: '发送',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get conversationBackspace => '退格';
 
   @override

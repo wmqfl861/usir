@@ -553,11 +553,13 @@ async fn a_channel_the_app_joins_shows_the_nickname_at_once() {
         .await
         .unwrap();
     bob.engine.join(c.elsewhere()).await.unwrap();
-    assert_eq!(c.names_of(&bob.id).await, everywhere(GLOBAL));
     assert_eq!(bob.at_the_deadline(&c).await, Duration::ZERO);
+    assert_eq!(c.names_of(&bob.id).await, names(NICKNAME, ""));
     // Who created the channels this device learns only with the sync, after
     // which it does not wait either.
+    bob.stay_uninvited(&c).await;
     assert_eq!(c.names_of(&bob.id).await, names(NICKNAME, GLOBAL));
+    bob.settle().await;
     assert_eq!(bob.at_the_deadline(&c).await, Duration::ZERO);
     assert_eq!(c.names_of(&bob.id).await, everywhere(NICKNAME));
 

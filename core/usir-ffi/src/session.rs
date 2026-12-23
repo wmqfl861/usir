@@ -228,17 +228,20 @@ mod tests {
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
+    use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
     use usir_types::{ErrorKind, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
     use crate::api::auth::AuthApi;
+    use crate::api::push::{PushApi, PushTarget};
     use crate::core::Core;
 
     const SERVER: &str = "fake.usir.test";
 
     struct World {
         clock: ManualClock,
+        matrix: FakeMatrix,
         server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
@@ -260,11 +263,12 @@ mod tests {
             let world = Self {
                 clock,
                 server: FakeServer::new(&matrix),
+                matrix,
                 servers: FakeServers::new(),
                 devices: FakeDevices::new(),
             };
             world.servers.add(&world.server);
-            world.devices.add(&matrix);
+            world.devices.add(&world.matrix);
             world
         }
 
@@ -391,6 +395,31 @@ mod tests {
         new.auth.log_out(true).await.unwrap();
         let kept = Some(SessionReason::LoggedOut);
         new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
+    }
+
+    #[tokio::test]
+    async fn whoever_logs_in_is_registered_for_push() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let push = PushApi::new(phone.core.clone());
+        let mut states = phone.core.push.states();
+        let at = |host| PushTarget::WebPush {
+            endpoint: format!("https://{host}/phone"),
+        };
+        push.register(at("fcm.googleapis.com")).await.unwrap();
+        let refused = push.register(at("push.usir.test")).await.unwrap_err();
+        assert_eq!(refused.code, SERVICE_NOT_SUPPORTED);
+
+        let (_, user) = phone.log_in(&world, "alice@mail.test").await;
+        let user = user.unwrap().into();
+        states.wait_for(|state| state.registered).await.unwrap();
+        assert_eq!(world.matrix.pushers_of(&user).len(), 1);
+
+        push.unregister().await.unwrap();
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(world.matrix.pushers_of(&user), []);
     }
 
     #[tokio::test]

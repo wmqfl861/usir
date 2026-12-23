@@ -93,33 +93,24 @@ impl PeerConnectionEventHandler for Handler {
 pub(super) struct Peer {
     connection: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
-    servers: Vec<RTCIceServer>,
-    relay_only: AtomicBool,
     closed: AtomicBool,
 }
 
 impl Peer {
     /// A new peer connection on the interfaces of `settings`, with its data
-    /// channel. `relay_only` gathers relay candidates only.
+    /// channel. It gathers nothing before [`Peer::start_offered`] or
+    /// [`Peer::start_answered`], which say with what. `relay_only`: no direct
+    /// path is worth waiting for.
     pub(super) async fn new(
         settings: &Settings,
-        servers: Vec<IceServer>,
         relay_only: bool,
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<PeerEvent>)> {
         let runtime = default_runtime().ok_or_else(|| connect_failed("no runtime for webrtc"))?;
-        let servers: Vec<RTCIceServer> = servers
-            .into_iter()
-            .map(|server| RTCIceServer {
-                urls: server.urls,
-                username: server.username,
-                credential: server.credential,
-            })
-            .collect();
         let (events, receiver) = mpsc::unbounded_channel();
         let handler: Arc<dyn PeerConnectionEventHandler> = Arc::new(Handler(events));
         let build = |udp_addrs: Vec<SocketAddr>| {
             PeerConnectionBuilder::new()
-                .with_configuration(configuration(&servers, relay_only))
+                .with_configuration(configuration(Vec::new(), false))
                 .with_setting_engine(setting_engine(settings.loopback, relay_only))
                 .with_handler(handler.clone())
                 .with_runtime(runtime.clone())
@@ -155,15 +146,13 @@ impl Peer {
         let peer = Self {
             connection,
             channel,
-            servers,
-            relay_only: AtomicBool::new(relay_only),
             closed: AtomicBool::new(false),
         };
         Ok((Arc::new(peer), receiver))
     }
 
     /// Creates the offer, without applying it yet: the side that offers
-    /// gathers only once it has the answer ([`Peer::start`]). The
+    /// gathers only once it has the answer ([`Peer::start_offered`]). The
     /// description has no candidates.
     pub(super) async fn offer(&self) -> Result<String> {
         let offer = self
@@ -174,8 +163,9 @@ impl Peer {
         Ok(without_candidates(&offer.sdp))
     }
 
-    /// Applies the peer's offer and the answer to it, which starts
-    /// gathering, and returns the answer without candidates.
+    /// Applies the peer's offer and creates the answer, without applying
+    /// that one yet ([`Peer::start_answered`]). The description has no
+    /// candidates.
     pub(super) async fn answer(&self, offer: &str) -> Result<String> {
         let unusable = || connect_failed("the offer cannot be used");
         let offer = RTCSessionDescription::offer(without_candidates(offer)).map_err(|_| unusable())?;
@@ -188,37 +178,49 @@ impl Peer {
             .create_answer(None)
             .await
             .map_err(|_| connect_failed("the answer could not be made"))?;
-        let sdp = without_candidates(&answer.sdp);
-        self.connection
-            .set_local_description(answer)
-            .await
-            .map_err(|_| connect_failed("the answer could not be applied"))?;
-        Ok(sdp)
+        Ok(without_candidates(&answer.sdp))
     }
 
     /// Applies the offer made earlier and the peer's answer, which starts
-    /// gathering: relay candidates only if `relay_only` (the peer may have
-    /// asked for it in the answer).
-    pub(super) async fn start(&self, offer: &str, answer: &str, relay_only: bool) -> Result<()> {
-        if relay_only && !self.relay_only.swap(true, Ordering::SeqCst) {
-            // Takes effect when gathering starts, which is below.
-            self.connection
-                .set_configuration(configuration(&self.servers, true))
-                .await
-                .map_err(|_| connect_failed("relays only could not be set"))?;
-        }
-        let offer = RTCSessionDescription::offer(offer.to_owned())
-            .map_err(|_| connect_failed("the offer could not be applied"))?;
-        self.connection
-            .set_local_description(offer)
-            .await
-            .map_err(|_| connect_failed("the offer could not be applied"))?;
+    /// gathering with `servers`: relay candidates only if `relay_only` (the
+    /// peer may have asked for it in the answer).
+    pub(super) async fn start_offered(
+        &self,
+        offer: &str,
+        answer: &str,
+        servers: Vec<IceServer>,
+        relay_only: bool,
+    ) -> Result<()> {
+        let unusable = || connect_failed("the offer could not be applied");
+        let offer = RTCSessionDescription::offer(offer.to_owned()).map_err(|_| unusable())?;
+        self.start(offer, servers, relay_only).await.map_err(|_| unusable())?;
         let unusable = || connect_failed("the answer cannot be used");
         let answer = RTCSessionDescription::answer(without_candidates(answer)).map_err(|_| unusable())?;
         self.connection
             .set_remote_description(answer)
             .await
             .map_err(|_| unusable())
+    }
+
+    /// Applies the answer made earlier, which starts gathering with
+    /// `servers`: relay candidates only if `relay_only`.
+    pub(super) async fn start_answered(&self, answer: &str, servers: Vec<IceServer>, relay_only: bool) -> Result<()> {
+        let unusable = || connect_failed("the answer could not be applied");
+        let answer = RTCSessionDescription::answer(answer.to_owned()).map_err(|_| unusable())?;
+        self.start(answer, servers, relay_only).await.map_err(|_| unusable())
+    }
+
+    async fn start(
+        &self,
+        local: RTCSessionDescription,
+        servers: Vec<IceServer>,
+        relay_only: bool,
+    ) -> std::result::Result<(), webrtc::error::Error> {
+        // Takes effect when gathering starts, which the description does.
+        self.connection
+            .set_configuration(configuration(servers, relay_only))
+            .await?;
+        self.connection.set_local_description(local).await
     }
 
     /// Adds a candidate of the peer, already checked with
@@ -298,14 +300,19 @@ fn setting_engine(loopback: bool, relay_only: bool) -> SettingEngine {
         .build()
 }
 
-fn configuration(servers: &[RTCIceServer], relay_only: bool) -> RTCConfiguration {
+fn configuration(servers: Vec<IceServer>, relay_only: bool) -> RTCConfiguration {
     let policy = if relay_only {
         RTCIceTransportPolicy::Relay
     } else {
         RTCIceTransportPolicy::All
     };
+    let servers = servers.into_iter().map(|server| RTCIceServer {
+        urls: server.urls,
+        username: server.username,
+        credential: server.credential,
+    });
     RTCConfigurationBuilder::new()
-        .with_ice_servers(servers.to_vec())
+        .with_ice_servers(servers.collect())
         .with_ice_transport_policy(policy)
         .build()
 }

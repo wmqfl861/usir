@@ -229,6 +229,9 @@ paths:
     owner: wp9
   - pattern: core/usir-matrix/tests/devserver/reader.rs
     owner: wp9
+  - pattern: core/usir-matrix/src/pushers.rs
+    owner: wp9
+    note: 登记推送的三个请求（C6 contracts/events/push/）
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
@@ -305,6 +308,8 @@ paths:
     owner: wp5
   - pattern: core/usir-types/src/identity.rs
     owner: wp4
+  - pattern: core/usir-types/src/push.rs
+    owner: wp9
   # Moves here from usir-security, because usir-types needs it too.
   - pattern: core/usir-types/src/canonical_json.rs
     owner: wp4
@@ -312,6 +317,10 @@ paths:
   # package of the real implementation.
   - pattern: core/usir-testkit/src/matrix/
     owner: wp3
+  - pattern: core/usir-testkit/src/matrix/conformance/push.rs
+    owner: wp9
+  - pattern: core/usir-testkit/src/devlogin/push.rs
+    owner: wp9
   - pattern: core/usir-testkit/src/archive/
     owner: wp3
   - pattern: core/usir-testkit/src/clock/
