@@ -10,9 +10,12 @@
 //! One login is under way at a time. Another one takes its place once it has
 //! got as far, so that a mistake in an address does not cost the codes that
 //! are on their way.
+//!
+//! `key` has the logins with a key identity, which need no code.
 
 mod address;
 mod human_check;
+mod key;
 #[cfg(test)]
 mod tests;
 
@@ -80,6 +83,17 @@ struct State {
     found: BTreeMap<String, Arc<dyn ServerApi>>,
     human_check: Option<HumanCheck>,
     under_way: Option<Arc<CodeLogin>>,
+    /// How many logins the user has begun. The latest is the one that they
+    /// are waiting for.
+    begun: u64,
+}
+
+impl State {
+    /// The user begins another login. Gives its number.
+    fn begin(&mut self) -> u64 {
+        self.begun += 1;
+        self.begun
+    }
 }
 
 /// A login with codes to one address.
@@ -230,6 +244,7 @@ impl Logins {
                 .under_way
                 .take_if(|login| login.to == to && login.server.address().name == server.address().name);
             let login = same.unwrap_or_else(|| {
+                state.begin();
                 Arc::new(CodeLogin {
                     server,
                     to,
@@ -284,11 +299,7 @@ impl Logins {
         };
         let is_under_way = |state: &State| state.under_way.as_ref().is_some_and(|other| Arc::ptr_eq(other, &login));
         if !is_under_way(&self.state()) {
-            return Err(UsirError::new(
-                ErrorKind::Cancelled,
-                error_codes::CANCELLED,
-                "another login has taken the place of this one",
-            ));
+            return Err(cancelled());
         }
         match self.inner.account.enter(address, &granted, &identity).await {
             Ok(()) => {
@@ -371,6 +382,14 @@ impl CodeLogin {
         }
         Err(refused)
     }
+}
+
+fn cancelled() -> UsirError {
+    UsirError::new(
+        ErrorKind::Cancelled,
+        error_codes::CANCELLED,
+        "another login has taken the place of this one",
+    )
 }
 
 fn tries_left(error: &UsirError) -> Option<i64> {

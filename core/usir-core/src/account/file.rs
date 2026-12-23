@@ -34,8 +34,8 @@ pub(super) struct AccountFile {
     /// count on them; the latest is at the end. A login of this phone does
     /// not take the account over from one of these.
     pub(super) devices: Vec<DeviceId>,
-    /// The user has logged out, and the key of their key identity is still to
-    /// be deleted.
+    /// The key of a key identity that is still to be deleted: the user has
+    /// logged out, or it has come with a login that is not complete.
     pub(super) forget_key: Option<KeyToForget>,
 }
 

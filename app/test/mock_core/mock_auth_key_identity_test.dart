@@ -35,6 +35,7 @@ void main() {
     expect(key.userId(), startsWith('@k'));
     expect(key.userId(), endsWith(':$_server'));
     expect(key.serverName(), _server);
+    expect(key.registered(), isFalse);
     final words = await key.words();
     expect(words, hasLength(12));
     expect(await key.backedUp(), isFalse);
@@ -175,6 +176,55 @@ void main() {
       expect(core.session.value.phase, SessionPhase.signedIn);
     },
   );
+
+  test('the key stays when another phone keeps the account', () async {
+    final userId = MockPhone.accountOf(3, _server);
+    final core = MockUsirApp(
+      phone: MockPhone(
+        serverKeys: {
+          userId: [3],
+          MockPhone.accountOf(4, _server): [4],
+        },
+      )..inUseElsewhere.add(userId),
+    );
+    final auth = core.auth();
+    Future<void> logIn(int key) => auth.logInWithMnemonic(
+      server: _server,
+      mnemonic: MockMnemonics.text(key),
+    );
+    await logIn(3);
+    expect(await auth.unregisteredKeyIdentity(), isNull);
+    core.phone.endSession(SessionReason.takeoverEnded);
+    expect(core.session.value.phase, SessionPhase.signedOut);
+
+    final key = (await auth.unregisteredKeyIdentity())!;
+    expect(key.userId(), userId);
+    expect(key.registered(), isTrue);
+    expect(await key.backedUp(), isTrue);
+    await expectLater(
+      key.words(),
+      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+    );
+    final exists = _throwsUsir(
+      'USIR_SECURITY_KEY_IDENTITY_EXISTS',
+      ErrorKind.conflict,
+    );
+    await expectLater(_create(core), exists);
+    await expectLater(logIn(4), exists);
+
+    // The account is there: no puzzle, and no invite code.
+    core.phone.servers[_server]!.inviteCodes = {'welcome'};
+    await auth.registerKeyIdentity();
+    expect(core.session.value.phase, SessionPhase.takeoverPending);
+    expect(core.authApi.humanChecks, isEmpty);
+    core.phone.endSession(SessionReason.takeoverEnded);
+    await logIn(3);
+    expect(core.session.value.phase, SessionPhase.takeoverPending);
+
+    // Whoever gives it up has nothing left here.
+    await auth.logOut(keepMessages: true);
+    expect(await auth.unregisteredKeyIdentity(), isNull);
+  });
 
   test('a stored key that cannot be read can only be dropped', () async {
     final core = MockUsirApp();

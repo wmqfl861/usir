@@ -499,6 +499,11 @@ class MockPhone {
   /// login that is under way, so that giving it up keeps them.
   bool _hadMessages = false;
 
+  /// The key identity that waits on this phone while no account is here:
+  /// one that is to be registered, or one that an account has whose login
+  /// was not completed.
+  MockNewKey? waitingKey;
+
   /// The backup files and key files on this phone, by path.
   final Map<String, MockBackup> files;
 
@@ -536,9 +541,11 @@ class MockPhone {
   );
 
   /// Whether [userId] can log in here: this phone has no account, or only
-  /// the messages of that one.
+  /// what is left of that one.
   bool canSignIn(String userId) => switch (session.value.phase) {
-    SessionPhase.signedOut || SessionPhase.archiveUnavailable => true,
+    SessionPhase.signedOut => true,
+    SessionPhase.archiveUnavailable =>
+      session.value.reason != SessionReason.archiveTooNew,
     SessionPhase.readOnly => session.value.userId == userId,
     SessionPhase.signedIn || SessionPhase.takeoverPending => false,
   };
@@ -561,6 +568,7 @@ class MockPhone {
     _hadMessages = before != null;
     this.key = key;
     keyWithoutArchive = null;
+    if (key != null) waitingKey = null;
     loginIdentity = key == null ? identity : const LoginIdentity.key();
     session.value = SessionState(
       phase: inUseElsewhere.contains(userId)
@@ -588,7 +596,8 @@ class MockPhone {
   /// The account cannot be used on this phone any more, or not as it was,
   /// for [reason]. Its messages stay, unless nobody can read them, or the
   /// login that is over was the first one here or was not to keep them
-  /// ([keepMessages]).
+  /// ([keepMessages]). Its key stays, too: where nothing else does it is the
+  /// [waitingKey], as this phone may be the only one that has it.
   void endSession(SessionReason reason, {bool keepMessages = true}) {
     final phase = switch (reason) {
       SessionReason.loggedOut ||
@@ -605,9 +614,18 @@ class MockPhone {
       SessionReason.archiveTooNew => SessionPhase.archiveUnavailable,
     };
     if (phase != SessionPhase.readOnly) {
-      final left = phase == SessionPhase.archiveUnavailable ? key : null;
+      final (left, userId) = (key, session.value.userId);
       _forgetAccount();
-      keyWithoutArchive = left;
+      if (phase == SessionPhase.archiveUnavailable) {
+        keyWithoutArchive = left;
+      } else if (left != null) {
+        waitingKey = MockNewKey(
+          phone: this,
+          userId: userId!,
+          key: left,
+          isRegistered: true,
+        );
+      }
     }
     session.value = SessionState(
       phase: phase,
@@ -672,6 +690,19 @@ class MockPhone {
   String serverWithKey(int key) => serverOf(
     serverKeys.entries.firstWhere((entry) => entry.value.contains(key)).key,
   );
+
+  /// Logs in to the account that has [key] on [server], which the user has
+  /// brought along: not while one that is not registered waits, nor while
+  /// another one is here.
+  void signInWithBackup(int key, String server) {
+    final noAccount = session.value.phase == SessionPhase.signedOut;
+    final waiting = noAccount ? waitingKey : null;
+    final here = waiting?.key ?? keyWithoutArchive;
+    if (waiting?.isRegistered == false || (here != null && here != key)) {
+      throw MockSecurityErrors.keyIdentityExists;
+    }
+    signInWithKey(key, server);
+  }
 
   /// Logs in to the account that has [key] on [server].
   void signInWithKey(int key, String server) {
@@ -803,8 +834,9 @@ class MockNewKey with MockOpaque implements NewKey {
     required this._userId,
     required this.key,
     this.language = MnemonicLanguage.english,
-    this.isBackedUp = false,
-  });
+    this.isRegistered = false,
+    bool isBackedUp = false,
+  }) : isBackedUp = isBackedUp || isRegistered;
 
   /// The positions that [quiz] asks for, one after the other; round again
   /// at the end.
@@ -823,6 +855,10 @@ class MockNewKey with MockOpaque implements NewKey {
 
   /// The language of its words.
   final MnemonicLanguage language;
+
+  /// What [registered] answers. Its account is one of
+  /// [MockPhone.serverKeys] then.
+  final bool isRegistered;
 
   /// What [backedUp] answers.
   bool isBackedUp;
@@ -843,6 +879,9 @@ class MockNewKey with MockOpaque implements NewKey {
 
   @override
   String serverName() => MockPhone.serverOf(_userId);
+
+  @override
+  bool registered() => isRegistered;
 
   @override
   Future<bool> backedUp() async => isBackedUp;

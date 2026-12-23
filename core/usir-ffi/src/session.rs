@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
 use usir_core::online;
-use usir_types::{Clock, server_api};
+use usir_types::{Clock, identity, server_api};
 
 use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
@@ -154,6 +154,15 @@ impl From<LoginIdentity> for auth::LoginIdentity {
     }
 }
 
+impl From<auth::MnemonicLanguage> for identity::MnemonicLanguage {
+    fn from(language: auth::MnemonicLanguage) -> Self {
+        match language {
+            auth::MnemonicLanguage::English => Self::English,
+            auth::MnemonicLanguage::ChineseSimplified => Self::ChineseSimplified,
+        }
+    }
+}
+
 impl From<CodeSent> for auth::CodeSent {
     fn from(sent: CodeSent) -> Self {
         let ms = |duration: Duration| u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
@@ -237,6 +246,8 @@ mod tests {
     use crate::api::auth::AuthApi;
     use crate::api::push::{PushApi, PushTarget};
     use crate::core::Core;
+
+    mod keys;
 
     const SERVER: &str = "fake.usir.test";
 
