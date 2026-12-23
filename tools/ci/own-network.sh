@@ -4,13 +4,14 @@
 # For CI on GitHub's hosted runners only: gives Docker, and a server that
 # server/deploy/install.sh sets up there, a network with nothing in it yet.
 #
-# The script wants TCP 443 and a dozen other ports to itself, and its containers
+# The script wants TCP 443 and some other ports to itself, and its containers
 # use the machine's network. On part of the runners a program of the platform,
-# outbound-proxy, holds TCP 443 from the start (#120). It is not ours to stop:
-# the runner's own connections may go through it. So Docker moves into the
-# network namespace "usir", which has every port free and reaches the internet
-# through the runner, as a container does. What is to run beside the server's
-# containers, "on the same machine", joins it there:
+# outbound-proxy, holds TCP 443 from the start, if only on 127.0.0.2 (#120). It is
+# not ours to stop: the platform's own resolver there, dns-resolver, comes first in
+# /etc/resolv.conf and may send the runner's connections through it. So Docker moves
+# into the network namespace "usir", which has every port free and reaches the
+# internet through the runner, as a container does. What is to run beside the
+# server's containers, "on the same machine", joins it there:
 #
 #   tools/ci/own-network.sh
 #   sudo nsenter --net=/run/netns/usir <command>
@@ -46,13 +47,12 @@ sudo iptables -t nat -A POSTROUTING -s "$INSIDE" ! -o usir0 -j MASQUERADE
 sudo iptables -A FORWARD -i usir0 -j ACCEPT
 sudo iptables -A FORWARD -o usir0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 
-# The runner's resolver listens on its loopback address only, which is another
-# one in the namespace. It answers on the cable too now, and everybody asks there.
-sudo mkdir -p /etc/systemd/resolved.conf.d
-printf '[Resolve]\nDNSStubListenerExtra=%s\n' "$OUTSIDE" |
-  sudo tee /etc/systemd/resolved.conf.d/usir.conf >/dev/null
-sudo systemctl restart systemd-resolved
-printf 'nameserver %s\noptions edns0 trust-ad\n' "$OUTSIDE" | sudo tee /etc/resolv.conf.usir >/dev/null
+# Names. The resolvers in /etc/resolv.conf are on the runner's loopback addresses.
+# The namespace has a loopback of its own, where none of them answers, so it goes
+# on to the next in the file: the one that systemd-resolved asks itself. For the
+# runner nothing changes.
+{ cat /etc/resolv.conf && grep '^nameserver' /run/systemd/resolve/resolv.conf; } |
+  sudo tee /etc/resolv.conf.usir >/dev/null
 sudo mv /etc/resolv.conf.usir /etc/resolv.conf
 
 # containerd starts the containers, so those with host networking are where it
