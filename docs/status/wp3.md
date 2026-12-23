@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-社群要用的服务器接口（PR #NNN，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
+社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
 
 - 接口（C2，`core/usir-types/src/server_api.rs`、`server_api/communities.rs`）：`ServerApi` 加了 `client-community.yaml` 里 App 要用的七个，举报和上传文件前的登记由后面的 PR 加。建立社群带一个编号，没有收到回答就用同一个编号再发一次，不会建出两个。`CommunityRef` 和 `JoinMode` 放进了 `usir-types`。
 - 真实实现（`core/usir-core/src/server/`、`server/wire/communities.rs`）：社群的名字、简介、入群问题都是别人写的，去掉控制字符和会让旁边的文字倒着显示的字符，截到约定的长度；目录和文件列表里坏的一项丢掉，不会让整页打不开；服务器名和空间 ID 放进网址前转义；文件列表带着全部成员的用量，所以单独放宽到 2 MiB，别的回答照旧最多 256 KiB。
