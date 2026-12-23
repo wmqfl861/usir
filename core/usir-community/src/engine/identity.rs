@@ -13,10 +13,12 @@
 //! - A key identity declares its master key in its profile, signed with the
 //!   key that its account ID stands for. No server can change that. Without
 //!   a declaration, or with one that does not hold, it is not invited.
-//! - For any other account only the servers vouch. This device notices when
-//!   the account uses another master key than the one the user confirmed or
-//!   saw on its owner's phone, a direct chat registered, or its invitations
-//!   that are still going out were for, and asks.
+//! - For any other account only the servers vouch. This device asks when the
+//!   account uses another master key than one of these: the one the user
+//!   confirmed or saw on its owner's phone, the one a direct chat registered,
+//!   and the one that its invitations which are still going out were for.
+//!   Only the first settles it. Whoever the servers put in the account's
+//!   place could have asked for a chat as well.
 //!
 //! The master key that passed goes along with every invitation: the gateway
 //! hands the keys only to devices it vouches for
@@ -57,8 +59,8 @@ pub(super) fn identity_changed() -> UsirError {
     refused(IDENTITY_CHANGED, "the account's encryption identity changed")
 }
 
-/// What this device knows an account by, besides what the servers say now
-/// ([`DirectContacts`]).
+/// What the direct chats know an account by, besides what the servers say
+/// now ([`DirectContacts`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Registered {
     /// Nothing: the first time.
@@ -119,22 +121,24 @@ impl Engine {
         let Some(master_key) = check.master_key.clone() else {
             return Err(refused(IDENTITY_NOT_SET_UP, "the account has no master key"));
         };
-        let known = self.known(space, user).await?;
-        let registration = match &known {
+        let registered = self.contacts.registered(user).await?;
+        let registration = match &registered {
             Registered::Nothing => Registration::None,
             Registered::Key(key) => Registration::Key(key),
             Registered::Lost => Registration::Lost,
         };
+        let replaced = self.replaced(space, &check);
         match check.action(registration) {
-            ContactAction::Proceed => {
+            ContactAction::Proceed if !replaced => {
                 self.lock().asked.remove(user);
                 Ok(master_key)
             }
-            ContactAction::Ask => {
+            ContactAction::Proceed | ContactAction::Ask => {
                 if let Some(shown) = check.shown() {
                     self.lock().asked.insert(user.clone(), shown);
                 }
-                if known == Registered::Lost && check.verdict() != IdentityVerdict::Changed {
+                let changed = replaced || check.verdict() == IdentityVerdict::Changed;
+                if registered == Registered::Lost && !changed {
                     let detail = "who the direct chat with the account was with is lost";
                     return Err(refused(IDENTITY_NO_RECORD, detail));
                 }
@@ -174,16 +178,13 @@ impl Engine {
         }
     }
 
-    /// What this device knows `user` by: what the direct chats do, or else
-    /// the master key that their invitations in `space` which are still going
-    /// out were for.
-    async fn known(&self, space: &RoomId, user: &UserId) -> Result<Registered> {
-        let registered = self.contacts.registered(user).await?;
-        if registered != Registered::Nothing {
-            return Ok(registered);
-        }
-        let inner = self.lock();
-        let invitee = inner.followed.get(space).and_then(|f| f.inviting.get(user));
-        Ok(invitee.map_or(registered, |i| Registered::Key(i.master_key.clone())))
+    /// Whether the account's invitations in `space` that are still going out
+    /// were for another master key than it uses now, and the user has not
+    /// accepted this one. Whatever a direct chat registered since. A key
+    /// identity declares its master key: there the verdict tells.
+    fn replaced(&self, space: &RoomId, check: &IdentityCheck) -> bool {
+        let invited = self.sees_through(space, &check.user_id);
+        let accepted = check.accepted == check.master_key;
+        check.key_identity.is_none() && !accepted && invited.is_some_and(|key| Some(key) != check.master_key)
     }
 }

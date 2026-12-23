@@ -37,6 +37,24 @@ impl Community {
         Member::knowing(self, client, Arc::new(identity), contacts, archive, id)
     }
 
+    /// The key identity `user` resets its cross-signing and declares the new
+    /// master key.
+    async fn renews(&self, user: &UserId) {
+        let Some(FakeDeclaration::Signed { user_id, chain, ts, .. }) = self.identities.declaration(user) else {
+            panic!("it declared one before");
+        };
+        let new_phone = self.server.replace_identity(user).unwrap();
+        let master_key = new_phone.own_cross_signing().await.unwrap().master_key.unwrap();
+        let declared = FakeDeclaration::Signed {
+            user_id,
+            chain,
+            master_key,
+            master_signed: true,
+            ts: ts + 1,
+        };
+        self.identities.set_declaration(user, Some(declared));
+    }
+
     /// `member` applied to the community, and `admin`'s app knows.
     async fn applied(&self, member: &Member, admin: &Member) {
         member.engine.apply(self.here(), None).await.unwrap();
@@ -177,19 +195,7 @@ async fn a_key_identity_with_new_keys_is_approved_after_confirming() {
     let owner = c.owner_app().await;
     let kim = c.key_identity(1).await;
     owner.identity.check_contact(&kim.id).await.unwrap();
-    let Some(FakeDeclaration::Signed { user_id, chain, ts, .. }) = c.identities.declaration(&kim.id) else {
-        panic!("kim declared");
-    };
-    let new_phone = c.server.replace_identity(&kim.id).unwrap();
-    let master_key = new_phone.own_cross_signing().await.unwrap().master_key.unwrap();
-    let declared = FakeDeclaration::Signed {
-        user_id,
-        chain,
-        master_key,
-        master_signed: true,
-        ts: ts + 1,
-    };
-    c.identities.set_declaration(&kim.id, Some(declared));
+    c.renews(&kim.id).await;
 
     c.applied(&kim, &owner).await;
     assert_eq!(refusal(&c, &owner, &kim.id).await, conflict(IDENTITY_CHANGED));
@@ -423,6 +429,75 @@ async fn invitations_stop_when_the_keys_change_midway() {
     c.server.replace_identity(&dave.id).unwrap();
     let sent = complete().await.unwrap();
     assert_eq!(sent[0].1.stopped.as_ref().unwrap().1.code, IDENTITY_CHANGED);
+}
+
+/// The same for a key identity that resets its cross-signing halfway: the
+/// user is asked, and once is enough.
+#[tokio::test]
+async fn a_key_identity_with_new_keys_midway_is_confirmed_once() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let kim = c.key_identity(1).await;
+    c.applied(&kim, &owner).await;
+    knobs.offline_after(1);
+    let sent = owner.engine.approve(&c.space, &kim.id, &()).await.unwrap();
+    assert_eq!(sent.invited, ["announcements"]);
+    kim.settle().await;
+    c.write_status(&[(&kim.id, c.clock.now(), &["files", "general", "talk"])])
+        .await;
+    owner.settle().await;
+    c.renews(&kim.id).await;
+    knobs.online();
+    c.clock.advance(RETRY_AFTER);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 1);
+
+    owner.engine.confirm_identity(&kim.id).await.unwrap();
+    let users = std::slice::from_ref(&kim.id);
+    let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
+    assert_eq!((sent[0].1.invited.len(), &sent[0].1.stopped), (3, &None));
+}
+
+/// Whoever took the member's place halfway can ask the admin for a direct
+/// chat as well. The chats then know the member by the new keys, before the
+/// admin answers and after: that hides nothing.
+#[tokio::test]
+async fn a_chat_with_the_new_keys_does_not_hide_the_change() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let dave = c.cross_signed_member("dave").await;
+    c.applied(&dave, &owner).await;
+    knobs.offline_after(1);
+    let sent = owner.engine.approve(&c.space, &dave.id, &()).await.unwrap();
+    assert_eq!(sent.invited, ["announcements"]);
+    dave.settle().await;
+    c.write_status(&[(&dave.id, c.clock.now(), &["files", "general", "talk"])])
+        .await;
+    owner.settle().await;
+    c.server.replace_identity(&dave.id).unwrap();
+    chats_with(&owner, &dave.id).await;
+    knobs.online();
+    c.clock.advance(RETRY_AFTER);
+
+    // Neither does this device go on by itself, nor for an admin who has not
+    // confirmed the new keys.
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 1);
+    assert!(owner.engine.waiting(&c.space).unwrap()[0].identity_changed);
+    let users = std::slice::from_ref(&dave.id);
+    let complete = || owner.engine.complete_invites(&c.space, users, &());
+    for known in [None, Some(Registered::Lost)] {
+        if let Some(known) = known {
+            owner.contacts.say(&dave.id, known);
+        }
+        let sent = complete().await.unwrap();
+        assert_eq!(sent[0].1.stopped.as_ref().unwrap().1.code, IDENTITY_CHANGED);
+    }
+    assert_eq!(knobs.history_invites(), 1);
+
+    owner.engine.confirm_identity(&dave.id).await.unwrap();
+    let sent = complete().await.unwrap();
+    assert_eq!((sent[0].1.invited.len(), &sent[0].1.stopped), (3, &None));
 }
 
 /// The invitations began while nothing was known about the contact. Now a
