@@ -14,11 +14,13 @@ import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import 'core_scope.dart';
 import 'languages.dart';
+import 'opened_links.dart';
 import 'session_gate.dart';
 import 'system_services.dart';
 
 /// The app: its pages on the core library [core] and the phone [system]. It
-/// tells the core library when the app goes to the background and back.
+/// tells the core library when the app goes to the background and back, and
+/// which links open it.
 class UsirShell extends StatefulWidget {
   const UsirShell({
     super.key,
@@ -72,10 +74,12 @@ class _UsirShellState extends State<UsirShell> {
     core: widget.core,
     child: SystemScope(
       system: widget.system,
-      child: UsirFrame(
-        locale: widget.locale,
-        themeMode: widget.themeMode,
-        home: widget.home,
+      child: OpenedLinks(
+        child: UsirFrame(
+          locale: widget.locale,
+          themeMode: widget.themeMode,
+          home: widget.home,
+        ),
       ),
     ),
   );

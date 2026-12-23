@@ -33,6 +33,7 @@ import pytest
 from probe_module import (
     REJECTED_UPLOAD,
     SERVICE_INVITES,
+    SLOW_LOGIN,
     STATE_SPAM_TYPE,
     TRIGGERS,
     load_callback_cases,
@@ -1490,6 +1491,75 @@ def test_second_verification_and_deactivation(server: Server) -> None:
     }
     status, body = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
+
+
+#: Keys of a key identity of the next test only: before and after a rotation.
+SLOW_SEEDS = (bytes(range(60, 92)), bytes(range(180, 212)))
+
+
+@contextmanager
+def slow_login(server: Server, result: dict[str, Any]) -> Iterator[list[tuple[int, Any]]]:
+    """A Matrix login that passed the login check; Synapse creates its device only after
+    the block. Then the list holds its answer."""
+    path = "/_usir/client/v1/probe/slow_logins"
+    answers: list[tuple[int, Any]] = []
+    login = threading.Thread(
+        target=lambda: answers.append(
+            token_login(server, result, initial_device_display_name=SLOW_LOGIN)
+        )
+    )
+    login.start()
+    try:
+        deadline = time.monotonic() + 20
+        while server.request("POST", path, {"go_on": False})[2] != {"held": 1}:
+            assert time.monotonic() < deadline and not answers, answers
+            time.sleep(0.05)
+        yield answers
+    finally:
+        assert server.request("POST", path, {"go_on": True})[0] == 200
+        login.join(30)
+
+
+def test_what_ends_a_login_that_synapse_is_slow_with(server: Server) -> None:
+    """The device comes after everything that ended it, and is gone before its token is
+    handed out: Synapse calls ``on_user_login`` in between, and hands on what it raises."""
+    from usir_synapse.common import signing
+
+    old, new = (signing.b64url(seed) for seed in SLOW_SEEDS)
+    whoami = "/_matrix/client/v3/account/whoami"
+    status, login = token_login(server, key_login(server, old, register=True))
+    assert status == 200, login
+    user_id, phone = login["user_id"], login["access_token"]
+
+    def is_out(answers: list[tuple[int, Any]]) -> bool:
+        [(status, login)] = answers
+        assert status == 200, login
+        status, _, body = server.request("GET", whoami, token=login["access_token"])
+        return (status, body.get("errcode")) == (401, "M_UNKNOWN_TOKEN")
+
+    late, newer = (key_login(server, old, register=False) for _ in range(2))
+    with slow_login(server, late) as answers:
+        status, login = token_login(server, newer)
+        assert status == 200, login
+    assert is_out(answers)
+
+    with slow_login(server, key_login(server, old, register=False)) as answers:
+        body = {"v": 1, "proof": rotation_proof(*SLOW_SEEDS)}
+        path = "/_usir/client/v1/auth/key/rotate"
+        status, _, body = server.request("POST", path, body, token=phone)
+        assert (status, body) == (200, {"v": 1})
+    assert is_out(answers)
+    assert server.request("GET", whoami, token=phone)[0] == 200
+
+    late = key_login(server, new, register=False)
+    credential = key_reauth(server, user_id, "deactivate", seed=SLOW_SEEDS[1])["credential"]
+    with slow_login(server, late) as answers:
+        body = {"v": 1, "credential": credential}
+        status, _, body = server.request("POST", "/_usir/client/v1/auth/deactivate", body)
+        assert (status, body) == (200, {"v": 1})
+    [(status, body)] = answers
+    assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
+    assert "access_token" not in body
 
 
 def test_a_suspended_account_stays_suspended_after_deactivation(server: Server) -> None:

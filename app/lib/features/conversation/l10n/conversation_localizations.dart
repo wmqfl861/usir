@@ -836,6 +836,160 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'现在不能在这里发消息。'**
   String get conversationClosed;
+
+  /// Title of a page for testers, which measures how smoothly a long conversation scrolls.
+  ///
+  /// In zh, this message translates to:
+  /// **'长列表测试'**
+  String get conversationScrollTest;
+
+  /// Explains conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 会自己滚动一段有 {count} 条消息的会话，量出每一帧要多久。大约 {minutes} 分钟。消息都是编造的。'**
+  String conversationScrollTestText(String count, int minutes);
+
+  /// What to prepare for conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始之前，请把手机自动锁屏的时间调到 5 分钟以上，并且关掉省电模式。滚动的时候不要切到别的 App。'**
+  String get conversationScrollTestBefore;
+
+  /// Warning on the page of conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是调试用的版本，比正式的版本慢很多，量出来的数不能算。'**
+  String get conversationScrollTestDebug;
+
+  /// Button that starts conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始'**
+  String get conversationScrollTestStart;
+
+  /// Button that stops conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'停止'**
+  String get conversationScrollTestStop;
+
+  /// Button that starts conversationScrollTest once more.
+  ///
+  /// In zh, this message translates to:
+  /// **'再测一次'**
+  String get conversationScrollTestAgain;
+
+  /// Button that copies the numbers of conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制结果'**
+  String get conversationScrollTestCopy;
+
+  /// The result of conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'通过'**
+  String get conversationScrollTestPassed;
+
+  /// Below conversationScrollTestPassed.
+  ///
+  /// In zh, this message translates to:
+  /// **'超时的帧占 {share}，没有超过 {limit}。'**
+  String conversationScrollTestPassedText(String share, String limit);
+
+  /// The result of conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有通过'**
+  String get conversationScrollTestFailed;
+
+  /// Below conversationScrollTestFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'超时的帧占 {share}，超过了 {limit}。'**
+  String conversationScrollTestFailedText(String share, String limit);
+
+  /// In place of the result of conversationScrollTest.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有测完'**
+  String get conversationScrollTestUnfinished;
+
+  /// Below conversationScrollTestUnfinished.
+  ///
+  /// In zh, this message translates to:
+  /// **'中途停下了，所以没有结果。'**
+  String get conversationScrollTestUnfinishedText;
+
+  /// How many frames conversationScrollTest measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'帧数'**
+  String get conversationScrollTestFrames;
+
+  /// How many frames were late.
+  ///
+  /// In zh, this message translates to:
+  /// **'超过 {milliseconds} 毫秒的帧'**
+  String conversationScrollTestLate(String milliseconds);
+
+  /// How long it takes; conversationScrollTestSpread is the value.
+  ///
+  /// In zh, this message translates to:
+  /// **'准备一帧'**
+  String get conversationScrollTestPrepare;
+
+  /// How long it takes; conversationScrollTestSpread is the value.
+  ///
+  /// In zh, this message translates to:
+  /// **'画出一帧'**
+  String get conversationScrollTestDraw;
+
+  /// How long the frames took.
+  ///
+  /// In zh, this message translates to:
+  /// **'一半在 {median} 毫秒以内，99% 在 {p99} 毫秒以内，最长 {worst} 毫秒'**
+  String conversationScrollTestSpread(String median, String p99, String worst);
+
+  /// conversationScrollTestHertz is the value.
+  ///
+  /// In zh, this message translates to:
+  /// **'屏幕刷新率'**
+  String get conversationScrollTestScreen;
+
+  /// How often the screen shows a new frame.
+  ///
+  /// In zh, this message translates to:
+  /// **'{rate} Hz'**
+  String conversationScrollTestHertz(int rate);
+
+  /// How long conversationScrollTest took.
+  ///
+  /// In zh, this message translates to:
+  /// **'用时'**
+  String get conversationScrollTestTime;
+
+  /// How long conversationScrollTest took.
+  ///
+  /// In zh, this message translates to:
+  /// **'{seconds} 秒'**
+  String conversationScrollTestSeconds(int seconds);
+
+  /// conversationScrollTestMemoryText is the value.
+  ///
+  /// In zh, this message translates to:
+  /// **'占用的内存'**
+  String get conversationScrollTestMemory;
+
+  /// How much memory the app used.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始 {before}，最高 {most}，结束 {after}'**
+  String conversationScrollTestMemoryText(
+    String before,
+    String most,
+    String after,
+  );
 }
 
 class _ConversationLocalizationsDelegate

@@ -17,10 +17,13 @@ import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/page_goldens.dart';
+import '../../support/taps.dart';
 
-export 'package:usir_app/core_api/demo/demo_chats.dart' show demoPicture;
+export 'package:usir_app/core_api/demo/demo_conversations.dart'
+    show demoPicture;
 
 export '../../support/page_goldens.dart';
+export '../../support/taps.dart';
 
 /// Members of a channel.
 const ada = MessageSender(
@@ -197,9 +200,6 @@ Future<void> pumpPage(WidgetTester tester, Widget page) =>
       await tester.tap(find.text('below'));
       await settle(tester);
     });
-
-/// Finds a widget by the text of its key.
-Finder key(String name) => find.byKey(Key(name));
 
 /// Finds the bubble of a message.
 Finder bubble(String messageId) => key('bubble.$messageId');

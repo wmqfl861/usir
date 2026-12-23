@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from tests.auth.harness import Server
-from usir_synapse.auth.logouts import EVERY, REPEAT_MS, Logouts, end_txn
+from usir_synapse.auth.logouts import EVERY, KEEP_MS, REPEAT_MS, Logouts, end_txn
 from usir_synapse.auth.service import SWEEP_INTERVAL_MS
 from usir_synapse.common.testing import resolve
 
@@ -81,11 +81,14 @@ def test_a_device_created_afterwards_goes_within_a_minute(server: Server, logout
         log_in(server, ALICE, "LATE")
         server.run_sweep()
         assert server.api.devices(ALICE) == set()
-    # A minute has passed: Synapse is done with every login of that time.
-    assert noted(server) == []
+    # After a minute the sweeps are done with it; for a day it is known (test_late_devices.py).
     server.admin.calls.clear()
+    server.api.clock.advance(KEEP_MS - REPEAT_MS - 1)
     server.run_sweep()
-    assert server.admin.calls == []
+    assert server.admin.calls == [] and noted(server) == [(ALICE, "LATE")]
+    server.api.clock.advance(1)
+    server.run_sweep()
+    assert server.admin.calls == [] and noted(server) == []
 
 
 def test_a_logout_that_fails_is_tried_until_it_works(server: Server, logouts: Logouts) -> None:
@@ -96,9 +99,33 @@ def test_a_logout_that_fails_is_tried_until_it_works(server: Server, logouts: Lo
         for _ in range(5):
             server.api.clock.advance(REPEAT_MS)
             server.run_sweep()
-    assert server.api.devices(ALICE) == {"ONE"} and noted(server) == [(ALICE, "ONE")]
+    assert server.api.devices(ALICE) == {"ONE"}
+    server.run_sweep()
+    assert server.api.devices(ALICE) == set()
+    server.admin.calls.clear()
+    server.run_sweep()
+    assert server.admin.calls == []
+
+
+def test_a_logout_that_fails_for_a_day(server: Server, logouts: Logouts) -> None:
+    log_in(server, ALICE, "ONE")
+    end(server, ALICE, "ONE")
+    with broken(server, ALICE):
+        server.api.clock.advance(KEEP_MS)
+        server.run_sweep()
+    assert noted(server) == [(ALICE, "ONE")]
     server.run_sweep()
     assert server.api.devices(ALICE) == set() and noted(server) == []
+
+
+def test_ended_again_after_the_sweeps_were_done(server: Server, logouts: Logouts) -> None:
+    end(server, ALICE, "ONE")
+    server.api.clock.advance(REPEAT_MS)
+    server.run_sweep()
+    end(server, ALICE, "ONE")
+    log_in(server, ALICE, "ONE")
+    server.run_sweep()
+    assert server.api.devices(ALICE) == set()
 
 
 def test_one_account_does_not_hold_up_the_others(server: Server, logouts: Logouts) -> None:
@@ -111,6 +138,7 @@ def test_one_account_does_not_hold_up_the_others(server: Server, logouts: Logout
 
 
 def test_everything_of_a_deactivated_account(server: Server, logouts: Logouts) -> None:
+    end(server, ALICE, "EARLIER")
     log_in(server, ALICE, "ONE")
     log_in(server, BOB, "ONE")
     resolve(logouts.log_out_everything(ALICE))
@@ -120,7 +148,12 @@ def test_everything_of_a_deactivated_account(server: Server, logouts: Logouts) -
     server.run_sweep()
     assert server.api.devices(ALICE) == set() and server.api.devices(BOB) == {"ONE"}
     assert noted(server) == [(ALICE, EVERY)]
+    # Nothing is kept of it once the sweeps are done.
+    server.api.clock.advance(REPEAT_MS)
+    server.run_sweep()
+    assert noted(server) == []
     # Active again: whoever logs in now stays.
+    resolve(logouts.log_out_everything(ALICE))
     resolve(logouts.forget(ALICE))
     log_in(server, ALICE, "FOUR")
     server.run_sweep()

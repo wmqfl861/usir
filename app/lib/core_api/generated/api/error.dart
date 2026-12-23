@@ -45,6 +45,77 @@ enum ErrorKind {
   internal,
 }
 
+/// What some codes of the server come with, for the text that the app shows.
+/// The text for a code has to do without: a field is `None` when the server
+/// did not give it.
+class ErrorParams {
+  /// Which limit was reached (`USIR_COMMUNITY_LIMIT_EXCEEDED`):
+  /// `owned_communities`, `joined_communities`, `members`, `channels` or
+  /// `retention_days`. A newer server may name another one.
+  final String? limit;
+
+  /// The limit that applies: how many there can be.
+  final PlatformInt64? max;
+
+  /// How many tries are left (`USIR_AUTH_CODE_INVALID`).
+  final PlatformInt64? attemptsLeft;
+
+  /// How many there are: the communities that the account still owns
+  /// (`USIR_AUTH_OWNS_COMMUNITIES`).
+  final PlatformInt64? count;
+
+  /// Whose space for files is used up (`USIR_MEDIA_QUOTA_EXCEEDED`):
+  /// `account`, the account's; `community`, the community's; or `member`,
+  /// the account's in that community.
+  final String? scope;
+
+  /// How much space there is (`USIR_MEDIA_QUOTA_EXCEEDED`), in bytes.
+  final PlatformInt64? limitBytes;
+
+  /// How much of it is taken, in bytes.
+  final PlatformInt64? usedBytes;
+
+  /// The largest file that the server takes (`USIR_MEDIA_TOO_LARGE`), in
+  /// bytes.
+  final PlatformInt64? maxBytes;
+
+  const ErrorParams({
+    this.limit,
+    this.max,
+    this.attemptsLeft,
+    this.count,
+    this.scope,
+    this.limitBytes,
+    this.usedBytes,
+    this.maxBytes,
+  });
+
+  @override
+  int get hashCode =>
+      limit.hashCode ^
+      max.hashCode ^
+      attemptsLeft.hashCode ^
+      count.hashCode ^
+      scope.hashCode ^
+      limitBytes.hashCode ^
+      usedBytes.hashCode ^
+      maxBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ErrorParams &&
+          runtimeType == other.runtimeType &&
+          limit == other.limit &&
+          max == other.max &&
+          attemptsLeft == other.attemptsLeft &&
+          count == other.count &&
+          scope == other.scope &&
+          limitBytes == other.limitBytes &&
+          usedBytes == other.usedBytes &&
+          maxBytes == other.maxBytes;
+}
+
 /// An error of the core library.
 class UsirError implements FrbException {
   /// Category, for retry and presentation.
@@ -60,16 +131,24 @@ class UsirError implements FrbException {
   /// Retrying may succeed after this many milliseconds.
   final BigInt? retryAfterMs;
 
+  /// What the code comes with; `None` for most.
+  final ErrorParams? params;
+
   const UsirError({
     required this.kind,
     required this.code,
     required this.message,
     this.retryAfterMs,
+    this.params,
   });
 
   @override
   int get hashCode =>
-      kind.hashCode ^ code.hashCode ^ message.hashCode ^ retryAfterMs.hashCode;
+      kind.hashCode ^
+      code.hashCode ^
+      message.hashCode ^
+      retryAfterMs.hashCode ^
+      params.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -79,5 +158,6 @@ class UsirError implements FrbException {
           kind == other.kind &&
           code == other.code &&
           message == other.message &&
-          retryAfterMs == other.retryAfterMs;
+          retryAfterMs == other.retryAfterMs &&
+          params == other.params;
 }

@@ -10,7 +10,7 @@ read most of them from the database.
 
 Only users with power in the room can invite, unless its power levels let everybody: its
 creators and those the power levels name. ``install`` leaves the other members out of the
-state that Synapse searches, so it finds the same users. Written against Synapse 1.167.0;
+state that Synapse searches, so it finds the same users. Written against Synapse 1.167.1;
 ``tests/community/test_synapse_community.py`` joins channels there.
 """
 

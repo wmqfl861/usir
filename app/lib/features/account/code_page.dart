@@ -151,7 +151,7 @@ class _CodePageState extends State<CodePage> {
         if (_resend.error case final error?)
           ErrorNotice(
             error: error,
-            text: sendCodeErrorText(context, error, widget.method),
+            text: startErrorText(context, error, widget.method),
           ),
         Text(
           widget.method == LoginMethod.phone

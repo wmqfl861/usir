@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -19,6 +20,23 @@ class FakeSystem implements SystemServices {
 
   /// The addresses that were opened in the browser, the latest last.
   final List<String> opened = [];
+
+  /// The login services that the phone has a component for.
+  final Set<LoginService> components = {...LoginService.values};
+
+  /// The account that the user logs in with in a component: its email
+  /// address, which is a token of the mock core library. Without one they
+  /// close the component.
+  String? serviceAccount = 'me@example.org';
+
+  /// The login pages that were opened in the browser, the latest last.
+  final List<String> loginPages = [];
+
+  /// What comes of the next login page, on a phone that knows when the user
+  /// closes it: the page stays open until this is completed.
+  Completer<LoginPage>? loginWindow;
+
+  final _links = StreamController<String>();
 
   /// Whether the screen is hidden from screenshots now.
   bool screenHidden = false;
@@ -54,6 +72,29 @@ class FakeSystem implements SystemServices {
     if (hasBrowser) opened.add(url);
     return hasBrowser;
   }
+
+  @override
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  }) async {
+    if (!components.contains(service)) return const NoServiceComponent();
+    final account = serviceAccount;
+    return account == null ? const ServiceClosed() : ServiceToken(account);
+  }
+
+  @override
+  Future<LoginPage> openLoginPage(String url) async {
+    if (!hasBrowser) return LoginPage.noBrowser;
+    loginPages.add(url);
+    return await loginWindow?.future ?? LoginPage.opened;
+  }
+
+  @override
+  Stream<String> get openedLinks => _links.stream;
+
+  /// The user opens [link] somewhere outside of the app.
+  void openLink(String link) => _links.add(link);
 
   @override
   Future<void> hideScreen({required bool hide}) async {

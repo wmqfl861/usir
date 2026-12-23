@@ -2,14 +2,16 @@
 
 //! Turns matrix-sdk errors into [`UsirError`].
 //!
-//! The code is the server's `errcode` when there is one (a Matrix code such
-//! as `M_FORBIDDEN`, or a `USIR_` code a Synapse callback returned), the kind
-//! follows the HTTP status. The message names the step, the status and the
-//! code, never the server's error text, URLs or anything from the request,
-//! so it cannot carry tokens, content or addresses.
+//! What the server answered becomes one with [`UsirError::from_answer`]: the
+//! code is the server's `errcode` when there is one (a Matrix code such as
+//! `M_FORBIDDEN`, or a `USIR_` code a Synapse callback returned). The message
+//! names the step, the status and the code, never the server's error text,
+//! URLs or anything from the request, so it cannot carry tokens, content or
+//! addresses.
 
 use matrix_sdk::ruma::api::error::{ErrorBody, ErrorKind as RumaErrorKind, RetryAfter};
 use matrix_sdk::{Error, HttpError};
+use serde_json::{Map, Value};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, UsirError};
 
@@ -56,27 +58,7 @@ fn restricted_join_denied(err: &Error) -> bool {
 /// An error from a request the SDK sent during `step`.
 pub(crate) fn http_error(step: &str, err: &HttpError) -> UsirError {
     if let Some(api) = err.as_client_api_error() {
-        let status = api.status_code.as_u16();
-        let code = match &api.body {
-            ErrorBody::Standard(body) => body.kind.errcode().to_string(),
-            ErrorBody::Json(json) => json
-                .get("errcode")
-                .and_then(|c| c.as_str())
-                .unwrap_or("M_UNKNOWN")
-                .to_owned(),
-            _ => "M_UNKNOWN".to_owned(),
-        };
-        let mut error = UsirError::new(
-            ErrorKind::from_http_status(status),
-            code.clone(),
-            format!("{step}: HTTP {status} {code}"),
-        );
-        if let Some(RumaErrorKind::LimitExceeded(data)) = api.error_kind()
-            && let Some(RetryAfter::Delay(delay)) = data.retry_after
-        {
-            error = error.with_retry_after_ms(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX));
-        }
-        return error;
+        return UsirError::from_answer(step, api.status_code.as_u16(), &fields(&api.body));
     }
     match err {
         HttpError::Reqwest(e) => UsirError::network(format!(
@@ -86,6 +68,27 @@ pub(crate) fn http_error(step: &str, err: &HttpError) -> UsirError {
         )),
         HttpError::Cached(inner) => http_error(step, inner),
         other => UsirError::internal(format!("{step}: {}", describe(other))),
+    }
+}
+
+/// The fields of an error answer, as far as ruma kept them: the code, when to
+/// try again, and what comes with a code that ruma does not know, as all of
+/// ours are.
+fn fields(body: &ErrorBody) -> Map<String, Value> {
+    match body {
+        ErrorBody::Standard(body) => {
+            let mut fields = body.kind.custom_json_data().cloned().unwrap_or_default();
+            fields.insert("errcode".into(), body.kind.errcode().as_str().into());
+            if let RumaErrorKind::LimitExceeded(data) = &body.kind
+                && let Some(RetryAfter::Delay(delay)) = data.retry_after
+            {
+                let ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+                fields.insert("retry_after_ms".into(), ms.into());
+            }
+            fields
+        }
+        ErrorBody::Json(Value::Object(fields)) => fields.clone(),
+        _ => Map::new(),
     }
 }
 
@@ -102,7 +105,98 @@ fn describe(err: &HttpError) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use matrix_sdk::ruma::api::EndpointError;
+    use matrix_sdk::ruma::api::client::uiaa::UiaaResponse;
+    use matrix_sdk::ruma::api::error::{Error as RumaError, FromHttpResponseError};
+    use matrix_sdk::ruma::exports::http;
+    use serde_json::json;
+    use usir_types::ErrorParams;
+
     use super::*;
+
+    /// What a request to a server that answers `status` and `body` fails with.
+    fn answered(status: u16, body: &Value) -> UsirError {
+        let body = serde_json::to_vec(body).expect("JSON");
+        let response = http::Response::builder().status(status).body(body.as_slice());
+        let error = RumaError::from_http_response(response.expect("a response"));
+        let error = FromHttpResponseError::Server(UiaaResponse::MatrixError(error));
+        http_error("test", &HttpError::Api(Box::new(error)))
+    }
+
+    /// What Synapse answers when a callback of ours refuses something
+    /// (`contracts/errors/README.md`): the code and every parameter arrive,
+    /// through the types that the SDK reads answers with.
+    #[test]
+    fn refusals_of_callbacks_arrive_whole() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/testvectors/errors/callback.json"
+        );
+        let vectors: Value = serde_json::from_slice(&std::fs::read(path).expect("read")).expect("JSON");
+        let cases = vectors["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let id = &case["id"];
+            let status = case["status"].as_u64().and_then(|status| u16::try_from(status).ok());
+            let status = status.expect("a status");
+            let response = http::Response::builder()
+                .status(status)
+                .body(serde_json::to_vec(&case["response"]).expect("JSON"));
+            let response = response.expect("a response");
+            let (parts, body) = response.into_parts();
+            let read = RumaError::from_http_response(http::Response::from_parts(parts, body.as_slice()));
+            let mut read = fields(&read.body);
+            let code = read.remove("errcode").expect("a code");
+            assert_eq!(code, case["expect"]["errcode"], "{id}");
+            assert_eq!(Value::Object(read), case["expect"]["params"], "{id}");
+
+            let error = answered(status, &case["response"]);
+            assert_eq!(error.code, case["expect"]["errcode"], "{id}");
+            let retry = case["expect"]["params"]["retry_in_ms"].as_u64();
+            assert_eq!(error.retry_after_ms, retry, "{id}");
+        }
+    }
+
+    #[test]
+    fn answers_of_every_shape_become_errors() {
+        let limited = answered(
+            429,
+            &json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "a user's words", "retry_after_ms": 1500 }),
+        );
+        assert_eq!(
+            (limited.kind, limited.retry_after_ms),
+            (ErrorKind::RateLimited, Some(1500))
+        );
+        assert_eq!(limited.message, "test: HTTP 429 M_LIMIT_EXCEEDED");
+
+        let full = answered(
+            403,
+            &json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "error": "full", "limit": "members", "max": 500 }),
+        );
+        let params = ErrorParams {
+            limit: Some("members".into()),
+            max: Some(500),
+            ..ErrorParams::default()
+        };
+        assert_eq!(
+            (full.kind, full.params.as_deref()),
+            (ErrorKind::Forbidden, Some(&params))
+        );
+
+        // Without the text that Matrix asks for, without a code, and not
+        // even an object, as from a proxy in between.
+        let bare = answered(409, &json!({ "errcode": "USIR_AUTH_OWNS_COMMUNITIES", "count": 2 }));
+        assert_eq!(
+            (bare.kind, bare.code.as_str()),
+            (ErrorKind::Conflict, "USIR_AUTH_OWNS_COMMUNITIES")
+        );
+        assert_eq!(bare.params.and_then(|params| params.count), Some(2));
+        for body in [json!({ "error": "a user's words" }), json!("a user's words"), json!([])] {
+            let error = answered(502, &body);
+            assert_eq!((error.kind, error.code.as_str()), (ErrorKind::Unavailable, "M_UNKNOWN"));
+            assert_eq!(error.message, "test: HTTP 502 M_UNKNOWN");
+        }
+    }
 
     #[test]
     fn errors_without_a_session_are_unauthorized() {

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The community package inside a real Synapse 1.167.0, on SQLite, on one server.
+"""The community package inside a real Synapse 1.167, on SQLite, on one server.
 
 Starts a homeserver in a subprocess with ``UsirModule`` and the development login
 module (``wp2_synapse``), creates a community over HTTP and drives it with plain Matrix

@@ -17,7 +17,8 @@ one device once, and that transaction also begins the takeover when the account 
 devices (takeover.py). Passwords, other login types, tokens from anywhere else, credentials
 of the second verification (``org.usir.reauth``), and replays all end with HTTP 403
 ``USIR_AUTH_LOGIN_NOT_ALLOWED``. So does the service account, which never logs in
-through the API.
+through the API. Once Synapse has created the device, ``AuthService.on_user_login`` looks
+whether the login was ended meanwhile (logouts.py).
 
 Grants of the development login (``usir_synapse_dev``) leave the device open, so that
 existing tools can log in without a device ID, and never start a takeover.

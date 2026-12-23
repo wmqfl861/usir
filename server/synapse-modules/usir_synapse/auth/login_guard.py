@@ -37,10 +37,12 @@ logging in on a new device; a logged-in device can still set a new passphrase, w
 clears the count.
 
 Setting a passphrase also drops the account's unused login grants and second
-verifications, and ends a takeover in progress, whose new device is logged out: what a
-code alone allowed before it does not count any more. So the old phone, which shows that
-another device is logging in, can stop a login that is not its owner's. The device that
-sets the passphrase stays, also when it is the new one of the takeover.
+verifications, ends a takeover in progress and logs every other device out: what a code
+alone allowed before it does not count any more. So the old phone, which shows that
+another device is logging in, can stop a login that is not its owner's, and so it can a
+device that nobody sees (two logins at the same moment, on an account without devices).
+The device that sets the passphrase stays. When it is the new one of a takeover, the old
+one stays as well, until the takeover is completed.
 
 The logs say what happened, never for which account.
 """
@@ -50,7 +52,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import string
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -63,7 +65,7 @@ from usir_synapse.auth import payload
 from usir_synapse.auth.identities import normalize_email
 from usir_synapse.auth.logins import forget_grants_txn
 from usir_synapse.auth.reauth import credential_hash, forget_reauth_txn, use_credential_txn
-from usir_synapse.auth.takeover import stop_txn
+from usir_synapse.auth.takeover import stop_others_txn
 from usir_synapse.common.error_codes import (
     USIR_AUTH_LOGIN_GUARD_INVALID,
     USIR_AUTH_LOGIN_GUARD_REQUIRED,
@@ -216,8 +218,8 @@ class Change:
 
     #: False without the credential that changing one takes: nothing was done.
     done: bool
-    #: The new device of the takeover it ended, to be logged out.
-    stopped: str | None = None
+    #: The devices whose time is over, to be logged out.
+    ended: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,14 +244,21 @@ class Guards:
         )
 
     async def set(
-        self, user_id: str, device_id: str | None, stored: str, credential: str | None
+        self,
+        user_id: str,
+        device_id: str | None,
+        others: Collection[str],
+        stored: str,
+        credential: str | None,
     ) -> Change:
-        """Set the first passphrase, or change it with ``credential``, from ``device_id``."""
+        """Set the first passphrase, or change it with ``credential``, from ``device_id``.
+        ``others``: the account's other devices."""
         return await self._db.run_db_interaction(
             "usir_auth_login_guard_set",
             _set_txn,
             user_id,
             device_id,
+            others,
             stored,
             None if credential is None else credential_hash(credential),
             self._clock_ms(),
@@ -384,12 +393,17 @@ class LoginGuard:
         if reason is not None:
             raise SynapseError(400, f"passphrase: {reason}", Codes.WEAK_PASSWORD)
         stored = await self.ctx.api.defer_to_thread(hash_secret, self._secret(passphrase))
-        change = await self.guards.set(user_id, call.device_id, stored, credential)
+        # An access token without a device is an operator's, who acts as the user.
+        others = []
+        if call.device_id is not None:
+            devices = await self.ctx.admin.list_devices(user_id)
+            others = [device_id for device_id in devices if device_id != call.device_id]
+        change = await self.guards.set(user_id, call.device_id, others, stored, credential)
         if not change.done:
             raise UsirError(USIR_AUTH_REAUTH_INVALID)
         logger.info("an account set a login passphrase")
-        if change.stopped is not None:
-            await self.service.logouts.log_out(user_id, [change.stopped])
+        if change.ended:
+            await self.service.logouts.log_out(user_id, change.ended)
         return 200, {"v": 1}
 
     def _recognizes(self, own: Mapping[str, str]) -> Callable[[str, str], bool]:
@@ -433,6 +447,7 @@ def _set_txn(
     txn: Any,
     user_id: str,
     device_id: str | None,
+    others: Collection[str],
     stored: str,
     credential: str | None,
     now: int,
@@ -455,7 +470,7 @@ def _set_txn(
         )
     forget_grants_txn(txn, user_id)
     forget_reauth_txn(txn, user_id)
-    return Change(done=True, stopped=stop_txn(txn, user_id, device_id, now))
+    return Change(done=True, ended=stop_others_txn(txn, user_id, device_id, others, now))
 
 
 def _remove_txn(txn: Any, user_id: str, credential: str, now: int) -> bool:

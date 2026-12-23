@@ -8658,11 +8658,25 @@ fn wire__crate__api__selfcheck__run_selfcheck_impl(
 
 #[allow(clippy::unnecessary_literal_unwrap)]
 const _: fn() = || {
-    let UsirError = None::<crate::api::error::UsirError>.unwrap();
-    let _: crate::api::error::ErrorKind = UsirError.kind;
-    let _: String = UsirError.code;
-    let _: String = UsirError.message;
-    let _: Option<u64> = UsirError.retry_after_ms;
+    {
+        let ErrorParams = None::<crate::api::error::ErrorParams>.unwrap();
+        let _: Option<String> = ErrorParams.limit;
+        let _: Option<i64> = ErrorParams.max;
+        let _: Option<i64> = ErrorParams.attempts_left;
+        let _: Option<i64> = ErrorParams.count;
+        let _: Option<String> = ErrorParams.scope;
+        let _: Option<i64> = ErrorParams.limit_bytes;
+        let _: Option<i64> = ErrorParams.used_bytes;
+        let _: Option<i64> = ErrorParams.max_bytes;
+    }
+    {
+        let UsirError = None::<crate::api::error::UsirError>.unwrap();
+        let _: crate::api::error::ErrorKind = UsirError.kind;
+        let _: String = UsirError.code;
+        let _: String = UsirError.message;
+        let _: Option<u64> = UsirError.retry_after_ms;
+        let _: Option<Box<crate::api::error::ErrorParams>> = UsirError.params;
+    }
 };
 
 // Section: related_funcs
@@ -9678,6 +9692,13 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for Box<crate::api::error::ErrorParams> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        return Box::new(<crate::api::error::ErrorParams>::sse_decode(deserializer));
+    }
+}
+
 impl SseDecode for crate::api::directory::CategoryName {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10671,6 +10692,30 @@ impl SseDecode for crate::api::error::ErrorKind {
             9 => crate::api::error::ErrorKind::Cancelled,
             10 => crate::api::error::ErrorKind::Internal,
             _ => unreachable!("Invalid variant for ErrorKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::error::ErrorParams {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_limit = <Option<String>>::sse_decode(deserializer);
+        let mut var_max = <Option<i64>>::sse_decode(deserializer);
+        let mut var_attemptsLeft = <Option<i64>>::sse_decode(deserializer);
+        let mut var_count = <Option<i64>>::sse_decode(deserializer);
+        let mut var_scope = <Option<String>>::sse_decode(deserializer);
+        let mut var_limitBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_usedBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxBytes = <Option<i64>>::sse_decode(deserializer);
+        return crate::api::error::ErrorParams {
+            limit: var_limit,
+            max: var_max,
+            attempts_left: var_attemptsLeft,
+            count: var_count,
+            scope: var_scope,
+            limit_bytes: var_limitBytes,
+            used_bytes: var_usedBytes,
+            max_bytes: var_maxBytes,
         };
     }
 }
@@ -12560,6 +12605,17 @@ impl SseDecode for Option<crate::api::conversation::UnprovenReason> {
     }
 }
 
+impl SseDecode for Option<Box<crate::api::error::ErrorParams>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Box<crate::api::error::ErrorParams>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::security::OwnLink {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13181,11 +13237,13 @@ impl SseDecode for crate::api::error::UsirError {
         let mut var_code = <String>::sse_decode(deserializer);
         let mut var_message = <String>::sse_decode(deserializer);
         let mut var_retryAfterMs = <Option<u64>>::sse_decode(deserializer);
+        let mut var_params = <Option<Box<crate::api::error::ErrorParams>>>::sse_decode(deserializer);
         return crate::api::error::UsirError {
             kind: var_kind,
             code: var_code,
             message: var_message,
             retry_after_ms: var_retryAfterMs,
+            params: var_params,
         };
     }
 }
@@ -15291,6 +15349,28 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::error::ErrorKind>>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::error::ErrorParams> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.limit.into_into_dart().into_dart(),
+            self.0.max.into_into_dart().into_dart(),
+            self.0.attempts_left.into_into_dart().into_dart(),
+            self.0.count.into_into_dart().into_dart(),
+            self.0.scope.into_into_dart().into_dart(),
+            self.0.limit_bytes.into_into_dart().into_dart(),
+            self.0.used_bytes.into_into_dart().into_dart(),
+            self.0.max_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<crate::api::error::ErrorParams> {}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::error::ErrorParams>> for crate::api::error::ErrorParams {
+    fn into_into_dart(self) -> FrbWrapper<crate::api::error::ErrorParams> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::conversation::FileRoute {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -17102,6 +17182,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::error::UsirError> 
             self.0.code.into_into_dart().into_dart(),
             self.0.message.into_into_dart().into_dart(),
             self.0.retry_after_ms.into_into_dart().into_dart(),
+            self.0.params.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -18235,6 +18316,13 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for Box<crate::api::error::ErrorParams> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::error::ErrorParams>::sse_encode(*self, serializer);
+    }
+}
+
 impl SseEncode for crate::api::directory::CategoryName {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -19062,6 +19150,20 @@ impl SseEncode for crate::api::error::ErrorKind {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::error::ErrorParams {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.limit, serializer);
+        <Option<i64>>::sse_encode(self.max, serializer);
+        <Option<i64>>::sse_encode(self.attempts_left, serializer);
+        <Option<i64>>::sse_encode(self.count, serializer);
+        <Option<String>>::sse_encode(self.scope, serializer);
+        <Option<i64>>::sse_encode(self.limit_bytes, serializer);
+        <Option<i64>>::sse_encode(self.used_bytes, serializer);
+        <Option<i64>>::sse_encode(self.max_bytes, serializer);
     }
 }
 
@@ -20751,6 +20853,16 @@ impl SseEncode for Option<crate::api::conversation::UnprovenReason> {
     }
 }
 
+impl SseEncode for Option<Box<crate::api::error::ErrorParams>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Box<crate::api::error::ErrorParams>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::security::OwnLink {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -21299,6 +21411,7 @@ impl SseEncode for crate::api::error::UsirError {
         <String>::sse_encode(self.code, serializer);
         <String>::sse_encode(self.message, serializer);
         <Option<u64>>::sse_encode(self.retry_after_ms, serializer);
+        <Option<Box<crate::api::error::ErrorParams>>>::sse_encode(self.params, serializer);
     }
 }
 

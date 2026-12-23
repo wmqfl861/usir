@@ -2,7 +2,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core_api/generated/api/auth.dart';
 import '../core_api/generated/api/error.dart';
+import 'opened_links.dart';
 
 /// What the pages need from the phone, beyond what Flutter gives and the
 /// core library does on its own. WP9 implements it in `lib/platform/`; tests
@@ -15,6 +17,33 @@ abstract interface class SystemServices {
   /// Opens [url], an `https` address, in the user's browser. False when
   /// nothing on this phone opens it.
   Future<bool> openInBrowser(String url);
+
+  /// Lets the user log in to [service] with the component that this phone
+  /// has for it: for Apple on iOS, for Google on Android where there are
+  /// Google's services. [nonce] goes into the token as it is. Never fails:
+  /// when the component gives neither a token nor says that the user closed
+  /// it, that is [NoServiceComponent], whatever the reason, and the page
+  /// goes on with [openLoginPage].
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  });
+
+  /// Opens [url], the login page of a service, in the user's browser, in the
+  /// way that hands the answer to nobody but this app (contracts/formats/
+  /// links.md, "回调怎么回到 App"). The answer comes with [openedLinks],
+  /// whichever way that is.
+  ///
+  /// Where the system can tell when the user closes the page, this is done
+  /// only then, or after the answer has come; elsewhere it is done as soon
+  /// as the page is open, and nobody learns that the user closed it.
+  Future<LoginPage> openLoginPage(String url);
+
+  /// The links to this app that the user opened somewhere else, such as in
+  /// the browser, each once. What comes before anybody listens is kept,
+  /// first of all the link that started the app. The shell listens to it,
+  /// once ([OpenedLinks]).
+  Stream<String> get openedLinks;
 
   /// Keeps what the screen shows out of screenshots, recordings and the
   /// list of recent apps, or stops doing so, as far as the system lets an
@@ -50,6 +79,44 @@ abstract interface class SystemServices {
   Future<bool> keepFile(String path, {required String name});
 }
 
+/// What came of logging in to a service with the component of the phone
+/// ([SystemServices.logInToService]).
+sealed class ServiceAnswer {
+  const ServiceAnswer();
+}
+
+/// The user logged in.
+final class ServiceToken extends ServiceAnswer {
+  const ServiceToken(this.idToken);
+
+  /// The identity token, for the server of the account.
+  final String idToken;
+}
+
+/// The user closed it.
+final class ServiceClosed extends ServiceAnswer {
+  const ServiceClosed();
+}
+
+/// This phone has no component for the service, or it does not work here: the
+/// service's page in the browser is the way ([SystemServices.openLoginPage]).
+final class NoServiceComponent extends ServiceAnswer {
+  const NoServiceComponent();
+}
+
+/// What came of opening the login page of a service
+/// ([SystemServices.openLoginPage]).
+enum LoginPage {
+  /// It is open, or it has brought the answer.
+  opened,
+
+  /// The user closed it before there was an answer.
+  closed,
+
+  /// Nothing on this phone opens it.
+  noBrowser,
+}
+
 /// What the functions about files fail with, besides having no room
 /// (`USIR_ARCHIVE_STORAGE_FULL`).
 abstract final class SystemErrorCodes {
@@ -67,6 +134,18 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<bool> openInBrowser(String url) async => false;
+
+  @override
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  }) async => const NoServiceComponent();
+
+  @override
+  Future<LoginPage> openLoginPage(String url) async => LoginPage.noBrowser;
+
+  @override
+  Stream<String> get openedLinks => const Stream.empty();
 
   @override
   Future<void> hideScreen({required bool hide}) async {}
