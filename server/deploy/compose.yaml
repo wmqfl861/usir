@@ -36,7 +36,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    image: postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     network_mode: host
     # Over TCP only with the password (config/pg_hba.conf): on the host's
     # network every program on the machine reaches 127.0.0.1.

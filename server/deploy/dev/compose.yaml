@@ -21,7 +21,7 @@
 name: usir-dev
 
 x-db: &db
-  image: &postgres postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+  image: &postgres postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
   # As in the deployment (server/deploy/compose.yaml says why): what a random read
   # costs on an SSD, and how much a step of a recursive query finds. With the
   # defaults PostgreSQL reads the whole table of the auth chains for each change of a
