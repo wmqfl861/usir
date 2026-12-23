@@ -2,6 +2,7 @@
 
 //! The way in from Kotlin: `org.usir.core.CoreLibrary` in `app/rust_builder/`.
 
+mod entropy;
 pub(crate) mod secrets;
 
 use std::sync::OnceLock;
