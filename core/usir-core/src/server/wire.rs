@@ -157,9 +157,13 @@ fn announcement(value: Value) -> Option<Announcement> {
 }
 
 /// The first `max` characters of `text` without its control characters,
-/// except those that `stays` keeps.
+/// except those that `stays` keeps, and without those that turn around the
+/// text next to them, which would then seem to say something else.
 fn plain(text: &str, max: usize, stays: fn(char) -> bool) -> String {
-    let shown = text.chars().filter(|c| !c.is_control() || stays(*c));
+    let turns_around = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let shown = text
+        .chars()
+        .filter(|c| stays(*c) || !(c.is_control() || turns_around(*c)));
     shown.take(max).collect()
 }
 

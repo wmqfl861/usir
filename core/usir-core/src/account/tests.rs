@@ -121,6 +121,8 @@ async fn what_the_phone_is_logged_in_with_is_found_beside_the_app() {
 
     account.log_out(true).await.unwrap();
     assert!(kept().await.is_none());
+    // Until the server has taken note, the account is written once more.
+    eventually(|| phone.written()["devices"] == json!([])).await;
     fs::write(phone.file(), "{").unwrap();
     assert!(kept_login(phone.dir.path(), &secrets).await.is_err());
 }
