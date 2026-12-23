@@ -6,17 +6,18 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use usir_security::key_reauth;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_testkit::clock::ManualClock;
 use usir_types::error_codes::{
     USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_KEY_NOT_REGISTERED,
-    USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_METHOD_DISABLED,
+    USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_METHOD_DISABLED,
 };
 use usir_types::identity::{MnemonicLanguage, ReauthPurpose};
 use usir_types::server_api::{CodeAddress, ReauthProof, ReauthScope, ReauthSigner};
-use usir_types::{Clock, SecretBytes, SecretStore, UserId};
+use usir_types::{Clock, SecretBytes, SecretStore, Timestamp, UserId};
 
 use super::*;
 use crate::account::{Account, Phase, Reason};
@@ -226,6 +227,21 @@ async fn a_key_that_was_replaced_says_so() {
     assert_eq!(user, key_identity(KEY));
 }
 
+/// Whoever asks this clock has to wait for six minutes. It is right.
+struct SlowToAnswer(ManualClock);
+
+#[async_trait]
+impl Clock for SlowToAnswer {
+    fn now(&self) -> Timestamp {
+        self.0.advance(6 * MINUTE);
+        self.0.now()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.0.sleep(duration).await;
+    }
+}
+
 #[tokio::test]
 async fn a_wrong_clock_is_told_from_a_wrong_key() {
     let world = World::new();
@@ -254,6 +270,27 @@ async fn a_wrong_clock_is_told_from_a_wrong_key() {
             }
         }
     }
+
+    // Nothing is wrong with this one, but the challenge is over by then.
+    let phone = Phone::new(&world);
+    let account = phone.open().await;
+    let logins = Logins::new(
+        &account,
+        phone.edge.clone(),
+        Arc::new(SlowToAnswer(world.clock.clone())),
+    );
+    let refused = logins.log_in_with_key(from_words(KEY)).await;
+    assert_eq!(code(refused), USIR_AUTH_KEY_SIGNATURE_INVALID);
+}
+
+/// The server ends every login of `user`, who may log in again, and the phone
+/// of `account` hears of it.
+async fn expire(world: &World, account: &Account, user: &UserId) {
+    world.server.matrix().expire_logins(user);
+    let login = account.state().login.unwrap();
+    let refusal = login.server.takeover().await.unwrap_err();
+    account.refused(&login.device_id, &refusal).await;
+    assert_eq!(stands(account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
 }
 
 #[tokio::test]
@@ -261,14 +298,7 @@ async fn logging_in_again_needs_no_words() {
     let world = World::new();
     let (phone, account, logins) = keys_phone(&world).await;
     let user = key_identity(KEY);
-    let hear_that_it_is_over = async |account: &Account| {
-        let login = account.state().login.unwrap();
-        let refusal = login.server.takeover().await.unwrap_err();
-        account.refused(&login.device_id, &refusal).await;
-    };
-    world.server.matrix().expire_logins(&user);
-    hear_that_it_is_over(&account).await;
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    expire(&world, &account, &user).await;
     world.server.set_reachable(false);
     let refused = logins.log_in_again_with_key().await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Network);
@@ -298,6 +328,21 @@ async fn logging_in_again_needs_no_words() {
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     assert!(has_note(&account).await);
     assert_eq!(phone.key().await, Some(user));
+}
+
+#[tokio::test]
+async fn logging_in_again_makes_no_account() {
+    let world = World::new();
+    let (_phone, account, logins) = new_phone(&world).await;
+    let user = key_identity(KEY);
+    let granted = world.server.let_in(&user);
+    let key = from_words(KEY);
+    account.enter_with_key(&world.address(), &granted, key).await.unwrap();
+    expire(&world, &account, &user).await;
+    // The server has lost the account. A new one would have nothing of it.
+    let refused = logins.log_in_again_with_key().await;
+    assert_eq!(code(refused), USIR_AUTH_KEY_NOT_REGISTERED);
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
 }
 
 #[tokio::test]
