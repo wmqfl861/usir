@@ -55,6 +55,25 @@ abstract interface class SystemServices {
   /// count of them.
   Future<void> hideScreen({required bool hide});
 
+  /// Keeps what the app shows out of the list of recent apps, or stops doing
+  /// so: the app lock does this for as long as it is on, whether or not a
+  /// page asks for [hideScreen], too. It is not about screenshots, but some
+  /// older phones have one switch for both, so no page promises that they
+  /// are possible. Never fails.
+  Future<void> hideInRecentApps({required bool hide});
+
+  /// Has the user show that this phone is theirs, in the dialog of the
+  /// system: with a fingerprint or their face, or with what they type to
+  /// unlock the phone, which always is one of the ways. [reason] says what
+  /// for, in a few words in the language of the app. Never fails: when the
+  /// phone does not show the dialog, that is [OwnerCheck.closed].
+  ///
+  /// On some phones the dialog takes the app to the background and back,
+  /// which is no reason to lock it. The app lock sees to that, so the pages
+  /// ask with `confirmOwner` in `app_lock.dart` and not here. One dialog is
+  /// open at a time.
+  Future<OwnerCheck> confirmOwner({required String reason});
+
   /// Puts [text], a password or a key that the user wants in their password
   /// manager, on the clipboard in the way that the system has for secrets:
   /// Android does not show it while it is copied, iOS keeps it from the
@@ -136,6 +155,19 @@ enum LoginPage {
   noBrowser,
 }
 
+/// What came of [SystemServices.confirmOwner].
+enum OwnerCheck {
+  /// They showed it.
+  confirmed,
+
+  /// They closed the dialog, or tried too often.
+  closed,
+
+  /// There is no screen lock on this phone: whoever has it in their hands
+  /// can use it.
+  noScreenLock,
+}
+
 /// What the functions about files fail with, besides having no room
 /// (`USIR_ARCHIVE_STORAGE_FULL`).
 abstract final class SystemErrorCodes {
@@ -168,6 +200,13 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<void> hideScreen({required bool hide}) async {}
+
+  @override
+  Future<void> hideInRecentApps({required bool hide}) async {}
+
+  @override
+  Future<OwnerCheck> confirmOwner({required String reason}) async =>
+      OwnerCheck.noScreenLock;
 
   @override
   Future<void> copySecret(String text) =>

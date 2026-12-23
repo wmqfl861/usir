@@ -13,12 +13,17 @@ import '../common/common.dart';
 class SettingSwitch extends StatelessWidget {
   const SettingSwitch({
     super.key,
+    this.leading,
     required this.title,
     this.subtitle,
     required this.value,
+    this.mayChange,
     required this.onChange,
     this.describe,
   });
+
+  /// An icon before the title.
+  final Widget? leading;
 
   /// What it turns on.
   final String title;
@@ -28,6 +33,9 @@ class SettingSwitch extends StatelessWidget {
 
   /// Whether it is on, as the core library has it.
   final bool value;
+
+  /// Asks the user before the switch moves; false leaves it as it is.
+  final Future<bool> Function(bool value)? mayChange;
 
   /// Tells the core library; without it the switch cannot be changed now.
   final Future<void> Function(bool value)? onChange;
@@ -39,12 +47,14 @@ class SettingSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Setting(
     value: value,
+    mayChange: mayChange,
     onChange: onChange,
     describe: describe,
     builder: (context, value, onChanged, error) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SwitchRow(
+          leading: leading,
           title: title,
           subtitle: subtitle,
           value: value,
@@ -110,12 +120,14 @@ class SettingChoices<T> extends StatelessWidget {
 class _Setting<T> extends StatefulWidget {
   const _Setting({
     required this.value,
+    this.mayChange,
     required this.onChange,
     this.describe,
     required this.builder,
   });
 
   final T value;
+  final Future<bool> Function(T value)? mayChange;
   final Future<void> Function(T value)? onChange;
   final String Function(BuildContext context, UsirError error)? describe;
 
@@ -153,6 +165,8 @@ class _SettingState<T> extends State<_Setting<T>> {
 
   Future<void> _set(T value) async {
     if (_change.running || value == (_wanted?.$1 ?? widget.value)) return;
+    final may = await widget.mayChange?.call(value) ?? true;
+    if (!may || !mounted) return;
     setState(() => _wanted = (value,));
     final changed = await _change.run(() => widget.onChange!(value));
     // Otherwise the stream of the settings brings the new value, a moment
