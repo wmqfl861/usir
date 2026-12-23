@@ -148,7 +148,6 @@
 10. 登录保护口令的 App 部分：WP3 的客户端步骤（登录和注销时遇到 `USIR_AUTH_LOGIN_GUARD_REQUIRED` 就问口令，把同一个请求带上它再发），WP7 的设置页和登录时的输入，旧手机上“另一台设备正在登录”旁边给出设口令的入口；WP10 的网页注销入口同样要问口令，后台的账号页可以加一个“关掉登录保护口令”的按钮（现在用命令行）。
 
 11. 升级 Synapse 或别的固定的组件时，照 `server/deploy/RELEASES.md` 加一版，别的服务器的运营者才会知道。每次升级 Synapse 还要看的事，测试查不到或者只查得到一部分：
-12. 给服务器的每一版签名（R32，正式发布以前必须做完；做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，清单的格式见 C7 `contracts/formats/server-release.md`）：格式和测试向量有了，WP0 的打包脚本、签名的网页和 CI 的检查照它写。WP1 接着做安装脚本（下载前核对签名、`sudo usir-admin upgrade`）和每天查新版本的一边。
     - 不能退回 1.167.1 之前的版本：别的服务器的房间，模块在邀请时只粗筛，加入后才按房间的状态认，靠的是 Synapse 把别的服务器送来的事件核对对了，1.167.1 修的正是这一层（威胁模型 [wp1-dm](../threat-models/wp1-dm.md) 的 T8）。
     - 它的数据库变更里有没有重建用户目录（报告 14 的发现 1）。
     - `common/room_state.py` 换掉了 Synapse 的两个内部方法，对着 1.167.1 写；`tests/common/test_room_state.py` 逐项对照 Synapse 自己的版本。
@@ -161,6 +160,7 @@
     - WP2 的文件（`community/`、`media/`、`retention/`、`common/deletion.py`）要看哪些，完整的写在 [WP2 的进度页](wp2.md)“升级 Synapse 时要看的地方”。
     - `common/devices.py` 用 Synapse 的两个内部方法判断和作废别的服务器的设备名单。`tests/common/test_devices.py` 查它们还在不在、参数变没变，有没有效果由每晚的 `tests/e2e/wp1/dm_rules.py` 查。
     - 清除房间（管理接口 `DELETE /_synapse/admin/v2/rooms`）时，1.167 不删 `room_retention` 表里的行。房间里有过 `m.room.retention` 的话，这台服务器以后再加入同一个房间会一直答 500（WP2 发现，在 1.167.0 的代码里核对过）。模块只清除解散了的社群，碰不到；运营者手工清除房间才会碰到。
+12. 给服务器的每一版签名（R32，正式发布以前必须做完；做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，清单的格式见 C7 `contracts/formats/server-release.md`）：格式和测试向量有了，WP0 的打包脚本、签名的网页和 CI 的检查照它写。WP1 接着做安装脚本（下载前核对签名、`sudo usir-admin upgrade`）和每天查新版本的一边。
 
 ## 已经达到的验收标准
 
