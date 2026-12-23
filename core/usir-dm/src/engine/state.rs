@@ -4,7 +4,7 @@
 //! and how the steps it owes the network start and end.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -20,7 +20,7 @@ use usir_types::{
     Clock, ConversationId, DeviceId, ErrorKind, EventId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
 };
 
-use super::channels::{ChannelStep, Connection};
+use super::channels::{Connection, Happened};
 use super::incoming::{Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote};
 use super::messages::{Defaults, Later, Phones, Stranger};
@@ -66,6 +66,32 @@ pub(super) enum Kept {
 pub(super) enum Answer {
     Chat(Reply<ConversationId>, Result<ConversationId>),
     Unit(Reply<()>, Result<()>),
+}
+
+/// Futures that the runner takes over.
+///
+/// The state is shared between threads while the runner waits for the
+/// archive, which a future does not allow and a lock around it does. Whoever
+/// puts something in or takes it out has the state for itself, so nobody ever
+/// waits for the lock.
+pub(super) struct Steps<T>(Mutex<Vec<BoxFuture<'static, T>>>);
+
+impl<T> Steps<T> {
+    fn new() -> Self {
+        Self(Mutex::default())
+    }
+
+    pub fn push(&mut self, step: impl Future<Output = T> + Send + 'static) {
+        self.all().push(step.boxed());
+    }
+
+    pub fn take(&mut self) -> Vec<BoxFuture<'static, T>> {
+        std::mem::take(self.all())
+    }
+
+    fn all(&mut self) -> &mut Vec<BoxFuture<'static, T>> {
+        self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The engine's state. Handlers change it and note what to save;
@@ -119,7 +145,7 @@ pub(super) struct Core {
     pub unsaved: BTreeSet<Kept>,
     pub answers: Vec<Answer>,
     /// Steps of calls, which no task stands for.
-    pub jobs: Vec<Job>,
+    pub jobs: Steps<Done>,
     pub chat_watchers: Vec<mpsc::UnboundedSender<ChatChange>>,
     pub block_watchers: Vec<mpsc::UnboundedSender<Vec<Block>>>,
     /// The chats as the watchers know them.
@@ -128,7 +154,7 @@ pub(super) struct Core {
     /// How many attempts to set up a channel there were.
     pub attempts: u64,
     /// Steps of channels that do not wait for the archive.
-    pub loose_ends: Vec<ChannelStep>,
+    pub loose_ends: Steps<Option<Happened>>,
     /// The chats that the user has open, and how often.
     pub on_screen: BTreeMap<ConversationId, usize>,
     /// The app is open.
@@ -141,7 +167,7 @@ impl Core {
         Self {
             connections: BTreeMap::new(),
             attempts: 0,
-            loose_ends: Vec::new(),
+            loose_ends: Steps::new(),
             on_screen: BTreeMap::new(),
             foreground: deps.lifecycle.current() == LifecycleState::Foreground,
             network: deps.connectivity.current(),
@@ -171,7 +197,7 @@ impl Core {
             accepting: BTreeMap::new(),
             unsaved: BTreeSet::new(),
             answers: Vec::new(),
-            jobs: Vec::new(),
+            jobs: Steps::new(),
             chat_watchers: Vec::new(),
             block_watchers: Vec::new(),
             shown: BTreeMap::new(),
@@ -456,7 +482,7 @@ impl Core {
     /// The steps to begin now. Tasks wait until everything is saved: the
     /// archive knows a decision before the network does.
     pub fn start_jobs(&mut self) -> Vec<Job> {
-        let mut jobs = std::mem::take(&mut self.jobs);
+        let mut jobs = self.jobs.take();
         if self.is_saved() {
             while let Some(run) = self.tasks.start_next(self.now()) {
                 match self.step(&run.task) {

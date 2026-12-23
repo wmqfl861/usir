@@ -19,13 +19,15 @@ serde_json.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 usir-testkit = { workspace = true, features = ["devlogin"] }
-# The real signaling, and in tests/devserver.rs the real channels.
+# The real signaling, and in tests/devserver the real channels.
 usir-p2p.workspace = true
 proptest.workspace = true
-# tests/devserver.rs: the first adversarial test on the real client against
-# the development environment.
+# tests/devserver: the first adversarial test on the real client, and the
+# engine on it with WP4's provider, against the development environment.
 usir-matrix.workspace = true
+usir-security.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 
 # Needs the development environment, like usir-matrix's own: run with
 # `--features usir-matrix/devserver --test devserver`.

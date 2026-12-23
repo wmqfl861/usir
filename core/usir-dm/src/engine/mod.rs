@@ -561,8 +561,13 @@ enum Input {
 
 impl Runner {
     /// Reads the chats from the archive and works until every [`Engine`] is
-    /// gone. Fails when the archive cannot be read.
-    pub async fn run(mut self) -> Result<()> {
+    /// gone. Fails when the archive cannot be read. The future may move
+    /// between threads, so that it can be a task of the app's runtime.
+    pub fn run(self) -> impl Future<Output = Result<()>> + Send {
+        self.work()
+    }
+
+    async fn work(mut self) -> Result<()> {
         self.core.load().await?;
         loop {
             self.core.settle().await;
@@ -586,7 +591,7 @@ impl Runner {
                 Input::Due => {}
                 Input::Closed => {
                     self.core.hang_up_all();
-                    join_all(std::mem::take(&mut self.core.loose_ends)).await;
+                    join_all(self.core.loose_ends.take()).await;
                     return Ok(());
                 }
             }

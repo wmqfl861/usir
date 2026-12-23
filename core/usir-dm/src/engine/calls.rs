@@ -109,7 +109,7 @@ impl Core {
                     let registered = self.registered(&peer).map(|r| r.master_key.clone());
                     let overdue = self.is_overdue(&peer);
                     let open = self.remote().open(peer, registered, overdue);
-                    self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)).boxed());
+                    self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)));
                 }
             }
             Ok(Some(id)) => self.answers.push(Answer::Chat(reply, Ok(id))),

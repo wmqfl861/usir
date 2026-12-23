@@ -320,7 +320,7 @@ impl Core {
             Some(Stage::Attempt(attempt)) => async move { attempt.cancel(reason).await }.boxed(),
             Some(Stage::Channel(channel)) => say_goodbye(channel.transport, self.clock()).boxed(),
         };
-        self.loose_ends.push(step.map(|()| None).boxed());
+        self.loose_ends.push(step.map(|()| None));
     }
 
     /// When a channel needs attention next.
@@ -336,7 +336,7 @@ impl Core {
 
     /// The steps to begin now.
     pub fn channel_steps(&mut self) -> Vec<ChannelStep> {
-        let mut steps = std::mem::take(&mut self.loose_ends);
+        let mut steps = self.loose_ends.take();
         if !self.is_saved() {
             return steps;
         }
@@ -409,7 +409,7 @@ impl Core {
                 What::Up(Ok(transport)) => async move { transport.close().await }.boxed(),
                 _ => return,
             };
-            return self.loose_ends.push(stage.map(|()| None).boxed());
+            return self.loose_ends.push(stage.map(|()| None));
         };
         match what {
             What::Begun(Ok(attempt)) => self.begun(&chat, number, attempt),
@@ -457,7 +457,8 @@ impl Core {
             let what = What::Up(attempt.connected().await);
             Some(Happened { chat, number, what })
         };
-        self.loose_ends.extend([answered.boxed(), up.boxed()]);
+        self.loose_ends.push(answered);
+        self.loose_ends.push(up);
     }
 
     fn up(&mut self, id: &ConversationId, number: u64, transport: Arc<dyn Transport>) {
@@ -493,7 +494,7 @@ impl Core {
         over(&mut connection.link);
         if let Some(Stage::Channel(channel)) = connection.current.take().map(|current| current.stage) {
             let close = async move { channel.transport.close().await };
-            self.loose_ends.push(close.map(|()| None).boxed());
+            self.loose_ends.push(close.map(|()| None));
         }
     }
 
