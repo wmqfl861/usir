@@ -72,6 +72,7 @@ fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
             sender_device: Some(DeviceId::new(device)),
             sender_master_key: None,
         },
+        replaces: None,
     };
     IncomingMsg::from_room_event(&event).expect("a valid message")
 }

@@ -6,10 +6,134 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`
+import 'task.dart';
+
+// These functions are ignored because they are not marked as `pub`: `made_up`, `new`, `new`, `secret_store`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DiagnosticsApi>>
-abstract class DiagnosticsApi implements RustOpaqueInterface {}
+abstract class DiagnosticsApi implements RustOpaqueInterface {
+  /// Where the measurement of the archive stands.
+  Future<ArchiveMeasurement> archiveMeasurement();
+
+  /// Deletes the archive of [`Self::fill_archive`] without measuring it.
+  Future<void> discardArchive();
+
+  /// Fills an archive with `messages` made-up messages and takes in some
+  /// more one by one, the first half of measuring an archive. A million need
+  /// 1.4 GB and some minutes. The archive is not the user's: it has its own
+  /// directory and key, and the user's stays closed. It ends with
+  /// `USIR_ARCHIVE_STORAGE_FULL` when the phone has too little space. After an
+  /// error or a cancel nothing is left.
+  Future<MeasurementTask> fillArchive({required int messages});
+
+  /// The second half: opens the archive as an app that has just started, and
+  /// does what a user does. Nothing is left of the archive afterwards, also
+  /// after an error or a cancel. Fails with `USIR_DIAGNOSTICS_RESTART_NEEDED`
+  /// (`Conflict`) when the archive was filled since the app started, and with
+  /// `USIR_CLIENT_NOT_FOUND` when there is none.
+  Future<MeasurementTask> measureArchive();
+
+  /// Measures the way from the phone's network to the server at `server`, an
+  /// `https://` address with a name, in `rounds` rounds that begin `gap_s`
+  /// seconds apart. Needs no account. A step that fails is a result, not an
+  /// error of the task. Fails with `InvalidInput` for another address.
+  Future<MeasurementTask> measureConnection({
+    required String server,
+    required int rounds,
+    required int gapS,
+  });
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MeasurementTask>>
+abstract class MeasurementTask implements RustOpaqueInterface {
+  /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. The results
+  /// so far count.
+  Future<void> cancel();
+
+  /// How far it is: the latest progress first, then every update until the
+  /// task ends. `stage` is the step that ended last, and while an archive is
+  /// filled `fill`. `done` and `total` count rounds of a connection, messages
+  /// of an archive that is filled, and results of one that is measured,
+  /// without a total.
+  Stream<TaskProgress> progress();
+
+  /// Every result so far, then each new one until the task ends, when the
+  /// stream closes. They stay available after that.
+  Stream<Measurement> results();
+
+  /// Waits until it ends.
+  Future<void> wait();
+}
+
+/// Where the measurement of the archive stands.
+enum ArchiveMeasurement {
+  /// There is no archive for it: [`DiagnosticsApi::fill_archive`] makes one.
+  none,
+
+  /// The archive is there. The user closes the app and opens it again.
+  restartNeeded,
+
+  /// The archive is there, from before the app started:
+  /// [`DiagnosticsApi::measure_archive`] goes on.
+  ready,
+}
+
+/// One step that was measured.
+class Measurement {
+  /// The round it belongs to, from 1.
+  final int round;
+
+  /// The step, a fixed name such as `tls` or `archive_open`.
+  final String step;
+
+  /// How long it took, in milliseconds; when it failed, how long that took.
+  final double ms;
+
+  /// When it ended, milliseconds since the Unix epoch.
+  final PlatformInt64 endedAtMs;
+
+  /// `ipv4` or `ipv6`, for the steps that run once for each.
+  final String? family;
+
+  /// What went wrong, in one word, `None` when it worked. For the steps of a
+  /// connection `dns`, `timeout`, `refused`, `reset`, `closed`, `tls`,
+  /// `certificate`, `unreachable`, `http_` and the status, `answer` when
+  /// something else than the server answered, or `other`; for the others an
+  /// error code.
+  final String? error;
+
+  const Measurement({
+    required this.round,
+    required this.step,
+    required this.ms,
+    required this.endedAtMs,
+    this.family,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      round.hashCode ^
+      step.hashCode ^
+      ms.hashCode ^
+      endedAtMs.hashCode ^
+      family.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Measurement &&
+          runtimeType == other.runtimeType &&
+          round == other.round &&
+          step == other.step &&
+          ms == other.ms &&
+          endedAtMs == other.endedAtMs &&
+          family == other.family &&
+          error == other.error;
+}

@@ -12,16 +12,24 @@ from urllib.parse import quote
 
 import pytest
 from synapse.api.errors import Codes
+from synapse.logging.context import (
+    SENTINEL_CONTEXT,
+    LoggingContext,
+    current_context,
+    make_deferred_yieldable,
+)
 from synapse.module_api import NOT_SPAM
 from synapse.module_api.errors import SynapseError
+from twisted.internet.defer import Deferred
 from wp2_fakes import CLIENT, Server, start_server
 
 from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
-from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.common.testing import FakeRequest, resolve, started
 from usir_synapse.community import events as ev
 from usir_synapse.media import Media
+from usir_synapse.media.claims import _UserLocks
 from usir_synapse.media.store import Usage
 
 DAY = 1000
@@ -376,6 +384,28 @@ def test_only_who_may_post_there_declares(community: Community) -> None:
     assert refused.errcode == "USIR_MEDIA_NOT_ALLOWED"  # not a member
 
 
+def test_declarations_that_waited_go_on_in_their_own_log_context() -> None:
+    """Otherwise the lines that Synapse logs from then on do not say to which request
+    they belong."""
+    locks, database = _UserLocks(), [Deferred[None](), Deferred[None]()]
+    went_on: list[bool] = []
+
+    async def request(number: int) -> None:
+        async def declares() -> None:
+            await make_deferred_yieldable(database[number])
+
+        with LoggingContext(name=str(number), server_name=HS1) as own:
+            await locks.run(BOB, declares)
+            went_on.append(current_context() is own)
+
+    requests = [started(request(number)) for number in range(2)]
+    for number, stored in enumerate(database):
+        stored.callback(None)
+        assert requests[number].called
+        assert went_on == [True] * (number + 1)
+        assert current_context() is SENTINEL_CONTEXT
+
+
 def test_uploads_must_match_their_declaration(community: Community, tmp_path: Path) -> None:
     c = community
     media_id = c.reserve(BOB)
@@ -725,6 +755,29 @@ def test_chat_and_dm_files_expire_with_their_messages(community: Community, tmp_
     assert run(c.server).expired == 1  # the chat file, with the channel's 90 days
     gone = {name for name, m in files.items() if (HS1, m) not in c.server.api.media}
     assert gone == {"chat", "dm"}
+
+
+def test_the_files_of_a_channel_go_when_the_channel_is_deleted(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    for name, key in (("chat", "general"), ("group", "files")):
+        media_id = c.reserve(BOB)
+        claim = c.declare(BOB, media_id, 10, channel_key=key)["claim_id"]
+        upload(c.server, BOB, media_id, 10, tmp_path)
+        c.confirm(BOB, claim, c.rooms[key], c.send_file(BOB, c.rooms[key], media_id))
+        if name == "chat":
+            chat_file = media_id
+    # This server's last member leaves the channel: Synapse forgets its state, not the room.
+    general = c.server.api.room(c.rooms["general"])
+    state, general.state = general.state, {}
+    assert run(c.server).expired == 0
+    general.state = state
+    resolve(c.server.module.ctx.api._hs.get_pagination_handler().purge_room(general.room_id, True))
+    assert run(c.server).expired == 1
+    assert claim_of(c.server, chat_file) is None
+    assert (HS1, chat_file) not in c.server.api.media
+    assert usage(c, BOB) == (10, 10)
 
 
 def test_system_files_go_after_their_days(community: Community, tmp_path: Path) -> None:

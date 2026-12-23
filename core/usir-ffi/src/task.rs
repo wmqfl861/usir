@@ -78,7 +78,6 @@ pub(crate) struct TaskReporter {
     finished: bool,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "for the interface objects that start tasks"))]
 impl TaskReporter {
     pub(crate) fn new(shared: Arc<TaskShared>) -> Self {
         Self {
@@ -95,6 +94,7 @@ impl TaskReporter {
     }
 
     /// Whether the app asked the task to stop.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for operations that look between two steps"))]
     pub(crate) fn is_cancelled(&self) -> bool {
         *self.shared.cancelled.borrow()
     }
@@ -136,7 +136,6 @@ impl Drop for TaskReporter {
 }
 
 /// The error a task ends with when it stops after a cancel.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the interface objects that start tasks"))]
 pub(crate) fn cancelled_error() -> UsirError {
     UsirError::new(ErrorKind::Cancelled, codes::CANCELLED, "cancelled by the app")
 }

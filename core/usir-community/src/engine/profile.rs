@@ -14,11 +14,13 @@
 //! So a device looks over the rooms of a community when it hears of one that
 //! shows something else, and after every start, and writes what is not as
 //! it should be ([`Engine::tick`]). The device that set the nickname, or
-//! joined a room, does so at once. The others wait a few seconds, each its
-//! own time, so that mostly one of them does it for all; two that write the
-//! same make one event. A device that has to correct the same community
-//! again and again waits longer each time: a server that never shows what
-//! it was told would otherwise get no rest.
+//! joined a room, does so at once; in a channel that it joined without an
+//! invitation, right after the next sync, which brings what shows whose
+//! channel it is. The others wait a few seconds, each its own time, so that
+//! mostly one of them does it for all; two that write the same make one
+//! event. A device that has to correct the same community again and again
+//! waits longer each time: a server that never shows what it was told would
+//! otherwise get no rest.
 
 use super::manage::{Permission, text};
 use super::*;
@@ -237,17 +239,25 @@ impl Engine {
         followed.is_some_and(|f| f.profile.adopt(events::parse_profile(content)))
     }
 
-    /// The account's own member event in the space or a channel of it says
-    /// `content`.
-    pub(super) fn check_shown(&self, space: &RoomId, content: &Value) {
-        let off = {
-            let inner = self.lock();
-            let profile = inner.followed.get(space).map(|f| &f.profile);
-            profile.is_some_and(|p| p.is_off(content)) && membership(content) == Some(Membership::Join)
-        };
-        if off {
-            self.look_soon(space);
+    /// The account's own member event in `room`, the space or a channel of
+    /// it, says `content`.
+    pub(super) fn check_shown(&self, space: &RoomId, room: &RoomId, content: &Value) {
+        {
+            let now = self.clock.now();
+            let mut inner = self.lock();
+            let Some(f) = inner.followed.get_mut(space) else {
+                return;
+            };
+            if !f.profile.is_off(content) || membership(content) != Some(Membership::Join) {
+                return;
+            }
+            // This device joined it, and could not write it before the sync.
+            if f.profile.to_write.contains(room) {
+                f.look.by(now);
+                return;
+            }
         }
+        self.look_soon(space);
     }
 
     /// Asks the server what the account wants to show in a joined community,

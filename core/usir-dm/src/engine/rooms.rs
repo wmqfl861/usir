@@ -72,7 +72,7 @@ impl Core {
             | SyncItem::Knocked { .. }
             | SyncItem::State(_)
             | SyncItem::RoomAccountData { .. }
-            | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. }) => {}
+            | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
         }
     }
 
@@ -100,7 +100,7 @@ impl Core {
     /// of the channel's, and with the chat the user would leave the channel.
     pub async fn can_be_chat(&self, room: &RoomId, starter: &UserId, peer: &UserId) -> Option<bool> {
         let rule = self.deps.matrix.key_rule(room);
-        if matches!(rule, Some(KeyRule::Community | KeyRule::Unencrypted)) {
+        if matches!(rule, Some(KeyRule::Community { .. } | KeyRule::Unencrypted)) {
             return Some(false);
         }
         // Of a room that it is only invited to this phone knows few members.

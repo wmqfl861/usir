@@ -1036,9 +1036,11 @@ class LinkTarget_Web extends LinkTarget {
   const LinkTarget_Web({required this.url, required this.host}): super._();
   
 
-/// The address.
+/// The address as the browser reads it, in ASCII: what the app shows
+/// is what opens.
  final  String url;
-/// The host in it.
+/// The host in it. A name in letters that ASCII does not have begins
+/// with `xn--`, so one that only looks like another does not.
  final  String host;
 
 /// Create a copy of LinkTarget

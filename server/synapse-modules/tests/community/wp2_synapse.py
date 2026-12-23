@@ -123,8 +123,9 @@ def write_config(
 ) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
-    with open(directory / "signing.key", "w") as fh:
-        write_signing_keys(fh, [generate_signing_key("test")])
+    if not (directory / "signing.key").exists():  # the first start of this server
+        with open(directory / "signing.key", "w") as fh:
+            write_signing_keys(fh, [generate_signing_key("test")])
     log_config = {
         "version": 1,
         "formatters": {"plain": {"format": "%(asctime)s %(name)s %(levelname)s %(message)s"}},
@@ -192,8 +193,8 @@ def running(
     resources: tuple[str, ...] = ("client",),
     probes: tuple[str, ...] = (),
 ) -> Iterator[Synapse]:
-    """Synapse with this module configuration, until the block ends. ``probes`` are more
-    modules, of this directory."""
+    """Synapse with this module configuration, until the block ends. In a directory where it
+    ran before it goes on with what it had. ``probes`` are more modules, of this directory."""
     port = free_port()
     config = write_config(directory, port, tunables=tunables, resources=resources, probes=probes)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))

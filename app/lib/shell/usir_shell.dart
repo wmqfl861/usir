@@ -9,8 +9,10 @@ import '../features/backup/l10n/backup_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
+import '../features/directory/l10n/directory_localizations.dart';
 import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
+import '../features/measure/l10n/measure_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
@@ -132,9 +134,11 @@ class UsirFrame extends StatelessWidget {
     RecoveryLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
+    DirectoryLocalizations.delegate,
     ConversationLocalizations.delegate,
     MeLocalizations.delegate,
     ScanLocalizations.delegate,
+    MeasureLocalizations.delegate,
     SecurityLocalizations.delegate,
   ];
 

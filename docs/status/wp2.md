@@ -7,6 +7,18 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第二十批（第四阶段）：大社群和跨服务器的几处改进，多数是别的线程指出的。
+
+- 大社群里去掉一个频道，不再把里面的人一个个移出：先收回发言的权限，10 分钟后连同里面的人一起删，和解散社群时一样（ADR 0002 第 10 条，验证报告 04 的发现 16）。5000 人、30 个频道的社群里，去掉频道以后紧接着拉黑一个人，从 12 分钟降到 6.7 秒。没有接受的邀请、别的服务器上的副本和频道里的文件跟着处理。接口约定的说明一起改了，App 不用改。
+- 改名字、换头像不再被当成重新进社群（WP6 发现，发现 17）：自己退出过的频道不会又被拉回去，等待邀请的时间也不从头算。
+- 接受别的服务器的社群的邀请时，成员自己的服务器最多等 3 秒，等邀请成了房间的一部分再加入（`usir_synapse/community/crossings.py`，发现 18）。App 在邀请刚到时就接受，原来要走远程加入，5000 人的频道里要 7 到 12 秒，现在 2 秒。
+- 一台服务器补齐刚加入的大房间的那几秒里，它的人发的消息会压着不送出去，要等这台服务器上再有别的事；现在轮到了马上送（`usir_synapse/community/held_back.py`，发现 15）。
+- 事后从别的服务器补来的旧消息，清除够不到的，到期以后也抹掉内容（安全评审指出，验证报告 06 的发现 9）。
+- 读别的服务器的回答时加上大小上限，256 KiB（WP10 指出，#681）：社群的公开资料、互通的探测、有没有解散、邀请的签名。
+- 声明文件要排队时，后一个请求的日志原来丢掉了请求编号，改好了（WP10 指出）。
+- 服务器的版本说明加第 3 版（`server/deploy/RELEASES.md`），安全更新。#658 修好的漏洞写在第 2 版里（WP10 的 #688）。
+- 测试：验证报告里各条发现写明了回归测试。两台服务器上新增 4 个：`test_federation.py::test_a_message_sent_while_a_channel_is_completed_does_not_wait_for_the_next`、`test_whoever_accepts_an_invitation_at_once_waits_for_it_on_their_own_server`，`test_retention.py::test_removed_channels_go_on_both_servers_and_the_others_stay`、`test_messages_fetched_later_go_in_time_where_no_purge_gets_to_them`。
+
 第十九批（第四阶段）：别的服务器乱写消息的深度，也不能让我们提前删掉没到期的消息，或者让到期的一直留着。
 
 - 问题（自己复查时发现，验证报告 06 的发现 9）：Synapse 按深度清除房间的历史，深度由写消息的服务器自己填，收下时不核对。房间里任何一台服务器，私聊的对方也算，填得很深就让以后的消息永远清不掉，填得浅一点就让别人的新消息和旧的一起被删掉；不能发言的人发来的、没有收进历史的消息也做得到。
@@ -194,6 +206,17 @@
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。
 - Synapse 的任务调度偶尔让新排上的清除等到下一分钟才开始，两路并行之后没有再看到；每轮的日志记下耗时一秒以上的房间。
 - 申请结束的通知是尽力送达：服务器恰好在拒绝的那一刻重启会漏发，申请人之后新登录的设备收不到。App 照旧显示申请的时间，允许撤回或再申请。发送用到 Synapse 的内部对象（设备间消息处理器），升级 Synapse 时由 `test_synapse_community.py::test_refused_banned_and_dissolved_applications_are_told_to_the_applicant` 把关；Synapse 拆成多个进程时，要在负责设备间消息的进程上发。
+
+## 升级 Synapse 时要看的地方
+
+下面这些用到了 Synapse 的内部对象，或者换掉了它的函数，都对着 1.167.1 写。升级时先看它们在新版本里变了没有；测试能查到多少，写在后面。WP1 的总表在 [wp1.md](wp1.md) 的“下一步”第 11 条。
+
+- `community/restricted_joins.py` 换掉受限频道里找“谁能邀请”的两个方法，`community/withdrawals.py` 换掉撤回申请的一步，`community/crossings.py` 换掉改成员身份、请对方签邀请、给加入模板三步。真实 Synapse 上的 `tests/community/test_synapse_community.py` 跑得到前一个，后两个由每晚的 `tests/e2e/wp2/test_federation.py` 在两台服务器上跑。
+- `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
+- `community/held_back.py`：等在队列里的事件（通知器的 `pending_new_room_events`）和位置空出来时的回调。`test_a_message_waits_for_its_turn_and_no_longer` 查得到；上游改好以后，去掉这个文件它也该通过。
+- 读别的服务器的回答时的大小上限：联邦客户端的 `parser` 参数和 `JsonParser.MAX_RESPONSE_SIZE`（`community/answers.py`、`retention/existence.py`）。单元测试直接用 Synapse 的读取函数查。
+- `retention/history.py`：按深度和按到达顺序翻页、找清除的截止点、`expire_event`。真实 Synapse 上的 `tests/retention/test_synapse_retention.py` 查得到。上游哪天开始核对深度，这里可以简化。
+- `retention/purger.py`：房间版本 12 的房间 ID 就是建房事件的编号；建房者从那里读。
 
 ## 正在等什么
 

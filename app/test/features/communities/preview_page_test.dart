@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
@@ -48,6 +49,25 @@ void main() {
   );
 
   picture('preview_ask', page: linked);
+  // Opened from the search in the directory.
+  picture(
+    'preview_card',
+    of: () => TestCommunities(preview: previewOf(joinMode: JoinMode.open)),
+    page: CommunityPreviewPage.ofCard(
+      const DirectoryCard(
+        communityId: hiking,
+        serverName: elsewhere,
+        name: '周末爬山',
+        description: '每个周末走一条线，新手友好。集合时间和装备要求看群公告。',
+        category: 'outdoors',
+        tags: ['爬山', '新手友好', '云台山', '周末', '露营和徒步装备'],
+        lang: 'zh-Hans',
+        joinMode: JoinMode.open,
+        memberCount: 1200,
+        updatedAtMs: 0,
+      ),
+    ),
+  );
   picture(
     'preview_open',
     of: () => TestCommunities(preview: previewOf(joinMode: JoinMode.open)),

@@ -248,10 +248,28 @@ def test_a_channel_that_fills_gives_way_to_a_removal() -> None:
     )
 
 
+def test_a_join_that_broke_off_is_not_taken_for_one_that_was_made() -> None:
+    """Nothing would look at the next join of the user there, which is their own."""
+    server = start_server()
+    space_id, _ = with_members(server, 0)
+    broken: list[tuple[str, str]] = []
+
+    def breaks(_sender: str, target: str, room_id: str, change: str) -> bool:
+        if change != "join" or broken:
+            return False
+        broken.append((room_id, target))
+        return True
+
+    member_join(server, space_id, "dan")
+    server.api.membership_failures.append((breaks, RuntimeError("a fault")))
+    resolve(server.community.reconciler.run(space_id))
+    assert not server.community.reconciler.made_join(*broken[0])
+
+
 @pytest.mark.parametrize("ends", ["channel", "community"])
 def test_nobody_is_let_into_what_is_gone(ends: str) -> None:
     server = start_server()
-    space_id, members = with_members(server, 12)
+    space_id, _ = with_members(server, 12)
     before = server.api.room(space_id).content(ev.CHANNELS)
 
     def end() -> None:
@@ -265,8 +283,9 @@ def test_nobody_is_let_into_what_is_gone(ends: str) -> None:
     joined = at_join(server, 3, end)
     server.settle()
     assert len(joined) == 3
-    games = next(room for _, _, room, change in server.api.membership_calls[::-1])
-    assert all(server.api.room(games).membership(user) != "join" for user in members)
+    calls = server.api.membership_calls
+    games = next(room for _, _, room, change in calls[::-1] if change == "join")
+    assert server.api.room(games).members() == {SERVICE, *joined}
 
 
 def test_people_get_in_where_something_else_happens_all_the_time(

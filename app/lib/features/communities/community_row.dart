@@ -42,7 +42,18 @@ class CommunityRow extends StatelessWidget {
         if (state != null)
           Text(state, style: style.copyWith(color: colors.muted))
         else ...[
-          _About(community: community),
+          if (community.joinMode case final mode?)
+            JoinModeLine(
+              mode: mode,
+              before: community.role == CommunityRole.member
+                  ? null
+                  : roleText(context, community.role),
+            )
+          else
+            Text(
+              roleText(context, community.role),
+              style: style.copyWith(color: colors.muted),
+            ),
           for (final (text, tone) in _waiting(context))
             Text(text, style: style.copyWith(color: tone.ink(colors))),
         ],
@@ -72,40 +83,5 @@ class CommunityRow extends StatelessWidget {
       if (community.channels.any((c) => c.access is ChannelAccess_Waiting))
         (texts.communitiesHandover, Tone.info),
     ];
-  }
-}
-
-/// The user's role, if it is a special one, and whether the content is
-/// encrypted. It is never cut: whoever writes there has to know.
-class _About extends StatelessWidget {
-  const _About({required this.community});
-
-  final CommunityView community;
-
-  @override
-  Widget build(BuildContext context) {
-    final muted = UsirColors.of(context).muted;
-    final mode = community.joinMode;
-    return Text.rich(
-      TextSpan(
-        children: [
-          if (community.role != CommunityRole.member)
-            TextSpan(text: roleText(context, community.role)),
-          if (community.role != CommunityRole.member && mode != null)
-            const TextSpan(text: ' · '),
-          if (mode != null) ...[
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(end: 2),
-                child: Icon(mode.icon, size: 14, color: muted),
-              ),
-            ),
-            TextSpan(text: mode.mark(context)),
-          ],
-        ],
-      ),
-      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: muted),
-    );
   }
 }

@@ -4944,13 +4944,17 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "tokio",
+ "usir-community",
  "usir-core",
  "usir-matrix",
+ "usir-measure",
  "usir-p2p",
  "usir-platform",
+ "usir-security",
  "usir-store",
  "usir-testkit",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]
@@ -4971,6 +4975,29 @@ dependencies = [
  "usir-testkit",
  "usir-types",
  "zeroize",
+]
+
+[[package]]
+name = "usir-measure"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "usir-testkit",
+ "usir-types",
 ]
 
 [[package]]
@@ -5032,6 +5059,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "unicode-normalization",
+ "url",
  "usir-matrix",
  "usir-testkit",
  "usir-types",
@@ -5079,6 +5107,7 @@ dependencies = [
  "futures",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "uuid",
  "zeroize",
 ]

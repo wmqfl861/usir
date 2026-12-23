@@ -30,7 +30,8 @@ use usir_types::matrix::{
     StateEvent, ToDeviceReport,
 };
 use usir_types::{
-    ConversationId, CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, MessageId, RoomId, Timestamp, UserId,
+    ConversationId, CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, MessageId, RoomCreation, RoomId,
+    Timestamp, UserId,
 };
 
 use super::*;
@@ -242,6 +243,17 @@ impl Community {
         &self.rooms[key]
     }
 
+    /// The rule of its channels while they are encrypted.
+    fn encrypted_rule(&self) -> Option<KeyRule> {
+        let space = self.space.clone();
+        Some(KeyRule::Community { space })
+    }
+
+    /// [`Member::rules`] while they are encrypted.
+    fn encrypted_rules(&self) -> [Option<KeyRule>; 4] {
+        std::array::from_fn(|_| self.encrypted_rule())
+    }
+
     /// The reconciler joins a member of its own server to every channel.
     fn reconcile_join(&self, member: &UserId) {
         for room in self.rooms.values() {
@@ -305,7 +317,7 @@ impl Community {
             self.owner.invite(self.room(key), &member.id).await.unwrap();
         }
         member.settle().await;
-        assert_eq!(member.rules(self), ENCRYPTED);
+        assert_eq!(member.rules(self), self.encrypted_rules());
         member
     }
 
@@ -315,6 +327,7 @@ impl Community {
         self.owner.bootstrap_cross_signing().await.unwrap();
         let owner = Member::new(self, self.owner.clone(), Arc::new(MemoryArchive::new()), user("owner"));
         owner.engine.adopt(self.here()).await.unwrap();
+        owner.settle().await;
         owner
     }
 
@@ -323,6 +336,7 @@ impl Community {
     async fn owner_app_flaky(&self) -> (Member, Knobs) {
         let (owner, knobs) = self.flaky_admin(self.owner.clone(), "owner").await;
         owner.engine.adopt(self.here()).await.unwrap();
+        owner.settle().await;
         (owner, knobs)
     }
 
@@ -567,9 +581,7 @@ impl Member {
     }
 }
 
-/// [`Member::rules`] of an encrypted and of an open community, and before the
-/// engine starts.
-const ENCRYPTED: [Option<KeyRule>; 4] = [const { Some(KeyRule::Community) }; 4];
+/// [`Member::rules`] of an open community, and before the engine starts.
 const OPEN: [Option<KeyRule>; 4] = [const { Some(KeyRule::Unencrypted) }; 4];
 const UNSET: [Option<KeyRule>; 4] = [const { None }; 4];
 
@@ -917,11 +929,17 @@ impl MatrixGateway for Flaky {
         }
         self.inner.room_creator(room).await
     }
+    async fn room_creation(&self, room: &RoomId) -> usir_types::Result<Option<RoomCreation>> {
+        self.inner.room_creation(room).await
+    }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
             return Err(usir_types::UsirError::network("read members: timed out"));
         }
         self.inner.members(room).await
+    }
+    async fn complete_members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
+        self.inner.complete_members(room).await
     }
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> usir_types::Result<()> {
         self.inner.set_key_rule(room, rule).await
@@ -1165,7 +1183,7 @@ async fn an_approved_applicant_accepts_the_invitations_in_order() {
     carol.settle().await;
     for (key, ..) in CHANNELS {
         assert_eq!(carol.access(&c, key), full(), "{key}");
-        assert_eq!(carol.rule(&c, key), Some(KeyRule::Community), "{key}");
+        assert_eq!(carol.rule(&c, key), c.encrypted_rule(), "{key}");
     }
     assert_eq!(carol.engine.next_deadline(), None);
 }
@@ -1261,7 +1279,6 @@ async fn chat_channels_fall_back_after_24_hours_and_the_rest_wait() {
             },
             "{key}"
         );
-        assert_eq!(dave.rule(&c, key), Some(KeyRule::Community), "{key}");
     }
     // Group files never fall back.
     assert_eq!(
@@ -1287,6 +1304,9 @@ async fn chat_channels_fall_back_after_24_hours_and_the_rest_wait() {
             }
         }
     ));
+    for key in ["general", "talk"] {
+        assert_eq!(dave.rule(&c, key), c.encrypted_rule(), "{key}");
+    }
 }
 
 /// A member who waits for their channels, `localpart`, up to when the chats
@@ -1440,7 +1460,7 @@ async fn a_restart_reads_the_archive_and_sets_the_key_rules_again() {
     assert!(changed(&updates, &c.space));
     assert_eq!(erin.view(&c), before);
     for key in ["announcements", "files", "general"] {
-        assert_eq!(erin.rule(&c, key), Some(KeyRule::Community), "{key}");
+        assert_eq!(erin.rule(&c, key), c.encrypted_rule(), "{key}");
     }
     // Not in this channel, so no rule for it.
     assert_eq!(erin.rule(&c, "talk"), None);
@@ -1490,7 +1510,7 @@ async fn an_open_community_that_starts_to_ask_for_approval_gets_the_key_rules() 
     c.show_settings(settings("approval")).await;
     alice.settle().await;
     assert!(alice.shown_encrypted(&c));
-    assert_eq!(alice.rules(&c), ENCRYPTED);
+    assert_eq!(alice.rules(&c), c.encrypted_rules());
 }
 
 #[tokio::test]
@@ -1528,12 +1548,12 @@ async fn a_community_seen_encrypted_never_counts_as_open_again() {
     carol.engine.start().await.unwrap();
     assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
     assert!(carol.shown_encrypted(&c));
-    assert_eq!(carol.rules(&c), ENCRYPTED);
+    assert_eq!(carol.rules(&c), c.encrypted_rules());
     let news = c.create_channel("news").await;
     c.write_status(&[]).await;
     c.server.force_join(&news, &carol.id).unwrap();
     carol.settle().await;
-    assert_eq!(carol.client.key_rule(&news), Some(KeyRule::Community));
+    assert_eq!(carol.client.key_rule(&news), c.encrypted_rule());
 }
 
 #[tokio::test]
@@ -1551,7 +1571,7 @@ async fn a_community_that_took_an_application_counts_as_encrypted() {
     // The server joins the member to the channels, as in an open community.
     c.reconcile_join(&dave.id);
     dave.settle().await;
-    assert_eq!(dave.rules(&c), ENCRYPTED);
+    assert_eq!(dave.rules(&c), c.encrypted_rules());
 }
 
 #[tokio::test]
@@ -1582,7 +1602,7 @@ async fn a_channel_moved_into_an_open_community_stays_encrypted() {
 
     let carol = carol.restart(&c).await;
     carol.engine.start().await.unwrap();
-    assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community));
+    assert_eq!(carol.client.key_rule(&general), c.encrypted_rule());
 }
 
 /// The server hides the encryption of a community's channel, lists it in an
@@ -1607,7 +1627,7 @@ async fn a_server_that_changes_its_word_takes_no_channel_from_its_community() {
             }
         }
         carol.settle().await;
-        assert_eq!(carol.rules(&c), ENCRYPTED, "{case}");
+        assert_eq!(carol.rules(&c), c.encrypted_rules(), "{case}");
 
         let mut open = Community::by("other-service", c.server.clone(), c.clock.clone(), "open").await;
         c.server.force_join(&open.space, &carol.id).unwrap();
@@ -1627,7 +1647,7 @@ async fn a_server_that_changes_its_word_takes_no_channel_from_its_community() {
             carol.engine.start().await.unwrap();
             carol.settle().await;
         }
-        assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community), "{case}");
+        assert_eq!(carol.client.key_rule(&general), c.encrypted_rule(), "{case}");
         let text = json!({ "msgtype": "m.text", "body": "只给社群看" });
         let refused = carol.client.send_message(&general, "m.room.message", text).await;
         assert!(refused.is_err(), "{case}");
@@ -1892,7 +1912,7 @@ async fn leaving_a_community_leaves_no_other_ones_channel() {
             "{service}"
         );
         assert_eq!(bob.access(&c, "general"), full(), "{service}");
-        assert_eq!(bob.rules(&c), ENCRYPTED, "{service}");
+        assert_eq!(bob.rules(&c), c.encrypted_rules(), "{service}");
     }
 }
 
@@ -2091,7 +2111,7 @@ async fn who_created_a_channel_is_kept_whenever_it_becomes_known() {
         knobs.lie(c.room("talk"), "stranger");
         let bob = bob.restart_flaky(&c, &knobs).await;
         bob.engine.start().await.unwrap();
-        let rule = known.then_some(KeyRule::Community);
+        let rule = c.encrypted_rule().filter(|_| known);
         assert_eq!(bob.rule(&c, "talk"), rule);
         assert_eq!(
             bob.view(&c).channels.iter().filter(|v| v.room.is_some()).count(),
@@ -2149,7 +2169,7 @@ async fn an_open_communitys_channel_is_not_always_unencrypted() {
     let encryption = StateEvent::new("m.room.encryption", json!({ "algorithm": "m.megolm.v1.aes-sha2" }));
     c.service.send_state(c.room("general"), encryption).await.unwrap();
     bob.settle().await;
-    assert_eq!(bob.rule(&c, "general"), Some(KeyRule::Community));
+    assert_eq!(bob.rule(&c, "general"), c.encrypted_rule());
     assert_eq!(bob.rule(&c, "talk"), Some(KeyRule::Unencrypted));
 }
 
@@ -2197,7 +2217,7 @@ async fn a_channel_an_open_community_lists_as_well_stays_encrypted() {
             }
             carol.settle().await;
         }
-        assert_eq!(carol.client.key_rule(&news), Some(KeyRule::Community));
+        assert_eq!(carol.client.key_rule(&news), c.encrypted_rule());
 
         // The server takes it out of the community it belongs to.
         c.rooms.remove("news");
@@ -2208,7 +2228,7 @@ async fn a_channel_an_open_community_lists_as_well_stays_encrypted() {
             carol.engine.start().await.unwrap();
             assert_eq!(
                 carol.client.key_rule(&news),
-                Some(KeyRule::Community),
+                c.encrypted_rule(),
                 "restart {restart}; the open community sorts last: {open_last}, lists it first: {open_first}"
             );
         }
@@ -2258,7 +2278,7 @@ async fn an_old_record_does_not_let_the_encryption_be_forgotten() {
     carol.settle().await;
     for (key, room) in [("files", &files), ("talk", &talk)] {
         assert_eq!(carol.access(&open, key), full(), "{key}");
-        assert_eq!(carol.client.key_rule(room), Some(KeyRule::Community), "{key}");
+        assert_eq!(carol.client.key_rule(room), c.encrypted_rule(), "{key}");
     }
 }
 
@@ -2272,7 +2292,7 @@ async fn channels_count_as_encrypted_while_the_settings_cannot_be_read() {
     c.reconcile_join(&alice.id);
     alice.settle().await;
     assert_eq!(alice.view(&c).join_mode, None);
-    assert_eq!(alice.rules(&c), ENCRYPTED);
+    assert_eq!(alice.rules(&c), c.encrypted_rules());
 }
 
 #[tokio::test]
@@ -2295,7 +2315,7 @@ async fn a_restart_sets_the_key_rules_of_a_dissolved_community_too() {
     let erin = erin.restart(&c).await;
     assert_eq!(erin.rules(&c), UNSET);
     erin.engine.start().await.unwrap();
-    assert_eq!(erin.rules(&c), ENCRYPTED);
+    assert_eq!(erin.rules(&c), c.encrypted_rules());
 }
 
 #[tokio::test]
@@ -2427,6 +2447,7 @@ fn membership_event(c: &Community, member: &UserId, sender: &UserId, membership:
         origin_server_ts: c.clock.now(),
         content: json!({ "membership": membership }),
         encryption: EventEncryption::Plain,
+        replaces: None,
     })
 }
 
@@ -2516,6 +2537,7 @@ fn undone(c: &Community, member: &UserId, sender: &UserId, limit: &str, max: u32
             events::CAUSE_FIELD: { "v": 1, "event_id": "$join", "error": error },
         }),
         encryption: EventEncryption::Plain,
+        replaces: None,
     })
 }
 
@@ -2599,6 +2621,7 @@ async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
     bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
     bob.engine.leave(&c.space).await.unwrap();
     bob.settle().await;
 
@@ -2957,7 +2980,8 @@ async fn invitations_not_accepted_yet_survive_a_restart() {
     let carol = carol.restart(&c).await;
     carol.engine.start().await.unwrap();
     assert_eq!(carol.access(&c, "announcements"), full());
-    assert_eq!(carol.rule(&c, "announcements"), Some(KeyRule::Community));
+    carol.settle().await;
+    assert_eq!(carol.rule(&c, "announcements"), c.encrypted_rule());
 }
 
 #[tokio::test]
@@ -3022,7 +3046,7 @@ async fn an_approval_hands_over_the_history_of_every_channel() {
     for (key, event) in &earlier {
         assert_eq!(carol.access(&c, key), full(), "{key}");
         assert!(readable(&carol, c.room(key), event).await, "{key}");
-        assert_eq!(carol.rule(&c, key), Some(KeyRule::Community), "{key}");
+        assert_eq!(carol.rule(&c, key), c.encrypted_rule(), "{key}");
     }
     owner.settle().await;
     assert_eq!(owner.engine.applications(&c.space), Some(Vec::new()));
@@ -4212,6 +4236,7 @@ fn ban_of(c: &Community, applicant: &UserId, sender: &str, event_id: &str, ts: T
         origin_server_ts: ts,
         content: json!({ "membership": "ban", "reason": "发广告" }),
         encryption: EventEncryption::Plain,
+        replaces: None,
     })
 }
 

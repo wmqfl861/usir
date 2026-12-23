@@ -597,6 +597,7 @@ impl World {
                     sender_device: Some(self.phones[i].device.clone()),
                     sender_master_key: None,
                 },
+                replaces: None,
             };
             self.server.room[other(i)].push_back(Stored {
                 posted: self.now,

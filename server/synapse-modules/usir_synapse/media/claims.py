@@ -49,6 +49,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+# PreserveLoggingContext is not part of the stable module API (see common/router.py).
+from synapse.logging.context import PreserveLoggingContext
 from synapse.module_api import make_deferred_yieldable
 from synapse.module_api.errors import Codes, SynapseError
 from twisted.internet.defer import DeferredLock
@@ -188,7 +190,10 @@ class _UserLocks:
         try:
             return await f()
         finally:
-            lock.release()
+            # Whoever waits next goes on right here, in the log context of its own request,
+            # and leaves none behind.
+            with PreserveLoggingContext():
+                lock.release()
             if not lock.locked and not lock.waiting:
                 self._locks.pop(user_id, None)
 

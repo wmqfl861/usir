@@ -340,6 +340,8 @@ void main() {
     final mixed = check('${MockMnemonics.words(0).take(11).join(' ')} 山');
     expect(mixed.problem, MnemonicProblem.unknownWord);
     expect(mixed.words.last.known, isFalse);
+    // The list is that of most of the words, not of the first one.
+    expect(check('abov 山 水').words.map((w) => w.known), [false, true, true]);
     final repeated = check(List.filled(12, 'able').join(' '));
     expect(repeated.problem, MnemonicProblem.checksum);
 

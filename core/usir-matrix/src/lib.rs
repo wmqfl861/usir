@@ -110,3 +110,4 @@ pub mod selfcheck;
 mod stores;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
+pub use recovery::generate_recovery_key;
