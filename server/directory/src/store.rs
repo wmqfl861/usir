@@ -258,6 +258,18 @@ impl Store {
         &self.pool
     }
 
+    /// Whether the database's own log takes values from the statements of this service.
+    /// All of them are bound, so no statement holds one; but PostgreSQL explains errors
+    /// with them, in the lines DETAIL and CONTEXT: the key that exists already, or the
+    /// piece of JSON it could not store, which can be a reported message.
+    /// `log_error_verbosity = terse` leaves these lines out of everything it logs.
+    pub async fn logs_values(&self) -> Result<bool, sqlx::Error> {
+        let verbosity: String = sqlx::query_scalar("SELECT current_setting('log_error_verbosity')")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(verbosity != "terse")
+    }
+
     /// Applies the missing migrations and seeds the category list.
     pub async fn migrate(&self, now: i64) -> Result<(), sqlx::Error> {
         let mut tx = self.pool.begin().await?;

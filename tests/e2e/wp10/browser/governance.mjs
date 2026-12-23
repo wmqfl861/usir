@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The governance pages of the backend in a real browser, against hs1 of the dev
 // environment (AC12: banning, closing, quarantining and blocking each work once through
-// the backend; R10-06, R10-07, R03-15).
+// the backend; R10-05, R10-06, R10-07, R03-15).
 //
 //   tools/dev/env.sh up
 //   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
@@ -11,12 +11,15 @@
 // then deactivated, the other owns a community that is closed and uploads a file that
 // is quarantined, released and deleted. A third one, registered by email
 // (accounts.mjs), has a login passphrase, which the operator removes as for an owner
-// who forgot it. The operator signs in with a one-time link and works only in the
-// pages; beside them the accounts' own calls show what each step did: the suspended
-// account's message is refused and the restored one's goes through, the deactivated
-// account's token no longer works, the third account has no passphrase any more, the
-// closed community's owner is removed, the quarantined file is not served, the released
-// one is and the deleted one is gone. A domain made up for this run is blocked and
+// who forgot it, and posts two files in the community, which its owner reports: an
+// encrypted picture, and a web page that says it is a picture. The operator signs in
+// with a one-time link and works only in the pages; beside them the accounts' own calls
+// show what each step did: the suspended account's message is refused and the restored
+// one's goes through, the deactivated account's token no longer works, the third account
+// has no passphrase any more, the closed community's owner is removed, the quarantined
+// file is not served, the released one is and the deleted one is gone. The page decrypts
+// the reported picture and shows it, also once it is quarantined; the web page it only
+// saves, under a name that nothing opens. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The appeal period is set to 0 before the deactivation through a
 // second admin session, and put back however the run ends. The page of the governance
@@ -27,7 +30,8 @@
 // a Chromium to use instead of Playwright's own. Prints PASS or FAIL per check and ALL
 // PASS at the end; exits 1 on any failure.
 
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { registrar } from "./accounts.mjs";
 import { devServer, newLink, openLink } from "./server.mjs";
@@ -39,12 +43,14 @@ const COOKIE = "usir_admin_session";
 const GUARD = "/_usir/client/v1/auth/login_guard";
 const APPEAL = "governance.appeal_period_days";
 const WAIT_MS = 15_000;
-/** A 1x1 PNG, as tests/e2e/wp10/media.py uploads. */
+/** A red picture of 3x2 pixels: a browser that decodes it knows its size. */
 const PNG = Buffer.from(
-  "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
-    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "89504e470d0a1a0a0000000d494844520000000300000002080200000012" +
+    "16f14d000000104944415478da6338212707410c70160041000619d444ee190000000049454e44ae426082",
   "hex",
 );
+/** What a sender could pass off as a picture; it must never run in the operator's page. */
+const PAGE = Buffer.from("<!DOCTYPE html><script>window.top.__ran = true</script>");
 
 const results = [];
 function check(name, ok) {
@@ -59,11 +65,13 @@ function uniqueWord() {
   return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
 }
 
-/** A call to hs1; the answer's body is never printed, it can hold tokens. */
+/**
+ * A call to hs1; the answer's body is never printed, it can hold tokens. ``raw`` is the type
+ * of a body that is a file.
+ */
 async function call(method, path, { body, token, cookie, raw } = {}) {
   const headers = { Accept: "application/json" };
-  if (body !== undefined && !raw) headers["Content-Type"] = "application/json";
-  if (raw) headers["Content-Type"] = "image/png";
+  if (body !== undefined) headers["Content-Type"] = raw ?? "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   if (cookie) headers.Cookie = `${COOKIE}=${cookie}`;
   const answer = await fetch(HS1 + path, {
@@ -122,13 +130,48 @@ async function adminCookie() {
   throw new Error(`set-up step failed: admin session: http ${answer.status}`);
 }
 
-function message(user, room) {
-  return call("PUT", `/_matrix/client/v3/rooms/${q(room)}/send/m.room.message/t${Date.now()}`, {
-    body: { msgtype: "m.text", body: "governance check" },
+let sent = 0;
+function message(user, room, content = { msgtype: "m.text", body: "governance check" }) {
+  sent += 1;
+  const id = `t${Date.now()}.${sent}`;
+  return call("PUT", `/_matrix/client/v3/rooms/${q(room)}/send/m.room.message/${id}`, {
+    body: content,
     token: user.token,
   });
 }
 
+async function upload(user, file, type) {
+  const answer = await call("POST", "/_matrix/media/v3/upload", {
+    body: file,
+    raw: type,
+    token: user.token,
+  });
+  return need("upload", answer).content_uri;
+}
+
+/** ``file`` as an app uploads it in an encrypted chat; returns the `file` of its message. */
+async function uploadEncrypted(user, file) {
+  const key = randomBytes(32);
+  const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
+  const cipher = createCipheriv("aes-256-ctr", key, iv);
+  const stored = Buffer.concat([cipher.update(file), cipher.final()]);
+  const unpadded = (bytes) => bytes.toString("base64").replace(/=+$/, "");
+  return {
+    v: "v2",
+    url: await upload(user, stored, "application/octet-stream"),
+    key: {
+      kty: "oct",
+      alg: "A256CTR",
+      ext: true,
+      k: key.toString("base64url"),
+      key_ops: ["encrypt", "decrypt"],
+    },
+    iv: unpadded(iv),
+    hashes: { sha256: unpadded(createHash("sha256").update(stored).digest()) },
+  };
+}
+
+/** The status of an account's download, or "other bytes" when they are not the picture's. */
 async function download(user, mxc) {
   const [from, mediaId] = mxc.slice("mxc://".length).split("/");
   const answer = await fetch(`${HS1}/_matrix/client/v1/media/download/${from}/${mediaId}`, {
@@ -147,11 +190,12 @@ async function joined(user, room) {
   return answer.json.joined_rooms.includes(room) ? "joined" : "not joined";
 }
 
+/** What ``probe`` last gave: ``want``, by default anything but nothing, or it took too long. */
 async function eventually(probe, want, tries = 60) {
   let seen;
   for (let i = 0; i < tries; i += 1) {
     seen = await probe();
-    if (seen === want) break;
+    if (want === undefined ? seen : seen === want) break;
     await new Promise((done) => setTimeout(done, 500));
   }
   return seen;
@@ -173,6 +217,8 @@ const run = uniqueWord();
 const notes = {
   suspend: uniqueWord(),
   guard: uniqueWord(),
+  evidence: uniqueWord(),
+  resolution: uniqueWord(),
   quarantine: uniqueWord(),
   block: uniqueWord(),
 };
@@ -215,14 +261,37 @@ const space = need(
     token: owner.token,
   }),
 ).space_id;
-const mxc = need(
-  "upload",
-  await call("POST", "/_matrix/media/v3/upload?filename=dot.png", {
-    body: PNG,
-    raw: true,
+const mxc = await upload(owner, PNG, "image/png");
+
+// The two files that forgetful posts in the community, and the owner's report of them.
+const channel = await eventually(async () => {
+  const path = `/_matrix/client/v3/rooms/${q(space)}/state/org.usir.community.status`;
+  return (await call("GET", path, { token: owner.token })).json.channels?.general;
+});
+need("join", await call("POST", `/_matrix/client/v3/join/${q(space)}`, { token: forgetful.token }));
+await eventually(async () => (await joined(forgetful, channel)) === "joined");
+const encrypted = await uploadEncrypted(forgetful, PNG);
+const disguised = await upload(forgetful, PAGE, "image/png");
+const posted = [
+  { msgtype: "m.image", body: "dot.png", info: { mimetype: "image/png" }, file: encrypted },
+  { msgtype: "m.image", body: "cat.png", info: { mimetype: "image/png" }, url: disguised },
+];
+const events = [];
+for (const content of posted) {
+  events.push(need("post a file", await message(forgetful, channel, content)).event_id);
+}
+need(
+  "report",
+  await call("POST", "/_usir/client/v1/reports", {
+    body: {
+      v: 1,
+      target: { kind: "community", community: { server_name: "hs1.usir.test", space_id: space } },
+      reason: "harassment",
+      evidence: [{ type: "room", room_id: channel, event_ids: events }],
+    },
     token: owner.token,
   }),
-).content_uri;
+);
 
 const browser = await chromium.launch(
   process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
@@ -244,6 +313,7 @@ try {
   const requests = [];
   page.on("request", async (r) => {
     const url = new URL(r.url());
+    if (url.protocol === "blob:") return; // the page's own memory: a file it shows
     const entry = { method: r.method(), origin: url.origin, path: url.pathname };
     requests.push(entry);
     entry.authorization = (await r.allHeaders()).authorization ?? null;
@@ -350,6 +420,88 @@ try {
     "deleted after a confirmation, the file is gone",
     (await download(owner, mxc)) === 404 && (await quiet(page)),
   );
+
+  // -- a report: the files in its messages, seen in the page and nowhere else -----------
+  await open(page, "举报");
+  const report = page.locator("main ul.entries article.entry", { hasText: space });
+  await report.getByRole("button", { name: "查看详情", exact: true }).click();
+  await report.getByRole("button", { name: "查看证据内容", exact: true }).click();
+  await report.getByRole("button", { name: "查看", exact: true }).click();
+  const attached = report.locator(".evidence > ol > li .attachments > ul > li");
+  const [picture, notPicture] = [attached.nth(0), attached.nth(1)];
+  await notPicture.waitFor({ timeout: WAIT_MS });
+  const looks = () => requests.filter((r) => r.path.endsWith("/view")).length;
+  check(
+    "the evidence names the two files in the messages, and the page fetches neither by itself",
+    (await attached.count()) === 2 &&
+      (await picture.innerText()).includes(encrypted.url) &&
+      (await notPicture.innerText()).includes(disguised) &&
+      (await report.locator("img").count()) === 0 &&
+      looks() === 0,
+  );
+  const look = async (within) => {
+    await within.getByRole("button", { name: "查看内容", exact: true }).click();
+    await within.getByRole("button", { name: "收起", exact: true }).waitFor({ timeout: WAIT_MS });
+  };
+  /** Width and height of the picture shown, or why the browser shows none. */
+  const shown = (within) =>
+    within.locator("img").evaluate(async (img) => {
+      await img.decode();
+      return `${img.naturalWidth}x${img.naturalHeight}`;
+    });
+  /** The name and the bytes under which a file is saved. */
+  const save = async (within) => {
+    const [saved] = await Promise.all([
+      page.waitForEvent("download", { timeout: WAIT_MS }),
+      within.getByRole("link").click(),
+    ]);
+    return { name: saved.suggestedFilename(), bytes: readFileSync(await saved.path()) };
+  };
+  const nameOf = (uri, extension) => `${uri.split("/").at(-1)}.${extension}`;
+  await look(picture);
+  check(
+    "the encrypted picture is decrypted and shown in the page",
+    (await shown(picture)) === "3x2",
+  );
+  let saved = await save(picture);
+  check(
+    "it is saved as the picture it is, under the file's own ID",
+    saved.name === nameOf(encrypted.url, "png") && saved.bytes.equals(PNG),
+  );
+  await look(notPicture);
+  check(
+    "the web page that says it is a picture is not shown",
+    (await notPicture.getByText("不是后台认得的图片、声音或者视频").isVisible()) &&
+      (await notPicture.locator("img, audio, video, iframe, object, embed").count()) === 0,
+  );
+  saved = await save(notPicture);
+  check(
+    "it is saved under a name that nothing opens, and never ran",
+    saved.name === nameOf(disguised, "bin") &&
+      saved.bytes.equals(PAGE) &&
+      !(await page.evaluate(() => window.__ran)),
+  );
+  check(
+    "the reported picture is served to the members until the operator acts",
+    (await download(owner, encrypted.url)) === "other bytes",
+  );
+  await picture.getByRole("button", { name: "隔离", exact: true }).click();
+  await picture.locator("textarea").fill(notes.evidence);
+  await picture.getByRole("button", { name: "隔离", exact: true }).click();
+  await picture.getByText("已经隔离。").waitFor({ timeout: WAIT_MS });
+  await picture.getByRole("button", { name: "收起", exact: true }).click();
+  const put = await picture.locator("img").count();
+  await look(picture);
+  check(
+    "quarantined beside the message, the members no longer get it and the operator still does",
+    put === 0 && (await download(owner, encrypted.url)) === 404 && (await shown(picture)) === "3x2",
+  );
+  await report.getByRole("button", { name: "处理完", exact: true }).click();
+  await report.getByText("已经处理（在备注里写明做了什么）").click();
+  await report.locator("textarea").fill(notes.resolution);
+  await report.getByRole("button", { name: "确定", exact: true }).click();
+  await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
+  check("the report is resolved in the page, with a note", await quiet(page));
 
   // -- the community: closed; a community of nowhere blocked ahead of time -------------
   await open(page, "社群");
@@ -466,6 +618,18 @@ try {
   check(
     "and the removed login passphrase, with its account and the operator's note",
     removed.includes(forgetful.userId) && removed.includes(notes.guard),
+  );
+
+  await page.locator("main .filters select").selectOption("media");
+  await logEntries.first().getByText("查看文件的内容").waitFor({ timeout: WAIT_MS });
+  const onPicture = (await logEntries.allInnerTexts()).filter((s) => s.includes(encrypted.url));
+  check(
+    "filtered by files, it has each look at the reported picture, and the quarantine between them",
+    onPicture.length === 3 &&
+      ["查看文件的内容", "隔离文件", "查看文件的内容"].every((title, i) =>
+        onPicture[i].startsWith(title),
+      ) &&
+      onPicture[1].includes(notes.evidence),
   );
 
   // -- what the page did not do ------------------------------------------------------

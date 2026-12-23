@@ -16,6 +16,9 @@
 //!   account and its messages are lost;
 //! - we cannot bring them back either.
 //!
+//! The page for the backup adds what [`NewKey`] says about whoever gets hold
+//! of it.
+//!
 //! Signing up goes: [`AuthApi::create_key_identity`], the backup of the
 //! [`NewKey`] it gives, and [`AuthApi::register_key_identity`], which fails
 //! until that backup has been checked. When the app was closed in between,
@@ -37,7 +40,12 @@
 //!   check the server and the words; it never offers to register them, as
 //!   the 12 words of a wallet pass for a mnemonic too.
 //! - `USIR_AUTH_KEY_SUPERSEDED` (`Unauthorized`): the account has replaced
-//!   this key. The app asks for the newer words or key file.
+//!   this key. The app asks for the newer words or key file. It adds that
+//!   when the user never replaced it, somebody else did, who has taken the
+//!   account over, and that nobody can bring it back.
+//! - `USIR_SECURITY_CLOCK_WRONG` (`Conflict`): this phone's clock is more
+//!   than ten minutes away from the server's, which would not take what the
+//!   key signs. The app asks the user to have the phone set its time.
 //! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted. Its key
 //!   can never register again.
 
@@ -144,9 +152,13 @@ impl AuthApi {
         Err(self.no_key_identities_yet())
     }
 
-    /// Makes a key identity on this phone for a new account on `server`, the
-    /// name that `server_info` answered. Nothing is sent yet: the user first
-    /// makes a backup of the key. Fails with
+    /// Makes a key identity on this phone for a new account on `server`: the
+    /// name of the server that the user chose or typed, as `server_info`
+    /// found it to be right. What the key signs is for the server of this
+    /// name, so it must not be a name that only the server itself claims:
+    /// that server could use the signature to log in on another one.
+    ///
+    /// Nothing is sent yet: the user first makes a backup of the key. Fails with
     /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one waits
     /// ([`Self::unregistered_key_identity`]), and with
     /// `USIR_CLIENT_INVALID_INPUT` when `server` is not a server name in
@@ -196,9 +208,10 @@ impl AuthApi {
         Err(self.no_key_identities_yet())
     }
 
-    /// Logs in to a key identity on `server` with its 12 words, as the user
-    /// typed them, in either language. This never registers an account. An
-    /// account that is in use on another phone is taken over from it.
+    /// Logs in to a key identity on `server`, as with
+    /// [`Self::create_key_identity`], with its 12 words, as the user typed
+    /// them, in either language. This never registers an account. An account
+    /// that is in use on another phone is taken over from it.
     ///
     /// Then the core library fetches the account's keys on its own
     /// (`SecurityApi::security_state`), and the app offers what brings back

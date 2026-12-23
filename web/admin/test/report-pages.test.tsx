@@ -13,6 +13,7 @@ import {
   ADMIN_TEXT,
   COMMON_TEXT as C,
   EVIDENCE_LABELS,
+  FILE_TEXT as F,
   FAILURE_LABELS,
   failureLabel,
   formatTime,
@@ -298,6 +299,28 @@ describe("a report's details", () => {
     await called(server, "GET", REPORT, 2);
     await shows(R.viewed(formatTime(1_765_000_500_000)));
     expect(buttons()).not.toContain(R.showContent);
+  });
+
+  it("let the operator look at a file in the message, on a request of its own", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    const content = { msgtype: "m.image", body: "cat.jpg", url: "mxc://hs2.usir.test/Picture" };
+    server.answer("POST", `${REPORT}/decrypt`, 200, {
+      v: 1,
+      evidence: [{ ...report().evidence[0], event_type: "m.room.message", content }],
+    });
+    const ended = vi.fn();
+    show(server, ended);
+    await details(server);
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await shows(F.inMessage(1));
+    const view = `${API}/media/hs2.usir.test/Picture/view`;
+    expect(server.callsTo("POST", view)).toHaveLength(0);
+    server.answer("POST", view, 401, { errcode: "M_MISSING_TOKEN" });
+    click(button(F.show));
+    expect(await called(server, "POST", view)).toEqual({ v: 1 });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1));
   });
 
   it("forget the content once closed", async () => {

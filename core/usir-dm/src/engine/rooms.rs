@@ -37,7 +37,10 @@ impl Core {
             }
             SyncItem::ToDevice(event) => matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY),
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
-            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } => false,
+            SyncItem::Knocked { .. }
+            | SyncItem::Gap { .. }
+            | SyncItem::Gone { .. }
+            | SyncItem::RoomAccountData { .. } => false,
         }
     }
 
@@ -66,6 +69,8 @@ impl Core {
             }
             SyncItem::Invited { inviter: None, .. }
             | SyncItem::Knocked { .. }
+            | SyncItem::Gap { .. }
+            | SyncItem::Gone { .. }
             | SyncItem::State(_)
             | SyncItem::RoomAccountData { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. }) => {}

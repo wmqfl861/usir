@@ -33,8 +33,9 @@ never keeps users' IP addresses. So far:
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
   carried out by WP2's reconciler (``hooks.close_community``).
-- ``media``: quarantining files, this server's and its copies of other servers', and
-  deleting this server's, through the admin API (``hooks.media_deleted`` tells WP2).
+- ``media``: looking at and quarantining files, this server's and its copies of other
+  servers', and deleting this server's, through the admin API (``hooks.media_deleted``
+  tells WP2); ``files`` reads them from Synapse's media repository.
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
 - ``assertions``: on the official server, the short-lived signed assertions with which
@@ -92,6 +93,7 @@ from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
+from usir_synapse.governance.files import Files
 from usir_synapse.governance.guard import ServerGuard, creator_of
 from usir_synapse.governance.handover import ANNOUNCE_ROUTE as REPORT_ANNOUNCE_ROUTE
 from usir_synapse.governance.handover import PICKUP_ROUTE as REPORT_PICKUP_ROUTE
@@ -282,7 +284,9 @@ class Governance:
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
-        self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
+        self.media_admin = MediaAdmin(
+            ctx.admin, Files(ctx.api), ctx.hooks, self.log, ctx.api.server_name
+        )
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
         self.actions_admin = ActionsAdmin(self.log)

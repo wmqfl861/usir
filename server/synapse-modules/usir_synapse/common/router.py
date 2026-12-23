@@ -11,7 +11,9 @@ sub-package, and the development module, adds its routes here::
     router.add(Group.CLIENT, "POST", "/auth/challenge", handler, access=Access.NONE, owner="auth")
 
 Handlers receive a ``Call`` and return ``(status, json_dict)``; they raise ``UsirError``
-(or a Synapse error) to answer with an error. Errors use the Matrix structure.
+(or a Synapse error) to answer with an error. Errors use the Matrix structure. A handler
+whose answer is no JSON, such as a file, writes it to ``call.request``, finishes the
+request and returns ``None``.
 
 Synapse logs every request's method and path, and the message of every error. So no
 personal data (phone numbers, email addresses, codes, tokens) ever goes into a path, a
@@ -141,7 +143,9 @@ class Call:
         return _text(name, values[0]) if values else None
 
 
-Handler = Callable[[Call], Awaitable[tuple[int, dict[str, Any]]]]
+#: The status and the JSON of an answer; ``None`` when the handler wrote it itself.
+Answer = tuple[int, dict[str, Any]] | None
+Handler = Callable[[Call], Awaitable[Answer]]
 
 
 def _text(name: str, raw: bytes) -> str:
@@ -326,7 +330,7 @@ class Router:
             raise SynapseError(405, "method not allowed", Codes.UNRECOGNIZED)
         raise SynapseError(404, "unknown endpoint", Codes.UNRECOGNIZED)
 
-    async def dispatch(self, group: Group, request: SynapseRequest) -> tuple[int, dict[str, Any]]:
+    async def dispatch(self, group: Group, request: SynapseRequest) -> Answer:
         method = request.method.decode("ascii")
         if method == "HEAD":
             method = "GET"
@@ -460,7 +464,7 @@ class _GroupResource(DirectServeJsonResource):
         self._router = router
         self._group = group
 
-    async def _async_render(self, request: SynapseRequest) -> tuple[int, Any]:
+    async def _async_render(self, request: SynapseRequest) -> Answer:
         return await self._router.dispatch(self._group, request)
 
 

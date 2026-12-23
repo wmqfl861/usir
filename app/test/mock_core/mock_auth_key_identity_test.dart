@@ -35,6 +35,7 @@ void main() {
     final key = await _create(core);
     expect(key.userId(), startsWith('@k'));
     expect(key.userId(), endsWith(':$_server'));
+    expect(key.serverName(), _server);
     final words = await key.words();
     expect(words, hasLength(12));
     expect(await key.backedUp(), isFalse);

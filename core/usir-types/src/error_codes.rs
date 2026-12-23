@@ -109,6 +109,8 @@ pub const USIR_GOVERNANCE_COMMUNITY_BLOCKED: &str = "USIR_GOVERNANCE_COMMUNITY_B
 pub const USIR_GOVERNANCE_EVIDENCE_INVALID: &str = "USIR_GOVERNANCE_EVIDENCE_INVALID";
 /// governance (owner wp10), HTTP 409
 pub const USIR_GOVERNANCE_IS_LOCAL: &str = "USIR_GOVERNANCE_IS_LOCAL";
+/// governance (owner wp10), HTTP 404
+pub const USIR_GOVERNANCE_MEDIA_NOT_HELD: &str = "USIR_GOVERNANCE_MEDIA_NOT_HELD";
 /// governance (owner wp10), HTTP 409
 pub const USIR_GOVERNANCE_NOT_LOCAL: &str = "USIR_GOVERNANCE_NOT_LOCAL";
 /// governance (owner wp10), HTTP 409
@@ -471,6 +473,13 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_GOVERNANCE_IS_LOCAL,
         http: 409,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_MEDIA_NOT_HELD,
+        http: 404,
         params: &[],
         retry: false,
         via_callback: false,

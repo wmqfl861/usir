@@ -153,6 +153,9 @@ abstract final class UsirErrorCodes {
   /// governance (owner wp10), HTTP 409
   static const String governanceIsLocal = 'USIR_GOVERNANCE_IS_LOCAL';
 
+  /// governance (owner wp10), HTTP 404
+  static const String governanceMediaNotHeld = 'USIR_GOVERNANCE_MEDIA_NOT_HELD';
+
   /// governance (owner wp10), HTTP 409
   static const String governanceNotLocal = 'USIR_GOVERNANCE_NOT_LOCAL';
 
@@ -257,6 +260,7 @@ abstract final class UsirErrorCodes {
     governanceCommunityBlocked,
     governanceEvidenceInvalid,
     governanceIsLocal,
+    governanceMediaNotHeld,
     governanceNotLocal,
     governanceNotSuspended,
     governancePickupTokenInvalid,

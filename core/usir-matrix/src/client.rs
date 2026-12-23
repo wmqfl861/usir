@@ -18,9 +18,11 @@ use matrix_sdk::deserialized_responses::{
     ProcessedToDeviceEvent, RawAnySyncOrStrippedState, TimelineEvent, TimelineEventKind,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
+use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
+use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
@@ -59,8 +61,9 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
-    SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, GapPage, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, RoomListCheck,
+    Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes,
@@ -69,7 +72,7 @@ use usir_types::{
 
 use crate::convert::{self, Senders, SendingDevice, SessionSender};
 use crate::error::{http_error, join_error, sdk};
-use crate::history::{self, AfterPage, History};
+use crate::history::{self, AfterPage, Gap, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
@@ -186,7 +189,8 @@ pub struct MatrixClient {
     key_recipients: KeyRecipients,
     device_display_name: Option<String>,
     clock: Option<Arc<dyn Clock>>,
-    sync_lock: AsyncMutex<()>,
+    /// Held during a sync: one at a time.
+    room_list: AsyncMutex<RoomListCheck>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
@@ -236,7 +240,7 @@ impl MatrixClient {
             key_recipients: config.key_recipients,
             device_display_name: config.device_display_name,
             clock: config.clock,
-            sync_lock: AsyncMutex::new(()),
+            room_list: AsyncMutex::new(RoomListCheck::default()),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
             pause: stores.pause,
@@ -487,8 +491,18 @@ impl MatrixClient {
         Ok(value.and_then(StateStoreDataValue::into_sync_token))
     }
 
+    /// The rooms of `followed` that are not in the server's list of the
+    /// account's rooms; `None` when it gives no list.
+    async fn unlisted_rooms(&self, followed: &HashSet<OwnedRoomId>) -> Option<Vec<OwnedRoomId>> {
+        let response = self.client.send(joined_rooms::v3::Request::new()).await.ok()?;
+        let listed: HashSet<OwnedRoomId> = response.joined_rooms.into_iter().collect();
+        let mut unlisted: Vec<OwnedRoomId> = followed.difference(&listed).cloned().collect();
+        unlisted.sort();
+        Some(unlisted)
+    }
+
     /// Keeps, for later history invites, the gap of each joined room whose
-    /// timeline this sync limited ([`history::Gap`]): `since` is the token
+    /// timeline this sync limited ([`Gap`]): `since` is the token
     /// the sync started from.
     async fn note_gaps(&self, response: &SyncResponse, since: Option<String>) -> Result<()> {
         for (room, joined) in &response.rooms.joined {
@@ -496,7 +510,7 @@ impl MatrixClient {
             let (true, Some(prev_batch)) = (timeline.limited, &timeline.prev_batch) else {
                 continue;
             };
-            let gap = history::Gap {
+            let gap = Gap {
                 from: prev_batch.clone(),
                 to: since.clone(),
             };
@@ -552,7 +566,7 @@ impl MatrixClient {
                     AfterPage::Next(end) => (end, false),
                     AfterPage::Reached(end) => (end, true),
                 };
-                let left = history::Gap {
+                let left = Gap {
                     from: end,
                     to: current.to.clone(),
                 };
@@ -687,12 +701,9 @@ impl MatrixClient {
         }
     }
 
-    /// Whether `item` may reach callers: in a direct chat only the events of
-    /// the account itself and of the peer do.
-    fn passes_key_rule(&self, item: &SyncItem, own_user: &OwnedUserId) -> bool {
-        let (SyncItem::Timeline(event) | SyncItem::State(event)) = item else {
-            return true;
-        };
+    /// Whether `event` may reach callers: in a direct chat only those of the
+    /// account itself and of the peer do.
+    fn shows(&self, event: &RoomEvent, own_user: &OwnedUserId) -> bool {
         let Ok(room_id) = parse_room(&event.room_id) else {
             return true;
         };
@@ -942,15 +953,26 @@ impl MatrixGateway for MatrixClient {
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
-        let _one_at_a_time = self.sync_lock.lock().await;
+        let mut room_list = self.room_list.lock().await;
+        // Without a clock the time stands still: compared once.
+        let now = || self.history.now().unwrap_or(Timestamp::UNIX_EPOCH);
         let since = self.sync_token().await?;
-        let followed = self
+        let followed: HashSet<OwnedRoomId> = self
             .client
             .joined_rooms()
             .into_iter()
             .filter(|room| room.is_state_fully_synced())
             .map(|room| room.room_id().to_owned())
             .collect();
+        let unlisted = if room_list.is_due(now()) {
+            self.unlisted_rooms(&followed).await
+        } else {
+            None
+        };
+        let timeout = match &unlisted {
+            Some(rooms) if !rooms.is_empty() => Duration::ZERO,
+            _ => timeout,
+        };
         let response = self
             .client
             .sync_once(SyncSettings::default().timeout(timeout))
@@ -964,10 +986,25 @@ impl MatrixGateway for MatrixClient {
             .map(|(room, timeline)| (&**room, &*timeline.events))
             .collect();
         self.note_sessions_used(&timelines).await?;
-        self.note_gaps(&response, since).await?;
+        self.note_gaps(&response, since.clone()).await?;
         let senders = self.senders(&timelines, &response.to_device).await?;
-        let mut items = convert::sync_items(own_user.as_str(), &response, &followed, &senders);
-        items.retain(|item| self.passes_key_rule(item, &own_user));
+        let mut items = convert::sync_items(own_user.as_str(), &response, &followed, since.as_deref(), &senders);
+        items.retain(|item| match item {
+            SyncItem::Timeline(event) | SyncItem::State(event) => self.shows(event, &own_user),
+            _ => true,
+        });
+        for room in unlisted.iter().flatten() {
+            if rooms.iter_all_room_ids().any(|known| known == room) {
+                continue;
+            }
+            self.base
+                .room_left(room)
+                .await
+                .map_err(|e| UsirError::internal(format!("note that a room is gone: {e}")))?;
+            let room_id = RoomId::new(room.as_str());
+            items.push(SyncItem::Gone { room_id });
+        }
+        room_list.synced(now(), unlisted.is_some());
         items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
@@ -1081,7 +1118,21 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
-        self.room(room)?.leave().await.map_err(|e| sdk("leave", e))
+        let room = self.room(room)?;
+        match room.leave().await {
+            // Nothing is left to leave: the server has deleted the room. The
+            // SDK takes only a refusal as that.
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|answer| answer.status_code.as_u16() == 404) =>
+            {
+                self.base
+                    .room_left(room.room_id())
+                    .await
+                    .map_err(|e| UsirError::internal(format!("leave: {e}")))
+            }
+            left => left.map_err(|e| sdk("leave", e)),
+        }
     }
 
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
@@ -1173,7 +1224,7 @@ impl MatrixGateway for MatrixClient {
         let senders = self.senders(&timeline, &[]).await?;
         let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event, &senders)
             .ok_or_else(|| UsirError::internal("the server sent an event that cannot be read"))?;
-        if !self.passes_key_rule(&SyncItem::Timeline(event.clone()), &own_user) {
+        if !self.shows(&event, &own_user) {
             return Err(UsirError::new(
                 ErrorKind::NotFound,
                 codes::M_NOT_FOUND,
@@ -1181,6 +1232,41 @@ impl MatrixGateway for MatrixClient {
             ));
         }
         Ok(event)
+    }
+
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        let own_user = self.own_user()?;
+        let sdk_room = self.room(room)?;
+        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
+        let mut options = MessagesOptions::backward().from(gap.from.as_str());
+        options.to = gap.to.clone();
+        options.limit = u32::try_from(limit).unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE).into();
+        let page = sdk_room
+            .messages(options)
+            .await
+            .map_err(|e| match e.as_client_api_error() {
+                Some(answer) if answer.status_code.as_u16() == 400 => UsirError::new(
+                    ErrorKind::NotFound,
+                    matrix_codes::GAP_REFUSED,
+                    "the server does not take the gap any more",
+                ),
+                _ => sdk("fill a gap", e),
+            })?;
+        let timeline = [(sdk_room.room_id(), page.chunk.as_slice())];
+        self.note_sessions_used(&timeline).await?;
+        let senders = self.senders(&timeline, &[]).await?;
+        let room_id = sdk_room.room_id().to_owned();
+        let events = page.chunk.iter().rev();
+        let mut events: Vec<RoomEvent> = events
+            .filter_map(|event| convert::room_event(&room_id, event, &senders))
+            .collect();
+        // Nothing comes before the creation of the room.
+        let end = page
+            .end
+            .filter(|end| *end != gap.from && events.first().is_none_or(|event| event.event_type != "m.room.create"));
+        events.retain(|event| self.shows(event, &own_user));
+        let left = end.map(|from| Gap { from, to: gap.to }.to_text());
+        Ok(GapPage { events, left })
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {

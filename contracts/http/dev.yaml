@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C3: development login and the switch of the DM rules, only on development servers
-# (*.usir.test). Owner: WP1.
+# C3: development login, the switch of the DM rules and the deletion of a room, only on
+# development servers (*.usir.test). Owner: WP1.
 openapi: 3.1.0
 info:
   title: U社 development login
-  version: 0.2.1
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -12,11 +12,12 @@ info:
   x-usir-status: draft
   description: >
     Issues a login token directly, so client work packages can log in before WP1's
-    login methods exist, and switches the server's DM rules (usir_synapse.dm) for tests
-    that play a malicious operator or need rooms of any kind. The usir_synapse_dev
+    login methods exist, switches the server's DM rules (usir_synapse.dm) for tests
+    that play a malicious operator or need rooms of any kind, and deletes a room as the
+    reconciler does with the channels of a dissolved community. The usir_synapse_dev
     package refuses to load on servers whose name is not a development name, is not in
-    the release image, and the deployment self-check confirms that both paths return
-    404 there: a release server applies every DM rule.
+    the release image, and the deployment self-check confirms that the paths of the
+    login and of the switch return 404 there: a release server applies every DM rule.
 servers:
   - url: http://127.0.0.1:8008
 paths:
@@ -87,6 +88,39 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DmRules'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_DEV_BAD_REQUEST]
+  /_usir/client/v1/auth/dev/delete_room:
+    post:
+      operationId: devDeleteRoom
+      summary: Delete a room with everyone in it, telling nobody
+      description: >
+        What the server does with the channels of a dissolved community, minutes after
+        the dissolution. Any logged-in account may delete any room; one that is not
+        there is no error. The answer comes once the room is gone.
+      security: [{matrixAccessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [room_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+      responses:
+        '200':
+          description: The room is gone.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}

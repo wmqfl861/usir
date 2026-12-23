@@ -97,6 +97,8 @@ export const USIR_GOVERNANCE_COMMUNITY_BLOCKED = "USIR_GOVERNANCE_COMMUNITY_BLOC
 export const USIR_GOVERNANCE_EVIDENCE_INVALID = "USIR_GOVERNANCE_EVIDENCE_INVALID";
 /** governance (owner wp10), HTTP 409 */
 export const USIR_GOVERNANCE_IS_LOCAL = "USIR_GOVERNANCE_IS_LOCAL";
+/** governance (owner wp10), HTTP 404 */
+export const USIR_GOVERNANCE_MEDIA_NOT_HELD = "USIR_GOVERNANCE_MEDIA_NOT_HELD";
 /** governance (owner wp10), HTTP 409 */
 export const USIR_GOVERNANCE_NOT_LOCAL = "USIR_GOVERNANCE_NOT_LOCAL";
 /** governance (owner wp10), HTTP 409 */
@@ -181,6 +183,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_GOVERNANCE_COMMUNITY_BLOCKED: { http: 403, retry: false, viaCallback: true },
   USIR_GOVERNANCE_EVIDENCE_INVALID: { http: 400, retry: false, viaCallback: false },
   USIR_GOVERNANCE_IS_LOCAL: { http: 409, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_MEDIA_NOT_HELD: { http: 404, retry: false, viaCallback: false },
   USIR_GOVERNANCE_NOT_LOCAL: { http: 409, retry: false, viaCallback: false },
   USIR_GOVERNANCE_NOT_SUSPENDED: { http: 409, retry: false, viaCallback: false },
   USIR_GOVERNANCE_PICKUP_TOKEN_INVALID: { http: 403, retry: false, viaCallback: false },

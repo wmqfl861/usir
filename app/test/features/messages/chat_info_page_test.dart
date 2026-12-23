@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/features/messages/chat_info_page.dart';
+import 'package:usir_app/features/messages/private_chat_page.dart';
+
+import '../../support/page_goldens.dart';
+import 'pages.dart';
+
+const _page = ChatInfoPage(chatId: 'chat');
+
+void main() {
+  setUpGoldens();
+
+  pageGolden(
+    'chat_info',
+    page: () => _page,
+    core: () => signedIn(MockChatsApi(chats: [chatWith()])),
+  );
+
+  // "Hide IP" stays on although the server has no relay any more.
+  pageGolden(
+    'chat_info_no_relay',
+    page: () => _page,
+    core: () => signedIn(
+      MockChatsApi(
+        chats: [chatWith()],
+        relayAvailable: false,
+        hideIpByDefault: true,
+      ),
+    ),
+  );
+
+  pageGolden(
+    'chat_info_choose',
+    page: () => _page,
+    core: () => signedIn(MockChatsApi(chats: [chatWith()])),
+    act: (tester) => tapOn(tester, key('info.neverServer')),
+  );
+
+  // What stays on the phone is in the question (#575).
+  pageGolden(
+    'chat_info_delete',
+    page: () => _page,
+    core: () => signedIn(MockChatsApi(chats: [chatWith()])),
+    act: (tester) => tapOn(tester, key('info.delete')),
+  );
+
+  pageGolden(
+    'chat_info_read_only',
+    page: () => _page,
+    core: () => signedIn(
+      MockChatsApi(chats: [chatWith()]),
+      phase: SessionPhase.readOnly,
+    ),
+  );
+
+  pageGolden('chat_info_gone', page: () => _page);
+
+  pageGolden(
+    'chat_info_loading',
+    page: () => _page,
+    core: () => signedIn(SilentChats()),
+  );
+
+  testWidgets('each setting can be on, off or as the default', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()], hideIpByDefault: true);
+    await pumpPage(tester, signedIn(chats), _page);
+    expect(find.text('跟随默认：关'), findsOneWidget);
+    expect(find.text('跟随默认：开'), findsOneWidget);
+
+    await tapOn(tester, key('info.neverServer'));
+    await tapOn(tester, find.text('开'));
+    expect((await settingsOf(tester, chats)).neverServer, isTrue);
+    expect(find.text('开'), findsOneWidget);
+
+    await tapOn(tester, key('info.hideIp'));
+    await tapOn(tester, find.text('关'));
+    expect((await settingsOf(tester, chats)).hideIp, isFalse);
+
+    await tapOn(tester, key('info.hideIp'));
+    await tapOn(tester, find.text('跟随默认设置'));
+    expect((await settingsOf(tester, chats)).hideIp, isNull);
+    expect(find.text('跟随默认：开'), findsOneWidget);
+
+    // Closing the choice without one changes nothing.
+    await tapOn(tester, key('info.neverServer'));
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+    expect((await settingsOf(tester, chats)).neverServer, isTrue);
+  });
+
+  testWidgets('follows the default while it changes', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(tester, signedIn(chats), _page);
+    expect(find.text('跟随默认：关'), findsNWidgets(2));
+    chats.neverServerByDefault = true;
+    await settle(tester);
+    expect(find.text('跟随默认：开'), findsOneWidget);
+  });
+
+  testWidgets('without a relay "hide IP" cannot be turned on', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()], relayAvailable: false);
+    await pumpPage(tester, signedIn(chats), _page);
+    expect(find.text('你的服务器没有中继，不能隐藏 IP。'), findsOneWidget);
+    await tapOn(tester, key('info.hideIp'));
+    expect(find.text('关'), findsOneWidget);
+    expect(find.text('开'), findsNothing);
+  });
+
+  testWidgets('says why a setting was not changed', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('info.hideIp'));
+    // The relay goes while the user chooses.
+    chats.relayAvailable = false;
+    await tapOn(tester, find.text('开'));
+    expect(find.text('你的服务器没有中继，不能隐藏 IP。'), findsNWidgets(2));
+    expect((await settingsOf(tester, chats)).hideIp, isNull);
+  });
+
+  testWidgets('blocks and unblocks', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('info.block'));
+    expect(find.textContaining('对方不会知道'), findsOneWidget);
+    await tapOn(tester, agree);
+    expect(chats.blockedUserIds, {ada});
+    expect(key('info.block'), findsNothing);
+
+    await tapOn(tester, key('info.unblock'));
+    expect(chats.blockedUserIds, isEmpty);
+    expect(key('info.block'), findsOneWidget);
+  });
+
+  testWidgets('deleting says what goes and what stays', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(
+      tester,
+      signedIn(chats),
+      const PrivateChatPage(chatId: 'chat'),
+    );
+    await tapOn(tester, key('chat.info'));
+    await tapOn(tester, key('info.delete'));
+    for (final part in [
+      '聊天记录会从这部手机上删掉，找不回来。',
+      '对方会看到你退出了。',
+      '手机和以后的备份里仍留着对方的账号 ID 和身份密钥，不留消息。',
+    ]) {
+      expect(find.textContaining(part), findsOneWidget, reason: part);
+    }
+    await tapOn(tester, refuse);
+    expect(chats.chats, hasLength(1));
+
+    await tapOn(tester, key('info.delete'));
+    await tapOn(tester, agree);
+    expect(chats.chats, isEmpty);
+    // The page of the chat closes with the details.
+    expect(belowPage, findsOneWidget);
+    expect(find.text('已删除'), findsOneWidget);
+  });
+
+  testWidgets('after the peer left, deleting tells them nothing', (
+    tester,
+  ) async {
+    final chats = MockChatsApi(chats: [chatWith(state: ChatState.peerLeft)]);
+    await pumpPage(tester, signedIn(chats), _page);
+    expect(key('info.neverServer'), findsNothing);
+    await tapOn(tester, key('info.delete'));
+    expect(find.textContaining('聊天记录会从这部手机上删掉'), findsOneWidget);
+    expect(find.textContaining('对方会看到你退出了'), findsNothing);
+  });
+
+  testWidgets('changes nothing while the account can only be read', (
+    tester,
+  ) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(
+      tester,
+      signedIn(chats, phase: SessionPhase.readOnly),
+      _page,
+    );
+    for (final row in ['neverServer', 'hideIp', 'block', 'delete']) {
+      await tapOn(tester, key('info.$row'));
+      expect(agree, findsNothing, reason: row);
+      expect(find.text('跟随默认设置'), findsNothing, reason: row);
+    }
+  });
+}

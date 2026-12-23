@@ -204,6 +204,32 @@ nav section h2 {
   border-left: 4px solid #c27c0e;
 }
 
+.attachments ul {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachments li {
+  padding-left: 0.75rem;
+  border-left: 3px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+/* The whole of a reported picture fits on the screen, with its buttons. */
+.look img,
+.look video {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+}
+
+.look audio {
+  display: block;
+  width: min(100%, 30rem);
+}
+
 .note-form fieldset {
   display: grid;
   gap: 0.25rem;

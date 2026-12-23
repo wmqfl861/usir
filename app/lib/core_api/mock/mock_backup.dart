@@ -81,7 +81,8 @@ abstract final class MockBackupErrors {
     message: 'the phones do not reach each other (mock core)',
   );
 
-  /// The other phone is not the account's old one, or the numbers differ.
+  /// The other phone is not the account's old one, or the digits were wrong
+  /// too often.
   static const migrationRefused = UsirError(
     kind: ErrorKind.conflict,
     code: 'USIR_BACKUP_MIGRATION_REFUSED',
@@ -312,7 +313,9 @@ class MockBackupFile with MockOpaque implements BackupFile {
     return _api._transfer(() {
       if (file.damaged && !acceptDamaged) throw MockBackupErrors.damaged;
       if (info().origin == BackupOrigin.own) {
-        _api.phone.updateSecurity(encryption: EncryptionState.ready);
+        _api.phone
+          ..updateSecurity(encryption: EncryptionState.ready)
+          ..settle({SecurityAlert.keyHistoryMissing});
       }
       return file.report;
     });
@@ -397,13 +400,18 @@ class MockMigration with MockOpaque implements Migration {
              state is MigrationState_Done || state is MigrationState_Failed,
        );
 
-  /// Whether this phone is the new one, which shows the QR code and asks
-  /// the user about the numbers.
+  /// How often the user can type the digits.
+  static const tries = 3;
+
+  /// Whether this phone is the new one, which shows the QR code and asks for
+  /// the digits that the old one shows.
   final bool isNewPhone;
 
   final MockProgression<MigrationState> _states;
   final void Function() _onDone;
   int _codes = 1;
+  String? _digits;
+  int _wrong = 0;
 
   /// Where it stands.
   MigrationState get state => _states.value;
@@ -422,16 +430,15 @@ class MockMigration with MockOpaque implements Migration {
     if (isNewPhone) _states.value = _qrCode(++_codes);
   }
 
-  /// The two phones find each other. With a regular account both then show
-  /// [digits].
+  /// The two phones find each other. With a regular account the old one then
+  /// shows [digits], and the new one asks for them.
   void connect({String? digits}) {
     _states.value = const MigrationState.connecting();
-    if (digits != null) {
-      _states.value = MigrationState.compareNumbers(
-        digits: digits,
-        ask: isNewPhone,
-      );
-    }
+    if (digits == null) return;
+    _digits = digits;
+    _states.value = isNewPhone
+        ? const MigrationState.enterNumbers()
+        : MigrationState.showNumbers(digits: digits);
   }
 
   /// How far the data is on its way.
@@ -451,16 +458,17 @@ class MockMigration with MockOpaque implements Migration {
   Stream<MigrationState> states() => _states.stream();
 
   @override
-  Future<void> confirmNumbers({required bool same}) async {
-    if (state case MigrationState_CompareNumbers(ask: true)) {
-      if (same) {
-        report(TaskProgress(done: BigInt.zero, stage: 'keys'));
-      } else {
-        finish(error: MockBackupErrors.migrationRefused);
-      }
-    } else {
+  Future<bool> enterNumbers({required String digits}) async {
+    final typed = digits.replaceAll(RegExp(r'\D'), '');
+    if (state is! MigrationState_EnterNumbers || typed.length != 6) {
       throw MockErrors.invalidInput;
     }
+    if (typed == _digits) {
+      report(TaskProgress(done: BigInt.zero, stage: 'keys'));
+      return true;
+    }
+    if (++_wrong == tries) finish(error: MockBackupErrors.migrationRefused);
+    return false;
   }
 
   @override

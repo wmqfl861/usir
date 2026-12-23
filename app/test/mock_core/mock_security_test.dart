@@ -67,15 +67,19 @@ void main() {
     expect(await security.ownLink().first, const OwnLink(showQrCode: false));
   });
 
-  test('only the alert that asks for nothing goes away when read', () async {
+  test('only the alerts that ask for nothing go away when read', () async {
     final core = MockUsirApp(phone: MockPhone.keyIdentity());
-    core.phone.updateSecurity(
-      alerts: [SecurityAlert.keyLeaked, SecurityAlert.oldKeyUsed],
-    );
+    core.phone.updateSecurity(alerts: SecurityAlert.values);
     for (final alert in SecurityAlert.values) {
       await core.security().dismissAlert(alert: alert);
     }
-    expect(core.phone.security.value.alerts, [SecurityAlert.keyLeaked]);
+    expect(core.phone.security.value.alerts, [
+      SecurityAlert.keyLeaked,
+      SecurityAlert.identityReplaced,
+      SecurityAlert.keyHistoryMissing,
+      SecurityAlert.keyUnreadable,
+      SecurityAlert.updateNeeded,
+    ]);
   });
 
   test('the QR code is not shown while its key is in doubt', () async {
@@ -336,7 +340,10 @@ void main() {
     const contact = ContactRef.member(communityId: 'reading', memberId: 'm1');
     ContactIdentity changed(String shown) => ContactIdentity(
       kind: AccountKind.regular,
-      state: const ContactIdentityState.changed(change: IdentityChange.reset),
+      state: const ContactIdentityState.changed(
+        change: IdentityChange.reset(),
+        wasVerifiedInPerson: true,
+      ),
       verifiedInPerson: false,
       linkMismatch: false,
       shown: shown,
@@ -406,7 +413,15 @@ void main() {
         security.checkMnemonicBackup(mnemonic: MockMnemonics.text(key));
     expect(await words(2), KeyBackupCheck.current);
     expect(await words(1), KeyBackupCheck.earlier);
-    expect(await words(3), KeyBackupCheck.other);
+    expect(await words(0), KeyBackupCheck.other);
+
+    // The backup of the new key is good before it is in place.
+    final next = await security.prepareKeyReplacement(
+      language: MnemonicLanguage.english,
+    ) as MockNewKey;
+    expect(await words(next.key), KeyBackupCheck.next);
+    expect(await words(2), KeyBackupCheck.current);
+    await next.saveKeyFile(path: '/tmp/next', password: _password);
     await expectLater(
       security.checkMnemonicBackup(mnemonic: 'able'),
       _throwsUsir('USIR_SECURITY_MNEMONIC_WORD_COUNT', ErrorKind.invalidInput),
@@ -416,6 +431,7 @@ void main() {
     Future<KeyBackupCheck> file(String path) =>
         security.checkKeyFile(path: path, password: _password);
     expect(await file('/tmp/key'), KeyBackupCheck.current);
+    expect(await file('/tmp/next'), KeyBackupCheck.next);
     await expectLater(file('/tmp/none'), _throwsNotFound);
 
     final regular = MockUsirApp(phone: MockPhone.regular()).security();
