@@ -148,6 +148,11 @@ pub struct ErrorParams {
     /// The largest file that the server takes (`USIR_MEDIA_TOO_LARGE`), in
     /// bytes.
     pub max_bytes: Option<i64>,
+    /// `Some(true)` with `M_UNKNOWN_TOKEN` when only what the device was
+    /// logged in with has ended and the server still has the device: the
+    /// operator had everybody log in again. Matrix's own, so not in the
+    /// registry.
+    pub soft_logout: Option<bool>,
 }
 
 impl ErrorParams {
@@ -168,6 +173,7 @@ impl ErrorParams {
             limit_bytes: number("limit_bytes"),
             used_bytes: number("used_bytes"),
             max_bytes: number("max_bytes"),
+            soft_logout: (fields.get("soft_logout") == Some(&Value::Bool(true))).then_some(true),
         }
     }
 }
@@ -284,6 +290,12 @@ impl UsirError {
     /// There is no logged-in session.
     pub fn no_session() -> Self {
         Self::new(ErrorKind::Unauthorized, codes::NO_SESSION, "not logged in")
+    }
+
+    /// The server answered that this device's login is over
+    /// (`M_UNKNOWN_TOKEN`).
+    pub fn is_login_over(&self) -> bool {
+        self.code == codes::M_UNKNOWN_TOKEN
     }
 
     /// Whether retrying the same request later can succeed.
@@ -435,6 +447,31 @@ mod tests {
                 assert!(known, "{}: {name}", info.code);
             }
         }
+    }
+
+    #[test]
+    fn a_login_that_is_over_says_whether_the_device_is_left() {
+        let soft = |fields| {
+            let error = answer(401, fields);
+            assert!(error.is_login_over());
+            error.params.and_then(|params| params.soft_logout)
+        };
+        assert_eq!(
+            soft(json!({ "errcode": "M_UNKNOWN_TOKEN", "soft_logout": true })),
+            Some(true)
+        );
+        assert_eq!(
+            soft(json!({ "errcode": "M_UNKNOWN_TOKEN", "soft_logout": false })),
+            None
+        );
+        assert_eq!(
+            soft(json!({ "errcode": "M_UNKNOWN_TOKEN", "soft_logout": "yes" })),
+            None
+        );
+        assert_eq!(soft(json!({ "errcode": "M_UNKNOWN_TOKEN" })), None);
+        let other = answer(401, json!({ "errcode": "USIR_AUTH_LOGIN_GUARD_REQUIRED" }));
+        assert!(!other.is_login_over());
+        assert!(!UsirError::no_session().is_login_over());
     }
 
     #[test]

@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use usir_types::ErrorParams;
+
 use super::*;
 
 /// An unused login token.
@@ -15,6 +17,14 @@ pub(super) struct Grant {
     /// Logging in takes the account over from the device it is on. Not so
     /// for [`FakeMatrix::login_token`], as for the development login.
     pub(super) takes_over: bool,
+}
+
+/// What an access token is for.
+pub(super) struct Login {
+    pub(super) user: UserId,
+    pub(super) device: DeviceId,
+    /// The token has ended, and the device is still there.
+    pub(super) expired: bool,
 }
 
 /// A takeover that is under way.
@@ -79,12 +89,24 @@ impl Server {
 
     /// Logs out the devices of `user` that `over` picks: they are gone, and
     /// their access tokens with them.
-    fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
+    pub(super) fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
         if let Some(account) = self.accounts.get_mut(user) {
             account.devices.retain(|device, _| !over(device));
         }
         self.access_tokens
-            .retain(|_, (owner, device)| owner != user || !over(device));
+            .retain(|_, login| login.user != *user || !over(&login.device));
+    }
+
+    /// The account and the device that `access_token` lets in.
+    pub(super) fn device_of(&self, access_token: &str) -> Result<(UserId, DeviceId)> {
+        match self.access_tokens.get(access_token) {
+            None => Err(unknown_token()),
+            Some(login) if login.expired => Err(unknown_token().with_params(ErrorParams {
+                soft_logout: Some(true),
+                ..ErrorParams::default()
+            })),
+            Some(login) => Ok((login.user.clone(), login.device.clone())),
+        }
     }
 }
 
@@ -119,12 +141,18 @@ impl FakeMatrix {
 
     /// The device that `access_token` belongs to.
     pub(crate) fn device_of(&self, access_token: &str) -> Result<(UserId, DeviceId)> {
-        let server = self.lock();
-        server
-            .access_tokens
-            .get(access_token)
-            .cloned()
-            .ok_or_else(unknown_token)
+        self.lock().device_of(access_token)
+    }
+
+    /// Test control: the operator has every device of `user` log in again
+    /// (`logout-all` in `server/deploy/`). What they are logged in with has
+    /// ended, and the devices are still there.
+    pub fn expire_logins(&self, user: &UserId) {
+        let mut server = self.lock();
+        let logins = server.access_tokens.values_mut();
+        logins
+            .filter(|login| login.user == *user)
+            .for_each(|login| login.expired = true);
     }
 
     pub(crate) fn takeover(&self, user: &UserId) -> Option<PendingTakeover> {

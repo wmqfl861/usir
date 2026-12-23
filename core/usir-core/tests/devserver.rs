@@ -23,11 +23,11 @@ use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::seed::{IdentityKey, IdentitySeed};
 use usir_security::{account_id, b64, declaration, key_login, key_reauth, oidc_nonce, rotation_proof};
 use usir_testkit::devlogin::DevServer;
-use usir_testkit::server_api::conformance::{NewDevice, ServerHarness, TestKey, TokenNonce};
+use usir_testkit::server_api::conformance::{ServerHarness, TestKey, TokenNonce};
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::M_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
-use usir_types::matrix::Session;
+use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
     LoginResult, LoginService, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
@@ -148,12 +148,12 @@ impl ServerHarness for SynapseHarness {
         self.open(Some(&session.access_token))
     }
 
-    async fn device(&self) -> NewDevice {
+    async fn device(&self) -> Device {
         let store = tempfile::tempdir().expect("a directory");
         let config = MatrixConfig::new(&self.address.url, store.path()).with_clock(Arc::new(SystemClock));
         let client = MatrixClient::new(config, &[7u8; 32]).await.expect("open the client");
         self.stores.lock().unwrap().push(store);
-        NewDevice::new(Arc::new(client))
+        Device::new(Arc::new(client))
     }
 
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer {

@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! [`Account`]: the account on this phone. It keeps the account's data
+//! together, says where the account stands ([`State`]), and is the only one
+//! that changes that: when a login has succeeded, when a takeover ends, when
+//! the user logs out, and when the server does not take this phone any more.
+//!
+//! A phone has one account at a time. `places` says where its data lies and
+//! why the app can be stopped at any moment; `file` says which account it is.
+//! `docs/adr/0023-account-on-the-phone.md` has the reasons.
+//!
+//! What the user does deletes data. What a server says deletes none: its word
+//! only ends the login, and the messages stay, to read, until the user
+//! decides. The one exception is a phone that was taking an account over which
+//! it did not have before.
+
+mod device;
+mod enter;
+mod file;
+mod leave;
+mod places;
+mod takeover;
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tokio::runtime::Handle;
+use tokio::sync::{Mutex, Notify, watch};
+use usir_store::SqlArchive;
+use usir_types::archive::codes as archive_codes;
+use usir_types::matrix::{Device, Devices};
+use usir_types::server_api::{LoginResult, ServerAddress};
+use usir_types::{Archive, Clock, DeviceId, Result, Rng, SecretStore, ServerApi, Servers, UserId, UsirError};
+
+use self::file::AccountFile;
+use self::places::{Kind, Place, Places};
+pub(crate) use self::places::{blocking, replace};
+
+/// The setting that has the [`LoginIdentity`]. It stays on this phone.
+const LOGIN_IDENTITY: &str = "device.login_identity";
+
+/// What an [`Account`] is made of.
+pub struct Parts {
+    /// The app's data directory, which exists.
+    pub data_dir: PathBuf,
+    /// Where servers are found.
+    pub servers: Arc<dyn Servers>,
+    /// Where devices come from.
+    pub devices: Arc<dyn Devices>,
+    /// The phone's secure storage.
+    pub secrets: Arc<dyn SecretStore>,
+    /// The clock.
+    pub clock: Arc<dyn Clock>,
+    /// Random numbers.
+    pub rng: Arc<dyn Rng>,
+}
+
+/// Where the account stands (C1 `SessionPhase`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// There is none.
+    SignedOut,
+    /// Logged in.
+    SignedIn,
+    /// Logged in, and another phone has the account until the takeover is
+    /// completed.
+    TakeoverPending,
+    /// Its messages are here to read, and the login is over.
+    ReadOnly,
+    /// It is here, and its archive cannot be opened.
+    ArchiveUnavailable,
+}
+
+/// Why the account cannot be used, or not as it was (C1 `SessionReason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// The user logged out and kept the messages.
+    LoggedOut,
+    /// The user has to log in once more, and goes on as the same phone: the
+    /// server has everybody do that, or what this phone was logged in with is
+    /// damaged.
+    LogInAgain,
+    /// The server does not know this phone any more.
+    DeviceGone,
+    /// The account has been deleted.
+    AccountDeleted,
+    /// This phone was taking the account over, and that came to nothing.
+    TakeoverEnded,
+    /// The archive is here, and its key is not.
+    #[serde(skip)]
+    ArchiveKeyMissing,
+    /// The archive is damaged, or `account.json` is.
+    #[serde(skip)]
+    ArchiveDamaged,
+    /// A newer version of the app wrote one of the two.
+    #[serde(skip)]
+    ArchiveTooNew,
+}
+
+/// The account as it is now, and what is open of it.
+#[derive(Clone)]
+pub struct State {
+    /// Where it stands.
+    pub phase: Phase,
+    /// What there is to explain about that.
+    pub reason: Option<Reason>,
+    /// Which account it is. Also known when its archive cannot be opened,
+    /// unless `account.json` itself is damaged.
+    pub account: Option<Known>,
+    /// Its archive, when it is open.
+    pub archive: Option<Arc<SqlArchive>>,
+    /// What this phone is logged in with, while it is.
+    pub login: Option<Login>,
+}
+
+/// An account and its server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// The server.
+    pub server: ServerAddress,
+    /// The account.
+    pub user_id: UserId,
+}
+
+/// A login of this phone: it holds as long as [`State::login`] has it.
+#[derive(Clone)]
+pub struct Login {
+    /// The device that this phone is.
+    pub device_id: DeviceId,
+    /// That device.
+    pub device: Device,
+    /// The modules of the account's server, for this device.
+    pub server: Arc<dyn ServerApi>,
+}
+
+impl State {
+    fn signed_out(reason: Option<Reason>) -> Self {
+        Self {
+            phase: Phase::SignedOut,
+            reason,
+            account: None,
+            archive: None,
+            login: None,
+        }
+    }
+
+    fn unavailable(account: Option<Known>, reason: Reason) -> Self {
+        Self {
+            phase: Phase::ArchiveUnavailable,
+            reason: Some(reason),
+            account,
+            archive: None,
+            login: None,
+        }
+    }
+
+    /// The same account with its login over.
+    fn read_only(self, reason: Reason) -> Self {
+        Self {
+            phase: Phase::ReadOnly,
+            reason: Some(reason),
+            login: None,
+            ..self
+        }
+    }
+
+    /// Whether this phone is logged in as `device`.
+    fn is_logged_in_as(&self, device: &DeviceId) -> bool {
+        self.login.as_ref().is_some_and(|login| login.device_id == *device)
+    }
+}
+
+/// How an account logs in (C1 `LoginIdentity`). Only this phone knows: the
+/// server keeps no address, but a keyed hash of it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum LoginIdentity {
+    /// With codes sent to an email address.
+    Email {
+        /// The address.
+        address: String,
+    },
+    /// With codes sent to a phone number.
+    Phone {
+        /// The number, `+` and the digits.
+        number: String,
+    },
+    /// With a Google account.
+    Google {
+        /// Its address, if Google gave one.
+        email: Option<String>,
+    },
+    /// With an Apple account.
+    Apple {
+        /// The address that Apple gave for it, if any.
+        email: Option<String>,
+    },
+    /// With the key of a key identity.
+    Key,
+}
+
+impl fmt::Debug for LoginIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Email { .. } => "LoginIdentity::Email(<hidden>)",
+            Self::Phone { .. } => "LoginIdentity::Phone(<hidden>)",
+            Self::Google { .. } => "LoginIdentity::Google(<hidden>)",
+            Self::Apple { .. } => "LoginIdentity::Apple(<hidden>)",
+            Self::Key => "LoginIdentity::Key",
+        })
+    }
+}
+
+/// See the module documentation. A clone is the same account.
+#[derive(Clone)]
+pub struct Account {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    places: Places,
+    servers: Arc<dyn Servers>,
+    devices: Arc<dyn Devices>,
+    secrets: Arc<dyn SecretStore>,
+    clock: Arc<dyn Clock>,
+    rng: Arc<dyn Rng>,
+    /// Where the changes run, and what goes on in the background.
+    runtime: Handle,
+    /// What is in `account.json`; `None` when that cannot be read. Whoever
+    /// changes the account holds this from the first look to the end.
+    file: Mutex<Option<AccountFile>>,
+    /// Only whoever holds `file` changes it, after the file is written.
+    state: watch::Sender<State>,
+    /// The phone is back: what waits for its time does not wait any longer.
+    awake: Arc<Notify>,
+}
+
+impl Account {
+    /// Opens what is on this phone. Asks no server: whether the login still
+    /// counts, the first request shows.
+    ///
+    /// An archive that cannot be opened is a state, not an error. Fails when
+    /// nothing is wrong with the data and it cannot be read right now
+    /// (`USIR_ARCHIVE_BUSY`, `USIR_ARCHIVE_STORAGE_FULL`, the phone's secure
+    /// storage).
+    ///
+    /// To be called on the tokio runtime on which everything of the account
+    /// is to run. A process opens a data directory once.
+    pub async fn open(parts: Parts) -> Result<Self> {
+        let inner = Arc::new(Inner {
+            places: Places::new(&parts.data_dir, &parts.secrets, &parts.rng),
+            servers: parts.servers,
+            devices: parts.devices,
+            secrets: parts.secrets,
+            clock: parts.clock,
+            rng: parts.rng,
+            runtime: Handle::current(),
+            file: Mutex::new(None),
+            state: watch::Sender::new(State::signed_out(None)),
+            awake: Arc::default(),
+        });
+        let mut held = inner.file.lock().await;
+        match inner.places.read().await? {
+            Ok(file) => {
+                inner.state.send_replace(inner.look_at(&file).await?);
+                *held = Some(file);
+            }
+            Err(reason) => {
+                inner.state.send_replace(State::unavailable(None, reason));
+            }
+        }
+        drop(held);
+        inner.sweep_soon();
+        inner.hold_takeover(false);
+        Ok(Self { inner })
+    }
+
+    /// The account as it is now.
+    pub fn state(&self) -> State {
+        self.inner.state.borrow().clone()
+    }
+
+    /// Follows the account: the state now, and every later one.
+    pub fn states(&self) -> watch::Receiver<State> {
+        self.inner.state.subscribe()
+    }
+
+    /// The app is back in the foreground, or on another network: a takeover
+    /// that is under way tells the server at once, since the phone may have
+    /// slept for a while.
+    pub fn wake(&self) {
+        self.inner.awake.notify_waiters();
+    }
+
+    /// How the account logs in; `None` when there is none, and when its
+    /// archive cannot be opened.
+    pub async fn login_identity(&self) -> Result<Option<LoginIdentity>> {
+        let archive = self.inner.state.borrow().archive.clone();
+        let Some(archive) = archive else { return Ok(None) };
+        let written = archive.setting(LOGIN_IDENTITY).await?;
+        Ok(written.and_then(|written| serde_json::from_value(written).ok()))
+    }
+
+    /// Logs this phone in with what `server` gave for it, and makes the
+    /// account the one on this phone. `identity` is how the user got it.
+    ///
+    /// For a phone without an account ([`Phase::SignedOut`]); for one whose
+    /// account logs in again ([`Phase::ReadOnly`]), whose messages go on where
+    /// they stopped; and with [`LoginIdentity::Key`] for one that lost its
+    /// archive ([`Phase::ArchiveUnavailable`]), which is deleted once the new
+    /// login is complete. Fails with `InvalidInput` in any other state, and
+    /// with [`OTHER_ACCOUNT`](crate::login::codes::OTHER_ACCOUNT) when
+    /// `granted` is for another account than the one here: the login token is
+    /// not used then, and that account does not hear of it.
+    ///
+    /// Ends in [`Phase::SignedIn`], or in [`Phase::TakeoverPending`] when
+    /// another phone has the account. When all that the server still counts on
+    /// are earlier logins of this phone, nobody is there to take over from,
+    /// and the takeover is completed here.
+    ///
+    /// An error changes nothing on this phone. After one of the network it is
+    /// not known whether the server took the login token.
+    pub async fn enter(
+        &self,
+        server: &ServerAddress,
+        granted: &LoginResult,
+        identity: &LoginIdentity,
+    ) -> Result<()> {
+        let inner = Arc::clone(&self.inner);
+        self.run(inner.enter(server.clone(), granted.clone(), identity.clone()))
+            .await?
+    }
+
+    /// The account is on this phone now, and every other one is logged out.
+    /// Nothing happens when that is so already.
+    ///
+    /// Fails with `USIR_AUTH_TAKEOVER_NOT_FOUND` when this phone is not
+    /// taking an account over, or not any more; the state says what became of
+    /// it.
+    pub async fn complete_takeover(&self) -> Result<()> {
+        self.run(Arc::clone(&self.inner).complete_takeover()).await?
+    }
+
+    /// Logs out (C1 `AuthApi::log_out`, which says what `keep_messages` does
+    /// in each state). Does not wait for the server.
+    ///
+    /// An error after the state has changed is about what could not be
+    /// deleted yet; that is tried again when the app starts.
+    pub async fn log_out(&self, keep_messages: bool) -> Result<()> {
+        self.run(Arc::clone(&self.inner).log_out(keep_messages)).await?
+    }
+
+    /// A server refused a request of `device`. When it says that the login is
+    /// over ([`UsirError::is_login_over`]), and that login is the one here,
+    /// the account can only be read from now on. Anything else is not for
+    /// this.
+    pub async fn refused(&self, device: &DeviceId, refusal: &UsirError) {
+        if refusal.is_login_over() {
+            let inner = Arc::clone(&self.inner);
+            let _ = self.run(inner.login_is_over(device.clone(), refusal.clone())).await;
+        }
+    }
+
+    /// The server said, when the user logged in again as `identity`, that
+    /// this account was deleted (`M_USER_DEACTIVATED`). Nothing happens
+    /// unless the account here logs in that way.
+    pub async fn deleted_at_server(&self, identity: &LoginIdentity) -> Result<()> {
+        if self.login_identity().await?.as_ref() != Some(identity) {
+            return Ok(());
+        }
+        self.run(Arc::clone(&self.inner).account_is_deleted()).await?
+    }
+
+    /// Runs `change` to its end, also when nobody waits for it any more: one
+    /// that stopped halfway would leave the state behind the file.
+    async fn run<T: Send + 'static>(&self, change: impl Future<Output = T> + Send + 'static) -> Result<T> {
+        let change = self.inner.runtime.spawn(change).await;
+        change.map_err(|_| UsirError::internal("a change of the account stopped"))
+    }
+}
+
+impl Inner {
+    /// Opens what `file` names.
+    async fn look_at(&self, file: &AccountFile) -> Result<State> {
+        let Some(entry) = &file.account else {
+            return Ok(State::signed_out(file.ended));
+        };
+        let known = Known {
+            server: entry.server.clone(),
+            user_id: entry.user_id.clone(),
+        };
+        let place = Place::new(Kind::Archive, &entry.archive);
+        // An empty one would open as well, as a new archive.
+        if !self.places.is_filled(&place).await? {
+            return Ok(State::unavailable(Some(known), Reason::ArchiveDamaged));
+        }
+        let archive = match self.places.open_archive(&place).await {
+            Ok(archive) => archive,
+            Err(e) => {
+                let reason = match e.code.as_str() {
+                    archive_codes::KEY_MISSING => Reason::ArchiveKeyMissing,
+                    archive_codes::UNREADABLE => Reason::ArchiveDamaged,
+                    archive_codes::TOO_NEW => Reason::ArchiveTooNew,
+                    _ => return Err(e),
+                };
+                return Ok(State::unavailable(Some(known), reason));
+            }
+        };
+        let state = State {
+            phase: Phase::SignedIn,
+            reason: None,
+            account: Some(known),
+            archive: Some(archive),
+            login: None,
+        };
+        if let Some(reason) = file.ended {
+            return Ok(state.read_only(reason));
+        }
+        let login = match &entry.device {
+            Some(device) => self.open_device(&entry.server, device).await,
+            None => None,
+        };
+        // Without its device the account is still here to read. This is not
+        // written down: the next start tries again.
+        Ok(match login {
+            None => state.read_only(Reason::LogInAgain),
+            login if file.takeover().is_some() => State {
+                phase: Phase::TakeoverPending,
+                login,
+                ..state
+            },
+            login => State { login, ..state },
+        })
+    }
+
+    /// Writes `file` down: from then on it is in effect. On an error the one
+    /// before still is.
+    async fn commit(&self, held: &mut Option<AccountFile>, file: AccountFile) -> Result<()> {
+        self.places.write(&file).await?;
+        *held = Some(file);
+        Ok(())
+    }
+
+    /// Removes in the background what the file does not name.
+    fn sweep_soon(self: &Arc<Self>) {
+        let inner = Arc::clone(self);
+        self.runtime.spawn(async move {
+            if let Some(file) = &*inner.file.lock().await {
+                // What cannot be removed now stays until the next start.
+                let _ = inner.places.sweep(file).await;
+            }
+        });
+    }
+}
