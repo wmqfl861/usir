@@ -234,7 +234,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesIdentityRefused on the page of the chat.
   ///
   /// In zh, this message translates to:
-  /// **'可能有人在冒充对方，比如用对方已经换掉的密钥。请当面扫对方手机上的二维码核对。核对之前，什么都不会发给对方。'**
+  /// **'可能有人在冒充对方，比如用对方已经换掉的密钥；也可能是这个 App 太旧，看不懂对方的身份证明。弄清楚之前，什么都不会发给对方。'**
   String get messagesIdentityRefusedText;
 
   /// Short alert of a private chat restored from the server: the phone does not know which account is the peer.
@@ -552,7 +552,7 @@ abstract class MessagesLocalizations {
   /// Error: the peer's identity fails its check, or its server shows no proof for its key.
   ///
   /// In zh, this message translates to:
-  /// **'没有核对出对方的身份：对方的服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。'**
+  /// **'没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。'**
   String get messagesErrorIdentityRefused;
 
   /// Error: too many requests for private chats today. The placeholder is one of the commonWait texts.
@@ -882,7 +882,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactReset for an account that its server vouches for.
   ///
   /// In zh, this message translates to:
-  /// **'可能是对方重新设置了加密，比如丢了手机又没有备份。也可能是对方的服务器换上了自己的一份。这两种情况在手机上看起来一样。'**
+  /// **'可能是对方重新设置了加密，比如丢了手机又没有备份。也可能是服务器换上了自己的一份。这两种情况在手机上看起来一样。'**
   String get messagesContactResetText;
 
   /// Explains messagesContactReset for a key identity.
@@ -972,7 +972,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactUnproven.
   ///
   /// In zh, this message translates to:
-  /// **'对方用的是密钥身份，应该由对方自己的密钥来证明，可是对方的服务器拿不出这份证明。'**
+  /// **'对方用的是密钥身份，应该由对方自己的密钥来证明，可是服务器拿不出这份证明。'**
   String get messagesContactUnprovenText;
 
   /// Advice below messagesContactUnprovenText.
@@ -996,8 +996,14 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactUpdateNeeded.
   ///
   /// In zh, this message translates to:
-  /// **'可能对方的 App 比你的新，也可能有人改动过这份证明。请先把 U社 更新到最新版本，再来看一次。'**
+  /// **'可能对方的 App 比你的新，也可能有人改动过这份证明。请先把 U社 更新到最新版本。'**
   String get messagesContactUpdateNeededText;
+
+  /// Advice below messagesContactUpdateNeededText.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新以后再来看。在那之前，什么都不会发给对方。'**
+  String get messagesContactAfterUpdate;
 
   /// On the page of messagesContact: a warning.
   ///
@@ -1020,8 +1026,14 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactNotRight.
   ///
   /// In zh, this message translates to:
-  /// **'服务器给出的身份证明不对：可能缺了一部分，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。'**
+  /// **'服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。'**
   String get messagesContactNotRightText;
+
+  /// Advice below messagesContactNotRightText: their app has to publish the proof again first.
+  ///
+  /// In zh, this message translates to:
+  /// **'请当面扫对方手机上的二维码核对，扫的时候让对方的手机连着网。核对之前，什么都不会发给对方。'**
+  String get messagesContactScanOnline;
 
   /// Advice below the warnings that only verifying in person ends.
   ///
@@ -1176,7 +1188,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesPersonAsk.
   ///
   /// In zh, this message translates to:
-  /// **'要核对对方的身份，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器，但是不会知道是你。'**
+  /// **'要核对对方的身份，得去问 {server}。那台服务器会知道有人打开了这个链接，还有这个人用的是哪台服务器。链接要是专门发给你的，它就知道是你。'**
   String messagesPersonAskText(String server);
 
   /// Button that answers messagesPersonAsk.

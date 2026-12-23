@@ -157,7 +157,7 @@ void main() {
       (MockChatErrors.identityUpdating, '对方正在更换身份密钥，一般几秒钟就好。请 60 秒后再试。'),
       (
         MockChatErrors.identityRefused,
-        '没有核对出对方的身份：对方的服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。',
+        '没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。',
       ),
       (MockChatErrors.requestLimitExceeded, '今天发出的私聊请求已经到了上限，请 24 小时后再试。'),
       // Without the time that the server gives.

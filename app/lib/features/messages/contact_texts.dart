@@ -69,14 +69,6 @@ extension ContactIdentityTexts on ContactIdentity {
     _ => false,
   };
 
-  /// Whether scanning the QR code on the contact's phone tells more than
-  /// this phone knows already.
-  bool get worthScanning => switch (state) {
-    // There is no code yet, or it is about to change.
-    ContactIdentityState_NotSetUp() || ContactIdentityState_Updating() => false,
-    _ => linkMismatch || !verifiedInPerson || !reachable,
-  };
-
   /// Everything there is to say, the most important first.
   List<IdentityRemark> remarks(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
@@ -190,18 +182,23 @@ extension ContactIdentityTexts on ContactIdentity {
     MessagesLocalizations texts,
     WarningReason reason,
   ) {
-    final (title, text) = switch (reason) {
+    final (title, text, advice) = switch (reason) {
+      // Scanning would not pass either: the app cannot read the proof.
       WarningReason.updateNeeded => (
         texts.messagesContactUpdateNeeded,
         texts.messagesContactUpdateNeededText,
+        texts.messagesContactAfterUpdate,
       ),
       WarningReason.keyLeaked => (
         texts.messagesContactKeyLeaked,
         texts.messagesContactKeyLeakedText,
+        texts.messagesContactScan,
       ),
+      // It passes once the contact's app has published the proof again.
       WarningReason.notRight => (
         texts.messagesContactNotRight,
         texts.messagesContactNotRightText,
+        texts.messagesContactScanOnline,
       ),
     };
     return IdentityRemark(
@@ -209,7 +206,7 @@ extension ContactIdentityTexts on ContactIdentity {
       tone: Tone.danger,
       title: title,
       text: text,
-      advice: [texts.messagesContactScan],
+      advice: [advice],
     );
   }
 }

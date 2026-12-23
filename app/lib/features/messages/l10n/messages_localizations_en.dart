@@ -98,7 +98,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesIdentityRefusedText =>
-      'Somebody may be posing as them, for example with a key they have replaced. Meet them and scan the QR code on their phone. Until then, nothing is sent to them.';
+      'Somebody may be posing as them, for example with a key they have replaced. Or this app is too old to read the proof of who they are. Until that is settled, nothing is sent to them.';
 
   @override
   String get messagesPeerChoice =>
@@ -295,7 +295,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesErrorIdentityRefused =>
-      'Their identity could not be checked: their server shows no proof for it, or somebody is posing as them. Meet them and scan the QR code on their phone; you can chat after that.';
+      'Their identity could not be checked: the servers show no proof for it, or somebody is posing as them. Meet them and scan the QR code on their phone; you can chat after that.';
 
   @override
   String messagesErrorRequestLimit(String wait) {
@@ -486,7 +486,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactResetText =>
-      'They may have set up encryption anew, for example after losing a phone without a backup. Or their server put one of its own in place. Both look the same on your phone.';
+      'They may have set up encryption anew, for example after losing a phone without a backup. Or a server put one of its own in place. Both look the same on your phone.';
 
   @override
   String get messagesContactResetKey =>
@@ -541,7 +541,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactUnprovenText =>
-      'They use a key identity, which their own key should prove, but their server has no such proof.';
+      'They use a key identity, which their own key should prove, but the servers have no such proof.';
 
   @override
   String get messagesContactUnprovenAsk =>
@@ -556,7 +556,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactUpdateNeededText =>
-      'Their app may be newer than yours, or somebody tampered with the proof. Update U社 first and look again.';
+      'Their app may be newer than yours, or somebody tampered with the proof. Update U社 first.';
+
+  @override
+  String get messagesContactAfterUpdate =>
+      'Look again after that. Until then, nothing is sent to them.';
 
   @override
   String get messagesContactKeyLeaked => 'One of their keys has leaked';
@@ -570,7 +574,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactNotRightText =>
-      'The proof that the servers show is not right: a part may be missing, its signature may not fit, or it may be an earlier one. Somebody may be posing as them.';
+      'The proof that the servers show is not right: it may be gone, its signature may not fit, or it may be an earlier one. Somebody may be posing as them.';
+
+  @override
+  String get messagesContactScanOnline =>
+      'Meet them and scan the QR code on their phone while it is online. Until then, nothing is sent to them.';
 
   @override
   String get messagesContactScan =>
@@ -662,7 +670,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String messagesPersonAskText(String server) {
-    return 'To check their identity, the app has to ask $server. That server learns that somebody opened this link and which server that person uses, but not that it was you.';
+    return 'To check their identity, the app has to ask $server. That server learns that somebody opened this link and which server that person uses. If the link was made for you alone, it knows that it was you.';
   }
 
   @override
