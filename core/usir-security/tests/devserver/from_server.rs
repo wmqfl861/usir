@@ -29,13 +29,12 @@ fn a_regular_account_comes_back_with_its_recovery_key() {
     usir_testkit::block_on(async {
         let world = World::new();
         let old = world.regular(&world.first).await;
-        let recovery = set_up(&old).await;
+        let recovery = protected(&old).await;
         let mut chat = Chat::begin(&world, &old).await;
-        old.matrix.reset_key_backup(&recovery).await.expect("a key backup");
         let left = Left::by(old, &chat).await;
 
         let new = world.device_of(&world.first, &left.user).await;
-        left.comes_back(&new, &mut chat, &recovery).await;
+        left.comes_back_with(&recovery, &new, &mut chat).await;
     });
 }
 
@@ -46,9 +45,8 @@ fn a_regular_account_comes_back_with_its_new_recovery_password() {
     usir_testkit::block_on(async {
         let world = World::new();
         let old = world.regular(&world.first).await;
-        let recovery_key = set_up(&old).await;
+        let recovery_key = protected(&old).await;
         let mut chat = Chat::begin(&world, &old).await;
-        old.matrix.reset_key_backup(&recovery_key).await.expect("a key backup");
         let password = RecoveryPassphrase::new("correct horse battery staple".to_owned());
         let recovery = RecoverySecret::Passphrase(password.expect("long enough"));
         let changed = old.matrix.change_recovery_secret(&recovery_key, &recovery);
@@ -59,7 +57,7 @@ fn a_regular_account_comes_back_with_its_new_recovery_password() {
         let refused = new.matrix.recover(&recovery_key).await;
         let refused = refused.expect_err("the recovery key from before");
         assert_eq!(refused.code, matrix_codes::RECOVERY_SECRET_WRONG);
-        left.comes_back(&new, &mut chat, &recovery).await;
+        left.comes_back_with(&recovery, &new, &mut chat).await;
     });
 }
 
@@ -73,12 +71,9 @@ fn a_key_identity_comes_back_with_its_mnemonic() {
         let created = old.identity.create_key_identity(&server, MnemonicLanguage::English);
         let created = created.await.expect("create a key identity");
         old.log_in(&world.key_login(&old, true).await).await;
-        old.matrix.bootstrap_cross_signing().await.expect("cross-signing");
-        old.identity.publish_declaration().await.expect("publish");
-        old.identity.set_up_record_key(None).await.expect("a record key");
-        let of_seed = old.identity.recovery_secret().await.expect("what the seed makes");
+        old.sync().await;
+        assert_eq!(old.identity.set_up().await.expect("set up"), SetUp::Ready);
         let mut chat = Chat::begin(&world, &old).await;
-        old.matrix.reset_key_backup(&of_seed).await.expect("a key backup");
         let left = Left::by(old, &chat).await;
 
         let new = world.phone(&world.first).await;
@@ -86,25 +81,28 @@ fn a_key_identity_comes_back_with_its_mnemonic() {
         assert_eq!(restored.await.expect("restore from the mnemonic").user_id, left.user);
         new.log_in(&world.key_login(&new, false).await).await;
         new.post(&format!("{AUTH}/takeover/complete"), &json!({ "v": 1 })).await;
-        let of_seed = new.identity.recovery_secret().await.expect("what the seed makes");
-        left.comes_back(&new, &mut chat, &of_seed).await;
+        let first_sync = left.first_sync(&new, &chat).await;
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::Ready);
+        left.is_back(&new, first_sync, &mut chat).await;
     });
 }
 
-/// The encryption of a regular account as the app sets it up. Gives the
-/// recovery key.
-async fn set_up(phone: &Phone) -> RecoverySecret {
-    phone.matrix.bootstrap_cross_signing().await.expect("cross-signing");
+/// The encryption of a regular account as the app sets it up once the user
+/// has a recovery key, which this gives.
+async fn protected(phone: &Phone) -> RecoverySecret {
+    phone.sync().await;
+    assert_eq!(phone.identity.set_up().await.expect("set up"), SetUp::Ready);
     let recovery = RecoverySecret::Key(phone.matrix.generate_recovery_key().expect("a recovery key"));
     phone.matrix.enable_recovery(&recovery).await.expect("secret storage");
     let record_key = phone.identity.set_up_record_key(Some(&recovery));
     record_key.await.expect("a record key");
+    phone.matrix.reset_key_backup(&recovery).await.expect("a key backup");
     recovery
 }
 
 /// What a phone that is gone has left on the server.
-struct Left {
-    user: UserId,
+pub(super) struct Left {
+    pub(super) user: UserId,
     master_key: MasterKey,
     /// What it noted about who is at the other end of the chat.
     peer: Value,
@@ -113,7 +111,7 @@ struct Left {
 impl Left {
     /// `old` puts its room keys into the key backup, notes who is at the other
     /// end of `chat`, and is gone.
-    async fn by(old: Phone, chat: &Chat) -> Self {
+    pub(super) async fn by(old: Phone, chat: &Chat) -> Self {
         // Its own room key, and that of Bob.
         old.until("the key backup", async || old.room_keys_backed_up().await == 2)
             .await;
@@ -128,22 +126,35 @@ impl Left {
         }
     }
 
-    /// `new` has just logged in, and the user gives it `recovery`.
-    async fn comes_back(&self, new: &Phone, chat: &mut Chat, recovery: &RecoverySecret) {
+    /// `new` has just logged in to a regular account, and waits until the user
+    /// gives it `recovery`.
+    async fn comes_back_with(&self, recovery: &RecoverySecret, new: &Phone, chat: &mut Chat) {
+        let first_sync = self.first_sync(new, chat).await;
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::NotHeld);
+        let outcome = new.matrix.recover(recovery).await.expect("recover");
+        assert_eq!(outcome, RecoveryOutcome::Complete);
+        let received = new.identity.receive_record_key(recovery).await;
+        received.expect("the record key");
+        assert_eq!(new.identity.set_up().await.expect("set up"), SetUp::Ready);
+        self.is_back(new, first_sync, chat).await;
+    }
+
+    /// The first sync of `new`, which has just logged in and reads nothing of
+    /// `chat` yet.
+    pub(super) async fn first_sync(&self, new: &Phone, chat: &Chat) -> Vec<SyncItem> {
         let first_sync = new.sync().await;
         for (event, _) in &chat.said {
             let got = new.matrix.event(&chat.room, event).await.expect("fetch a message");
             assert_eq!(got.encryption, EventEncryption::UnableToDecrypt);
         }
+        first_sync
+    }
 
-        let outcome = new.matrix.recover(recovery).await.expect("recover");
-        assert_eq!(outcome, RecoveryOutcome::Complete);
+    /// `new` has everything that the server keeps, and `chat` goes on there.
+    pub(super) async fn is_back(&self, new: &Phone, first_sync: Vec<SyncItem>, chat: &mut Chat) {
         let own = new.own().await;
         assert!(own.has_private_keys && own.device_signed, "{own:?}");
         assert_eq!(own.master_key.as_ref(), Some(&self.master_key));
-
-        let restored = new.matrix.restore_room_keys_from_backup().await;
-        assert_eq!(restored.expect("restore"), 2);
         let said: Vec<_> = chat.said.iter().map(|(event, _)| event.clone()).collect();
         let mut read_back = new.reads_back(&chat.room, first_sync).await;
         read_back.retain(|event| said.contains(event));
@@ -152,12 +163,6 @@ impl Left {
             new.reads(&chat.room, event, body).await;
         }
 
-        // The phone of a key identity reads the record key when it needs it;
-        // for the others that is now, when the user has typed what opens it.
-        if new.identity.own_key_identity().await.expect("look").is_none() {
-            let received = new.identity.receive_record_key(recovery).await;
-            received.expect("the record key");
-        }
         let sealed = new.matrix.room_account_data(&chat.room, PEER_RECORD).await;
         let sealed = sealed
             .expect("read the account data")

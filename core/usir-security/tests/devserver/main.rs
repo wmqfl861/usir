@@ -15,6 +15,8 @@
 //!   and its record key back;
 //! - the record key reaches another device of the account, encrypted, and only
 //!   one that the account's identity signed;
+//! - what a phone does on its own after the login goes on wherever the
+//!   connection broke ([`setting_up`]);
 //! - an account comes back from the server alone, with its recovery key, its
 //!   recovery password or its mnemonic ([`from_server`]);
 //! - an account moves to another phone face to face ([`moving`]).
@@ -29,6 +31,7 @@
 mod chat;
 mod from_server;
 mod moving;
+mod setting_up;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,7 +41,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_security::provider::DeviceIdentity;
+use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
@@ -260,28 +263,25 @@ impl World {
 
     /// A device of nobody yet: no account, no key identity.
     async fn phone(&self, server: &DevServer) -> Phone {
+        self.phone_by(server.homeserver_url(), server).await
+    }
+
+    /// The same, whose client gets to `server` by `url`.
+    async fn phone_by(&self, url: &str, server: &DevServer) -> Phone {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let dir = |what: &str| self.dir.path().join(format!("{what}{n}"));
         let mut store_key = [0u8; 32];
         getrandom::fill(&mut store_key).expect("random bytes");
-        let config = MatrixConfig::new(server.homeserver_url(), dir("device")).with_clock(Arc::new(DevClock));
-        let matrix = Arc::new(MatrixClient::new(config, &store_key).await.expect("open the client"));
+        let config = MatrixConfig::new(url, dir("device")).with_clock(Arc::new(DevClock));
 
-        let (secrets, rng) = (Arc::new(MemorySecretStore::new()), rng());
-        let config = ArchiveConfig {
+        let secrets = Arc::new(MemorySecretStore::new());
+        let archive = ArchiveConfig {
             dir: dir("archive"),
             key_name: "archive".to_owned(),
         };
-        let archive = SqlArchive::open(&config, &*secrets, &*rng).await;
+        let archive = SqlArchive::open(&archive, &*secrets, &*rng()).await;
         let archive = Arc::new(archive.expect("a new archive"));
-        let clock = Arc::new(DevClock);
-        let identity = DeviceIdentity::new(matrix.clone(), matrix.clone(), secrets, archive.clone(), clock, rng);
-        Phone {
-            server: server.clone(),
-            matrix,
-            archive,
-            identity: Arc::new(identity),
-        }
+        Phone::open(server.clone(), (config, store_key), secrets, archive).await
     }
 
     /// A new account with an identity of the server's making, logged in.
@@ -382,12 +382,62 @@ fn rng() -> Arc<dyn Rng> {
 /// One device: the real client, a real archive and the provider on them.
 struct Phone {
     server: DevServer,
+    /// What opens the stores of its client.
+    store: (MatrixConfig, [u8; 32]),
+    secrets: Arc<MemorySecretStore>,
     matrix: Arc<MatrixClient>,
     archive: Arc<SqlArchive>,
     identity: Arc<DeviceIdentity>,
 }
 
 impl Phone {
+    async fn open(
+        server: DevServer,
+        store: (MatrixConfig, [u8; 32]),
+        secrets: Arc<MemorySecretStore>,
+        archive: Arc<SqlArchive>,
+    ) -> Self {
+        let (config, store_key) = &store;
+        let matrix = MatrixClient::new(config.clone(), store_key).await;
+        let matrix = Arc::new(matrix.expect("open the client"));
+        let clock = Arc::new(DevClock);
+        let (secret_store, rng) = (secrets.clone(), rng());
+        let identity = DeviceIdentity::new(
+            matrix.clone(),
+            matrix.clone(),
+            secret_store,
+            archive.clone(),
+            clock,
+            rng,
+        );
+        Self {
+            server,
+            store,
+            secrets,
+            matrix,
+            archive,
+            identity: Arc::new(identity),
+        }
+    }
+
+    /// The app is closed and opened again.
+    async fn restarted(self) -> Self {
+        let session = self.matrix.session().expect("logged in");
+        let Self {
+            server,
+            store,
+            secrets,
+            matrix,
+            archive,
+            identity,
+        } = self;
+        drop((matrix, identity));
+        let phone = Self::open(server, store, secrets, archive).await;
+        let restored = phone.matrix.restore_session(session).await;
+        restored.expect("restore the session");
+        phone
+    }
+
     async fn log_in(&self, login: &Value) {
         let field = |name: &str| login[name].as_str().expect("a login result").to_owned();
         let session = self

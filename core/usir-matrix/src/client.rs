@@ -1965,14 +1965,26 @@ impl MatrixGateway for MatrixClient {
 impl CryptoGateway for MatrixClient {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
         self.own_user()?;
+        let failed = |e| sdk("set up cross-signing", e);
+        let (encryption, recovery) = (self.client.encryption(), self.recovery()?);
         // Never resets an existing identity, which would revoke the trust of
         // every other device of the account.
-        self.client
-            .encryption()
+        encryption
             .bootstrap_cross_signing_if_needed(None)
             .await
-            .map_err(|e| sdk("set up cross-signing", e))?;
-        self.recovery()?.note_held_identity().await
+            .map_err(failed)?;
+        let own = recovery.own_cross_signing().await?;
+        if own.has_private_keys {
+            if !own.device_signed {
+                recovery.finish_taking_keys().await?;
+            }
+        } else if recovery.held_master_key().await?.is_some() {
+            // An earlier run stopped before the server had the identity, which
+            // matrix-sdk has kept and takes for the account's.
+            encryption.bootstrap_cross_signing(None).await.map_err(failed)?;
+            recovery.note_held_identity().await?;
+        }
+        Ok(())
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {

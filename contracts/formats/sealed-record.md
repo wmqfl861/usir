@@ -37,7 +37,7 @@
 
 ### 在哪里生成
 
-只有 `set_up_record_key` 往秘密存储里写它，也只有这里生成它。App 在这几处调用：注册后建立密钥备份时，重置秘密存储时，重置加密身份之后，更换身份密钥的第 5 步，还有恢复之后发现秘密存储里没有时（`receive_record_key` 答 `USIR_SECURITY_NO_RECORD_KEY`）。别处都不生成：还没收到它的设备、打不开秘密存储的设备绝不自己生成一把，否则两台设备各有一把，互相读不了对方写的记录。它依次做：
+只有 `set_up_record_key` 往秘密存储里写它，也只有这里生成它。App 在这几处调用：注册后建立密钥备份时，密钥身份每天补齐秘密存储时（[identity.md](identity.md) 的“登录之后手机自己做的事”），重置秘密存储时，重置加密身份之后，更换身份密钥的第 5 步，还有恢复之后发现秘密存储里没有时（`receive_record_key` 答 `USIR_SECURITY_NO_RECORD_KEY`）。别处都不生成：还没收到它的设备、打不开秘密存储的设备绝不自己生成一把，否则两台设备各有一把，互相读不了对方写的记录。它依次做：
 
 1. 读秘密存储。已经有属于自己持有的那把主公钥的，存进本机，做完了；是更新的 App 写的，答 `USIR_SECURITY_RECORD_KEY_PENDING`，什么也不写；
 2. 本机不持有账号交叉签名的私钥时，答 `USIR_SECURITY_CROSS_SIGNING_NOT_HELD`，什么也不写；更换过身份密钥、交叉签名还没有重置时，答 `USIR_SECURITY_CROSS_SIGNING_NOT_RESET`；
