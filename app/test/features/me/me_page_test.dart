@@ -20,7 +20,9 @@ import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
+import 'package:usir_app/features/security/log_out_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -47,6 +49,8 @@ void main() {
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
       ('me.about', AboutPage),
+      ('me.logOut', LogOutPage),
+      ('me.delete', DeleteAccountPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);

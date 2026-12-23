@@ -45,6 +45,11 @@
   - 这台手机，和登录着这个账号的其他设备：名字，最近什么时候在线，是不是正在登录，有没有验证过。写明名字是设备自己报的，不能当真；名字里的换行、改变文字方向的字符和看不见的字符去掉（`nameLine`），冒充不了旁边的字。新手机开始登录时，名单自己更新。
   - 没有验证过的设备标成警告，点开写明两种情况：是自己的新手机就去那台手机上继续；不是的话先移除它，再换密码、设登录保护口令，密钥身份则是更换密钥。
   - 移除之前写明它上面已有的聊天记录还留在那里，密钥身份的手机上还留着密钥。密钥身份确认一次就移除，其他账号要再验证一次身份。
+- 退出登录和注销账号，从“我的”进入，在 `app/lib/features/security/`：
+  - 退出登录（`log_out_page.dart`）：先选这台手机上的聊天记录留着还是全部删掉，默认留着，只能看。密钥身份写明退出以后密钥不留在手机上，先去核对备份；常规账号没有恢复密钥的，先去设一个。会丢东西的再问一次。
+  - 注销账号（`delete_account_page.dart`）：名下还有社群时列出来，处理完之前不能继续；写明退出哪些地方、发过的消息和别的服务器上的副本删不掉、账号 ID 不能再注册；同样选聊天记录的去留。常规账号再验证一次身份，设了登录保护口令的还要口令；密钥身份先确认是机主本人，再问最后一次。
+  - 注销以后有一页写明结果，不管手机上的记录还在不在。用 Apple 登录的人在这里看到还要自己到 iPhone 的“设置”里去掉授权，和官网的说法一样：服务器不存 Apple 的令牌，不能替他撤销（[Apple 的说明](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple)）。
+  - 只读的账号没有这两行，换成“删掉这台手机上的账号”（`remove_account_page.dart`），删完可以登录别的账号。
 - 需要再验证一次身份的操作共用 `verifyAgain`，`app/lib/features/account/reauth.dart`：先说明要确认什么，再发验证码，或者去 Google、Apple 登录一次；登录的不是这个账号用的那一个时不算，写明该用哪一个。
 - 页面要用到手机的地方（现在有打开浏览器、挡住截屏、手机的解锁验证、复制密码、选文件和存文件、相机、Google 和 Apple 的登录组件、点开的链接）都经过 `app/lib/shell/system_services.dart` 的 `SystemServices`，由 WP9 在 `app/lib/platform/` 里实现，测试用 `FakeSystem`。
 - 发布版的日志里，没有接住的错误只写类型和代码位置，不写错误的文字。
@@ -53,7 +58,8 @@
 ## 下一步
 
 - 换手机时把聊天记录带过来的几种办法：旧手机当面传，备份文件，从服务器恢复。
-- “我的”页的其余部分：退出和注销，备份文件，存储空间，头像；启动后的公告、只读和离线的提示。
+- 只读的账号重新登录，和只读、离线、另一台手机正在登录的提示；启动后的公告。
+- “我的”页的其余部分：备份文件，存储空间，头像。有了导出备份的页面以后，退出登录和注销账号的两页加上“先导出一份备份”。
 - 面对面迁移的六位数字和更换密钥这几页。当面核对、联系人的身份页和警告由 WP8 写（2026-12-23 商定）。
 
 ## 已经达到的验收标准
@@ -67,6 +73,8 @@
 - 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。真机上的组件和网页随 WP9 的实现再测。
 - 在新设备上登录要输入登录保护口令，不对时不能继续；忘了口令时说明两种办法：`app/test/features/account/code_page_test.dart`。
 - 在已登录的设备上收一次验证码就能更改或关掉登录保护口令，不用输入原来的：`app/test/features/security/login_guard_page_test.dart`。
+- 用验证码注销账号时要输入登录保护口令，不对时不能继续；忘了口令时说明去哪里更改或者关掉：`app/test/features/security/delete_account_page_test.dart`。
+- 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：同一个文件。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。
 - 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
@@ -76,8 +84,6 @@
 
 ## 没有解决的问题
 
-- 错误带的参数（#404，核心库从 #653 起有了）还有一处没有用上：名下有几个社群（`USIR_AUTH_OWNS_COMMUNITIES` 的 `count`），写注销账号那一页时用上。
-- 用 Apple 账号注册的人注销以后，要告诉他自己到 iPhone 的“设置”里去掉对 U社 的授权：服务器只核对 Apple 的身份令牌，不存 Apple 的令牌，不能替他撤销（[Apple 的说明](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple)）。写注销账号那一页时放在“已经注销”的那一屏。
 - 登录做到一半 App 被系统关掉，回来要从头开始：核心库不记得正在进行的登录。验证码 10 分钟有效，用户要重新收一条。以后有需要再加。
 - Google 和 Apple 的登录按钮还是自己的样子，提交应用商店审核之前要按两家的品牌规范改标志、颜色和字样。
 - “关于”页写明 App 是开源的，还没有源代码的链接：正式的地址定下来以后加一个常量（`contracts/constants.yaml`，由 WP0 定）。
