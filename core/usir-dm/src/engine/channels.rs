@@ -172,7 +172,7 @@ impl Core {
     /// there.
     fn goal(&self, id: &ConversationId) -> Option<Goal> {
         let chat = self.chats.get(id)?;
-        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.defaults_due {
+        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.settings_due {
             return None;
         }
         let (key, phone) = self.phone(id)?;

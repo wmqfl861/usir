@@ -3,6 +3,13 @@
 //! Requests of other accounts: they show once both halves are here, the
 //! invitation and the encrypted request, and the identity of the account
 //! vouches for the device that sent it.
+//!
+//! One that came through the member list of a community names it, which shows
+//! if both accounts are in it. When the user does not want such requests,
+//! this phone declines them by itself. The other side then sees that the
+//! phone is online, so it does that for few accounts a day, and only for
+//! those that are in the community: anybody can name one. The others get no
+//! answer.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,7 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::ToDeviceEvent;
-use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId};
 
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
@@ -41,6 +48,10 @@ const REQUESTS_KEPT: usize = 500;
 /// all. Most are to communities, whose channels may all come at once.
 const INVITES_PER_INVITER: usize = 100;
 const INVITES_KEPT: usize = 1_000;
+/// How long this phone declines no other request of an account by itself,
+/// and of how many accounts it does within that time.
+const DECLINED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+const DECLINED_ACCOUNTS: usize = 10;
 
 /// An invitation to a room that is no chat yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +74,7 @@ pub(super) struct Waiting {
     /// this phone knew the sender's identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<MasterKey>,
+    /// The community in it is what the sender says.
     pub request: ChatRequest,
     /// The sender's delivery settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,6 +89,13 @@ pub(super) struct Waiting {
 pub(super) struct FailedChecks {
     pub count: usize,
     /// When the last one did.
+    pub at: Timestamp,
+}
+
+/// An account whose request this phone declined by itself, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Declined {
+    pub user: UserId,
     pub at: Timestamp,
 }
 
@@ -206,7 +225,7 @@ impl Core {
         let Some(waiting) = self.requests.get(&(room.clone(), sender.clone())) else {
             return;
         };
-        let due = waiting.next_check(self.now());
+        let due = self.next_check(waiting);
         match self.can_be_chat(&room, &sender, &sender).await {
             Some(true) => {
                 if let Some(due) = due {
@@ -222,9 +241,10 @@ impl Core {
         }
     }
 
-    /// The sender of a request could not be checked, or its identity does not
-    /// vouch for the device.
-    pub fn not_checked(&mut self, room: &RoomId, sender: &UserId, error: &UsirError) {
+    /// The check of a request gave no answer yet, for example because the
+    /// sender's server is down or its identity does not vouch for the
+    /// device. The next one is not before `retry_after_ms`.
+    pub fn not_checked(&mut self, room: &RoomId, sender: &UserId, retry_after_ms: Option<u64>) {
         let now = self.now();
         let count = self.failed_checks(sender).map_or(0, |failed| failed.count);
         let Some(waiting) = self.requests.get_mut(&(room.clone(), sender.clone())) else {
@@ -234,23 +254,102 @@ impl Core {
             count: count + 1,
             at: now,
         });
-        if let Some(next) = waiting.next_check(now) {
+        let waiting = waiting.clone();
+        if let Some(next) = self.next_check(&waiting) {
             let check = Task::CheckRequest(room.clone(), sender.clone());
-            let not_before = now.saturating_add(Duration::from_millis(error.retry_after_ms.unwrap_or(0)));
+            let not_before = now.saturating_add(Duration::from_millis(retry_after_ms.unwrap_or(0)));
             self.tasks.schedule(check, next.max(not_before));
         }
         self.unsaved.insert(Kept::Request(room.clone(), sender.clone()));
     }
 
+    /// When this phone checks the sender of `waiting`; `None` when it does
+    /// not any more.
+    fn next_check(&self, waiting: &Waiting) -> Option<Timestamp> {
+        let next = waiting.next_check(self.now())?;
+        Some(if self.is_unwanted(waiting) {
+            next.max(self.may_decline(&waiting.sender))
+        } else {
+            next
+        })
+    }
+
+    /// Whether the user does not want to see `waiting`, which came through
+    /// the member list of a community.
+    fn is_unwanted(&self, waiting: &Waiting) -> bool {
+        waiting.request.source.is_some() && !self.settings.community_requests
+    }
+
+    /// From when on this phone may decline a request of `sender` by itself.
+    fn may_decline(&self, sender: &UserId) -> Timestamp {
+        let mut times: Vec<_> = self.declined.values().map(|declined| declined.at).collect();
+        times.sort_unstable();
+        let all = times.len().checked_sub(DECLINED_ACCOUNTS).map(|first| times[first]);
+        let of_sender = self.declined.get(sender).map(|declined| declined.at);
+        let last = of_sender.max(all);
+        last.map_or(Timestamp::UNIX_EPOCH, |last| last.saturating_add(DECLINED_FOR))
+    }
+
+    /// Declines `waiting`, which the user does not want to see, unless the
+    /// two accounts are not in the community that it names.
+    fn turn_down(&mut self, waiting: &Waiting, shares_community: bool) {
+        let (now, (room, sender)) = (self.now(), waiting.key());
+        if !shares_community {
+            self.not_checked(&room, &sender, None);
+            return;
+        }
+        let due = self.may_decline(&sender);
+        if due > now {
+            // Others were declined while this one was checked.
+            self.tasks.schedule(Task::CheckRequest(room, sender), due);
+            return;
+        }
+        self.forget_invite(&room);
+        self.forget_request(&room, &sender);
+        self.leave_room(room, None);
+        self.unsaved.insert(Kept::Declined(sender.clone()));
+        let declined = Declined {
+            user: sender.clone(),
+            at: now,
+        };
+        self.declined.insert(sender, declined);
+    }
+
+    /// The user wants requests through communities again: those that this
+    /// phone neither showed nor declined are checked now.
+    pub fn wanted_again(&mut self) {
+        let now = self.now();
+        for (room, sender) in keys_where(&self.requests, |waiting| waiting.request.source.is_some()) {
+            if self.is_invited_by(&room, &sender) {
+                self.tasks.schedule(Task::CheckRequest(room, sender), now);
+            }
+        }
+    }
+
+    fn is_invited_by(&self, room: &RoomId, sender: &UserId) -> bool {
+        self.invites.get(room).is_some_and(|invite| invite.inviter == *sender)
+    }
+
     /// The identity of the sender vouches for the device that sent `checked`:
-    /// the request shows, unless something changed meanwhile.
-    pub async fn requested(&mut self, checked: Waiting, check: &IdentityCheck) {
+    /// the request shows, unless something changed meanwhile or the user does
+    /// not want it. With `shares_community` both accounts are in the
+    /// community that it names.
+    pub async fn requested(&mut self, checked: Waiting, shares_community: bool, check: &IdentityCheck) {
         let (room, sender) = checked.key();
-        let invited = self.invites.get(&room).is_some_and(|invite| invite.inviter == sender);
+        let invited = self.is_invited_by(&room, &sender);
         // A request that took the place of the checked one, maybe from
         // another device, has its own check coming.
         let waits = self.requests.get(&checked.key()) == Some(&checked);
         if !invited || !waits || self.knows(&room) || self.can_be_chat(&room, &sender, &sender).await != Some(true) {
+            return;
+        }
+        if self.settings_due {
+            // They cannot be read: the user may not want to see it.
+            self.not_checked(&room, &sender, None);
+            return;
+        }
+        if self.is_unwanted(&checked) {
+            self.turn_down(&checked, shares_community);
             return;
         }
         // The identity the user already knows this account by, if any: when
@@ -270,8 +369,10 @@ impl Core {
         }
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
+        let mut request = checked.request;
+        request.source = request.source.filter(|_| shares_community);
         let (state, policy) = (ChatState::Incoming, self.new_policy());
-        let mut chat = Chat::new(room, sender, state, registration, checked.request, policy);
+        let mut chat = Chat::new(room, sender, state, registration, request, policy);
         chat.peer_policy = checked.policy;
         chat.requested.insert(checked.device);
         let overdue = self.is_overdue(&check.user_id);
@@ -294,11 +395,17 @@ impl Core {
         }
     }
 
-    /// Forgets the requests that waited long enough.
+    /// Forgets the requests that waited long enough, and those it declined
+    /// by itself long enough ago.
     pub fn drop_old_requests(&mut self) {
         let now = self.now();
         for (room, sender) in keys_where(&self.requests, |waiting| waiting.until() <= now) {
             self.forget_request(&room, &sender);
+        }
+        let is_over = |declined: &Declined| declined.at.saturating_add(DECLINED_FOR) <= now;
+        for user in keys_where(&self.declined, is_over) {
+            self.declined.remove(&user);
+            self.unsaved.insert(Kept::Declined(user));
         }
     }
 

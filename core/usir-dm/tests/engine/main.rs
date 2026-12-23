@@ -6,6 +6,7 @@
 
 mod channels;
 mod choices;
+mod communities;
 mod faults;
 mod gaps;
 mod messages;

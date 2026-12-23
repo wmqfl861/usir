@@ -30,13 +30,14 @@ use usir_types::matrix::{
 };
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, Result, RoomId, UserId, UsirError,
+    MatrixGateway, MessageId, Result, RoomCreation, RoomId, UserId, UsirError,
 };
 
 /// The calls of the engine that ask the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Call {
     CheckContact,
+    CompleteMembers,
     CreateRoom,
     Devices,
     Event,
@@ -512,6 +513,11 @@ impl MatrixGateway for Network {
         Ok(page)
     }
 
+    async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        self.pass(Call::CompleteMembers, self.matrix.complete_members(room))
+            .await
+    }
+
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
         lock(&self.in_rooms).push(content.clone());
         let write = self.matrix.set_room_account_data(room, event_type, content);
@@ -542,6 +548,10 @@ impl MatrixGateway for Network {
             Some(user) => Ok(Some(user)),
             None => self.matrix.room_creator(room).await,
         }
+    }
+
+    async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        self.matrix.room_creation(room).await
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
