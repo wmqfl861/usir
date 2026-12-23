@@ -54,6 +54,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
   - 英文写 log in、log out，只有苹果自己的 “Sign in with Apple” 例外；不用缩写，写 cannot、do not、it is；拼写用英式的（cancelled、licence）。
   - 让用户去别的页面，就写出那一页的名字，加上引号：在“我的”里打开“账号与备份”。
   - 标题和按钮要短，标题换行以后第二行不要只剩一个词。改完看一遍重画的截图，英文多半比中文长。
+- **启动画面**：点开 App 以后，手机自己的启动画面一直留到有内容可看，最多 2 秒，中间不闪空白页。`PageLoading` 已经照顾到；启动时别的空页面，外面套一层 `KeepStartScreen`（`lib/design/start_screen.dart`）。
 - **时间**：现在几点用 `clock.now()`，不用 `DateTime.now()`，测试才能让它停住。
 - **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、打开时念不念得出标题，还有对比度；再放到最小的手机（320 × 568）上，字号调到最大（苹果手机的“更大的辅助功能字体”，3.1 倍），中英文各从头滚到尾，看有没有溢出。还只放得下两倍字号（安卓最大的）的页面列在 `page_goldens.dart` 的 `_roomForAndroidOnly`，改好一页就从里面去掉。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。一页念出来是什么、按什么顺序，用 `readAloud(tester)` 查（`test/support/read_aloud.dart`）。
 

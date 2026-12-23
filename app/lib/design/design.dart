@@ -19,6 +19,7 @@ export 'progress.dart';
 export 'qr_code.dart';
 export 'read_in_order.dart';
 export 'section.dart';
+export 'start_screen.dart';
 export 'text_size.dart';
 export 'theme.dart';
 export 'tokens.dart';
