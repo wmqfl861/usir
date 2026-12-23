@@ -9,8 +9,8 @@
 # Installs the app, puts a file into each directory that Android backs up
 # unless the app says no, and asks for both kinds of backup. Android's own
 # transport for tests stands in for the cloud and for the new phone; it writes
-# what it gets into its own directory, and none of the files may be there. The
-# app is gone again at the end.
+# what it gets into its own directory, and none of the files may be there. At the
+# end the app is gone again and the device's own settings for backups are back.
 #
 # Needs an emulator whose system image allows `adb root` (google_apis, not
 # google_apis_playstore), and an app that may be debugged, for `run-as`.
@@ -28,29 +28,52 @@ package=org.usir.app
 transport=com.android.localtransport/.LocalTransport
 marker="usir-backup-test-$RANDOM$RANDOM"
 
-shell() { "$adb" -s "$serial" shell "$@" | tr -d '\r'; }
+# What is going on, for the message when it fails or an answer does not come.
+step=
+limit=30
+on_device() { timeout "$limit" "$adb" -s "$serial" "$@" </dev/null; }
+shell() { on_device shell "$@" | tr -d '\r'; }
 
-before="$(shell bmgr list transports | sed -n 's/^ *\* //p')"
+before=
+enabled=
 cleanup() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ -n "$step" ]; then
+    echo "error: stopped at: $step ($([ "$status" -ne 124 ] || echo "no answer after $limit s, ")status $status)" >&2
+  fi
+  limit=10
   shell bmgr wipe "$transport" "$package" >/dev/null || true
   shell settings delete secure backup_local_transport_parameters >/dev/null || true
   [ -z "$before" ] || shell bmgr transport "$before" >/dev/null || true
-  "$adb" -s "$serial" uninstall "$package" >/dev/null || true
+  [[ "$enabled" != *disabled* ]] || shell bmgr enable false >/dev/null || true
+  on_device uninstall "$package" >/dev/null || true
 }
 trap cleanup EXIT
 
-"$adb" -s "$serial" root >/dev/null
-for _ in $(seq 30); do
+step="reading the settings for backups"
+before="$(shell bmgr list transports | sed -n 's/^ *\* //p')"
+enabled="$(shell bmgr enabled)"
+
+step="restarting adbd as root"
+on_device root >/dev/null
+limit=5
+for _ in $(seq 10); do
   [ "$(shell id -u 2>/dev/null)" != 0 ] || break
   sleep 1
 done
-"$adb" -s "$serial" install -r -t "$apk" >/dev/null
+[ "$(shell id -u)" = 0 ]
+step="installing the app"
+limit=120
+on_device install -r -t "$apk" >/dev/null
+limit=30
+step="putting the files into the app"
 shell run-as "$package" sh -c "'for d in files databases shared_prefs app_other; do mkdir -p \$d; echo $marker >\$d/$marker; done'"
 [ "$(shell grep -r -l -F "$marker" "/data/data/$package" | wc -l)" = 4 ] || {
   echo "error: could not put the files into the app" >&2
   exit 1
 }
 
+step="choosing the transport for tests"
 shell bmgr enable true >/dev/null
 shell bmgr transport "$transport" >/dev/null
 [ "$(shell bmgr list transports | sed -n 's/^ *\* //p')" = "$transport" ] || {
@@ -61,12 +84,17 @@ shell bmgr transport "$transport" >/dev/null
 failed=0
 # check <kind of backup> <the transport's setting for it>
 check() {
+  step="$1: preparing the transport"
   shell settings put secure backup_local_transport_parameters "$2"
   shell bmgr wipe "$transport" "$package" >/dev/null
   local answer copies
+  step="$1: bmgr backupnow"
+  limit=120
   answer="$(shell bmgr backupnow "$package")"
+  limit=30
   echo "$1: $(grep "^Package $package with result" <<<"$answer" || echo "no answer: $answer")"
-  copies="$(shell "grep -r -l -F $marker /data/data/com.android.localtransport /data/user_de/0/com.android.localtransport 2>/dev/null" || true)"
+  step="$1: looking into the transport's directory"
+  copies="$(shell "grep -r -l -F $marker /data/data/com.android.localtransport /data/user_de/0/com.android.localtransport 2>/dev/null; true")"
   if [ -n "$copies" ] || ! grep -q "^Package $package with result" <<<"$answer"; then
     echo "error: $1 holds files of the app, or did not run: ${copies:-no copies}" >&2
     failed=1
@@ -74,5 +102,6 @@ check() {
 }
 check "the backup to the cloud" is_encrypted=true
 check "the transfer to a new phone" is_device_transfer=true
+step=
 [ "$failed" -ne 0 ] || echo "neither kind of backup holds a file of the app"
 exit "$failed"
