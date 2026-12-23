@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Checks that release packages hold what the core library needs to reach a
+# server. Without it they still build and start, and then no connection works
+# (docs/adr/0016):
+#
+#   app/android/check_release.sh <apk>...
+#
+#   - the permission to use the network
+#   - the Kotlin code that the library finds by name; R8 renames and removes
+#     what app/rust_builder/android/consumer-rules.pro does not keep
+#   - the function of the library that the Kotlin code finds by name
+#
+# Needs apkanalyzer from the command-line tools of the Android SDK, and
+# readelf.
+
+set -euo pipefail
+
+if [ $# -eq 0 ]; then
+  echo "usage: $0 <apk>..." >&2
+  exit 2
+fi
+apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
+
+# As apkanalyzer prints them: the class, then the member with its types.
+members=(
+  "org.usir.core.CoreLibrary void setUp(android.content.Context)"
+  "org.rustls.platformverifier.CertificateVerifier org.rustls.platformverifier.VerificationResult verifyCertificateChain(android.content.Context,java.lang.String,java.lang.String,java.lang.String[],byte[],long,byte[][])"
+  "org.rustls.platformverifier.VerificationResult int code"
+  "org.rustls.platformverifier.VerificationResult java.lang.String message"
+)
+function="Java_org_usir_core_CoreLibrary_setUp"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failed=0
+missing() {
+  echo "error: $1 has no $2" >&2
+  failed=1
+}
+
+for apk in "$@"; do
+  name="$(basename "$apk")"
+  "$apkanalyzer" manifest permissions "$apk" >"$work/permissions"
+  grep -qx 'android.permission.INTERNET' "$work/permissions" || missing "$name" "permission INTERNET"
+
+  # The kind, the counts and the size come first, the name after the last tab.
+  "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"
+  for member in "${members[@]}"; do
+    grep -qxF -- "$member" "$work/dex" || missing "$name" "$member"
+  done
+
+  rm -rf "${work:?}/lib"
+  unzip -q "$apk" 'lib/*/libusir_ffi.so' -d "$work"
+  for library in "$work"/lib/*/libusir_ffi.so; do
+    readelf --dyn-syms --wide "$library" >"$work/symbols"
+    awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
+      missing "$name" "function $function in ${library#"$work/"}"
+  done
+  [ "$failed" -ne 0 ] || echo "$name: ok"
+done
+exit "$failed"

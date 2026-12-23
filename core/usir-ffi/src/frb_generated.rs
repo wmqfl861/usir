@@ -6906,10 +6906,11 @@ fn wire__crate__api__selfcheck__run_selfcheck_impl(
             };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_dir = <String>::sse_decode(&mut deserializer);
+            let api_server = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::error::UsirError>((move || {
-                    let output_ok = crate::api::selfcheck::run_selfcheck(api_dir)?;
+                    let output_ok = crate::api::selfcheck::run_selfcheck(api_dir, api_server)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -10637,6 +10638,7 @@ impl SseDecode for crate::api::selfcheck::SelfcheckReport {
         let mut var_sqlcipherMs = <u64>::sse_decode(deserializer);
         let mut var_matrixMs = <u64>::sse_decode(deserializer);
         let mut var_webrtcMs = <u64>::sse_decode(deserializer);
+        let mut var_serverMs = <Option<u64>>::sse_decode(deserializer);
         return crate::api::selfcheck::SelfcheckReport {
             core_version: var_coreVersion,
             sqlcipher_version: var_sqlcipherVersion,
@@ -10646,6 +10648,7 @@ impl SseDecode for crate::api::selfcheck::SelfcheckReport {
             sqlcipher_ms: var_sqlcipherMs,
             matrix_ms: var_matrixMs,
             webrtc_ms: var_webrtcMs,
+            server_ms: var_serverMs,
         };
     }
 }
@@ -14093,6 +14096,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::selfcheck::SelfcheckReport {
             self.sqlcipher_ms.into_into_dart().into_dart(),
             self.matrix_ms.into_into_dart().into_dart(),
             self.webrtc_ms.into_into_dart().into_dart(),
+            self.server_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17873,6 +17877,7 @@ impl SseEncode for crate::api::selfcheck::SelfcheckReport {
         <u64>::sse_encode(self.sqlcipher_ms, serializer);
         <u64>::sse_encode(self.matrix_ms, serializer);
         <u64>::sse_encode(self.webrtc_ms, serializer);
+        <Option<u64>>::sse_encode(self.server_ms, serializer);
     }
 }
 

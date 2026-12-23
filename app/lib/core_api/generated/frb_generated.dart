@@ -749,7 +749,10 @@ abstract class RustLibApi extends BaseApi {
 
   SettingsApi crateApiAppUsirAppSettings({required UsirApp that});
 
-  Future<SelfcheckReport> crateApiSelfcheckRunSelfcheck({required String dir});
+  Future<SelfcheckReport> crateApiSelfcheckRunSelfcheck({
+    required String dir,
+    String? server,
+  });
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_AuthApi;
 
@@ -6568,12 +6571,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "UsirApp_settings", argNames: ["that"]);
 
   @override
-  Future<SelfcheckReport> crateApiSelfcheckRunSelfcheck({required String dir}) {
+  Future<SelfcheckReport> crateApiSelfcheckRunSelfcheck({
+    required String dir,
+    String? server,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(dir, serializer);
+          sse_encode_opt_String(server, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -6586,14 +6593,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiSelfcheckRunSelfcheckConstMeta,
-        argValues: [dir],
+        argValues: [dir, server],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiSelfcheckRunSelfcheckConstMeta =>
-      const TaskConstMeta(debugName: "run_selfcheck", argNames: ["dir"]);
+      const TaskConstMeta(
+        debugName: "run_selfcheck",
+        argNames: ["dir", "server"],
+      );
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_AuthApi => wire
@@ -9809,8 +9819,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SelfcheckReport dco_decode_selfcheck_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return SelfcheckReport(
       coreVersion: dco_decode_String(arr[0]),
       sqlcipherVersion: dco_decode_String(arr[1]),
@@ -9820,6 +9830,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sqlcipherMs: dco_decode_u_64(arr[5]),
       matrixMs: dco_decode_u_64(arr[6]),
       webrtcMs: dco_decode_u_64(arr[7]),
+      serverMs: dco_decode_opt_box_autoadd_u_64(arr[8]),
     );
   }
 
@@ -14082,6 +14093,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sqlcipherMs = sse_decode_u_64(deserializer);
     var var_matrixMs = sse_decode_u_64(deserializer);
     var var_webrtcMs = sse_decode_u_64(deserializer);
+    var var_serverMs = sse_decode_opt_box_autoadd_u_64(deserializer);
     return SelfcheckReport(
       coreVersion: var_coreVersion,
       sqlcipherVersion: var_sqlcipherVersion,
@@ -14091,6 +14103,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sqlcipherMs: var_sqlcipherMs,
       matrixMs: var_matrixMs,
       webrtcMs: var_webrtcMs,
+      serverMs: var_serverMs,
     );
   }
 
@@ -18319,6 +18332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.sqlcipherMs, serializer);
     sse_encode_u_64(self.matrixMs, serializer);
     sse_encode_u_64(self.webrtcMs, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.serverMs, serializer);
   }
 
   @protected
