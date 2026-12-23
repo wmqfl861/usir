@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/conversation.dart';
+import '../../design/design.dart';
+import '../../shell/navigation.dart';
+import '../common/common.dart';
+import '../conversation/conversation_view.dart';
+import 'channel_tabs.dart';
+import 'community_parts.dart';
+import 'community_texts.dart';
+import 'community_value.dart';
+import 'l10n/communities_localizations.dart';
+import 'member_page.dart';
+import 'profile_page.dart';
+
+/// The channels of a community of the account, also of one that it is not in
+/// any more: those show what is left on the phone.
+class ChannelsPage extends StatelessWidget {
+  const ChannelsPage({super.key, required this.communityId, this.channel});
+
+  /// The community.
+  final String communityId;
+
+  /// The key of the channel to open first.
+  final String? channel;
+
+  @override
+  Widget build(BuildContext context) => PageOfCommunity(
+    communityId: communityId,
+    builder: (context, community) =>
+        Channels(community: community, channel: channel),
+  );
+}
+
+/// The page of a community from inside: one channel at a time, and above it
+/// the way to the others.
+class Channels extends StatefulWidget {
+  const Channels({super.key, required this.community, this.channel});
+
+  /// The community.
+  final CommunityView community;
+
+  /// The key of the channel to open first; otherwise it is the first one to
+  /// chat in.
+  final String? channel;
+
+  @override
+  State<Channels> createState() => _ChannelsState();
+}
+
+class _ChannelsState extends State<Channels> {
+  late String? _key = _known(widget.channel) ?? _first;
+
+  List<ChannelView> get _channels => widget.community.channels;
+
+  /// [key], if there is such a channel.
+  String? _known(String? key) =>
+      _channels.any((channel) => channel.key == key) ? key : null;
+
+  String? get _first {
+    final chats = _channels.where((c) => c.kind == ChannelKind.chat);
+    final open = chats.where((c) => c.access is ChannelAccess_Joined);
+    return (open.firstOrNull ?? chats.firstOrNull ?? _channels.firstOrNull)
+        ?.key;
+  }
+
+  @override
+  void didUpdateWidget(Channels oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final key = _key;
+    if (key != null && _known(key) != null) return;
+    _key = _first;
+    // The owner deleted what the user looks at.
+    final gone = oldWidget.community.channels
+        .where((channel) => channel.key == key)
+        .firstOrNull;
+    if (gone == null) return;
+    final texts = CommunitiesLocalizations.of(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      toast(context, texts.communitiesChannelGone(plainName(gone.name)));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    final community = widget.community;
+    final id = community.communityId;
+    final current = _channels.where((c) => c.key == _key).firstOrNull;
+    return UsirPage.custom(
+      title: communityName(context, community.name),
+      subtitle: switch (community.joinMode) {
+        null => null,
+        final mode => JoinModeLine(mode: mode, inherits: true),
+      },
+      actions: [
+        if (community.state is CommunityState_Member)
+          IconButton(
+            key: const Key('channels.profile'),
+            tooltip: texts.communitiesProfile,
+            icon: const Icon(Icons.more_horiz),
+            onPressed: () =>
+                openPage<void>(context, CommunityProfilePage(communityId: id)),
+          ),
+      ],
+      banner: _Warnings(community: community),
+      body: current == null
+          ? PagePlaceholder(
+              icon: Icons.hourglass_empty,
+              title: texts.communitiesNoChannels,
+              text: texts.communitiesComingText,
+            )
+          : Column(
+              children: [
+                ChannelTabs(
+                  channels: _channels,
+                  current: current.key,
+                  muted: community.mute?.muted ?? false,
+                  onChoose: (key) => setState(() => _key = key),
+                ),
+                Expanded(
+                  child: _Channel(
+                    // Every channel is a conversation of its own.
+                    key: ValueKey(current.key),
+                    community: community,
+                    channel: current,
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// What is wrong with the server of a community, a line for each.
+class _Warnings extends StatelessWidget {
+  const _Warnings({required this.community});
+
+  final CommunityView community;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return Column(
+      children: [
+        for (final (name, shows, title, text) in [
+          (
+            'serverDown',
+            community.hints.any((h) => h is CommunityHint_ServerUnreachable),
+            texts.communitiesServerDown,
+            texts.communitiesServerDownText,
+          ),
+          (
+            'serviceDevice',
+            community.hints.any((h) => h is CommunityHint_ServiceDevice),
+            texts.communitiesServiceDevice,
+            texts.communitiesServiceDeviceText,
+          ),
+        ])
+          if (shows)
+            StatusBanner(
+              key: Key('channels.$name'),
+              text: title,
+              onTap: () => tell(context, title: title, text: text),
+            ),
+      ],
+    );
+  }
+}
+
+/// One channel: its messages, or what the user waits for before there are
+/// any.
+class _Channel extends StatelessWidget {
+  const _Channel({super.key, required this.community, required this.channel});
+
+  final CommunityView community;
+  final ChannelView channel;
+
+  bool get _member => community.state is CommunityState_Member;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    final id = community.communityId;
+    final room = channel.roomId;
+    if (room == null) {
+      return PagePlaceholder(
+        icon: Icons.hourglass_empty,
+        title: texts.communitiesChannelComing,
+        text: texts.communitiesComingText,
+      );
+    }
+    final wait = _member ? _waitText(context) : null;
+    return ConversationView(
+      id: room,
+      open: (core) => withCommunity(
+        core,
+        id,
+        (community) => community.openChannel(key: channel.key),
+      ),
+      describe: memberErrorText,
+      showsSenders: true,
+      onSender: _member
+          ? (context, sender) => openPage<void>(
+              context,
+              MemberPage(communityId: id, memberId: sender.memberId),
+            )
+          : null,
+      // A phone that was in the channel before still has its messages.
+      empty: wait == null
+          ? null
+          : (context) =>
+                PagePlaceholder(icon: Icons.hourglass_empty, title: wait.title),
+      panel: (context, reason) => switch (reason) {
+        NoSendReason_NotInChannel() when !_member => ClosedPanel(
+          text: texts.communitiesKeptPanel,
+        ),
+        NoSendReason_NotInChannel() when wait != null => ClosedPanel(
+          text: wait.text,
+        ),
+        _ => null,
+      },
+      // Files do not come in as messages that somebody writes.
+      writes: channel.kind != ChannelKind.files || !_member || wait != null,
+      hint: channel.kind == ChannelKind.announcement
+          ? texts.communitiesWriteNews
+          : null,
+    );
+  }
+
+  /// What a member waits for before they are in the channel.
+  ({String title, String text})? _waitText(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return switch (channel.access) {
+      ChannelAccess_Joined() => null,
+      ChannelAccess_Invited() || ChannelAccess_NotJoined() => (
+        title: texts.communitiesEntering,
+        text: texts.communitiesEnteringText,
+      ),
+      ChannelAccess_Waiting(wait: ChannelWait_Chat(:final fallbackAtMs)) => (
+        title: texts.communitiesWaitingChat,
+        text: texts.communitiesWaitingChatText(
+          fullTime(context, DateTime.fromMillisecondsSinceEpoch(fallbackAtMs)),
+        ),
+      ),
+      ChannelAccess_Waiting(wait: ChannelWait_ForAdmin()) =>
+        channel.kind == ChannelKind.files
+            ? (
+                title: texts.communitiesWaitingFiles,
+                text: texts.communitiesWaitingFilesText,
+              )
+            : (
+                title: texts.communitiesWaitingNews,
+                text: texts.communitiesWaitingNewsText,
+              ),
+    };
+  }
+}

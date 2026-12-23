@@ -10,6 +10,7 @@ class UsirPage extends StatelessWidget {
   const UsirPage({
     super.key,
     required this.title,
+    this.subtitle,
     this.actions = const [],
     this.banner,
     required List<Widget> this.children,
@@ -20,6 +21,7 @@ class UsirPage extends StatelessWidget {
   const UsirPage.custom({
     super.key,
     required this.title,
+    this.subtitle,
     this.actions = const [],
     this.banner,
     required Widget this.body,
@@ -27,6 +29,11 @@ class UsirPage extends StatelessWidget {
 
   /// The title in the bar.
   final String title;
+
+  /// A line below the title, for what the user has to see all the time. It
+  /// gets its size and colour from here, and shrinks rather than losing its
+  /// end.
+  final Widget? subtitle;
 
   /// Icon buttons at the end of the bar.
   final List<Widget> actions;
@@ -44,7 +51,23 @@ class UsirPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final children = this.children;
     return Scaffold(
-      appBar: AppBar(title: Text(title), actions: actions),
+      appBar: AppBar(
+        title: switch (subtitle) {
+          null => Text(title),
+          final subtitle => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(title),
+              DefaultTextStyle(
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: UsirColors.of(context).muted),
+                child: FittedBox(fit: BoxFit.scaleDown, child: subtitle),
+              ),
+            ],
+          ),
+        },
+        actions: actions,
+      ),
       body: Column(
         children: [
           ?banner,

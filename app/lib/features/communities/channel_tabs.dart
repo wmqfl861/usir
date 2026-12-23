@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/community.dart';
+import '../../design/design.dart';
+import 'community_texts.dart';
+import 'l10n/communities_localizations.dart';
+
+/// The channels of a community in one row, in the order that the owner gave
+/// them. Those that do not fit scroll into view.
+class ChannelTabs extends StatefulWidget {
+  const ChannelTabs({
+    super.key,
+    required this.channels,
+    required this.current,
+    required this.muted,
+    required this.onChoose,
+  });
+
+  /// The channels; at least one.
+  final List<ChannelView> channels;
+
+  /// The key of the one that shows.
+  final String current;
+
+  /// Whether the notifications of the community are off.
+  final bool muted;
+
+  /// Takes the key of the one that the user wants to see.
+  final ValueChanged<String> onChoose;
+
+  @override
+  State<ChannelTabs> createState() => _ChannelTabsState();
+}
+
+class _ChannelTabsState extends State<ChannelTabs>
+    with TickerProviderStateMixin {
+  late TabController _tabs = _controller();
+
+  int get _index =>
+      widget.channels.indexWhere((channel) => channel.key == widget.current);
+
+  TabController _controller() => TabController(
+    length: widget.channels.length,
+    initialIndex: _index,
+    vsync: this,
+  );
+
+  @override
+  void didUpdateWidget(ChannelTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_tabs.length != widget.channels.length) {
+      _tabs.dispose();
+      _tabs = _controller();
+    } else if (_tabs.index != _index) {
+      _tabs.index = _index;
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    final style = Theme.of(context).textTheme.titleSmall;
+    return Material(
+      color: colors.page,
+      child: TabBar(
+        controller: _tabs,
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        padding: const EdgeInsets.symmetric(horizontal: Gaps.s),
+        labelPadding: const EdgeInsets.symmetric(horizontal: Gaps.m),
+        labelStyle: style,
+        unselectedLabelStyle: style,
+        labelColor: colors.accent,
+        unselectedLabelColor: colors.muted,
+        indicatorColor: colors.accent,
+        dividerColor: colors.line,
+        onTap: (index) => widget.onChoose(widget.channels[index].key),
+        tabs: [
+          for (final channel in widget.channels)
+            _ChannelTab(
+              key: Key('channel.${channel.key}'),
+              channel: channel,
+              muted: widget.muted,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The name of a channel, with a sign for what is special about it.
+class _ChannelTab extends StatelessWidget implements PreferredSizeWidget {
+  const _ChannelTab({super.key, required this.channel, required this.muted});
+
+  final ChannelView channel;
+  final bool muted;
+
+  /// So that a long name leaves room for the others.
+  static const _widest = 160.0;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(minTapHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = CommunitiesLocalizations.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: minTapHeight,
+        minWidth: minTapHeight - 2 * Gaps.m,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: Gaps.xs,
+        children: [
+          if (channel.kind.icon case final icon?) Icon(icon, size: 18),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _widest),
+            child: Text(
+              plainName(channel.name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (channel.access is ChannelAccess_Waiting)
+            Icon(
+              Icons.hourglass_empty,
+              size: 16,
+              semanticLabel: texts.communitiesNotIn,
+            )
+          else if (channel.unread > 0)
+            CountBadge(
+              count: channel.unread,
+              quiet: muted,
+              semanticLabel: texts.communitiesUnread(channel.unread),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// How the app shows the kinds of channels.
+extension ChannelKindSigns on ChannelKind {
+  /// The sign beside the name; none for what most channels are.
+  IconData? get icon => switch (this) {
+    ChannelKind.announcement => Icons.campaign_outlined,
+    ChannelKind.files => Icons.folder_outlined,
+    ChannelKind.chat => null,
+  };
+}

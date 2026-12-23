@@ -19,18 +19,44 @@ Future<bool> blockPeer(
   BuildContext context,
   UserAction action,
   ChatSummary chat,
+) => _block(
+  context,
+  action,
+  chatName(context, chat),
+  (chats) => chats.blockPeer(chatId: chat.chatId),
+);
+
+/// Blocks somebody that there may be no chat with, such as a member of a
+/// community, who has the [name] there.
+Future<bool> blockAccount(
+  BuildContext context,
+  UserAction action,
+  ChatTarget target, {
+  required String name,
+}) => _block(
+  context,
+  action,
+  name,
+  (chats) => chats.blockAccount(target: target),
+);
+
+Future<bool> _block(
+  BuildContext context,
+  UserAction action,
+  String name,
+  Future<void> Function(ChatsApi chats) block,
 ) async {
   final texts = MessagesLocalizations.of(context);
   final sure = await confirm(
     context,
-    title: texts.messagesBlockTitle(chatName(context, chat)),
+    title: texts.messagesBlockTitle(name),
     text: texts.messagesBlockText,
     confirmLabel: texts.messagesBlockConfirm,
     danger: true,
   );
   if (!sure || !context.mounted) return false;
   final chats = CoreScope.of(context).chats();
-  final blocked = await action.run(() => chats.blockPeer(chatId: chat.chatId));
+  final blocked = await action.run(() => block(chats));
   if (blocked && context.mounted) toast(context, texts.messagesBlockedToast);
   return blocked;
 }

@@ -350,6 +350,8 @@ paths:
     note: 长列表的性能自测，单独的启动入口
   # The demo data that the mock core shows (app/lib/core_api/demo/) is WP7's,
   # apart from what the pages of WP8 show.
+  - pattern: app/lib/core_api/demo/demo_channels.dart
+    owner: wp8
   - pattern: app/lib/core_api/demo/demo_chats.dart
     owner: wp8
   - pattern: app/lib/core_api/demo/demo_communities.dart

@@ -515,6 +515,156 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The owner cannot leave without handing the community over or dissolving it.';
 
   @override
+  String get communitiesNoChannels => 'The channels are not ready yet';
+
+  @override
+  String get communitiesChannelComing => 'This channel is not ready yet';
+
+  @override
+  String get communitiesComingText =>
+      'The server is still at work on it. This page changes by itself once that is done.';
+
+  @override
+  String communitiesChannelGone(String name) {
+    return 'The channel “$name” is gone';
+  }
+
+  @override
+  String get communitiesNotIn => 'Not in it yet';
+
+  @override
+  String get communitiesEntering => 'Getting into this channel';
+
+  @override
+  String get communitiesEnteringText =>
+      'This usually takes seconds. If nothing happens, check whether the phone is online.';
+
+  @override
+  String get communitiesWaitingChat => 'You are not in this channel yet';
+
+  @override
+  String communitiesWaitingChatText(String time) {
+    return 'An admin has to open U社, whose phone then hands you the messages from before you joined. If nobody has by $time, you get in anyway, without those messages.';
+  }
+
+  @override
+  String get communitiesWaitingNews => 'No announcements to see yet';
+
+  @override
+  String get communitiesWaitingNewsText =>
+      'An admin has to open U社, whose phone then hands you the announcements so far. This waits for as long as it takes, and there is nothing you have to do.';
+
+  @override
+  String get communitiesWaitingFiles => 'No group files to see yet';
+
+  @override
+  String get communitiesWaitingFilesText =>
+      'An admin has to open U社, whose phone then hands you the files so far. This waits for as long as it takes, and there is nothing you have to do.';
+
+  @override
+  String get communitiesWriteNews => 'Announce to everyone';
+
+  @override
+  String get communitiesKeptOpen => 'See what is on this phone';
+
+  @override
+  String get communitiesKeptPanel =>
+      'You are not in this community. Here is only what is still on this phone.';
+
+  @override
+  String get communitiesFindMember => 'Find by nickname';
+
+  @override
+  String get communitiesFindMemberOrId => 'Find by nickname or account ID';
+
+  @override
+  String get communitiesFindClear => 'Clear';
+
+  @override
+  String communitiesTeamCount(int count) {
+    return 'Owner and admins ($count)';
+  }
+
+  @override
+  String communitiesOthersCount(int count) {
+    return 'Members ($count)';
+  }
+
+  @override
+  String communitiesInvitedCount(int count) {
+    return 'Invited, not joined yet ($count)';
+  }
+
+  @override
+  String get communitiesInvitedKeys =>
+      'Since they were invited, new messages in the channels are encrypted for them as well, and they can read those once they join.';
+
+  @override
+  String get communitiesNobodyFound => 'Nobody found';
+
+  @override
+  String get communitiesMe => 'You';
+
+  @override
+  String communitiesMutedUntil(String time) {
+    return 'Cannot write until $time';
+  }
+
+  @override
+  String get communitiesMember => 'About this member';
+
+  @override
+  String get communitiesMemberGone => 'No longer in this community';
+
+  @override
+  String get communitiesMemberInvited => 'Has not accepted the invitation yet';
+
+  @override
+  String get communitiesMemberInvitedText =>
+      'You can start a private chat from here once they have joined.';
+
+  @override
+  String get communitiesAccountId => 'Account ID';
+
+  @override
+  String get communitiesAccountIdText =>
+      'Only the owner and the admins see it in the app.';
+
+  @override
+  String get communitiesStartChat => 'Start a private chat';
+
+  @override
+  String get communitiesNickname => 'Your nickname here';
+
+  @override
+  String get communitiesNicknameNone => 'None';
+
+  @override
+  String get communitiesNicknameHeading => 'What are you called here?';
+
+  @override
+  String communitiesNicknameText(String name) {
+    return 'Only for “$name”. Without one, people see the name of your account.';
+  }
+
+  @override
+  String get communitiesNicknameField => 'Nickname';
+
+  @override
+  String get communitiesNicknameNote => 'It is still the same account';
+
+  @override
+  String get communitiesNicknameNoteText =>
+      'The owner and the admins see your account ID, and other members can find it out by technical means, and with it the name and the picture of your account. To keep things apart for good you need another account.';
+
+  @override
+  String get communitiesSave => 'Save';
+
+  @override
+  String get communitiesNicknameSaved =>
+      'Saved. The channels follow within seconds';
+
+  @override
   String get communitiesErrorNotFound =>
       'This community cannot be found. The link may be incomplete, or the community is gone.';
 
@@ -536,6 +686,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesErrorForbidden =>
       'You cannot do this now. The way people join may have changed, or the community banned you.';
+
+  @override
+  String get communitiesErrorNotAllowed =>
+      'You cannot do this now. You may no longer be in this community, or what you may do there has changed.';
 
   @override
   String get communitiesLimitMembers =>

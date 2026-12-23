@@ -6,19 +6,30 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../common/common.dart';
+import '../conversation/message_texts.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The name of a community to show, or words that stand for it.
+String communityName(BuildContext context, String? name) {
+  final line = plainName(name);
+  return line.isEmpty
+      ? CommunitiesLocalizations.of(context).communitiesNameless
+      : line;
+}
+
+/// The nickname of a member to show, or words that stand for it, the same as
+/// beside their messages.
+String memberName(BuildContext context, String? name) =>
+    nameOfSender(context, plainName(name), inChannel: true);
+
+/// A [name] that somebody else chose, as it goes on a page.
 ///
 /// What comes with an invitation can be anything, as nobody checked it, so
 /// this keeps to one line and to the length that the servers allow, and
 /// drops the characters that turn around the text next to them.
-String communityName(BuildContext context, String? name) {
+String plainName(String? name) {
   final plain = (name ?? '').replaceAll(_turns, '').replaceAll(_spaces, ' ');
-  final line = cutTo(64, plain.trim());
-  return line.isEmpty
-      ? CommunitiesLocalizations.of(context).communitiesNameless
-      : line;
+  return cutTo(64, plain.trim());
 }
 
 final _spaces = RegExp(r'\s+');
@@ -136,3 +147,9 @@ String communityErrorText(BuildContext context, UsirError error) {
     _ => errorText(context, error),
   };
 }
+
+/// Why something that a member does in a community did not work.
+String memberErrorText(BuildContext context, UsirError error) =>
+    error.code == 'M_FORBIDDEN'
+    ? CommunitiesLocalizations.of(context).communitiesErrorNotAllowed
+    : communityErrorText(context, error);

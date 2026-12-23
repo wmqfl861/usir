@@ -39,9 +39,13 @@ class ConversationView extends StatefulWidget {
     required this.open,
     this.start = const WindowStart.firstUnread(),
     this.showsSenders = false,
+    this.onSender,
     this.describe = errorText,
     this.notices,
+    this.empty,
     this.panel,
+    this.writes = true,
+    this.hint,
   });
 
   /// Names the conversation among all of them.
@@ -56,6 +60,9 @@ class ConversationView extends StatefulWidget {
   /// Whether each message says who sent it, as in a channel.
   final bool showsSenders;
 
+  /// Opens the page about who sent a message, for a tap on their picture.
+  final void Function(BuildContext context, MessageSender sender)? onSender;
+
   /// What to tell the user about an error.
   final DescribeError describe;
 
@@ -63,9 +70,21 @@ class ConversationView extends StatefulWidget {
   final Widget? Function(BuildContext context, ConversationState state)?
   notices;
 
+  /// What goes in place of the messages while there are none; `null` for a
+  /// line that says so.
+  final WidgetBuilder? empty;
+
   /// What goes in place of the field for writing while the user cannot
   /// write; `null` for a line that says why.
   final Widget? Function(BuildContext context, NoSendReason reason)? panel;
+
+  /// Whether this is a place to write in. Where it is not, nothing takes the
+  /// place of the field.
+  final bool writes;
+
+  /// What the field for writing says while it is empty, where what the user
+  /// writes is more than a message.
+  final String? hint;
 
   @override
   State<ConversationView> createState() => _ConversationViewState();
@@ -186,6 +205,12 @@ class _OpenedState extends State<_Opened>
 
   @override
   bool get showsSenders => widget.view.showsSenders;
+
+  @override
+  ValueChanged<MessageSender>? get onSender => switch (widget.view.onSender) {
+    null => null,
+    final open => (sender) => open(context, sender),
+  };
 
   @override
   void initState() {
@@ -428,7 +453,9 @@ class _OpenedState extends State<_Opened>
               ),
           Expanded(child: _messages(context)),
           _Problem(action: _action, describe: describe),
-          if (state != null)
+          if (!widget.view.writes)
+            SizedBox(height: MediaQuery.paddingOf(context).bottom)
+          else if (state != null)
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: constraints.maxHeight * 0.6,
@@ -447,6 +474,7 @@ class _OpenedState extends State<_Opened>
         key: _input,
         composer: _composer,
         host: this,
+        hint: widget.view.hint,
         onSent: _toEnd,
       );
     }
@@ -531,14 +559,16 @@ class _OpenedState extends State<_Opened>
           text: describe(context, error),
           onRetry: window.loadOlder,
         ),
-        WindowEdge_End(:final start) => PagePlaceholder(
-          icon: Icons.chat_bubble_outline,
-          title: ConversationLocalizations.of(context).conversationEmpty,
-          text: switch (start) {
-            null || HistoryStart_Beginning() => null,
-            final start => historyStartText(context, start),
-          },
-        ),
+        WindowEdge_End(:final start) =>
+          widget.view.empty?.call(context) ??
+              PagePlaceholder(
+                icon: Icons.chat_bubble_outline,
+                title: ConversationLocalizations.of(context).conversationEmpty,
+                text: switch (start) {
+                  null || HistoryStart_Beginning() => null,
+                  final start => historyStartText(context, start),
+                },
+              ),
       };
 
   Widget _older(BuildContext context, LoadedWindow window) =>

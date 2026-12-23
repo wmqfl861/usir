@@ -161,6 +161,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationNameless => 'Member without a name';
 
   @override
+  String conversationOpenMember(String name) {
+    return 'About $name';
+  }
+
+  @override
   String get conversationOwner => 'Owner';
 
   @override

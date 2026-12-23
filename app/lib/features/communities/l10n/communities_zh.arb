@@ -598,6 +598,216 @@
   "@communitiesOwnerStays": {
     "description": "On the page about a community that the user owns, in place of communitiesLeave."
   },
+  "communitiesNoChannels": "频道还没有准备好",
+  "@communitiesNoChannels": {
+    "description": "Title of the page of a community whose channels do not exist yet: its server is still setting it up."
+  },
+  "communitiesChannelComing": "这个频道还没有准备好",
+  "@communitiesChannelComing": {
+    "description": "In place of the messages of a channel that the server has not set up yet."
+  },
+  "communitiesComingText": "服务器还在建立，好了以后会自动出现在这里。",
+  "@communitiesComingText": {
+    "description": "Explains communitiesNoChannels and communitiesChannelComing."
+  },
+  "communitiesChannelGone": "频道“{name}”已经没有了",
+  "@communitiesChannelGone": {
+    "description": "Shown for a moment when the channel that the user looks at was deleted.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesNotIn": "还没有进入",
+  "@communitiesNotIn": {
+    "description": "What screen readers say for the sign beside the name of a channel that the user waits to get into."
+  },
+  "communitiesEntering": "正在进入这个频道",
+  "@communitiesEntering": {
+    "description": "In place of the messages of a channel that the user is about to join."
+  },
+  "communitiesEnteringText": "一般几秒就好。一直没有进去的话，看看手机有没有连上网。",
+  "@communitiesEnteringText": {
+    "description": "Explains communitiesEntering, in place of the field for writing."
+  },
+  "communitiesWaitingChat": "还没有进入这个频道",
+  "@communitiesWaitingChat": {
+    "description": "In place of the messages of a chat channel of an encrypted community that the user waits to get into."
+  },
+  "communitiesWaitingChatText": "要等一位管理员打开 U社，把你加入之前的消息交给你。等到 {time} 还没有的话，你会自动进入，只是看不到那些消息。",
+  "@communitiesWaitingChatText": {
+    "description": "Explains communitiesWaitingChat, in place of the field for writing.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "7月2日 11:30"
+      }
+    }
+  },
+  "communitiesWaitingNews": "还看不到群公告",
+  "@communitiesWaitingNews": {
+    "description": "In place of the announcements of an encrypted community that the user waits for."
+  },
+  "communitiesWaitingNewsText": "要等一位管理员打开 U社，把以前的群公告交给你。没有交接之前会一直等，你不用做什么。",
+  "@communitiesWaitingNewsText": {
+    "description": "Explains communitiesWaitingNews, below it."
+  },
+  "communitiesWaitingFiles": "还看不到群文件",
+  "@communitiesWaitingFiles": {
+    "description": "In place of the group files of an encrypted community that the user waits for."
+  },
+  "communitiesWaitingFilesText": "要等一位管理员打开 U社，把以前的群文件交给你。没有交接之前会一直等，你不用做什么。",
+  "@communitiesWaitingFilesText": {
+    "description": "Explains communitiesWaitingFiles, below it."
+  },
+  "communitiesWriteNews": "发群公告",
+  "@communitiesWriteNews": {
+    "description": "In the empty field for writing in the announcements channel of a community."
+  },
+  "communitiesKeptOpen": "看留在手机上的内容",
+  "@communitiesKeptOpen": {
+    "description": "Button on the page of a community that the user was in: opens its channels with the messages that the phone still has."
+  },
+  "communitiesKeptPanel": "你不在这个社群里，这里只有留在手机上的内容。",
+  "@communitiesKeptPanel": {
+    "description": "In place of the field for writing in the channels of a community that the user was in."
+  },
+  "communitiesFindMember": "按昵称找",
+  "@communitiesFindMember": {
+    "description": "Hint in the search field above the member list."
+  },
+  "communitiesFindMemberOrId": "按昵称或账号 ID 找",
+  "@communitiesFindMemberOrId": {
+    "description": "As communitiesFindMember, for the owner and the admins, whose list has the account IDs."
+  },
+  "communitiesFindClear": "清空",
+  "@communitiesFindClear": {
+    "description": "What screen readers say for the button that empties the search field above the member list."
+  },
+  "communitiesTeamCount": "群主和管理员（{count}）",
+  "@communitiesTeamCount": {
+    "description": "Heading in the member list.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesOthersCount": "成员（{count}）",
+  "@communitiesOthersCount": {
+    "description": "Heading in the member list.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesInvitedCount": "已经邀请，还没有加入（{count}）",
+  "@communitiesInvitedCount": {
+    "description": "Heading in the member list.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "communitiesInvitedKeys": "从邀请的时候起，频道里的新消息也加密给了他们，他们加入以后看得到。",
+  "@communitiesInvitedKeys": {
+    "description": "Below communitiesInvitedCount, in encrypted communities."
+  },
+  "communitiesNobodyFound": "没有找到",
+  "@communitiesNobodyFound": {
+    "description": "In place of the member list when nobody fits what the user looks for."
+  },
+  "communitiesMe": "我",
+  "@communitiesMe": {
+    "description": "Beside the own name in the member list."
+  },
+  "communitiesMutedUntil": "禁言到 {time}",
+  "@communitiesMutedUntil": {
+    "description": "In a line about a member who is muted.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "7月2日 11:30"
+      }
+    }
+  },
+  "communitiesMember": "成员资料",
+  "@communitiesMember": {
+    "description": "Title of the page about a member of a community."
+  },
+  "communitiesMemberGone": "已经不在这个社群里",
+  "@communitiesMemberGone": {
+    "description": "In place of the page about somebody who was in the community."
+  },
+  "communitiesMemberInvited": "还没有接受邀请",
+  "@communitiesMemberInvited": {
+    "description": "On the page about somebody who was invited to a community and has not joined."
+  },
+  "communitiesMemberInvitedText": "加入社群以后，才能从这里发起私聊。",
+  "@communitiesMemberInvitedText": {
+    "description": "Explains communitiesMemberInvited."
+  },
+  "communitiesAccountId": "账号 ID",
+  "@communitiesAccountId": {
+    "description": "Row on the page about a member, for the owner and the admins."
+  },
+  "communitiesAccountIdText": "只有群主和管理员的 App 里显示。",
+  "@communitiesAccountIdText": {
+    "description": "Explains communitiesAccountId."
+  },
+  "communitiesStartChat": "发起私聊",
+  "@communitiesStartChat": {
+    "description": "Button on the page about a member."
+  },
+  "communitiesNickname": "我在本群的昵称",
+  "@communitiesNickname": {
+    "description": "Row on the page about a community."
+  },
+  "communitiesNicknameNone": "没有设置",
+  "@communitiesNicknameNone": {
+    "description": "Value of communitiesNickname."
+  },
+  "communitiesNicknameHeading": "在这个社群里怎样称呼你？",
+  "@communitiesNicknameHeading": {
+    "description": "Heading of the page for the nickname in a community."
+  },
+  "communitiesNicknameText": "只用在“{name}”里。不填时，大家看到的是你的全局昵称。",
+  "@communitiesNicknameText": {
+    "description": "Explains communitiesNicknameHeading.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesNicknameField": "昵称",
+  "@communitiesNicknameField": {
+    "description": "Label of the field for the nickname."
+  },
+  "communitiesNicknameNote": "换了昵称，账号还是同一个",
+  "@communitiesNicknameNote": {
+    "description": "Title of a hint on the page for the nickname."
+  },
+  "communitiesNicknameNoteText": "群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你的全局昵称和头像。要彻底分开，得另外注册一个账号。",
+  "@communitiesNicknameNoteText": {
+    "description": "Explains communitiesNicknameNote."
+  },
+  "communitiesSave": "保存",
+  "@communitiesSave": {
+    "description": "Button that saves the nickname."
+  },
+  "communitiesNicknameSaved": "昵称改好了，各个频道过几秒跟着变",
+  "@communitiesNicknameSaved": {
+    "description": "Shown for a moment after the nickname was saved."
+  },
   "communitiesErrorNotFound": "找不到这个社群。链接可能不完整，也可能它已经不在了。",
   "@communitiesErrorNotFound": {
     "description": "Error when a community is looked up or joined."
@@ -621,6 +831,10 @@
   "communitiesErrorForbidden": "现在不能这样做。社群的加入方式可能改了，也可能你被拉黑了。",
   "@communitiesErrorForbidden": {
     "description": "Error when the user joins or applies to a community."
+  },
+  "communitiesErrorNotAllowed": "现在不能这样做。你可能已经不在这个社群里，也可能权限变了。",
+  "@communitiesErrorNotAllowed": {
+    "description": "Error when a member does something in a community."
   },
   "communitiesLimitMembers": "社群满员了，要等有人退出才能加入。",
   "@communitiesLimitMembers": {

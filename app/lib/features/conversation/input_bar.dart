@@ -19,6 +19,7 @@ class InputBar extends StatefulWidget {
     super.key,
     required this.composer,
     required this.host,
+    this.hint,
     required this.onSent,
   });
 
@@ -27,6 +28,10 @@ class InputBar extends StatefulWidget {
 
   /// The page around it.
   final ConversationHost host;
+
+  /// What the field says while it is empty, if not just that it is for
+  /// messages.
+  final String? hint;
 
   /// Called when a message went out.
   final VoidCallback onSent;
@@ -228,7 +233,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                     keyboardType: TextInputType.multiline,
                     textCapitalization: TextCapitalization.sentences,
                     decoration: InputDecoration(
-                      hintText: texts.conversationField,
+                      hintText: widget.hint ?? texts.conversationField,
                       isDense: true,
                       // As high as the buttons beside it.
                       contentPadding: const EdgeInsets.all(Gaps.m),

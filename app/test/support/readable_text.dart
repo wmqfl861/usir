@@ -21,7 +21,7 @@ double contrast(Color a, Color b) {
 /// what is behind them (WCAG 2.2, level AA): 4.5 : 1 for text, 3 : 1 for
 /// large text and icons.
 ///
-/// It compares the colour of the text with the most common colour of
+/// It compares the colour of the text with the most common other colour of
 /// [screen], a picture with one pixel per logical pixel, where the text is.
 /// Flutter's own `textContrastGuideline` takes both colours from the
 /// picture, where the thin lines of small text never have their full colour,
@@ -42,7 +42,7 @@ Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
       Offset.zero & Size(screen.width.toDouble(), screen.height.toDouble()),
     );
     if (area.width < 1 || area.height < 1) return;
-    final behind = _mostCommonColor(pixels, screen.width, area);
+    final behind = _colorBehind(pixels, screen.width, area, color);
     final size = style!.fontSize ?? 14;
     final bold = (style.fontWeight ?? FontWeight.normal).value >= 600;
     final large = icon || size >= 24 || (bold && size >= 18.66);
@@ -106,16 +106,23 @@ Rect _areaInSight(RenderBox box) {
   return area;
 }
 
-Color _mostCommonColor(ByteData pixels, int width, Rect area) {
+/// The most common colour in [area] besides [own], the one of the text: a
+/// solid icon can cover more than half of its box. When there is hardly
+/// anything else, the text lies on its own colour.
+Color _colorBehind(ByteData pixels, int width, Rect area, Color own) {
   final counts = <int, int>{};
+  var all = 0;
   for (var y = area.top.floor(); y < area.bottom.floor(); y++) {
     for (var x = area.left.floor(); x < area.right.floor(); x++) {
-      final rgba = pixels.getUint32((y * width + x) * 4);
-      counts[rgba] = (counts[rgba] ?? 0) + 1;
+      final rgb = pixels.getUint32((y * width + x) * 4) >> 8;
+      counts[rgb] = (counts[rgb] ?? 0) + 1;
+      all++;
     }
   }
-  final rgba = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-  return Color(0xff000000 | (rgba >> 8));
+  final covered = counts.remove(own.toARGB32() & 0xffffff) ?? 0;
+  if (counts.isEmpty || covered > 0.9 * all) return own;
+  final rgb = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  return Color(0xff000000 | rgb);
 }
 
 String _hex(Color color) =>
