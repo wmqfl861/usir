@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The real [`Servers`] and [`ServerApi`]: the `/_usir/client/v1` interfaces
+//! of C3 over HTTPS.
+//!
+//! Written by hand and not generated from the contracts: they are OpenAPI
+//! 3.1, which the generators for Rust cannot read, and most of the work is
+//! in what a generator does not know, such as the limits and checks for the
+//! answers of a server that wants to do harm. `wire` has the answers, one
+//! structure each; the conformance suite of `usir-testkit` runs against the
+//! modules themselves (`tests/devserver.rs`).
+//!
+//! Nothing here is written to a log, and no error has an address, a token,
+//! a code or a text of the server in it.
+
+mod http;
+mod wire;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_trait::async_trait;
+use reqwest::{Method, Url};
+use serde_json::{Map, Value, json};
+use usir_security::account_id::is_server_name;
+use usir_security::b64;
+use usir_types::crypto::ReauthCredential;
+use usir_types::server_api::{
+    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, FoundServer, KeyChallenge, KeyLogin, LoginGuard,
+    LoginMethod, LoginResult, LoginService, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
+    RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
+};
+use usir_types::{Clock, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
+use zeroize::Zeroizing;
+
+use self::http::{Answer, Http, Request};
+use self::wire::Wire;
+
+/// How often a server may say that its address is written down elsewhere.
+const MAX_REDIRECTS: usize = 3;
+
+/// Finds servers over HTTPS. One for the whole app: its connections are
+/// shared by every [`ServerApi`] that it makes.
+#[derive(Clone)]
+pub struct HttpServers {
+    http: Http,
+    /// `https`; tests look servers up without certificates.
+    scheme: &'static str,
+}
+
+impl HttpServers {
+    /// `clock` is asked when a server does not say what time it is.
+    pub fn new(clock: Arc<dyn Clock>) -> Result<Self> {
+        Ok(Self {
+            http: Http::new(clock)?,
+            scheme: "https",
+        })
+    }
+
+    fn server(&self, address: ServerAddress, access_token: Option<&str>) -> HttpServer {
+        HttpServer {
+            http: self.http.clone(),
+            address,
+            access_token: access_token.map(|token| Zeroizing::new(token.to_owned())),
+            time: Mutex::new(None),
+        }
+    }
+
+    /// The address of the server called `name`: the one in
+    /// `/.well-known/matrix/client`, as every Matrix client looks it up, and
+    /// without a usable one the name itself.
+    async fn look_up(&self, name: &str) -> Result<String> {
+        let own = format!("{}://{name}", self.scheme);
+        let mut url = parse_url(&format!("{own}/.well-known/matrix/client"))
+            .ok_or_else(|| UsirError::invalid_input("not the name of a server"))?;
+        for asked in 0..=MAX_REDIRECTS {
+            let answer = match self.http.send("find the server", Request::get(url.clone())).await {
+                Ok(answer) => answer,
+                // Nothing answers at the name, so there is nothing at the name
+                // itself either.
+                Err(error) if asked == 0 && error.kind == ErrorKind::Network => return Err(error),
+                Err(_) => break,
+            };
+            match answer.status {
+                200 => return Ok(self.written_down(&answer).unwrap_or(own)),
+                301 | 302 | 303 | 307 | 308 => {
+                    let next = answer.location.and_then(|location| url.join(&location).ok());
+                    match next.filter(|next| next.scheme() == self.scheme) {
+                        Some(next) => url = next,
+                        None => break,
+                    }
+                }
+                _ => break,
+            }
+        }
+        Ok(own)
+    }
+
+    /// The address in the answer, if it can be one.
+    fn written_down(&self, answer: &Answer) -> Option<String> {
+        let fields = answer.json()?;
+        let url = parse_url(fields.pointer("/m.homeserver/base_url")?.as_str()?)?;
+        let plain = url.username().is_empty() && url.password().is_none();
+        let usable = url.scheme() == self.scheme && plain && url.query().is_none() && url.fragment().is_none();
+        usable.then(|| url.as_str().trim_end_matches('/').to_owned())
+    }
+}
+
+/// A URL of a host.
+fn parse_url(text: &str) -> Option<Url> {
+    Url::parse(text).ok().filter(Url::has_host)
+}
+
+#[async_trait]
+impl Servers for HttpServers {
+    async fn find(&self, name: &str) -> Result<FoundServer> {
+        let name = name.trim().to_ascii_lowercase();
+        if !is_server_name(&name) {
+            return Err(UsirError::invalid_input("not the name of a server"));
+        }
+        let url = self.look_up(&name).await?;
+        let server = self.server(ServerAddress { name, url }, None);
+        let answer = server.send(Method::GET, SERVER_INFO, None, None).await?;
+        let info = wire::read::<wire::Info, _>(&answer, &server.address);
+        let info = info.map_err(|error| match answer.status {
+            // A U社 server that cannot answer now, as far as one can tell.
+            429 | 500..=599 => error,
+            200 if error.code == codes::SERVER_MISMATCH => error,
+            _ => unsupported_server("no U社 server at that name"),
+        })?;
+        Ok(FoundServer {
+            info,
+            api: Arc::new(server),
+        })
+    }
+
+    fn open(&self, address: &ServerAddress, access_token: Option<&str>) -> Arc<dyn ServerApi> {
+        Arc::new(self.server(address.clone(), access_token))
+    }
+}
+
+/// What this app cannot use.
+fn unsupported_server(what: &str) -> UsirError {
+    UsirError::new(ErrorKind::Unsupported, codes::SERVER_UNSUPPORTED, what)
+}
+
+const SERVER_INFO: &str = "server_info";
+
+/// The interfaces of one server.
+struct HttpServer {
+    http: Http,
+    address: ServerAddress,
+    access_token: Option<Zeroizing<String>>,
+    time: Mutex<Option<Timestamp>>,
+}
+
+impl HttpServer {
+    /// Sends a request to `path`, below `/_usir/client/v1/`, which is also
+    /// its name in errors.
+    async fn send(
+        &self,
+        method: Method,
+        path: &'static str,
+        access_token: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer> {
+        let url = parse_url(&format!("{}/_usir/client/v1/{path}", self.address.url))
+            .ok_or_else(|| UsirError::internal("the server has no address"))?;
+        let request = Request {
+            method,
+            url,
+            access_token,
+            body,
+        };
+        let answer = self.http.send(path, request).await?;
+        if answer.date.is_some() {
+            *self.time.lock().unwrap_or_else(PoisonError::into_inner) = answer.date;
+        }
+        Ok(answer)
+    }
+
+    /// Asks `path` something that everybody may ask.
+    async fn post<W: Wire<T>, T>(&self, path: &'static str, body: Value) -> Result<T> {
+        let answer = self.send(Method::POST, path, None, Some(body)).await?;
+        wire::read::<W, T>(&answer, &self.address)
+    }
+
+    /// Asks `path` something as the account that is logged in here.
+    async fn as_account<W: Wire<T>, T>(&self, method: Method, path: &'static str, body: Option<Value>) -> Result<T> {
+        let token = self.access_token.as_ref().ok_or_else(UsirError::no_session)?;
+        let answer = self.send(method, path, Some(token), body).await?;
+        wire::read::<W, T>(&answer, &self.address)
+    }
+}
+
+/// The body of a request: those of `fields` that are there, and the version
+/// of C3.
+fn body<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
+    let present = fields
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)));
+    let version = ("v".to_owned(), json!(1));
+    Value::Object(Map::from_iter(present.chain([version])))
+}
+
+fn text(text: &str) -> Option<Value> {
+    Some(Value::from(text))
+}
+
+/// `ChallengeAnswer` of C3.
+fn solved(answer: &ChallengeAnswer) -> Option<Value> {
+    Some(json!({ "challenge_id": answer.challenge_id, "solution": b64::encode(&answer.solution) }))
+}
+
+/// The session of Matrix's user-interactive authentication that a second
+/// verification is for.
+fn uia_session(scope: &ReauthScope) -> Option<Value> {
+    match scope {
+        ReauthScope::MatrixUia { session } => text(session),
+        ReauthScope::Deactivate | ReauthScope::LoginGuard => None,
+    }
+}
+
+#[async_trait]
+impl ServerApi for HttpServer {
+    fn address(&self) -> &ServerAddress {
+        &self.address
+    }
+
+    fn server_time(&self) -> Option<Timestamp> {
+        *self.time.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn server_info(&self) -> Result<ServerInfo> {
+        let answer = self.send(Method::GET, SERVER_INFO, None, None).await?;
+        wire::read::<wire::Info, _>(&answer, &self.address)
+    }
+
+    async fn challenge(&self, method: LoginMethod) -> Result<Challenge> {
+        let body = body([("method", text(method.as_str()))]);
+        self.post::<wire::Puzzle, _>("auth/challenge", body).await
+    }
+
+    async fn send_code(
+        &self,
+        to: &CodeAddress,
+        answer: &ChallengeAnswer,
+        invite_code: Option<&str>,
+    ) -> Result<CodeSent> {
+        let path = match to {
+            CodeAddress::Email(_) => "auth/email/start",
+            CodeAddress::Phone(_) => "auth/phone/start",
+        };
+        let body = body([
+            ("address", text(to.as_str())),
+            ("challenge", solved(answer)),
+            ("invite_code", invite_code.and_then(text)),
+        ]);
+        let answer = self.send(Method::POST, path, None, Some(body)).await?;
+        Ok(answer.read::<wire::Sent>()?.check(&answer, to.method()))
+    }
+
+    async fn verify_code(&self, session: &CodeSession, code: &str, login_guard: Option<&str>) -> Result<LoginResult> {
+        let path = match session.method {
+            LoginMethod::Email => "auth/email/verify",
+            LoginMethod::Phone => "auth/phone/verify",
+            _ => return Err(UsirError::invalid_input("no code is sent for this method")),
+        };
+        let body = body([
+            ("session_id", text(&session.id)),
+            ("code", text(code)),
+            ("login_guard", login_guard.and_then(text)),
+        ]);
+        self.post::<wire::Login, _>(path, body).await
+    }
+
+    async fn service_nonce(&self, service: LoginService) -> Result<ServiceNonce> {
+        let body = body([("provider", text(LoginMethod::from(service).as_str()))]);
+        self.post::<wire::Nonce, _>("auth/oidc/nonce", body).await
+    }
+
+    async fn log_in_with_service(&self, login: &ServiceLogin) -> Result<LoginResult> {
+        let path = match login.service {
+            LoginService::Google => "auth/oidc/google",
+            LoginService::Apple => "auth/oidc/apple",
+        };
+        let body = body([
+            ("id_token", text(&login.id_token)),
+            ("server_nonce", text(&b64::encode(&login.server_nonce))),
+            ("challenge", login.answer.as_ref().and_then(solved)),
+            ("invite_code", login.invite_code.as_deref().and_then(text)),
+        ]);
+        self.post::<wire::Login, _>(path, body).await
+    }
+
+    async fn key_challenge(&self, user_id: Option<&UserId>) -> Result<KeyChallenge> {
+        let body = body([("user_id", user_id.map(UserId::as_str).and_then(text))]);
+        self.post::<wire::ForKey, _>("auth/key/challenge", body).await
+    }
+
+    async fn verify_key(&self, login: &KeyLogin) -> Result<LoginResult> {
+        let body = body([
+            ("public_key", text(login.public_key.as_str())),
+            ("user_id", login.user_id.as_ref().map(UserId::as_str).and_then(text)),
+            ("signature", Some(login.signature.clone())),
+            ("challenge", login.answer.as_ref().and_then(solved)),
+            ("invite_code", login.invite_code.as_deref().and_then(text)),
+            ("login_only", login.login_only.then_some(Value::Bool(true))),
+        ]);
+        self.post::<wire::Login, _>("auth/key/verify", body).await
+    }
+
+    async fn rotate_key(&self, proof: &Value) -> Result<()> {
+        let body = body([("proof", Some(proof.clone()))]);
+        self.as_account::<wire::Done, _>(Method::POST, "auth/key/rotate", Some(body))
+            .await
+    }
+
+    async fn start_code_reauth(
+        &self,
+        scope: &ReauthScope,
+        user_id: &UserId,
+        to: &CodeAddress,
+        answer: &ChallengeAnswer,
+    ) -> Result<CodeSent> {
+        let body = body([
+            ("purpose", text(scope.as_str())),
+            ("uia_session", uia_session(scope)),
+            ("method", text(to.method().as_str())),
+            ("user_id", text(user_id.as_str())),
+            ("address", text(to.as_str())),
+            ("challenge", solved(answer)),
+        ]);
+        let answer = self.send(Method::POST, "auth/reauth/start", None, Some(body)).await?;
+        Ok(answer.read::<wire::Sent>()?.check(&answer, to.method()))
+    }
+
+    async fn start_signed_reauth(
+        &self,
+        scope: &ReauthScope,
+        user_id: &UserId,
+        signer: ReauthSigner,
+    ) -> Result<ReauthStarted> {
+        let body = body([
+            ("purpose", text(scope.as_str())),
+            ("uia_session", uia_session(scope)),
+            ("method", text(LoginMethod::from(signer).as_str())),
+            ("user_id", text(user_id.as_str())),
+        ]);
+        self.post::<wire::ReauthStarted, _>("auth/reauth/start", body).await
+    }
+
+    async fn verify_reauth(&self, proof: &ReauthProof) -> Result<Reauthenticated> {
+        let body = match proof {
+            ReauthProof::Code {
+                session,
+                code,
+                login_guard,
+            } => body([
+                ("reauth_id", text(&session.id)),
+                ("code", text(code)),
+                ("login_guard", login_guard.as_deref().and_then(text)),
+            ]),
+            ReauthProof::Service { reauth_id, id_token } => body([
+                ("reauth_id", text(&b64::encode(reauth_id))),
+                ("id_token", text(id_token)),
+            ]),
+            ReauthProof::Key { reauth_id, signature } => body([
+                ("reauth_id", text(&b64::encode(reauth_id))),
+                ("signature", Some(signature.clone())),
+            ]),
+        };
+        self.post::<wire::Credential, _>("auth/reauth/verify", body).await
+    }
+
+    async fn takeover(&self) -> Result<Option<Takeover>> {
+        self.as_account::<wire::TakeoverState, _>(Method::GET, "auth/takeover/status", None)
+            .await
+    }
+
+    async fn keep_takeover(&self) -> Result<Takeover> {
+        let path = "auth/takeover/progress";
+        let state = self
+            .as_account::<wire::TakeoverState, _>(Method::POST, path, Some(body([])))
+            .await?;
+        state.ok_or_else(|| http::not_as_agreed(path, "no takeover"))
+    }
+
+    async fn complete_takeover(&self) -> Result<()> {
+        self.as_account::<wire::Done, _>(Method::POST, "auth/takeover/complete", Some(body([])))
+            .await
+    }
+
+    async fn deactivate(&self, credential: &ReauthCredential) -> Result<()> {
+        let body = body([("credential", text(credential.expose()))]);
+        self.post::<wire::Done, _>("auth/deactivate", body).await
+    }
+
+    async fn login_guard(&self) -> Result<LoginGuard> {
+        self.as_account::<wire::Guard, _>(Method::GET, LOGIN_GUARD, None).await
+    }
+
+    async fn set_login_guard(&self, passphrase: &str, credential: Option<&ReauthCredential>) -> Result<()> {
+        let body = body([
+            ("passphrase", text(passphrase)),
+            ("credential", credential.map(ReauthCredential::expose).and_then(text)),
+        ]);
+        self.as_account::<wire::Done, _>(Method::PUT, LOGIN_GUARD, Some(body))
+            .await
+    }
+
+    async fn remove_login_guard(&self, credential: &ReauthCredential) -> Result<()> {
+        let body = body([("credential", text(credential.expose()))]);
+        self.as_account::<wire::Done, _>(Method::DELETE, LOGIN_GUARD, Some(body))
+            .await
+    }
+
+    async fn relay_credentials(&self) -> Result<RelayCredentials> {
+        self.as_account::<wire::RelayAccess, _>(Method::GET, "relay/credentials", None)
+            .await
+    }
+}
+
+const LOGIN_GUARD: &str = "auth/login_guard";

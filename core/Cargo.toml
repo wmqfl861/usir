@@ -125,6 +125,8 @@ uuid = "1.29.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
 getrandom = "0.4.4"
 url = "2.5.9"
+# The date of an HTTP answer (usir-core/src/server/http.rs). No dependencies.
+httpdate = "1.0.4"
 
 # WP4 (usir-security): the C7 formats. All of them are already in the lock file
 # through the Matrix SDK (vodozemac, matrix-sdk-crypto).
