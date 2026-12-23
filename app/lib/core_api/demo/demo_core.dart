@@ -26,10 +26,16 @@ MockUsirApp demoCore() => MockUsirApp(
   notices: demoNotices(),
   links: {
     for (final person in DemoPerson.values)
-      demoUserLink(person): LinkTarget.user(userId: person.id),
+      demoUserLink(person): LinkTarget.user(
+        userId: person.id,
+        serverName: person.server,
+        askFirst: person.server != DemoPerson.me.server,
+      ),
     for (final community in DemoCommunity.values)
       demoCommunityLink(community): LinkTarget.community(
         communityId: community.id,
+        serverName: community.server,
+        askFirst: community.server != DemoPerson.me.server,
       ),
   },
   chats: demoChatsApi(),
