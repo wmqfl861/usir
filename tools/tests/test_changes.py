@@ -17,9 +17,12 @@ def test_paths_select_their_pipelines() -> None:
         "integration",
     ]
     assert select(config, ["docs/status/wp3.md"]) == []
-    assert set(select(config, ["contracts/constants.yaml", "web/site/index.html"])) == {
+    # And the public keys of the server's releases are in there.
+    assert set(select(config, ["contracts/constants.yaml", "web/admin/index.html"])) == {
         "contracts",
+        "server",
         "web",
+        "release",
     }
 
 
@@ -40,12 +43,18 @@ def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> 
     assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
 
-def test_the_signing_page_has_its_own_pipeline() -> None:
+def test_releases_have_their_own_pipeline() -> None:
     config = load_config()
     assert select(config, ["tools/release/sign.html"]) == ["tools", "release"]
     assert select(config, [".github/workflows/release.yml"]) == ["tools", "release"]
     assert "release" in select(config, ["contracts/testvectors/server-release/manifest.json"])
     assert "release" not in select(config, ["tools/ci/owners.py", "contracts/testvectors/links/links.json"])
+    assert "release" in select(config, ["server/deploy/signed-release.json"])
+    # It has to have what the installer uses, and CI installs a server from it.
+    assert "release" in select(config, ["server/deploy/install.sh"])
+    assert "release" in select(config, ["server/directory/Dockerfile.dockerignore"])
+    assert "server" in select(config, ["tools/release/server_package.py"])
+    assert "server" in select(config, ["tools/release/server_package.txt"])
 
 
 def test_the_directory_has_its_own_pipeline() -> None:
@@ -104,6 +113,8 @@ def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> N
         "server/synapse-modules/usir_synapse/relay/traffic.py",
     ]:
         assert {"server", "web"} <= set(select(config, [path])), path
+    # rules.test.ts: the proxy that serves the website follows the website's rules.
+    assert {"server", "web"} <= set(select(config, ["server/deploy/ingress/website.caddy"]))
     assert "web" not in select(config, ["server/synapse-modules/usir_synapse/dm/rules.py"])
     assert "web" not in select(config, ["server/deploy/selfcheck.py"])
     assert "web" not in select(config, ["server/deploy/dev/compose.yaml"])
@@ -148,6 +159,14 @@ def test_the_server_runs_when_a_check_of_its_install_job_changes() -> None:
     assert select(config, ["tests/e2e/wp1/resources.py"]) == []
     # The network that job installs it in.
     assert select(config, ["tools/ci/own-network.sh"]) == ["server", "tools"]
+
+
+def test_the_server_runs_when_the_website_that_it_builds_changes() -> None:
+    # install.sh builds it. The deployment's tests (WP10) read its Dockerfile, its texts and
+    # the settings of its build, which publish-site.sh writes.
+    config = load_config()
+    for path in ["web/site/Dockerfile", "web/site/tools/config.ts", "web/site/content/zh/rules.md"]:
+        assert select(config, [path])[:1] == ["server"] and "web" in select(config, [path]), path
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
@@ -283,10 +302,10 @@ def test_only_a_green_commit_in_the_history_counts(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     green = _commit(repo, "README.md")
-    head = _commit(repo, "web/site/index.html")
+    head = _commit(repo, "app/lib/main.dart")
     later = _commit(repo, "core/usir-dm/src/lib.rs")
     # A second run of an older commit, after newer ones passed; and one this clone lacks.
-    assert _since_green(tmp_path, ["0" * 40, later, green], head, capsys) == ["web"]
+    assert _since_green(tmp_path, ["0" * 40, later, green], head, capsys) == ["app"]
     # GitHub did not say: everything runs.
     assert _since_green(tmp_path, [], head, capsys) == list(load_config().pipelines)
     assert _since_green(tmp_path, [later], head, capsys) == list(load_config().pipelines)

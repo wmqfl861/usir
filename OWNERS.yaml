@@ -519,6 +519,9 @@ paths:
   - pattern: server/deploy/dev/synapse/baseline.yaml
     owner: wp1
     note: Synapse 的配置基线，正式部署也从这份出发
+  - pattern: server/deploy/signed-release.json
+    owner: wp0
+    note: 签好的服务器版本清单（ADR 0022），由集成值守放进来，格式归 WP1
 
   # ---- Web (web/) -----------------------------------------------------------
   - pattern: web/

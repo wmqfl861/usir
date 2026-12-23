@@ -9,6 +9,7 @@ import pytest
 
 from tests.auth.harness import SERVER, Server, errcode, load_vectors, make_server, seed_of
 from usir_synapse.auth.ids import key_localpart
+from usir_synapse.auth.keys import CHALLENGE_PURPOSE
 from usir_synapse.common import signing
 from usir_synapse.common.testing import resolve
 
@@ -173,18 +174,33 @@ def test_the_root_key_is_recorded_once(server: Server) -> None:
 
 
 def test_registration_needs_proof_of_work_first(server: Server) -> None:
+    resolve(server.module.ctx.tunables.update({"auth.registrations_per_hour": 1}))
     body = server.key_body(KEY1, register=False)
     assert verify_fails(server, body) == (400, "USIR_AUTH_CHALLENGE_REQUIRED")
-    # The key challenge was not used up: the same signature goes again with the puzzle.
+    # The key challenge was not used up: the same signature goes again with the puzzle. Nor
+    # did the first request count as a registration.
     body["challenge"] = server.challenge("key")
     assert server.post("/auth/key/verify", body)["new_account"] is True
 
 
 def test_a_wrong_puzzle_fails_the_registration(server: Server) -> None:
     body = server.key_body(KEY1)
+    solved = body["challenge"]
     body["challenge"] = {"challenge_id": "nope", "solution": "AA"}
     assert verify_fails(server, body) == (400, "USIR_AUTH_CHALLENGE_INVALID")
     assert resolve(server.api.check_user_exists(KEY1_ID)) is None
+    # Neither was the signature used up nor the other puzzle.
+    body["challenge"] = solved
+    assert server.post("/auth/key/verify", body)["new_account"] is True
+
+
+def test_a_used_signature_spends_no_puzzle(server: Server) -> None:
+    body = server.key_body(KEY1)
+    challenge = signing.b64url_decode(body["signature"]["challenge"])
+    assert resolve(server.auth.nonces.consume(CHALLENGE_PURPOSE, challenge))
+    assert verify_fails(server, body) == (401, INVALID)
+    again = {**server.key_body(KEY1, register=False), "challenge": body["challenge"]}
+    assert server.post("/auth/key/verify", again)["new_account"] is True
 
 
 def test_raising_the_difficulty_applies_to_the_next_registration(server: Server) -> None:
@@ -251,6 +267,9 @@ def test_registrations_per_address_are_limited(server: Server) -> None:
     assert resolve(server.api.check_user_exists(unregistered)) is None
     assert (error.code, errcode(error)) == (429, "M_LIMIT_EXCEEDED")
     server.key_login(seeds[3], address="2001:db8:1:3::1")
+    # The refused request used nothing up.
+    again = server.post("/auth/key/verify", body, address="2001:db8:1:3::1")
+    assert again["user_id"] == unregistered and again["new_account"] is True
     # Logins do not count.
     for _ in range(3):
         server.key_login(seeds[0], register=False, address="2001:db8:1:2::1")
