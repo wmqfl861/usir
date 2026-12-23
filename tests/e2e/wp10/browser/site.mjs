@@ -28,7 +28,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, devices } from "playwright";
 import { APP_ID } from "../../../../web/shared/constants.ts";
-import { TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
+import { SOURCE, TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -156,9 +156,10 @@ try {
   // The text pages: linked from every ordinary page, in both languages with the same
   // sections, each a click away from the other; a draft says so and stays out of search.
   for (const prefix of ["", "/en"]) {
-    const expected = [...TEXT_PAGES.map((name) => `${prefix}/${name}`), `${prefix}/delete-account`];
+    const own = [...TEXT_PAGES.map((name) => `${prefix}/${name}`), `${prefix}/delete-account`];
+    const expected = [...own, SOURCE];
     const linked = [];
-    for (const from of [`${prefix}/`, `${prefix}/download`, ...expected]) {
+    for (const from of [`${prefix}/`, `${prefix}/download`, ...own]) {
       await visit(from);
       const hrefs = await page.$$eval("footer a", (links) =>
         links.map((a) => a.getAttribute("href")),
@@ -166,7 +167,7 @@ try {
       linked.push(JSON.stringify(hrefs) === JSON.stringify(expected));
     }
     check(
-      `every page under ${prefix || "/"} links to all text pages and the deletion page in its language`,
+      `every page under ${prefix || "/"} links to all text pages and the deletion page in its language, and to the source code`,
       linked.every(Boolean),
     );
   }

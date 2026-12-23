@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
-import { sitePages } from "../tools/pages.ts";
+import { SOURCE, sitePages } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
 
@@ -168,10 +168,10 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     }
   });
 
-  it("links only to pages that exist and to their sections", () => {
+  it("links only to pages that exist, to their sections and to the source code", () => {
     const has = (f: string) => files.includes(f);
     for (const [, href = ""] of text().matchAll(/href="([^"]*)"/g)) {
-      if (href === "data:,") {
+      if (href === "data:," || href === SOURCE) {
         continue;
       }
       const [path = "", id] = href.split("#");
@@ -199,6 +199,21 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
       },
     );
   }
+});
+
+describe("the source code", () => {
+  it("is linked at the bottom of every ordinary page", () => {
+    for (const page of PAGES.filter((p) => !["/u", "/c", "/oidc", "/404"].includes(p.path))) {
+      const [foot] = /<footer\b.*<\/footer>/.exec(pages.get(page.file) ?? "") ?? [];
+      expect(foot, page.file).toContain(`<a href="${SOURCE}">`);
+    }
+  });
+
+  it("is where a server gets its own from", async () => {
+    const path = new URL("../../../server/deploy/install.sh", import.meta.url);
+    const installer = await readFile(path, "utf8");
+    expect(SOURCE).toBe(`https://github.com/${/^REPOSITORY=(.+)$/m.exec(installer)?.[1]}`);
+  });
 });
 
 describe("the home page", () => {
@@ -347,12 +362,14 @@ describe("a build for another server", () => {
         expect(page).toContain('id="apple-go"');
         // The same script on every build: what differs is in <body>.
         expect(inline(page, "script")).toEqual(inline(pages.get(file) ?? "", "script"));
-        // Apple's own instructions are the one place off the website that it links to.
+        // Off the website it links to Apple's own instructions, and in its footer to the
+        // source code.
         const away = [...page.matchAll(/href="([^"]*)"/g)]
           .map((m) => m[1] ?? "")
           .filter((href) => !/^(?:\/|#|data:,$)/.test(href));
         expect(away).toEqual([
           `https://support.apple.com/${file.startsWith("en/") ? "en-us" : "zh-cn"}/102571`,
+          SOURCE,
         ]);
       }
       const official = pages.get("delete-account.html") ?? "";

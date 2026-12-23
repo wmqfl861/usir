@@ -2,7 +2,7 @@
 
 # 社群目录服务
 
-接口约定里的 C6，由项目方运营，归 WP10。接口见 [contracts/http/directory.yaml](../../contracts/http/directory.yaml)。
+接口约定里的 C6，由项目方运营，归 WP10。接口见 [contracts/http/directory.yaml](../../contracts/http/directory.yaml)，和各台服务器怎样往来见[服务器之间的协议](../../docs/protocol/wp10-servers.md)。
 
 目录是一个独立的小服务，用 Rust 写，数据放在 PostgreSQL。它只和服务器打交道：调用 `/v1` 的是各台服务器上的模块，App 的搜索经自己服务器的模块转发，目录看不到用户的账号和地址。已上架社群的举报也由举报人所在的服务器交给目录，进入目录的举报队列。
 
