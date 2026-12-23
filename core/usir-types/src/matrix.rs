@@ -50,7 +50,8 @@ use serde_json::Value;
 
 use crate::ids::string_id;
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Result, RoomCreation, RoomId, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Pushers, Result, RoomCreation, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -1009,21 +1010,24 @@ pub trait Devices: Send + Sync {
     async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device>;
 }
 
-/// A device: both of its interfaces.
+/// A device: all of its interfaces.
 #[derive(Clone)]
 pub struct Device {
     /// Its rooms and messages.
     pub matrix: Arc<dyn MatrixGateway>,
     /// Its encryption.
     pub crypto: Arc<dyn CryptoGateway>,
+    /// Where the server sends signals that something has arrived.
+    pub pushers: Arc<dyn Pushers>,
 }
 
 impl Device {
     /// The device that `client` is.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
         Self {
             matrix: client.clone(),
-            crypto: client,
+            crypto: client.clone(),
+            pushers: client,
         }
     }
 }

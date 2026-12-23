@@ -31,8 +31,9 @@ PR 改动了约定文件（各目录的 README 和 CHANGELOG 本身除外）而 
 全局常量和错误码是唯一的来源，生成的文件不手改：
 
 ```sh
-python3 tools/gen_constants.py          # 改完 constants.yaml 或 errors/ 后重新生成
-python3 tools/gen_constants.py --check  # CI 用它检查生成结果与来源一致
+python3 tools/gen_constants.py            # 改完 constants.yaml 或 errors/ 后重新生成
+python3 tools/gen_constants.py --check    # CI 用它检查生成结果与来源一致
+python3 tools/gen_constants.py --release  # 还有占位值就失败，发布用的流水线先跑它
 ```
 
 | 语言 | 常量 | 错误码 |
@@ -44,4 +45,4 @@ python3 tools/gen_constants.py --check  # CI 用它检查生成结果与来源�
 
 Rust 的两个文件由 0B 在 `usir-types` 的 `lib.rs` 里声明为模块（`pub mod constants; pub mod error_codes;`）。常量文件归 WP0；错误码的生成文件谁都可以重新生成（`shared`），改了错误码的工作包把它们一并提交。
 
-除开发域名以外的常量都是占位值：事件命名空间和包名在 G1 之前定，正式域名和官方服务器名在 G2 之前定。
+标了 `placeholder: true` 的常量是占位值：事件命名空间和包名在 G1 之前定，正式域名、官方服务器名和推送网关的两项在 G2 之前定。定下来就换成正式的值，去掉这个标记。

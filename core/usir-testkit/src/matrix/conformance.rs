@@ -42,8 +42,9 @@
 //!
 //! The cases of a key rotation and of a reset of cross-signing are in
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
-//! those of the rooms of a community in [`community`], and those of a server
-//! that shows an identity from before a reset in [`replaced_identity`]. The
+//! those of the rooms of a community in [`community`], those of the
+//! registrations for push in [`push`], and those of a server that shows an
+//! identity from before a reset in [`replaced_identity`]. The
 //! last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
@@ -69,19 +70,21 @@ use usir_types::matrix::{
     PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
 };
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
-    UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, RoomId, SecretBytes, Timestamp,
+    UserId, UsirError,
 };
 
 mod backup_file;
 mod community;
 mod gaps;
+mod push;
 mod replaced_identity;
 mod rotation;
 
 pub use backup_file::*;
 pub use community::*;
 pub use gaps::*;
+pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
 
@@ -93,16 +96,19 @@ pub struct TestAccount {
     pub matrix: Arc<dyn MatrixGateway>,
     /// The same device as a [`CryptoGateway`].
     pub crypto: Arc<dyn CryptoGateway>,
+    /// The same device as [`Pushers`].
+    pub pushers: Arc<dyn Pushers>,
 }
 
 impl TestAccount {
     /// Wraps a logged-in client.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
         let user_id = client.session().expect("the test account is logged in").user_id;
         Self {
             user_id,
             matrix: client.clone(),
-            crypto: client,
+            crypto: client.clone(),
+            pushers: client,
         }
     }
 
@@ -401,6 +407,9 @@ macro_rules! matrix_conformance_tests {
             transition_secrets_of_newer_apps_stay,
             an_old_default_key_put_back_gets_nothing_new,
             a_default_key_can_be_made_anew,
+            push_registrations_belong_to_the_account,
+            phones_that_change_hands_are_registered_once,
+            push_ends_when_a_device_logs_out,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

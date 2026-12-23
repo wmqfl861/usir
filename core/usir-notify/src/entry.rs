@@ -18,6 +18,11 @@ use crate::{AppData, Notice, Outcome, RoomAccess, notice};
 /// memory as it needs of this.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
 
+// A build that aborts would end the process before [`on_own_thread`] can
+// catch the panic.
+#[cfg(not(panic = "unwind"))]
+compile_error!("usir-notify needs panic = \"unwind\"");
+
 /// The [`Notice`] for `event` of `room` as JSON. Blocks the calling thread
 /// for `limit_ms` at most.
 pub(crate) fn notice_json(data_dir: &str, room: &str, event: &str, limit_ms: u32) -> String {

@@ -10,7 +10,9 @@
 # Most values are placeholders until the official ones are decided: the event
 # namespace and the app id before G1, the domain and the official server name
 # before G2. The server name cannot change after launch, and the namespace is
-# hard to change once events with it exist in rooms.
+# hard to change once events with it exist in rooms. Nothing that users get may
+# have a placeholder in it: `python3 tools/gen_constants.py --release` fails
+# as long as there is one.
 #
 # Changing this file is a change to an interface contract: label the PR
 # `contracts` and add a line to contracts/CHANGELOG.md.
@@ -19,12 +21,14 @@
 #   name:  snake_case identifier; generators convert it to each language's style
 #   value: a string or a list of strings (printable ASCII, no quotes or backslashes)
 #   doc:   one English sentence, emitted as a doc comment in every language
+#   placeholder: true while the official value is not decided
 
 version: 1
 
 constants:
   - name: namespace
     value: org.usir
+    placeholder: true
     doc: >-
       Namespace prefix of custom Matrix event types, auth types and profile
       fields, used as "<namespace>.<name>".
@@ -47,11 +51,13 @@ constants:
 
   - name: website_domain
     value: usir.example
-    doc: Domain of the official website, used in user and community links (placeholder).
+    placeholder: true
+    doc: Domain of the official website, used in user and community links.
 
   - name: official_server_name
     value: usir.example
-    doc: Matrix server name of the official homeserver (placeholder, immutable after launch).
+    placeholder: true
+    doc: Matrix server name of the official homeserver (immutable after launch).
 
   - name: link_scheme
     value: usir
@@ -59,7 +65,33 @@ constants:
 
   - name: app_id
     value: org.usir.app
-    doc: Android application id and iOS bundle identifier of the app (placeholder).
+    placeholder: true
+    doc: Android application id and iOS bundle identifier of the app.
+
+  - name: push_gateway_url
+    value: https://push.usir.example/_matrix/push/v1/notify
+    placeholder: true
+    doc: >-
+      Where homeservers send the push signals for the app: the project's push
+      gateway, for self-hosted servers too (ADR 0012).
+
+  - name: push_vapid_public_key
+    value: BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY
+    # A point on the curve, so that it works as a key. Nobody has its private key.
+    placeholder: true
+    doc: >-
+      VAPID public key of the push gateway, to which the web push addresses of
+      Android phones are bound; install.sh prints it.
+
+  - name: push_services
+    value:
+      - updates.push.services.mozilla.com
+      - fcm.googleapis.com
+      - ntfy.sh
+      - up.conversations.im
+    doc: >-
+      Hosts of the web push services that the push gateway sends to; it drops
+      what is for any other (install.sh --push-endpoints).
 
   - name: dev_domain
     value: usir.test

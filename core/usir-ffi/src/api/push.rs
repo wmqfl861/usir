@@ -4,22 +4,222 @@
 //!
 //! Defined and implemented by WP9, which adds the functions with their
 //! mock in `app/lib/core_api/mock/`.
+//!
+//! # How notices arrive
+//!
+//! While the app is not open the account's server tells the phone, through
+//! the push service of its system, that something has arrived in a room.
+//! Native code gets the message, decrypts it and shows the notice, without
+//! the app. This interface is for what has to happen in the app: the server
+//! has to know where to reach the phone ([`PushApi::register`]), and a signal
+//! can come, or a notice be tapped, while the app is open.
+//!
+//! An Android phone gets the signals as web pushes, encrypted for this app.
+//! The keys for that are made and kept in the core library, which also reads
+//! what arrives; the native code hands it over as it is.
+//!
+//! The code for the phone's system (`app/lib/platform/`) uses these
+//! functions. The pages use [`PushApi::state`] only, to show in the settings
+//! how notices arrive. What notices show, and whether peers may ask this
+//! account to come online, is in `SettingsApi`; muting is a matter of each
+//! conversation.
+//!
+//! Still to come, with the notices of an Android phone that has no push
+//! service: the app stays connected in the background and says itself what
+//! has arrived.
+//!
+//! # Error codes
+//!
+//! Besides those of every module (`USIR_CLIENT_*`):
+//!
+//! - `USIR_PUSH_SERVICE_NOT_SUPPORTED` (`Unsupported`): the project's push
+//!   gateway does not send to the push service that the user's UnifiedPush
+//!   distributor uses (`push_services` in `contracts/constants.yaml`). The
+//!   app says that notices cannot come this way: the user can install
+//!   another distributor or have the app stay connected.
+//!
+//! The functions with a stream never fail.
 
+use std::fmt;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_notify::push;
+use usir_types::UsirError;
 
 use crate::core::Core;
+use crate::frb_generated::StreamSink;
+use crate::session::follow;
+
+/// Where the push service of this phone finds it, as the phone's system says.
+/// Whoever knows it can have something sent to the phone, so it is never
+/// logged or shown.
+#[derive(Clone, PartialEq, Eq)]
+pub enum PushTarget {
+    /// Apple's push service.
+    Apple {
+        /// The device token.
+        token: Vec<u8>,
+        /// Whether the app was installed by Xcode, and has a token of Apple's
+        /// sandbox.
+        sandbox: bool,
+    },
+    /// One that takes web pushes: Google's, on phones that have its services,
+    /// or the one that the user's UnifiedPush distributor uses.
+    WebPush {
+        /// The address that belongs to this phone (the endpoint). It has to be
+        /// one that takes pushes from the holder of the constant
+        /// `push_vapid_public_key` only.
+        endpoint: String,
+    },
+}
+
+/// Shows none of it.
+impl fmt::Debug for PushTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Apple { .. } => "Apple",
+            Self::WebPush { .. } => "WebPush",
+        })
+    }
+}
+
+/// By which way the signals come to this phone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushWay {
+    /// Apple's push service.
+    Apple,
+    /// Google's push service.
+    Google,
+    /// The push service of a UnifiedPush distributor, which the app names,
+    /// because the user chose it.
+    UnifiedPush {
+        /// The host of the push service, such as `ntfy.sh`.
+        service: String,
+    },
+}
+
+/// How notices come to this phone while the app is not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushState {
+    /// By which way; `None` while there is none: the user has not allowed
+    /// notices, the phone has no push service, or its answer is not here yet.
+    /// The platform code knows which.
+    pub way: Option<PushWay>,
+    /// Whether the account's server knows it. If not, the core library is
+    /// telling it, which can take until the phone is online again.
+    pub registered: bool,
+}
+
+/// What the user goes to after tapping a notice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticePlace {
+    /// A private chat, or the request for one.
+    Chat {
+        /// See `ChatSummary::chat_id`.
+        chat_id: String,
+    },
+    /// A channel of a community.
+    Channel {
+        /// The community.
+        community_id: String,
+        /// The channel.
+        channel_id: String,
+    },
+}
 
 /// See the module documentation. Obtained from [`crate::api::app::UsirApp`].
 #[frb(opaque)]
 pub struct PushApi {
-    #[allow(dead_code, reason = "used once the defining work package adds functions")]
     core: Arc<Core>,
 }
 
 impl PushApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
+    }
+
+    /// The signals for the account of this phone go to `target` from now on,
+    /// and no longer where they went before. The app calls it whenever the
+    /// system names a target, which it does at every start, also when it is
+    /// the same: the server can have dropped the registration.
+    ///
+    /// Returns before the server knows; [`Self::state`] tells when it does. A
+    /// target counts for whichever account is logged in, also for one that
+    /// logs in later. Fails with `USIR_PUSH_SERVICE_NOT_SUPPORTED`, and with
+    /// `USIR_CLIENT_INVALID_INPUT` when the target is malformed; the target
+    /// before it stays then.
+    pub async fn register(&self, target: PushTarget) -> Result<(), UsirError> {
+        self.core.push.set_target(Some(target.into()))
+    }
+
+    /// No signals go to this phone any more: the system has withdrawn the
+    /// target, or the user wants it so. Logging out ends the registration by
+    /// itself.
+    pub async fn unregister(&self) -> Result<(), UsirError> {
+        self.core.push.set_target(None)
+    }
+
+    /// How notices come to this phone: how it is now first, then every
+    /// change.
+    pub fn state(&self, sink: StreamSink<PushState>) -> Result<(), UsirError> {
+        let listener = move |state| sink.add(state).is_ok();
+        let states = self.core.push.states();
+        self.core
+            .runtime
+            .spawn(follow(states, |state| PushState::from(state), listener));
+        Ok(())
+    }
+
+    /// A signal came while the app is in the foreground. The core library gets
+    /// the message at once if it is not here yet.
+    ///
+    /// Returns whether to show a notice all the same: not when the user is
+    /// looking at the end of that conversation, nor for an event that needs no
+    /// notice.
+    pub async fn received(&self, room_id: String, event_id: String) -> Result<bool, UsirError> {
+        let _ = (room_id, event_id);
+        // Until the core library syncs (WP3) nobody knows.
+        Err(UsirError::unsupported("the app does not get messages yet"))
+    }
+
+    /// Where a tap on the notice about `room_id` leads; `None` when this
+    /// account has no such conversation (any more), and the app just opens.
+    /// Right after the app starts it waits until the core library has asked
+    /// the server for what is new, a few seconds at most.
+    pub async fn place_of(&self, room_id: String) -> Result<Option<NoticePlace>, UsirError> {
+        let _ = room_id;
+        // The lists of chats and communities come with WP5 and WP6.
+        Err(UsirError::unsupported("the app has no conversations yet"))
+    }
+
+    /// The number on the app's icon: how it is now first, then every change.
+    /// It counts what the app itself shows as unread in conversations that are
+    /// not muted, and it is 0 without an account.
+    pub fn badge(&self, sink: StreamSink<u32>) -> Result<(), UsirError> {
+        let _ = sink.add(0);
+        Ok(())
+    }
+}
+
+impl From<PushTarget> for push::PushTarget {
+    fn from(target: PushTarget) -> Self {
+        match target {
+            PushTarget::Apple { token, sandbox } => Self::Apple { token, sandbox },
+            PushTarget::WebPush { endpoint } => Self::WebPush { endpoint },
+        }
+    }
+}
+
+impl From<&push::PushState> for PushState {
+    fn from(state: &push::PushState) -> Self {
+        Self {
+            way: state.way.clone().map(|way| match way {
+                push::PushWay::Apple => PushWay::Apple,
+                push::PushWay::Google => PushWay::Google,
+                push::PushWay::UnifiedPush { service } => PushWay::UnifiedPush { service },
+            }),
+            registered: state.registered,
+        }
     }
 }

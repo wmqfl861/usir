@@ -80,6 +80,10 @@ rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # rustls-platform-verifier.
 security-framework = { version = "3.7.0", default-features = false }
 
+# WP9 (usir-notify): reading web pushes (RFC 8291), with the library that TLS
+# uses. In the lock file through rustls, with this feature.
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+
 # WP9 (usir-measure): the steps of an HTTPS request one by one, for the
 # measuring app. All of them are in the lock file through reqwest, with these
 # features; rustix is there through tempfile, which the SDK's stores use.
