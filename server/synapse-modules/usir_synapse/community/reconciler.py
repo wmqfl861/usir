@@ -10,8 +10,12 @@ messages. A pass
    over it, so the space's state always shows what is in effect;
 2. creates the rooms of new channels and empties those no longer listed;
 3. brings the space's and every channel's settings to the target of ``plan``;
-4. brings every member's membership in every channel to the target of ``plan``;
+4. compares every member's membership in every channel with the target of ``plan``, takes
+   out whoever is to go, and notes down who is to be let in;
 5. writes ``org.usir.community.status`` when it changed.
+
+Letting people in comes after the pass, since it can take minutes, and stops for the next
+one (``_let_in``).
 
 Every step compares the rooms' current state with the target, so actions are never
 repeated and a pass that stopped half-way is completed by the next one. What a pass
@@ -38,7 +42,9 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from synapse.logging.context import PreserveLoggingContext, make_deferred_yieldable
 from synapse.util.async_helpers import concurrently_execute
+from twisted.internet import defer
 
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
@@ -70,6 +76,12 @@ RATE_LIMIT_RETRIES = 30
 #: Retry delays of actions that failed for other reasons.
 RETRY_MIN_MS = 2_000
 RETRY_MAX_MS = 3_600_000
+#: What lets people into a channel.
+ARRIVALS = frozenset({plan.Op.JOIN, plan.Op.INVITE})
+#: Synapse's code for an invitation that the invited user's server did not answer.
+NO_ANSWER = 502
+#: Synapse reports a join (``on_new_event``) well within this time.
+REPORTED_MS = 60_000
 #: How long Synapse gets to check what another server missed (``_wake_servers``).
 WAKE_S = 0.5
 #: The join rules of a room that everyone is taken out of: nobody may come back.
@@ -120,6 +132,10 @@ class Scope:
     def empty(self) -> bool:
         return not (self.settings or self.members or self.everything)
 
+    @property
+    def only_members(self) -> bool:
+        return not (self.settings or self.everything)
+
 
 @dataclass
 class _Community:
@@ -132,11 +148,26 @@ class _Community:
     synced: bool = False
     #: Members of an encrypted community waiting for invitations: user -> (since, keys).
     pending: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
+    #: Joins and invitations still to be made, by channel and user (``_let_in``).
+    arrivals: dict[str, dict[str, _Action]] = field(default_factory=dict)
     #: What to look at again once a failure has waited long enough, and when.
     retry: Scope = field(default_factory=Scope)
     retry_due_ms: int | None = None
     #: Passes that failed in a row, for the delay of the next try.
     failures: int = 0
+
+    @property
+    def arriving(self) -> bool:
+        """Whether someone is still to be let in somewhere."""
+        return any(self.arrivals.values())
+
+    def decide_anew(self, scope: Scope) -> None:
+        """Nobody of ``scope`` is let in before the pass that looks at them."""
+        if scope.everything:
+            self.arrivals.clear()
+        for queue in self.arrivals.values():
+            for user in scope.members:
+                queue.pop(user, None)
 
 
 @dataclass(frozen=True)
@@ -184,8 +215,14 @@ class Reconciler:
         self._joining = joining or (lambda room_id, user_id: 0)
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
-        #: (room, user) -> (attempts, not before) of actions that failed.
-        self._backoff: dict[tuple[str, str], tuple[int, int]] = {}
+        #: (attempts, not before) of actions that failed, by room and user, and of servers
+        #: that did not answer an invitation, by name.
+        self._backoff: dict[tuple[str, str] | str, tuple[int, int]] = {}
+        #: Servers that answered the last invitation they got.
+        self._answering: set[str] = set()
+        #: When the joins were made here that ``made_join`` was not asked about yet, by room
+        #: and user.
+        self._joins: dict[tuple[str, str], int] = {}
         #: Other servers that were woken since this server started.
         self._awake: set[str] = set()
         #: Room IDs of channels -> space ID, for routing triggers.
@@ -230,20 +267,25 @@ class Reconciler:
         self._later(f"community_pending_{space_id}", 0, mark)
         self._later(f"community_{space_id}", delay, run)
 
-    async def run(self, space_id: str) -> None:
-        """Run passes until no trigger is left; never two at once for one community."""
+    async def run(self, space_id: str, *, arrivals: bool = True) -> None:
+        """Run passes until no trigger is left and everyone is let into the channels, or
+        leave that to another run (``arrivals``); never two runs at once for one community."""
         state = self._communities.setdefault(space_id, _Community())
         state.scheduled = False
         if state.running:
             return
         state.running = True
         try:
-            while not state.dirty.empty:
+            while not state.dirty.empty or (arrivals and state.arriving):
                 scope, state.dirty = state.dirty, Scope()
-                if not state.synced:
-                    scope.everything = True
                 try:
-                    await self._pass(space_id, scope, state)
+                    if not scope.empty:
+                        if not state.synced:
+                            scope.everything = True
+                        state.decide_anew(scope)
+                        await self._pass(space_id, scope, state)
+                    if arrivals:
+                        await self._let_in(space_id, state)
                 except Exception:
                     logger.exception("reconciler pass failed for a community; retrying later")
                     delay = min(RETRY_MIN_MS * 2**state.failures, RETRY_MAX_MS)
@@ -253,16 +295,22 @@ class Reconciler:
                 state.failures = 0
         finally:
             state.running = False
-        if not state.dirty.empty:
+        if not state.dirty.empty or (state.arriving and not arrivals):
             self.schedule(space_id, Scope())
-        elif state.retry.empty:
+        elif state.retry.empty and not state.arriving:
             await self._store.set_pending(space_id, None)
 
-    async def run_full(self, space_id: str) -> None:
+    async def run_full(self, space_id: str, *, arrivals: bool = True) -> None:
         """A full pass now (start-up, the periodic pass, tests)."""
         state = self._communities.setdefault(space_id, _Community())
         state.dirty.merge(Scope(everything=True))
-        await self.run(space_id)
+        await self.run(space_id, arrivals=arrivals)
+
+    def made_join(self, room_id: str, user_id: str) -> bool:
+        """Whether this join, which Synapse just reported, is one that the reconciler made.
+        It says so once for each."""
+        made_ms = self._joins.pop((room_id, user_id), None)
+        return made_ms is not None and self._clock_ms() - made_ms < REPORTED_MS
 
     def _retry(self, space_id: str, scope: Scope, delay_ms: int) -> None:
         """Look at ``scope`` again in ``delay_ms``, also when called during a pass."""
@@ -286,6 +334,7 @@ class Reconciler:
     async def _pass(self, space_id: str, scope: Scope, state: _Community) -> None:
         row = await self._store.space(space_id)
         if row is None or row.state == DISSOLVED:
+            state.arrivals.clear()
             return
         now = self._clock_ms()
         space_state = await self._rooms.state(space_id, _SPACE_FILTER)
@@ -303,6 +352,7 @@ class Reconciler:
         if desired is None:
             return
         if desired.dissolved is not None or row.state == DISSOLVING:
+            state.arrivals.clear()
             await self._dissolve(space_id, row, desired, space_state)
             return
         if row.state == CREATING:
@@ -315,6 +365,8 @@ class Reconciler:
             cause = _latest_desired(space_state)
             await self._apply_settings(space_id, desired, rows, space_state, cause)
         listed = self._listed(rows)
+        for room_id in state.arrivals.keys() - {room.room_id for room in listed}:
+            del state.arrivals[room_id]
         if scope.everything:
             await self._sync_members(space_id, desired, listed, None, state)
             state.synced = True
@@ -772,36 +824,125 @@ class Reconciler:
                 state.pending.pop(user, None)
 
     async def _execute(self, space_id: str, actions: list[_Action]) -> None:
-        """Carry out membership actions, one room after another within a room."""
+        """Take people out, one room after another within a room, and note down who is to be
+        let in (``_let_in``)."""
         if not actions:
             return
         await self._wake({server_of(action.user_id) for action in actions})
-        now = self._clock_ms()
+        arrivals = self._communities.setdefault(space_id, _Community()).arrivals
         by_room: dict[str, list[_Action]] = {}
-        waiting: set[str] = set()
-        retry_ms = [RETRY_MAX_MS]
         for action in actions:
-            backoff = self._backoff.get((action.room_id, action.user_id))
-            if backoff is not None and backoff[1] > now:
-                # Failed before: tried again once its delay is over.
-                waiting.add(action.user_id)
-                retry_ms[0] = min(retry_ms[0], backoff[1] - now)
-                continue
-            by_room.setdefault(action.room_id, []).append(action)
-        retry_users: set[str] = set(waiting)
+            wait_ms = self._wait_ms(action)
+            if wait_ms > 0:  # failed before: tried again once its delay is over
+                self._retry(space_id, Scope(members={action.user_id}), wait_ms)
+            elif action.op in ARRIVALS:
+                arrivals.setdefault(action.room_id, {})[action.user_id] = action
+            else:
+                by_room.setdefault(action.room_id, []).append(action)
+        for room_id, queue in arrivals.items():  # joins go first: they wait for no server
+            in_order = sorted(queue.items(), key=lambda item: item[1].op is not plan.Op.JOIN)
+            arrivals[room_id] = dict(in_order)
 
         async def room_actions(room_id: str) -> None:
             for action in by_room[room_id]:
-                wait_ms = await self._act(action)
-                if wait_ms is not None:
-                    retry_users.add(action.user_id)
-                    retry_ms[0] = min(retry_ms[0], wait_ms)
+                await self._act(space_id, action)
 
         await concurrently_execute(room_actions, sorted(by_room), ROOM_CONCURRENCY)
-        if retry_users:
-            self._retry(space_id, Scope(members=retry_users), retry_ms[0])
 
-    async def _act(self, action: _Action) -> int | None:
+    async def _let_in(self, space_id: str, state: _Community) -> None:
+        """Let people into channels until there is something else to do.
+
+        This can take long. A new channel of a community of thousands needs minutes to fill.
+        An invitation waits for the server of the invited user, which may be slow, or be so
+        on purpose: anybody can join an open community from a server of their own. What
+        happens meanwhile, such as the removal of a member, waits for the few joins and
+        invitations that have begun and for no others.
+
+        A server that did not answer its last invitation, or never got one, gets one at a
+        time. While it does not answer, it is left alone for longer each time.
+        """
+        begun = 0
+        #: Where someone is being let in, and the server of that user.
+        under_way: dict[str, str] = {}
+        #: Fires when that is done somewhere.
+        done: defer.Deferred[None] = defer.Deferred()
+        failure: Exception | None = None
+
+        def go_on() -> bool:
+            if failure is not None:
+                return False
+            # Where people come and go all the time, there is always something else to do:
+            # a few get in all the same.
+            return state.dirty.empty or (state.dirty.only_members and begun < ROOM_CONCURRENCY)
+
+        async def let_in(_: int) -> None:
+            nonlocal begun, done, failure
+            while go_on():
+                action = self._next_arrival(state, under_way)
+                if action is None:
+                    if not under_way:
+                        return
+                    await make_deferred_yieldable(done)
+                    continue
+                begun += 1
+                under_way[action.room_id] = server_of(action.user_id)
+                queue = state.arrivals.pop(action.room_id)
+                del queue[action.user_id]
+                state.arrivals[action.room_id] = queue  # the other rooms are next
+                try:
+                    await self._act(space_id, action)
+                    self._put_off(space_id, state, under_way[action.room_id])
+                except Exception as e:  # not Synapse's answer, but say the database is down
+                    failure = e
+                    state.retry.merge(Scope(members={action.user_id}))
+                finally:
+                    del under_way[action.room_id]
+                    fired, done = done, defer.Deferred()
+                    with PreserveLoggingContext():
+                        fired.callback(None)
+
+        now = self._clock_ms()
+        self._joins = {key: at for key, at in self._joins.items() if now - at < REPORTED_MS}
+        await concurrently_execute(let_in, range(ROOM_CONCURRENCY), ROOM_CONCURRENCY)
+        if failure is not None:
+            raise failure  # now that nothing is under way any more; ``run`` tries again later
+
+    def _next_arrival(self, state: _Community, under_way: Mapping[str, str]) -> _Action | None:
+        """Whom to let in next: nobody whom the next pass looks at, nor where someone else is
+        being let in, for whom Synapse has them wait; and no server that may not answer
+        while there is anybody else."""
+        unsure = None
+        for room_id, queue in state.arrivals.items():
+            if room_id in under_way:
+                continue
+            for action in queue.values():
+                if action.user_id in state.dirty.members:
+                    continue
+                server = server_of(action.user_id)
+                if action.op is plan.Op.JOIN or server in self._answering:
+                    return action
+                if unsure is None and server not in under_way.values():
+                    unsure = action
+        return unsure
+
+    def _put_off(self, space_id: str, state: _Community, server: str) -> None:
+        """Invite nobody else of a server that did not answer, until it is asked again."""
+        if server not in self._backoff:
+            return
+        for queue in state.arrivals.values():
+            for action in [a for a in queue.values() if server_of(a.user_id) == server]:
+                wait_ms = self._wait_ms(action)
+                if wait_ms > 0:
+                    del queue[action.user_id]
+                    self._retry(space_id, Scope(members={action.user_id}), wait_ms)
+
+    async def _act(self, space_id: str, action: _Action) -> None:
+        """Carry out an action. If that does not work now, look at the user again later."""
+        wait_ms = self._wait_ms(action) or await self._try(action)
+        if wait_ms is not None:
+            self._retry(space_id, Scope(members={action.user_id}), wait_ms)
+
+    async def _try(self, action: _Action) -> int | None:
         """Carry out an action. None once there is nothing left to do about it, else in how
         many milliseconds to look at it again."""
         content: dict[str, Any] = {
@@ -809,6 +950,8 @@ class Reconciler:
             "avatar_url": action.profile.get("avatar_url"),
             ev.CAUSE_FIELD: ev.cause(action.cause),
         }
+        key = (action.room_id, action.user_id)
+        server = server_of(action.user_id)
         if action.op is plan.Op.JOIN:
             sender, membership = action.user_id, "join"
         else:
@@ -818,31 +961,52 @@ class Reconciler:
                 joining_ms = self._joining(action.room_id, action.user_id)
                 if joining_ms > 0:
                     return joining_ms
+            elif action.op is plan.Op.JOIN:
+                self._joins[key] = self._clock_ms()
             try:
                 await self._rooms.set_membership(
                     sender, action.user_id, action.room_id, membership, content
                 )
             except ActionFailed as e:
+                self._joins.pop(key, None)
                 # A wait below zero: the limit lets nothing through at all.
                 if e.retry_after_ms is not None and e.retry_after_ms >= 0:
                     await self._sleep(max(e.retry_after_ms, 100) / 1000)
                     continue
+                if action.op is plan.Op.INVITE and e.code == NO_ANSWER:
+                    logger.info("a server did not answer an invitation; it is left alone")
+                    self._answering.discard(server)
+                    return self._back_off(server)
                 if e.code != 403 or not await self._moot(action):
                     logger.warning("membership action %s failed: %s", membership, e)
-                    return self._back_off(action)
-            self._backoff.pop((action.room_id, action.user_id), None)
+                    return self._back_off(key)
+            if action.op is plan.Op.INVITE:
+                self._answering.add(server)
+                self._backoff.pop(server, None)
+            self._backoff.pop(key, None)
             return None
         logger.warning(
             "membership action %s still rate limited after %d tries", membership, RATE_LIMIT_RETRIES
         )
-        return self._back_off(action)
+        return self._back_off(key)
 
-    def _back_off(self, action: _Action) -> int:
-        """An action failed: how long to leave it alone, longer each time."""
-        key = (action.room_id, action.user_id)
-        attempts, _ = self._backoff.get(key, (0, 0))
+    def _wait_ms(self, action: _Action) -> int:
+        """How long an action still has to wait because it failed, or because the server it
+        has to ask did not answer."""
+        keys: list[tuple[str, str] | str] = [(action.room_id, action.user_id)]
+        if action.op is plan.Op.INVITE:
+            keys.append(server_of(action.user_id))
+        now = self._clock_ms()
+        return max(0, *(self._backoff.get(key, (0, 0))[1] - now for key in keys))
+
+    def _back_off(self, key: tuple[str, str] | str) -> int:
+        """Something failed: how long to leave it alone, longer each time."""
+        attempts, until = self._backoff.get(key, (0, 0))
+        now = self._clock_ms()
+        if until > now:  # several invitations at once found that the server does not answer
+            return until - now
         delay = min(RETRY_MIN_MS * 2**attempts, RETRY_MAX_MS)
-        self._backoff[key] = (attempts + 1, self._clock_ms() + delay)
+        self._backoff[key] = (attempts + 1, now + delay)
         return delay
 
     async def _moot(self, action: _Action) -> bool:

@@ -797,9 +797,9 @@ def test_after_a_restart_unfinished_communities_come_first(
     order: list[str] = []
     run_full = Reconciler.run_full
 
-    async def recorded(self: Reconciler, space_id: str) -> None:
+    async def recorded(self: Reconciler, space_id: str, **options: Any) -> None:
         order.append(space_id)
-        await run_full(self, space_id)
+        await run_full(self, space_id, **options)
 
     monkeypatch.setattr(Reconciler, "run_full", recorded)
     restarted = server.restart()

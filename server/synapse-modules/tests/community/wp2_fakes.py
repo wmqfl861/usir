@@ -18,7 +18,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -315,6 +315,9 @@ class FakeHomeServer:
         # here knocks on rooms of other servers.
         self.event_auth = SimpleNamespace(get_user_which_could_invite=None)
         self.federation = FakeFederationHandler(server)
+        # Nor does an invitation go through Synapse's requests here, see
+        # ``RoomServer.signature``.
+        self.transport = SimpleNamespace(send_invite_v2=None)
 
     def is_mine(self, user: Any) -> bool:
         return self._server.is_mine(user.to_string())
@@ -352,6 +355,12 @@ class FakeHomeServer:
     def get_federation_client(self) -> SimpleNamespace:
         return SimpleNamespace()
 
+    def get_federation_transport_client(self) -> SimpleNamespace:
+        return self.transport
+
+    def get_profile_handler(self) -> SimpleNamespace:
+        return SimpleNamespace()
+
 
 class RoomServer(FakeModuleApi):
     """``FakeModuleApi`` with rooms."""
@@ -375,6 +384,8 @@ class RoomServer(FakeModuleApi):
         self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
         #: Membership calls, in order: (sender, target, room_id, membership).
         self.membership_calls: list[tuple[str, str, str, str]] = []
+        #: What an invitation of (user, room) waits for: the server of that user.
+        self.signature: Callable[[str, str], Awaitable[None]] | None = None
         self.state_calls: list[tuple[str, str, str]] = []
         #: user ID -> profile fields (avatar_url, displayname) of this server's users
         self.profiles: dict[str, dict[str, Any]] = {}
@@ -557,6 +568,8 @@ class RoomServer(FakeModuleApi):
                 raise error
         if room_id not in self.rooms:
             raise SynapseError(404, "unknown room", Codes.NOT_FOUND)
+        if new_membership == "invite" and not self.is_mine(target) and self.signature is not None:
+            await self.signature(target, room_id)
         return self._membership(
             self.rooms[room_id], sender, target, new_membership, content or {}, local=True
         )
@@ -891,6 +904,7 @@ class Server:
         api._room_serial = self.api._room_serial
         api.media = self.api.media
         api.noted_creators = self.api.noted_creators
+        api.signature = self.api.signature
         for call in self.api.delayed_calls:
             if call.active():
                 call.cancel()

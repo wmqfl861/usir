@@ -204,8 +204,11 @@ class ModuleRooms:
         action: str,
         content: Mapping[str, Any],
     ) -> str:
-        # Without a display name or avatar, Synapse adds the profile itself.
-        body = {k: v for k, v in content.items() if v is not None}
+        # Without a display name or avatar, Synapse adds the profile itself. For someone it
+        # invites from another server it would have to ask that server, and lets nobody else
+        # join or leave the room until it has an answer: they are said to have none instead.
+        named = action == "invite" and not self.is_mine(target)
+        body = {k: v for k, v in content.items() if v is not None or named}
         try:
             if self._members is None:  # a test double of ModuleApi
                 event = await self._api.update_room_membership(

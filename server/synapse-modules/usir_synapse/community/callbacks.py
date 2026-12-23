@@ -219,11 +219,14 @@ class Callbacks:
             self._joins.member_event(event, here=space_id is not None)
         if space_id is None:
             return
+        made_here = False
         if event.type == plan.MEMBER and event.content.get("membership") == "join":
-            self._joined(event.room_id, event.get_state_key() or "")
+            user_id = event.get_state_key() or ""
+            self._joined(event.room_id, user_id)
+            made_here = self._reconciler.made_join(event.room_id, user_id)
         if event.type == plan.MEMBER and event.room_id == space_id:
             self._applications.member_event(event)
-        if event.sender == self._service and event.type not in ev.DESIRED_TYPES:
+        if made_here or (event.sender == self._service and event.type not in ev.DESIRED_TYPES):
             return  # the reconciler's own work
         if event.type == plan.MEMBER:
             scope = Scope(members={event.get_state_key() or ""})

@@ -356,7 +356,9 @@ class Community:
         for space_id in [*pending, *rest]:
             begin = self.ctx.clock_ms()
             try:
-                await self.reconciler.run_full(space_id)
+                # Whoever is to be let in somewhere follows in the background: the next
+                # community need not wait for the servers of this one's members.
+                await self.reconciler.run_full(space_id, arrivals=False)
             except Exception:
                 logger.exception("full reconciler pass failed for a community")
             slowest = max(slowest, self.ctx.clock_ms() - begin)
