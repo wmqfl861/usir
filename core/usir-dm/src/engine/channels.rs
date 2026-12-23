@@ -55,6 +55,8 @@ pub(super) struct Connection {
     /// This phone gave up a channel that one of the two had a use for, and
     /// owes the next one.
     resume: bool,
+    /// One of the two hides its address, as far as this phone knew last.
+    hides: bool,
 }
 
 struct Offer {
@@ -134,6 +136,7 @@ impl Connection {
             current: None,
             offer: None,
             resume: false,
+            hides: false,
         }
     }
 
@@ -214,6 +217,13 @@ impl Core {
             // Without a word, which may tell the address that is to be
             // hidden from now on. The next attempt follows.
             self.part(id);
+        }
+        if let Some(connection) = self.connections.get_mut(id)
+            && std::mem::replace(&mut connection.hides, goal.relay_only)
+            && !goal.relay_only
+        {
+            // There may be a way now where the relays led nowhere.
+            connection.link.afresh(now);
         }
         let connection = &self.connections[id];
         let answers = |offer: &Offer| connection.link.yields(offer.signal.signal.expires, now);

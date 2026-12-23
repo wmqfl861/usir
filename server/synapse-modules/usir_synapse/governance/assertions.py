@@ -149,6 +149,24 @@ class AssertionKey:
         signature = self._key.sign(signing_input(obj)).signature
         return {**obj, "sig": b64url(signature)}
 
+    def assertion(
+        self, issuer: str, audience: str, session_id: str, issued_ts: int, expires_ts: int
+    ) -> str:
+        """The bearer token for the directory ``audience``."""
+        signed = self.sign(
+            {
+                "v": 1,
+                "ctx": CTX,
+                "issuer": issuer,
+                "audience": audience,
+                "session_id": session_id,
+                "key_id": self.key_id,
+                "issued_ts": issued_ts,
+                "expires_ts": expires_ts,
+            }
+        )
+        return b64url(canonical_json(signed))
+
     def directory_line(self) -> str:
         """The line for the directory's ``[admin.keys]``: key ID = public key."""
         return f'"{self.key_id}" = "{self.public_key}"'
@@ -185,19 +203,8 @@ class DirectoryAssertions:
     def assertion(self, session_id: str, now: int, session_expires_ts: int) -> tuple[str, int]:
         """The bearer token for the directory and when it expires."""
         expires_ts = min(now + LIFETIME_MS, session_expires_ts)
-        signed = self.key.sign(
-            {
-                "v": 1,
-                "ctx": CTX,
-                "issuer": self._issuer,
-                "audience": self._audience,
-                "session_id": session_id,
-                "key_id": self.key.key_id,
-                "issued_ts": now,
-                "expires_ts": expires_ts,
-            }
-        )
-        return b64url(canonical_json(signed)), expires_ts
+        token = self.key.assertion(self._issuer, self._audience, session_id, now, expires_ts)
+        return token, expires_ts
 
     async def create(self, call: Call) -> tuple[int, dict[str, Any]]:
         session = call.admin

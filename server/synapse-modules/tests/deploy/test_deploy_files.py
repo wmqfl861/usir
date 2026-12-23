@@ -125,16 +125,17 @@ def test_the_evidence_key_is_one_governance_reads() -> None:
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
     services = load("compose.yaml")["services"]
-    names = {"db", "synapse", "ingress", "port443", "turn", "turn-stats", "push"}
-    assert set(services) == names
+    # Not on the host's network: test_push.py and test_directory.py.
+    apart = {"push", "directory", "directory-db"}
+    names = {"db", "synapse", "ingress", "port443", "turn", "turn-stats"}
+    assert set(services) == names | apart
     for name, service in services.items():
-        # The push gateway has a network of its own: test_push.py.
-        assert name == "push" or service["network_mode"] == "host", name
-        assert name == "push" or "ports" not in service, name
+        assert name in apart or service["network_mode"] == "host", name
+        assert name in apart or "ports" not in service, name
         assert service["restart"] == "unless-stopped", name
         assert service["logging"]["driver"] == "local", name
-        image = service["image"]
-        assert name == "synapse" or re.search(r"@sha256:[0-9a-f]{64}$", image), name
+        built_here = name in ("synapse", "directory")
+        assert built_here or re.search(r"@sha256:[0-9a-f]{64}$", service["image"]), name
     # PostgreSQL and Synapse are reachable on the loopback interface only.
     assert "listen_addresses=127.0.0.1" in services["db"]["command"]
     listeners = load("synapse/production.yaml")["listeners"]

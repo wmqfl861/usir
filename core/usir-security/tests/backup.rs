@@ -6,15 +6,19 @@
 //! read back.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use common::{cases, hex, id, load, text, to_hex};
 use serde_json::{Value as Json, json};
 use sha2::{Digest as _, Sha256};
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, LineKind};
 use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError};
-use usir_security::backup::{BackupError, tar};
+use usir_security::backup::import::{Check, Import};
+use usir_security::backup::{BackupError, codes, tar};
 use usir_security::declaration::DeclarationError;
 use usir_security::password::{KdfParams, Password, Weakness};
+use usir_testkit::archive::MemoryArchive;
+use usir_testkit::block_on;
 use usir_types::time::Timestamp;
 use usir_types::{Rng, UserId};
 use zeroize::Zeroizing;
@@ -249,6 +253,61 @@ fn the_items_of_a_backup() {
         valid += usize::from(case["result"] == "valid");
     }
     assert!(valid > 40);
+}
+
+/// Every body goes into an archive as far as it can be read: what the vector
+/// says of it is what the import tells the user.
+#[test]
+fn backups_are_imported_to_be_read() {
+    let data = load("backup/body.json");
+    let codes = [codes::DAMAGED, codes::MALFORMED, codes::NEWER_FORMAT];
+    let mut taken = 0;
+    for case in cases(&data, "cases") {
+        let body = write_tar(&items(case));
+        let (entries, _) = outcome(BackupReader::from_body(), &body, 700);
+        let begun = matches!(entries.first(), Some(Entry::Front(_)));
+        let archive = Arc::new(MemoryArchive::new());
+        let read = |accept_damaged| {
+            let mut import = Import::to_read(BackupReader::from_body(), archive.clone(), accept_damaged);
+            block_on(async {
+                for bytes in body.chunks(700) {
+                    import.push(bytes).await?;
+                }
+                import.end().await
+            })
+        };
+        let mut check = Check::new(BackupReader::from_body());
+        let checked = body.chunks(700).try_for_each(|bytes| check.push(bytes));
+        let checked = checked.and_then(|()| check.end());
+        let whole = case["result"] == "valid";
+        match read(false) {
+            Ok(imported) => {
+                assert!(whole && checked.is_ok(), "{}", id(case));
+                let said = json!([
+                    case["unknown"]["items"],
+                    case["unknown"]["secrets"],
+                    case["unknown"]["archive"]
+                ]);
+                let later = said != json!([[], [], []]) || case["identity"] == "unsupported_version";
+                assert_eq!(imported.needs_update, later, "{}", id(case));
+                let messages = case["archive"]["message"].as_u64().unwrap_or(0);
+                assert!(imported.messages <= messages, "{}", id(case));
+                let unreadable = &case["unreadable"];
+                let left_out = unreadable["room_keys"].as_u64().unwrap() + unreadable["archive"].as_u64().unwrap();
+                assert!(imported.left_out >= left_out, "{}", id(case));
+                taken += imported.messages;
+            }
+            Err(error) => {
+                assert!(!whole, "{}: {error}", id(case));
+                assert_eq!(checked.unwrap_err().code, error.code, "{}", id(case));
+                assert!(codes.contains(&error.code.as_str()), "{}: {error}", id(case));
+                // Once its beginning is read, the good part of it can be had.
+                assert_eq!(error.code == codes::DAMAGED, begun, "{}", id(case));
+                assert_eq!(read(true).is_ok(), begun, "{}", id(case));
+            }
+        }
+    }
+    assert!(taken > 10);
 }
 
 /// What is too large is refused before any of it has been kept in memory.

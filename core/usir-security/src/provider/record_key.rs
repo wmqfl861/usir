@@ -199,6 +199,34 @@ impl DeviceIdentity {
         Err(no_record_key())
     }
 
+    /// The record key this device keeps, for a backup, as secret storage
+    /// holds it. Asks no server.
+    pub(super) async fn record_key_for_backup(&self) -> Result<Option<Zeroizing<String>>> {
+        let mut memory = self.record_key.lock().await;
+        let Some(owner) = self.account().await?.owner() else {
+            return Ok(None);
+        };
+        let kept = self.own_record_key(&mut memory, &owner).await?;
+        let master_key = owner.master_key;
+        Ok(kept.map(|key| BoundRecordKey { key, master_key }.to_secret()))
+    }
+
+    /// Keeps the record key of the user's own backup, when it belongs to the
+    /// identity whose private keys this device holds and none is kept yet.
+    /// What secret storage has goes first where this device can open it.
+    pub(super) async fn keep_record_key_of_backup(&self, bound: &BoundRecordKey) -> Result<()> {
+        let mut memory = self.record_key.lock().await;
+        let owner = self.account().await?.owner();
+        let Some(owner) = owner.filter(|owner| owner.master_key == bound.master_key) else {
+            return Ok(());
+        };
+        if self.own_record_key(&mut memory, &owner).await?.is_none() {
+            self.keep_record_key(&mut memory, &owner, &bound.key).await?;
+            self.send(IdentityEvent::RecordKeyChanged);
+        }
+        Ok(())
+    }
+
     /// The record key to use, once this device holds the private keys of the
     /// account's identity: for a key identity the one in the account's
     /// current secret storage, which this device then keeps, and when it

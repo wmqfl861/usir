@@ -8,6 +8,7 @@ against the samples of RFC 5769 where they apply.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import importlib.util
@@ -32,6 +33,7 @@ import pytest
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
 from usir_synapse.auth import updates
 from usir_synapse.auth.oidc import DEFAULTS
+from usir_synapse.governance.assertions import AssertionKey
 from usir_synapse.relay.traffic import Endpoint
 
 SELFCHECK = Path(__file__).resolve().parents[3] / "deploy" / "selfcheck.py"
@@ -411,7 +413,9 @@ class Proxy:
         self.ready = {f"{name}.example.org": after for name, after in ready.items()}
         self.problem: Exception = ssl.SSLError(1, "tlsv1 alert internal error")
         monkeypatch.setattr(sc, "DOMAIN", HERE)
-        monkeypatch.setattr(sc, "PUSH_DOMAIN", "push.example.org" if "push" in ready else "")
+        for name in ("push", "directory"):
+            domain = f"{name}.example.org" if name in ready else ""
+            monkeypatch.setattr(sc, f"{name.upper()}_DOMAIN", domain)
         monkeypatch.setattr(sc, "request", self.request)
         monkeypatch.setattr(sc.time, "monotonic", lambda: self.now)
         monkeypatch.setattr(sc.time, "sleep", self.sleep)
@@ -432,12 +436,13 @@ def test_the_certificates_are_waited_for(
     Proxy(sc, monkeypatch, chat=0)
     assert sc.wait_for_certificates() and capsys.readouterr().out == ""
 
-    proxy = Proxy(sc, monkeypatch, chat=20, push=40)
+    proxy = Proxy(sc, monkeypatch, chat=20, push=40, directory=60)
     assert sc.wait_for_certificates()
-    assert 40 <= proxy.now < 45
+    assert 60 <= proxy.now < 65
     assert capsys.readouterr().out.splitlines() == [
         "      等 chat.example.org 的证书，通常不到一分钟",
         "      等 push.example.org 的证书，通常不到一分钟",
+        "      等 directory.example.org 的证书，通常不到一分钟",
     ]
 
 
@@ -1135,3 +1140,128 @@ def test_the_push_gateway_answers_on_127_0_0_1_only(
         monkeypatch.setattr(sc, "PUSH_DOMAIN", PUSH)
         sc.local_only_check(other)
     assert len(failures) == 1 and "推送网关" in failures[0]
+
+
+# -- the community directory on this server ---------------------------------------------
+
+DIRECTORY = "directory.example.org"
+
+
+class Directory:
+    """The directory behind the ingress proxy, which takes the assertions of one key."""
+
+    def __init__(self, sc: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        self.key = AssertionKey(bytes(range(32)))
+        path = tmp_path / "directory_assertion_key"
+        path.write_text(base64.b64encode(bytes(range(32))).decode("ascii") + "\n")
+        self.settings = {"governance": {"directory_assertion_key_path": str(path)}}
+        self.answers: dict[str, tuple[int, Any]] = {"/v1/categories": (200, {"categories": ["a"]})}
+        self.anyone = False
+        monkeypatch.setattr(sc, "DOMAIN", HERE)
+        monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", DIRECTORY)
+        monkeypatch.setattr(sc, "request", self.request)
+        monkeypatch.setattr(sc, "fetch", self.fetch)
+
+    def request(self, method: str, path: str, body: Any = None, domain: str = "") -> Any:
+        assert (method, body, domain) == ("GET", None, DIRECTORY)
+        return self.answers.get(path, (404, {}))
+
+    def fetch(self, method: str, path: str, *, extra: Any = None, domain: str = "") -> Any:
+        assert (method, path, domain) == ("GET", "/admin/v1/session", DIRECTORY)
+        return (200 if self.anyone or self.takes(extra or {}) else 401), {}, b""
+
+    def takes(self, headers: dict[str, str]) -> bool:
+        scheme, _, token = headers.get("Authorization", "").partition(" ")
+        if scheme != "Bearer":
+            return False
+        shown = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+        signed = {name: value for name, value in shown.items() if name != "sig"}
+        return (
+            self.key.sign(signed) == shown
+            and (shown["issuer"], shown["audience"]) == (HERE, DIRECTORY)
+            and 0 < shown["expires_ts"] - shown["issued_ts"] <= 10 * 60_000
+        )
+
+
+def test_the_directory_takes_what_this_servers_backend_signs_and_only_that(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    directory = Directory(sc, monkeypatch, tmp_path)
+    sc.directory_checks(directory.settings)
+    assert failures == []
+    # One with the configuration of another server, or of before --new-secrets.
+    directory.key = AssertionKey(bytes(32))
+    sc.directory_checks(directory.settings)
+    assert len(failures) == 1 and "后台的 401，别人的 401" in failures[0]
+    # And one that asks nobody who they are.
+    directory.anyone = True
+    sc.directory_checks(directory.settings)
+    assert len(failures) == 2 and "后台的 200，别人的 200" in failures[1]
+
+
+@pytest.mark.parametrize(
+    ("path", "answer", "problem"),
+    [
+        ("/health", (200, None), "/health 200"),
+        ("/_matrix/client/versions", (200, {}), "/_matrix/client/versions 200"),
+        ("/v1/categories", (502, None), "社群目录可以访问（502）"),
+        ("/v1/categories", (200, {"versions": []}), "社群目录可以访问"),
+    ],
+)
+def test_the_directorys_name_leads_to_the_directory_and_nothing_else(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    path: str,
+    answer: tuple[int, Any],
+    problem: str,
+) -> None:
+    directory = Directory(sc, monkeypatch, tmp_path)
+    directory.answers[path] = answer
+    sc.directory_checks(directory.settings)
+    assert len(failures) == 1 and problem in failures[0]
+
+
+@pytest.mark.parametrize("tls", ["acme", "internal"])
+def test_a_directory_that_finds_no_listings_here_says_why(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    tls: str,
+) -> None:
+    directory = Directory(sc, monkeypatch, tmp_path)
+    monkeypatch.setattr(sc, "TLS", tls)
+    monkeypatch.setattr(sc, "DIRECTORY_PROBLEM", f"{HERE} cannot be reached: connect_failed")
+    sc.directory_checks(directory.settings)
+    if tls == "acme":
+        assert len(failures) == 1 and failures[0].endswith("cannot be reached: connect_failed")
+    else:
+        # Caddy's own certificates are for tests: no other server takes them either.
+        assert failures == [] and "目录不认测试证书" in capsys.readouterr().out
+
+
+def test_the_directory_gets_made_up_addresses_and_answers_on_127_0_0_1_only(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    monkeypatch.setattr(sc, "wait_for_certificates", lambda: True)
+    monkeypatch.setattr(sc, "fetch", lambda *args: sent.append(args))
+    monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", DIRECTORY)
+    assert sc.plant() == 0
+    searches = [(headers, domain) for _, path, _, headers, domain in filter(len5, sent)]
+    assert [domain for _, domain in searches] == [DIRECTORY] * len(sc.PLANTED)
+    assert [headers["X-Forwarded-For"] for headers, _ in searches] == list(sc.PLANTED)
+
+    monkeypatch.setattr(sc, "LOCAL_ONLY", ())
+    with socket.create_server(("0.0.0.0", 0)) as service:  # noqa: S104
+        monkeypatch.setattr(sc, "DIRECTORY_PORT", service.getsockname()[1])
+        sc.local_only_check([ipaddress.ip_address("127.0.0.2")])
+    assert len(failures) == 1 and "社群目录" in failures[0]
+
+
+def len5(call: tuple[Any, ...]) -> bool:
+    """To another name than the server's: with the domain."""
+    return len(call) == 5

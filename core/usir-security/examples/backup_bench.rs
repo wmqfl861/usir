@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! How long a large backup takes, and how much memory:
+//! `docs/verification/09-migration-and-recovery.md`.
+//!
+//! Each step is a run of its own, so that the peak memory is that of the
+//! step:
+//!
+//! ```sh
+//! cargo run --release -p usir-security --example backup_bench -- fill DIR 1000000 4000
+//! cargo run --release -p usir-security --example backup_bench -- export DIR
+//! cargo run --release -p usir-security --example backup_bench -- import DIR
+//! ```
+//!
+//! The archives are real ones on the disk, and only the server is not: the
+//! keys of an account take no more room in a large backup than in a small
+//! one.
+
+#![allow(clippy::disallowed_methods, reason = "it measures real time")]
+
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use futures::executor::block_on;
+use serde_json::json;
+use usir_security::backup::body::{BackupReader, BackupWriter, Entry};
+use usir_security::backup::export::Export;
+use usir_security::backup::file::{HEADER_BYTES, Header};
+use usir_security::backup::import::{Check, Import};
+use usir_security::password::{KdfParams, Password};
+use usir_security::provider::DeviceIdentity;
+use usir_store::{ArchiveConfig, SqlArchive};
+use usir_testkit::clock::ManualClock;
+use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_types::archive::{
+    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported,
+    Mutation,
+};
+use usir_types::identity::{IdentityProvider as _, MnemonicLanguage};
+use usir_types::{
+    Archive, ConversationId, EventId, MatrixGateway as _, MessageId, Result, Rng as _, SecretBytes, SecretStore as _,
+    Timestamp, UserId,
+};
+
+const CONVERSATIONS: usize = 200;
+/// Messages in one commit while the archive is filled.
+const BATCH: usize = 1000;
+/// Three years of messages, up to 2026-12-22.
+const START: i64 = 1_703_203_200_000;
+const YEARS: i64 = 3 * 365 * 24 * 3_600_000;
+/// How much of the file is read at a time.
+const PIECE: usize = 256 * 1024;
+const PASSWORD: &str = "a password for the benchmark";
+const FILE: &str = "backup.usir";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let number = |text: &str| -> usize { text.parse().expect("a number") };
+    match args[..] {
+        ["fill", dir, messages, bytes] => block_on(fill(dir.as_ref(), number(messages), number(bytes))),
+        ["export", dir] => block_on(export(dir.as_ref())),
+        ["import", dir] => block_on(import(dir.as_ref())),
+        _ => panic!("fill DIR MESSAGES BYTES | export DIR | import DIR"),
+    }
+}
+
+/// The most memory this process has had since the last call, all of it: what
+/// it reads and writes of files is not in there.
+fn peak_memory() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").expect("Linux");
+    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let kib = line.and_then(|line| line.split_whitespace().next());
+    let bytes = 1024.0 * kib.and_then(|kib| kib.parse::<f64>().ok()).expect("the peak");
+    std::fs::write("/proc/self/clear_refs", "5").expect("Linux");
+    format!("内存峰值 {:.0} MB", bytes / 1e6)
+}
+
+/// The key of the archive is always the same: a phone keeps it.
+async fn open(dir: &Path) -> Arc<SqlArchive> {
+    let keys = MemorySecretStore::default();
+    let mut key = vec![0; 48];
+    SeededRng::new(1).fill_bytes(&mut key);
+    keys.put("archive", SecretBytes::new(key)).await.expect("the key");
+    let config = ArchiveConfig {
+        dir: dir.to_owned(),
+        key_name: "archive".to_owned(),
+    };
+    let archive = SqlArchive::open(&config, &keys, &SeededRng::new(1)).await;
+    Arc::new(archive.expect("open the archive"))
+}
+
+fn conversation_id(number: usize) -> ConversationId {
+    ConversationId::new(format!("!conversation{number:04}abcdefghijklm:usir.test"))
+}
+
+/// A new archive in which every conversation has as many messages, each with
+/// a text of `bytes` bytes.
+async fn fill(dir: &Path, messages: usize, bytes: usize) {
+    const CHARACTERS: &str =
+        "今天晚上一起读书吗好的我们在图书馆门口见面周末去爬山怎么样可以啊记得带水天气不错谢谢大家收到明白没问题";
+    let archive = open(&dir.join("old")).await;
+    let characters: Vec<char> = CHARACTERS.chars().collect();
+    let rng = SeededRng::new(2);
+    let begin = Instant::now();
+    let each = messages.div_ceil(CONVERSATIONS);
+    for conversation in 0..CONVERSATIONS {
+        let numbers = conversation * each..messages.min((conversation + 1) * each);
+        let mut mutations = vec![Mutation::PutConversation(ConversationRecord {
+            id: conversation_id(conversation),
+            kind: ConversationKind::Channel,
+            room_id: None,
+            last_activity: Timestamp::from_millis(START + YEARS),
+            data: json!({ "name": format!("会话 {conversation}") }),
+        })];
+        for number in numbers {
+            let at = START + YEARS / messages as i64 * number as i64;
+            let id = format!("019b2a4e-7c1d-7a3b-0000-{number:012x}");
+            let text: String = (0..bytes / 3)
+                .map(|_| characters[(rng.next_u64() % characters.len() as u64) as usize])
+                .collect();
+            mutations.push(Mutation::InsertMessage(MessageRecord {
+                conversation: conversation_id(conversation),
+                id: MessageId::new(&id),
+                sender: UserId::new(format!("@member{:05}:usir.test", rng.next_u64() % 2000)),
+                timestamp: Timestamp::from_millis(at),
+                event_id: Some(EventId::new(format!("$event{number:038}"))),
+                content: json!({
+                    "msgtype": "m.text",
+                    "body": text,
+                    "org.usir.dm": { "v": 1, "id": id, "seq": number, "epoch": 0, "clock": at },
+                }),
+            }));
+            if mutations.len() >= BATCH {
+                let batch = std::mem::take(&mut mutations);
+                archive.commit(batch).await.expect("add messages");
+            }
+        }
+        archive.commit(mutations).await.expect("add messages");
+    }
+    println!(
+        "写入 {messages} 条: {:.0} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+}
+
+/// The identity of a phone with `archive`, and its client.
+fn phone(archive: &Arc<SqlArchive>) -> (FakeMatrix, FakeMatrixClient, DeviceIdentity) {
+    let server = FakeMatrix::new("hs1.usir.test");
+    let client = server.client();
+    let identity = DeviceIdentity::new(
+        Arc::new(client.clone()),
+        Arc::new(client.clone()),
+        Arc::new(MemorySecretStore::default()),
+        archive.clone(),
+        Arc::new(ManualClock::new(Timestamp::from_millis(START + YEARS))),
+        Arc::new(SeededRng::new(3)),
+    );
+    (server, client, identity)
+}
+
+async fn log_in(server: &FakeMatrix, client: &FakeMatrixClient, user: &UserId) {
+    let login = server.login_token(user.localpart().expect("an account"));
+    let logged_in = client.login_with_token(&login.login_token, &login.device_id);
+    logged_in.await.expect("log in");
+}
+
+async fn export(dir: &Path) {
+    let archive = open(&dir.join("old")).await;
+    let (server, client, identity) = phone(&archive);
+    let own = identity.create_key_identity("hs1.usir.test", MnemonicLanguage::English);
+    let user = own.await.expect("a key identity").identity.user_id;
+    log_in(&server, &client, &user).await;
+    println!("打开存档: {}", peak_memory());
+
+    let begin = Instant::now();
+    let front = identity.backup_front(&user).await.expect("the beginning");
+    let password = Password::new(PASSWORD);
+    let writer = BackupWriter::to_file(&front, &password, KdfParams::EXPORT, &SeededRng::new(4));
+    let writer = writer.expect("a new file");
+    println!(
+        "由密码算出密钥: {:.1} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+    let begin = Instant::now();
+    let mut file = File::create(dir.join(FILE)).expect("the file");
+    let mut size = 0;
+    let mut export = Export::new(writer, None, archive);
+    while let Some(bytes) = export.next().await.expect("the next bytes") {
+        file.write_all(&bytes).expect("write");
+        size += bytes.len();
+    }
+    file.sync_all().expect("write");
+    let seconds = begin.elapsed().as_secs_f64();
+    println!(
+        "导出 {:.2} GB: {seconds:.0} 秒，每秒 {:.0} MB，{}",
+        size as f64 / 1e9,
+        size as f64 / 1e6 / seconds,
+        peak_memory()
+    );
+    println!("{:?}", export.exported());
+}
+
+/// The module of the direct chats: nothing goes to it here.
+struct NoChats;
+
+#[async_trait]
+impl ModuleImport for NoChats {
+    async fn import(&self, rows: Vec<ArchiveRow>, _: ImportSource) -> Result<ModuleImported> {
+        panic!("{} rows of direct chats", rows.len());
+    }
+}
+
+async fn import(dir: &Path) {
+    let archive = open(&dir.join("new")).await;
+    let (server, client, identity) = phone(&archive);
+    println!("打开存档: {}", peak_memory());
+
+    let mut file = File::open(dir.join(FILE)).expect("the file");
+    let mut header = [0; HEADER_BYTES];
+    file.read_exact(&mut header).expect("the header");
+    let begin = Instant::now();
+    let opened = Header::parse(&header)
+        .expect("a backup")
+        .unlock(&Password::new(PASSWORD));
+    let opened = opened.expect("the password");
+    println!(
+        "由密码算出密钥: {:.1} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+
+    // Whose it is: that comes first.
+    let mut reader = BackupReader::from_file(opened.again());
+    let front = loop {
+        reader.push(&read(&mut file).expect("the file ends too early"));
+        match reader.next_entry().expect("a sound file") {
+            Some(Entry::Front(front)) => break front,
+            _ => continue,
+        }
+    };
+    identity.restore_from_backup(&front).await.expect("its key");
+    log_in(&server, &client, &front.user_id).await;
+    let origin = identity.backup_origin(&front).await.expect("whose it is");
+
+    let begin = Instant::now();
+    let mut file = after_header(dir);
+    let mut check = Check::new(BackupReader::from_file(opened.again()));
+    while let Some(bytes) = read(&mut file) {
+        check.push(&bytes).expect("a sound file");
+    }
+    check.end().expect("a whole file");
+    println!(
+        "从头到尾读一遍: {:.0} 秒，{}",
+        begin.elapsed().as_secs_f64(),
+        peak_memory()
+    );
+
+    let begin = Instant::now();
+    let mut file = after_header(dir);
+    let mut import = Import::into_account(
+        BackupReader::from_file(opened),
+        Arc::new(identity),
+        Arc::new(NoChats),
+        ImportSource::File,
+        origin,
+        false,
+    );
+    while let Some(bytes) = read(&mut file) {
+        import.push(&bytes).await.expect("what is in it");
+    }
+    let imported = import.end().await.expect("what is in it");
+    println!("导入: {:.0} 秒，{}", begin.elapsed().as_secs_f64(), peak_memory());
+    println!("{imported:?}");
+}
+
+fn after_header(dir: &Path) -> File {
+    let mut file = File::open(dir.join(FILE)).expect("the file");
+    file.read_exact(&mut [0; HEADER_BYTES]).expect("the header");
+    file
+}
+
+/// The next piece of the file; `None` at its end.
+fn read(file: &mut File) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(PIECE);
+    file.take(PIECE as u64).read_to_end(&mut bytes).expect("read");
+    (!bytes.is_empty()).then_some(bytes)
+}

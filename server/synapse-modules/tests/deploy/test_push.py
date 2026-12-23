@@ -300,7 +300,7 @@ def test_the_gateway_runs_apart_from_the_other_services() -> None:
     assert "./config/push.caddy:/etc/caddy/push.caddy:ro" in ingress["volumes"]
     assert ingress["environment"]["USIR_PUSH_DOMAIN"] == "${USIR_PUSH_DOMAIN:-}"
     caddyfile = (DEPLOY / "ingress/Caddyfile").read_text(encoding="utf-8")
-    assert caddyfile.endswith("\nimport push.caddy\n")
+    assert "\nimport push.caddy\n" in caddyfile
 
 
 @pytest.mark.parametrize(
@@ -434,7 +434,7 @@ def test_the_gateways_port_is_checked_when_it_is_new(
         "install.sh",
         ("port_taken", "check_ports"),
         f"""
-{constants("install.sh", "TCP_PORTS", "UDP_PORTS", "PUSH_PORT")}
+{constants("install.sh", "TCP_PORTS", "UDP_PORTS", "PUSH_PORT", "DIRECTORY_PORT")}
 docker() {{
   local wanted=usir
   [[ $* != *service=push* ]] || wanted=push
@@ -447,7 +447,7 @@ ss() {{
 }}
 check_ports
 """,
-        env={"PUSH_DOMAIN": push},
+        env={"PUSH_DOMAIN": push, "DIRECTORY_DOMAIN": ""},
     )
     assert done.returncode == (1 if stops else 0), done.stderr
     assert (f"{stops}。" in done.stderr) if stops else done.stderr == ""

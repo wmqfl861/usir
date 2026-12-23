@@ -11,6 +11,7 @@
 use usir_types::UserId;
 
 use super::body::Front;
+use crate::account_id::{self, AccountKind};
 use crate::declaration::MasterSigningKey;
 use crate::own_chain::OwnChain;
 use crate::signing::PublicKey;
@@ -52,13 +53,17 @@ pub fn origin(front: &Front, phone: &LoggedIn<'_>) -> Origin {
     if front.user_id != *phone.user_id {
         return Origin::Unknown;
     }
-    let Some(current_key) = phone.current_key else {
+    // By what the account is, not by what the phone has: a key identity whose
+    // seed is not here has nothing to compare with. Whoever has an old seed
+    // has the old private master key as well.
+    let key_identity = account_id::parse(front.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key);
+    if !key_identity {
         let secret = front.secrets.master.as_deref();
         let master = secret.and_then(|secret| MasterSigningKey::from_secret(secret));
         let own = master.is_some_and(|master| Some(master.public_key()) == phone.master_key);
         return if own { Origin::Own } else { Origin::Unknown };
-    };
-    let Some(identity) = &front.identity else {
+    }
+    let (Some(identity), Some(current_key)) = (&front.identity, phone.current_key) else {
         return Origin::Unknown;
     };
     let key = identity.seed.identity_key().public_key();
@@ -80,7 +85,7 @@ mod tests {
     use crate::backup::body::{BackupIdentity, BackupSecrets};
     use crate::canonical_json::Value;
     use crate::seed::IdentitySeed;
-    use crate::{account_id, declaration, own_chain};
+    use crate::{declaration, own_chain};
 
     const NOW: Timestamp = Timestamp::from_millis(1_797_940_000_000);
 
@@ -148,6 +153,24 @@ mod tests {
         let phone = LoggedIn { chain: None, ..phone };
         assert_eq!(origin(&backup(3, chain(&[2, 3])), &phone), Origin::Own);
         assert_eq!(origin(&backup(2, chain(&[2])), &phone), Origin::Unknown);
+    }
+
+    /// The master key says nothing for a key identity: one that rotated its
+    /// key and then reset cross-signing later still has the old one, which
+    /// whoever holds the old seed has as well.
+    #[test]
+    fn a_key_identity_without_its_seed_here_knows_no_backup() {
+        let user_id = user();
+        let master = MasterSigningKey::from_bytes(&[7; 32]);
+        let phone = LoggedIn {
+            user_id: &user_id,
+            current_key: None,
+            chain: None,
+            master_key: Some(master.public_key()),
+        };
+        let mut backup = backup(1, chain(&[]));
+        backup.secrets.master = Some(Zeroizing::new(crate::b64::encode(&[7; 32])));
+        assert_eq!(origin(&backup, &phone), Origin::Unknown);
     }
 
     #[test]

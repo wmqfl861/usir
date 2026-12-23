@@ -135,7 +135,7 @@ def test_the_programs_that_hold_a_port_are_named(tmp_path: Path) -> None:
         "install.sh",
         ("port_taken", "check_ports"),
         f"{constants('install.sh', 'TCP_PORTS', 'UDP_PORTS')}\ncheck_ports",
-        env={"HERE": str(tmp_path), "PUSH_DOMAIN": ""},
+        env={"HERE": str(tmp_path), "PUSH_DOMAIN": "", "DIRECTORY_DOMAIN": ""},
         bin_dir=tmp_path,
     )
     assert done.returncode == 1
@@ -257,7 +257,7 @@ echo "$*" >>"$CALLS"
 case "$1 $2" in
   "ps -aq") awk '{print NR}' "$CONTAINERS" ;;
   "inspect --format") cat "$CONTAINERS" ;;
-  "image ls") cat "$BUILT" ;;
+  "image ls") sed -n "/^$5:/p" "$BUILT" ;;
   "image rm") ! grep -Fqx "$3" "$CONTAINERS" || { echo 'conflict' >&2; exit 1; } ;;
 esac
 """
@@ -273,15 +273,20 @@ def test_an_upgrade_removes_the_images_only_the_version_before_used(tmp_path: Pa
         "postgres:18-alpine@sha256:1111",
         "caddy:2.11.9@sha256:2222",
         "matrixdotorg/sygnal:v0.17.0@sha256:3333",
+        "usir-directory:cccccccccccc",
     ]
     # Synapse and PostgreSQL are new, Caddy stays, the push gateway was switched off.
     after = [
         "usir-synapse:bbbbbbbbbbbb",
         "postgres:18-alpine@sha256:4444",
         "caddy:2.11.9@sha256:2222",
+        "usir-directory:dddddddddddd",
     ]
     containers, built, calls = (tmp_path / name for name in ("containers", "built", "calls"))
-    built.write_text("usir-synapse:aaaaaaaaaaaa\nusir-synapse:bbbbbbbbbbbb\nusir-synapse:older\n")
+    built.write_text(
+        "usir-synapse:aaaaaaaaaaaa\nusir-synapse:bbbbbbbbbbbb\nusir-synapse:older\n"
+        "usir-directory:cccccccccccc\nusir-directory:dddddddddddd\n"
+    )
     containers.write_text("".join(f"{image}\n" for image in before))
     done = bash(
         "install.sh",
@@ -300,6 +305,7 @@ remove_old_images
     assert sorted(set(removed)) == [
         "image rm matrixdotorg/sygnal:v0.17.0@sha256:3333",
         "image rm postgres:18-alpine@sha256:1111",
+        "image rm usir-directory:cccccccccccc",
         "image rm usir-synapse:aaaaaaaaaaaa",
         "image rm usir-synapse:older",
     ]

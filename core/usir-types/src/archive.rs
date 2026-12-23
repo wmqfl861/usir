@@ -15,7 +15,8 @@
 //! [`RECORD_KINDS`] and [`SETTING_KINDS`] name everything that modules may
 //! keep as a record or a setting, and whether a backup file (C7 `backup.md`)
 //! takes it along. [`Archive::export`] gives the rows for such a file and
-//! [`Archive::import`] takes them.
+//! [`Archive::import`] takes them, except those that say whom messages go to:
+//! a module that has such rows takes them in itself ([`ModuleImport`]).
 //!
 //! Still to add by WP3: attachments and their keys, drafts, caches of
 //! communities and members, opening an archive read-only, and the size
@@ -87,6 +88,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "accepted/", true),
     record("identity", "check/", false),
     record("identity", "declaration", false),
+    record("identity", "declared_ts", false),
     record("identity", "in_person/", true),
     record("identity", "record_key/", false),
     record("identity", "root/", true),
@@ -191,6 +193,37 @@ pub struct MessageRecord {
     pub event_id: Option<EventId>,
     /// The content, as JSON in the format of C4.
     pub content: Value,
+}
+
+/// The field of a message's content that says why nobody vouches for its
+/// sender.
+const UNPROVEN: &str = "org.usir.unproven";
+/// Its value in a message from a backup that was written with a key the
+/// account has replaced since.
+const OLD_BACKUP: &str = "old_backup";
+
+impl MessageRecord {
+    /// Marks the message as one from a backup that was written with a key
+    /// which the account has replaced since: whoever had that key could have
+    /// written the message into the file. `false`, and nothing changes, when
+    /// the content is no object and cannot say so.
+    ///
+    /// The mark is part of the content, so it stays through later backups,
+    /// until the message itself arrives and takes the place of this one.
+    #[must_use]
+    pub fn mark_from_old_backup(&mut self) -> bool {
+        let Some(content) = self.content.as_object_mut() else {
+            return false;
+        };
+        content.insert(UNPROVEN.to_owned(), OLD_BACKUP.into());
+        true
+    }
+
+    /// Whether [`Self::mark_from_old_backup`] marked it. A sender who writes
+    /// the mark himself only casts doubt on his own message.
+    pub fn is_from_old_backup(&self) -> bool {
+        self.content.get(UNPROVEN).and_then(Value::as_str) == Some(OLD_BACKUP)
+    }
 }
 
 /// A part of the timeline of one conversation. Results are always oldest
@@ -356,6 +389,54 @@ pub struct Imported {
     /// The rows that it does not take: not [`ArchiveRow::is_carried`], or of
     /// a conversation that it does not have.
     pub skipped: u64,
+}
+
+/// Where the rows that a [`ModuleImport`] takes in come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportSource {
+    /// A backup file. It may be old: what was waiting to be sent then may be
+    /// out of date, or have gone out from the old phone since, so it waits
+    /// for the user.
+    File,
+    /// The old phone, face to face. It hands over what it has right now and
+    /// sends nothing any more, so what was waiting to be sent goes on from
+    /// here.
+    OldPhone,
+}
+
+/// What [`ModuleImport::import`] did with the rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModuleImported {
+    /// The rows that the module does not take, for example because it cannot
+    /// read them. What this phone has already is not one of them.
+    pub skipped: u64,
+    /// The messages among the rows that now wait for the user to send or
+    /// delete them ([`ImportSource::File`]). The same rows once more give the
+    /// same number.
+    pub unsent: u64,
+}
+
+/// Takes the rows of a module from a backup into what the module has on this
+/// phone. For a module whose rows say whom messages go to or whom this phone
+/// trusts: the backup can be old, and only the module can tell what of it
+/// still counts. The rows of the other modules go through
+/// [`Archive::import`].
+#[async_trait]
+pub trait ModuleImport: Send + Sync {
+    /// Takes `rows`: records of the module ([`ArchiveRow::Record`]) and its
+    /// conversations ([`ArchiveRow::Conversation`]), in the order of
+    /// [`Archive::export`]. They come in several calls, the records before
+    /// the conversations, and the messages and the unread count of a
+    /// conversation go straight into the archive after it.
+    ///
+    /// Only the user's own backup gets here (C7 `backup.md`,
+    /// "先认出是谁写的"), and only while nothing else of the module runs on
+    /// this archive.
+    ///
+    /// Each call is one transaction. The same rows once more change nothing,
+    /// so that an import that was interrupted can start again from the
+    /// beginning, and nothing goes wrong when it never does.
+    async fn import(&self, rows: Vec<ArchiveRow>, from: ImportSource) -> Result<ModuleImported>;
 }
 
 /// What a commit changed. Subscribers read the new values from the archive.

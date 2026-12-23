@@ -60,7 +60,7 @@
 
 - 一个 IPv4 地址算一个调用方。IPv6 按 /64 算，另外一个 /48 合起来只有四份（`CALLERS_PER_SITE`），因为 /48 很容易整段拿到，里面有 65536 个 /64。
 - 举报的通知，只有排进队的才算数：没有位置的、队列里已经有的、重发的都不算，所以要重发的服务器不吃亏。大小取来才知道，所以最后一条可以超出，超出的部分以后补上。
-- 超过的答 429，带 `retry_after_ms`。`unlimited_callers` 里的地址没有按调用方的这一份，只受服务器名和全部的限制：官方服务器的模块转发它所有用户的搜索，它的地址要写在这里。
+- 超过的答 429，带 `retry_after_ms`。`unlimited_callers` 里的地址没有按调用方的这一份，只受服务器名和全部的限制：官方服务器的模块转发它所有用户的搜索，它的地址要写在这里（一键安装写的是 127.0.0.1，见“正式部署”）。
 - 请求体要在 `body_timeout_ms` 之内到齐。`/health` 不限速，但是一秒里最多问一次数据库。
 - 限额都在内存里，进程重启就重新算。
 
@@ -172,6 +172,12 @@ docker run --read-only -v ./config.toml:/etc/usir-directory/config.toml:ro usir-
 - 两个基础镜像都按摘要固定。升级时查到新标签的摘要，把标签和摘要一起改掉，Rust 镜像随 `rust-toolchain.toml` 一起升级。
 - [Dockerfile.dockerignore](Dockerfile.dockerignore) 只放进构建读的文件，`target/` 和仓库的其他部分都不进构建上下文。
 - 监听 `8090` 端口（配置里写 `0.0.0.0:8090`），日志写到标准输出，不带颜色。
+
+## 正式部署
+
+官方的目录和官方服务器装在同一台机器上，由一键安装脚本装：`sudo bash install.sh --directory-domain directory.example.org`。它编译这里的镜像，写好配置，带上单独的数据库、证书、备份和自检，见 [server/deploy/README.md](../deploy/README.md) 的“社群目录”一节；为什么这样装见 [ADR 0024](../../docs/adr/0024-official-directory.md)。配置的底稿是 [server/deploy/directory/directory.toml](../deploy/directory/directory.toml)，随服务器变的两节（`[fetch.own_server]` 和 `[admin]`）由脚本加在后面。
+
+## 开发环境里的目录
 
 开发环境里的目录用 [config/dev-compose.toml](config/dev-compose.toml)：数据库是容器 `directory-db`，直接从 `hs1:8008` 和 `hs2:8008` 拉取上架资料，不经过入口代理。`tools/dev/env.sh up` 在它后面加上 `[admin]` 一节再交给目录，管理接口只认 hs2 签的断言，见 [server/deploy/dev/README.md](../deploy/dev/README.md)；所以 `dev-compose.toml` 自己不写 `[admin]`。端到端的检查是 `tests/e2e/wp10/directory_admin.py`。
 
