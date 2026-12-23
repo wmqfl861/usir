@@ -61,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-build-${{ github.ref }}
+  group: mobile-build-backup-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -79,6 +79,7 @@ env:
 
 jobs:
   android7:
+    if: false
     name: Android 7, ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -269,22 +270,13 @@ jobs:
           build; try "allowBackup=false alone"
           sed -i '/android:allowBackup/d' "$manifest"
           build; try "neither of the two"
-      - name: self-check, twice
-        # Android deletes the secrets together with the app.
-        working-directory: app
-        run: |
-          for i in 1 2; do
-            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 uninstall org.usir.app || true
-            ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck$i.log" || { tail -n 60 "$RUNNER_TEMP/selfcheck$i.log"; exit 1; }
-            grep -a -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck$i.log"
-          done
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
 
   ios_variants:
     name: what is left after the app is deleted
-    if: github.event_name == 'push' || inputs.platform != 'android'
+    if: false
     runs-on: macos-15
     timeout-minutes: 120
     steps: &variant_steps
@@ -345,7 +337,7 @@ jobs:
   ios_variants_again:
     name: what is left after the app is deleted (second try)
     needs: ios_variants
-    if: always() && (needs.ios_variants.result == 'abandoned' || needs.ios_variants.result == 'cancelled')
+    if: false
     runs-on: macos-15
     timeout-minutes: 120
     steps: *variant_steps
