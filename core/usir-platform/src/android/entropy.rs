@@ -10,11 +10,12 @@
 //! whatever anyone reads from `/dev/urandom`, as every new process does, so it
 //! can stay below 256 for minutes, and the first connection with it (#635).
 //!
-//! `core/usir-ffi/build.rs` therefore links the calls of `ioctl` in the core
-//! library to [`__wrap_ioctl`]. It answers the question for the count as soon
-//! as `/dev/random` can be read, from 64 bits on, by which the getrandom crate
-//! and libsodium tell that the pool was filled. Every other call goes on to
-//! the system.
+//! AWS-LC asks for the count through `ioctl` of the C library
+//! (`crypto/rand_extra/urandom.c`), so `core/usir-ffi/build.rs` links the calls
+//! of `ioctl` in the core library to [`__wrap_ioctl`]. It answers that question
+//! as soon as `/dev/random` can be read, from 64 bits on, by which the
+//! getrandom crate and libsodium tell that the pool was filled. Every other
+//! call goes on to the system. ADR 0016 says what this gives up.
 
 #![allow(unsafe_code, reason = "takes the place of a function of the C library")]
 
