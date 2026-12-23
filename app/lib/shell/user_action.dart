@@ -132,11 +132,7 @@ class UserTask extends UserAction {
   TaskProgress? get progress => _progress;
 
   /// How much of it is done, from 0 to 1; null while nobody knows.
-  double? get part => switch (_progress) {
-    TaskProgress(:final done, :final total?) when total > BigInt.zero =>
-      done / total,
-    _ => null,
-  };
+  double? get part => _progress?.part;
 
   /// Whether [stop] can end it now.
   bool get canStop => _stop != null;
@@ -197,4 +193,13 @@ class ActionError extends StatelessWidget {
       ),
     },
   );
+}
+
+/// How far something is, as a line on the page shows it.
+extension TaskProgressPart on TaskProgress {
+  /// How much of it is done, from 0 to 1; null while nobody knows.
+  double? get part => switch (total) {
+    final total? when total > BigInt.zero => done / total,
+    _ => null,
+  };
 }

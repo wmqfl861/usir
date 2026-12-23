@@ -31,6 +31,8 @@ never keeps users' IP addresses. So far:
   (``hooks.admin_action``).
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
+- ``suspended``: refuses what Synapse would still let a suspended account do: remove
+  others from rooms, lift bans, upload files.
 - ``communities``: closing a community created on this server through the admin API,
   carried out by WP2's reconciler (``hooks.close_community``).
 - ``media``: looking at and quarantining files, this server's and its copies of other
@@ -132,6 +134,7 @@ from usir_synapse.governance.servers import (
     ServerPolicy,
     VersionFetcher,
 )
+from usir_synapse.governance.suspended import SuspendedAccounts
 from usir_synapse.governance.sweep import TASK as SWEEP_TASK
 from usir_synapse.governance.sweep import Sweep
 from usir_synapse.governance.usage import UsageLimits
@@ -300,6 +303,7 @@ class Governance:
             ctx.service.user_id,
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
+        self.suspended = SuspendedAccounts(ctx.api)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
         files = Files(ctx.api)
         self.kept = KeptFiles(ctx.api, files, ctx.tunables)
@@ -455,6 +459,7 @@ class Governance:
         )
         self.guard.register()
         self.community_guard.register()
+        self.suspended.register()
         self.ctx.api.register_web_resource(
             FEDERATION_CHECK_PATH, FederationCheck(self.ctx.gate, self.servers.is_blocked)
         )

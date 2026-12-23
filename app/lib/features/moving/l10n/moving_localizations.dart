@@ -189,7 +189,7 @@ abstract class MovingLocalizations {
   /// Below movingNone
   ///
   /// In zh, this message translates to:
-  /// **'重新设置加密，从现在开始用'**
+  /// **'重新设置加密，从现在开始用。'**
   String get movingNoneText;
 
   /// Notice once something came over
@@ -653,6 +653,390 @@ abstract class MovingLocalizations {
   /// In zh, this message translates to:
   /// **'核对图案'**
   String get movingVerify;
+
+  /// Way: the old phone sends everything straight to this one
+  ///
+  /// In zh, this message translates to:
+  /// **'从旧手机直接传'**
+  String get movingPhone;
+
+  /// What movingPhone brings, and what it needs
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机放在一起，聊天记录和密钥全都过来。'**
+  String get movingPhoneText;
+
+  /// On the old phone: button and title of the page that scans the QR code of the new phone and sends everything to it
+  ///
+  /// In zh, this message translates to:
+  /// **'传到新手机'**
+  String get movingSend;
+
+  /// Below movingSend, in a list
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机放在一起，把聊天记录和密钥全都传过去'**
+  String get movingSendText;
+
+  /// Heading of the page on the new phone that shows a QR code
+  ///
+  /// In zh, this message translates to:
+  /// **'用旧手机扫这个码'**
+  String get movingShow;
+
+  /// Below movingShow. strip is securityNewPhoneStrip and button is movingSend, as they stand on the old phone
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机连同一个 Wi-Fi。在旧手机上打开 U社，点最上面的“{strip}”，再点“{button}”。'**
+  String movingShowText(String strip, String button);
+
+  /// For screen readers: the QR code on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'给旧手机扫的二维码'**
+  String get movingShowCode;
+
+  /// Notice on the page with the QR code, after an attempt that failed
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才没有连上。这是新的码，再扫一次。'**
+  String get movingShowAgain;
+
+  /// On the new phone: the identifier of the device
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机的编号'**
+  String get movingThisPhone;
+
+  /// Below movingThisPhone
+  ///
+  /// In zh, this message translates to:
+  /// **'旧手机扫完会显示同样的编号。这个码只给自己的旧手机扫。'**
+  String get movingThisPhoneText;
+
+  /// Heading while the two phones connect
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接'**
+  String get movingConnecting;
+
+  /// On the new phone, below movingConnecting
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接旧手机'**
+  String get movingConnectingOld;
+
+  /// On the old phone, below movingConnecting
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接新手机'**
+  String get movingConnectingNew;
+
+  /// Heading on the old phone, above six digits
+  ///
+  /// In zh, this message translates to:
+  /// **'在新手机上输入这六位数字'**
+  String get movingDigits;
+
+  /// Below movingDigits
+  ///
+  /// In zh, this message translates to:
+  /// **'新手机靠它认出这台手机。只输到你手里的那一台上，不要告诉别人。'**
+  String get movingDigitsText;
+
+  /// Heading on the new phone, above a field for six digits
+  ///
+  /// In zh, this message translates to:
+  /// **'输入旧手机上的六位数字'**
+  String get movingEnter;
+
+  /// Below movingEnter
+  ///
+  /// In zh, this message translates to:
+  /// **'它们现在就在旧手机的屏幕上。'**
+  String get movingEnterText;
+
+  /// Label of the field for the six digits
+  ///
+  /// In zh, this message translates to:
+  /// **'六位数字'**
+  String get movingEnterField;
+
+  /// Error below the field: these are not the digits
+  ///
+  /// In zh, this message translates to:
+  /// **'不对。再看一眼旧手机的屏幕。'**
+  String get movingEnterWrong;
+
+  /// Title of a warning on the new phone, below the field for the digits
+  ///
+  /// In zh, this message translates to:
+  /// **'旧手机上没有数字？'**
+  String get movingNoDigits;
+
+  /// Below movingNoDigits: somebody else has connected in place of the old phone
+  ///
+  /// In zh, this message translates to:
+  /// **'那连上来的就不是它，可能有人在冒充。马上停下。'**
+  String get movingNoDigitsText;
+
+  /// Button below movingNoDigitsText
+  ///
+  /// In zh, this message translates to:
+  /// **'没有数字，停下'**
+  String get movingNoDigitsGo;
+
+  /// Heading on the new phone while everything comes over
+  ///
+  /// In zh, this message translates to:
+  /// **'正在传过来'**
+  String get movingComing;
+
+  /// Heading on the old phone while everything goes to the new one
+  ///
+  /// In zh, this message translates to:
+  /// **'正在传过去'**
+  String get movingGoing;
+
+  /// Below movingComing and movingGoing
+  ///
+  /// In zh, this message translates to:
+  /// **'传完以前，两台手机都停在这一页，不要锁屏，也不要分开太远。'**
+  String get movingStayBoth;
+
+  /// Heading on the new phone when it is done
+  ///
+  /// In zh, this message translates to:
+  /// **'都过来了'**
+  String get movingAllHere;
+
+  /// Below movingAllHere
+  ///
+  /// In zh, this message translates to:
+  /// **'{messages} 条消息，来自 {conversations} 个聊天和频道。'**
+  String movingAllHereText(int messages, int conversations);
+
+  /// Heading on the old phone when it is done
+  ///
+  /// In zh, this message translates to:
+  /// **'都传过去了'**
+  String get movingAllSent;
+
+  /// Below movingAllSent. button is movingStart, as it stands on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'接着在新手机上点“{button}”，这台手机就会退出登录。这里的聊天记录还留着，只能看。'**
+  String movingAllSentText(String button);
+
+  /// Notice when it is done: this many entries could not be read
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条读不出来，没有传。别的都在。'**
+  String movingLeftOut(int count);
+
+  /// Title of a notice on the new phone when it is done
+  ///
+  /// In zh, this message translates to:
+  /// **'还有这一版 App 读不了的内容'**
+  String get movingUpdate;
+
+  /// Below movingUpdate
+  ///
+  /// In zh, this message translates to:
+  /// **'先不要开始使用：更新这台手机上的 App，再从旧手机传一次。'**
+  String get movingUpdateText;
+
+  /// Heading: the user stopped it on one of the phones
+  ///
+  /// In zh, this message translates to:
+  /// **'已经停下'**
+  String get movingStopped;
+
+  /// Below movingStopped, when nothing had come over yet
+  ///
+  /// In zh, this message translates to:
+  /// **'什么都没有传。'**
+  String get movingStoppedText;
+
+  /// Below movingStopped, when a part had come over
+  ///
+  /// In zh, this message translates to:
+  /// **'已经到新手机上的会留着，再来一次只传还缺的。'**
+  String get movingStoppedPart;
+
+  /// Heading: the connection broke while everything was on its way
+  ///
+  /// In zh, this message translates to:
+  /// **'传到一半断了'**
+  String get movingBroken;
+
+  /// Below movingBroken
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机上什么都没有丢。再来一次，只传还缺的。'**
+  String get movingBrokenText;
+
+  /// Heading: the two phones do not reach each other
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机连不上'**
+  String get movingFar;
+
+  /// Below movingFar
+  ///
+  /// In zh, this message translates to:
+  /// **'把它们连到同一个 Wi-Fi，再扫一次。有的 Wi-Fi 不让手机互相连接，比如酒店里的：换一个网络，或者改用备份文件。'**
+  String get movingFarText;
+
+  /// Heading on the new phone: whatever has connected is not the old phone, or the digits were wrong three times
+  ///
+  /// In zh, this message translates to:
+  /// **'没有连上旧手机'**
+  String get movingRefusedNew;
+
+  /// Warning below movingRefusedNew
+  ///
+  /// In zh, this message translates to:
+  /// **'连上来的不是它，或者六位数字输错了三次。可能有人在冒充它。什么都没有带过来。'**
+  String get movingRefusedNewText;
+
+  /// Heading on the old phone: the new one has turned it away
+  ///
+  /// In zh, this message translates to:
+  /// **'新手机没有接受'**
+  String get movingRefusedOld;
+
+  /// Warning below movingRefusedOld
+  ///
+  /// In zh, this message translates to:
+  /// **'六位数字输错了三次，或者连上的不是正在登录的那台手机。什么都没有传过去。'**
+  String get movingRefusedOldText;
+
+  /// What to do after movingRefusedNewText and movingRefusedOldText
+  ///
+  /// In zh, this message translates to:
+  /// **'换一个网络再来，或者改用备份文件。'**
+  String get movingRefusedGo;
+
+  /// Heading: it did not work for another reason, which stands below
+  ///
+  /// In zh, this message translates to:
+  /// **'没有传成'**
+  String get movingFailed;
+
+  /// Below the picture of the camera on the old phone. way is movingPhone, as it stands on the new phone
+  ///
+  /// In zh, this message translates to:
+  /// **'在新手机上登录这个账号，选“{way}”，再扫它屏幕上的码。两台手机连同一个 Wi-Fi。'**
+  String movingScanText(String way);
+
+  /// Instead of the picture on a phone without a camera
+  ///
+  /// In zh, this message translates to:
+  /// **'换手机可以改用备份文件。'**
+  String get movingScanMissing;
+
+  /// Button on the old phone: back to the camera
+  ///
+  /// In zh, this message translates to:
+  /// **'再扫一次'**
+  String get movingScanAgain;
+
+  /// Title: the QR code is not of the phone that is logging in to the account
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是正在登录的那台手机'**
+  String get movingOtherPhone;
+
+  /// Below movingOtherPhone
+  ///
+  /// In zh, this message translates to:
+  /// **'先在新手机上登录这个账号，再扫它屏幕上的码。什么都没有传出去。'**
+  String get movingOtherPhoneText;
+
+  /// Title: the two phones cannot understand each other
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机上的 App 版本不一样'**
+  String get movingVersions;
+
+  /// Below movingVersions
+  ///
+  /// In zh, this message translates to:
+  /// **'把两台都更新到最新版，再扫一次。'**
+  String get movingVersionsText;
+
+  /// Title: the user has scanned some other QR code on the old phone
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是新手机上的码'**
+  String get movingNotCode;
+
+  /// Below movingNotCode
+  ///
+  /// In zh, this message translates to:
+  /// **'这里只扫自己的新手机屏幕上的那一个。'**
+  String get movingNotCodeText;
+
+  /// Heading on the old phone after scanning
+  ///
+  /// In zh, this message translates to:
+  /// **'全都传给这台手机？'**
+  String get movingSendAsk;
+
+  /// Below movingSendAsk. kind is key for a key identity
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。} other{全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息。}}'**
+  String movingSendAskText(String kind);
+
+  /// On the old phone: the identifier of the new one
+  ///
+  /// In zh, this message translates to:
+  /// **'新手机的编号'**
+  String get movingNewPhone;
+
+  /// Below movingNewPhone
+  ///
+  /// In zh, this message translates to:
+  /// **'和新手机屏幕上的编号一样，才是那一台。'**
+  String get movingNewPhoneText;
+
+  /// Title of a warning on the old phone after scanning
+  ///
+  /// In zh, this message translates to:
+  /// **'有人叫你来扫码？'**
+  String get movingSendCalled;
+
+  /// Below movingSendCalled
+  ///
+  /// In zh, this message translates to:
+  /// **'没有人有理由让你在这里扫码，说是为了“取消登录”也一样：让你扫的人想拿走你的全部聊天记录。新手机必须在你自己手里。'**
+  String get movingSendCalledText;
+
+  /// Button on the old phone: the user has compared the identifier and has the new phone in their hands
+  ///
+  /// In zh, this message translates to:
+  /// **'它在我手里，开始传'**
+  String get movingSendGo;
+
+  /// In the dialog of the system that asks for the screen lock
+  ///
+  /// In zh, this message translates to:
+  /// **'把聊天记录和密钥传到新手机'**
+  String get movingSendReason;
+
+  /// Below movingFarText, on an iPhone: title of a notice about the permission with this name in the settings of iOS
+  ///
+  /// In zh, this message translates to:
+  /// **'“本地网络”打开了吗？'**
+  String get movingLocalNetwork;
+
+  /// Below movingLocalNetwork, above a button that opens the settings
+  ///
+  /// In zh, this message translates to:
+  /// **'没有这个权限，iPhone 连不到旁边的手机。在手机的设置里打开。'**
+  String get movingLocalNetworkText;
 }
 
 class _MovingLocalizationsDelegate

@@ -17,7 +17,7 @@ import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
 import type { SiteConfig } from "./config.ts";
 import { downloadContent, downloadTitle } from "./download.ts";
 import { type Html, html, raw } from "./html.ts";
-import { type Document, markdown } from "./markdown.ts";
+import { type Document, type Known, markdown } from "./markdown.ts";
 
 export type ScriptName = "landing" | "oidc" | "delete-account";
 
@@ -164,26 +164,45 @@ export type ContentName = TextPage | typeof HOME_PAGE;
 // A path, not a URL: the tests that run in happy-dom have its URL, which Node refuses.
 const CONTENT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "content");
 
-export function readText(language: Language, name: ContentName): Document {
-  const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
-  return markdown(source, `content/${language}/${name}.md`);
+/** What the ::: blocks of the texts can ask for, in a build for `config`. */
+function knownTo(config: Pick<SiteConfig, "serverRelease">): Known {
+  const server = config.serverRelease;
+  return {
+    "server-release":
+      server === undefined
+        ? null
+        : {
+            release: String(server.release),
+            date: server.date,
+            install_sha256: server.installSha256,
+          },
+  };
 }
 
-const texts = new Map<string, Document>();
+export function readText(
+  language: Language,
+  name: ContentName,
+  config: Pick<SiteConfig, "serverRelease"> = {},
+): Document {
+  const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
+  return markdown(source, `content/${language}/${name}.md`, knownTo(config));
+}
 
-/** The same, read once: every page names all of them. */
-function textOf(language: Language, name: ContentName): Document {
+const titles = new Map<string, string>();
+
+/** Read once: every page names all of them. */
+function titleOf(language: Language, name: ContentName): string {
   const key = `${language}/${name}`;
-  const text = texts.get(key) ?? readText(language, name);
-  texts.set(key, text);
-  return text;
+  const title = titles.get(key) ?? readText(language, name).title;
+  titles.set(key, title);
+  return title;
 }
 
 function frame(language: Language, path: string, content: Html): Html {
   const site = SITE[language];
   const other = html`<a href="${counterpart(language, path)}" lang="${site.other.lang}" hreflang="${site.other.lang}">${site.other.name}</a>`;
   const links = TEXT_PAGES.map(
-    (name) => html`<a href="${site.prefix}/${name}">${textOf(language, name).title}</a>`,
+    (name) => html`<a href="${site.prefix}/${name}">${titleOf(language, name)}</a>`,
   );
   const deletion = html`<a href="${site.prefix}/${DELETION_PAGE}">${DELETION[language].title}</a>`;
   return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
@@ -196,9 +215,9 @@ ${content}
 /** A list of the sections, on a page with this many of them or more. */
 const CONTENTS_FROM = 5;
 
-function textPage(language: Language, name: TextPage): Page {
+function textPage(language: Language, name: TextPage, config: SiteConfig): Page {
   const site = SITE[language];
-  const text = textOf(language, name);
+  const text = readText(language, name, config);
   const path = `${site.prefix}/${name}`;
   const sections = text.headings.filter((h) => h.level === 2);
   const contents =
@@ -258,9 +277,9 @@ const oidcPage: Page = {
 };
 
 /** The home page: its text, then the way to the download page. */
-function homePage(language: Language): Page {
+function homePage(language: Language, config: SiteConfig): Page {
   const site = SITE[language];
-  const text = textOf(language, HOME_PAGE);
+  const text = readText(language, HOME_PAGE, config);
   const path = `${site.prefix}/`;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
   const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${downloadTitle(language)}</a></p>`;
@@ -406,9 +425,9 @@ export function sitePages(config: SiteConfig): readonly Page[] {
     landing("u"),
     landing("c"),
     oidcPage,
-    ...LANGUAGES.map(homePage),
+    ...LANGUAGES.map((language) => homePage(language, config)),
     ...LANGUAGES.map((language) => downloadPage(language, config)),
-    ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
+    ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name, config))),
     ...LANGUAGES.map((language) => deletionPage(language, config)),
     notFound,
   ];

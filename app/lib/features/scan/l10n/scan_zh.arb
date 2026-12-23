@@ -20,14 +20,6 @@
   "@scanNotAllowedText": {
     "description": "Why the app needs the camera, and what it does with the picture."
   },
-  "scanOpenSettings": "打开手机的设置",
-  "@scanOpenSettings": {
-    "description": "Button that opens the page of the phone's settings about this app."
-  },
-  "scanNoSettings": "打不开手机的设置，请自己到设置里找到 U社。",
-  "@scanNoSettings": {
-    "description": "Shown for a moment when the phone did not open its settings."
-  },
   "scanBusyTitle": "相机打不开",
   "@scanBusyTitle": {
     "description": "In place of the picture of the camera: it does not start."
@@ -84,9 +76,17 @@
   "@scanMigrationTitle": {
     "description": "Title of a dialog: the user scanned the QR code that a new phone shows, in the wrong place."
   },
-  "scanMigrationText": "请在旧手机的迁移页面里扫码。",
+  "scanMigrationText": "换手机的话，要用旧手机来扫：打开“我的”里的“{page}”，点“{button}”。",
   "@scanMigrationText": {
-    "description": "Where to scan the QR code of a new phone."
+    "description": "Where to scan the QR code of a new phone. page is the title of a page under “Me”, and button stands on it",
+    "placeholders": {
+      "page": {
+        "type": "String"
+      },
+      "button": {
+        "type": "String"
+      }
+    }
   },
   "scanWebTitle": "要打开这个网页吗？",
   "@scanWebTitle": {
