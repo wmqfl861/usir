@@ -11,6 +11,7 @@ import '../../design/design.dart';
 import '../common/common.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
+import 'message_texts.dart';
 import 'thumbnail.dart';
 
 /// The image of a message: a small version, which a tap makes large.
@@ -302,7 +303,6 @@ class MessageFile extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
-    final name = file.name?.trim();
     final size = file.size;
     final small = Theme.of(context).textTheme.bodySmall!
         .copyWith(color: colors.muted);
@@ -353,9 +353,8 @@ class MessageFile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  name == null || name.isEmpty
-                      ? texts.conversationFileNameless
-                      : name,
+                  nameLine(file.name, length: maxFileName) ??
+                      texts.conversationFileNameless,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyLarge,

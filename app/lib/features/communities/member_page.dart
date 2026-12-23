@@ -131,7 +131,7 @@ class _MemberPageState extends State<MemberPage> {
                       context,
                       ComposeRequestPage(
                         target: _target,
-                        name: plainName(member.displayName),
+                        name: member.displayName,
                       ),
                     ),
             ),

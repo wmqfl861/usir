@@ -272,6 +272,25 @@ def test_postgresql_has_minor_releases_and_an_end_of_support() -> None:
         upstreams.check(pin, {upstreams.POSTGRES_VERSIONS: [newest]}.__getitem__)
 
 
+def test_haproxy_has_a_list_of_releases_for_each_branch() -> None:
+    pin = Pin("haproxy", "3.4.10", ("server/deploy/compose.yaml",))
+
+    def check(latest: str) -> upstreams.Result:
+        releases = {latest: {"file": f"haproxy-{latest}.tar.gz"}, "3.4-dev0": {"file": "devel/haproxy-3.4-dev0.tar.gz"}}
+        answer = {"branch": "3.4", "latest_release": latest, "releases": releases}
+        return upstreams.check(pin, {"https://www.haproxy.org/download/3.4/src/releases.json": answer}.__getitem__)
+
+    assert check("3.4.10").findings == []
+    (update,) = check("3.4.11").findings
+    # What is wrong with our version, and another address for each release after it.
+    assert (update.name, update.url) == ("3.4.11", "https://www.haproxy.org/bugs/bugs-3.4.10.html#3.4.11")
+    title, body = upstreams.issue(check("3.4.12"), "")
+    assert title == "上游的安全更新：HAProxy 3.4.12（现在用 3.4.10）"
+    assert "[3.4.12](https://www.haproxy.org/bugs/bugs-3.4.10.html#3.4.12)（" in body
+    with pytest.raises(UpstreamError, match="does not say which release is the latest"):
+        check("[x](https://example.org)")
+
+
 class Issues:
     """The issues with the label, as GitHub returns them."""
 

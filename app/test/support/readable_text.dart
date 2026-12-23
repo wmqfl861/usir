@@ -42,7 +42,7 @@ Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
       Offset.zero & Size(screen.width.toDouble(), screen.height.toDouble()),
     );
     if (area.width < 1 || area.height < 1) return;
-    final behind = _colorBehind(pixels, screen.width, area, color);
+    final behind = _colorBehind(pixels, screen.width, area, color, icon: icon);
     final size = style!.fontSize ?? 14;
     final bold = (style.fontWeight ?? FontWeight.normal).value >= 600;
     final large = icon || size >= 24 || (bold && size >= 18.66);
@@ -106,10 +106,17 @@ Rect _areaInSight(RenderBox box) {
   return area;
 }
 
-/// The most common colour in [area] besides [own], the one of the text: a
-/// solid icon can cover more than half of its box. When there is hardly
-/// anything else, the text lies on its own colour.
-Color _colorBehind(ByteData pixels, int width, Rect area, Color own) {
+/// The most common colour in [area] besides [own], the one of the text or of
+/// the [icon]. When [own] covers more than the letters or the icon can, they
+/// lie on their own colour: the strokes of letters cover less than half of
+/// their box, while a solid icon can cover most of it.
+Color _colorBehind(
+  ByteData pixels,
+  int width,
+  Rect area,
+  Color own, {
+  required bool icon,
+}) {
   final counts = <int, int>{};
   var all = 0;
   for (var y = area.top.floor(); y < area.bottom.floor(); y++) {
@@ -120,7 +127,7 @@ Color _colorBehind(ByteData pixels, int width, Rect area, Color own) {
     }
   }
   final covered = counts.remove(own.toARGB32() & 0xffffff) ?? 0;
-  if (counts.isEmpty || covered > 0.9 * all) return own;
+  if (counts.isEmpty || covered > (icon ? 0.9 : 0.5) * all) return own;
   final rgb = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
   return Color(0xff000000 | rgb);
 }

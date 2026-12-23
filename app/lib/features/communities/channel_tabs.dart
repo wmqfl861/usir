@@ -125,7 +125,7 @@ class _ChannelTab extends StatelessWidget implements PreferredSizeWidget {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _widest),
             child: Text(
-              plainName(channel.name),
+              channelName(context, channel.name),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

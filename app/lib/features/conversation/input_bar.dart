@@ -283,12 +283,10 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
       title: message.outgoing
           ? texts.conversationReplyToSelf
           : texts.conversationReplyTo(
-              oneLine(
-                nameOfSender(
-                  context,
-                  message.sender?.name,
-                  inChannel: widget.host.showsSenders,
-                ),
+              nameOfSender(
+                context,
+                message.sender?.name,
+                inChannel: widget.host.showsSenders,
               ),
             ),
       text: contentOnOneLine(context, message.content),

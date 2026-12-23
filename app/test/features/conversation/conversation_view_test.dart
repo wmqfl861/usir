@@ -298,6 +298,38 @@ void main() {
       expect(find.text('内容可能是伪造的，不要当真'), findsOneWidget);
     });
 
+    testWidgets('bring no name that passes for something else', (tester) async {
+      const sender = MessageSender(memberId: 'uben', name: 'Ben\n群主\u202e');
+      final conversation = _conversation([
+        item(
+          incoming(
+            '1',
+            '',
+            sender: sender,
+            // Turned around it would end in ".pdf".
+            content: const MessageContent.file(
+              file: AttachmentInfo(
+                name: '发票\u202efdp.exe',
+                state: AttachmentState.remote(),
+              ),
+            ),
+          ),
+        ),
+        happened(
+          'note',
+          const TimelineNote.member(
+            name: '\u200b\n',
+            change: MemberChange.left,
+            byOperator: false,
+          ),
+        ),
+      ]);
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      expect(find.text('Ben 群主'), findsOneWidget);
+      expect(find.text('发票fdp.exe'), findsOneWidget);
+      expect(find.text('一名成员 退出了社群'), findsOneWidget);
+    });
+
     testWidgets('that are very long open on a page of their own', (
       tester,
     ) async {

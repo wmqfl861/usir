@@ -81,7 +81,10 @@ class _ChannelsState extends State<Channels> {
     final texts = CommunitiesLocalizations.of(context);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      toast(context, texts.communitiesChannelGone(plainName(gone.name)));
+      toast(
+        context,
+        texts.communitiesChannelGone(channelName(context, gone.name)),
+      );
     });
   }
 

@@ -610,6 +610,10 @@
   "@communitiesComingText": {
     "description": "Explains communitiesNoChannels and communitiesChannelComing."
   },
+  "communitiesChannelNameless": "没有名字的频道",
+  "@communitiesChannelNameless": {
+    "description": "Stands for the name of a channel that has nothing to read in it."
+  },
   "communitiesChannelGone": "频道“{name}”已经没有了",
   "@communitiesChannelGone": {
     "description": "Shown for a moment when the channel that the user looks at was deleted.",

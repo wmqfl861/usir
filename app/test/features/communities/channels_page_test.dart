@@ -173,6 +173,24 @@ void main() {
     expect(find.text('周六早上'), findsOneWidget);
   });
 
+  testWidgets('shows names that the owner chose on one line', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        communities(
+          inside: [
+            channelIn('general', '综合\n聊天\u202e'),
+            // A letter that shows nothing.
+            channelIn('blank', '\u3164'),
+          ],
+        ),
+      ),
+      page,
+    );
+    expect(find.text('综合 聊天'), findsOneWidget);
+    expect(find.text('没有名字的频道'), findsOneWidget);
+  });
+
   testWidgets('says how much is unread in each channel', (tester) async {
     final now = communities(inside: channels(unread: 3));
     await pumpPage(tester, signedIn(now), page);

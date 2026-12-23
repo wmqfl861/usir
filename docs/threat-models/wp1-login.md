@@ -36,7 +36,7 @@
 
 - 用户和应用：持有邮箱、手机号、Google 或 Apple 账号，或密钥身份的私钥，按 C3 调用。Google 和 Apple 的身份令牌由 App 从系统的登录组件或网页流程取得，再交给模块。
 - Google 和 Apple：对自己账号的认定完全可信（R11）。模块只认它们在 JWKS 地址公布的密钥。
-- 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。Synapse 自己只看到入口代理的地址。
+- 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。443 端口前面还有一个和中继共用的分流程序，它把客户端的地址交给入口代理（[wp1-relay](wp1-relay.md) 的 T12）。Synapse 自己只看到入口代理的地址。
 - Synapse 和模块：同一个进程，互相完全信任。模块只用模块接口和本机监听上的管理接口。
 - 数据库：在线时和 Synapse 同样可信；数据库的备份另算（攻击者 E）。一键安装的数据库只听 127.0.0.1，经 TCP 要密码，本机的其他程序免密连不上（[wp1-relay](wp1-relay.md) 的 T11）。
 - 备份：`bin/backup` 把数据库的导出和密钥、文件打成一个文件，用 age 加密给 `secrets/backup_recipient`，只有 `secrets/backup_key` 解得开；这把密钥不在备份里，由运营者另外保管。备份存在哪里由运营者决定，那里不可信（攻击者 E）。做备份和恢复的是本机的 root，写到的目录只有 root 写得进去（T46）。
@@ -74,7 +74,7 @@
 | T6 | 探测某个邮箱在这台服务器上有没有账号 | A | `email/start` 和 `reauth/start` 的回答不分有没有账号；只有拿到验证码的人才知道 | `test_email.py::test_starting_looks_the_same_with_and_without_an_account`、`test_reauth.py::test_a_code_goes_to_any_address_and_the_answer_looks_the_same` |
 | T7 | 批量注册 | A | Argon2id 人机验证（每次尝试 8 MiB、1 轮；邮箱平均 2⁵ 次尝试，密钥身份 2⁸ 次；可调，改了立即生效）；同一地址每小时最多注册 5 个账号，IPv6 按 /64；紧急时改为要求邀请码或关掉某种方式，不用重启 | `tests/auth/test_pow.py`、`test_keys.py::test_registrations_per_address_are_limited`、`test_closed_registration`、`test_invite_codes`；集成 `test_rate_limit_by_address` |
 | T8 | 借服务器给别人的邮箱发信 | A | 每封都要先答一道人机验证题；同一个邮箱一分钟一封、一天 10 封；同一客户端地址先发 10 封、之后每小时 10 封；二次验证的发信和登录合并计数 | `test_email.py::test_every_code_request_needs_a_solved_puzzle`、`test_resending_waits_a_minute`、`test_ten_codes_an_hour_per_client_address`、`test_reauth.py::test_starting_needs_a_puzzle_and_shares_the_sending_limits` |
-| T9 | 伪造客户端地址躲过限速 | A | 只相信 `trusted_proxies` 发来的 `X-Usir-Client-Address`；入口代理覆盖这个头，只在 `/auth/` 和 `/_usir/public/` 带上它 | 集成 `test_rate_limit_by_address`；冒烟的入口一项 |
+| T9 | 伪造客户端地址躲过限速 | A | 只相信 `trusted_proxies` 发来的 `X-Usir-Client-Address`；入口代理覆盖这个头，只在 `/auth/` 和 `/_usir/public/` 带上它 | 集成 `test_rate_limit_by_address`；冒烟的入口一项；装好的服务器上从两个地址各试一次（`tests/e2e/wp1/two_servers.sh`） |
 | T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；C7 的 `key-login.json`（23 条样例和 6 段原文，原因码逐条一致，`test_key_login_vectors.py`）；端到端签给 hs2 的应答 |
 | T11 | 用更换前的旧密钥登录 | F | 更换之后旧密钥被取代，不能再登录（判断已写好，更换接口在第三阶段）；二次验证只认账号当前的密钥；不带账号 ID 登录时先按公钥找账号，旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，不会拿它推出的账号 ID 另注册一个账号，当前密钥登录原来的账号 | `test_keys.py::test_a_rotated_key_is_superseded` |
 | T12 | 截获登录令牌 | B | TLS；令牌 2 分钟有效、只能用一次、只对放行的设备 ID 有效；邮件里只有验证码，没有链接 | `test_logins.py::test_grants_expire_with_their_token` |
@@ -164,7 +164,7 @@
 - R29 PostgreSQL 有几种错误的第一行本身就带着值，比如把文字当成数字（`invalid input syntax for type bigint: "…"`），两处日志都留着这一行：去掉它，磁盘满了这样的错误就看不到了。Synapse 和模块的语句里数字都由程序给出，不会这样出错；用户给的文字先查过 U+0000 和半个代理对。
 - R30 安全更新发布以后，到每台自建服务器的运营者升级之前，别的服务器能照着公开的修复写出攻击（T63）。官方服务器由我们升级。自建服务器每天自己查有没有新版本，告诉运营者（T64），但要由运营者自己运行一次 `install.sh`：不自动升级，因为出错时要有人在场，也不让拿到仓库的人一下子改掉每一台服务器。关掉了检查、连不上 GitHub，或者没有留邮箱又从来不看后台的运营者，还是不知道。
 - R31 证书的私钥泄露以后（备份连同它的密钥落到别人手里，或者服务器被攻破过）换了证书，旧的到期之前还能用：拿着它、又能拦下一些手机的连接的人，能对它们冒充这台服务器，看得到登录令牌、和谁往来、不加密的内容，看不到端到端加密的消息。吊销帮不上忙，App 不查（[ADR 0016](../adr/0016-android-certificate-checks.md) 写了为什么）。Let's Encrypt 的证书现在是 90 天，2027 年 2 月起 64 天，2028 年起 45 天。也可以现在就向它要 45 天的（ACME 的 profile `tlsserver`），没有这样做：只早一年多，而没有人照看的服务器多一种续不了期的可能，因为这个选项在 Caddy 里还是试验性的，Let's Encrypt 也停用过别的 profile。所以跟着它的默认走。
-- R32 拿到 GitHub 仓库的人（偷到能合并的账号）能改掉安装脚本和代码，以后安装和升级的每一台服务器都装上他的；他还能编一个安全更新，催运营者快点来装（T64）。代码和安装脚本都没有签名，运营者能核对的只有仓库的公开历史。固定的组件按摘要下载，换不掉，换了要改仓库。应对是保护好能合并的账号和主干，归集成值守；要再进一步，得用一把放在仓库之外的密钥给每一版签名，由上一版的安装脚本核对，正式发布以前再定。
+- R32 拿到 GitHub 仓库的人（偷到能合并的账号）能改掉安装脚本和代码，以后安装和升级的每一台服务器都装上他的；他还能编一个安全更新，催运营者快点来装（T64）。代码和安装脚本都没有签名，运营者能核对的只有仓库的公开历史。固定的组件按摘要下载，换不掉，换了要改仓库。现在的应对是保护好能合并的账号和主干，归集成值守。正式发布以前必须做完的是给每一版签名（安全评审对 #666 的意见）：密钥放在 GitHub 之外，由项目方保管；安装脚本、代码和 `release.json` 一起签，由上一版的安装脚本核对。只签 `release.json` 不够：拿到仓库的人不用骗运营者，等他们下次升级就行。
 
 ## 第二、三阶段补进来的部分
 

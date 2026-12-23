@@ -10,30 +10,18 @@ import '../conversation/message_texts.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The name of a community to show, or words that stand for it.
-String communityName(BuildContext context, String? name) {
-  final line = plainName(name);
-  return line.isEmpty
-      ? CommunitiesLocalizations.of(context).communitiesNameless
-      : line;
-}
+String communityName(BuildContext context, String? name) =>
+    nameLine(name) ?? CommunitiesLocalizations.of(context).communitiesNameless;
+
+/// The name of a channel to show, or words that stand for it.
+String channelName(BuildContext context, String name) =>
+    nameLine(name) ??
+    CommunitiesLocalizations.of(context).communitiesChannelNameless;
 
 /// The nickname of a member to show, or words that stand for it, the same as
 /// beside their messages.
 String memberName(BuildContext context, String? name) =>
-    nameOfSender(context, plainName(name), inChannel: true);
-
-/// A [name] that somebody else chose, as it goes on a page.
-///
-/// What comes with an invitation can be anything, as nobody checked it, so
-/// this keeps to one line and to the length that the servers allow, and
-/// drops the characters that turn around the text next to them.
-String plainName(String? name) {
-  final plain = (name ?? '').replaceAll(_turns, '').replaceAll(_spaces, ' ');
-  return cutTo(64, plain.trim());
-}
-
-final _spaces = RegExp(r'\s+');
-final _turns = RegExp('[\u202a-\u202e\u2066-\u2069]');
+    nameOfSender(context, name, inChannel: true);
 
 /// [text], or its first [length] characters when it is longer.
 String cutTo(int length, String text) {

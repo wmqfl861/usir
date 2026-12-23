@@ -525,6 +525,9 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The server is still at work on it. This page changes by itself once that is done.';
 
   @override
+  String get communitiesChannelNameless => 'Channel without a name';
+
+  @override
   String communitiesChannelGone(String name) {
     return 'The channel “$name” is gone';
   }

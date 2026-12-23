@@ -464,6 +464,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesComingText => '服务器还在建立，好了以后会自动出现在这里。';
 
   @override
+  String get communitiesChannelNameless => '没有名字的频道';
+
+  @override
   String communitiesChannelGone(String name) {
     return '频道“$name”已经没有了';
   }

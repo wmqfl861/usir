@@ -7,8 +7,8 @@
     upstreams.py check --create --repo OWNER/NAME
                                       and an issue for what no issue names yet
 
-An installed server runs Synapse, PostgreSQL, Caddy, coturn, Valkey and Sygnal, each
-pinned by version and digest. The public databases of holes come too late for them: six
+An installed server runs Synapse, PostgreSQL, Caddy, HAProxy, coturn, Valkey and Sygnal,
+each pinned by version and digest. The public databases of holes come too late for them: six
 days after Synapse 1.167.1 closed five critical ones (2026-12-17), neither GitHub's
 advisory database nor OSV had an entry, nor for the eleven of 1.157.2 from July. So this
 asks where the authors publish:
@@ -19,6 +19,9 @@ asks where the authors publish:
   wrong versions.
 - PostgreSQL has neither on GitHub. A newer minor release counts, because most of them
   close a hole, and so does the end of support.
+- HAProxy publishes on a site of its own and seldom says that a fix is about security. A
+  newer release of our branch counts; the list of what is wrong with ours is linked. Most
+  of it is about HTTP and QUIC, and we only copy bytes with it.
 
 The system packages inside the images are not covered.
 
@@ -56,6 +59,7 @@ UPSTREAMS: dict[str, tuple[str, str | None]] = {
     "matrixdotorg/synapse": ("Synapse", "element-hq/synapse"),
     "matrixdotorg/sygnal": ("Sygnal", "element-hq/sygnal"),
     "caddy": ("Caddy", "caddyserver/caddy"),
+    "haproxy": ("HAProxy", None),
     "coturn/coturn": ("coturn", "coturn/coturn"),
     "valkey/valkey": ("Valkey", "valkey-io/valkey"),
     "postgres": ("PostgreSQL", None),
@@ -69,6 +73,8 @@ NOT_ASKED = {
     "gcr.io/distroless/cc-debian13": "system packages only, without releases or advisories of its own",
 }
 POSTGRES_VERSIONS = "https://www.postgresql.org/versions.json"
+# One for each branch (3.4, supported until 2031).
+HAPROXY_RELEASES = "https://www.haproxy.org/download/{branch}/src/releases.json"
 
 PIN_RE = re.compile(r"^\s*(?:image:|FROM)\s.*?([a-z0-9][a-z0-9./-]*):([\w.-]+)@sha256:[0-9a-f]{64}\b", re.MULTILINE)
 MIRROR_RE = re.compile(r"^(?:docker\.io/(?:library/)?|mirror\.gcr\.io/library/)")
@@ -253,13 +259,30 @@ def check_postgres(result: Result, get: Get) -> None:
         result.advisories.append(Finding(url, f"PostgreSQL {major}", "不再维护"))
 
 
+def check_haproxy(result: Result, get: Get) -> None:
+    ours = result.pin.version
+    url = HAPROXY_RELEASES.format(branch=".".join(ours.split(".")[:2]))
+    latest = str(get(url)["latest_release"])
+    if not TAG_RE.fullmatch(latest):
+        raise UpstreamError(f"{url} does not say which release is the latest")
+    if versions(latest)[0] > version(ours):
+        # The page belongs to our version. What follows the # keeps the releases apart.
+        known = f"https://www.haproxy.org/bugs/bugs-{ours}.html#{latest}"
+        note = f"链接是 {ours} 已知的错误；我们只用它转发 TCP，只和 HTTP、QUIC 有关的不用管"
+        result.updates.append(Finding(known, latest, note))
+
+
+# How to ask about those that are not on GitHub.
+ELSEWHERE: dict[str, Callable[[Result, Get], None]] = {"postgres": check_postgres, "haproxy": check_haproxy}
+
+
 def check(pin: Pin, get: Get) -> Result:
     program, repo = UPSTREAMS[pin.image]
     result = Result(program, pin)
     if repo:
         check_github(result, repo, get)
     else:
-        check_postgres(result, get)
+        ELSEWHERE[pin.image](result, get)
     return result
 
 

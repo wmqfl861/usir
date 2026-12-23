@@ -135,6 +135,7 @@
   "communitiesNoChannels": "The channels are not ready yet",
   "communitiesChannelComing": "This channel is not ready yet",
   "communitiesComingText": "The server is still at work on it. This page changes by itself once that is done.",
+  "communitiesChannelNameless": "Channel without a name",
   "communitiesChannelGone": "The channel “{name}” is gone",
   "communitiesNotIn": "Not in it yet",
   "communitiesEntering": "Getting into this channel",

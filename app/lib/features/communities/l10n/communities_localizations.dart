@@ -909,6 +909,12 @@ abstract class CommunitiesLocalizations {
   /// **'服务器还在建立，好了以后会自动出现在这里。'**
   String get communitiesComingText;
 
+  /// Stands for the name of a channel that has nothing to read in it.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的频道'**
+  String get communitiesChannelNameless;
+
   /// Shown for a moment when the channel that the user looks at was deleted.
   ///
   /// In zh, this message translates to:

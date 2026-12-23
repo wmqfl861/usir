@@ -505,4 +505,44 @@ class AccountLocalizationsEn extends AccountLocalizations {
     );
     return 'That code isn’t right. $_temp0 left';
   }
+
+  @override
+  String accountReauthService(String service) {
+    return 'Log in with $service once more, to show that it’s you.';
+  }
+
+  @override
+  String accountReauthServiceGo(String service) {
+    return 'Verify with $service';
+  }
+
+  @override
+  String accountReauthServiceInBrowser(String service) {
+    return 'Log in to $service in the browser. You’ll come back here after that. If its page is closed or doesn’t open, you can open it again.';
+  }
+
+  @override
+  String accountReauthServiceNoWay(String service) {
+    return 'This phone can’t open the login page of $service. Install a browser, then try again.';
+  }
+
+  @override
+  String accountErrorReauthFailed(String service) {
+    return '$service didn’t let you in, or the login was cancelled. Try again.';
+  }
+
+  @override
+  String accountErrorReauthAnswer(String service) {
+    return 'The server didn’t accept $service’s answer. Log in there once more.';
+  }
+
+  @override
+  String accountErrorReauthOther(String service) {
+    return 'That isn’t the $service account that this account logs in with. Try another one.';
+  }
+
+  @override
+  String accountErrorReauthOtherThan(String service, String email) {
+    return 'That isn’t the $service account that this account logs in with. Log in there as $email.';
+  }
 }

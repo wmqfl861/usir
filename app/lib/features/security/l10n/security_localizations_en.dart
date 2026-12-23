@@ -179,4 +179,78 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   @override
   String get securityIdentityBackupText =>
       'If you lose this phone, you log in with your backup and get back the messages that are still on the server. Check now and then that you still have it and that it is right.';
+
+  @override
+  String get securityDevices => 'Logged-in devices';
+
+  @override
+  String get securityThisPhone => 'This phone';
+
+  @override
+  String get securityOtherDevices => 'Other devices';
+
+  @override
+  String get securityDevicesNone =>
+      'No other device is logged in to this account.';
+
+  @override
+  String get securityDevicesNote =>
+      'Each device chose its name when it logged in, so the name proves nothing. Tap a device to remove it.';
+
+  @override
+  String get securityDeviceNoName => 'Device without a name';
+
+  @override
+  String get securityDeviceTakingOver => 'Logging in to this account right now';
+
+  @override
+  String securityDeviceSeen(String time) {
+    return 'Last online: $time';
+  }
+
+  @override
+  String get securityDeviceSeenTitle => 'Last online';
+
+  @override
+  String get securityDeviceNeverSeen => 'Not known';
+
+  @override
+  String get securityDeviceVerification => 'Verification';
+
+  @override
+  String get securityDeviceVerified => 'Verified';
+
+  @override
+  String get securityDeviceUnverified => 'Not verified';
+
+  @override
+  String securityDeviceWarning(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'If not, somebody has your 12 words or your key file: remove the device, then replace the key.',
+      'other': 'If not, somebody got into your account: remove the device, then change the password of your mailbox, Google or Apple account. If you log in with codes, also set a login passphrase.',
+    });
+    return 'It can’t read encrypted messages. If it’s a new phone on which you are logging in right now, go on there. $_temp0';
+  }
+
+  @override
+  String get securityDeviceRemove => 'Remove this device';
+
+  @override
+  String securityDeviceRemoveText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'It is logged out at once. Its messages and its key stay on it: whoever holds it can read the messages and log in again with the key. If the phone was lost or taken away, also replace the key afterwards.',
+      'other': 'It is logged out at once. The messages that are on it stay there, and whoever holds it can still read them.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityDeviceRemoveGo => 'Remove';
+
+  @override
+  String get securityDeviceRemoved => 'Device removed';
+
+  @override
+  String get securityDeviceGone =>
+      'This device isn’t logged in to the account any more.';
 }
