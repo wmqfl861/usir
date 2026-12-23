@@ -8,9 +8,10 @@ use serde_json::json;
 use usir_testkit::platform::SeededRng;
 use usir_types::EventId;
 use usir_types::matrix::{EventEncryption, RoomEvent};
+use usir_types::transport::MAX_FRAME_LEN;
 
 use super::*;
-use crate::frame::{Gap, Msg, MsgKind};
+use crate::frame::{self, Gap, Msg, MsgKind};
 
 const T0: i64 = 1_797_465_600_000;
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -109,7 +110,7 @@ fn posts(step: &Step) -> Vec<(MessageId, u64, Value)> {
     step.actions
         .iter()
         .filter_map(|action| match action {
-            Action::Post { id, attempt, content } => Some((id.clone(), *attempt, content.clone())),
+            Action::Post(post) => Some((post.id.clone(), post.attempt, post.content.clone())),
             _ => None,
         })
         .collect()
@@ -599,10 +600,10 @@ fn a_channel_brings_back_what_the_server_dropped() {
 
     // Dropped while the channel was coming up: the peer's summary shows it
     // online, so it goes on the channel.
-    alice.channel_closed();
-    alice.set_server_allowed(true);
+    let step = alice.channel_closed();
+    alice.server_sent(&id, posts(&step)[0].1, at(4 * DAY));
     let (late, step) = send(&mut alice, "late", at(4 * DAY), &rng);
-    alice.server_sent(&late, posts(&step).last().unwrap().1, at(4 * DAY));
+    alice.server_sent(&late, posts(&step)[0].1, at(4 * DAY));
     alice.channel_opened(Path::Direct);
     alice.check_retention(at(8 * DAY));
     let step = alice.on_summary(&Summary::default(), at(8 * DAY));
@@ -968,8 +969,8 @@ fn content_is_checked_before_sending() {
             "delivery fields",
         ),
         (
-            json!({ "msgtype": "m.text", "body": "x".repeat(MAX_FRAME_LEN) }),
-            "too large",
+            json!({ "msgtype": "m.text", "body": "x".repeat(MAX_CONTENT_LEN) }),
+            "too long",
         ),
     ] {
         let err = alice.send(object(content), None, at(1), &rng).expect_err(why);
@@ -984,14 +985,174 @@ fn content_is_checked_before_sending() {
 }
 
 #[test]
+fn the_longest_message_fits_every_path() {
+    let rng = SeededRng::new(34);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    let empty = serde_json::to_vec(&text("")).unwrap().len();
+    let longest = "x".repeat(MAX_CONTENT_LEN - empty);
+    assert!(alice.send(text(&format!("{longest}x")), None, at(1), &rng).is_err());
+    let quoted = MessageId::generate(at(0), &rng);
+    let (id, step) = alice.send(text(&longest), Some(quoted), at(1), &rng).unwrap();
+    let event = json!({ "type": MSG, "room_id": "!".repeat(255), "content": posts(&step)[0].2 });
+    // Megolm adds less than 128 bytes, base64 a third; the fields outside
+    // the ciphertext take less than 4 KiB.
+    let encrypted = (event.to_string().len() + 128) * 4 / 3 + 4 * 1024;
+    assert!(encrypted <= 65_536, "{encrypted} bytes in the room");
+    alice.server_send_failed(&id, posts(&step)[0].1);
+    let step = alice.channel_opened(Path::Direct);
+    let [msg] = msgs(&step).try_into().expect("one frame");
+    let frame = frame::encode(Body::Msg(msg)).len();
+    assert!(frame <= MAX_FRAME_LEN, "{frame} bytes on the channel");
+}
+
+#[test]
+fn the_server_gets_one_message_at_a_time() {
+    let rng = SeededRng::new(35);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    let (first, step) = send(&mut alice, "one", at(1), &rng);
+    let [(posted, attempt, content)] = posts(&step).try_into().unwrap();
+    assert_eq!(posted, first);
+    assert_eq!(
+        alice.posting(),
+        Some(Post {
+            id: first.clone(),
+            attempt,
+            content
+        })
+    );
+    let (second, step) = send(&mut alice, "two", at(2), &rng);
+    let (third, more) = send(&mut alice, "three", at(3), &rng);
+    assert!(
+        step.actions.is_empty() && more.actions.is_empty(),
+        "they wait their turn"
+    );
+    assert!(alice.retry().actions.is_empty());
+    let step = alice.server_sent(&first, attempt, at(4));
+    let [(posted, attempt, _)] = posts(&step).try_into().expect("the next one");
+    assert_eq!(posted, second);
+
+    // What the server has not been given goes on a channel without a trace
+    // of the server.
+    let step = alice.channel_opened(Path::Direct);
+    let [msg] = msgs(&step).try_into().expect("the one that waited");
+    assert_eq!(msg.message_id, third.to_string());
+    assert_eq!(status(&alice, &third).unwrap().paths, paths(&[Path::Direct]));
+    let step = alice.server_send_failed(&second, attempt);
+    assert_eq!(msgs(&step)[0].message_id, second.to_string());
+    assert_eq!(
+        status(&alice, &second).unwrap().paths,
+        paths(&[Path::Direct, Path::Server]),
+        "the server may have seen this one"
+    );
+    assert_eq!(alice.posting(), None);
+}
+
+#[test]
+fn what_the_server_dropped_comes_back_one_at_a_time_too() {
+    let rng = SeededRng::new(36);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    let mut ids = Vec::new();
+    for n in 0..3 {
+        let (id, step) = send(&mut alice, "x", at(n), &rng);
+        alice.server_sent(&id, posts(&step)[0].1, at(n));
+        ids.push(id);
+    }
+    alice.check_retention(at(4 * DAY));
+    let mut step = alice.peer_online();
+    for id in &ids {
+        assert_ne!(status(&alice, id).unwrap().state, OutgoingState::NotReceived);
+        let [(posted, attempt, _)] = posts(&step).try_into().expect("one at a time");
+        assert_eq!(posted, *id);
+        step = alice.server_sent(id, attempt, at(4 * DAY));
+    }
+    assert!(step.actions.is_empty());
+
+    // Without a path nothing changes: they wait for the peer again.
+    alice.set_server_allowed(false);
+    alice.check_retention(at(8 * DAY));
+    alice.peer_online();
+    for id in &ids {
+        assert_eq!(status(&alice, id).unwrap().state, OutgoingState::NotReceived);
+    }
+}
+
+#[test]
+fn a_receipt_is_owed_until_it_went() {
+    let rng = SeededRng::new(37);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.set_server_allowed(true);
+    let message = |alice: &mut Delivery, body: &str, now: Timestamp| {
+        let (id, step) = send(alice, body, now, &rng);
+        let [(_, attempt, content)] = posts(&step).try_into().unwrap();
+        alice.server_sent(&id, attempt, now);
+        from_room(content, "$event", "ALICEPHONE")
+    };
+    let first = message(&mut alice, "one", at(1));
+    let second = message(&mut alice, "two", at(2));
+    assert_eq!(bob.owed_receipt(), None, "nothing came yet");
+
+    // It waits for the server, also after a restart.
+    let step = bob.on_msg(first, Path::Server, at(3));
+    assert!(step.actions.is_empty());
+    assert_eq!(bob.owed_receipt(), None, "the server may not be used");
+    let saved = state_bytes(&step, &bob.chat().conversation);
+    let (mut bob, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(4)).unwrap();
+    let [receipt] = to_device_acks(&bob.set_server_allowed(true)).try_into().unwrap();
+    assert_eq!(bob.owed_receipt(), Some(receipt.clone()));
+
+    // One that goes while another message comes in does not cover it.
+    bob.on_msg(second.clone(), Path::Server, at(5));
+    bob.receipt_sent(&receipt);
+    let newer = bob.owed_receipt().expect("for the second message");
+    assert_eq!(
+        ack_from_content(&bob.chat().room_id, &newer).unwrap(),
+        ack_for(T0 as u64, &[1, 2])
+    );
+    let step = bob.receipt_sent(&newer);
+    assert_eq!(bob.owed_receipt(), None);
+    let saved = state_bytes(&step, &bob.chat().conversation);
+    let (mut restarted, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(6)).unwrap();
+    assert!(restarted.set_server_allowed(true).actions.is_empty(), "it went");
+
+    // A copy that comes again shows that the receipt got lost.
+    bob.on_msg(second.clone(), Path::Server, at(7));
+    assert_eq!(bob.owed_receipt(), Some(newer));
+    // On a channel the summary has it, and then every message gets its own.
+    bob.channel_opened(Path::Direct);
+    bob.on_msg(second, Path::Direct, at(8));
+    bob.channel_closed();
+    assert_eq!(bob.owed_receipt(), None);
+}
+
+#[test]
+fn a_receipt_waits_for_the_new_identity() {
+    let rng = SeededRng::new(38);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.set_server_allowed(true);
+    let (_, step) = send(&mut alice, "x", at(1), &rng);
+    let message = from_room(posts(&step)[0].2.clone(), "$event", "ALICEPHONE");
+    bob.peer_identity_changed();
+    bob.on_msg(message, Path::Server, at(2));
+    assert!(bob.set_server_allowed(true).actions.is_empty(), "held");
+    assert_eq!(bob.owed_receipt(), None);
+    let step = bob.peer_identity_confirmed(at(3));
+    assert_eq!(to_device_acks(&step).len(), 1);
+    assert!(bob.owed_receipt().is_some());
+}
+
+#[test]
 fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     let rng = SeededRng::new(27);
     let (mut alice, mut bob) = (alice(), bob());
     let _ = alice.set_peer_device(DeviceId::new("BOBPHONE"), at(0));
     alice.set_server_allowed(true);
     bob.set_server_allowed(true);
-    let (_, step) = send(&mut bob, "first from the old phone", at(1), &rng);
+    let (id, step) = send(&mut bob, "first from the old phone", at(1), &rng);
     let first = from_room(posts(&step)[0].2.clone(), "$first", "BOBPHONE");
+    bob.server_sent(&id, posts(&step)[0].1, at(1));
     alice.on_msg(first, Path::Server, at(1));
     assert_eq!(alice.peer_epoch(), Some(T0 as u64));
     let (_, step) = send(&mut bob, "from the old phone", at(1), &rng);
@@ -1056,28 +1217,43 @@ fn a_post_that_lands_after_the_summary_goes_on_the_channel_too() {
     alice.set_server_allowed(true);
     let (before, step) = send(&mut alice, "before", at(1), &rng);
     let before_post = posts(&step)[0].1;
-    let (held, step) = send(&mut alice, "held", at(2), &rng);
-    let held_post = posts(&step)[0].1;
     // A post that lands before the peer's summary waits for the summary.
     alice.channel_opened(Path::Direct);
     let step = alice.server_sent(&before, before_post, at(3));
     assert!(msgs(&step).is_empty(), "the summary decides");
-    // Bob's summary has neither: the one on the server goes on the channel.
+    // Bob's summary does not have it: it goes on the channel.
     let step = alice.on_summary(&Summary::default(), at(4));
     let [msg] = msgs(&step).try_into().expect("the one on the server");
     assert_eq!(msg.message_id, before.to_string());
-    // The other lands on the server only now: the summary did not have it.
-    let step = alice.server_sent(&held, held_post, at(5));
+    // Another one lands on the server only after the summary, which did not
+    // have it.
+    let received = Summary {
+        received: Some(ack_for(T0 as u64, &[1])),
+        ..Summary::default()
+    };
+    alice.on_summary(&received, at(4));
+    alice.channel_closed();
+    let (late, step) = send(&mut alice, "late", at(5), &rng);
+    let late_post = posts(&step)[0].1;
+    alice.channel_opened(Path::Direct);
+    let step = alice.on_summary(&received, at(5));
+    assert!(msgs(&step).is_empty(), "it is under way");
+    let step = alice.server_sent(&late, late_post, at(5));
     let [msg] = msgs(&step).try_into().expect("the late one goes on the channel too");
-    assert_eq!(msg.message_id, held.to_string());
+    assert_eq!(msg.message_id, late.to_string());
     assert_eq!(
-        status(&alice, &held).unwrap(),
+        status(&alice, &late).unwrap(),
         OutgoingStatus {
             state: OutgoingState::Sent,
             paths: paths(&[Path::Direct, Path::Server]),
         }
     );
     // A new channel waits for its own summary again.
+    let received = Summary {
+        received: Some(ack_for(T0 as u64, &[1, 2])),
+        ..Summary::default()
+    };
+    alice.on_summary(&received, at(5));
     alice.channel_closed();
     let (third, step) = send(&mut alice, "third", at(6), &rng);
     let third_post = posts(&step)[0].1;
@@ -1089,7 +1265,7 @@ fn a_post_that_lands_after_the_summary_goes_on_the_channel_too() {
     let (fourth, step) = send(&mut alice, "fourth", at(8), &rng);
     let fourth_post = posts(&step)[0].1;
     alice.channel_opened(Path::Direct);
-    alice.on_summary(&Summary::default(), at(9));
+    alice.on_summary(&received, at(9));
     alice.peer_identity_changed();
     let step = alice.server_sent(&fourth, fourth_post, at(10));
     assert!(msgs(&step).is_empty(), "held for the new identity");
@@ -1117,8 +1293,9 @@ fn a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute() {
     let step = alice.on_ack(&ack_for(T0 as u64, &[1, 3]), Path::Server, at(30_000));
     assert!(posts(&step).is_empty(), "too early: the copy may still be on its way");
     let step = alice.on_ack(&ack_for(T0 as u64, &[1, 3]), Path::Server, at(60_010));
-    let [(posted, _, _)] = posts(&step).try_into().expect("sent again");
+    let [(posted, attempt, _)] = posts(&step).try_into().expect("sent again");
     assert_eq!(posted, ids[1]);
+    alice.server_sent(&posted, attempt, at(60_015));
     // Nothing above the highest confirmed number counts as missing.
     let (fourth, step) = send(&mut alice, "y", at(60_020), &rng);
     alice.server_sent(&fourth, posts(&step)[0].1, at(60_030));

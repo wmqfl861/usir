@@ -3,7 +3,8 @@
 //! What an engine reaches the outside through, broken as a test says: the
 //! network under the gateways of one phone, and its disk.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::future::ready;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -12,7 +13,8 @@ use async_trait::async_trait;
 use futures::channel::{mpsc, oneshot};
 use futures::stream;
 use futures::{FutureExt, StreamExt};
-use serde_json::Value;
+use serde_json::{Value, json};
+use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
 use usir_testkit::matrix::FakeMatrixClient;
@@ -23,7 +25,8 @@ use usir_types::identity::{
     RecordOutcome, RecordedIdentity, ScannedIdentity, ShownIdentity, Unsealed,
 };
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem, ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
+    ToDeviceReport,
 };
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, EventId, IdentityProvider, MasterKey, MatrixGateway,
@@ -36,9 +39,11 @@ pub enum Call {
     CheckContact,
     CreateRoom,
     Devices,
+    Event,
     Join,
     Kick,
     Leave,
+    SendMessage,
     SendToDevice,
     WriteRecord,
 }
@@ -88,6 +93,58 @@ impl Gate {
     }
 }
 
+/// What becomes of the messages that a sync brings.
+#[derive(Debug, Default)]
+struct Mail {
+    /// The server deletes them before the phone gets them.
+    expires: bool,
+    expired: BTreeSet<EventId>,
+    /// They come before their keys.
+    locked: bool,
+    without_key: BTreeSet<EventId>,
+}
+
+impl Mail {
+    fn on_sync(&mut self, item: SyncItem) -> Option<SyncItem> {
+        let SyncItem::Timeline(event) = item else {
+            return Some(item);
+        };
+        if event.event_type == MSG {
+            if self.expires {
+                self.expired.insert(event.event_id);
+                return None;
+            }
+            if self.locked {
+                self.without_key.insert(event.event_id.clone());
+            }
+        }
+        Some(SyncItem::Timeline(self.open(event)))
+    }
+
+    /// The event as the phone can read it.
+    fn open(&self, mut event: RoomEvent) -> RoomEvent {
+        if self.without_key.contains(&event.event_id) {
+            event.event_type = "m.room.encrypted".to_owned();
+            event.content = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+            event.encryption = EventEncryption::UnableToDecrypt;
+        }
+        event
+    }
+}
+
+/// The rooms that a device knows. A new one learns them from its first sync,
+/// which leaves out the rooms that the account is not in any more.
+#[derive(Debug, Default)]
+struct Rooms {
+    known: BTreeSet<RoomId>,
+    /// Those that a sync brought: only then the device knows who created
+    /// them.
+    synced: BTreeSet<RoomId>,
+}
+
+/// The devices that the server knows no longer, for all phones.
+pub type LoggedOut = Arc<Mutex<HashSet<DeviceTarget>>>;
+
 /// The gateways of one phone.
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
@@ -98,7 +155,18 @@ pub struct Network {
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
-    gone: Mutex<Vec<DeviceKey>>,
+    logged_out: LoggedOut,
+    /// The devices of others that the list of this one lacks, and until how
+    /// many of its syncs are over.
+    unlisted: Arc<Mutex<BTreeMap<DeviceKey, usize>>>,
+    mail: Arc<Mutex<Mail>>,
+    rooms: Arc<Mutex<Rooms>>,
+    /// What the engine put into rooms and their account data.
+    in_rooms: Mutex<Vec<Value>>,
+    /// What it sent to devices.
+    to_devices: Mutex<Vec<Value>>,
+    /// The rooms it gave messages for, one for each.
+    posts: Mutex<Vec<RoomId>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,7 +174,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Network {
-    pub fn new(matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>) -> Self {
+    pub fn new(matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>, logged_out: LoggedOut) -> Self {
         Self {
             matrix,
             identity,
@@ -116,26 +184,99 @@ impl Network {
             listeners: Mutex::default(),
             other_room: Mutex::default(),
             other_creator: Mutex::default(),
-            gone: Mutex::default(),
+            logged_out,
+            unlisted: Arc::default(),
+            mail: Arc::default(),
+            rooms: Arc::default(),
+            in_rooms: Mutex::default(),
+            to_devices: Mutex::default(),
+            posts: Mutex::default(),
+        }
+    }
+
+    /// The same network once the app opens again.
+    pub fn after(before: &Self, matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>) -> Self {
+        Self {
+            online: AtomicBool::new(before.is_online()),
+            unlisted: before.unlisted.clone(),
+            mail: before.mail.clone(),
+            rooms: before.rooms.clone(),
+            ..Self::new(matrix, identity, before.logged_out.clone())
+        }
+    }
+
+    /// From now on the server deletes the messages for this phone before it
+    /// gets them, or it does so no longer.
+    pub fn expire_messages(&self, expire: bool) {
+        lock(&self.mail).expires = expire;
+    }
+
+    /// From now on messages come before their keys.
+    pub fn hold_keys(&self) {
+        lock(&self.mail).locked = true;
+    }
+
+    /// The keys of all messages are there.
+    pub fn bring_keys(&self) {
+        let mut mail = lock(&self.mail);
+        mail.locked = false;
+        mail.without_key.clear();
+    }
+
+    /// The content of the last message to a device.
+    pub fn last_to_device(&self) -> Option<Value> {
+        lock(&self.to_devices).last().cloned()
+    }
+
+    /// What the engine put into rooms and their account data since the last
+    /// time.
+    pub fn take_in_rooms(&self) -> Vec<Value> {
+        std::mem::take(&mut *lock(&self.in_rooms))
+    }
+
+    /// The rooms that the engine gave messages for since the last time.
+    pub fn take_posts(&self) -> Vec<RoomId> {
+        std::mem::take(&mut *lock(&self.posts))
+    }
+
+    /// A sync of the device brought `items`, and the device takes in what they
+    /// say about rooms before it gives them to anyone.
+    pub fn synced(&self, items: &[SyncItem]) {
+        lock(&self.unlisted).retain(|_, syncs| {
+            *syncs -= 1;
+            *syncs > 0
+        });
+        self.learn_rooms(items);
+    }
+
+    /// The device's list of the devices of others lacks `device` until
+    /// `syncs` of its syncs are over.
+    pub fn list_late(&self, device: DeviceKey, syncs: usize) {
+        lock(&self.unlisted).insert(device, syncs);
+    }
+
+    fn learn_rooms(&self, items: &[SyncItem]) {
+        let mut rooms = lock(&self.rooms);
+        for item in items {
+            let room = match item {
+                SyncItem::Timeline(event) | SyncItem::State(event) => &event.room_id,
+                SyncItem::Invited { room_id, .. } => room_id,
+                _ => continue,
+            };
+            rooms.known.insert(room.clone());
+            rooms.synced.insert(room.clone());
         }
     }
 
     /// The server makes something up in its next answer to a sync.
     pub fn make_up(&self, item: &SyncItem) {
+        self.learn_rooms(std::slice::from_ref(item));
         lock(&self.listeners).retain(|listener| listener.unbounded_send(item.clone()).is_ok());
     }
 
     /// Asked to create a room, the server gives `room` for the new one.
     pub fn give_room(&self, room: RoomId) {
         *lock(&self.other_room) = Some(room);
-    }
-
-    /// `device` was logged out: from now on the server does not list it.
-    pub fn log_out(&self, device: &Arc<FakeMatrixClient>) {
-        let session = device.session().unwrap();
-        let listed = device.devices(&session.user_id).now_or_never().unwrap().unwrap();
-        let logged_out = listed.into_iter().find(|d| d.device_id == session.device_id);
-        lock(&self.gone).push(logged_out.unwrap().key.unwrap());
     }
 
     /// The server says from now on that `user` created every room.
@@ -181,6 +322,18 @@ impl Network {
         std::mem::take(&mut *lock(&self.calls))
     }
 
+    /// How many calls [`Network::take_calls`] would give.
+    pub fn calls(&self) -> usize {
+        lock(&self.calls).len()
+    }
+
+    fn require_known(&self, room: &RoomId) -> Result<()> {
+        let known = lock(&self.rooms).known.contains(room);
+        known
+            .then_some(())
+            .ok_or_else(|| UsirError::not_found("this device does not know the room"))
+    }
+
     async fn pass<T>(&self, call: Call, step: impl Future<Output = Result<T>>) -> Result<T> {
         lock(&self.calls).push(call);
         let fault = lock(&self.faults).get_mut(&call).and_then(VecDeque::pop_front);
@@ -209,6 +362,8 @@ impl Network {
 #[async_trait]
 impl MatrixGateway for Network {
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
+        let state = request.initial_state.iter().map(|event| event.content.clone());
+        lock(&self.in_rooms).extend(state);
         let other = lock(&self.other_room).take();
         let create = async {
             match other {
@@ -216,25 +371,38 @@ impl MatrixGateway for Network {
                 None => self.matrix.create_room(request).await,
             }
         };
-        self.pass(Call::CreateRoom, create).await
+        let room = self.pass(Call::CreateRoom, create).await?;
+        lock(&self.rooms).known.insert(room.clone());
+        Ok(room)
     }
 
     async fn join(&self, room: &RoomId) -> Result<()> {
-        self.pass(Call::Join, self.matrix.join(room)).await
+        self.pass(Call::Join, self.matrix.join(room)).await?;
+        lock(&self.rooms).known.insert(room.clone());
+        Ok(())
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
+        self.require_known(room)?;
         self.pass(Call::Leave, self.matrix.leave(room)).await
     }
 
     async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.require_known(room)?;
         self.pass(Call::Kick, self.matrix.kick(room, user, reason)).await
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let mut devices = self.pass(Call::Devices, self.matrix.devices(user)).await?;
-        let gone = lock(&self.gone);
-        devices.retain(|device| device.key.as_ref().is_none_or(|key| !gone.contains(key)));
+        let (logged_out, unlisted) = (lock(&self.logged_out), lock(&self.unlisted));
+        devices.retain(|device| {
+            let target = DeviceTarget {
+                user_id: device.user_id.clone(),
+                device_id: device.device_id.clone(),
+            };
+            let is_late = device.key.as_ref().is_some_and(|key| unlisted.contains_key(key));
+            !logged_out.contains(&target) && !is_late
+        });
         Ok(devices)
     }
 
@@ -245,11 +413,41 @@ impl MatrixGateway for Network {
         signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
-        let send = self.matrix.send_to_device(event_type, targets, signed_by, content);
+        lock(&self.to_devices).push(content.clone());
+        let send = async {
+            let gone = |target: &DeviceTarget| lock(&self.logged_out).contains(target);
+            let (gone, there): (Vec<_>, Vec<_>) = targets.iter().cloned().partition(gone);
+            let mut report = self
+                .matrix
+                .send_to_device(event_type, &there, signed_by, content)
+                .await?;
+            report.failed.extend(gone);
+            Ok(report)
+        };
         self.pass(Call::SendToDevice, send).await
     }
 
+    async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
+        assert_eq!(event_type, MSG);
+        self.require_known(room)?;
+        lock(&self.in_rooms).push(content.clone());
+        lock(&self.posts).push(room.clone());
+        let send = self.matrix.send_message(room, event_type, content);
+        self.pass(Call::SendMessage, send).await
+    }
+
+    async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        self.require_known(room)?;
+        let found = self.pass(Call::Event, self.matrix.event(room, event)).await?;
+        let mail = lock(&self.mail);
+        if mail.expired.contains(event) {
+            return Err(UsirError::not_found("the server deleted it"));
+        }
+        Ok(mail.open(found))
+    }
+
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
+        lock(&self.in_rooms).push(content.clone());
         let write = self.matrix.set_room_account_data(room, event_type, content);
         self.pass(Call::WriteRecord, write).await
     }
@@ -263,10 +461,16 @@ impl MatrixGateway for Network {
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         let (listener, made_up) = mpsc::unbounded();
         lock(&self.listeners).push(listener);
-        stream::select(MatrixGateway::subscribe(self.matrix.as_ref()), made_up).boxed()
+        let mail = self.mail.clone();
+        let items = MatrixGateway::subscribe(self.matrix.as_ref());
+        let items = items.filter_map(move |item| ready(lock(&mail).on_sync(item)));
+        stream::select(items, made_up).boxed()
     }
 
     async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        if !lock(&self.rooms).synced.contains(room) {
+            return Ok(None);
+        }
         let other = lock(&self.other_creator).clone();
         match other {
             Some(user) => Ok(Some(user)),
@@ -275,10 +479,12 @@ impl MatrixGateway for Network {
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        self.require_known(room)?;
         self.matrix.members(room).await
     }
 
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
+        self.require_known(room)?;
         self.matrix.set_key_rule(room, rule).await
     }
 
@@ -329,10 +535,6 @@ impl MatrixGateway for Network {
     }
 
     async fn send_state(&self, _: &RoomId, _: StateEvent) -> Result<EventId> {
-        unused()
-    }
-
-    async fn send_message(&self, _: &RoomId, _: &str, _: Value) -> Result<EventId> {
         unused()
     }
 
@@ -439,9 +641,21 @@ fn unused<T>() -> Result<T> {
 pub struct Disk {
     archive: MemoryArchive,
     full: AtomicBool,
+    /// Everything that was written.
+    commits: Mutex<Vec<Vec<Mutation>>>,
 }
 
 impl Disk {
+    /// A backup of the archive as it is now, on another disk.
+    pub fn copy(&self) -> Self {
+        let copy = Self::default();
+        for commit in lock(&self.commits).iter() {
+            let written = copy.commit(commit.clone()).now_or_never();
+            written.expect("nothing to wait for").expect("it was written before");
+        }
+        copy
+    }
+
     /// From now on nothing can be written, or it can again.
     pub fn set_full(&self, full: bool) {
         self.full.store(full, Ordering::Relaxed);
@@ -454,7 +668,9 @@ impl Archive for Disk {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
         }
-        self.archive.commit(mutations).await
+        let changes = self.archive.commit(mutations.clone()).await?;
+        lock(&self.commits).push(mutations);
+        Ok(changes)
     }
 
     async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {

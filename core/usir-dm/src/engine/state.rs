@@ -12,29 +12,33 @@ use futures::channel::mpsc;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
+use usir_types::error::codes::M_FORBIDDEN;
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::Session;
+use usir_types::matrix::{Session, codes as matrix_codes};
 use usir_types::{
-    Clock, ConversationId, DeviceId, ErrorKind, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
+    Clock, ConversationId, DeviceId, ErrorKind, EventId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
 };
 
 use super::incoming::{Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote};
+use super::messages::{Defaults, Later, Phones, Stranger};
 use super::peers::Known;
 use super::rooms::Leaving;
 use super::tasks::{Failed, Run, Task, Tasks};
-use super::{Block, ChatChange, ChatView, Deps, Job, Reply};
+use super::{Block, ChatChange, ChatSettings, ChatView, Deps, Job, Reply};
 use crate::chat::{Chat, ChatState};
+use crate::codes;
 use crate::delivery::{Delivery, RECORD_MODULE};
-use crate::events::Request;
+use crate::events::{PolicyMessage, Request};
 
 /// How long after a failure to save the engine tries again.
 const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a waiting request looks for a new phone of the peer. This phone
 /// shares no room with the peer yet, so nothing tells it.
 const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often writing a peer record is tried once more after it was given up:
-/// the account's record key may not have come to this phone yet.
+/// How often a task that was given up is tried once more, such as writing a
+/// peer record, for which the account's record key may not have come to this
+/// phone yet.
 const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 
 const INVITE_PREFIX: &str = "invite/";
@@ -42,6 +46,7 @@ const REQUEST_PREFIX: &str = "request/";
 const LEAVING_PREFIX: &str = "leaving/";
 const BLOCK_PREFIX: &str = "block/";
 const KNOWN_PREFIX: &str = "known/";
+const LATER_PREFIX: &str = "later/";
 
 /// Something the archive keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,6 +57,7 @@ pub(super) enum Kept {
     Leaving(RoomId),
     Block(UserId),
     Known(UserId),
+    Later(ConversationId, EventId),
 }
 
 /// The answer to a call, given once what it did is saved.
@@ -70,6 +76,9 @@ pub(super) struct Core {
     pub device: DeviceId,
     pub chats: BTreeMap<ConversationId, Chat>,
     pub invites: BTreeMap<RoomId, Invite>,
+    /// The rooms of the chats, the invitations and those to leave that this
+    /// device does not know, as on a new phone before its first sync.
+    pub unknown_rooms: BTreeSet<RoomId>,
     pub requests: BTreeMap<(RoomId, UserId), Waiting>,
     pub leaving: BTreeMap<RoomId, Leaving>,
     pub blocks: BTreeMap<UserId, Block>,
@@ -82,6 +91,23 @@ pub(super) struct Core {
     /// room that it does not know yet.
     pub rules_due: BTreeSet<ConversationId>,
     pub tasks: Tasks,
+    /// The deliveries of the chats that are or were active.
+    pub lines: BTreeMap<ConversationId, Delivery>,
+    /// What the deliveries changed and the archive does not have yet, in
+    /// order.
+    pub writes: BTreeMap<ConversationId, Vec<Mutation>>,
+    /// The devices of the peers, as this phone last asked for them.
+    pub phones: BTreeMap<UserId, Phones>,
+    /// Messages on the server that wait for something.
+    pub later: BTreeMap<(ConversationId, EventId), Later>,
+    /// Devices of the peers that sent receipts or settings and that this
+    /// phone cannot place.
+    pub strangers: BTreeMap<UserId, Vec<Stranger>>,
+    /// How many syncs are over since the engine started.
+    pub syncs: u64,
+    pub defaults: Defaults,
+    /// The defaults have to be read, again if they were.
+    pub defaults_due: bool,
     /// Calls that wait for a new chat, by peer.
     pub opening: BTreeMap<UserId, Vec<Reply<ConversationId>>>,
     /// New chats that the user started and the archive does not have yet.
@@ -108,6 +134,7 @@ impl Core {
             device: session.device_id,
             chats: BTreeMap::new(),
             invites: BTreeMap::new(),
+            unknown_rooms: BTreeSet::new(),
             requests: BTreeMap::new(),
             leaving: BTreeMap::new(),
             blocks: BTreeMap::new(),
@@ -115,6 +142,14 @@ impl Core {
             updating: BTreeMap::new(),
             rules_due: BTreeSet::new(),
             tasks: Tasks::default(),
+            lines: BTreeMap::new(),
+            writes: BTreeMap::new(),
+            phones: BTreeMap::new(),
+            later: BTreeMap::new(),
+            strangers: BTreeMap::new(),
+            syncs: 0,
+            defaults: Defaults::default(),
+            defaults_due: true,
             opening: BTreeMap::new(),
             started: BTreeSet::new(),
             accepting: BTreeMap::new(),
@@ -165,8 +200,16 @@ impl Core {
                 *first = since.min(*first);
             }
         }
+        for later in self.read::<Later>(LATER_PREFIX).await? {
+            self.later.insert(later.key(), later);
+        }
+        self.read_defaults().await?;
 
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
+            if matches!(self.chats[&id].state, ChatState::Active | ChatState::PeerLeft) {
+                self.load_line(&id).await?;
+            }
+            self.take_up_later(&id);
             self.rules_due.insert(id.clone());
             self.refresh(&id).await;
             self.request_from_here(&id);
@@ -177,12 +220,15 @@ impl Core {
         for peer in peers {
             self.recall(&peer).await;
         }
+        self.drop_old_later();
         for room in self.invites.keys().cloned().collect::<Vec<_>>() {
+            self.look_for(&room).await;
             self.match_halves(&room).await;
         }
         let now = self.now();
-        for room in self.leaving.keys() {
-            self.tasks.schedule(Task::Leave(room.clone()), now);
+        for room in self.leaving.keys().cloned().collect::<Vec<_>>() {
+            self.look_for(&room).await;
+            self.tasks.schedule(Task::Leave(room), now);
         }
         self.shown = self
             .chats
@@ -201,10 +247,15 @@ impl Core {
             .collect())
     }
 
+    /// Whether the archive has everything.
+    fn is_saved(&self) -> bool {
+        self.unsaved.is_empty() && self.writes.is_empty()
+    }
+
     /// Writes what changed, in one transaction. What could not be written
     /// stays noted for the next time.
-    async fn save(&mut self) -> Result<()> {
-        if self.unsaved.is_empty() {
+    pub async fn save(&mut self) -> Result<()> {
+        if self.is_saved() {
             return Ok(());
         }
         let mut mutations = Vec::new();
@@ -226,17 +277,29 @@ impl Core {
                 Kept::Leaving(room) => mutations.push(record(LEAVING_PREFIX, room, self.leaving.get(room))),
                 Kept::Block(user) => mutations.push(record(BLOCK_PREFIX, user, self.blocks.get(user))),
                 Kept::Known(user) => mutations.push(record(KNOWN_PREFIX, user, self.known.get(user))),
+                Kept::Later(id, event) => {
+                    let key = (id.clone(), event.clone());
+                    let name = format!("{id}/{event}");
+                    mutations.push(record(LATER_PREFIX, &name, self.later.get(&key)));
+                }
             }
         }
+        // A chat has to be there before its messages.
+        mutations.extend(self.writes.values().flatten().cloned());
         self.deps.archive.commit(mutations).await?;
         self.unsaved.clear();
+        self.writes.clear();
         Ok(())
     }
 
     /// Removes what the delivery of a deleted chat kept.
     async fn forget_delivery(&self, id: &ConversationId) -> Result<Vec<Mutation>> {
         let mut keys = vec![Delivery::record_key(id)];
-        for prefix in [format!("out/{id}/"), format!("in/{id}/")] {
+        for prefix in [
+            format!("out/{id}/"),
+            format!("in/{id}/"),
+            format!("{LATER_PREFIX}{id}/"),
+        ] {
             let records = self.deps.archive.records(RECORD_MODULE, &prefix).await?;
             keys.extend(records.into_iter().map(|(key, _)| key));
         }
@@ -273,8 +336,19 @@ impl Core {
     }
 
     async fn save_and_show(&mut self) -> Result<()> {
+        let ready = if self.defaults_due {
+            self.read_defaults().await
+        } else {
+            Ok(())
+        };
+        if ready.is_ok() {
+            self.align();
+        }
         let mut changed = self.unsaved.clone();
-        let saved = self.save().await;
+        let saved = match ready {
+            Ok(()) => self.save().await,
+            Err(error) => Err(error),
+        };
         let started = std::mem::take(&mut self.started);
         if saved.is_err() {
             // The user hears that the chat did not start, so it does not
@@ -300,12 +374,18 @@ impl Core {
             request: chat.request.clone(),
             blocked: self.blocks.contains_key(&chat.peer),
             alerts: chat.alerts(),
+            settings: ChatSettings {
+                never_server: chat.never_server,
+                never_server_on: chat.policy.never_server,
+                hide_ip_on: chat.policy.hide_ip,
+                peer_never_server: chat.peer_policy.as_ref().map(|policy| policy.never_server),
+            },
             last_activity: chat.last_activity,
         }
     }
 
     /// Tells the watchers about `changed`.
-    fn show(&mut self, changed: &BTreeSet<Kept>) {
+    pub fn show(&mut self, changed: &BTreeSet<Kept>) {
         let mut ids = BTreeSet::new();
         let mut blocks = false;
         for kept in changed {
@@ -315,7 +395,7 @@ impl Core {
                     blocks = true;
                     ids.extend(self.with_peer(user));
                 }
-                Kept::Invite(_) | Kept::Request(..) | Kept::Leaving(_) | Kept::Known(_) => {}
+                Kept::Invite(_) | Kept::Request(..) | Kept::Leaving(_) | Kept::Known(_) | Kept::Later(..) => {}
             }
         }
         for id in ids {
@@ -354,18 +434,18 @@ impl Core {
 
     /// When the engine has something to do again without being asked.
     pub fn next_due(&self) -> Option<Timestamp> {
-        if self.unsaved.is_empty() {
-            self.tasks.next_due().into_iter().chain(self.requests_until()).min()
-        } else {
-            Some(self.now().saturating_add(SAVE_AGAIN))
+        if !self.is_saved() || self.defaults_due {
+            return Some(self.now().saturating_add(SAVE_AGAIN));
         }
+        let expiries = self.lines.values().filter_map(Delivery::next_expiry);
+        expiries.chain(self.tasks.next_due()).chain(self.requests_until()).min()
     }
 
     /// The steps to begin now. Tasks wait until everything is saved: the
     /// archive knows a decision before the network does.
     pub fn start_jobs(&mut self) -> Vec<Job> {
         let mut jobs = std::mem::take(&mut self.jobs);
-        if self.unsaved.is_empty() {
+        if self.is_saved() {
             while let Some(run) = self.tasks.start_next(self.now()) {
                 match self.step(&run.task) {
                     Some(step) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
@@ -391,6 +471,7 @@ impl Core {
                     room_id: chat.room_id.clone(),
                     note: sent.note.clone(),
                     source: sent.source.clone(),
+                    policy: Some(chat.policy.clone()),
                 };
                 let registered = chat.registration.master_key.clone();
                 remote
@@ -424,8 +505,54 @@ impl Core {
                     .boxed()
             }
             Task::Leave(room) => {
-                let leaving = self.leaving.get(room).filter(|leaving| leaving.unanswered.is_none())?;
+                // Before the first sync of a device its gateway takes every
+                // room for one that the account is not in.
+                let known = !self.unknown_rooms.contains(room);
+                let leaving = self.leaving.get(room).filter(|_| known)?;
+                if leaving.unanswered.is_some() {
+                    return None;
+                }
                 remote.leave(room.clone(), leaving.invited.clone()).boxed()
+            }
+            Task::FindPhones(peer) => {
+                if !self.listens_to(peer) {
+                    return None;
+                }
+                let registered = self.registered(peer)?.master_key.clone();
+                remote.find_phones(peer.clone(), registered).boxed()
+            }
+            Task::Post(id) => {
+                let chat = self.chats.get(id).filter(|_| self.may_use_server(id))?;
+                let post = self.lines.get(id)?.posting()?;
+                remote.post(chat.room_id.clone(), post).boxed()
+            }
+            Task::SendReceipt(id) => {
+                let chat = self.chats.get(id).filter(|_| self.may_use_server(id))?;
+                let (_, phone) = self.phone(id)?;
+                let receipt = self.lines.get(id)?.owed_receipt()?;
+                let registered = chat.registration.master_key.clone();
+                remote.send_receipt(phone.clone(), registered, receipt).boxed()
+            }
+            Task::SendPolicy(id) => {
+                let chat = self.chats.get(id).filter(|chat| self.talks_in(chat))?;
+                let asks = chat.state == ChatState::Active && chat.peer_policy.is_none();
+                if !asks && !self.tells_settings(id) {
+                    return None;
+                }
+                let (key, phone) = self.phone(id)?;
+                let message = PolicyMessage {
+                    room_id: chat.room_id.clone(),
+                    policy: chat.policy.clone(),
+                    have: chat.peer_policy.as_ref().map(|policy| policy.clock),
+                };
+                let registered = chat.registration.master_key.clone();
+                let phone = (key.clone(), phone.clone());
+                remote.send_policy(phone, registered, message).boxed()
+            }
+            Task::Fetch(id, event) => {
+                self.later.get(&(id.clone(), event.clone()))?;
+                let chat = self.chats.get(id).filter(|_| self.lines.contains_key(id))?;
+                remote.fetch(chat.room_id.clone(), event.clone()).boxed()
             }
         })
     }
@@ -445,14 +572,17 @@ impl Core {
                     self.on_finding(&run.task, finding, check).await;
                 }
                 Ok(finding) => self.on_late_finding(finding),
-                Err(error) => self.on_failure(&run, error),
+                Err(error) => self.on_failure(&run, &error).await,
             },
         }
     }
 
     async fn on_finding(&mut self, task: &Task, finding: Finding, check: Option<IdentityCheck>) {
         match (task, finding) {
-            (Task::SendRequest(id), Finding::Request(sent)) => {
+            (Task::SendRequest(id), Finding::Request { sent, policy }) => {
+                if let Some((phone, clock)) = sent.first().cloned().zip(policy) {
+                    self.told_settings(id, phone, clock);
+                }
                 if let Some(chat) = self.chats.get_mut(id) {
                     chat.requested.extend(sent);
                 }
@@ -480,6 +610,15 @@ impl Core {
                 self.leaving.remove(room);
                 self.unsaved.insert(Kept::Leaving(room.clone()));
             }
+            (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones),
+            (Task::Post(id), Finding::Posted { message, attempt }) => {
+                self.deliver(id, |line, now| line.server_sent(&message, attempt, now));
+            }
+            (Task::SendReceipt(id), Finding::Receipt(receipt)) => {
+                self.deliver(id, |line, _| line.receipt_sent(&receipt));
+            }
+            (Task::SendPolicy(id), Finding::Policy(phone, clock)) => self.told_settings(id, phone, clock),
+            (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event, true).await,
             _ => debug_assert!(false, "every task has its own finding"),
         }
     }
@@ -495,19 +634,28 @@ impl Core {
         }
     }
 
-    fn on_failure(&mut self, run: &Run, error: UsirError) {
-        let failed = self.tasks.failed(run, &error, self.now());
+    async fn on_failure(&mut self, run: &Run, error: &UsirError) {
+        let now = self.now();
+        let failed = self.tasks.failed(run, error, now);
         // Without a network nobody noticed that it was tried.
         let unnoticed = error.kind == ErrorKind::Network && !self.online;
         match (&run.task, failed) {
             (_, Failed::Cancelled) => {}
             (Task::CheckRequest(room, sender), _) if !unnoticed => {
                 self.tasks.cancel(&run.task);
-                self.not_checked(room, sender, &error);
+                self.not_checked(room, sender, error);
             }
             // The user did not ask for this account: one try has to do.
             (Task::CheckPeer(peer), Failed::Again) if !unnoticed && !self.listens_to(peer) => {
                 self.tasks.cancel(&run.task);
+            }
+            // The server has let go of it; what the peer gets no receipt for
+            // it sends again.
+            (Task::Fetch(id, event), failed) => {
+                if failed == Failed::GivenUp || error.kind == ErrorKind::NotFound {
+                    self.forget_later(id, event);
+                }
+                self.drop_old_later();
             }
             // The user hears why and decides anew. After a restart nobody
             // waits for the answer, and the engine goes on trying.
@@ -517,11 +665,43 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
-            (Task::WriteRecord(_), Failed::GivenUp) => {
-                self.tasks
-                    .once_more(run.task.clone(), self.now().saturating_add(ONCE_MORE));
+            (_, Failed::GivenUp) if self.is_owed_later(&run.task) => {
+                self.tasks.once_more(run.task.clone(), now.saturating_add(ONCE_MORE));
             }
             (_, Failed::Again | Failed::GivenUp) => {}
+        }
+        if let Task::Post(id) | Task::SendReceipt(id) | Task::SendPolicy(id) = &run.task {
+            self.on_refusal(id, error).await;
+        }
+    }
+
+    /// Whether what a task is for stays owed when it was given up.
+    fn is_owed_later(&self, task: &Task) -> bool {
+        match task {
+            Task::WriteRecord(_) | Task::FindPhones(_) | Task::Post(_) | Task::SendReceipt(_) | Task::SendPolicy(_) => {
+                true
+            }
+            Task::SendRequest(_)
+            | Task::CheckRequest(..)
+            | Task::Accept(_)
+            | Task::CheckPeer(_)
+            | Task::Leave(_)
+            | Task::Fetch(..) => false,
+        }
+    }
+
+    /// Looks into why something did not go to the peer of a chat.
+    async fn on_refusal(&mut self, id: &ConversationId, error: &UsirError) {
+        let Some(chat) = self.chats.get(id) else {
+            return;
+        };
+        let (peer, now) = (chat.peer.clone(), self.now());
+        match error.code.as_str() {
+            matrix_codes::PEER_KEY_CHANGED => self.tasks.schedule(Task::CheckPeer(peer), now),
+            codes::PEER_UNAVAILABLE => self.tasks.schedule(Task::FindPhones(peer), now),
+            // Maybe one of the two is not in the room any more.
+            M_FORBIDDEN => self.refresh(id).await,
+            _ => {}
         }
     }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.dm.policy",
-  "description": "The sender's transport settings for one DM. Resent when the other side changes devices and confirmed again in every direct-connection handshake.",
+  "description": "The sender's transport settings for one DM, to the device of the other side. Sent after accepting a request, when they change, when the other side changes devices, and as the answer to settings whose have is not the clock of the sender's own or whose clock is older than one it knows; also once an hour while the sender does not know the other side's. Confirmed again in every direct-connection handshake. Never written into a room or into account data.",
   "x-usir": {
     "owner": "wp5",
     "kind": "to-device",
@@ -32,7 +32,12 @@
       "description": "Hide the IP address: relay only, no direct connection."
     },
     "clock": {
-      "$ref": "../defs.schema.json#/$defs/ts_ms"
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "The version of these settings: the time of the change, and larger than every earlier one of the sender. The receiver ignores settings older than those it knows."
+    },
+    "have": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "The clock of the receiver's settings that the sender knows; absent while it knows none. A receiver whose settings have another clock answers with them. One that finds a larger clock than its own here came back from an older backup: it gives its settings a clock larger than this one first."
     }
   },
   "examples": [
@@ -42,6 +47,14 @@
       "never_server": false,
       "hide_ip": true,
       "clock": 1797465600000
+    },
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "never_server": true,
+      "hide_ip": false,
+      "clock": 1797469200000,
+      "have": 1797465600000
     }
   ]
 }

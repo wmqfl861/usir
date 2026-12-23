@@ -17,6 +17,19 @@ pub(crate) const MAX_JSON_INT: u64 = (1 << 53) - 1;
 /// The version of the delivery fields and of the receipt.
 const FIELDS_VERSION: u64 = 1;
 
+/// How many levels of objects and arrays the content of a message has at
+/// most, itself included; those of C4 have five. Whatever reads JSON stops at
+/// some depth, and the archive and its backups put the content a few levels
+/// down: without a limit here a peer could write what the phone keeps but a
+/// backup cannot give back.
+const MAX_CONTENT_DEPTH: usize = 16;
+
+/// How the names begin that serde_json keeps for itself. It takes an object
+/// whose first field has such a name for something else than an object: with
+/// `raw_value`, which the Matrix SDK turns on, for the JSON in the string
+/// after it, whose nesting it counts anew. Writing puts such a field first.
+const PARSER_MARK: &str = "$serde_json::private::";
+
 /// A message of the peer, from a `Msg` frame or a room event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IncomingMsg {
@@ -174,7 +187,25 @@ pub(crate) fn check_content(content: &Map<String, Value>) -> Result<()> {
     if content.contains_key(DM_KEY) {
         return Err(UsirError::invalid_input("the content already has delivery fields"));
     }
+    if !are_plain(content, MAX_CONTENT_DEPTH - 1) {
+        return Err(UsirError::invalid_input("the content cannot be stored"));
+    }
     Ok(())
+}
+
+/// Whether `fields` have at most `levels` levels of objects and arrays, and
+/// read the same once they were written.
+fn are_plain(fields: &Map<String, Value>, levels: usize) -> bool {
+    let mut fields = fields.iter();
+    fields.all(|(key, value)| !key.starts_with(PARSER_MARK) && is_plain(value, levels))
+}
+
+fn is_plain(value: &Value, levels: usize) -> bool {
+    match value {
+        Value::Object(fields) => levels > 0 && are_plain(fields, levels - 1),
+        Value::Array(items) => levels > 0 && items.iter().all(|item| is_plain(item, levels - 1)),
+        _ => true,
+    }
 }
 
 fn kind_of(content: &Map<String, Value>) -> MsgKind {
@@ -390,6 +421,77 @@ mod tests {
             ),
         ] {
             assert!(IncomingMsg::from_room_event(&room_event(content)).is_err(), "{why}");
+        }
+    }
+
+    #[test]
+    fn content_that_nests_too_deep_is_no_message() {
+        // One level is the content itself.
+        for (levels, taken) in [(15, true), (16, false), (125, false)] {
+            let mut nested = json!(1);
+            for level in 0..levels {
+                nested = if level % 2 == 0 {
+                    json!([nested])
+                } else {
+                    json!({ "x": nested })
+                };
+            }
+            let mut event = contract_example();
+            event.content["extra"] = nested.clone();
+            assert_eq!(
+                IncomingMsg::from_room_event(&event).is_ok(),
+                taken,
+                "{levels} in an event"
+            );
+
+            let content = json!({ "msgtype": "m.text", "body": "x", "extra": nested });
+            let msg = Msg {
+                message_id: ID.to_owned(),
+                seq: 1,
+                epoch: 1,
+                clock: 1,
+                kind: MsgKind::Text as i32,
+                body: serde_json::to_vec(&content).unwrap(),
+                reply_to: String::new(),
+            };
+            let read = IncomingMsg::from_frame(&msg, &DeviceId::new("ALICEPHONE"));
+            assert_eq!(read.is_ok(), taken, "{levels} in a frame");
+            assert_eq!(
+                check_content(content.as_object().unwrap()).is_ok(),
+                taken,
+                "{levels} sent"
+            );
+        }
+    }
+
+    #[test]
+    fn content_that_reads_differently_once_it_was_written_is_no_message() {
+        let mark = format!("{PARSER_MARK}RawValue");
+        let deep = "[".repeat(100) + &"]".repeat(100);
+        let extras = [
+            format!(r#"{{ "{mark}": "{deep}" }}"#),
+            format!(r#"{{ "a": 1, "{mark}": "{deep}" }}"#),
+            format!(r#"[{{ "a": 1, "{mark}": "not JSON" }}]"#),
+            format!(r#"1, "{mark}": "{deep}""#),
+        ];
+        for extra in extras {
+            let text = format!(r#"{{ "msgtype": "m.text", "body": "x", "extra": {extra} }}"#);
+            let content: Map<String, Value> = serde_json::from_str(&text).unwrap();
+            assert!(check_content(&content).is_err(), "{extra}");
+            let mut event = contract_example();
+            event.content.as_object_mut().unwrap().extend(content);
+            assert!(IncomingMsg::from_room_event(&event).is_err(), "{extra}");
+            let msg = Msg {
+                message_id: ID.to_owned(),
+                seq: 1,
+                epoch: 1,
+                clock: 1,
+                kind: MsgKind::Text as i32,
+                body: text.into_bytes(),
+                reply_to: String::new(),
+            };
+            let read = IncomingMsg::from_frame(&msg, &DeviceId::new("ALICEPHONE"));
+            assert!(read.is_err(), "{extra}");
         }
     }
 

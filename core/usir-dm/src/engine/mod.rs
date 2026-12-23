@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The engine of direct chats: requests and consent, and the registration of
-//! the peer ("a direct chat has only two people").
+//! The engine of direct chats: requests and consent, the registration of the
+//! peer ("a direct chat has only two people"), the messages that go through
+//! the server, and the delivery settings.
 //!
 //! [`Engine`] is the handle that the app's calls go through; [`Runner`] owns
 //! the state and does the work, one input at a time: calls, sync items (C2),
@@ -49,22 +50,45 @@
 //!   updating and sends nothing; only what still does not fit a minute later
 //!   is a warning.
 //! - An account that the user blocked gets no answer and its requests do not
-//!   show. A block is per account and outlives the chats.
+//!   show. Nothing it writes shows, and it gets no receipt. A block is per
+//!   account and outlives the chats.
+//! - What a message is numbered and when it goes again is up to the
+//!   [`Delivery`](crate::delivery::Delivery) of its chat. Messages and
+//!   receipts go through the server only while both sides allow it: one side
+//!   that says "never through the server" keeps both off it, and so does a
+//!   peer whose settings this phone does not know yet, or for whom a device
+//!   told other ones that the phone could not place and has not looked for.
+//!   What may not go waits.
+//! - A message, a receipt or settings are the peer's when they come from a
+//!   device that its registered identity vouches for, by the key of the
+//!   device. What another identity wrote waits until the user confirms that
+//!   identity. What does not open yet, or comes from a device that this phone
+//!   cannot place, is looked at again for as long as the server keeps it.
+//! - The settings go to the peer's phone in encrypted to-device messages and
+//!   with the request, never into a room or into account data. Each side also
+//!   says which version of the other's settings it has, so a phone that went
+//!   back to an older backup is told again. Of an account that the user
+//!   blocked, this phone notes the settings and nothing else.
+//! - A new phone starts with what the backup says about the rooms. The first
+//!   sync brings those that the account is still in, so once it is over
+//!   ([`Engine::synced`]) the others are over too: a request goes, a chat
+//!   keeps its messages.
 //!
-//! Still to come: messages through the server and the delivery settings,
-//! connections, restoring the registration from peer records, the community
-//! that a request names, and the block list on the server (C2 has no call for
-//! it yet).
+//! Still to come: connections and "hide IP" for one chat, restoring the
+//! registration from peer records, the community that a request names,
+//! recalls, files, reminders, and the block list on the server (C2 has no
+//! call for it yet).
 
 mod calls;
 mod incoming;
 mod jobs;
+mod messages;
 mod peers;
 mod rooms;
 mod state;
 mod tasks;
 
-use std::future::pending;
+use std::future::{pending, ready};
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -73,23 +97,31 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Fuse, FuturesUnordered, StreamExt};
 use futures::{FutureExt, select_biased};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use usir_types::archive::ArchiveChange;
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::SyncItem;
 use usir_types::{
-    Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, NetworkState, Result,
-    Rng, Timestamp, UserId, UsirError,
+    Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, MessageId, NetworkState,
+    Result, Rng, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
 use crate::codes;
+use crate::delivery::DeliveryConfig;
+#[cfg(doc)]
+use crate::delivery::{Delivery, MAX_CONTENT_LEN};
 use crate::events::CommunityRef;
 use jobs::Done;
 use state::Core;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
 
-/// The setting "never through the server" of all direct chats, a boolean.
+/// The setting "never through the server" of the direct chats that have no
+/// choice of their own, a boolean.
 pub const NEVER_SERVER: &str = "dm.never_server";
+/// The same for "hide IP".
+pub const HIDE_IP: &str = "dm.hide_ip";
 
 /// What the engine works with.
 #[derive(Clone)]
@@ -106,6 +138,9 @@ pub struct Deps {
     pub rng: Arc<dyn Rng>,
     /// The state of the network.
     pub connectivity: Arc<dyn Connectivity>,
+    /// The values of the delivery protocol; how long the homeserver keeps
+    /// messages is in its `server_info`.
+    pub delivery: DeliveryConfig,
 }
 
 /// What [`Engine::start_chat`] sends.
@@ -145,8 +180,26 @@ pub struct ChatView {
     pub blocked: bool,
     /// What the user should know, in the order of [`ChatAlert`].
     pub alerts: Vec<ChatAlert>,
+    /// How its messages go.
+    pub settings: ChatSettings,
     /// The time of the last activity.
     pub last_activity: Timestamp,
+}
+
+/// The delivery settings of a chat. Either side alone can keep its messages
+/// off the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSettings {
+    /// The chat's own choice for "never through the server"; `None` follows
+    /// the default.
+    pub never_server: Option<bool>,
+    /// Whether it is on, by that choice or by the default.
+    pub never_server_on: bool,
+    /// Whether "hide IP" is on.
+    pub hide_ip_on: bool,
+    /// Whether the peer has "never through the server" on; `None` until its
+    /// phone told, and nothing goes through the server before.
+    pub peer_never_server: Option<bool>,
 }
 
 /// A change of the direct chats ([`Engine::chats`]).
@@ -204,6 +257,14 @@ enum Command {
     Decline(ConversationId, Reply<()>),
     Delete(ConversationId, Reply<()>),
     CheckPeer(ConversationId, Reply<()>),
+    Send {
+        chat: ConversationId,
+        content: Map<String, Value>,
+        reply_to: Option<MessageId>,
+        reply: Reply<MessageId>,
+    },
+    MarkRead(ConversationId, Reply<()>),
+    SetNeverServer(ConversationId, Option<bool>, Reply<()>),
     Block {
         user: UserId,
         name: Option<String>,
@@ -221,6 +282,7 @@ enum Command {
 #[derive(Clone)]
 pub struct Engine {
     commands: mpsc::UnboundedSender<Command>,
+    syncs: mpsc::UnboundedSender<()>,
 }
 
 impl Engine {
@@ -230,15 +292,28 @@ impl Engine {
     pub fn new(deps: Deps) -> Result<(Self, Runner)> {
         let session = deps.matrix.session().ok_or_else(UsirError::no_session)?;
         let (commands, received) = mpsc::unbounded();
+        let (syncs, synced) = mpsc::unbounded();
         let runner = Runner {
             commands: received,
+            settings: settings_changes(deps.archive.as_ref()).fuse(),
             items: deps.matrix.subscribe().fuse(),
+            syncs: synced,
             identity: deps.identity.subscribe().fuse(),
             network: deps.connectivity.subscribe().fuse(),
             jobs: FuturesUnordered::new(),
             core: Core::new(deps, session),
         };
-        Ok((Self { commands }, runner))
+        Ok((Self { commands, syncs }, runner))
+    }
+
+    /// A sync of this device is over. The app says so after each one
+    /// ([`MatrixGateway::sync_once`]), also when it brought nothing: only
+    /// then does the engine know that a room which the device does not have
+    /// is one that the account is out of, and that the list of a peer's
+    /// devices is a new one.
+    pub fn synced(&self) {
+        // Without a runner there is nothing to do.
+        let _ = self.syncs.unbounded_send(());
     }
 
     async fn call<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T> {
@@ -295,6 +370,46 @@ impl Engine {
         self.call(|reply| Command::CheckPeer(chat.clone(), reply)).await
     }
 
+    /// Sends a message in an active chat: `content` is a Matrix message
+    /// content of at most [`MAX_CONTENT_LEN`], `reply_to` the message it
+    /// answers. Gives its ID once the archive has it, and from then on it
+    /// goes as soon as there is a way; [`Delivery::outgoing_key`] names the
+    /// record that says how far it is.
+    ///
+    /// Fails, with nothing sent or kept, with `USIR_CLIENT_NOT_FOUND`, with
+    /// [`codes::WRONG_STATE`] for a chat that is not active, with
+    /// [`codes::PEER_BLOCKED`], and with `USIR_CLIENT_INVALID_INPUT` for
+    /// content that is no message, that is too long, or of which the server
+    /// could read something.
+    pub async fn send(
+        &self,
+        chat: &ConversationId,
+        content: Map<String, Value>,
+        reply_to: Option<MessageId>,
+    ) -> Result<MessageId> {
+        self.call(|reply| Command::Send {
+            chat: chat.clone(),
+            content,
+            reply_to,
+            reply,
+        })
+        .await
+    }
+
+    /// The user has seen the messages of a chat: none is unread.
+    pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
+        self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
+    }
+
+    /// Sets the chat's own "never through the server", or with `None` has it
+    /// follow the default. It holds for this phone at once, except for a
+    /// message that is on its way to the server right now; the peer's phone
+    /// learns it in an encrypted message.
+    pub async fn set_never_server(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
+        self.call(|reply| Command::SetNeverServer(chat.clone(), choice, reply))
+            .await
+    }
+
     /// Blocks an account; does nothing when it is blocked. `name` and
     /// `shown` are for [`Block`]. Fails with `USIR_CLIENT_INVALID_INPUT` for
     /// this account itself.
@@ -338,6 +453,18 @@ impl Engine {
     }
 }
 
+/// Something for every change of the default delivery settings.
+fn settings_changes(archive: &dyn Archive) -> BoxStream<'static, ()> {
+    let is_ours = |change: &ArchiveChange| match change {
+        ArchiveChange::SettingChanged { key } => key == NEVER_SERVER || key == HIDE_IP,
+        _ => false,
+    };
+    let changes = archive.changes();
+    changes
+        .filter_map(move |changes| ready(changes.iter().any(is_ours).then_some(())))
+        .boxed()
+}
+
 /// A step at work.
 type Job = BoxFuture<'static, Done>;
 
@@ -345,17 +472,22 @@ type Job = BoxFuture<'static, Done>;
 pub struct Runner {
     core: Core,
     commands: mpsc::UnboundedReceiver<Command>,
+    settings: Fuse<BoxStream<'static, ()>>,
     items: Fuse<BoxStream<'static, SyncItem>>,
+    syncs: mpsc::UnboundedReceiver<()>,
     identity: Fuse<BoxStream<'static, IdentityEvent>>,
     network: Fuse<BoxStream<'static, NetworkState>>,
     jobs: FuturesUnordered<Job>,
 }
 
 enum Input {
+    /// The default delivery settings changed.
+    Settings,
     Command(Command),
     Done(Done),
     Identity(IdentityEvent),
     Item(SyncItem),
+    Synced,
     Network(NetworkState),
     /// A task is due, or saving is tried again.
     Due,
@@ -371,14 +503,26 @@ impl Runner {
         loop {
             self.core.settle().await;
             self.jobs.extend(self.core.start_jobs());
-            match self.next().await {
+            match self.next_of_concern().await {
+                Input::Settings => self.core.defaults_due = true,
                 Input::Command(command) => self.core.on_command(command).await,
                 Input::Done(done) => self.core.on_done(done).await,
                 Input::Identity(event) => self.core.on_identity(event).await,
                 Input::Item(item) => self.core.on_item(item).await,
+                Input::Synced => self.core.on_synced().await,
                 Input::Network(state) => self.core.on_network(state),
                 Input::Due => {}
                 Input::Closed => return Ok(()),
+            }
+        }
+    }
+
+    /// The next input, without the sync items that change nothing here.
+    async fn next_of_concern(&mut self) -> Input {
+        loop {
+            match self.next().await {
+                Input::Item(item) if !self.core.concerns(&item) => {}
+                input => return input,
             }
         }
     }
@@ -398,9 +542,13 @@ impl Runner {
         select_biased! {
             // First, so that a call finds what the user confirmed before it.
             event = self.identity.select_next_some() => Input::Identity(event),
+            // Before the message that the user sends right after it.
+            () = self.settings.select_next_some() => Input::Settings,
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
             done = self.jobs.select_next_some() => Input::Done(done),
             item = self.items.select_next_some() => Input::Item(item),
+            // After the items that the sync brought.
+            () = self.syncs.select_next_some() => Input::Synced,
             state = self.network.select_next_some() => Input::Network(state),
             () = due => Input::Due,
         }

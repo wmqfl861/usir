@@ -18,8 +18,11 @@
 //!   channel closed before the receipt, the post failed, the server dropped it
 //!   after its retention period, or the phone restarted before the channel or
 //!   the post confirmed it.
+//! - The server gets one message at a time, and the next one once it took
+//!   this one: the room has them in their order, and those that still wait
+//!   can go on a channel that opens, unseen by the server.
 //! - Receipts go back on the channel when it is open, otherwise as an
-//!   encrypted to-device message if the server may be used, otherwise with
+//!   encrypted to-device message once the server may be used, otherwise with
 //!   the summary of the next channel.
 //! - On every channel set-up both sides send a summary (in `Hello`). When the
 //!   peer shows up again (a channel, or anything from it through the server)
@@ -47,13 +50,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::{MessageRecord, Mutation};
-use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{ConversationId, DeviceId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
 
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
 pub use wire::{IncomingMsg, ack_content, ack_from_content};
 
-use crate::frame::{self, Ack, Body, Summary};
+use crate::frame::{Ack, Body, Summary};
 use wire::{MAX_JSON_INT, check_content, check_reply_to, dm_fields, msg_frame, room_content};
 
 /// The module name of the archive records of direct chats.
@@ -64,6 +66,14 @@ pub const MSG: &str = "org.usir.dm.msg";
 
 /// The key in [`MSG`] that carries the delivery fields.
 pub const DM_KEY: &str = "org.usir.dm";
+
+/// The longest content of a message, as JSON: 40 KiB. With the delivery
+/// fields it fits in one frame ([`MAX_FRAME_LEN`]), and encrypted in one
+/// room event, for which Matrix allows 65,536 bytes: whatever path a message
+/// takes, it can still take the others.
+///
+/// [`MAX_FRAME_LEN`]: usir_types::transport::MAX_FRAME_LEN
+pub const MAX_CONTENT_LEN: usize = 40 * 1024;
 
 /// The tunable values of the protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +165,17 @@ pub enum OutgoingState {
     Delivered,
 }
 
+/// A message on its way to the server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Post {
+    /// The message.
+    pub id: MessageId,
+    /// Names this post in the report.
+    pub attempt: u64,
+    /// The decrypted content of the room event.
+    pub content: Value,
+}
+
 /// What a [`Step`] asks the caller to do, after committing its mutations.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -165,17 +186,13 @@ pub enum Action {
     Hello(Summary),
     /// Post this content (`org.usir.dm.msg`) to the direct-chat room, then
     /// report the outcome with [`Delivery::server_sent`] or
-    /// [`Delivery::server_send_failed`].
-    Post {
-        /// The message.
-        id: MessageId,
-        /// Names this post in the report.
-        attempt: u64,
-        /// The decrypted content of the room event.
-        content: Value,
-    },
+    /// [`Delivery::server_send_failed`]. There is one post at a time, which
+    /// [`Delivery::posting`] gives as well.
+    Post(Post),
     /// Send this receipt to the peer's device as the encrypted to-device
-    /// message `org.usir.dm.ack`.
+    /// message `org.usir.dm.ack`, then report it with
+    /// [`Delivery::receipt_sent`]. Until then [`Delivery::owed_receipt`]
+    /// gives it as well.
     SendAck(Value),
 }
 
@@ -209,6 +226,9 @@ struct State {
     peer_device: Option<DeviceId>,
     peer_epoch: Option<u64>,
     received: SeqSet,
+    /// The peer does not have the receipt for all of that yet.
+    #[serde(default)]
+    owes_receipt: bool,
     /// This phone's messages that the peer has not confirmed, in sending
     /// order.
     outgoing: Vec<Outgoing>,
@@ -257,7 +277,7 @@ struct Channel {
 }
 
 /// The delivery state of one direct chat on this phone.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Delivery {
     chat: Chat,
     config: DeliveryConfig,
@@ -284,6 +304,7 @@ impl Delivery {
             peer_device: None,
             peer_epoch: None,
             received: SeqSet::default(),
+            owes_receipt: false,
             outgoing: Vec::new(),
             channels: 0,
             posts: 0,
@@ -376,6 +397,58 @@ impl Delivery {
         self.channel.map(|c| c.path)
     }
 
+    /// Whether messages may go through the server
+    /// ([`Delivery::set_server_allowed`]).
+    pub fn is_server_allowed(&self) -> bool {
+        self.server_allowed
+    }
+
+    /// The peer's current device ([`Delivery::set_peer_device`]).
+    pub fn peer_device(&self) -> Option<&DeviceId> {
+        self.state.peer_device.as_ref()
+    }
+
+    /// The message that the server is to take now and has not taken yet; the
+    /// others wait for it.
+    pub fn posting(&self) -> Option<Post> {
+        self.state.outgoing.iter().find_map(|message| match message.slot {
+            Slot::Posting(attempt) => Some(Post {
+                id: message.id.clone(),
+                attempt,
+                content: room_content(message),
+            }),
+            _ => None,
+        })
+    }
+
+    /// The receipt that has to go through the server, as the content of
+    /// `org.usir.dm.ack`; `None` when none is due or another path has it.
+    pub fn owed_receipt(&self) -> Option<Value> {
+        let through_server = self.server_allowed && self.channel.is_none() && !self.state.hold;
+        if self.state.owes_receipt && through_server {
+            self.receipt()
+        } else {
+            None
+        }
+    }
+
+    /// The receipt for what this phone received up to now; `None` before the
+    /// first message of the peer.
+    fn receipt(&self) -> Option<Value> {
+        let ack = self.state.received.to_ack(self.state.peer_epoch?);
+        Some(ack_content(&self.chat.room_id, &ack))
+    }
+
+    /// When [`Delivery::check_retention`] next finds something.
+    pub fn next_expiry(&self) -> Option<Timestamp> {
+        let on_server = self.state.outgoing.iter().filter(|m| m.slot == Slot::OnServer);
+        let kept = self.config.server_retention + Duration::from_millis(1);
+        on_server
+            .filter_map(|m| m.posted)
+            .min()
+            .map(|posted| posted.saturating_add(kept))
+    }
+
     /// The messages of this phone that the peer has not confirmed, oldest
     /// first, with their status.
     pub fn unconfirmed(&self) -> Vec<(MessageId, OutgoingStatus)> {
@@ -396,9 +469,9 @@ impl Delivery {
     }
 
     /// Sends a message: `content` is a Matrix message content (`msgtype` one
-    /// of C4 and a `body`) that fits in one frame. It goes out on the open
-    /// channel, otherwise through the server if allowed, otherwise it waits.
-    /// Fails with `USIR_CLIENT_INVALID_INPUT` for other content.
+    /// of C4 and a `body`) of at most [`MAX_CONTENT_LEN`]. It goes out on the
+    /// open channel, otherwise through the server if allowed, otherwise it
+    /// waits. Fails with `USIR_CLIENT_INVALID_INPUT` for other content.
     pub fn send(
         &mut self,
         content: Map<String, Value>,
@@ -408,6 +481,9 @@ impl Delivery {
     ) -> Result<(MessageId, Step)> {
         check_content(&content)?;
         check_reply_to(reply_to.as_ref())?;
+        if serde_json::to_vec(&content).map_or(usize::MAX, |json| json.len()) > MAX_CONTENT_LEN {
+            return Err(UsirError::invalid_input("the message is too long"));
+        }
         let clock = millis(now).max(self.state.clock + 1);
         let id = MessageId::generate(timestamp(clock), rng);
         let message = Outgoing {
@@ -421,9 +497,6 @@ impl Delivery {
             paths: BTreeSet::new(),
             posted: None,
         };
-        if frame::encode(Body::Msg(msg_frame(&message))).len() > MAX_FRAME_LEN {
-            return Err(UsirError::invalid_input("the message does not fit in one frame"));
-        }
         self.state.clock = clock;
         self.state.next_seq += 1;
         let mut step = Step::default();
@@ -454,6 +527,8 @@ impl Delivery {
             path,
             peer_summary: false,
         });
+        // The summary is a receipt too.
+        self.state.owes_receipt = false;
         let mut step = Step::default();
         step.actions.push(Action::Hello(self.summary()));
         self.flush(&mut step, true);
@@ -488,10 +563,18 @@ impl Delivery {
     }
 
     /// Whether messages may go through the server now: both sides' transport
-    /// settings allow it. Waiting messages go when it becomes allowed.
+    /// settings allow it. Waiting messages and the receipt that is due go
+    /// when it becomes allowed. A post that is under way when it no longer is
+    /// ends as it does; report one that has not begun as failed.
     pub fn set_server_allowed(&mut self, allowed: bool) -> Step {
         self.server_allowed = allowed;
-        self.retry()
+        let mut step = Step::default();
+        if self.state.owes_receipt {
+            self.push_ack(&mut step);
+        }
+        self.flush(&mut step, false);
+        self.finish(&mut step);
+        step
     }
 
     /// Sends what waits on the best path there is. Call it after a failed
@@ -512,24 +595,32 @@ impl Delivery {
         step
     }
 
-    /// The post `attempt` of `id` completed. If the peer's summary already
-    /// came on the open channel, it did not have this copy: the message goes
-    /// on the channel too, as for the messages on the server when the summary
-    /// came ([`Delivery::on_summary`]).
+    /// The post `attempt` of `id` completed; the next one follows. If the
+    /// peer's summary already came on the open channel, it did not have this
+    /// copy: the message goes on the channel too, as for the messages on the
+    /// server when the summary came ([`Delivery::on_summary`]).
     pub fn server_sent(&mut self, id: &MessageId, attempt: u64, now: Timestamp) -> Step {
         let mut step = Step::default();
-        let mut resend = false;
         if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id)
             && message.slot == Slot::Posting(attempt)
         {
-            resend = !self.state.hold && self.channel.is_some_and(|channel| channel.peer_summary);
+            let resend = !self.state.hold && self.channel.is_some_and(|channel| channel.peer_summary);
             message.slot = if resend { Slot::Pending } else { Slot::OnServer };
             message.posted = Some(now);
             self.touched.insert(message.id.clone());
-        }
-        if resend {
             self.flush(&mut step, false);
         }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The receipt `content` went to the server. What came in since still
+    /// needs one.
+    pub fn receipt_sent(&mut self, content: &Value) -> Step {
+        if self.receipt().as_ref() == Some(content) {
+            self.state.owes_receipt = false;
+        }
+        let mut step = Step::default();
         self.finish(&mut step);
         step
     }
@@ -801,53 +892,48 @@ impl Delivery {
     /// Sends what waits on the best path there is. With `resume`, also what
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
-        if self.state.hold {
+        if self.state.hold || (self.channel.is_none() && !self.server_allowed) {
             return;
         }
-        for message in &mut self.state.outgoing {
-            let waiting = match message.slot {
-                Slot::Pending => true,
-                Slot::NotReceived => resume,
-                Slot::Posting(_) | Slot::OnChannel(_) | Slot::OnServer => false,
-            };
-            if !waiting {
-                continue;
+        if resume {
+            for message in &mut self.state.outgoing {
+                if message.slot == Slot::NotReceived {
+                    message.slot = Slot::Pending;
+                    self.touched.insert(message.id.clone());
+                }
             }
-            if let Some(channel) = self.channel {
+        }
+        let posting = self.posting().is_some();
+        let mut waiting = self.state.outgoing.iter_mut().filter(|m| m.slot == Slot::Pending);
+        if let Some(channel) = self.channel {
+            for message in waiting {
                 message.slot = Slot::OnChannel(channel.id);
                 message.paths.insert(channel.path);
+                self.touched.insert(message.id.clone());
                 step.actions.push(Action::Frame(Body::Msg(msg_frame(message))));
-            } else if self.server_allowed {
-                self.state.posts += 1;
-                message.slot = Slot::Posting(self.state.posts);
-                message.paths.insert(Path::Server);
-                step.actions.push(Action::Post {
-                    id: message.id.clone(),
-                    attempt: self.state.posts,
-                    content: room_content(message),
-                });
-            } else {
-                continue;
             }
+        } else if !posting && let Some(message) = waiting.next() {
+            self.state.posts += 1;
+            message.slot = Slot::Posting(self.state.posts);
+            message.paths.insert(Path::Server);
             self.touched.insert(message.id.clone());
+            step.actions.extend(self.posting().map(Action::Post));
         }
     }
 
-    /// Confirms what this phone received of the peer's current epoch.
-    fn push_ack(&self, step: &mut Step) {
+    /// Confirms what this phone received of the peer's current epoch, now or
+    /// once there is a path.
+    fn push_ack(&mut self, step: &mut Step) {
         let Some(epoch) = self.state.peer_epoch else {
             return;
         };
-        if self.state.hold {
-            return;
-        }
-        let ack = self.state.received.to_ack(epoch);
-        if self.channel.is_some() {
+        let on_channel = self.channel.is_some() && !self.state.hold;
+        self.state.owes_receipt = !on_channel;
+        if on_channel {
+            let ack = self.state.received.to_ack(epoch);
             step.actions.push(Action::Frame(Body::Ack(ack)));
-        } else if self.server_allowed {
-            step.actions
-                .push(Action::SendAck(ack_content(&self.chat.room_id, &ack)));
         }
+        step.actions.extend(self.owed_receipt().map(Action::SendAck));
     }
 
     /// Every step ends by rewriting the status records it changed and saving
