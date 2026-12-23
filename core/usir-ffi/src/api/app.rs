@@ -348,7 +348,8 @@ pub struct UsirApp {
 }
 
 impl UsirApp {
-    /// Opens the core library. Fails if the data directory does not exist.
+    /// Opens the core library. Fails if the data directory does not exist,
+    /// and on Android if the library was loaded without its Kotlin side.
     ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
     /// process holds the archive, and with `USIR_ARCHIVE_STORAGE_FULL`
@@ -358,6 +359,7 @@ impl UsirApp {
     /// opened at all is no failure of this
     /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
+        usir_platform::check_ready()?;
         if !Path::new(&host.data_dir).is_dir() {
             return Err(UsirError::invalid_input("the data directory does not exist"));
         }

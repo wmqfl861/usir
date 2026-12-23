@@ -5,9 +5,11 @@
 # G0, and a failure on main opens an issue for the integration on-call.
 #
 #   android  on an x86_64 emulator with KVM the self-check of the core
-#            library and the smoke test of the app on the mock core
-#            (app/integration_test/), then release packages for arm64-v8a
-#            and x86_64
+#            library, the smoke test of the app on the mock core
+#            (app/integration_test/) and requests to HTTPS servers with good
+#            and bad certificates (tests/e2e/wp9/), then release packages for
+#            arm64-v8a and x86_64 and a check that nothing was stripped from
+#            them that the core library needs
 #   ios      the self-check and the smoke test on an Apple silicon simulator
 #            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
 #            the simulator package, then an unsigned release build for
@@ -45,6 +47,7 @@ on:
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
       - tools/ci/app_licenses.py
+      - tests/e2e/wp9/**
   workflow_dispatch:
     inputs:
       platform:
@@ -128,9 +131,13 @@ jobs:
         timeout-minutes: 45
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: HTTPS test on the emulator
+        # The last one on the emulator: it adds certificate authorities.
+        timeout-minutes: 45
+        run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
@@ -141,6 +148,7 @@ jobs:
           path: |
             ${{ runner.temp }}/selfcheck.log
             ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/https.log
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7
@@ -166,6 +174,9 @@ jobs:
             echo "$lib: $(du -h "$lib" | cut -f1)"
             "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
           done
+      - name: what the core library needs in the packages
+        timeout-minutes: 5
+        run: app/android/check_release.sh app/build/app/outputs/flutter-apk/app-*-release.apk
       - uses: actions/upload-artifact@v6
         with:
           name: android-packages
