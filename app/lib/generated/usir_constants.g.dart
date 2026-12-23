@@ -31,10 +31,12 @@ abstract final class UsirConstants {
   static const String appId = 'org.usir.app';
 
   /// Where homeservers send the push signals for the app: the project's push gateway, for self-hosted servers too (ADR 0012). A placeholder.
-  static const String pushGatewayUrl = 'https://push.usir.example/_matrix/push/v1/notify';
+  static const String pushGatewayUrl =
+      'https://push.usir.example/_matrix/push/v1/notify';
 
   /// VAPID public key of the push gateway, to which the web push addresses of Android phones are bound; install.sh prints it. A placeholder.
-  static const String pushVapidPublicKey = 'BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY';
+  static const String pushVapidPublicKey =
+      'BPLACEHOLDER-not-the-key-of-the-gateway-0000agjfZwMV8bAhFtzAIZyhwqtcdUkwcmN1rN4LUKTgrSY';
 
   /// Hosts of the web push services that the push gateway sends to; it drops what is for any other (install.sh --push-endpoints).
   static const List<String> pushServices = <String>[

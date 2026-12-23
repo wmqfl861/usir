@@ -151,6 +151,16 @@ def render_python(constants: list[Constant]) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+# Where `dart format` breaks a line, so that its check passes on the generated files.
+DART_WIDTH = 80
+
+
+def _dart_string(name: str, value: str) -> str:
+    head = f"  static const String {name} ="
+    line = f"{head} '{value}';"
+    return line if len(line) <= DART_WIDTH else f"{head}\n      '{value}';"
+
+
 def render_dart(constants: list[Constant]) -> str:
     lines = [
         f"// {SPDX}",
@@ -164,11 +174,14 @@ def render_dart(constants: list[Constant]) -> str:
             lines.append("")
         lines.append(f"  /// {c.doc}")
         if c.is_list:
-            lines.append(f"  static const List<String> {_camel(c.name)} = <String>[")
-            lines.extend(f"    '{v}'," for v in c.value)
-            lines.append("  ];")
+            head = f"  static const List<String> {_camel(c.name)} = <String>["
+            line = head + ", ".join(f"'{v}'" for v in c.value) + "];"
+            if len(line) <= DART_WIDTH:
+                lines.append(line)
+            else:
+                lines += [head, *(f"    '{v}'," for v in c.value), "  ];"]
         else:
-            lines.append(f"  static const String {_camel(c.name)} = '{c.value}';")
+            lines.append(_dart_string(_camel(c.name), c.value))
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -386,10 +399,7 @@ def render_errors_dart(errors: list[ErrorCode]) -> str:
     lines = [f"// {SPDX}", f"// {GENERATED_ERRORS}", "", f"/// {SUMMARY_ERRORS}", "abstract final class UsirErrorCodes {"]
     for err in errors:
         lines.append(f"  /// {_doc(err)}")
-        line = f"  static const String {_dart_name(err.code)} = '{err.code}';"
-        if len(line) > 80:  # wrap the way `dart format` does
-            line = f"  static const String {_dart_name(err.code)} =\n      '{err.code}';"
-        lines.append(line)
+        lines.append(_dart_string(_dart_name(err.code), err.code))
         lines.append("")
     lines.append("  /// Every registered error code, sorted.")
     lines.append("  static const List<String> all = <String>[")

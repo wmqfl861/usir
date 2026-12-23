@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import gen_constants
-from gen_constants import Constant, ConstantsError, generate, load, render_rust
+from gen_constants import Constant, ConstantsError, generate, load, render_dart, render_rust
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,7 +21,7 @@ def test_every_language_gets_every_constant() -> None:
     for c in constants:
         assert f"pub const {c.name.upper()}" in rust
         assert f"{c.name.upper()}: Final" in python
-        assert f" {gen_constants._camel(c.name)} = " in dart
+        assert f" {gen_constants._camel(c.name)} =" in dart
         assert f"export const {c.name.upper()}" in ts
     for text in outputs.values():
         assert "SPDX-License-Identifier: AGPL-3.0-only" in text.splitlines()[0]
@@ -46,6 +46,21 @@ def test_long_values_in_rust_are_broken_like_rustfmt_does() -> None:
     assert f'pub const LONG: &str =\n    "{"b" * 100}";\n' in rust
     assert f'pub const FEW: &[&str] = &["{"c" * 33}", "{"d" * 33}"];\n' in rust
     assert f'pub const MANY: &[&str] = &[\n    "{"e" * 34}",\n    "{"f" * 33}",\n];\n' in rust
+
+
+def test_long_values_in_dart_are_broken_like_its_formatter_does() -> None:
+    dart = render_dart(
+        [
+            Constant(name="a_full_line", value="b" * 43, doc="80 columns."),
+            Constant(name="a_long_line", value="c" * 44, doc="One more."),
+            Constant(name="few", value=("d" * 14, "e" * 15), doc="80 columns."),
+            Constant(name="many", value=("f" * 14, "g" * 15), doc="One more."),
+        ]
+    )
+    assert f"  static const String aFullLine = '{'b' * 43}';\n" in dart
+    assert f"  static const String aLongLine =\n      '{'c' * 44}';\n" in dart
+    assert f"  static const List<String> few = <String>['{'d' * 14}', '{'e' * 15}'];\n" in dart
+    assert f"  static const List<String> many = <String>[\n    '{'f' * 14}',\n    '{'g' * 15}',\n  ];\n" in dart
 
 
 @pytest.mark.parametrize(
