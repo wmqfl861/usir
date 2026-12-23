@@ -207,9 +207,6 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesStartMalformed => '这个链接不完整或者有错，请对方重新复制一次。';
 
   @override
-  String get messagesStartCommunity => '这是社群的链接，不是一个人的。请到“社群”页打开它。';
-
-  @override
   String get messagesStartSelf => '这是你自己的账号。';
 
   @override

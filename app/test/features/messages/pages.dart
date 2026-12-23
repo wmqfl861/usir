@@ -4,21 +4,17 @@
 
 import 'dart:async';
 
-import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
-import 'package:usir_app/shell/navigation.dart';
-import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/page_goldens.dart';
-import '../../support/taps.dart';
 
+export '../../support/opened_page.dart';
 export '../../support/taps.dart';
 
 /// The account in these tests.
@@ -103,49 +99,6 @@ ChatRequest requestOf({String? note, String? community}) => ChatRequest(
       .subtract(const Duration(hours: 1))
       .millisecondsSinceEpoch,
 );
-
-/// Shows [page] of the app in Chinese, on top of another page, at
-/// [pictureTime].
-Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
-    withClock(Clock.fixed(pictureTime), () async {
-      await tester.pumpWidget(
-        UsirShell(
-          // A new state every time.
-          key: UniqueKey(),
-          core: core,
-          locale: const Locale('zh'),
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => Center(
-                child: TextButton(
-                  onPressed: () => openPage<void>(context, page),
-                  child: const Text('below'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('below'));
-      await settle(tester);
-    });
-
-/// The page below the one that [pumpPage] shows: it is there once that one
-/// is closed.
-final belowPage = find.text('below');
-
-/// Finds widgets by how the text of their key starts, where the mock core
-/// numbers the rest as it likes.
-Finder keyStarting(String start) => find.byWidgetPredicate(
-  (widget) => switch (widget.key) {
-    ValueKey<String>(:final value) => value.startsWith(start),
-    _ => false,
-  },
-);
-
-/// The button of a question that agrees, and the one that does not.
-final agree = key('dialog.confirm');
-final refuse = find.text('取消');
 
 /// The settings of the chat [chatId] as they are now.
 Future<ChatSettings> settingsOf(

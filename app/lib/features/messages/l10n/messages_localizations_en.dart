@@ -235,10 +235,6 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
       'This link is incomplete or not right. Ask them to copy it again.';
 
   @override
-  String get messagesStartCommunity =>
-      'This link is of a community, not of a person. Open it on the Communities page.';
-
-  @override
   String get messagesStartSelf => 'This is your own account.';
 
   @override

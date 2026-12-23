@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 
 import '../generated/api/communities.dart';
 import '../generated/api/community.dart';
+import '../generated/api/conversation.dart';
 import '../mock/mock_communities.dart';
 import '../mock/mock_community.dart';
 import 'demo_directory.dart';
@@ -27,7 +28,8 @@ enum DemoCommunity {
   reading('城南读书会'),
 
   /// Everyone is muted, the account by name as well, and the community's
-  /// server cannot be reached.
+  /// server cannot be reached. Its notifications are off, except where
+  /// somebody mentions the account.
   games('桌游之夜', server: 'community.example'),
 
   /// Joined without the earlier messages.
@@ -87,7 +89,11 @@ List<MockCommunity> demoCommunities() => [
   _reading(),
   _games(),
   _film(),
-  _outside(DemoCommunity.invited, const CommunityState.invited()),
+  _outside(
+    DemoCommunity.invited,
+    const CommunityState.invited(),
+    description: '工作日晚上八点，体育场东门集合，配速不限。',
+  ),
   _outside(DemoCommunity.applied, const CommunityState.applied()),
   _outside(
     DemoCommunity.rejected,
@@ -98,17 +104,20 @@ List<MockCommunity> demoCommunities() => [
     DemoCommunity.removed,
     const CommunityState.removed(byOperator: false),
     reason: '连续三个月没有参加活动。',
+    wasIn: true,
   ),
   _outside(
     DemoCommunity.removedByOperator,
     const CommunityState.removed(byOperator: true),
+    wasIn: true,
   ),
   _outside(
     DemoCommunity.banned,
     const CommunityState.banned(byOperator: false),
     reason: '多次发布广告。',
+    wasIn: true,
   ),
-  _outside(DemoCommunity.left, const CommunityState.left()),
+  _outside(DemoCommunity.left, const CommunityState.left(), wasIn: true),
   _outside(
     DemoCommunity.joinUndone,
     const CommunityState.joinUndone(limit: JoinLimit.members, max: 5000),
@@ -116,6 +125,7 @@ List<MockCommunity> demoCommunities() => [
   _outside(
     DemoCommunity.dissolved,
     CommunityState.dissolved(atMs: demoTime(const Duration(days: 60))),
+    wasIn: true,
   ),
 ];
 
@@ -289,6 +299,7 @@ MockCommunity _games() => _community(
     _channel(DemoCommunity.games, 'files', '群文件', 2),
   ],
   muted: true,
+  notifications: const MuteState(muted: true, mentions: true),
   hints: [
     const CommunityHint.serverUnreachable(),
     const CommunityHint.mutedAll(),
@@ -364,6 +375,7 @@ MockCommunity _community(
   String? question,
   DirectoryListing? listing,
   bool muted = false,
+  MuteState? notifications,
   bool historyVisible = true,
   List<CommunityHint> hints = const [],
   required List<MemberEntry> members,
@@ -394,6 +406,7 @@ MockCommunity _community(
       CommunityHint.retention(days: MockCommunity.retentionDays.byDefault),
       ...hints,
     ],
+    mute: notifications,
   ),
   userId: DemoPerson.me.id,
   members: members..sort(_byRoleAndName),
@@ -403,22 +416,43 @@ MockCommunity _community(
   clock: _now,
 );
 
-/// A community the account is not in, or not any more.
+/// A community the account is not in, or not any more. [wasIn] says that it
+/// was, so that the phone knows the channels.
 MockCommunity _outside(
   DemoCommunity which,
   CommunityState state, {
+  String? description,
   String? reason,
+  bool wasIn = false,
 }) => MockCommunity(
   CommunityView(
     communityId: which.id,
     serverName: which.server,
     name: which.title,
+    description: description,
     state: state,
-    sinceMs: demoTime(Duration(days: 2 * which.index)),
+    sinceMs: switch (state) {
+      CommunityState_Dissolved(:final atMs) => atMs,
+      _ => demoTime(Duration(days: which.index)),
+    },
     reason: reason,
     role: CommunityRole.member,
     joinMode: JoinMode.approval,
-    channels: const [],
+    channels: [
+      if (wasIn)
+        for (final (order, (key, name)) in const [
+          ('announcements', '群公告'),
+          ('general', '综合聊天'),
+          ('files', '群文件'),
+        ].indexed)
+          _channel(
+            which,
+            key,
+            name,
+            order,
+            access: const ChannelAccess.notJoined(),
+          ),
+    ],
     unread: 0,
     actions: const [],
     applications: 0,

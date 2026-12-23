@@ -12,6 +12,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../communities/preview_page.dart';
 import 'compose_request_page.dart';
 import 'l10n/messages_localizations.dart';
 import 'person_page.dart';
@@ -90,8 +91,9 @@ class _StartChatPageState extends State<StartChatPage> {
         setState(() => _problem = texts.messagesStartSelf);
       case final LinkTarget_User target:
         openPage<void>(context, PersonPage(link: link, target: target));
-      case LinkTarget_Community():
-        setState(() => _problem = texts.messagesStartCommunity);
+      // Not a person, but the user has the link in hand.
+      case final LinkTarget_Community target:
+        openPage<void>(context, CommunityPreviewPage.ofLink(target));
       case LinkTarget_VerifiedInPerson() ||
           LinkTarget_AnotherAccount() ||
           LinkTarget_Migration() ||

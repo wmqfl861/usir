@@ -8,7 +8,6 @@ import '../common/common.dart';
 import '../conversation/message_texts.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
-import 'list_row.dart';
 
 /// One private chat in the list of the Messages page: the peer, the latest
 /// message and how it travelled, what has not been read, and what is wrong.
@@ -39,23 +38,11 @@ class ChatRow extends StatelessWidget {
           : listTime(context, DateTime.fromMillisecondsSinceEpoch(sentAt)),
       line: _line(context),
       badge: chat.muted || chat.unreadCount > 0
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: Gaps.xs,
-              children: [
-                if (chat.muted)
-                  Icon(
-                    Icons.notifications_off_outlined,
-                    size: 16,
-                    color: colors.muted,
-                    semanticLabel: texts.messagesMuted,
-                  ),
-                CountBadge(
-                  count: chat.unreadCount,
-                  quiet: chat.muted,
-                  semanticLabel: texts.messagesUnread(chat.unreadCount),
-                ),
-              ],
+          ? UnreadBadge(
+              count: chat.unreadCount,
+              semanticLabel: texts.messagesUnread(chat.unreadCount),
+              muted: chat.muted,
+              mutedLabel: texts.messagesMuted,
             )
           : null,
       below: [

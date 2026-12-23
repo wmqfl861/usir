@@ -88,7 +88,4 @@ class ScanLocalizationsZh extends ScanLocalizations {
 
   @override
   String get scanWebOpen => '打开网页';
-
-  @override
-  String get scanCommunityTitle => '这是一个社群';
 }

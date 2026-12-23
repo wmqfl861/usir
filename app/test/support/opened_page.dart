@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Opens a page as the app does, for the tests that use it.
+
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/shell/navigation.dart';
+import 'package:usir_app/shell/usir_shell.dart';
+
+import 'page_goldens.dart';
+import 'taps.dart';
+
+/// Shows [page] on [core], in Chinese, opened from another page, so that it
+/// can close. The time stands still at [pictureTime] while it opens.
+Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
+    withClock(Clock.fixed(pictureTime), () async {
+      await tester.pumpWidget(
+        UsirShell(
+          // A new state every time.
+          key: UniqueKey(),
+          core: core,
+          locale: const Locale('zh'),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () => openPage<void>(context, page),
+                  child: const Text('below'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('below'));
+      await settle(tester);
+    });
+
+/// The page below the one that [pumpPage] shows: it is there once that one
+/// is closed.
+final belowPage = find.text('below');
+
+/// Finds widgets by how the text of their key starts, where the mock core
+/// numbers the rest as it likes.
+Finder keyStarting(String start) => find.byWidgetPredicate(
+  (widget) => switch (widget.key) {
+    ValueKey<String>(:final value) => value.startsWith(start),
+    _ => false,
+  },
+);
+
+/// The button of a question that agrees, and the one that does not.
+final agree = key('dialog.confirm');
+final refuse = find.text('取消');
