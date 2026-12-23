@@ -28,7 +28,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
 - **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
 - **账号的状态**：三个底部页面，和下面跟账号有关的页面，把 `AccountBanner`（`lib/features/account/account_banner.dart`）放进 `banner`：账号只能看时按原因说明，点进去可以重新登录；没有网络、连不上服务器时也由它提示，平时什么都不显示。只读时要收起的按钮和选项用 `ReadOnlyValue`。
-- **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
+- **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。要花一阵子的，如导出和清理，用 `UserTask`：它跟着核心库的任务对象，给出进度（画成 `ProgressLine`），可以停下。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
 - **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。
 - **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。
 - **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。扫码用 `CodeScanner(onCode: …)`（`lib/features/scan/code_scanner.dart`），它填满给它的地方，相机不能用时自己说明；扫到的文字原样交给核心库的 `openLink`，带上这一页的入口。测试里用 `systemOf(tester).showCode('…')` 让相机看到一个码。
