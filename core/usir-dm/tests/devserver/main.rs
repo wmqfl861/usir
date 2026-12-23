@@ -177,7 +177,7 @@ fn the_longest_message_goes_through_both_servers() {
         };
         let (rng, now) = (SeededRng::new(1), DevClock.now());
         let mut delivery = Delivery::new(chat, DeliveryConfig::default(), now);
-        let _ = delivery.set_server_allowed(true);
+        let _ = delivery.set_server_use(ServerUse::Everything);
         let empty = text("");
         let length = serde_json::to_vec(&empty).expect("it is JSON").len();
         let body = "x".repeat(MAX_CONTENT_LEN - length);

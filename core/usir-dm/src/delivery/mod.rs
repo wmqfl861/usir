@@ -14,16 +14,19 @@
 //!
 //! - A message goes out on one path at a time: the open channel (direct or
 //!   relayed), otherwise the server if both sides' transport settings allow
-//!   it, otherwise it waits. It is sent again only when that path failed: the
-//!   channel closed before the receipt, the post failed, the server dropped it
-//!   after its retention period, or the phone restarted before the channel or
-//!   the post confirmed it.
+//!   it or this side's alone do not and the user made an exception for the
+//!   message, otherwise it waits. It is sent again only when that path failed:
+//!   the channel closed before the receipt, the post failed, the server
+//!   dropped it after its retention period, or the phone restarted before the
+//!   channel or the post confirmed it.
 //! - The server gets one message at a time, and the next one once it took
 //!   this one: the room has them in their order, and those that still wait
 //!   can go on a channel that opens, unseen by the server.
 //! - Receipts go back on the channel when it is open, otherwise as an
 //!   encrypted to-device message once the server may be used, otherwise with
-//!   the summary of the next channel.
+//!   the summary of the next channel. What came through the server gets its
+//!   receipt there even when a side keeps its messages off it: without one
+//!   the sender would take the message for one that the server dropped.
 //! - On every channel set-up both sides send a summary (in `Hello`). When the
 //!   peer shows up again (a channel, or anything from it through the server)
 //!   what the server dropped is sent again. What is on the server and missing
@@ -99,6 +102,29 @@ impl Default for DeliveryConfig {
     }
 }
 
+/// What of a chat may go through the server now, from the least to the most.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ServerUse {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// The receipt for what came through it. The peer keeps its messages off
+    /// the server, and this side cannot make an exception from that.
+    Receipts,
+    /// That, and the messages that the user made an exception for: this side
+    /// keeps its messages off the server, and the peer does not.
+    Exceptions,
+    /// Everything: neither side keeps its messages off the server.
+    Everything,
+}
+
+impl ServerUse {
+    /// Whether a message may go; `exception` when the user made one for it.
+    pub fn takes(self, exception: bool) -> bool {
+        self == Self::Everything || (self == Self::Exceptions && exception)
+    }
+}
+
 /// The direct chat a [`Delivery`] belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chat {
@@ -165,11 +191,26 @@ pub enum OutgoingState {
     Delivered,
 }
 
+/// One of this phone's messages that the peer has not confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unconfirmed {
+    /// The message.
+    pub id: MessageId,
+    /// Where it is.
+    pub status: OutgoingStatus,
+    /// What the user said to whether this one may go through the server
+    /// although this side keeps its messages off it
+    /// ([`Delivery::set_exception`]).
+    pub exception: Option<bool>,
+}
+
 /// A message on its way to the server.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Post {
     /// The message.
     pub id: MessageId,
+    /// The user made an exception for it.
+    pub exception: bool,
     /// Names this post in the report.
     pub attempt: u64,
     /// The decrypted content of the room event.
@@ -229,6 +270,9 @@ struct State {
     /// The peer does not have the receipt for all of that yet.
     #[serde(default)]
     owes_receipt: bool,
+    /// Some of what it is for came through the server.
+    #[serde(default)]
+    server_brought: bool,
     /// This phone's messages that the peer has not confirmed, in sending
     /// order.
     outgoing: Vec<Outgoing>,
@@ -251,6 +295,15 @@ pub(crate) struct Outgoing {
     paths: BTreeSet<Path>,
     /// When the current server copy was posted.
     posted: Option<Timestamp>,
+    /// [`Unconfirmed::exception`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exception: Option<bool>,
+}
+
+impl Outgoing {
+    fn is_exception(&self) -> bool {
+        self.exception == Some(true)
+    }
 }
 
 /// Where an unconfirmed message is.
@@ -283,7 +336,7 @@ pub struct Delivery {
     config: DeliveryConfig,
     state: State,
     channel: Option<Channel>,
-    server_allowed: bool,
+    server: ServerUse,
     /// The messages whose status record the current step rewrites.
     touched: BTreeSet<MessageId>,
 }
@@ -291,8 +344,8 @@ pub struct Delivery {
 impl Delivery {
     /// A direct chat this phone has no state for: nothing sent or received
     /// yet. Its first epoch is the current time, so that a reinstalled phone
-    /// does not reuse the numbers of its earlier install. Messages go through
-    /// the server only after [`Delivery::set_server_allowed`].
+    /// does not reuse the numbers of its earlier install. Nothing goes through
+    /// the server before [`Delivery::set_server_use`].
     pub fn new(chat: Chat, config: DeliveryConfig, now: Timestamp) -> Self {
         let state = State {
             device: chat.device.clone(),
@@ -305,6 +358,7 @@ impl Delivery {
             peer_epoch: None,
             received: SeqSet::default(),
             owes_receipt: false,
+            server_brought: false,
             outgoing: Vec::new(),
             channels: 0,
             posts: 0,
@@ -344,7 +398,7 @@ impl Delivery {
             config,
             state,
             channel: None,
-            server_allowed: false,
+            server: ServerUse::Nothing,
             touched: BTreeSet::new(),
         }
     }
@@ -397,10 +451,9 @@ impl Delivery {
         self.channel.map(|c| c.path)
     }
 
-    /// Whether messages may go through the server
-    /// ([`Delivery::set_server_allowed`]).
-    pub fn is_server_allowed(&self) -> bool {
-        self.server_allowed
+    /// What may go through the server ([`Delivery::set_server_use`]).
+    pub fn server_use(&self) -> ServerUse {
+        self.server
     }
 
     /// The peer's current device ([`Delivery::set_peer_device`]).
@@ -414,6 +467,7 @@ impl Delivery {
         self.state.outgoing.iter().find_map(|message| match message.slot {
             Slot::Posting(attempt) => Some(Post {
                 id: message.id.clone(),
+                exception: message.is_exception(),
                 attempt,
                 content: room_content(message),
             }),
@@ -424,7 +478,12 @@ impl Delivery {
     /// The receipt that has to go through the server, as the content of
     /// `org.usir.dm.ack`; `None` when none is due or another path has it.
     pub fn owed_receipt(&self) -> Option<Value> {
-        let through_server = self.server_allowed && self.channel.is_none() && !self.state.hold;
+        let least = if self.state.server_brought {
+            ServerUse::Receipts
+        } else {
+            ServerUse::Everything
+        };
+        let through_server = self.server >= least && self.channel.is_none() && !self.state.hold;
         if self.state.owes_receipt && through_server {
             self.receipt()
         } else {
@@ -449,8 +508,11 @@ impl Delivery {
     /// Whether a message waits that only the peer can help on: the server
     /// may not have it, or dropped it.
     pub fn waits_for_peer(&self) -> bool {
-        let mut slots = self.state.outgoing.iter().map(|message| message.slot);
-        slots.any(|slot| slot == Slot::NotReceived || (slot == Slot::Pending && !self.server_allowed))
+        self.state.outgoing.iter().any(|message| match message.slot {
+            Slot::NotReceived => true,
+            Slot::Pending => !self.server.takes(message.is_exception()),
+            Slot::Posting(_) | Slot::OnChannel(_) | Slot::OnServer => false,
+        })
     }
 
     /// When [`Delivery::check_retention`] next finds something.
@@ -464,13 +526,13 @@ impl Delivery {
     }
 
     /// The messages of this phone that the peer has not confirmed, oldest
-    /// first, with their status.
-    pub fn unconfirmed(&self) -> Vec<(MessageId, OutgoingStatus)> {
-        self.state
-            .outgoing
-            .iter()
-            .map(|m| (m.id.clone(), status_of(m)))
-            .collect()
+    /// first.
+    pub fn unconfirmed(&self) -> impl Iterator<Item = Unconfirmed> {
+        self.state.outgoing.iter().map(|message| Unconfirmed {
+            id: message.id.clone(),
+            status: status_of(message),
+            exception: message.exception,
+        })
     }
 
     /// What this phone sent and received, for `Hello` and `Summary` frames.
@@ -510,6 +572,7 @@ impl Delivery {
             slot: Slot::Pending,
             paths: BTreeSet::new(),
             posted: None,
+            exception: None,
         };
         self.state.clock = clock;
         self.state.next_seq += 1;
@@ -579,18 +642,31 @@ impl Delivery {
         }
     }
 
-    /// Whether messages may go through the server now: both sides' transport
-    /// settings allow it. Waiting messages and the receipt that is due go
-    /// when it becomes allowed. A post that is under way when it no longer is
-    /// ends as it does; report one that has not begun as failed.
-    pub fn set_server_allowed(&mut self, allowed: bool) -> Step {
-        self.server_allowed = allowed;
+    /// What may go through the server now, by both sides' transport settings.
+    /// What waited for it goes. A post that is under way when it no longer
+    /// may ends as it does; report one that has not begun as failed.
+    pub fn set_server_use(&mut self, server: ServerUse) -> Step {
+        self.server = server;
         let mut step = Step::default();
         if self.state.owes_receipt {
             self.push_ack(&mut step);
         }
         self.flush(&mut step, false);
         self.finish(&mut step);
+        step
+    }
+
+    /// Whether the user lets this one message go through the server although
+    /// this side keeps its messages off it. Does nothing for one that the
+    /// peer has confirmed. For a post that is under way when the user says no,
+    /// see [`Delivery::set_server_use`].
+    pub fn set_exception(&mut self, id: &MessageId, exception: bool) -> Step {
+        let mut step = Step::default();
+        if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id) {
+            message.exception = Some(exception);
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
         step
     }
 
@@ -636,6 +712,7 @@ impl Delivery {
     pub fn receipt_sent(&mut self, content: &Value) -> Step {
         if self.receipt().as_ref() == Some(content) {
             self.state.owes_receipt = false;
+            self.state.server_brought = false;
         }
         let mut step = Step::default();
         self.finish(&mut step);
@@ -767,6 +844,7 @@ impl Delivery {
             value: Some(Vec::new()),
         });
         if current {
+            self.state.server_brought |= path == Path::Server;
             self.push_ack(&mut step);
             // Anything through the server shows that the peer is online.
             self.flush(&mut step, path == Path::Server);
@@ -902,11 +980,13 @@ impl Delivery {
     /// Sends what waits on the best path there is. With `resume`, also what
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
-        if self.state.hold || (self.channel.is_none() && !self.server_allowed) {
+        if self.state.hold {
             return;
         }
+        let (channel, server) = (self.channel, self.server);
+        let may_go = |message: &&mut Outgoing| channel.is_some() || server.takes(message.is_exception());
         if resume {
-            for message in &mut self.state.outgoing {
+            for message in self.state.outgoing.iter_mut().filter(may_go) {
                 if message.slot == Slot::NotReceived {
                     message.slot = Slot::Pending;
                     self.touched.insert(message.id.clone());
@@ -914,8 +994,9 @@ impl Delivery {
             }
         }
         let posting = self.posting().is_some();
-        let mut waiting = self.state.outgoing.iter_mut().filter(|m| m.slot == Slot::Pending);
-        if let Some(channel) = self.channel {
+        let waiting = self.state.outgoing.iter_mut().filter(|m| m.slot == Slot::Pending);
+        let mut waiting = waiting.filter(may_go);
+        if let Some(channel) = channel {
             for message in waiting {
                 message.slot = Slot::OnChannel(channel.id);
                 message.paths.insert(channel.path);
@@ -939,6 +1020,7 @@ impl Delivery {
         };
         let on_channel = self.channel.is_some();
         self.state.owes_receipt = !on_channel;
+        self.state.server_brought &= !on_channel;
         if on_channel {
             let ack = self.state.received.to_ack(epoch);
             step.actions.push(Action::Frame(Body::Ack(ack)));

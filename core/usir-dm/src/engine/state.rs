@@ -568,8 +568,9 @@ impl Core {
                 remote.find_phones(peer.clone(), registered).boxed()
             }
             Task::Post(id) => {
-                let chat = self.chats.get(id).filter(|_| self.may_use_server(id))?;
                 let post = self.lines.get(id)?.posting()?;
+                let may = self.server_use(id).takes(post.exception);
+                let chat = self.chats.get(id).filter(|_| may)?;
                 remote.post(chat.room_id.clone(), post).boxed()
             }
             Task::SendReceipt(id) => {
