@@ -30,6 +30,8 @@ from harness import (
     Homeserver,
     User,
     WriteLock,
+    back_up,
+    bring_back,
     compose,
     devices,
     invitations,
@@ -473,6 +475,30 @@ def test_whoever_comes_from_the_other_server_has_their_devices_asked_for_anew(
     wait_for("rita's invitation", lambda: theirs in invitations(rita))
     assert rita.join(theirs, hs1.name)[0] == 200
     comes("uma", owner, theirs)
+
+
+def test_a_server_restored_from_a_backup_asks_for_the_devices_of_others_anew(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """Whoever got a new phone since the backup was reported to hs2 before it went back, and
+    hs1 does not say it again."""
+    owner, space_id, _ = community(hs1, stamp)
+    old = new_device(owner)
+    rita = hs2.login(f"rita{stamp}")
+    assert rita.join(space_id, hs1.name)[0] == 200
+    current = (
+        f"SELECT count(*) FROM device_lists_remote_extremeties WHERE user_id = '{owner.user_id}'"
+        " AND user_id NOT IN (SELECT user_id FROM device_lists_remote_resync)"
+    )
+    wait_for(
+        "hs2 to keep a list of the owner's phones",
+        lambda: devices(rita, owner) == {old} and sql(hs2, current) == "1",
+    )
+    back_up(hs2)
+    new = new_device(hs1.login(f"owner{stamp}"))
+    wait_for("hs2 to be told of the new one", lambda: devices(rita, owner) == {old, new})
+    bring_back(hs2)
+    wait_for("rita to see the new one again", lambda: devices(rita, owner) == {old, new}, 10)
 
 
 def test_an_admin_of_the_other_server_takes_an_application_from_there(

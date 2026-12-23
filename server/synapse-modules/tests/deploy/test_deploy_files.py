@@ -217,6 +217,24 @@ def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     assert len(StreamKeyType) - 1 == len(moved)
 
 
+def test_a_restore_has_the_devices_of_others_asked_for_anew() -> None:
+    """The tables that after-restore.sql goes by, against Synapse's code: the device lists it
+    keeps, and those of them it asks for anew."""
+    from synapse.storage.databases.main import devices
+
+    sql = (DEPLOY / "postgres" / "after-restore.sql").read_text(encoding="utf-8")
+    marks = re.search(r"^INSERT INTO (\w+) \((\w+), (\w+)\)\nSELECT .*\nFROM (\w+)$", sql, re.M)
+    assert marks is not None
+    stale, user, since, kept = marks.groups()
+    store = Path(devices.__file__).read_text(encoding="utf-8")
+    assert re.search(
+        rf'table="{stale}",\s+keyvalues={{"{user}": user_id}},\s+values={{}},'
+        rf'\s+insertion_values={{"{since}": self.clock.time_msec\(\)}},',
+        store,
+    )
+    assert re.search(rf'table="{kept}",\s+column="{user}",', store)
+
+
 def baseline_config(tmp_path: Path) -> HomeServerConfig:
     """The baseline as Synapse itself reads it."""
     settings = load("dev/synapse/baseline.yaml") | {

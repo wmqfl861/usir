@@ -260,6 +260,8 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     现在一个社群同时最多禁言 200 人（`community.max_muted`，服务器可以改）。定 200，是因为每禁言一个人，每个频道都要把整份名单重新发给每部手机，200 人的名单约 13 KB。再禁言一个的，和别的上限一样分两层：本服务器的群主和管理员写的，写入时拒绝，答 `USIR_COMMUNITY_LIMIT_EXCEEDED`，`limit` 是 `muted_members`；别的服务器上的管理员写的，由对账器改回。已经被禁言的人，随时可以延长或提前解除。另外不管上限设成多少，名单都不会长到放不下：群主和管理员排在前面，剩下的地方才给被禁言的人（`usir_synapse/community/rules.py` 的 `LEVELS_BYTES`）；任命管理员多到放不下的也拒绝，`limit` 是 `admins`，平常的账号要到大约 900 个。这一版之前就已经放不下的社群，升级以后自动恢复。
 
+    禁言过多少次，影响不大。另一台服务器的头一个用户进频道时，他的服务器要把频道的权限改过的每一次都取回来核对：没有禁言过的社群，进一个频道 0.4 到 0.6 秒；禁言再解除 50 次的，0.5 到 0.6 秒；300 次的（每个频道的权限改过 600 次），1.5 到 2.1 秒。之后的人不用再取（2026-12-23，两台服务器在同一台机器上）。
+
     回归测试：`tests/community/test_layer1.py::test_only_so_many_members_are_muted_at_the_same_time`、`test_no_more_are_appointed_or_muted_than_an_event_can_list`，`tests/community/test_reconciler.py::test_more_mutes_than_there_may_be_are_undone_and_hold_nothing_up`、`test_a_community_with_more_muted_than_fit_still_follows_its_owner`（模拟的 Synapse 也拒收太大的事件）；真实的 Synapse 收得下写满的权限事件，`test_synapse_community.py::test_synapse_takes_the_levels_of_a_channel_with_as_many_muted_as_fit`；两台服务器上 `tests/e2e/wp2/test_limits.py::test_an_admin_of_the_other_server_mutes_only_as_many_as_the_community_may_have`。
 
 ## 结论

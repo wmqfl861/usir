@@ -21,8 +21,9 @@
 - 问题：两台服务器只在有共同的房间时互相告知用户的新设备。一个社群解散以后，社群的服务器 10 到 20 分钟后删掉频道，别的服务器最多要 1 小时 10 分钟。这中间换的手机，先删的一方不再告知，后删的一方却以为名单还是最新的；两个人再在另一个加密的社群里遇到，新手机解不开收到的消息，直到自己发一条。私聊由 WP1 解决了（#542 的安全评审提出），社群还没有。
 - 别的服务器的人进社群的空间时，重新问一次他的设备（WP1 的公共函数 `common/devices.py`）。这个社群在哪台服务器上都一样；只问进来的这一个人，进各频道时不再问。
 - 名单会变旧的那段时间缩短到几分钟：社群的服务器每分钟看一次有没有到时间的频道，原来 10 分钟一次；别的服务器到了时间就提前做一轮清除，不等下一个整点，两轮至少隔 10 分钟。
+- 从备份恢复的服务器也会这样：别的服务器的人在备份之后换的手机，早就告知过，不会再说一遍。现在恢复时把记着的名单都标成要重新问，启动以后逐个问完（WP1 的 `server/deploy/postgres/after-restore.sql`）。
 - 留下的限制：本服务器的头一个用户进一个已经有很多人的社群时，不问里面的人，几千人要逐个问。写在 WP1 的威胁模型 R9。
-- 测试：`tests/community/test_devices.py`，`tests/retention/test_retention.py` 里“dissolved community”的三个；两台服务器上 `tests/e2e/wp2/test_federation.py::test_whoever_comes_from_the_other_server_has_their_devices_asked_for_anew`，在原来的代码上失败。
+- 测试：`tests/community/test_devices.py`，`tests/retention/test_retention.py` 里“dissolved community”的三个；两台服务器上 `tests/e2e/wp2/test_federation.py::test_whoever_comes_from_the_other_server_has_their_devices_asked_for_anew` 和 `test_a_server_restored_from_a_backup_asks_for_the_devices_of_others_anew`，在原来的代码上都查不到新手机。
 
 第二十二批（第四阶段）：“建立社群”没有收到回答时再发一次，不会多建一个（WP6 提出）。
 
@@ -206,7 +207,7 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. 第四阶段里不用等 G1 的：禁言过很多次的社群（每次每个频道多两个权限事件，都留在授权链里），别的服务器的头一个用户加入要多久。
+2. 第四阶段里不用等 G1 的：社群所在的服务器从备份恢复以后，备份之后才进来的、别的服务器的成员会被移出频道，要先退出社群才能再进（2026-12-23 在两台服务器上查到，下一个 PR 修）。
 
 ## 已经达到的验收标准
 
