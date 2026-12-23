@@ -3,6 +3,8 @@
 //! Servers on this machine that answer in ways that a U社 server does not.
 //! What a real one does is in `tests/devserver.rs`.
 
+mod communities;
+
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

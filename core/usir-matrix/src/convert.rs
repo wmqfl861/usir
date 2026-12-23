@@ -58,8 +58,8 @@ impl SessionSender {
 }
 
 /// The items of one sync, in this order: per room the gap in its timeline,
-/// the state changes that the timeline leaves out, the timeline and the room
-/// account data; then the invites, the knocks and the to-device messages. In
+/// the state changes that the timeline leaves out, the timeline, what is the
+/// state instead of the timeline's last event, and the room account data; then the invites, the knocks and the to-device messages. In
 /// one sync, a room can be both among those left and among the invites or
 /// knocks: the account left it and was invited or knocked again.
 ///
@@ -80,8 +80,10 @@ pub(crate) fn sync_items(
         let all_members = followed.contains(room_id);
         items.extend(gap_item(room_id, &joined.timeline, since.filter(|_| all_members)));
         let timeline = &joined.timeline.events;
-        items.extend(state_items(own_user, room_id, &joined.state, timeline, all_members));
+        let (before, after) = state_items(own_user, room_id, &joined.state, timeline, all_members);
+        items.extend(before);
         items.extend(timeline_items(room_id, timeline, senders));
+        items.extend(after);
         for raw in &joined.account_data {
             let Ok(event) = raw.deserialize_as_unchecked::<Value>() else {
                 continue;
@@ -101,8 +103,10 @@ pub(crate) fn sync_items(
         let all_members = followed.contains(room_id);
         items.extend(gap_item(room_id, &left.timeline, since.filter(|_| all_members)));
         let timeline = &left.timeline.events;
-        items.extend(state_items(own_user, room_id, &left.state, timeline, all_members));
+        let (before, after) = state_items(own_user, room_id, &left.state, timeline, all_members);
+        items.extend(before);
         items.extend(timeline_items(room_id, timeline, senders));
+        items.extend(after);
     }
 
     for (room_id, invited) in &response.rooms.invited {
@@ -157,33 +161,53 @@ fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>) -> Opt
     })
 }
 
-/// The state section of a room, without what the timeline has a later event
-/// of, and unless `all_members` without the member events of other accounts.
+/// The state section of a room, unless `all_members` without the member
+/// events of other accounts: what the timeline has no event of, to go before
+/// it, and what is the state although the timeline ends with another event of
+/// the same type and state key, to go after it. Of two changes at the same
+/// time the servers keep one, and the other can be the later one in the
+/// timeline.
 fn state_items(
     own_user: &str,
     room_id: &OwnedRoomId,
     state: &State,
     timeline: &[TimelineEvent],
     all_members: bool,
-) -> impl Iterator<Item = SyncItem> {
-    let in_timeline: HashSet<(String, String)> = timeline
+) -> (Vec<SyncItem>, Vec<SyncItem>) {
+    // The last event of each type and state key.
+    let in_timeline: HashMap<(String, String), Option<String>> = timeline
         .iter()
         .filter_map(|event| {
-            Some((
-                event.raw().get_field("type").ok()??,
-                event.raw().get_field("state_key").ok()??,
-            ))
+            let field = |name| event.raw().get_field::<String>(name).ok().flatten();
+            Some(((field("type")?, field("state_key")?), field("event_id")))
         })
         .collect();
     let room = RoomId::new(room_id.as_str());
-    let (State::Before(events) | State::After(events)) = state;
-    events.iter().filter_map(move |raw| {
-        let event = state_event(&room, &raw.deserialize_as_unchecked().ok()?)?;
-        let state_key = event.state_key.clone()?;
-        let of_another = event.event_type == "m.room.member" && state_key != own_user;
-        let wanted = (all_members || !of_another) && !in_timeline.contains(&(event.event_type.clone(), state_key));
-        wanted.then_some(SyncItem::State(event))
-    })
+    let (events, at_the_end) = match state {
+        State::Before(events) => (events, false),
+        State::After(events) => (events, true),
+    };
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    for raw in events {
+        let event = raw
+            .deserialize_as_unchecked()
+            .ok()
+            .and_then(|raw| state_event(&room, &raw));
+        let Some((event, state_key)) = event.and_then(|event| event.state_key.clone().map(|key| (event, key))) else {
+            continue;
+        };
+        if !all_members && event.event_type == "m.room.member" && state_key != own_user {
+            continue;
+        }
+        match in_timeline.get(&(event.event_type.clone(), state_key)) {
+            None => before.push(SyncItem::State(event)),
+            Some(last) if at_the_end && last.as_deref() != Some(event.event_id.as_str()) => {
+                after.push(SyncItem::State(event));
+            }
+            Some(_) => {}
+        }
+    }
+    (before, after)
 }
 
 fn timeline_items(
@@ -553,6 +577,17 @@ mod tests {
         for timeline in [complete, without_a_token, from_the_creation] {
             assert_eq!(of_sync(timeline, true, false), rest);
         }
+
+        let nothing_of_it = Timeline {
+            events: Vec::new(),
+            ..limited(message())
+        };
+        for joined in [true, false] {
+            assert_eq!(
+                of_sync(nothing_of_it.clone(), joined, true),
+                [r#"gap {"from":"p1","to":"s1"}"#, "state $1"]
+            );
+        }
     }
 
     #[test]
@@ -593,6 +628,57 @@ mod tests {
             ["state $2", "state $3", "state $5", "timeline $6", "timeline $7"],
             "of a new room, which brings its whole state, not the other members"
         );
+    }
+
+    /// Two people changed the topic at the same time: the servers kept the
+    /// one of $1, and the other arrived later.
+    #[test]
+    fn the_state_at_the_end_of_the_timeline_is_the_last_word() {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let of_sync = |joined: bool, state: State| {
+            let timeline = timeline(vec![
+                sent("$1", "m.room.topic", Some("")),
+                sent("$2", "m.room.topic", Some("")),
+                sent("$3", "m.room.name", Some("")),
+            ]);
+            let mut response = SyncResponse::default();
+            if joined {
+                let update = JoinedRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.joined.insert(room.clone(), update);
+            } else {
+                let update = LeftRoomUpdate {
+                    timeline,
+                    state,
+                    ..Default::default()
+                };
+                response.rooms.left.insert(room.clone(), update);
+            }
+            let followed = HashSet::from([room.clone()]);
+            labels(&sync_items(OWN, &response, &followed, None, &Senders::default()))
+        };
+        let section = || {
+            let events = [
+                sent("$1", "m.room.topic", Some("")),
+                sent("$3", "m.room.name", Some("")),
+                sent("$4", "m.room.avatar", Some("")),
+            ];
+            events.into_iter().map(raw).collect()
+        };
+        let timeline = ["timeline $1", "timeline $2", "timeline $3"];
+        for joined in [true, false] {
+            let at_the_end = of_sync(joined, State::After(section()));
+            assert_eq!(at_the_end[0], "state $4");
+            assert_eq!(at_the_end[1..4], timeline);
+            assert_eq!(at_the_end[4..], ["state $1"]);
+            // What was the state before the timeline is out of date.
+            let at_the_start = of_sync(joined, State::Before(section()));
+            assert_eq!(at_the_start[0], "state $4");
+            assert_eq!(at_the_start[1..], timeline);
+        }
     }
 
     /// The master key goes only with the account and the device that the

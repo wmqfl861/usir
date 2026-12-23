@@ -4,14 +4,15 @@
 //! ([`HttpServers`]) and the server modules of the local development server:
 //! real puzzles, real signatures, codes from the mail inbox and from the
 //! stand-in for text messages, identity tokens from those for Google and
-//! Apple, and Matrix devices that log in with the result. And the account on a
-//! phone ([`account`]) with that server.
+//! Apple, Matrix devices that log in with the result, and communities on this
+//! server and on the second one. And the account on a phone ([`account`]) with
+//! that server.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
-//! `USIR_DEV_HOMESERVER`, `USIR_DEV_FAKES` and `USIR_DEV_MAILPIT` point the
-//! tests elsewhere. Every test uses new accounts, because the server keeps
-//! its data.
+//! `USIR_DEV_HOMESERVER`, `USIR_DEV_SECOND_HOMESERVER`, `USIR_DEV_FAKES` and
+//! `USIR_DEV_MAILPIT` point the tests elsewhere. Every test uses new
+//! accounts, because the servers keep their data.
 
 mod account;
 
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use usir_core::{HttpServers, OsRng, SystemClock, puzzle};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::seed::{IdentityKey, IdentitySeed};
@@ -32,11 +33,12 @@ use usir_types::error::codes::M_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
-    LoginResult, LoginService, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
-    RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, LoginGuard, LoginMethod, LoginResult,
+    LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted,
+    Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
 };
-use usir_types::{Clock, Result, Rng, ServerApi, Servers, Timestamp, UserId};
+use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, ServerApi, Servers, Timestamp, UserId};
 
 /// A client that waits as long as the server says when that has had enough:
 /// all tests ask from one address, which counts as one phone.
@@ -101,6 +103,13 @@ patient! {
     async fn set_login_guard(&self, passphrase: &str, credential: Option<&ReauthCredential>) -> ();
     async fn remove_login_guard(&self, credential: &ReauthCredential) -> ();
     async fn relay_credentials(&self) -> RelayCredentials;
+    async fn preview_community(&self, community: &CommunityRef) -> CommunityPreview;
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> CommunityRef;
+    async fn directory_categories(&self) -> Vec<DirectoryCategory>;
+    async fn search_directory(&self, query: &DirectoryQuery) -> DirectoryPage;
+    async fn media_usage(&self, community: Option<&CommunityRef>) -> MediaUsage;
+    async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> CommunityMedia;
+    async fn server_reachability(&self, server_name: &str) -> Reachability;
 }
 
 struct SynapseHarness {
@@ -114,13 +123,7 @@ struct SynapseHarness {
 impl SynapseHarness {
     async fn new() -> Self {
         let dev = DevServer::from_env();
-        let address = ServerAddress {
-            name: dev
-                .server_name()
-                .await
-                .expect("the development server runs: tools/dev/env.sh up"),
-            url: dev.homeserver_url().to_owned(),
-        };
+        let address = address_of(&dev).await;
         Self {
             dev,
             servers: HttpServers::new(Arc::new(SystemClock)).expect("a client"),
@@ -131,6 +134,22 @@ impl SynapseHarness {
 
     fn open(&self, access_token: Option<&str>) -> Arc<dyn ServerApi> {
         Arc::new(Patient(self.servers.open(&self.address, access_token)))
+    }
+
+    async fn new_device(&self, homeserver_url: &str) -> Device {
+        let store = tempfile::tempdir().expect("a directory");
+        let config = MatrixConfig::new(homeserver_url, store.path()).with_clock(Arc::new(SystemClock));
+        let client = MatrixClient::new(config, &[7u8; 32]).await.expect("open the client");
+        self.stores.lock().unwrap().push(store);
+        Device::new(Arc::new(client))
+    }
+}
+
+async fn address_of(dev: &DevServer) -> ServerAddress {
+    let name = dev.server_name().await;
+    ServerAddress {
+        name: name.expect("the development servers run: tools/dev/env.sh up"),
+        url: dev.homeserver_url().to_owned(),
     }
 }
 
@@ -152,11 +171,7 @@ impl ServerHarness for SynapseHarness {
     }
 
     async fn device(&self) -> Device {
-        let store = tempfile::tempdir().expect("a directory");
-        let config = MatrixConfig::new(&self.address.url, store.path()).with_clock(Arc::new(SystemClock));
-        let client = MatrixClient::new(config, &[7u8; 32]).await.expect("open the client");
-        self.stores.lock().unwrap().push(store);
-        Device::new(Arc::new(client))
+        self.new_device(&self.address.url).await
     }
 
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer {
@@ -206,6 +221,43 @@ impl ServerHarness for SynapseHarness {
             user: UserId::new(user),
             server: self.address.name.clone(),
         })
+    }
+
+    async fn community_elsewhere(&self, name: &str) -> CommunityRef {
+        let there = DevServer::second_from_env();
+        let login = there.login().await.expect("an account there");
+        let owner = self.new_device(there.homeserver_url()).await;
+        let session = owner
+            .matrix
+            .login_with_token(&login.login_token, &login.device_id)
+            .await;
+        let access_token = session.expect("a login there").access_token;
+        let there = self.servers.open(&address_of(&there).await, Some(&access_token));
+        let new = NewCommunity {
+            name: name.to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        there.create_community(&new, "request").await.expect("a community")
+    }
+
+    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String {
+        let token = &session.access_token;
+        let reserved = self.dev.post_json("/_matrix/media/v1/create", token, &json!({})).await;
+        let address = reserved.expect("an address")["content_uri"].clone();
+        let claim = json!({
+            "v": 1,
+            "mxc_uri": address,
+            "kind": "community",
+            "community": { "server_name": community.server_name, "space_id": community.space_id },
+            "channel_key": channel_key,
+            "size": size,
+        });
+        let claimed = self.dev.post_json("/_usir/client/v1/media/declare", token, &claim);
+        claimed.await.expect("a claim");
+        address.as_str().expect("an address").to_owned()
     }
 
     async fn pass(&self, duration: Duration) {

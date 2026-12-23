@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The answers of `client-auth.yaml` as they are on the wire, and what they
-//! become. Fields that this version does not know are ignored: a newer
-//! server may have more.
+//! The answers of C3 as they are on the wire, and what they become: here
+//! those of `client-auth.yaml`. Fields that this version does not know are
+//! ignored: a newer server may have more.
+
+pub(super) mod communities;
 
 use std::time::Duration;
 

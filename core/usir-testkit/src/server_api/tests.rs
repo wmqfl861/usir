@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use usir_types::MatrixGateway as _;
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
+use usir_types::server_api::{CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, NewCommunity};
+use usir_types::{Clock as _, CommunityRef, JoinMode, MatrixGateway as _, RoomId};
 
 use super::conformance::{ServerHarness, TestKey, TokenNonce};
 use super::*;
@@ -150,8 +151,42 @@ impl ServerHarness for FakeHarness {
         Box::new(self.key())
     }
 
+    async fn community_elsewhere(&self, name: &str) -> CommunityRef {
+        let community = community_on("elsewhere.usir.test", "!there");
+        self.server
+            .add_community_elsewhere(&community, Some(small(name, JoinMode::Open)));
+        community
+    }
+
+    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String {
+        let name = format!("file{}", self.next());
+        let file = file_of(&session.user_id, &name, channel_key, size, self.clock.now());
+        let address = file.mxc_uri.clone();
+        self.server.add_file(&community.space_id, file);
+        address
+    }
+
     async fn pass(&self, duration: Duration) {
         self.clock.advance(duration);
+    }
+}
+
+fn community_on(server_name: &str, space: &str) -> CommunityRef {
+    CommunityRef {
+        server_name: server_name.to_owned(),
+        space_id: RoomId::new(space),
+    }
+}
+
+/// What a community called `name` with one member shows.
+fn small(name: &str, join_mode: JoinMode) -> CommunityPreview {
+    CommunityPreview {
+        name: name.to_owned(),
+        avatar: None,
+        member_count: 1,
+        max_members: Some(5000),
+        join_mode,
+        join_question: None,
     }
 }
 
@@ -274,13 +309,15 @@ fn puzzles_become_harder() {
     });
 }
 
-/// The server looks at the answer to the puzzle after it has used the
+/// The server looks at all that a new account needs before it uses the
 /// signature up.
 #[test]
-fn a_wrong_answer_uses_the_signature_up() {
+fn a_refused_new_key_can_use_its_signature_again() {
     block_on(async {
         let h = FakeHarness::new();
         let server = h.server.api(None);
+        h.server.set_info(|info| info.invite_code_required = true);
+        h.server.add_invite_code("friends", 1);
         let key = h.key();
         let challenge = server.key_challenge(None).await.unwrap();
         let mut login = KeyLogin {
@@ -292,15 +329,15 @@ fn a_wrong_answer_uses_the_signature_up() {
             invite_code: None,
         };
         let refused = server.verify_key(&login).await;
+        assert_eq!(refusal(refused).1, USIR_AUTH_INVITE_CODE_REQUIRED);
+        login.invite_code = Some("friends".to_owned());
+        let refused = server.verify_key(&login).await;
         assert_eq!(refusal(refused).1, USIR_AUTH_CHALLENGE_INVALID);
-
         login.answer = Some(solve(&server.challenge(LoginMethod::Key).await.unwrap()));
+        assert!(server.verify_key(&login).await.unwrap().new_account);
+        // Now it is.
         let refused = server.verify_key(&login).await;
         assert_eq!(refusal(refused).1, USIR_AUTH_KEY_SIGNATURE_INVALID);
-        let challenge = server.key_challenge(None).await.unwrap();
-        login.signature = key.sign_login(&challenge.challenge).await;
-        // The answer was not looked at the second time.
-        server.verify_key(&login).await.unwrap();
     });
 }
 
@@ -490,5 +527,247 @@ fn the_relay_has_a_limit() {
         account.relay_credentials().await.unwrap();
         h.server.set_info(|info| info.relay_available = false);
         assert_eq!(refusal(account.relay_credentials().await).1, USIR_RELAY_UNAVAILABLE);
+    });
+}
+
+fn open_community(name: &str) -> NewCommunity {
+    NewCommunity {
+        name: name.to_owned(),
+        description: None,
+        avatar: None,
+        join_mode: JoinMode::Open,
+        retention_days: None,
+    }
+}
+
+/// Somebody with a new address, logged in.
+async fn somebody(h: &FakeHarness) -> (UserId, FakeServerApi) {
+    let address = h.new_address(LoginMethod::Email);
+    let result = log_in_by_mail(h, &address, None).await.unwrap();
+    let client = h.server.matrix().client();
+    let session = client.login_with_token(&result.login_token, &result.device_id);
+    let session = session.await.unwrap();
+    (result.user_id, h.server.api(Some(&session.access_token)))
+}
+
+#[test]
+fn an_account_owns_and_joins_only_so_many_communities() {
+    block_on(async {
+        let h = FakeHarness::new();
+        h.server.set_info(|info| {
+            info.limits.owned_communities = Some(2);
+            info.limits.joined_communities = Some(3);
+        });
+        let (user, server) = somebody(&h).await;
+        let mut created = Vec::new();
+        for request in ["1", "2"] {
+            created.push(server.create_community(&open_community("a"), request).await.unwrap());
+        }
+        let full = |refused: Result<CommunityRef>, limit: &str, max: i64| {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.code, USIR_COMMUNITY_LIMIT_EXCEEDED);
+            let params = refused.params.unwrap();
+            assert_eq!((params.limit.as_deref(), params.max), (Some(limit), Some(max)));
+        };
+        full(
+            server.create_community(&open_community("a"), "3").await,
+            "owned_communities",
+            2,
+        );
+        // The answer that was lost still comes.
+        let again = server.create_community(&open_community("a"), "2").await.unwrap();
+        assert_eq!(again, created[1]);
+
+        let (_, other) = somebody(&h).await;
+        for request in ["1", "2"] {
+            let community = other.create_community(&open_community("b"), request).await.unwrap();
+            h.server.matrix().force_join(&community.space_id, &user).unwrap();
+        }
+        h.server.set_info(|info| info.limits.owned_communities = Some(9));
+        full(
+            server.create_community(&open_community("a"), "3").await,
+            "joined_communities",
+            3,
+        );
+    });
+}
+
+#[test]
+fn an_answer_to_a_creation_can_be_lost() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (user, server) = somebody(&h).await;
+        h.server.lose_next_answer();
+        let lost = server.create_community(&open_community("a"), "request").await;
+        assert_eq!(refusal(lost).0, ErrorKind::Network);
+        assert_eq!(h.server.matrix().communities_of(&user).len(), 1);
+        server.create_community(&open_community("a"), "request").await.unwrap();
+        assert_eq!(h.server.matrix().communities_of(&user).len(), 1);
+    });
+}
+
+#[test]
+fn a_server_does_not_deal_with_everybody() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (_, server) = somebody(&h).await;
+        let [good, bad, over] = ["!good", "!bad", "!over"].map(|space| community_on("b.usir.test", space));
+        let shown = small("b", JoinMode::Approval);
+        h.server.add_community_elsewhere(&good, Some(shown.clone()));
+        h.server.add_community_elsewhere(&bad, Some(shown.clone()));
+        h.server.add_community_elsewhere(&over, None);
+        h.server.block_community(&bad.space_id);
+        assert_eq!(server.preview_community(&good).await.unwrap(), shown);
+        let refused = server.preview_community(&bad).await;
+        assert_eq!(refusal(refused).1, USIR_GOVERNANCE_COMMUNITY_BLOCKED);
+        let refused = server.preview_community(&over).await;
+        assert_eq!(refusal(refused).1, USIR_COMMUNITY_DISSOLVED);
+
+        h.server.block_server("b.usir.test");
+        let refused = server.preview_community(&good).await;
+        assert_eq!(refusal(refused).1, USIR_GOVERNANCE_SERVER_BLOCKED);
+        let refused = server.server_reachability("b.usir.test").await;
+        assert_eq!(refusal(refused).1, USIR_GOVERNANCE_SERVER_BLOCKED);
+    });
+}
+
+#[test]
+fn a_server_asks_others_once_a_minute() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (_, server) = somebody(&h).await;
+        let ask = async || server.server_reachability("b.usir.test").await.unwrap();
+        assert!(!ask().await.reachable);
+        h.server.set_server_answers("b.usir.test", true);
+        h.clock.advance(Duration::from_secs(59));
+        assert!(!ask().await.reachable, "it has not asked again yet");
+        h.clock.advance(Duration::from_secs(1));
+        let now = ask().await;
+        assert_eq!((now.reachable, now.last_success_ago), (true, Some(Duration::ZERO)));
+        assert_eq!(now.last_failure_ago, Some(MINUTE));
+
+        let there = community_on("b.usir.test", "!space");
+        assert_eq!(
+            refusal(server.preview_community(&there).await).1,
+            USIR_COMMUNITY_NOT_FOUND
+        );
+        h.server.set_server_answers("b.usir.test", false);
+        let refused = server.preview_community(&there).await;
+        assert_eq!(
+            refusal(refused),
+            (ErrorKind::Unavailable, USIR_COMMUNITY_REMOTE_UNREACHABLE.to_owned())
+        );
+    });
+}
+
+fn card(space: &str, name: &str, members: u32) -> CommunityCard {
+    CommunityCard {
+        community: community_on("b.usir.test", space),
+        name: name.to_owned(),
+        description: Some("Talks about books".to_owned()),
+        avatar: None,
+        category: "learning".to_owned(),
+        tags: vec!["Reading".to_owned()],
+        language: "zh-Hans".to_owned(),
+        join_mode: JoinMode::Open,
+        member_count: members,
+        updated: Timestamp::from_millis(0),
+    }
+}
+
+#[test]
+fn the_directory_has_pages() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (_, server) = somebody(&h).await;
+        let directory = |cards: Vec<CommunityCard>| {
+            Some(FakeDirectory {
+                categories: vec![DirectoryCategory {
+                    key: "games".to_owned(),
+                    names: BTreeMap::new(),
+                }],
+                cards,
+            })
+        };
+        let many: Vec<_> = (0..45u32)
+            .map(|n| card(&format!("!space{n}"), "Book club", n))
+            .collect();
+        h.server.set_directory(directory(many));
+        assert_eq!(server.directory_categories().await.unwrap()[0].key, "games");
+        h.server.block_community(&RoomId::new("!space44"));
+        let mut query = DirectoryQuery::default();
+        let mut pages = Vec::new();
+        loop {
+            let page = server.search_directory(&query).await.unwrap();
+            pages.push(page.items.len());
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(pages, [19, 20, 5], "the largest is blocked and left out");
+
+        // Those whose name has the words come first.
+        let named = card("!small", "Reading together", 1);
+        h.server
+            .set_directory(directory(vec![card("!large", "Book club", 90), named.clone()]));
+        query.text = Some(" reading ".to_owned());
+        let found = server.search_directory(&query).await.unwrap();
+        assert_eq!(found.items.first(), Some(&named));
+        assert_eq!(found.items.len(), 2);
+        query.cursor = Some("made up".to_owned());
+        assert_eq!(refusal(server.search_directory(&query).await).1, M_INVALID_PARAM);
+
+        h.server.set_directory(None);
+        let refused = server.directory_categories().await;
+        assert_eq!(
+            refusal(refused),
+            (ErrorKind::Unavailable, USIR_DIRECTORY_UNAVAILABLE.to_owned())
+        );
+    });
+}
+
+#[test]
+fn files_come_in_pages_with_everybodys_usage() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (owner, server) = somebody(&h).await;
+        let (admin, of_the_admin) = somebody(&h).await;
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        let space = &community.space_id;
+        for n in 0..101 {
+            let user = if n == 0 { &admin } else { &owner };
+            let file = file_of(user, &format!("{n:03}"), "files", 10, h.clock.now());
+            h.server.add_file(space, file);
+        }
+        let first = server.community_media(&community, None).await.unwrap();
+        let usage = [(&admin, 10), (&owner, 1000)];
+        let mut members: Vec<_> = first
+            .members
+            .iter()
+            .map(|member| (&member.user_id, member.used))
+            .collect();
+        members.sort_by_key(|(_, used)| *used);
+        assert_eq!((first.files.len(), &members[..]), (100, &usage[..]));
+        let second = server
+            .community_media(&community, first.next_cursor.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(
+            (second.files.len(), second.members.len(), second.next_cursor),
+            (1, 2, None)
+        );
+
+        h.server.set_file_limits(2000, 1500);
+        let taken = of_the_admin.media_usage(Some(&community)).await.unwrap();
+        assert_eq!((taken.account.used, taken.account.limit), (10, 2000));
+        let of_all = taken.community.unwrap();
+        assert_eq!((of_all.used, of_all.limit), (1010, 1500));
+        // Being in the community is not enough.
+        h.server.matrix().force_join(space, &admin).unwrap();
+        assert_eq!(
+            refusal(of_the_admin.community_media(&community, None).await).1,
+            M_FORBIDDEN
+        );
     });
 }
