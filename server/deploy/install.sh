@@ -119,7 +119,6 @@ usage() {
   --site-apple-client-id ID   官网的注销账号页用的 Services ID，--apple-client-ids 里的一个
   --push-domain NAME      推送网关的域名，比如 push.example.org，也要解析到这台服务器。给了就装推送网关
   --push-app-id ID        推送网关给哪个 App 推送，默认 org.usir.app
-  --push-fcm-key-file F   谷歌推送的密钥：Firebase 项目的服务账号，下载的 JSON 文件
   --push-apns-key-file F  苹果推送的密钥：开发者账号里下载的 .p8 文件。下面两个要一起给
   --push-apns-key-id ID   这个密钥的 Key ID，10 个字符
   --push-apns-team-id ID  开发者账号的 Team ID，10 个字符
@@ -443,7 +442,7 @@ parse_args() {
         --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
         --sms-signature | --directory-url | --directory-domain | --directory-admin | \
         --site-domain | --site-google-client-id | --site-apple-client-id | \
-        --push-domain | --push-app-id | --push-fcm-key-file | --push-apns-key-file | \
+        --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
         --operator-email | --update-check)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
@@ -693,19 +692,6 @@ load_official_settings() {
   fi
 }
 
-# A string of a small JSON file, named by its key.
-json_string() {
-  sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' "$2" | head -n 1
-}
-
-# The Firebase project of a service account's key file, or nothing.
-fcm_project() {
-  local project
-  [ "$(json_string type "$1")" = service_account ] && grep -q '"private_key"' "$1" || return 0
-  project=$(json_string project_id "$1")
-  if [[ $project =~ ^[a-z][a-z0-9.:-]{3,99}$ ]]; then echo "$project"; fi
-}
-
 # Apple's .p8: a private key on P-256. Only its public half is printed and looked at.
 apns_key() { grep -q 'prime256v1' <<<"$(openssl pkey -in "$1" -noout -text_pub 2>/dev/null)"; }
 
@@ -728,15 +714,14 @@ push_endpoints() {
 }
 
 # The push gateway (docs/adr/0012-push-gateway.md). What is kept is what was
-# given: a later version's defaults then apply. FCM_KEY_FILE and APNS_KEY_FILE
-# are the new key files, "" for the ones in secrets/push; HAS_FCM and HAS_APNS
-# whether the gateway will have such a key.
+# given: a later version's defaults then apply. APNS_KEY_FILE is the new key
+# file, "" for the one in secrets/push; HAS_APNS whether the gateway will have it.
 load_push_settings() {
   local option stored_push=$HOME_DIR/secrets/push
   PUSH_DOMAIN=$(pick --push-domain USIR_PUSH_DOMAIN)
   PUSH_DOMAIN=${PUSH_DOMAIN,,}
   PUSH_APP_ID="" PUSH_ENDPOINTS="" PUSH_CONTACT="" PUSH_APNS_KEY_ID="" PUSH_APNS_TEAM_ID=""
-  FCM_KEY_FILE="" APNS_KEY_FILE="" HAS_FCM=0 HAS_APNS=0
+  APNS_KEY_FILE="" HAS_APNS=0
   if [ -z "$PUSH_DOMAIN" ]; then
     for option in "${!ARG[@]}"; do
       [[ $option != --push-* || $option = --push-domain || -z ${ARG[$option]} ]] ||
@@ -760,14 +745,6 @@ load_push_settings() {
   email_address "${PUSH_CONTACT:-postmaster@$DOMAIN}" ||
     die "--push-contact 要是一个邮箱地址：$PUSH_CONTACT" 2
 
-  if [ -n "${ARG[--push-fcm-key-file]:-}" ]; then
-    FCM_KEY_FILE=${ARG[--push-fcm-key-file]}
-    [ -r "$FCM_KEY_FILE" ] && [ -n "$(fcm_project "$FCM_KEY_FILE")" ] ||
-      die "--push-fcm-key-file 要是 Firebase 服务账号的密钥，下载的那个 JSON 文件：$FCM_KEY_FILE" 2
-    HAS_FCM=1
-  elif [ -z "${ARG[--push-fcm-key-file]+set}" ] && [ -s "$stored_push/fcm_service_account.json" ]; then
-    HAS_FCM=1
-  fi
   if [ -n "${ARG[--push-apns-key-file]:-}" ]; then
     APNS_KEY_FILE=${ARG[--push-apns-key-file]}
     [ -r "$APNS_KEY_FILE" ] && apns_key "$APNS_KEY_FILE" ||
@@ -1173,10 +1150,10 @@ ensure_push_secrets() {
     fi
     ensure_secret "$vapid" new_vapid_key "$u" "$u"
     PUSH_VAPID_KEY=1
-    if [ -n "$FCM_KEY_FILE" ]; then put_secret "$fcm" "$u" <"$FCM_KEY_FILE"; fi
     if [ -n "$APNS_KEY_FILE" ]; then put_secret "$apns" "$u" <"$APNS_KEY_FILE"; fi
   fi
-  if [ "$HAS_FCM" = 0 ]; then rm -f "$fcm"; fi
+  # Firebase is gone (ADR 0027); drop a key an older version may have stored.
+  rm -f "$fcm"
   if [ "$HAS_APNS" = 0 ]; then rm -f "$apns"; fi
 }
 
@@ -1674,15 +1651,16 @@ EOF
 # (COMPOSE_PROFILES in .env).
 write_push_config() {
   local site=$HOME_DIR/config/push.caddy file=$HOME_DIR/config/push.yaml
-  local log=$HOME_DIR/config/usir_push_log.py
+  local log=$HOME_DIR/config/usir_push_log.py urgency=$HOME_DIR/config/usir_push_urgency.py
   if [ -z "$PUSH_DOMAIN" ]; then
     echo "# No push gateway on this server (install.sh --push-domain)." >"$site.new"
     mv "$site.new" "$site"
-    rm -f "$file" "$log"
+    rm -f "$file" "$log" "$urgency"
     return
   fi
   install -m 0644 "$here/ingress/push.caddy" "$site"
   install -m 0644 "$here/push/usir_push_log.py" "$log"
+  install -m 0644 "$here/push/usir_push_urgency.py" "$urgency"
   local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID} endpoints=${PUSH_ENDPOINTS:-$DEFAULT_PUSH_ENDPOINTS}
   local platform
   {
@@ -1692,24 +1670,22 @@ write_push_config() {
 # ---- This server (install.sh) ----
 apps:
   "$app.unifiedpush":
-    type: webpush
+    type: usir_push_urgency.HighUrgencyWebpushPushkin
     vapid_private_key: /run/usir/vapid_private_key.pem
     vapid_contact_email: "${PUSH_CONTACT:-postmaster@$DOMAIN}"
     # Never empty: that would mean any host.
     allowed_endpoints: ["${endpoints//,/\", \"}"]
     # Three days, as long as a private message waits for its reader by default.
     ttl: 259200
-EOF
-    if [ "$HAS_FCM" = 1 ]; then
-      cat <<EOF
   "$app.android":
-    type: gcm
-    api_version: v1
-    project_id: "$(fcm_project "$HOME_DIR/secrets/push/fcm_service_account.json")"
-    service_account_file: /run/usir/fcm_service_account.json
-    send_badge_counts: false
+    # Google's push service takes web push too (ADR 0027): the same VAPID key, no Firebase.
+    type: usir_push_urgency.HighUrgencyWebpushPushkin
+    vapid_private_key: /run/usir/vapid_private_key.pem
+    vapid_contact_email: "${PUSH_CONTACT:-postmaster@$DOMAIN}"
+    # Only Google's endpoint.
+    allowed_endpoints: ["fcm.googleapis.com"]
+    ttl: 259200
 EOF
-    fi
     if [ "$HAS_APNS" = 1 ]; then
       # A build started from Xcode gets tokens of Apple's sandbox.
       for platform in production sandbox; do
@@ -2180,11 +2156,7 @@ push_summary() {
   echo "    地址          https://$PUSH_DOMAIN/_matrix/push/v1/notify"
   echo "    VAPID 公钥    $(vapid_public_key)"
   echo "    UnifiedPush   $app.unifiedpush"
-  if [ "$HAS_FCM" = 1 ]; then
-    echo "    安卓（谷歌）  $app.android"
-  else
-    echo "    安卓（谷歌）  没有设置谷歌推送的密钥（--push-fcm-key-file）"
-  fi
+  echo "    安卓（谷歌）  $app.android"
   if [ "$HAS_APNS" = 1 ]; then
     echo "    iOS           $app.ios，从 Xcode 直接装的是 $app.ios.sandbox"
   else
@@ -2279,7 +2251,6 @@ new_secrets_summary() {
   fi
   if [ -s "$s/synapse/smtp_password" ]; then provider+="、SMTP 密码（--smtp-password-file）"; fi
   if [ -s "$s/synapse/sms_token" ]; then provider+="、短信网关的令牌（--sms-token-file）"; fi
-  if [ -s "$s/push/fcm_service_account.json" ]; then provider+="、谷歌推送的密钥（--push-fcm-key-file）"; fi
   if [ -s "$s/push/apns_key.p8" ]; then provider+="、苹果推送的密钥（--push-apns-key-file）"; fi
   if [ -n "$provider" ]; then
     echo "  这些是别家给的，要在那里作废，再把新的交给 sudo usir-admin upgrade：${provider#、}"

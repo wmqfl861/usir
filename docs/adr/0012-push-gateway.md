@@ -23,7 +23,7 @@
 
 ## 决定
 
-1. **一个 Sygnal。** 谷歌（FCM v1）、苹果（APNs）和 UnifiedPush（`webpush`）都由它发，不另外部署 UnifiedPush 的转发网关。镜像不改，按 digest 固定。
+1. **一个 Sygnal。** 谷歌和 UnifiedPush（都是加密的网页推送 `webpush`，[ADR 0027](0027-push-on-android.md)）、苹果（APNs）都由它发，不另外部署 UnifiedPush 的转发网关。镜像不改，按 digest 固定。
 2. **装在官方服务器上，是一键安装的一个可选部分。** `install.sh --push-domain push.<域名>` 打开它：多一个容器 `push`，入口代理多一个网站。没有给这个选项的服务器（所有自建服务器）什么都不多，推送照旧发到项目方的网关。自己构建 App 的人用同一个选项装自己的网关，App 的标识用 `--push-app-id` 给出。
 3. **有自己的域名，只开一个路径。** 只收 `POST /_matrix/push/v1/notify`，正文最多 8 KB，其余一律答 404；不记访问日志，不把来源地址转给网关。
 4. **App 的编号**（登记推送时的 `app_id`），`<app>` 是 App 的标识，默认 `org.usir.app`：
@@ -31,10 +31,10 @@
    | `app_id` | 用在 | 需要的密钥 |
    | --- | --- | --- |
    | `<app>.unifiedpush` | 没有谷歌服务的安卓手机 | 只要网关自己的 VAPID 密钥，由安装脚本生成 |
-   | `<app>.android` | 有谷歌服务的安卓手机 | Firebase 项目的服务账号密钥 |
+   | `<app>.android` | 有谷歌服务的安卓手机 | 和 UnifiedPush 共用网关的 VAPID 密钥，不要 Firebase（ADR 0027） |
    | `<app>.ios`、`<app>.ios.sandbox` | iPhone；后一个给从 Xcode 直接装的 App | 苹果开发者账号的推送密钥（`.p8`） |
 
-   没有谷歌或苹果的密钥时，网关照样能装，只是少那一种；密钥到了再运行一次 `install.sh` 就加上。
+   谷歌那一路和 UnifiedPush 共用网关的 VAPID 密钥，不另外要密钥（ADR 0027）。没有苹果的密钥时，网关照样能装，只是少 iOS；密钥到了再运行一次 `sudo usir-admin upgrade` 就加上。
 5. **UnifiedPush 只往名单上的推送服务发。** 默认是几个公开的：`updates.push.services.mozilla.com`（Sunup）、`fcm.googleapis.com`（gCompat-UP）、`ntfy.sh`（ntfy）、`up.conversations.im`（Conversations），用 `--push-endpoints` 换。名单不能是空的，也不收单独的 `*`、不带点的主机名和 IP 地址。推送服务是自己架设的用户，要走它自带的转换网关，见“影响”里 WP9 的部分。
 6. **消息最多在推送服务那里留三天**（`ttl` 259200 秒），和私聊默认的保留期一样长。Sygnal 默认只留 15 分钟，手机关机半小时就收不到了。
 7. **VAPID 密钥只生成一次**，放在 `secrets/push/`，进备份，不见了安装脚本就停下，不会悄悄换一个：每台手机在推送服务上的登记都和它的公钥绑在一起，换了它，所有用 UnifiedPush 的手机都收不到推送，直到 App 带上新的公钥、重新登记。关掉网关时留着它，谷歌和苹果的密钥删掉。
@@ -71,7 +71,7 @@
   | UnifiedPush 的推送服务，用它自带的转换网关 | 房间编号、消息编号、是哪台服务器发来的、时间，手机的网络地址 | 消息内容、发送人、未读数 |
 
 - **WP0**：`server / install` 里可以加一步 `sudo bash tests/e2e/wp1/push_gateway.sh`；开发环境照旧用推送的替身。
-- **项目方**：要准备推送网关的域名、Firebase 项目和苹果开发者账号的推送密钥（进度页“需要的真实凭据”）。
+- **项目方**：要准备推送网关的域名和苹果开发者账号的推送密钥（进度页“需要的真实凭据”）。谷歌那一路不用 Firebase 项目（ADR 0027）。
 - **代价和风险**：
   - 官方的网关停了，所有服务器的推送都停；App 打开时照样收到消息。Synapse 会重试，最长一天。
   - 任何服务器只要有一台手机的推送标识，就能经网关往这台手机发推送，内容由它定。Matrix 的推送网关都是这样，网关不知道哪个标识属于哪台服务器。标识只有手机自己的服务器有，所以日志里绝不能有。

@@ -20,13 +20,13 @@
 
 ```text
 每台 U社 服务器的 Synapse ──HTTPS──> 入口代理（push.<域名>，只有一个路径）──> 网关（Sygnal，127.0.0.1:5000，自己的网络）
-                                                                              ├──HTTPS──> 苹果（APNs）、谷歌（FCM）──> 手机
-                                                                              └──HTTPS，加密的正文──> 名单上的推送服务 ──> 分发应用 ──> 手机
+                                                                              ├──HTTPS──> 苹果（APNs）──> 手机
+                                                                              └──HTTPS，加密的正文──> 谷歌（fcm.googleapis.com）或名单上的推送服务 ──> 手机（UnifiedPush 经分发应用）
 ```
 
 - 发送通知的服务器：任何人都能架设，不可信。网关不知道一个推送标识属于哪台服务器，也不核对。
 - 网关：由项目方运营，可信，但按“少知道、不留下”来做：不记日志、没有数据库。
-- 谷歌和苹果：看得到房间和消息的编号（R15-13 说明了），所以可信的程度和需求写的一样。
+- 苹果：看得到房间和消息的编号（R15-13 说明了），所以可信的程度和需求写的一样。谷歌那一路改成加密的网页推送以后（ADR 0027），和名单上的推送服务一样只看得到加密的正文，看不到编号。
 - UnifiedPush 的推送服务：由用户选，不可信。它只该看到密文。
 - 官方服务器上的别的服务（数据库、Synapse、中继）：和网关在同一台机器上，不该因为网关而多一个入口。
 - 运营者：有 root，能看到一切。
@@ -52,12 +52,12 @@
 | T2 | 推送服务看到房间和消息的编号，把同一个房间的成员对到一起 | S | 正文按 RFC 8291 加密给手机；请求头里只有保留时间、紧急程度和 VAPID 的签名；不用 `only_last_per_room`（它在请求头里放房间编号的散列，ADR 0012 的“理由”） | 端到端“消息的两个编号加密送到手机，推送服务看不到” |
 | T3 | 日志里留下推送标识、推送服务上的地址、房间和消息的编号 | E | Sygnal 的日志从 WARNING 起，经 `usir_push_log.py` 写出：错误只写类型，UnifiedPush 那部分只写哪个推送服务答了几；入口代理不记访问日志；Sygnal 的指标、追踪和 Sentry 都关着 | `test_push.py::test_the_log_names_no_phone_and_no_message`；端到端“日志里看得到推送服务出错，没有……”（把用过的编号、标识和地址逐个在网关和入口代理的日志里找）；自检的日志检查 |
 | T4 | 推送失败时，用户自己的服务器（Synapse）的警告写出用户 ID 和推送标识 | E | 过滤器 `RedactPushers` 把两个推送模块日志里的文字参数换成 `<pusher>`；所有服务器都有，不只官方服务器 | `tests/common/test_logs.py::test_warnings_about_pushes_name_no_user_and_no_push_key`、`test_synapse_logs_pushers_in_those_loggers_only`（升级 Synapse 时发现新的日志） |
-| T5 | 偷走谷歌、苹果或 VAPID 的密钥 | E、L | 三个文件只有网关的用户（992）读得到，不在配置、`.env`、镜像和仓库里；用 `--push-fcm-key-file` 这样的选项给文件名，不经过命令行；备份加密；网关只挂上自己的那个目录 | `test_push.py::test_the_keys_of_google_and_apple`；`tests/deploy/test_backup.py`（属主 992） |
+| T5 | 偷走苹果或 VAPID 的密钥 | E、L | 两个文件只有网关的用户（992）读得到，不在配置、`.env`、镜像和仓库里；用 `--push-apns-key-file` 这样的选项给文件名，不经过命令行；备份加密；网关只挂上自己的那个目录 | `test_push.py::test_the_android_apps_are_web_push_and_apple_needs_a_key`；`tests/deploy/test_backup.py`（属主 992） |
 | T6 | 网关被攻破以后，用它攻击同一台机器上的数据库和 Synapse | X | 自己的网络、普通用户、只读的根文件系统、没有任何权能、不能再提权；要密码的数据库、Synapse 和中继的命令行它连不到 | `test_the_gateway_runs_apart_from_the_other_services` |
 | T7 | 用坏了的登记让网关停下，或者让别人的推送也发不出去 | X、U | Synapse 每个请求只带一台设备；坏的公钥、地址和 `auth` 只让那一个请求失败；失败了由服务器重试，不影响别的手机 | 端到端“登记坏了的……不影响别的手机” |
 | T8 | 手机退订以后还一直往它的地址发；推送服务一时出错，却被当成退订 | —、S | 404 和 410 才退回推送标识，服务器随之删掉登记；429 和 5xx 不退回 | 端到端“推送服务说手机退订了（404、410）就退回推送标识，忙或者出错（429、503）不退回” |
 | T9 | 用很大的请求占满网关 | X | 入口代理只放行一个路径，正文最多 8 KB | `test_push.py::test_the_site_of_the_gateway_has_one_path`；端到端“推送网关的域名上只有收通知的一个路径” |
-| T10 | VAPID 密钥悄悄换了，用 UnifiedPush 的手机全都收不到推送，没有人知道 | —（失误） | 只生成一次；进备份；不见了时安装脚本停下，说明怎么恢复；关掉网关时也留着 | `test_push.py::test_a_gateway_for_unifiedpush_alone` |
+| T10 | VAPID 密钥悄悄换了，用 UnifiedPush 的手机全都收不到推送，没有人知道 | —（失误） | 只生成一次；进备份；不见了时安装脚本停下，说明怎么恢复；关掉网关时也留着 | `test_push.py::test_a_gateway_without_an_apple_key` |
 | T11 | 配错了却不知道：域名没解析、密钥过期、少了一种 App | —（失误） | 自检问网关认不认得每个 App 的编号（通知没有消息编号，不会发到任何手机），再从外面的名字问一遍；谷歌和苹果拒绝密钥时网关的日志写出它们的回答 | `tests/deploy/test_selfcheck.py::test_the_push_gateway_is_asked_without_sending_anything`、`test_whether_this_server_reaches_its_own_push_gateway`；`test_push.py::test_the_log_says_what_the_operator_has_to_know` |
 | T12 | 从外面直接连网关的端口，绕过入口代理的限制 | X | 端口只开在 127.0.0.1 上，自检从本机的每个别的地址去连，连得上就不通过 | `test_selfcheck.py::test_the_push_gateway_answers_on_127_0_0_1_only` |
 
@@ -73,6 +73,6 @@
 
 ## 后续工作
 
-- 谷歌和苹果的密钥到了以后，用真机把两条通道各测一遍，再看一遍日志里出现的回答有没有推送标识。
+- 苹果的密钥到了以后，用真机把苹果那条通道测一遍；谷歌那一路是网页推送（ADR 0027），也用真机测一遍，再看一遍日志里出现的回答有没有推送标识。
 - WP9：登记推送的字段、名单外的推送服务怎么提示、通知扩展不照用收到的文字（R1）。
 - WP10：隐私说明按 ADR 0012“影响”里的表写各方看得到什么（R2 到 R4）。
