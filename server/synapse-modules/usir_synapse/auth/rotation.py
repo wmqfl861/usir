@@ -21,8 +21,10 @@ Then every device of the account that did not log in with the new key is logged 
 and a takeover in progress is cancelled unless its new device logged in with the new key
 (someone holding the old seed may be taking over, or logged in on another device). The
 sweep does this once more a minute later, for a Matrix login that used its grant just
-before the rotation but whose device Synapse created after the first round, and then
-drops the mark; when the first round fails, the sweep's round is the one that counts.
+before the rotation but whose device Synapse created after the first round; when the
+first round fails, the sweep's round is the one that counts. The mark stays for a day:
+until then every login of the account does it too, once its device is there
+(``AuthService.on_user_login``), for a device that took Synapse longer than a minute.
 The answer is 200 once the transaction is committed: the rotation is done, and a retry
 of it finds the current key moved (``USIR_AUTH_KEY_ROTATION_CONFLICT``), after which the
 app logs in with the new key to see that it went through (identity.md).
@@ -38,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from usir_synapse.auth import keys, payload
 from usir_synapse.auth.logins import forget_grants_txn
+from usir_synapse.auth.logouts import KEEP_MS
 from usir_synapse.auth.reauth import forget_reauth_txn
 from usir_synapse.common.error_codes import (
     USIR_AUTH_KEY_CHAIN_FULL,
@@ -55,9 +58,9 @@ logger = logging.getLogger(__name__)
 OWNER = "wp1"
 #: Per account. A rotation is rare; the app retries one that got no answer.
 LIMIT = Limit(per_second=0.1, burst=10)
-#: The sweep's round, after which the mark goes: longer than Synapse takes to create the
-#: device of a Matrix login whose grant was used just before the rotation. A round that
-#: fails is tried again at every sweep until it succeeds: the mark never expires.
+#: The sweep's round: longer than Synapse usually takes to create the device of a Matrix
+#: login whose grant was used just before the rotation. A round that fails is tried again
+#: at every sweep until it succeeds: the mark does not expire before.
 SECOND_ROUND_MS = 60 * 1000
 
 
@@ -113,11 +116,7 @@ class Rotations:
             await self.log_out_others(mark)
         except Exception as e:
             # The rotation stands; the mark stays and the sweep logs them out.
-            logger.warning(
-                "could not log out the other devices after a key rotation (%s);"
-                " the sweep tries again",
-                type(e).__name__,
-            )
+            _warn(e)
         return 200, {"v": 1}
 
     async def log_out_others(self, mark: Mark) -> int:
@@ -133,8 +132,27 @@ class Rotations:
             await self.ctx.admin.logout_devices(mark.user_id, others)
         return len(others)
 
+    async def catch_up(self, user_id: str) -> None:
+        """Synapse has created the device of a login: the same once more, if the account
+        rotated its key within the last day. A failure is left to the sweep's round. After
+        that round it ends the login: only a device just created can be left over then."""
+        db = self.ctx.api.run_db_interaction
+        mark, swept = await db("usir_auth_rotation_mark", _mark_txn, user_id)
+        if mark is None:
+            return
+        try:
+            count = await self.log_out_others(mark)
+        except Exception as e:
+            if swept:
+                await db("usir_auth_rotation_again", _swept_txn, mark, False)
+                raise
+            _warn(e)
+            return
+        if count:
+            logger.info("logged out %d device(s) left over from a key rotation", count)
+
     async def sweep(self) -> None:
-        """The second round of logouts, a minute after a rotation; then drop the mark."""
+        """The second round of logouts, a minute after a rotation."""
         now = self.ctx.clock_ms()
         marks = await self.ctx.api.run_db_interaction(
             "usir_auth_rotation_marks", _marks_txn, now - SECOND_ROUND_MS
@@ -143,18 +161,23 @@ class Rotations:
             try:
                 count = await self.log_out_others(mark)
             except Exception as e:
-                logger.warning(
-                    "could not log out the other devices after a key rotation (%s);"
-                    " the next sweep tries again",
-                    type(e).__name__,
-                )
+                _warn(e)
                 continue
-            await self._unmark(mark)
+            await self.ctx.api.run_db_interaction(
+                "usir_auth_rotation_swept", _swept_txn, mark, True
+            )
             if count:
                 logger.info("logged out %d device(s) left over from a key rotation", count)
+        await self.ctx.api.run_db_interaction(
+            "usir_auth_rotation_old", _drop_old_txn, now - KEEP_MS
+        )
 
-    async def _unmark(self, mark: Mark) -> None:
-        await self.ctx.api.run_db_interaction("usir_auth_rotation_unmark", _unmark_txn, mark)
+
+def _warn(error: Exception) -> None:
+    logger.warning(
+        "could not log out the other devices after a key rotation (%s); the sweep tries again",
+        type(error).__name__,
+    )
 
 
 def _rotate_txn(txn: Any, rotation: keys.Rotation, mark: Mark) -> str | None:
@@ -176,18 +199,30 @@ def _rotate_txn(txn: Any, rotation: keys.Rotation, mark: Mark) -> str | None:
         (mark.user_id, position),
     )
     txn.execute(
-        "INSERT INTO usir_auth_rotations (user_id, device_id, rotated_ts) VALUES (?, ?, ?)"
-        " ON CONFLICT (user_id) DO UPDATE SET device_id = excluded.device_id,"
-        " rotated_ts = excluded.rotated_ts",
+        "INSERT INTO usir_auth_rotations (user_id, device_id, rotated_ts, swept)"
+        " VALUES (?, ?, ?, 0) ON CONFLICT (user_id) DO UPDATE SET"
+        " device_id = excluded.device_id, rotated_ts = excluded.rotated_ts, swept = 0",
         (mark.user_id, mark.device_id, mark.rotated_ts),
     )
     return None
 
 
+def _mark_txn(txn: Any, user_id: str) -> tuple[Mark | None, bool]:
+    """The account's mark, and whether the sweep's round is done."""
+    txn.execute(
+        "SELECT device_id, rotated_ts, swept FROM usir_auth_rotations WHERE user_id = ?",
+        (user_id,),
+    )
+    row = txn.fetchone()
+    if row is None:
+        return None, False
+    return Mark(user_id, None if row[0] is None else str(row[0]), int(row[1])), bool(row[2])
+
+
 def _marks_txn(txn: Any, before: int) -> list[Mark]:
     txn.execute(
-        "SELECT user_id, device_id, rotated_ts FROM usir_auth_rotations WHERE rotated_ts <= ?"
-        " ORDER BY rotated_ts LIMIT 100",
+        "SELECT user_id, device_id, rotated_ts FROM usir_auth_rotations"
+        " WHERE swept = 0 AND rotated_ts <= ? ORDER BY rotated_ts LIMIT 100",
         (before,),
     )
     return [
@@ -196,9 +231,13 @@ def _marks_txn(txn: Any, before: int) -> list[Mark]:
     ]
 
 
-def _unmark_txn(txn: Any, mark: Mark) -> None:
+def _swept_txn(txn: Any, mark: Mark, swept: bool) -> None:
     # Only this rotation's mark: a newer rotation of the account has its own rounds.
     txn.execute(
-        "DELETE FROM usir_auth_rotations WHERE user_id = ? AND rotated_ts = ?",
-        (mark.user_id, mark.rotated_ts),
+        "UPDATE usir_auth_rotations SET swept = ? WHERE user_id = ? AND rotated_ts = ?",
+        (int(swept), mark.user_id, mark.rotated_ts),
     )
+
+
+def _drop_old_txn(txn: Any, before: int) -> None:
+    txn.execute("DELETE FROM usir_auth_rotations WHERE swept = 1 AND rotated_ts <= ?", (before,))

@@ -512,7 +512,10 @@ class FakeModuleApi:
         an auth checker, a JWT, an application service), with ``auth_provider_id``. Then
         every ``check_login_for_spam`` callback runs, before the device exists; a refusal
         is HTTP 403 with the callback's code and fields, as ``LoginRestServlet`` raises it.
+        Every ``on_user_login`` callback runs once the device exists and before the client
+        gets its token; the error one raises is the client's answer.
         """
+        login_type = "m.login.token" if token is not None else None
         if token is not None:
             info = self.login_token_info.get(token)
             if info is None or info.used or info.expires_ms <= self.clock.now_ms:
@@ -543,6 +546,8 @@ class FakeModuleApi:
         device, access_token, _, _ = await self.register_device(
             user_id, device_id, initial_display_name
         )
+        for callback in self.module_callbacks.get("on_user_login", []):
+            await callback(user_id, login_type, auth_provider_id)
         return FakeLogin(user_id, device, access_token)
 
     async def module_type_login(

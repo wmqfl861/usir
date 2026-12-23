@@ -20,6 +20,7 @@ from synapse.module_api.errors import SynapseError
 
 from tests.auth.harness import Server, errcode, load_vectors, make_server
 from usir_synapse.auth import keys
+from usir_synapse.auth.logouts import KEEP_MS
 from usir_synapse.auth.rotation import SECOND_ROUND_MS
 from usir_synapse.common import signing
 from usir_synapse.common.errors import UsirError
@@ -369,16 +370,21 @@ def test_second_verifications_of_the_old_key_stop_working(
     assert server.reauth_key(SECOND, user_id)["user_id"] == user_id
 
 
+@pytest.mark.parametrize(("old", "new"), [(ROOT, SECOND), (SECOND, THIRD)], ids=["1st", "2nd"])
 def test_a_device_created_after_the_first_round(
-    server: Server, alice: tuple[str, str, str]
+    server: Server, alice: tuple[str, str, str], old: bytes, new: bytes
 ) -> None:
     """A Matrix login used its grant just before the rotation, and Synapse created the
-    device after the first round: the sweep's round logs it out."""
+    device after the first round: the sweep's round logs it out. Every rotation has one."""
     user_id, phone, token = alice
-    pending = server.key_login(ROOT, register=False)
+    if old != ROOT:
+        rotate(server, token, proof(server, statement(ROOT, old), old))
+        server.api.clock.advance(SECOND_ROUND_MS)
+        server.run_sweep()
+    pending = server.key_login(old, register=False)
     used = resolve(server.auth.logins.check_login(user_id, pending["device_id"], None, [], "usir"))
     assert used == "NOT_SPAM"
-    rotate(server, token, proof(server, statement(ROOT, SECOND), SECOND))
+    rotate(server, token, proof(server, statement(old, new), new))
     resolve(server.api.register_device(user_id, pending["device_id"]))
     assert devices(server, user_id) == {phone, pending["device_id"]}
     server.api.clock.advance(SECOND_ROUND_MS - 1)
@@ -387,8 +393,14 @@ def test_a_device_created_after_the_first_round(
     server.api.clock.advance(1)
     server.run_sweep()
     assert devices(server, user_id) == {phone}
-    assert server.api.db.query("SELECT 1 FROM usir_auth_rotations") == []
     assert resolve(server.auth.takeovers.status(user_id)) == {"v": 1, "state": "none"}
+    # The sweeps are done with it; for a day it is known (test_late_devices.py).
+    server.admin.calls.clear()
+    for advance_ms, marks in ((KEEP_MS - SECOND_ROUND_MS - 1, 1), (1, 0)):
+        server.api.clock.advance(advance_ms)
+        server.run_sweep()
+        assert server.admin.calls == []
+        assert len(server.api.db.query("SELECT 1 FROM usir_auth_rotations")) == marks
 
 
 def test_a_login_with_the_new_key_stays(server: Server, alice: tuple[str, str, str]) -> None:
@@ -417,10 +429,12 @@ def test_the_sweep_logs_out_when_the_first_round_fails(
     with monkeypatch.context() as patch:
         patch.setattr(admin, "logout_devices", unavailable)
         assert rotate(server, token, proof(server, statement(ROOT, SECOND), SECOND)) == {"v": 1}
+        # The old key is refused already.
+        assert key_refusal(server, ROOT) == SUPERSEDED
+        server.api.clock.advance(KEEP_MS)
+        server.run_sweep()
     assert devices(server, user_id) == {phone, other}
-    # The old key is refused already; the device goes with the sweep.
-    assert key_refusal(server, ROOT) == SUPERSEDED
-    server.api.clock.advance(SECOND_ROUND_MS)
+    # The device goes with the first sweep that can, however long it took.
     server.run_sweep()
     assert devices(server, user_id) == {phone}
 
