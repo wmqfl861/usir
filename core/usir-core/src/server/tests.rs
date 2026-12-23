@@ -667,8 +667,8 @@ async fn what_a_server_says_about_itself() {
         json!({ "id": id(2), "ts": 19 }),
         json!({ "id": "no id of ours", "ts": 18, "body": "Text" }),
         json!({
-            "id": id(3), "ts": 17, "title": "T\u{7}itle\n".repeat(100), "lang": "z\u{301}",
-            "body": format!("One\r\n\tTwo\u{1b}[1m{}", "\u{7532}".repeat(10_000)),
+            "id": id(3), "ts": 17, "title": "T\u{7}it\u{202e}le\n".repeat(100), "lang": "z\u{301}",
+            "body": format!("One\r\n\tTwo\u{1b}[1m\u{2067}\u{2069}{}", "\u{7532}".repeat(10_000)),
         }),
         json!({ "id": id(4), "ts": 16, "title": "\n", "body": "Text" }),
     ];
