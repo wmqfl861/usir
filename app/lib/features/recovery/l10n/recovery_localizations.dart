@@ -200,6 +200,48 @@ abstract class RecoveryLocalizations {
   /// In zh, this message translates to:
   /// **'恢复密码设好了'**
   String get recoveryPasswordSet;
+
+  /// Heading of the page about the recovery key that the account has.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复密钥已经设好'**
+  String get recoveryHaveKey;
+
+  /// Heading of the page about the recovery password that the account has.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复密码已经设好'**
+  String get recoveryHavePassword;
+
+  /// What the recovery key or password of the account is good for.
+  ///
+  /// In zh, this message translates to:
+  /// **'换了手机，或者手机丢了，在新手机上输入它，就能接着用这个账号，找回服务器上还留着的消息。'**
+  String get recoveryHaveIntro;
+
+  /// When to replace the recovery key or password.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到了，或者可能被别人看到过，就换一个新的。不用输入原来的；换好以后，原来的什么也打不开了。'**
+  String get recoveryReplace;
+
+  /// Button: makes another recovery key in place of the one that the account has. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一把恢复密钥'**
+  String get recoveryAnotherKey;
+
+  /// Button: sets another recovery password in place of the one that the account has. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一个恢复密码'**
+  String get recoveryAnotherPassword;
+
+  /// Button: makes a recovery key in place of the recovery password that the account has.
+  ///
+  /// In zh, this message translates to:
+  /// **'改用恢复密钥'**
+  String get recoveryToKey;
 }
 
 class _RecoveryLocalizationsDelegate

@@ -22,10 +22,12 @@ class CodePage extends StatefulWidget {
     super.key,
     required this.method,
     required this.address,
-    required this.serverName,
     required this.sent,
     required this.send,
-    required this.logIn,
+    required this.action,
+    required this.submit,
+    this.describe,
+    this.guardForgotten,
   });
 
   /// With an email address or a phone number.
@@ -34,19 +36,27 @@ class CodePage extends StatefulWidget {
   /// Where the code went, as the user typed it.
   final String address;
 
-  /// The server of the account.
-  final String serverName;
-
   /// What sending the code answered.
   final CodeSent sent;
 
   /// Sends another code.
   final Future<CodeSent> Function() send;
 
-  /// Logs in with the code and the login passphrase, if it was asked for.
-  /// The page stays as it is afterwards; the app closes it when the session
-  /// changes.
-  final Future<void> Function(String code, String? loginGuard) logIn;
+  /// What the code is for, as the label of the button.
+  final String action;
+
+  /// Does that with the code and the login passphrase, if it was asked for.
+  /// The page stays as it is afterwards: after a login the app closes it,
+  /// when the session changes.
+  final Future<void> Function(String code, String? loginGuard) submit;
+
+  /// What to tell the user when [submit] failed for a reason of its own; null
+  /// for the reasons that are those of a login.
+  final String? Function(BuildContext context, UsirError error)? describe;
+
+  /// What helps whoever has forgotten the login passphrase, where the server
+  /// asks for it.
+  final String? guardForgotten;
 
   @override
   State<CodePage> createState() => _CodePageState();
@@ -55,43 +65,43 @@ class CodePage extends StatefulWidget {
 class _CodePageState extends State<CodePage> {
   final _code = TextEditingController();
   final _guard = TextEditingController();
-  final _logIn = UserAction();
+  final _submit = UserAction();
   final _resend = UserAction();
   late CodeSent _sent = widget.sent;
   int _codes = 1;
   bool _asksForGuard = false;
-  bool _loggedIn = false;
+  bool _done = false;
 
   @override
   void dispose() {
     _code.dispose();
     _guard.dispose();
-    _logIn.dispose();
+    _submit.dispose();
     _resend.dispose();
     super.dispose();
   }
 
   Future<void> _go() async {
     _resend.clear();
-    final went = await _logIn.run(
-      () => widget.logIn(_code.text, _asksForGuard ? _guard.text : null),
+    final went = await _submit.run(
+      () => widget.submit(_code.text, _asksForGuard ? _guard.text : null),
     );
     if (!mounted) return;
-    switch (_logIn.error?.code) {
+    switch (_submit.error?.code) {
       case UsirErrorCodes.authLoginGuardRequired:
-        _logIn.clear();
+        _submit.clear();
         setState(() => _asksForGuard = true);
       case UsirErrorCodes.authCodeExpired:
         _code.clear();
         _guard.clear();
         setState(() => _asksForGuard = false);
       default:
-        setState(() => _loggedIn = went);
+        setState(() => _done = went);
     }
   }
 
   Future<void> _sendAgain() async {
-    _logIn.clear();
+    _submit.clear();
     late CodeSent sent;
     final went = await _resend.run(() async => sent = await widget.send());
     if (!went || !mounted) return;
@@ -105,16 +115,16 @@ class _CodePageState extends State<CodePage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_logIn, _resend, _code, _guard]),
+    listenable: Listenable.merge([_submit, _resend, _code, _guard]),
     builder: (context, _) =>
         _asksForGuard ? _guardStep(context) : _codeStep(context),
   );
 
-  bool get _busy => _logIn.running || _loggedIn;
+  bool get _busy => _submit.running || _done;
 
   Widget _codeStep(BuildContext context) {
     final texts = AccountLocalizations.of(context);
-    final error = _logIn.error;
+    final error = _submit.error;
     final wrong = error?.code == UsirErrorCodes.authCodeInvalid;
     return StepPage(
       heading: texts.accountCodeHeading,
@@ -124,8 +134,8 @@ class _CodePageState extends State<CodePage> {
       ),
       actions: [
         UsirButton(
-          key: const Key('code.logIn'),
-          label: texts.accountLogIn,
+          key: const Key('code.go'),
+          label: widget.action,
           busy: _busy,
           onPressed: _code.text.length == _codeLength ? _go : null,
         ),
@@ -144,10 +154,11 @@ class _CodePageState extends State<CodePage> {
           label: texts.accountCodeLabel,
           length: _codeLength,
           enabled: !_busy && !_resend.running,
-          error: wrong ? texts.accountErrorCodeInvalid : null,
+          error: wrong ? _describe(context, error!) : null,
           onCompleted: (_) => _go(),
         ),
-        if (error != null && !wrong) _error(context, error),
+        if (error != null && !wrong)
+          ErrorNotice(error: error, text: _describe(context, error)),
         if (_resend.error case final error?)
           ErrorNotice(
             error: error,
@@ -168,28 +179,26 @@ class _CodePageState extends State<CodePage> {
 
   Widget _guardStep(BuildContext context) {
     final texts = AccountLocalizations.of(context);
-    final error = _logIn.error;
+    final error = _submit.error;
     final wrong = error?.code == UsirErrorCodes.authLoginGuardInvalid;
     return StepPage(
       heading: texts.accountGuardHeading,
       intro: texts.accountGuardIntro,
       actions: [
         UsirButton(
-          key: const Key('code.logIn'),
-          label: texts.accountLogIn,
+          key: const Key('code.go'),
+          label: widget.action,
           busy: _busy,
           onPressed: _guard.text.isEmpty ? null : _go,
         ),
-        UsirButton(
-          key: const Key('code.guardForgotten'),
-          label: texts.accountGuardForgot,
-          rank: ButtonRank.plain,
-          onPressed: () => tell(
-            context,
-            title: texts.accountGuardForgot,
-            text: texts.accountGuardForgotText(widget.serverName),
+        if (widget.guardForgotten case final text?)
+          UsirButton(
+            key: const Key('code.guardForgotten'),
+            label: texts.accountGuardForgot,
+            rank: ButtonRank.plain,
+            onPressed: () =>
+                tell(context, title: texts.accountGuardForgot, text: text),
           ),
-        ),
       ],
       children: [
         SecretField(
@@ -198,21 +207,21 @@ class _CodePageState extends State<CodePage> {
           label: texts.accountGuardLabel,
           autofocus: true,
           enabled: !_busy,
-          error: wrong ? logInErrorText(context, error!, widget.method) : null,
-          onChanged: (_) => _logIn.clear(),
+          error: wrong ? _describe(context, error!) : null,
+          onChanged: (_) => _submit.clear(),
           onSubmitted: (typed) {
             if (typed.isNotEmpty) _go();
           },
         ),
-        if (error != null && !wrong) _error(context, error),
+        if (error != null && !wrong)
+          ErrorNotice(error: error, text: _describe(context, error)),
       ],
     );
   }
 
-  Widget _error(BuildContext context, UsirError error) => ErrorNotice(
-    error: error,
-    text: logInErrorText(context, error, widget.method),
-  );
+  String _describe(BuildContext context, UsirError error) =>
+      widget.describe?.call(context, error) ??
+      logInErrorText(context, error, widget.method);
 }
 
 /// The button that sends another code, once the user has waited long

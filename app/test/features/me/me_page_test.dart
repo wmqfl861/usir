@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/me/about_page.dart';
@@ -18,6 +19,7 @@ import 'package:usir_app/features/me/own_code_page.dart';
 import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
+import 'package:usir_app/features/security/account_and_backup_page.dart';
 
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
@@ -36,6 +38,7 @@ void main() {
     for (final (row, page) in [
       ('me.profile', ProfilePage),
       ('me.code', OwnCodePage),
+      ('me.account', AccountAndBackupPage),
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
       ('me.language', LanguagePage),
@@ -81,6 +84,22 @@ void main() {
       phone.ownServer!.info.value.announcements.where((one) => one.unread),
       isEmpty,
     );
+  });
+
+  testWidgets('says that nothing would bring the account back', (tester) async {
+    final phone = MockPhone.regular();
+    await showOn(tester, phone, const MePage());
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    phone.updateSecurity(recovery: RecoveryState.key);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsNothing);
+    phone.updateSecurity(recovery: RecoveryState.missing);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    // Then there is nothing left to bring back.
+    phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(find.text('没有恢复密钥'), findsNothing);
   });
 
   testWidgets('says when the account can only be read', (tester) async {

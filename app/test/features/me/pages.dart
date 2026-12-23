@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
+import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/usir_shell.dart';
@@ -16,13 +17,14 @@ import '../../support/page_goldens.dart';
 export '../../support/clipboard.dart';
 
 /// Starts the app in Chinese with [page] as its first page, on [phone], at
-/// [pictureTime].
+/// [pictureTime]. [auth] is there in place of the usual mock.
 Future<MockUsirApp> showOn(
   WidgetTester tester,
   MockPhone phone,
-  Widget page,
-) async {
-  final core = MockUsirApp(phone: phone);
+  Widget page, {
+  MockAuthApi? auth,
+}) async {
+  final core = MockUsirApp(phone: phone, auth: auth);
   await withClock(Clock.fixed(pictureTime), () async {
     await tester.pumpWidget(
       UsirShell(

@@ -830,6 +830,18 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'登录或注册以后，会接着打开你刚才点的链接。'**
   String get accountLinkWaits;
+
+  /// Below the address, before the user does something that cannot be taken back: a code goes there first.
+  ///
+  /// In zh, this message translates to:
+  /// **'会发一个 6 位数字的验证码到这里，确认是你本人。'**
+  String get accountReauthCode;
+
+  /// The code is wrong, and this is how often the user can still try.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码不对，还能再试 {count} 次'**
+  String accountErrorCodeInvalidLeft(int count);
 }
 
 class _AccountLocalizationsDelegate

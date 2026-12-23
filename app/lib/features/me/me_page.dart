@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/auth.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -10,7 +11,9 @@ import '../../shell/website.dart';
 import '../account/l10n/account_localizations.dart';
 import '../common/common.dart';
 import '../messages/l10n/messages_localizations.dart';
+import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
+import '../security/l10n/security_localizations.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -48,6 +51,7 @@ class MePage extends StatelessWidget {
                 title: texts.meCode,
                 onTap: () => openPage<void>(context, const OwnCodePage()),
               ),
+              _AccountRow(readOnly: readOnly),
             ],
           ),
           CoreValue(
@@ -144,6 +148,31 @@ class MePage extends StatelessWidget {
     return CountBadge(
       count: count,
       semanticLabel: texts.meUnreadAnnouncements(count),
+    );
+  }
+}
+
+/// How the account logs in and what brings it back, and whether the latter
+/// is missing.
+class _AccountRow extends StatelessWidget {
+  const _AccountRow({required this.readOnly});
+
+  final bool readOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = SecurityLocalizations.of(context);
+    return CoreValue(
+      stream: (core) => core.security().securityState(),
+      builder: (context, security) => SectionRow(
+        key: const Key('me.account'),
+        leading: const Icon(Icons.manage_accounts_outlined),
+        title: texts.securityAccount,
+        value: !readOnly && security?.recovery == RecoveryState.missing
+            ? texts.securityRecoveryMissing
+            : null,
+        onTap: () => openPage<void>(context, const AccountAndBackupPage()),
+      ),
     );
   }
 }
