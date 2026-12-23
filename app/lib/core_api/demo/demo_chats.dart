@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
 
@@ -12,6 +9,7 @@ import '../generated/api/conversation.dart';
 import '../mock/mock_chats.dart';
 import '../mock/mock_conversation.dart';
 import 'demo_communities.dart';
+import 'demo_conversations.dart';
 import 'demo_people.dart';
 
 /// The private chats of the demo data: every state, every kind of latest
@@ -301,7 +299,7 @@ List<_Said> _earlier(DemoPerson person) => switch (person) {
     ),
     const _Said('周六想再去一次，你有空吗？', ago: Duration(hours: 18, minutes: 12)),
     const _Said('有空，走哪条线？', ago: Duration(hours: 18, minutes: 10), mine: true),
-    _Said.content(_image(), ago: const Duration(hours: 18, minutes: 4)),
+    _Said.content(demoImage(), ago: const Duration(hours: 18, minutes: 4)),
     const _Said('上次拍的。这次走北坡，风景更好，路也不难走。', ago: Duration(hours: 18, minutes: 3)),
     const _Said(
       '那我把登山杖也带上。',
@@ -310,7 +308,7 @@ List<_Said> _earlier(DemoPerson person) => switch (person) {
       path: MessagePath.relayed,
       answers: 1,
     ),
-    _Said.content(_voice(seconds: 12), ago: const Duration(minutes: 9)),
+    _Said.content(demoVoice(seconds: 12), ago: const Duration(minutes: 9)),
     const _Said('老顾也去，他开车。', ago: Duration(minutes: 4)),
   ],
   DemoPerson.ada => [
@@ -377,10 +375,10 @@ _Said? _latest(ChatPreview? last) {
   return _Said.content(
     switch (last.kind) {
       PreviewKind.text => MessageContent.text(text: text, mentions: const []),
-      PreviewKind.image => _image(),
-      PreviewKind.voice => _voice(seconds: 7),
-      PreviewKind.video => _file('VID_0142.mp4', 'video/mp4', 18400000),
-      PreviewKind.file => _file(text, 'application/vnd.ms-excel', 482000),
+      PreviewKind.image => demoImage(),
+      PreviewKind.voice => demoVoice(seconds: 7),
+      PreviewKind.video => demoFile('VID_0142.mp4', 'video/mp4', 18400000),
+      PreviewKind.file => demoFile(text, 'application/vnd.ms-excel', 482000),
       PreviewKind.recalled => const MessageContent.recalled(
         by: RecalledBy.sender,
       ),
@@ -453,40 +451,6 @@ class _Said {
   }
 }
 
-MessageContent _image() => MessageContent.image(
-  file: AttachmentInfo(
-    name: 'IMG_0141.png',
-    size: BigInt.from(demoPicture.length),
-    mediaType: 'image/png',
-    state: const AttachmentState.local(),
-  ),
-  width: 480,
-  height: 360,
-);
-
-MessageContent _voice({required int seconds}) => MessageContent.voice(
-  file: AttachmentInfo(
-    size: BigInt.from(4000 * seconds),
-    mediaType: 'audio/ogg',
-    state: const AttachmentState.local(),
-  ),
-  durationMs: seconds * 1000,
-  waveform: Uint8List.fromList([
-    for (var bar = 0; bar < 60; bar++)
-      (30 + 25 * sin(bar / 3) + 30 * sin(bar * bar / 7).abs()).round(),
-  ]),
-);
-
-MessageContent _file(String name, String mediaType, int size) =>
-    MessageContent.file(
-      file: AttachmentInfo(
-        name: name,
-        size: BigInt.from(size),
-        mediaType: mediaType,
-        state: const AttachmentState.remote(),
-      ),
-    );
-
 /// What becomes of a message that the user sends in [chat]: each peer stands
 /// for another case. [again] says that it went out before, and the user then
 /// allowed it to go through the server.
@@ -553,33 +517,3 @@ void _showLatest(
     ),
   );
 }
-
-/// A picture of a landscape, 480 by 360 pixels, as the bytes of a PNG file.
-final Uint8List demoPicture = base64Decode(_demoPicture);
-const _demoPicture =
-    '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'
-    'AAAElFTkSuQmCC';

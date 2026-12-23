@@ -8,6 +8,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | --- | --- |
 | `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
+| `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
 | `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、选文件和存文件，由 `lib/platform/` 实现（WP9，还没有） |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
@@ -39,6 +40,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 ```sh
 flutter pub get
 flutter run -t lib/main_mock.dart        # 在模拟器上看界面，数据是编造的
+flutter run --profile -t lib/main_scroll_test.dart   # 在真机上量长列表的滚动，约 4 分钟
 ../tools/gen_ffi.sh                      # 改了 core/usir-ffi/src/api/ 之后重新生成绑定，一起提交
 ../tools/gen_l10n.sh                     # 改了 ARB 文件之后重新生成文案类，一起提交
 flutter test --exclude-tags host-core    # 对着 Mock 核心
