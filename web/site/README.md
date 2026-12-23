@@ -12,13 +12,15 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 | `/c` | `c.html` | 社群链接的跳转页 |
 | `/oidc` | `oidc.html` | 第三方登录的回调页 |
 | `/`、`/en/` | `index.html`、`en/index.html` | 首页：U社 是什么、私密到什么程度、自建服务器，最后是下载的按钮 |
-| `/download`、`/en/download` | `download.html`、`en/download.html` | 下载页（还没有发布的内容） |
+| `/download`、`/en/download` | `download.html`、`en/download.html` | 下载页（见“下载页”） |
 | `/announcements`、`/en/announcements` | `announcements.html` 等 | 公告 |
 | `/rules`、`/en/rules` | `rules.html` 等 | 使用规则（草稿，正文由项目方提供） |
 | `/privacy`、`/en/privacy` | `privacy.html` 等 | 隐私说明（草稿，正文由项目方提供） |
 | `/appeals`、`/en/appeals` | `appeals.html` 等 | 封号的理由和申诉（草稿，理由和申诉的途径由项目方定） |
 | `/self-host`、`/en/self-host` | `self-host.html` 等 | 自建服务器的部署文档 |
 | `/delete-account`、`/en/delete-account` | `delete-account.html` 等 | 注销账号的网页入口 |
+| `/android/release.json` | 同名 | 带签名的安卓版本清单，发布以后才有 |
+| `/android/usir-<版本名>.apk` | 同名 | 安卓安装包，发布以后才有 |
 | 其余 | `404.html` | 找不到页面，状态码 404 |
 | `/.well-known/assetlinks.json` | 同名 | Android 的应用关联，值到位后才有 |
 | `/.well-known/apple-app-site-association` | 同名 | iOS 的应用关联，值到位后才有 |
@@ -37,6 +39,14 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 - 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差，最低配置和各项用多少磁盘的数字和它一样；WP1 改了这些，测试就会提醒这里跟着改。
 - 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
+
+## 下载页
+
+App 发布以前，页面只说还没有发布。发布一个版本时，把签好的版本清单、安装包和商店里的编号交给构建（见“构建”），页面就有 App Store 和 Google Play 的链接、安装包的下载、版本、更新说明和 SHA-256；哪一样没有，就说那一种手机的版本还没有。文字在 `tools/download.ts`。
+
+清单的格式和怎样更换发布密钥见 [contracts/formats/android-release.md](../../contracts/formats/android-release.md)，由 WP9 定义。官网版的 App 按清单更新，不认签名不对的清单，也不装哈希不对的安装包，所以构建先照同样的步骤核对一遍（`tools/release.ts`、`tools/signed.ts`）：签名、每个字段、两种语言的更新说明、安装包的字节数和 SHA-256。有一样不对就构建失败，什么也不写。清单一字不改地写到 `/android/release.json`，这个地址写在每个版本的 App 里，以后不能变；安装包的 `url` 指着官网自己时，安装包一起写进 `dist/`，指着别处时要另外传上去。
+
+页面没有脚本。去商店的链接点了才打开，页面自己不向它们发任何请求。
 
 ## 和 App 配合的页面
 
@@ -75,6 +85,12 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 | `USIR_SITE_GOOGLE_AUTHORIZE` | Google 的登录页 | `https://accounts.google.com/o/oauth2/v2/auth` |
 | `USIR_SITE_APPLE_CLIENT_ID` | Apple 的 Services ID | 页面上没有 Apple |
 | `USIR_SITE_APPLE_AUTHORIZE` | Apple 的登录页 | `https://appleid.apple.com/auth/authorize` |
+| `USIR_SITE_APP_STORE_ID` | App 在 App Store 里的编号（一串数字） | 下载页说 iPhone 版还没有发布 |
+| `USIR_SITE_GOOGLE_PLAY` | App 上了 Google Play 以后填 `yes`，地址由包名得出 | 下载页没有 Google Play |
+| `USIR_SITE_ANDROID_RELEASE` | 一个文件：签好的安卓版本清单 | 下载页没有安装包 |
+| `USIR_SITE_ANDROID_PACKAGE` | 一个文件：清单指着的安装包，和清单一起给 | 同上 |
+
+核对清单的公钥是 `contracts/constants.yaml` 的 `android_release_key`，由 WP9 在有了发布密钥以后加；没有它时给了清单，构建失败。
 
 地址都要是 `https`，只有本机（`127.0.0.1`、`localhost`、`[::1]`）可以用 `http`，给开发环境用。这些值放进注销页 `<body>` 的 `data-*` 属性和它的内容安全策略，脚本本身每次构建都一样。服务器要回答跨域的预检（`OPTIONS`）：Synapse 对所有路径都这样回答，不用另外配置。
 
@@ -97,6 +113,7 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 - 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
 - `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应另外带 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
+- `/android/release.json` 按 `application/json` 给出，带 `Cache-Control: no-cache`，免得 App 拿到旧的清单；安装包按 `application/vnd.android.package-archive` 给出。先传安装包，再换清单，这样谁也不会按新的清单去下载一个还不在的文件。
 - 不设 Cookie。HTTPS 和 HSTS 由前面的 TLS 入口负责。
 
 ## 应用关联文件
@@ -136,6 +153,9 @@ npm run format        # Biome 改格式
 | `content/zh/`、`content/en/` | 文字页的文字（见“文字页”） |
 | `tools/pages.ts` | 页面的内容和外框、内容安全策略 |
 | `tools/config.ts` | 构建的环境变量（见“构建”） |
+| `tools/download.ts` | 下载页的文字和链接 |
+| `tools/release.ts` | 读安卓版本清单，核对它和安装包 |
+| `tools/signed.ts` | 规范 JSON 和 Ed25519 的严格核对（[contracts/formats/signing.md](../../contracts/formats/signing.md)） |
 | `tools/markdown.ts` | 把文字页的 Markdown 转成 HTML |
 | `tools/html.ts` | 构建 HTML 时转义插入的内容 |
 | `tools/build.ts` | 用 Vite 把每个脚本打成一个函数，写出全部页面和应用关联文件 |
@@ -151,6 +171,9 @@ npm run format        # Biome 改格式
 - `test/pow.test.ts`：人机验证对照约定里解好的样例（`client-auth.yaml` 的 `x-usir-solved-example`，从约定文件里读），找到的第一个答案、哈希、每一次尝试；超出约定的参数一次也不算。
 - `test/reauth.test.ts`：二次验证的随机数对照 `contracts/testvectors/oidc-nonce/reauth.json` 的全部样例；Google 和 Apple 的登录页地址；回来时的读法对照 `contracts/testvectors/links/links.json` 里全部 19 条回调的样例，和核心库一致。
 - `test/config.test.ts`：构建的环境变量，默认值、开发环境的值和让构建失败的值。
+- `test/signed.test.ts`：规范 JSON 和签名的核对对照 `contracts/testvectors/signing/` 的全部样例，和服务器、核心库一致。
+- `test/release.test.ts`：安卓版本清单：读出页面要的内容，每一种不对的字段都让构建失败；改过的、别人签的清单不认；换过一次、两次发布密钥都跟得上，换过以后旧密钥签的不认；要求和约定的 Schema 一样；安装包的长度和哈希。
+- `test/download.test.ts`：下载页在还没有发布、只有一种、几种都有时各写什么、链接到哪里，更新说明里的 HTML 当作文字，中英文一样。
 - `test/markdown.test.ts`：Markdown 的每一种写法转成什么，以外的写法都构建失败（包括指向别的网站、`javascript:` 和 `mailto:` 的链接），以及不论写什么，结果里只有那几种标签和 `href`、`id`、`class` 三种属性，没有脚本、样式和图片。
 - `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、备份的选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和每天备份的一行和 WP1 的说明一致。
 - `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405；应用关联文件的内容和值的检查。

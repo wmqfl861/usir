@@ -5,7 +5,13 @@
 
 import { describe, expect, it } from "vitest";
 import { OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
-import { AUTHORIZE, ConfigError, configFromEnv, DEFAULT_CONFIG } from "../tools/config.ts";
+import {
+  AUTHORIZE,
+  androidFromEnv,
+  ConfigError,
+  configFromEnv,
+  DEFAULT_CONFIG,
+} from "../tools/config.ts";
 
 describe("the configuration of a build", () => {
   it("is the official server's client API, without Google or Apple, by default", () => {
@@ -46,7 +52,19 @@ describe("the configuration of a build", () => {
     expect(config.apple?.clientId).toBe("org.usir.dev.web");
   });
 
+  it("takes the app's pages in the stores, once it is there", () => {
+    expect(configFromEnv({ USIR_SITE_APP_STORE_ID: "6451234567" }).downloads).toEqual({
+      appStore: "https://apps.apple.com/app/id6451234567",
+    });
+    expect(configFromEnv({ USIR_SITE_GOOGLE_PLAY: "yes" }).downloads).toEqual({
+      googlePlay: "https://play.google.com/store/apps/details?id=org.usir.app",
+    });
+  });
+
   it.each([
+    [{ USIR_SITE_APP_STORE_ID: "id6451234567" }, "not a number of the App Store"],
+    [{ USIR_SITE_APP_STORE_ID: "https://apps.apple.com/app/id6451234567" }, "not a number"],
+    [{ USIR_SITE_GOOGLE_PLAY: "no" }, "or not set"],
     [{ USIR_SITE_SERVER_NAME: "not a name" }, "not a server name"],
     [{ USIR_SITE_API: "http://chat.example.org" }, "must be https"],
     [{ USIR_SITE_API: "https://chat.example.org/matrix" }, "no path"],
@@ -71,5 +89,24 @@ describe("the configuration of a build", () => {
   ])("stops at %j", (env, words) => {
     expect(() => configFromEnv(env)).toThrow(ConfigError);
     expect(() => configFromEnv(env)).toThrow(words);
+  });
+});
+
+describe("the version list and the package of a build", () => {
+  const list = { USIR_SITE_ANDROID_RELEASE: "/nowhere/release.json" };
+  const file = { USIR_SITE_ANDROID_PACKAGE: "/nowhere/usir-1.2.0.apk" };
+
+  it("are none by default", async () => {
+    expect(await androidFromEnv({}, undefined)).toBeNull();
+    expect(await androidFromEnv({ USIR_SITE_ANDROID_RELEASE: "" }, undefined)).toBeNull();
+  });
+
+  it("go together, and need the release key", async () => {
+    await expect(androidFromEnv(list, "key")).rejects.toThrow("go together");
+    await expect(androidFromEnv(file, "key")).rejects.toThrow("go together");
+    await expect(androidFromEnv({ ...list, ...file }, undefined)).rejects.toThrow(
+      "no android_release_key",
+    );
+    await expect(androidFromEnv({ ...list, ...file }, "key")).rejects.toThrow("ENOENT");
   });
 });
