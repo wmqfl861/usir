@@ -19,6 +19,7 @@
 //! read-only, and the size statistics.
 
 mod archive;
+mod claim;
 mod connection;
 mod migrate;
 pub mod selfcheck;
