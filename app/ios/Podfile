@@ -42,8 +42,8 @@ target 'Runner' do
   end
 end
 
-# Without Flutter, which an extension cannot run. The framework of the core
-# library is in the app, and the extension loads it from there.
+# Without Flutter, for which the extension has no use. The framework of the
+# core library is in the app, and the extension loads it from there.
 target 'NotificationService' do
   use_frameworks!
 

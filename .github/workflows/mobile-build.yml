@@ -7,10 +7,11 @@
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core and the
 #            measuring app (app/integration_test/), and from tests/e2e/wp9/
-#            what Android's backups take of the app and requests to HTTPS
-#            servers with good and bad certificates; then release packages for
-#            arm64-v8a and x86_64, a check that nothing was stripped from them
-#            that the core library needs, and the measuring app for arm64-v8a
+#            what Android's backups take of the app, a push while the app is
+#            not running and requests to HTTPS servers with good and bad
+#            certificates; then release packages for arm64-v8a and x86_64, a
+#            check that nothing was stripped from them that the core library
+#            needs, and the measuring app for arm64-v8a
 #   ios      the self-check and the smoke test on an Apple silicon simulator
 #            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
 #            the simulator package, then an unsigned release build for
@@ -136,6 +137,10 @@ jobs:
         # Installs the package the smoke test was built into.
         timeout-minutes: 10
         run: tests/e2e/wp9/android_backup.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
+      - name: notice test on the emulator
+        # The same package.
+        timeout-minutes: 10
+        run: tests/e2e/wp9/android_notice.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
       - name: measuring app on the emulator
         timeout-minutes: 30
         working-directory: app
@@ -261,7 +266,7 @@ jobs:
           key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
           restore-keys: mobile-ios-
       - name: system libraries of the core library
-        # Checks the frameworks in app/rust_builder/ios/usir_rust_builder.podspec.
+        # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
         working-directory: core
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR

@@ -4,8 +4,8 @@
 # Before compiling, cargokit builds core/usir-ffi as a static library for the
 # architectures Xcode asks for (arm64 devices, arm64 simulators), and all of it
 # goes into this pod's framework. The framework is in the app once, and the
-# extension uses the same file, so this pod must not depend on Flutter: an
-# extension cannot run it.
+# extension uses the same file. This pod must not depend on Flutter: the
+# extension has no use for it, and little memory.
 Pod::Spec.new do |s|
   s.name             = 'UsirCore'
   s.version          = '0.0.0'

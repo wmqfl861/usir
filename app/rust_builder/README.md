@@ -9,7 +9,7 @@ Android 上还有一小段 Kotlin（`android/src/main/kotlin/`），做法和理
 - `org.usir.core.Notices` 读推送说的那条消息，不经过 Flutter，App 没有打开也能用（`docs/adr/0023-notification-extension.md`）。
 - `android/consumer-rules.pro` 让发布包保留这几个名字。
 
-iOS 上分成两个 pod（`ios/`），因为通知扩展也要用核心库，而扩展里不能有 Flutter：
+iOS 上分成两个 pod（`ios/`），因为通知扩展也要用核心库，但是用不着 Flutter，内存也很紧：
 
 - `UsirCore`：核心库，加上 App 和通知扩展共用的 Swift（`Core/`）：数据放在哪里，读推送说的那条消息。框架只在 App 里放一份，扩展用的也是它。
 - `usir_rust_builder`：Flutter 的插件，依赖 `UsirCore`，告诉 Dart 数据目录在哪里（`Classes/`）。
