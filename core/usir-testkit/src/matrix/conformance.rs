@@ -41,7 +41,12 @@
 //! that hold the room keys sync no more.
 //!
 //! The cases of a key rotation and of a reset of cross-signing are in
-//! [`rotation`], those of the keys in a backup file in [`backup_file`].
+//! [`rotation`], those of the keys in a backup file in [`backup_file`], and
+//! those of a server that shows an identity from before a reset in
+//! [`replaced_identity`]. The last ones need a server that answers what the
+//! test wants ([`MatrixHarness::new_deceivable_account`]): the real client
+//! has one in front of Synapse, which does not take earlier public keys
+//! again.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

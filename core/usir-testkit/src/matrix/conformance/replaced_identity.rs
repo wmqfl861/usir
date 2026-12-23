@@ -129,8 +129,8 @@ pub async fn replaced_identities_do_not_come_back(harness: &dyn MatrixHarness) {
 /// A backup file brings a device that has held an identity of the account no
 /// other one, whatever the server shows: the file can be from before a
 /// reset. The device learns a new identity from secret storage, and then
-/// takes files of that one. So does not know the earlier one a phone that
-/// came after the reset, and yet refuses it.
+/// takes files of that one. A phone that came after the reset never held the
+/// earlier identity, and refuses its file all the same.
 pub async fn backup_files_bring_no_other_identity(harness: &dyn MatrixHarness) {
     let phone = harness.new_deceivable_account().await;
     let set_up = phone.crypto.bootstrap_cross_signing().await;
