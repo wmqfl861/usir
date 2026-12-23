@@ -7,7 +7,8 @@
   for local events only (and remote knocks), before its own authorization. It also
   records the room of a channel or space while the service account creates it, so that a
   restart in the middle of a creation finds the room again.
-- ``on_new_event`` wakes the reconciler when a room of a local community changed, passes
+- ``on_new_event`` wakes the reconciler when a room of a local community changed, by the
+  event itself or by a merge that came with it (``merges``), passes
   the member events of local spaces to ``applications``, which tells refused applicants,
   and those of spaces here and elsewhere to ``joins``, which undoes joins beyond a limit
   that layer 1 did not get to see. It also tells ``crossings`` about joins, and has the
@@ -226,9 +227,15 @@ class Callbacks:
     # -- triggers -------------------------------------------------------------
 
     async def on_new_event(self, event: Any, state_events: RoomState) -> None:
+        space_id = self._reconciler.space_of(event.room_id)
+        if space_id is not None and not self._is_mine(event.sender):
+            # What this server's users write follows the latest that it has.
+            try:
+                await self._reconciler.follow_merge(space_id, event)
+            except Exception as e:  # the next pass looks at the space all the same
+                logger.warning("cannot tell what a merge changed: %s", type(e).__name__)
         if event.type not in _WATCHED or not event.is_state():
             return
-        space_id = self._reconciler.space_of(event.room_id)
         if event.type == plan.MEMBER and space_id in (None, event.room_id):
             self._joins.member_event(event, here=space_id is not None)
             await self._meet(event, here=space_id is not None)

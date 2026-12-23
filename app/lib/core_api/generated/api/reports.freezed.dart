@@ -122,11 +122,11 @@ return chat(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String communityId,  List<ChannelMessage> messages)?  community,TResult Function( String chatId,  List<String> messageIds)?  chat,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String communityId,  List<ChannelMessage> messages)?  community,TResult Function( String chatId,  List<String> messageIds,  bool note)?  chat,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case OperatorReportTarget_Community() when community != null:
 return community(_that.communityId,_that.messages);case OperatorReportTarget_Chat() when chat != null:
-return chat(_that.chatId,_that.messageIds);case _:
+return chat(_that.chatId,_that.messageIds,_that.note);case _:
   return orElse();
 
 }
@@ -144,11 +144,11 @@ return chat(_that.chatId,_that.messageIds);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String communityId,  List<ChannelMessage> messages)  community,required TResult Function( String chatId,  List<String> messageIds)  chat,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String communityId,  List<ChannelMessage> messages)  community,required TResult Function( String chatId,  List<String> messageIds,  bool note)  chat,}) {final _that = this;
 switch (_that) {
 case OperatorReportTarget_Community():
 return community(_that.communityId,_that.messages);case OperatorReportTarget_Chat():
-return chat(_that.chatId,_that.messageIds);}
+return chat(_that.chatId,_that.messageIds,_that.note);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -162,11 +162,11 @@ return chat(_that.chatId,_that.messageIds);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String communityId,  List<ChannelMessage> messages)?  community,TResult? Function( String chatId,  List<String> messageIds)?  chat,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String communityId,  List<ChannelMessage> messages)?  community,TResult? Function( String chatId,  List<String> messageIds,  bool note)?  chat,}) {final _that = this;
 switch (_that) {
 case OperatorReportTarget_Community() when community != null:
 return community(_that.communityId,_that.messages);case OperatorReportTarget_Chat() when chat != null:
-return chat(_that.chatId,_that.messageIds);case _:
+return chat(_that.chatId,_that.messageIds,_that.note);case _:
   return null;
 
 }
@@ -257,7 +257,7 @@ as List<ChannelMessage>,
 
 
 class OperatorReportTarget_Chat extends OperatorReportTarget {
-  const OperatorReportTarget_Chat({required this.chatId, required  List<String> messageIds}): _messageIds = messageIds,super._();
+  const OperatorReportTarget_Chat({required this.chatId, required  List<String> messageIds, required this.note}): _messageIds = messageIds,super._();
   
 
 /// The chat (`ChatSummary::chat_id`).
@@ -273,6 +273,13 @@ class OperatorReportTarget_Chat extends OperatorReportTarget {
   return EqualUnmodifiableListView(_messageIds);
 }
 
+/// Whether the note goes with it that came with the request
+/// (`ChatRequest::note`), as long as this account has not accepted
+/// the request; from then on the note is a message of the
+/// conversation. It counts as one of the messages. No server has
+/// it, so the operators read what the user's phone says and are told
+/// that nobody else can confirm it; the receipt does not list it.
+ final  bool note;
 
 /// Create a copy of OperatorReportTarget
 /// with the given fields replaced by the non-null parameter values.
@@ -284,18 +291,18 @@ $OperatorReportTarget_ChatCopyWith<OperatorReportTarget_Chat> get copyWith => _$
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is OperatorReportTarget_Chat&&(identical(other.chatId, chatId) || other.chatId == chatId)&&const DeepCollectionEquality().equals(other.messageIds, _messageIds));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OperatorReportTarget_Chat&&(identical(other.chatId, chatId) || other.chatId == chatId)&&const DeepCollectionEquality().equals(other.messageIds, _messageIds)&&(identical(other.note, note) || other.note == note));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,chatId,const DeepCollectionEquality().hash(_messageIds));
+    return Object.hash(runtimeType,chatId,const DeepCollectionEquality().hash(_messageIds),note);
 }
 
 @override
 String toString() {
-    return 'OperatorReportTarget.chat(chatId: $chatId, messageIds: $messageIds)';
+    return 'OperatorReportTarget.chat(chatId: $chatId, messageIds: $messageIds, note: $note)';
 }
 
 
@@ -306,7 +313,7 @@ abstract mixin class $OperatorReportTarget_ChatCopyWith<$Res> implements $Operat
   factory $OperatorReportTarget_ChatCopyWith(OperatorReportTarget_Chat value, $Res Function(OperatorReportTarget_Chat) _then) = _$OperatorReportTarget_ChatCopyWithImpl;
 @useResult
 $Res call({
- String chatId, List<String> messageIds
+ String chatId, List<String> messageIds, bool note
 });
 
 
@@ -323,11 +330,12 @@ class _$OperatorReportTarget_ChatCopyWithImpl<$Res>
 
 /// Create a copy of OperatorReportTarget
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? chatId = null,Object? messageIds = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? chatId = null,Object? messageIds = null,Object? note = null,}) {
   return _then(OperatorReportTarget_Chat(
 chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
 as String,messageIds: null == messageIds ? _self._messageIds : messageIds // ignore: cast_nullable_to_non_nullable
-as List<String>,
+as List<String>,note: null == note ? _self.note : note // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

@@ -36,8 +36,31 @@ MockConversation _conversation(
   clock: () => pictureTime.millisecondsSinceEpoch,
 );
 
+/// A conversation whose windows do not open while there is a [windowError].
+class _LateConversation extends MockConversation {
+  _LateConversation(List<TimelineItem> items) : super('late', items: items);
+
+  UsirError? windowError;
+
+  @override
+  Future<MessageWindow> openWindow({required WindowStart start}) async {
+    if (windowError case final error?) throw error;
+    return super.openWindow(start: start);
+  }
+}
+
 /// The list of messages.
 final _list = find.byType(AnchoredList);
+
+/// The messages that stand out from the others.
+List<String> _standOut(WidgetTester tester) => [
+  for (final row in tester.widgetList<TimelineRowView>(
+    find.byType(TimelineRowView),
+  ))
+    if (row.highlighted)
+      if (row.row.item case TimelineItem_Message(:final message))
+        message.messageId,
+];
 
 /// Moves the list by [distance]: down, towards older messages, when it is
 /// positive.
@@ -96,6 +119,58 @@ void main() {
       expect(bubble('80').hitTestable(), findsOneWidget);
       expect(key('timeline.new'), findsNothing);
       expect(key('conversation.toEnd'), findsNothing);
+    });
+
+    testWidgets('begins at the message that it is asked for', (tester) async {
+      final conversation = _conversation(chatter(400), state: unread(3));
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          start: const WindowStart.message(messageId: '200'),
+        ),
+      );
+      expect(bubble('200').hitTestable(), findsOneWidget);
+      // It stands out for a moment.
+      expect(_standOut(tester), ['200']);
+      await tester.pump(const Duration(seconds: 2));
+      expect(_standOut(tester), isEmpty);
+      // The user has not come by what is new.
+      expect(conversation.current.unread, 3);
+    });
+
+    testWidgets('begins as always when that message is gone, and says so', (
+      tester,
+    ) async {
+      final conversation = _conversation(chatter(80), state: unread(30));
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          start: const WindowStart.message(messageId: 'gone'),
+        ),
+      );
+      expect(find.text('找不到这条消息了'), findsOneWidget);
+      expect(key('timeline.new').hitTestable(), findsOneWidget);
+      expect(bubble('51').hitTestable(), findsOneWidget);
+      expect(_standOut(tester), isEmpty);
+    });
+
+    testWidgets('begins there after another try, too', (tester) async {
+      final conversation = _LateConversation(chatter(400))
+        ..windowError = offline;
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          start: const WindowStart.message(messageId: '200'),
+        ),
+      );
+      expect(find.text('找不到这条消息了'), findsNothing);
+      conversation.windowError = null;
+      await _tap(tester, key('page.retry'));
+      expect(bubble('200').hitTestable(), findsOneWidget);
+      expect(_standOut(tester), ['200']);
     });
 
     testWidgets('goes on while the user scrolls to the end', (tester) async {
@@ -653,6 +728,35 @@ void main() {
       await _tap(tester, key('dialog.confirm'));
 
       expect(find.text('管理员删除了一条消息'), findsOneWidget);
+    });
+
+    testWidgets('reports what others wrote, where there is a way', (
+      tester,
+    ) async {
+      final reported = <String>[];
+      final conversation = _conversation([
+        item(incoming('1', '低价出全套登山装备')),
+        item(outgoing('own', '不用了', ago: Duration.zero)),
+      ]);
+      await pumpPage(
+        tester,
+        conversationPage(
+          conversation,
+          onReport: (context, message) => reported.add(message.messageId),
+        ),
+      );
+      await _choose(tester, '1', Icons.flag_outlined);
+      expect(reported, ['1']);
+      await tester.longPress(bubble('own'));
+      await settle(tester);
+      expect(find.byIcon(Icons.undo), findsOneWidget);
+      expect(find.byIcon(Icons.flag_outlined), findsNothing);
+
+      await pumpPage(tester, conversationPage(conversation));
+      await tester.longPress(bubble('1'));
+      await settle(tester);
+      expect(find.byIcon(Icons.shortcut), findsOneWidget);
+      expect(find.byIcon(Icons.flag_outlined), findsNothing);
     });
 
     testWidgets('does not open for a message that allows nothing', (

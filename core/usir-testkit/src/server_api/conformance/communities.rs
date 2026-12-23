@@ -13,7 +13,7 @@ use super::*;
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Asks again and again until the answer is there.
-async fn at_last<T>(h: &dyn ServerHarness, what: &str, ask: impl AsyncFn() -> Option<T>) -> T {
+pub(super) async fn at_last<T>(h: &dyn ServerHarness, what: &str, ask: impl AsyncFn() -> Option<T>) -> T {
     let mut waited = Duration::ZERO;
     loop {
         if let Some(answer) = ask().await {
@@ -27,7 +27,7 @@ async fn at_last<T>(h: &dyn ServerHarness, what: &str, ask: impl AsyncFn() -> Op
 }
 
 /// An account with an address, which may have as many communities as any.
-async fn somebody(h: &dyn ServerHarness) -> (Device, Session, Arc<dyn ServerApi>) {
+pub(super) async fn somebody(h: &dyn ServerHarness) -> (Device, Session, Arc<dyn ServerApi>) {
     let address = h.new_address(LoginMethod::Email);
     let (sent, right) = send_code(h, &address).await;
     let result = h.server().verify_code(&sent.session, &right, None).await;
@@ -37,14 +37,14 @@ async fn somebody(h: &dyn ServerHarness) -> (Device, Session, Arc<dyn ServerApi>
 }
 
 /// The owner of a community changes something about it.
-async fn change(owner: &Device, community: &CommunityRef, event_type: &str, content: Value) {
+pub(super) async fn change(owner: &Device, community: &CommunityRef, event_type: &str, content: Value) {
     // The device first has to hear of the community.
     owner.matrix.sync_once(Duration::ZERO).await.unwrap();
     let event = StateEvent::new(event_type, content);
     owner.matrix.send_state(&community.space_id, event).await.unwrap();
 }
 
-fn book_club() -> NewCommunity {
+pub(super) fn book_club() -> NewCommunity {
     NewCommunity {
         name: "读书会 📚".to_owned(),
         description: Some("每周一本书\n第二行".to_owned()),

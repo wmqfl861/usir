@@ -17,6 +17,8 @@ import '../messages/chat_texts.dart';
 import '../messages/compose_request_page.dart';
 import '../messages/l10n/messages_localizations.dart';
 import '../messages/verify_in_person_page.dart';
+import '../reports/l10n/reports_localizations.dart';
+import '../reports/report_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
@@ -24,8 +26,9 @@ import 'member_parts.dart';
 import 'nickname_page.dart';
 
 /// What the user sees of a member of a community, and what they can do: ask
-/// for a private chat, or block them. Only the owner and the admins see the
-/// account here, and what they can do to the member in the community.
+/// for a private chat, report them or block them. Only the owner and the
+/// admins see the account here, and what they can do to the member in the
+/// community.
 class MemberPage extends StatefulWidget {
   const MemberPage({
     super.key,
@@ -84,7 +87,7 @@ class _MemberPageState extends State<MemberPage> {
                 .where((member) => member.handle == widget.memberId)
                 .firstOrNull;
             return member == null
-                ? _gonePage(context, readOnly: readOnly)
+                ? _gonePage(context, community, readOnly: readOnly)
                 : _page(context, community, member, readOnly: readOnly);
           },
         );
@@ -175,15 +178,26 @@ class _MemberPageState extends State<MemberPage> {
               ),
             ],
           ),
-          _blocking(context, member.displayName, readOnly: readOnly),
+          _against(
+            context,
+            community,
+            member.displayName,
+            // Somebody who is not in the community yet did nothing in it.
+            reports: !member.invited,
+            readOnly: readOnly,
+          ),
         ],
       ],
     );
   }
 
   /// Somebody who left, or was removed, after they wrote something: the user
-  /// can still keep them away.
-  Widget _gonePage(BuildContext context, {required bool readOnly}) {
+  /// can still report them and keep them away.
+  Widget _gonePage(
+    BuildContext context,
+    CommunityView community, {
+    required bool readOnly,
+  }) {
     final texts = CommunitiesLocalizations.of(context);
     return UsirPage(
       title: texts.communitiesMember,
@@ -198,7 +212,13 @@ class _MemberPageState extends State<MemberPage> {
           name: memberName(context, widget.name),
         ),
         NoticeCard(text: texts.communitiesMemberGone),
-        _blocking(context, widget.name, readOnly: readOnly),
+        _against(
+          context,
+          community,
+          widget.name,
+          reports: true,
+          readOnly: readOnly,
+        ),
       ],
     );
   }
@@ -211,15 +231,35 @@ class _MemberPageState extends State<MemberPage> {
     children: [NicknameRow(community: community, readOnly: readOnly)],
   );
 
-  Widget _blocking(
+  /// What the user can do against somebody who bothers them.
+  Widget _against(
     BuildContext context,
+    CommunityView community,
     String? name, {
+    required bool reports,
     required bool readOnly,
   }) => Column(
     spacing: Gaps.m,
     children: [
       Section(
         children: [
+          if (reports && community.actions.contains(CommunityAction.report))
+            SectionRow(
+              key: const Key('member.report'),
+              title: ReportsLocalizations.of(context).reportsReport,
+              onTap: readOnly
+                  ? null
+                  : () => openPage<void>(
+                      context,
+                      ReportPage(
+                        community: community,
+                        subject: ReportedMember(
+                          handle: widget.memberId,
+                          name: name,
+                        ),
+                      ),
+                    ),
+            ),
           SectionRow(
             key: const Key('member.block'),
             title: MessagesLocalizations.of(context).messagesBlock,

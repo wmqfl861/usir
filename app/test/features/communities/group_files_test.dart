@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
@@ -18,6 +19,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
+import 'package:usir_app/features/reports/report_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../conversation/conversations.dart' as talk;
@@ -609,7 +611,7 @@ void main() {
       ownFile('list', '装备清单.xlsx'),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'map'), ['下载', '转发', '小本 的资料']);
+    expect(await menuOf(tester, 'map'), ['下载', '转发', '小本 的资料', '举报']);
     expect(await menuOf(tester, 'list'), ['用别的 App 打开', '另存到手机', '转发', '删除']);
     await tapOn(tester, row('list'));
     await tapOn(tester, find.text('删除'));
@@ -681,10 +683,25 @@ void main() {
       fileOf('note', '说明.txt', sender: null),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'note'), ['下载', '转发']);
+    expect(await menuOf(tester, 'note'), ['下载', '转发', '举报']);
     await tapOn(tester, row('map'));
     await tapOn(tester, find.text('小本 的资料'));
     expect(find.byType(MemberPage), findsOneWidget);
+  });
+
+  testWidgets('leads to a report about a file', (tester) async {
+    final now = withFiles([fileOf('map', '北线路线图.pdf')]);
+    await open(tester, now.core);
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('举报'));
+    final report = tester.widget<ReportPage>(find.byType(ReportPage));
+    expect(
+      report.subject.target,
+      const ReportTarget.message(
+        message: ChannelMessage(channel: 'files', messageId: 'map'),
+      ),
+    );
+    expect(find.text('举报这个文件'), findsOneWidget);
   });
 
   testWidgets('opens nothing that nobody vouches for', (tester) async {
@@ -719,9 +736,8 @@ void main() {
     // Who it says it is from does not count either.
     expect(find.text('12:30'), findsNWidgets(2));
     expect(button('download'), findsNothing);
-    await tapOn(tester, row('open'));
-    expect(find.byType(ListTile), findsNothing);
-    expect(await menuOf(tester, 'broken'), ['小本 的资料', '删除']);
+    expect(await menuOf(tester, 'open'), ['举报']);
+    expect(await menuOf(tester, 'broken'), ['小本 的资料', '举报', '删除']);
   });
 
   testWidgets('draws a line before what was handed over', (tester) async {

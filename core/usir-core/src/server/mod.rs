@@ -30,15 +30,15 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
-    LoginResult, LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner,
-    ReauthStarted, Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
-    codes,
+    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
+    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
+    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
 };
 use usir_types::{Clock, CommunityRef, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
-use self::wire::{Wire, communities};
+use self::wire::{Wire, communities, reports};
 
 /// How often a server may say that its address is written down elsewhere.
 const MAX_REDIRECTS: usize = 3;
@@ -202,9 +202,13 @@ impl HttpServer {
 
     /// Asks `path` something as the account that is logged in here.
     async fn as_account<W: Wire<T>, T>(&self, method: Method, path: &'static str, body: Option<Value>) -> Result<T> {
-        let token = self.access_token.as_ref().ok_or_else(UsirError::no_session)?;
-        let answer = self.send(method, path, Some(token), body).await?;
+        let answer = self.send_as_account(method, path, body).await?;
         wire::read::<W, T>(&answer, &self.address)
+    }
+
+    async fn send_as_account(&self, method: Method, path: &'static str, body: Option<Value>) -> Result<Answer> {
+        let token = self.access_token.as_ref().ok_or_else(UsirError::no_session)?;
+        self.send(method, path, Some(token), body).await
     }
 
     /// Asks what is at `url` as the account that is logged in here, where
@@ -528,6 +532,32 @@ impl ServerApi for HttpServer {
         }
         self.look_up::<communities::Reached, _>("servers/reachability", url, MAX_ANSWER_BYTES)
             .await
+    }
+
+    async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
+        let body = body([
+            ("target", Some(reports::target(target))),
+            ("forward", Some(json!(forward))),
+        ]);
+        let answer = self
+            .send_as_account(Method::POST, "reports/recipients", Some(body))
+            .await?;
+        let recipients: reports::Recipients = answer.read()?;
+        recipients.check(&answer, &self.address, target)
+    }
+
+    async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
+        let evidence = report.evidence.iter().map(reports::evidence).collect();
+        let body = body([
+            ("target", Some(reports::target(&report.target))),
+            ("reason", Some(json!(report.reason))),
+            ("comment", report.comment.as_deref().and_then(text)),
+            ("evidence", Some(evidence)),
+            ("forward", Some(json!(report.forward))),
+        ]);
+        let answer = self.send_as_account(Method::POST, "reports", Some(body)).await?;
+        let receipt: reports::Receipt = answer.read()?;
+        receipt.check(&answer, &self.address, report)
     }
 }
 

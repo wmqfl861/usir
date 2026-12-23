@@ -5,7 +5,7 @@
 //! does send it, which nothing in this crate does: hence this.
 
 use super::*;
-use crate::events::ReportReason;
+use usir_types::ReportReason;
 
 /// It has to compile, nobody runs it.
 #[expect(dead_code, clippy::too_many_arguments)]
