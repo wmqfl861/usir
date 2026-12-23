@@ -2,56 +2,167 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/app.dart';
+import '../../core_api/generated/api/auth.dart';
 import '../../design/design.dart';
-import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
+import '../../shell/website.dart';
+import '../account/l10n/account_localizations.dart';
+import '../common/common.dart';
+import '../messages/l10n/messages_localizations.dart';
+import '../messages/lookups.dart';
+import 'about_page.dart';
 import 'l10n/me_localizations.dart';
+import 'language_page.dart';
+import 'notifications_page.dart';
+import 'own_announcements_page.dart';
+import 'own_avatar.dart';
+import 'own_code_page.dart';
+import 'own_server_page.dart';
+import 'privacy_page.dart';
+import 'profile_page.dart';
 
-/// The Me tab: the account, the settings and the security. For now it
-/// shows the session state the core library reports and the core
-/// library's version.
+/// The Me tab: the account, the settings, and the server.
 class MePage extends StatelessWidget {
   const MePage({super.key});
 
   @override
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
-    return UsirPage(
-      title: texts.meTitle,
-      children: [
-        CoreValue(
-          stream: (core) => core.sessionState(),
-          builder: (context, session) => Section(
+    final accountTexts = AccountLocalizations.of(context);
+    return ReadOnlyValue(
+      builder: (context, readOnly) => UsirPage(
+        title: texts.meTitle,
+        banner: readOnly
+            ? StatusBanner(
+                text: MessagesLocalizations.of(context).messagesReadOnly,
+              )
+            : null,
+        children: [
+          Section(
             children: [
+              const _ProfileRow(),
               SectionRow(
-                key: const Key('me.session'),
-                leading: const Icon(Icons.account_circle_outlined),
-                title: _describe(texts, session),
+                key: const Key('me.code'),
+                leading: const Icon(Icons.qr_code_2),
+                title: texts.meCode,
+                onTap: () => openPage<void>(context, const OwnCodePage()),
               ),
             ],
           ),
-        ),
-        Section(
-          children: [
-            SectionRow(
-              key: const Key('me.coreVersion'),
-              title: texts.meCoreVersion(CoreScope.of(context).coreVersion()),
+          Section(
+            title: texts.meSettings,
+            children: [
+              SectionRow(
+                key: const Key('me.privacy'),
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: texts.mePrivacy,
+                onTap: () => openPage<void>(context, const PrivacyPage()),
+              ),
+              SectionRow(
+                key: const Key('me.notifications'),
+                leading: const Icon(Icons.notifications_outlined),
+                title: texts.meNotifications,
+                onTap: () => openPage<void>(context, const NotificationsPage()),
+              ),
+              CoreValue(
+                stream: (core) => core.settings().settings(),
+                builder: (context, settings) => SectionRow(
+                  key: const Key('me.language'),
+                  leading: const Icon(Icons.language),
+                  title: texts.meLanguage,
+                  value: settings == null
+                      ? null
+                      : languageName(texts, settings.language),
+                  onTap: () => openPage<void>(context, const LanguagePage()),
+                ),
+              ),
+            ],
+          ),
+          CoreValue(
+            stream: (core) => core.settings().server(),
+            builder: (context, server) => Section(
+              title: accountTexts.accountServer,
+              children: [
+                SectionRow(
+                  key: const Key('me.server'),
+                  leading: const Icon(Icons.dns_outlined),
+                  title: texts.meServer,
+                  onTap: () => openPage<void>(context, const OwnServerPage()),
+                ),
+                SectionRow(
+                  key: const Key('me.announcements'),
+                  leading: const Icon(Icons.campaign_outlined),
+                  title: accountTexts.accountAnnouncements,
+                  trailing: _unread(texts, server),
+                  onTap: () =>
+                      openPage<void>(context, const OwnAnnouncementsPage()),
+                ),
+              ],
             ),
-          ],
-        ),
-      ],
+          ),
+          Section(
+            children: [
+              SectionRow(
+                key: const Key('me.rules'),
+                leading: const Icon(Icons.gavel_outlined),
+                title: accountTexts.accountRules,
+                onTap: () => openWebsite(context, WebsitePage.rules),
+              ),
+              SectionRow(
+                key: const Key('me.privacyNotice'),
+                leading: const Icon(Icons.policy_outlined),
+                title: accountTexts.accountPrivacy,
+                onTap: () => openWebsite(context, WebsitePage.privacy),
+              ),
+              SectionRow(
+                key: const Key('me.about'),
+                leading: const Icon(Icons.info_outline),
+                title: texts.meAbout,
+                onTap: () => openPage<void>(context, const AboutPage()),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
-  static String _describe(MeLocalizations texts, SessionState? state) {
-    if (state == null) return texts.meSessionLoading;
-    return switch (state.phase) {
-      SessionPhase.signedOut => texts.meSignedOut,
-      SessionPhase.signedIn => texts.meSignedIn(state.userId ?? ''),
-      SessionPhase.takeoverPending => texts.meTakeoverPending,
-      SessionPhase.readOnly => texts.meReadOnly,
-      SessionPhase.archiveUnavailable => texts.meArchiveUnavailable,
-    };
+  /// How many announcements of [server] the user has not seen.
+  static Widget? _unread(MeLocalizations texts, ServerInfo? server) {
+    final count =
+        server?.announcements
+            .where((announcement) => announcement.unread)
+            .length ??
+        0;
+    if (count == 0) return null;
+    return CountBadge(
+      count: count,
+      semanticLabel: texts.meUnreadAnnouncements(count),
+    );
   }
+}
+
+/// The account, which opens its profile.
+class _ProfileRow extends StatelessWidget {
+  const _ProfileRow();
+
+  static const double _avatarSize = 56;
+
+  @override
+  Widget build(BuildContext context) => CoreValue(
+    stream: (core) => core.settings().ownProfile(),
+    builder: (context, profile) {
+      // As high as the row will be.
+      if (profile == null) return const SizedBox(height: _avatarSize + 24);
+      final texts = MeLocalizations.of(context);
+      return SectionRow(
+        key: const Key('me.profile'),
+        leading: OwnAvatar(profile: profile, size: _avatarSize),
+        title: profile.name ?? texts.meNoName,
+        subtitle: texts.meOnServer(serverOfAccount(profile.userId)),
+        onTap: () => openPage<void>(context, const ProfilePage()),
+      );
+    },
+  );
 }

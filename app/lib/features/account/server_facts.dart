@@ -24,44 +24,63 @@ class ServerFacts extends StatelessWidget {
       :communityDaysMin,
       :communityDaysMax,
     ) = server.retention;
-    return Section(
+    return Column(
+      spacing: Gaps.xl,
       children: [
-        SectionRow(
-          title: texts.accountServerSignUp,
-          value: server.signUpMethods.isEmpty
-              ? texts.accountServerNoSignUp
-              : loginMethodNames(context, server.signUpMethods),
+        Section(
+          children: [
+            SectionRow(
+              title: texts.accountServerSignUp,
+              value: server.signUpMethods.isEmpty
+                  ? texts.accountServerNoSignUp
+                  : loginMethodNames(context, server.signUpMethods),
+            ),
+            if (server.signUpMethods.isNotEmpty)
+              SectionRow(
+                title: texts.accountServerInvite,
+                value: server.inviteCodeRequired
+                    ? texts.accountServerInviteNeeded
+                    : texts.accountServerInviteFree,
+              ),
+          ],
         ),
-        if (server.signUpMethods.isNotEmpty)
-          SectionRow(
-            title: texts.accountServerInvite,
-            value: server.inviteCodeRequired
-                ? texts.accountServerInviteNeeded
-                : texts.accountServerInviteFree,
+        if (privateDays != null || communityDaysDefault != null)
+          Section(
+            title: texts.accountServerKeeps,
+            footer: texts.accountServerKeepsText,
+            children: [
+              if (privateDays != null)
+                SectionRow(
+                  title: texts.accountServerPrivateDays,
+                  value: texts.accountDays(privateDays),
+                ),
+              if (communityDaysDefault != null)
+                SectionRow(
+                  title: texts.accountServerCommunityDays,
+                  value: texts.accountDays(communityDaysDefault),
+                  subtitle: communityDaysMin == null || communityDaysMax == null
+                      ? null
+                      : texts.accountServerCommunityDaysHint(
+                          communityDaysMin,
+                          communityDaysMax,
+                        ),
+                ),
+            ],
           ),
-        if (privateDays != null)
-          SectionRow(
-            title: texts.accountServerPrivateDays,
-            value: texts.accountDays(privateDays),
-          ),
-        if (communityDaysDefault != null)
-          SectionRow(
-            title: texts.accountServerCommunityDays,
-            value: texts.accountDays(communityDaysDefault),
-            subtitle: communityDaysMin == null || communityDaysMax == null
-                ? null
-                : texts.accountServerCommunityDaysHint(
-                    communityDaysMin,
-                    communityDaysMax,
-                  ),
-          ),
-        SectionRow(
-          title: texts.accountServerRelay,
-          value: server.relayAvailable
-              ? texts.accountServerRelayYes
-              : texts.accountServerRelayNo,
+        Section(
+          children: [
+            SectionRow(
+              title: texts.accountServerRelay,
+              value: server.relayAvailable
+                  ? texts.accountServerRelayYes
+                  : texts.accountServerRelayNo,
+            ),
+            SectionRow(
+              title: texts.accountServerVersion,
+              value: server.version,
+            ),
+          ],
         ),
-        SectionRow(title: texts.accountServerVersion, value: server.version),
       ],
     );
   }

@@ -285,16 +285,16 @@ abstract class AccountLocalizations {
   /// **'不要邀请码'**
   String get accountServerInviteFree;
 
-  /// Row about a server: for how long it keeps private messages that went through it.
+  /// Label of how long a server keeps private messages
   ///
   /// In zh, this message translates to:
-  /// **'私聊消息在服务器上保留'**
+  /// **'私聊消息'**
   String get accountServerPrivateDays;
 
-  /// Row about a server: for how long it keeps the messages of a community.
+  /// Label of how long a server keeps the messages of communities
   ///
   /// In zh, this message translates to:
-  /// **'社群消息在服务器上保留'**
+  /// **'社群消息'**
   String get accountServerCommunityDays;
 
   /// Below the row about how long community messages are kept.
@@ -812,6 +812,18 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'换一种方式'**
   String get accountServiceOtherWay;
+
+  /// Title of how long a server keeps messages
+  ///
+  /// In zh, this message translates to:
+  /// **'消息在服务器上保留多久'**
+  String get accountServerKeeps;
+
+  /// Below how long the server keeps messages
+  ///
+  /// In zh, this message translates to:
+  /// **'到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。'**
+  String get accountServerKeepsText;
 }
 
 class _AccountLocalizationsDelegate

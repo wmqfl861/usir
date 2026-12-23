@@ -43,7 +43,7 @@ void main() {
     await keySignUp(tester, MockUsirApp());
   });
 
-  testWidgets('the Me tab follows the session state', (tester) async {
+  testWidgets('the Me tab follows the account', (tester) async {
     final phone = MockPhone.regular(userId: '@alice:usir.test');
     await tester.pumpWidget(
       UsirShell(
@@ -53,10 +53,10 @@ void main() {
     );
     await pumpUntilFound(tester, find.byKey(const Key('tab.me')));
     await tester.tap(find.byKey(const Key('tab.me')));
-    await pumpUntilFound(tester, find.text('已登录：@alice:usir.test'));
+    await pumpUntilFound(tester, find.text('账号在 usir.test'));
 
     phone.endSession(SessionReason.deviceGone);
-    await pumpUntilFound(tester, find.text('只读：这台设备不能再发送'));
+    await pumpUntilFound(tester, find.text('这部手机现在只能查看，不能发送。'));
   });
 
   testWidgets('speaks English', (tester) async {

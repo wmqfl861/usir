@@ -11,6 +11,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('tab.me')));
     await tester.pumpAndSettle();
-    expect(find.textContaining(DemoPerson.me.id), findsOneWidget);
+    expect(find.text(DemoPerson.me.nickname!), findsOneWidget);
   });
 }
