@@ -105,19 +105,23 @@ impl StoredKey {
         secret.map(|secret| OwnKey::from_secret(&secret).map(Self)).transpose()
     }
 
-    /// Puts it into the secure storage, and answers whether it was not there
-    /// before. Of the same key, this takes the place of what was known.
+    /// Whether this phone has it already. Fails with `KEY_IDENTITY_EXISTS`
+    /// when it has another one, and with the errors of [`Self::read`].
+    pub async fn is_here(&self, secrets: &dyn SecretStore) -> Result<bool> {
+        match Self::read(secrets).await? {
+            Some(here) if !here.is_same_as(self) => Err(key_identity_exists()),
+            here => Ok(here.is_some()),
+        }
+    }
+
+    /// Puts it into the secure storage. Of the same key, this takes the place
+    /// of what was known.
     ///
     /// Never writes over another key, which could be the only one there is of
-    /// somebody's account: fails with `KEY_IDENTITY_EXISTS`, and with the
-    /// errors of [`Self::read`].
-    pub async fn store(&self, secrets: &dyn SecretStore) -> Result<bool> {
-        let before = Self::read(secrets).await?;
-        if before.as_ref().is_some_and(|before| !before.is_same_as(self)) {
-            return Err(key_identity_exists());
-        }
-        secrets.put(SECRET_NAME, self.0.to_secret()).await?;
-        Ok(before.is_none())
+    /// somebody's account: fails as [`Self::is_here`] does.
+    pub async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
+        self.is_here(secrets).await?;
+        secrets.put(SECRET_NAME, self.0.to_secret()).await
     }
 
     /// Whether `other` is the same key of the same account.
@@ -228,8 +232,8 @@ fn unrotated(seed: IdentitySeed, server_name: &str) -> Result<OwnKey> {
         .map_err(|error| UsirError::invalid_input(format!("no account ID on this server name: {error}")))
 }
 
-/// Another key is on this phone.
-pub(crate) fn key_identity_exists() -> UsirError {
+/// `KEY_IDENTITY_EXISTS`: this phone has a key that is not to be lost.
+pub fn key_identity_exists() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         identity_codes::KEY_IDENTITY_EXISTS,
@@ -338,7 +342,10 @@ mod tests {
         block_on(async {
             for language in [MnemonicLanguage::English, MnemonicLanguage::ChineseSimplified] {
                 let secrets = MemorySecretStore::new();
-                assert!(new_key(1, language).store(&secrets).await.unwrap());
+                let key = new_key(1, language);
+                assert!(!key.is_here(&secrets).await.unwrap());
+                key.store(&secrets).await.unwrap();
+                assert!(key.is_here(&secrets).await.unwrap());
                 let mut key = stored(&secrets).await;
                 assert!((key.is_new(), key.is_backed_up()) == (true, false));
                 let words = key.words().unwrap();
@@ -352,13 +359,13 @@ mod tests {
                 assert!(restored.words().is_none());
 
                 key.set_backed_up();
-                assert!(!key.store(&secrets).await.unwrap());
+                key.store(&secrets).await.unwrap();
                 let mut key = stored(&secrets).await;
                 assert!((key.is_new(), key.is_backed_up()) == (true, true));
                 assert!(key.words().is_none());
 
                 key.set_registered();
-                assert!(!key.store(&secrets).await.unwrap());
+                key.store(&secrets).await.unwrap();
                 let key = stored(&secrets).await;
                 assert!((key.is_new(), key.is_backed_up()) == (false, true));
                 assert!(key.words().is_none());
@@ -371,13 +378,13 @@ mod tests {
         block_on(async {
             let secrets = MemorySecretStore::new();
             let first = new_key(1, MnemonicLanguage::English);
-            assert!(first.store(&secrets).await.unwrap());
+            first.store(&secrets).await.unwrap();
             let other = new_key(2, MnemonicLanguage::English);
+            let exists = (ErrorKind::Conflict, identity_codes::KEY_IDENTITY_EXISTS);
             let error = other.store(&secrets).await.unwrap_err();
-            assert_eq!(
-                (error.kind, error.code.as_str()),
-                (ErrorKind::Conflict, identity_codes::KEY_IDENTITY_EXISTS)
-            );
+            assert_eq!((error.kind, error.code.as_str()), exists);
+            let error = other.is_here(&secrets).await.unwrap_err();
+            assert_eq!((error.kind, error.code.as_str()), exists);
             // Nor the same key on another server, which is another account.
             let elsewhere = first.words().unwrap().join(" ");
             let elsewhere = StoredKey::from_mnemonic(&elsewhere, "hs2.usir.test").unwrap();

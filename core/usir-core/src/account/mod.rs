@@ -17,6 +17,7 @@
 mod device;
 mod enter;
 mod file;
+mod key;
 mod leave;
 mod places;
 mod takeover;
@@ -365,9 +366,12 @@ impl Account {
     ///
     /// An error changes nothing on this phone. After one of the network it is
     /// not known whether the server took the login token.
+    ///
+    /// Does nothing about the key of a key identity, which
+    /// [`Self::enter_with_key`] keeps as well.
     pub async fn enter(&self, server: &ServerAddress, granted: &LoginResult, identity: &LoginIdentity) -> Result<()> {
         let inner = Arc::clone(&self.inner);
-        self.run(inner.enter(server.clone(), granted.clone(), identity.clone()))
+        self.run(inner.enter(server.clone(), granted.clone(), identity.clone(), None))
             .await?
     }
 

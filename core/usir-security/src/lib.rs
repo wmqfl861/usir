@@ -37,8 +37,8 @@
 //! one, face to face (`docs/protocol/wp4-migration.md`).
 //!
 //! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
-//! signed-in device. [`stored_key`] tells without one whose key is on the
-//! phone, and deletes it.
+//! signed-in device. [`stored_key`] has the key while there is none: for
+//! signing up, logging in and logging out. [`quiz`] asks for some of its words.
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,
@@ -65,6 +65,7 @@ mod own;
 pub mod own_chain;
 pub mod password;
 pub mod provider;
+pub mod quiz;
 pub mod record_key;
 pub mod rotation_proof;
 pub mod sealed;

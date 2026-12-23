@@ -11,12 +11,14 @@
 //! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
-//! account on this phone ([`account`]); and the login ([`login`]). The sync
-//! loop follows.
+//! account on this phone ([`account`]); the login ([`login`]); and the backup
+//! of a new key identity ([`KeyBackup`]). The sync loop follows.
 
 pub mod account;
+pub mod backup_files;
 mod devices;
 mod disk;
+mod key_backup;
 pub mod login;
 mod platform;
 pub mod puzzle;
@@ -28,6 +30,7 @@ mod test_phone;
 
 pub use account::Account;
 pub use devices::MatrixDevices;
+pub use key_backup::KeyBackup;
 pub use platform::{OsRng, SystemClock, install_tls_provider};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use secret_files::FileSecretStore;
