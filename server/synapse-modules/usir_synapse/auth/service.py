@@ -347,6 +347,7 @@ class AuthService:
         self.updates.setup(router, ctx.tasks)
         self.logins.register_callbacks()
         ctx.api.register_account_validity_callbacks(on_user_login=self.on_user_login)
+        ctx.api.register_password_auth_provider_callbacks(on_logged_out=self.on_logged_out)
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
@@ -437,6 +438,13 @@ class AuthService:
             raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
         await self.logouts.catch_up(user_id)
         await self.rotations.catch_up(user_id)
+
+    async def on_logged_out(self, user_id: str, device_id: str | None, access_token: str) -> None:
+        """Synapse's ``on_logged_out``: a device of the account logged out. End a pending
+        takeover whose new device it was (``takeover.py``), so the old device stops showing
+        it without waiting for the deadline. The access token is not kept."""
+        if device_id is not None:
+            await self.takeovers.device_logged_out(user_id, device_id)
 
     async def sweep(self) -> None:
         """Every part by itself: one that keeps failing must not stop the others."""
