@@ -247,6 +247,7 @@ class _Name extends StatelessWidget {
       children: [
         Semantics(
           header: true,
+          namesRoute: true,
           child: Text(
             CommonLocalizations.of(context).commonAppName,
             style: texts.displaySmall,

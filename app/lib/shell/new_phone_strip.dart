@@ -97,7 +97,9 @@ class _NewPhoneStripState extends State<NewPhoneStrip> {
               child: MediaQuery.removePadding(
                 context: context,
                 removeTop: strip != null,
-                child: widget.child,
+                // A page hides from screen readers what is below it, and
+                // would do so with the strip as well.
+                child: Semantics(container: true, child: widget.child),
               ),
             ),
           ],

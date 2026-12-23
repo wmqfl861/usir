@@ -339,18 +339,20 @@ class _CutterState extends State<_Cutter> {
         children: [
           const Icon(Icons.photo_size_select_small),
           Expanded(
-            child: Semantics(
-              label: texts.picturesZoom,
-              child: ListenableBuilder(
-                listenable: _view,
-                builder: (context, _) => Slider(
-                  key: const Key('picture.zoom'),
-                  value: _zoom,
-                  min: 1,
-                  max: SquarePicturePage.maxZoom,
-                  semanticFormatterCallback: (zoom) =>
-                      '${(zoom * 100).round()}%',
-                  onChanged: widget.action.running ? null : _onZoom,
+            child: MergeSemantics(
+              child: Semantics(
+                label: texts.picturesZoom,
+                child: ListenableBuilder(
+                  listenable: _view,
+                  builder: (context, _) => Slider(
+                    key: const Key('picture.zoom'),
+                    value: _zoom,
+                    min: 1,
+                    max: SquarePicturePage.maxZoom,
+                    semanticFormatterCallback: (zoom) =>
+                        '${(zoom * 100).round()}%',
+                    onChanged: widget.action.running ? null : _onZoom,
+                  ),
                 ),
               ),
             ),
