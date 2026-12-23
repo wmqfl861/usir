@@ -85,6 +85,8 @@ CONSTANTS = {
         "DEFAULT_PUSH_APP_ID",
         "DEFAULT_PUSH_ENDPOINTS",
         "DIRECTORY_BUILD_MB",
+        "RELEASE_CTX",
+        "RELEASE_KEYS_CTX",
     ),
 }
 

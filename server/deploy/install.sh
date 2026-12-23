@@ -134,6 +134,144 @@ die() {
 here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
+# ---- Verifying a signed release manifest (ADR 0022) ----------------------------
+# One line of canonical JSON, newline-terminated, "sig" last, Ed25519 over the rest
+# (the "ctx" field is the purpose); contracts/formats/server-release.md. The module
+# does the same with PyNaCl (usir_synapse/auth/server_release.py); both keep to the
+# vectors in contracts/testvectors/server-release/. openssl, not python3, which a
+# minimal install may lack (ADR 0022, item 6).
+
+# The release public keys this build trusts (the project's two, base64url, 32 bytes
+# each). Empty until the project has made them; while empty install.sh installs main
+# (ADR 0022, item 11). One line on purpose: a test checks it against constants.yaml.
+RELEASE_KEYS=()
+
+RELEASE_CTX='usir:server-release:v1'
+RELEASE_KEYS_CTX='usir:server-release-keys:v1'
+
+# base64url without padding -> bytes on stdout (binary stays out of variables).
+release_unb64() {
+  local s=${1//-/+}
+  s=${s//_//}
+  case $((${#s} % 4)) in
+    2) s+='==' ;;
+    3) s+='=' ;;
+  esac
+  printf '%s' "$s" | openssl base64 -d -A 2>/dev/null
+}
+
+# A PEM Ed25519 public key for base64url raw key $1, written to $2. Non-zero unless 32 bytes.
+release_pubkey_pem() {
+  local raw=$2.raw std
+  release_unb64 "$1" >"$raw" 2>/dev/null || :
+  if [ "$(wc -c <"$raw")" -ne 32 ]; then
+    rm -f "$raw"
+    return 1
+  fi
+  std=$(openssl base64 -A <"$raw")
+  rm -f "$raw"
+  printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$std" >"$2"
+}
+
+# release_verify_sig <input-file> <sig-base64url> <key-base64url> : 0 if the signature is valid.
+release_verify_sig() {
+  local dir rc=1
+  dir=$(mktemp -d)
+  if release_pubkey_pem "$3" "$dir/pub.pem"; then
+    release_unb64 "$2" >"$dir/sig" 2>/dev/null || :
+    if [ "$(wc -c <"$dir/sig")" -eq 64 ] &&
+      openssl pkeyutl -verify -pubin -inkey "$dir/pub.pem" -rawin -in "$1" -sigfile "$dir/sig" \
+        >/dev/null 2>&1; then
+      rc=0
+    fi
+  fi
+  rm -rf "$dir"
+  return $rc
+}
+
+# The signing input of a canonical one-line object whose last field is "sig": the text up
+# to the trailing ,"sig":"…"} with } put back. No trailing newline.
+release_signing_input() {
+  printf '%s}' "${1%,\"sig\":\"*}"
+}
+
+# The base64url value of the trailing "sig" field of object text $1.
+release_sig_value() {
+  local t=${1%\"\}}
+  printf '%s' "${t##*\"sig\":\"}"
+}
+
+# release_verified <object-text> <ctx> <key>... : 0 if the object carries that ctx and its
+# signature verifies under one of the keys.
+release_verified() {
+  local obj=$1 ctx=$2 dir sig key rc=1
+  case $obj in
+    *"\"ctx\":\"$ctx\""*) ;;
+    *) return 1 ;;
+  esac
+  shift 2
+  dir=$(mktemp -d)
+  release_signing_input "$obj" >"$dir/in"
+  sig=$(release_sig_value "$obj")
+  for key in "$@"; do
+    if release_verify_sig "$dir/in" "$sig" "$key"; then
+      rc=0
+      break
+    fi
+  done
+  rm -rf "$dir"
+  return $rc
+}
+
+# verify_manifest <manifest-text> : 0 if signed by the trusted chain (RELEASE_KEYS, then the
+# next_keys changes it carries) and every field is well formed. Agrees with the module's
+# reader on every test vector.
+verify_manifest() {
+  local m=${1%$'\n'} entries entry keys
+  case $m in
+    '{'*'}') ;;
+    *) return 1 ;;
+  esac
+  [[ $m != *$'\n'* ]] || return 1
+  [ "${#m}" -le 65536 ] || return 1
+  case $m in
+    *'"sig":"'*) ;;
+    *) return 1 ;;
+  esac
+  local -a current=("${RELEASE_KEYS[@]}")
+  [ "${#current[@]}" -ge 1 ] || return 1
+  if [[ $m == *'"next_keys":['* ]]; then
+    entries=${m#*'"next_keys":['}
+    entries=${entries%%'],"release":'*}
+    while [ -n "$entries" ]; do
+      if [[ $entries == *'},{'* ]]; then
+        entry=${entries%%'},{'*}'}'
+        entries='{'${entries#*'},{'}
+      else
+        entry=$entries
+        entries=''
+      fi
+      if release_verified "$entry" "$RELEASE_KEYS_CTX" "${current[@]}"; then
+        keys=${entry#*'"keys":['}
+        keys=${keys%%']'*}
+        keys=${keys//\"/}
+        IFS=',' read -r -a current <<<"$keys" || :
+      fi
+    done
+  fi
+  release_verified "$m" "$RELEASE_CTX" "${current[@]}" || return 1
+  [[ $m =~ \"release\":([0-9]{1,7})[,}] ]] || return 1
+  local rel=${BASH_REMATCH[1]}
+  { [ "$rel" -ge 1 ] && [ "$rel" -le 1000000 ]; } || return 1
+  [[ $m =~ \"security\":([0-9]{1,7})[,}] ]] || return 1
+  { [ "${BASH_REMATCH[1]}" -ge 0 ] && [ "${BASH_REMATCH[1]}" -le "$rel" ]; } || return 1
+  [[ $m =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
+  [[ $m =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
+  [[ $m =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
+  [[ $m =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  [[ $m =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+}
+
 # ---- Running from a downloaded install.sh: fetch the source first --------------
 
 in_source_tree() {
