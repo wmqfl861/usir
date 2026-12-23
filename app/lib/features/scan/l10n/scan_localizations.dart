@@ -141,7 +141,7 @@ abstract class ScanLocalizations {
   /// In place of the picture of the camera: the phone has none.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机没有能用的相机'**
+  /// **'这台手机没有能用的相机'**
   String get scanMissingTitle;
 
   /// What to do on a phone without a camera.

@@ -200,7 +200,7 @@ void main() {
   ) async {
     await _start(tester, owner: OwnerCheck.noScreenLock);
     _expectOpen();
-    expect(find.text('这部手机没有设锁屏密码，App 锁现在不起作用。'), findsOneWidget);
+    expect(find.text('这台手机没有设锁屏密码，App 锁现在不起作用。'), findsOneWidget);
   });
 
   group('when the dialog takes the app to the background', () {

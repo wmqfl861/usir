@@ -45,7 +45,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysRiskMakers =>
-      'The people who make this app can’t bring them back either.';
+      'The people who make this app cannot bring them back either.';
 
   @override
   String get keysCreate => 'I understand, make the key';
@@ -62,7 +62,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysBackupRisk =>
-      'They can take this account over, and once they have, replacing the key does not bring it back. They can also register the same identity on another server, where contacts who haven’t seen a newer key of yours can’t tell the difference.';
+      'They can take this account over, and once they have, replacing the key does not bring it back. They can also register the same identity on another server, where contacts who have not seen a newer key of yours cannot tell the difference.';
 
   @override
   String get keysBackupWords => 'Write down 12 words';
@@ -98,7 +98,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysWordsChange => 'Make another key';
 
   @override
-  String get keysQuizHeading => 'Check what you wrote down';
+  String get keysQuizHeading => 'Check the words';
 
   @override
   String get keysQuizIntro =>
@@ -149,7 +149,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'If the account was never registered, the words you have written down are worth nothing.';
 
   @override
-  String get keysUnreadableTitle => 'There is a key here that can’t be read';
+  String get keysUnreadableTitle => 'There is a key here that cannot be read';
 
   @override
   String get keysUnreadableText =>
@@ -157,17 +157,17 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysUnreadableDropText =>
-      'A key that can’t be read is of no use here. Without a backup of it, that account is lost.';
+      'A key that cannot be read is of no use here. Without a backup of it, that account is lost.';
 
   @override
   String get keysNewer =>
-      'A newer version of the app has left a key on this phone that this version can’t use. To use a key identity, update the app first.';
+      'A newer version of the app has left a key on this phone that this version cannot use. To use a key identity, update the app first.';
 
   @override
   String get keysLogInHeading => 'Enter your 12 words';
 
   @override
-  String get keysLogInIntro => 'In the order in which you wrote them down.';
+  String get keysLogInIntro => 'In the order you wrote them down.';
 
   @override
   String get keysWallet =>
@@ -183,7 +183,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String keysWordUnknown(String word) {
-    return '“$word” isn’t one of the possible words';
+    return '“$word” is not in the word list';
   }
 
   @override
@@ -193,7 +193,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysWordsChecksum =>
-      'These 12 words don’t belong together: one is wrong, or their order is';
+      'These 12 words do not belong together: one is wrong, or their order is';
 
   @override
   String keysErrorNotRegistered(String server) {
@@ -226,7 +226,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysErrorInviteInvalid =>
-      'This invite code doesn’t work: it’s mistyped, expired or used up. Ask the operator for another one.';
+      'This invite code does not work: it is mistyped, expired or used up. Ask the operator for another one.';
 
   @override
   String get keysErrorWaiting =>
@@ -237,7 +237,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysArchiveText =>
-      'Log in with it, and the account is yours as before. The messages that can’t be opened are deleted from this phone then, and you get back what a backup file or the server still has.';
+      'Log in with it, and the account is yours as before. The messages that cannot be opened are deleted from this phone then, and you get back what a backup file or the server still has.';
 
   @override
   String get keysArchiveLogIn => 'Log in with this key';
@@ -278,7 +278,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysFileSaved => 'I have saved it, check it';
 
   @override
-  String get keysFileNotKept => 'The file isn’t saved yet.';
+  String get keysFileNotKept => 'The file is not saved yet.';
 
   @override
   String keysFileName(String date) {
@@ -290,7 +290,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysFileCheckIntro =>
-      'Choose the file from where you have put it, and type the password again. The backup is good once it opens. If it doesn’t, go back and save another one.';
+      'Choose the file from where you have put it, and type the password again. The backup is good once it opens. If it does not, go back and save another one.';
 
   @override
   String get keysFileOther =>
@@ -324,11 +324,11 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'If somebody gave you this file, you get into their account, and they can read everything you write there.';
 
   @override
-  String get keysFileNoKeyHeading => 'You can’t log in with this file';
+  String get keysFileNoKeyHeading => 'You cannot log in with this file';
 
   @override
   String get keysFileNoKey =>
-      'It’s a backup of messages without the key of a key identity. Log in the way you did before, and import it after that.';
+      'It is a backup of messages without the key of a key identity. Log in the way you did before, and import it after that.';
 
   @override
   String get keysFileServer => 'Server';
@@ -352,19 +352,19 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysBackupNext =>
-      'It’s the backup of your new key. Replacing the key isn’t finished yet, so keep the old backup, too.';
+      'It is the backup of your new key. Replacing the key is not finished yet, so keep the old backup, too.';
 
   @override
   String get keysBackupEarlier =>
-      'This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key.';
+      'This backup is void. It is from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key.';
 
   @override
   String get keysBackupOtherWords =>
-      'These 12 words belong to another key identity and don’t open this account. Check them once more.';
+      'These 12 words belong to another key identity and do not open this account. Check them once more.';
 
   @override
   String get keysBackupOtherFile =>
-      'This file holds the key of another key identity and doesn’t open this account. Choose another file.';
+      'This file holds the key of another key identity and does not open this account. Choose another file.';
 
   @override
   String get keysCheckWallet =>
@@ -420,7 +420,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplaceElsewhereText =>
-      'They can still register the same identity there. Contacts who have seen your new key get a warning. Those who have not cannot tell.';
+      'They can still register the same identity there. Contacts who have seen your new key get a warning. The others cannot tell.';
 
   @override
   String get keysReplaceAltered => 'Find out whether a contact was swapped';
@@ -447,7 +447,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'It can go in place once you have made a backup and checked it. Choose one of the two ways. Keep the old backup for now, and put the date on both so that you do not mix them up.';
 
   @override
-  String get keysReplaceWaiting => 'The new key is not in place yet';
+  String get keysReplaceWaiting => 'New key not in place yet';
 
   @override
   String get keysReplaceWaitingText =>
@@ -572,5 +572,5 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysBackupSaveAnother =>
-      'If you can’t find the right one, save another key file on this phone.';
+      'If you cannot find the right one, save another key file on this phone.';
 }

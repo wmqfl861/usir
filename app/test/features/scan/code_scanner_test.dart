@@ -200,6 +200,6 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.text('这部手机没有能用的相机'), findsOneWidget);
+    expect(find.text('这台手机没有能用的相机'), findsOneWidget);
   });
 }

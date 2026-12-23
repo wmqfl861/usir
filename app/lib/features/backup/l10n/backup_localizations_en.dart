@@ -47,7 +47,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupGeneratedHint =>
-      'Write it down, or save it in a password manager. Once you leave this page, you can’t see it again.';
+      'Write it down, or save it in a password manager. Once you leave this page, you cannot see it again.';
 
   @override
   String get backupGenerateAnother => 'Another one';
@@ -62,7 +62,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorNotABackup =>
-      'This app didn’t write this file. Choose another one.';
+      'This app did not write this file. Choose another one.';
 
   @override
   String get backupErrorWrongPassword =>
@@ -70,7 +70,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorDamaged =>
-      'The file is damaged or incomplete and can’t be read.';
+      'The file is damaged or incomplete and cannot be read.';
 
   @override
   String get backupErrorNewer =>
@@ -86,7 +86,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorUnreadable =>
-      'This file can’t be read. If it’s in cloud storage, download it to the phone first, then choose it again.';
+      'This file cannot be read. If it is in cloud storage, download it to the phone first, then choose it again.';
 
   @override
   String get backupErrorSecretReused =>
@@ -138,14 +138,14 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupOnlyReadNotHeld =>
-      'This phone doesn’t have the encryption keys of the account yet. Better bring them over first, from the old phone, another backup file or the server.';
+      'This phone does not have the encryption keys of the account yet. Better bring them over first, from the old phone, another backup file or the server.';
 
   @override
   String get backupOnlyReadNoKey =>
-      'The key of the account isn’t on this phone, or can’t be read, so it can’t go into the file.';
+      'The key of the account is not on this phone, or cannot be read, so it cannot go into the file.';
 
   @override
-  String get backupSecret => 'Give neither the file nor the password to anyone';
+  String get backupSecret => 'Share neither the file nor the password';
 
   @override
   String backupSecretText(String kind) {
@@ -164,7 +164,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'key': 'Replace your key',
       'other': 'Set up encryption anew',
     });
-    return 'If somebody learns the password later, exporting again with another one doesn’t help, since it still opens this file. $_temp0 then, and delete this file.';
+    return 'If somebody learns the password later, exporting again with another one does not help, since it still opens this file. $_temp0 then, and delete this file.';
   }
 
   @override
@@ -175,7 +175,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupStay =>
-      'Stay on this page until it is done, and don’t lock the phone.';
+      'Stay on this page until it is done, and do not lock the phone.';
 
   @override
   String get backupStageCheck => 'Checking the file';
@@ -210,14 +210,14 @@ class BackupLocalizationsEn extends BackupLocalizations {
   }
 
   @override
-  String get backupNotKept => 'The file isn’t saved yet.';
+  String get backupNotKept => 'The file is not saved yet.';
 
   @override
   String get backupDropTitle => 'Leave without saving?';
 
   @override
   String get backupDropText =>
-      'The file isn’t saved yet. It is gone when you leave.';
+      'The file is not saved yet. It is gone when you leave.';
 
   @override
   String get backupDrop => 'Leave';
@@ -238,11 +238,11 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String backupSavedLeftOut(int count) {
-    return 'Couldn’t be read and left out: $count. Everything else is in the file.';
+    return 'Could not be read and left out: $count. Everything else is in the file.';
   }
 
   @override
-  String get backupSavedElsewhere => 'Don’t keep it only on this phone';
+  String get backupSavedElsewhere => 'Do not keep it only on this phone';
 
   @override
   String get backupSavedElsewhereText =>
@@ -253,7 +253,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupSavedAgainText =>
-      'New messages don’t go into it on their own.';
+      'New messages do not go into it on their own.';
 
   @override
   String get backupOpenIntro =>
@@ -290,7 +290,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupImportOwnText =>
-      'If somebody told you the password, don’t import the file, just read it: everything in it may be made up.';
+      'If somebody told you the password, do not import the file, just read it: everything in it may be made up.';
 
   @override
   String get backupBefore => 'This was exported before you replaced your key';
@@ -349,12 +349,12 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String backupImportedLeftOut(int count) {
-    return 'Couldn’t be read and left out: $count. Everything else is here.';
+    return 'Could not be read and left out: $count. Everything else is here.';
   }
 
   @override
   String get backupImportedUpdate =>
-      'This version of the app can’t read all of it';
+      'This version of the app cannot read all of it';
 
   @override
   String get backupImportedUpdateText =>
@@ -406,7 +406,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'This writes your contacts and communities into a text, each with its link. You can find them again with it even when the account or its server is gone.';
 
   @override
-  String get backupContactsOpen => 'This text isn’t encrypted';
+  String get backupContactsOpen => 'This text is not encrypted';
 
   @override
   String get backupContactsOpenText =>
@@ -428,7 +428,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorNotOwn =>
-      'This file can’t be imported. You can only read it.';
+      'This file cannot be imported. You can only read it.';
 
   @override
   String get backupErrorHalfReplaced =>
@@ -447,7 +447,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupImportedHistoryOld =>
-      'This file doesn’t say how your key was replaced last. Try one that you saved after that.';
+      'This file does not say how your key was replaced last. Try one that you saved after that.';
 
   @override
   String get backupStopped =>
