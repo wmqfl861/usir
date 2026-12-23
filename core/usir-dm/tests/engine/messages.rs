@@ -364,7 +364,7 @@ fn messages_that_come_while_the_disk_is_full_are_kept_once_there_is_room() {
     let (mut world, alice, bob, chat) = talking();
     // The first one comes twice.
     bob.network.fault(Call::SendMessage, Fault::AnswerLost);
-    for body in ["one", "two"] {
+    for body in ["one", "two", "three"] {
         world.send(&bob, &chat, body).unwrap();
     }
     world.pass(MINUTE);
@@ -373,9 +373,9 @@ fn messages_that_come_while_the_disk_is_full_are_kept_once_there_is_room() {
     assert_eq!(world.messages(&alice, &chat), []);
     alice.disk.set_full(false);
     world.pass(MINUTE);
-    let both = said(&[("bob", "one"), ("bob", "two")]);
-    assert_eq!(world.messages(&alice, &chat), both);
-    assert_eq!(world.unread(&alice, &chat), 2);
+    let all = said(&[("bob", "one"), ("bob", "two"), ("bob", "three")]);
+    assert_eq!(world.messages(&alice, &chat), all);
+    assert_eq!(world.unread(&alice, &chat), 3);
     world.sync(&bob);
     for message in world.archived(&bob, &chat) {
         let status = world.outgoing(&bob, &chat, &message.id);
@@ -390,7 +390,9 @@ fn a_message_that_the_user_sends_right_after_the_disk_was_full_outlives_the_app(
     alice.disk.set_full(true);
     world.sync(&alice);
     alice.disk.set_full(false);
-    alice.network.hold(Call::SendMessage);
+    for call in [Call::SendMessage, Call::SendToDevice] {
+        alice.network.hold(call);
+    }
     let id = world.send(&alice, &chat, "two").unwrap();
     world.restart(&mut alice);
     world.sync_all(&[&alice, &bob]);
@@ -502,7 +504,13 @@ fn a_message_that_comes_with_the_answer_to_the_request_shows() {
 }
 
 #[test]
-fn a_message_tells_that_the_peer_accepted() {
+fn a_message_that_comes_before_the_phone_knows_that_the_peer_accepted_shows() {
+    for writes in [true, false] {
+        accepted_unnoticed(writes);
+    }
+}
+
+fn accepted_unnoticed(writes: bool) {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.start(&alice, start(&bob.user)).unwrap();
@@ -517,11 +525,27 @@ fn a_message_tells_that_the_peer_accepted() {
     world.sync(&alice);
     assert_eq!(alice.state(&chat), Some(ChatState::Requested));
     alice.network.set_unreadable(false);
-    world.send(&bob, &chat, "two").unwrap();
-    world.sync(&alice);
+    // Another message tells it, or whatever else happens to him in the room.
+    let mut messages = said(&[("bob", "one")]);
+    if writes {
+        world.send(&bob, &chat, "two").unwrap();
+        world.sync(&alice);
+        messages.extend(said(&[("bob", "two")]));
+    } else {
+        alice.network.make_up(&SyncItem::State(RoomEvent {
+            event_id: EventId::new("$member"),
+            room_id: room_of(&chat),
+            sender: bob.user.clone(),
+            origin_server_ts: world.clock.now(),
+            event_type: "m.room.member".to_owned(),
+            state_key: Some(bob.user.to_string()),
+            content: json!({ "membership": "join" }),
+            encryption: EventEncryption::Plain,
+        }));
+        world.run();
+    }
     assert_eq!(alice.state(&chat), Some(ChatState::Active));
-    let both = said(&[("bob", "one"), ("bob", "two")]);
-    assert_eq!(world.messages(&alice, &chat), both);
+    assert_eq!(world.messages(&alice, &chat), messages);
 }
 
 #[test]
@@ -550,6 +574,28 @@ fn deleting_a_chat_leaves_nothing_of_its_messages() {
     world.pass(5 * DAY);
     assert_eq!(world.kept(&alice, ""), [format!("known/{}", bob.user)]);
     assert_eq!(world.messages(&alice, &chat), []);
+}
+
+#[test]
+fn a_message_waits_until_the_user_ends_a_key_rotation() {
+    let (mut world, alice, bob, chat) = talking();
+    // The gateway sends nothing while it is under way, and it stays so until
+    // the user goes on with it.
+    let under_way = UsirError::new(ErrorKind::Unavailable, "USIR_MATRIX_KEY_ROTATION_UNDER_WAY", "not now");
+    for _ in 0..1_000 {
+        alice
+            .network
+            .fault(Call::SendMessage, Fault::Refused(under_way.clone()));
+    }
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    world.pass(2 * DAY);
+    let status = world.outgoing(&alice, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Pending));
+    alice.network.clear_faults();
+    world.pass(10 * MINUTE);
+    world.sync_all(&[&bob, &alice]);
+    let status = world.outgoing(&alice, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
 }
 
 #[test]

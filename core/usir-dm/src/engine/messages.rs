@@ -65,6 +65,10 @@ pub(super) struct Later {
     pub chat: ConversationId,
     pub event: EventId,
     pub at: Timestamp,
+    /// This phone looks for the device that wrote it, or did so since the app
+    /// opened.
+    #[serde(skip)]
+    pub looked: bool,
 }
 
 impl Later {
@@ -450,9 +454,9 @@ impl Core {
 
     // --- Messages of the peer ----------------------------------------------
 
-    /// An event of the room's timeline; `again` for one that this phone
-    /// fetched because it was no use the first time.
-    pub async fn on_message(&mut self, event: &RoomEvent, again: bool) {
+    /// An event of the room's timeline, or one that this phone fetched
+    /// because it was no use the first time.
+    pub async fn on_message(&mut self, event: &RoomEvent) {
         let id = Chat::id_of(&event.room_id);
         let Some(chat) = self.chats.get(&id).filter(|chat| chat.peer == event.sender) else {
             return;
@@ -502,14 +506,14 @@ impl Core {
         let Ok(msg) = IncomingMsg::from_room_event(event) else {
             return self.forget_later(&id, &event.event_id);
         };
-        if msg.device.as_ref() != line.peer_device() {
+        if msg.device.as_ref() != line.peer_device() && chat.state.is_wanted() {
             // The peer may have another phone. When this one is not it, the
             // message is kept all the same, without a receipt.
             let find = Task::FindPhones(chat.peer.clone());
-            let looked = again && self.phones_of(chat).is_some() && !self.tasks.has(&find);
-            if !looked && chat.state.is_wanted() {
-                self.tasks.schedule(find, self.now());
-                return self.wait_for(&id, &event.event_id);
+            let later = self.later.get(&(id.clone(), event.event_id.clone()));
+            let looked = later.is_some_and(|later| later.looked);
+            if !looked || self.tasks.has(&find) {
+                return self.wait_for_phones(&id, &event.event_id, find);
             }
         }
         self.forget_later(&id, &event.event_id);
@@ -545,6 +549,7 @@ impl Core {
             chat: id.clone(),
             event: event.clone(),
             at: self.now(),
+            looked: false,
         };
         let key = later.key();
         if self.later.contains_key(&key) {
@@ -557,6 +562,18 @@ impl Core {
             self.forget_later(&chat, &event);
         }
         self.drop_old_later();
+    }
+
+    /// The same until the look for the peer's phones is over, which begins
+    /// now unless it did for this message before.
+    fn wait_for_phones(&mut self, id: &ConversationId, event: &EventId, find: Task) {
+        self.wait_for(id, event);
+        let now = self.now();
+        if let Some(later) = self.later.get_mut(&(id.clone(), event.clone()))
+            && !std::mem::replace(&mut later.looked, true)
+        {
+            self.tasks.schedule(find, now);
+        }
     }
 
     pub fn forget_later(&mut self, id: &ConversationId, event: &EventId) {

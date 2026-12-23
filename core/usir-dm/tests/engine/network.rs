@@ -109,11 +109,9 @@ impl Mail {
         let SyncItem::Timeline(event) = item else {
             return Some(item);
         };
-        if event.event_type == MSG {
-            if self.expires {
-                self.expired.insert(event.event_id);
-                return None;
-            }
+        if self.expires && event.event_type == MSG {
+            self.expired.insert(event.event_id);
+            return None;
         }
         if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
             self.without_key.insert(event.event_id.clone());

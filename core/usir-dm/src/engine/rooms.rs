@@ -52,7 +52,7 @@ impl Core {
             SyncItem::Timeline(event) | SyncItem::State(event) if event.event_type == "m.room.member" => {
                 self.on_member(&event).await;
             }
-            SyncItem::Timeline(event) => self.on_message(&event, false).await,
+            SyncItem::Timeline(event) => self.on_message(&event).await,
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event),
             SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
@@ -254,6 +254,8 @@ impl Core {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
             self.unsaved.insert(Kept::Chat(id.clone()));
+            // This phone does not look for the peer's any more.
+            self.take_up_later(id);
         }
     }
 

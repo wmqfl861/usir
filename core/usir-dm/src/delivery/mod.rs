@@ -527,8 +527,6 @@ impl Delivery {
             path,
             peer_summary: false,
         });
-        // The summary is a receipt too.
-        self.state.owes_receipt = false;
         let mut step = Step::default();
         step.actions.push(Action::Hello(self.summary()));
         self.flush(&mut step, true);

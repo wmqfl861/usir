@@ -1119,8 +1119,14 @@ fn a_receipt_is_owed_until_it_went() {
 
     // A copy that comes again shows that the receipt got lost.
     bob.on_msg(second.clone(), Path::Server, at(7));
+    assert_eq!(bob.owed_receipt().as_ref(), Some(&newer));
+    // A channel begins with one, which gets lost when the channel closes too
+    // soon.
+    bob.channel_opened(Path::Direct);
+    assert_eq!(bob.owed_receipt(), None);
+    bob.channel_closed();
     assert_eq!(bob.owed_receipt(), Some(newer));
-    // On a channel the summary has it, and then every message gets its own.
+    // Then every message gets its own there.
     bob.channel_opened(Path::Direct);
     bob.on_msg(second, Path::Direct, at(8));
     bob.channel_closed();

@@ -223,24 +223,31 @@ fn a_message_that_was_noted_waits_for_a_look_at_the_devices_of_now() {
 
 #[test]
 fn what_a_new_phone_wrote_before_the_peer_left_shows() {
-    let (mut world, mut alice, bob, chat) = talking();
+    // Alice's phone gets no answer at first when it looks for the new one.
+    let (mut world, alice, bob, chat) = talking();
     let backup = bob.disk.copy();
     let bob = world.replace_phone(bob, backup, &[]);
     world.sync(&bob);
-    world.send(&bob, &chat, "So long").unwrap();
+    world.send(&bob, &chat, "Good bye").unwrap();
+    world.delete(&bob, &chat).unwrap();
+    let down = UsirError::network("down");
+    alice.network.fault(Call::Devices, Fault::Refused(down));
     world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
+    world.pass(MINUTE);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Good bye")]));
+
+    // The key of the message comes only after a restart.
+    let (mut world, mut alice, bob, chat) = talking();
     alice.network.hold_keys();
     world.send(&bob, &chat, "Good bye").unwrap();
     world.delete(&bob, &chat).unwrap();
     world.sync(&alice);
-    assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
-    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "So long")]));
-    // The key of the last one comes later.
     world.restart(&mut alice);
+    assert_eq!(world.messages(&alice, &chat), []);
     alice.network.bring_keys();
     world.pass(MINUTE);
-    let both = said(&[("bob", "So long"), ("bob", "Good bye")]);
-    assert_eq!(world.messages(&alice, &chat), both);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Good bye")]));
 }
 
 #[test]
@@ -258,6 +265,23 @@ fn what_turns_out_to_be_no_message_is_forgotten() {
     world.pass(MINUTE);
     assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
     assert_eq!(world.messages(&alice, &chat), []);
+}
+
+#[test]
+fn a_new_phone_is_looked_for_also_when_the_key_of_its_message_came_late() {
+    let (mut world, alice, bob, chat) = talking();
+    let backup = bob.disk.copy();
+    let bob = world.replace_phone(bob, backup, &[]);
+    world.sync(&bob);
+    alice.network.hold_keys();
+    let id = world.send(&bob, &chat, "Hello").unwrap();
+    world.sync(&alice);
+    alice.network.bring_keys();
+    world.pass(MINUTE);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+    world.sync(&bob);
+    let status = world.outgoing(&bob, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
 }
 
 #[test]

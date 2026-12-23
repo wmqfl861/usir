@@ -3,6 +3,7 @@
 //! The delivery settings: what they keep off the server, and how each side
 //! learns those of the other.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -133,6 +134,16 @@ fn while_the_defaults_cannot_be_read_nothing_goes_through_the_server_and_no_chat
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));
     let with_carol = world.request(&alice, &carol);
     assert_eq!(settings(&carol, &with_carol).peer_never_server, Some(true));
+
+    // Also when it has nothing else to do.
+    world.decline(&carol, &with_carol).unwrap();
+    world.sync_all(&[&alice, &bob, &carol]);
+    alice.disk.lose_settings(true);
+    world.set_default(&alice, NEVER_SERVER, false);
+    alice.disk.lose_settings(false);
+    world.pass(Duration::from_secs(60));
+    assert!(!settings(&alice, &chat).never_server_on);
+    assert_eq!(world.outgoing(&alice, &chat, &id), through_server(OutgoingState::Sent));
 }
 
 #[test]
@@ -442,19 +453,20 @@ fn a_phone_with_an_older_backup_takes_up_the_settings_again() {
 }
 
 #[test]
-fn a_phone_that_tells_older_settings_hears_that_there_are_later_ones() {
-    let (mut world, alice, bob, chat) = talking();
+fn a_phone_that_goes_back_to_older_settings_hears_that_there_are_later_ones() {
+    let (mut world, mut alice, bob, chat) = talking();
     world.set_online(&alice, false);
     world.set_never_server(&alice, &chat, Some(true)).unwrap();
-    // The backup has still to tell them.
-    let backup = alice.disk.copy();
+    // At that time it had still to tell them.
+    let earlier = alice.disk.copy();
     world.set_online(&alice, true);
     world.pass(HOUR);
     world.set_never_server(&alice, &chat, None).unwrap();
     world.sync_all(&[&alice, &bob]);
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(false));
-    // Nothing tells Bob's phone of the new one before that.
-    let alice = world.replace_phone(alice, backup, &[]);
+    world.close(&mut alice);
+    alice.disk = Arc::new(earlier);
+    world.open(&mut alice);
     assert!(settings(&alice, &chat).never_server_on);
     world.sync_all(&[&alice, &bob]);
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));

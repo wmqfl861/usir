@@ -611,7 +611,7 @@ impl Core {
                 self.deliver(id, |line, _| line.receipt_sent(&receipt));
             }
             (Task::SendPolicy(id), Finding::Policy(phone, clock)) => self.told_settings(id, phone, clock),
-            (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event, true).await,
+            (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
             _ => debug_assert!(false, "every task has its own finding"),
         }
     }

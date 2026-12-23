@@ -256,11 +256,11 @@ mod tests {
     /// code and the schemas say the same.
     #[test]
     fn contract_examples_round_trip() {
-        let read_and_write: [(&str, fn(&Value) -> Result<Value>); 2] = [
-            (REQUEST, |content| Ok(Request::from_content(content)?.to_content())),
-            (POLICY, |content| Ok(PolicyMessage::from_content(content)?.to_content())),
-        ];
-        for (event_type, again) in read_and_write {
+        for event_type in [REQUEST, POLICY] {
+            let again = |content| match event_type {
+                REQUEST => Request::from_content(content).map(|request| request.to_content()),
+                _ => PolicyMessage::from_content(content).map(|message| message.to_content()),
+            };
             let path = format!(
                 "{}/../../contracts/events/dm/{event_type}.schema.json",
                 env!("CARGO_MANIFEST_DIR")
