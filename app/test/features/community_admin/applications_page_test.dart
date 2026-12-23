@@ -294,7 +294,7 @@ void main() {
     expect(communities.inside.waitingList.single.continuedHere, isTrue);
     expect(_in(noor, find.text('社群的邀请发出去了，有的频道还没有')), findsOneWidget);
     // Nothing about what to do: the user has nothing to do.
-    expect(_in(noor, find.text('这部手机过一会儿会接着发，不用你做什么。')), findsOneWidget);
+    expect(_in(noor, find.text('这台手机过一会儿会接着发，不用你做什么。')), findsOneWidget);
     expect(_in(noor, keyStarting('invite.')), findsNothing);
   });
 
@@ -343,7 +343,7 @@ void main() {
       ..identityProblems[noor] = MockCommunityErrors.identityNoRecord;
     await pumpPage(tester, signedIn(communities), _page);
     await tapOn(tester, _approveNoor);
-    expect(_in(noor, find.text('没有在这部手机上确认过')), findsOneWidget);
+    expect(_in(noor, find.text('没有在这台手机上确认过')), findsOneWidget);
 
     community
       ..identityProblems[noor] = MockCommunityErrors.identityChanged

@@ -40,7 +40,7 @@
   - 建立社群的向导（`create_page.dart`），三步：名称和简介（写明不加密、谁看得到）；加入方式，不预先选好哪一种，写明哪种加密、哪种能上架，选了加密的两种以后不能再改成自由加入；聊天消息保留多久，从服务器允许的范围里挑。账号建立或加入的社群已经到上限时，一开始就说。建立时没有等到服务器的回答，提醒社群也可能已经建好了，先看列表再试。
 - 社群的管理 `app/lib/features/community_admin/`，对着 Mock 核心，从社群的资料页进去，只有群主和管理员看得到入口，写着有几件事等着处理（`manage_page.dart`）。每一页的标题下面都写着是哪个社群：
   - 审核申请（`applications_page.dart`）：每份申请写明完整的账号 ID、什么时候申请的、对入群问题的回答；最上面写明同意以后会把哪些以前的内容交给对方。拒绝时可以写理由，写明对方和服务器看得到。处理完的留在原来的位置，写着结果，离开这一页才消失，所以按钮不会突然变成别人的。
-  - 没有发完的邀请（`waiting_page.dart`）：已经加入、可是有的频道还没有收到邀请的成员，写明还差哪些频道。名单是服务器给的，补发会交出以前的内容，所以一个一个确认，没有“全部补发”；确认之前这部手机什么也不发。
+  - 没有发完的邀请（`waiting_page.dart`）：已经加入、可是有的频道还没有收到邀请的成员，写明还差哪些频道。名单是服务器给的，补发会交出以前的内容，所以一个一个确认，没有“全部补发”；确认之前这台手机什么也不发。
   - 邀请成员（`invite_page.dart`、`invite_person_page.dart`）：扫对方的账号二维码，或者粘贴对方的链接。加密的社群先核对对方是谁，和发起私聊用同一套说明；有问题的没有“邀请”按钮，写明原因和该怎样办。已经是成员的、自己的账号、不是账号的二维码各有说明。
   - 邀请发到哪一步（`invite_runs.dart`、`invite_run_view.dart`）：核心库一个人一个人地发，有时要几分钟，离开页面也接着发，再回来还看得到进度和没有成功的原因。可以停下；社群的邀请发出去以后停的，剩下的在“没有发完的邀请”里。退出登录时全部忘掉。
   - 文件空间（`file_usage_page.dart`）：每名成员占用多少，占得最多的在最前面，写明只统计账号在本服务器的成员；点一名成员看这名成员上传的群文件，可以删除。空间不来自群文件时说明来自哪里。
@@ -80,7 +80,7 @@
 - 拿不出身份声明的密钥身份，不能从链接发起私聊，界面写明原因：`app/test/features/messages/person_page_test.dart`；当面扫码以后可以发起：`app/test/features/messages/verify_in_person_page_test.dart`。这样的人也不能邀请进社群，审核申请时同样拦下，当面扫码以后可以：`app/test/features/community_admin/invite_page_test.dart`、`app/test/features/community_admin/applications_page_test.dart`。
 - 同意私聊时提示对方能看到自己的 IP，并可以当场选择隐藏：`app/test/features/messages/request_page_test.dart`。
 - 申请加入之前看得到入群问题，并提示回答不加密；自由加入的社群在列表、预览、资料、目录的搜索结果和建立社群的向导里，以及社群里面的标题下面，都标明“任何人可加入，内容不加密”；端到端加密的社群没有“被 @ 时仍然提醒”的选项：`app/test/features/communities/`、`app/test/features/directory/`。
-- 管理员在社群管理里看得到没有发完的邀请，确认以后补发，确认之前这部手机不自动补发：`app/test/features/community_admin/waiting_page_test.dart`。
+- 管理员在社群管理里看得到没有发完的邀请，确认以后补发，确认之前这台手机不自动补发：`app/test/features/community_admin/waiting_page_test.dart`。
 - 管理员能通过扫码或粘贴用户链接邀请成员：`app/test/features/community_admin/invite_page_test.dart`。
 - 群主和管理员按成员查看群文件的占用，删除群文件；空间或者额度用完时写明原因和怎样恢复：`app/test/features/communities/group_files_test.dart`、`app/test/features/community_admin/file_usage_page_test.dart`。
 - 管理员对群主和其他管理员没有移出、拉黑和禁言的入口：`app/test/features/community_admin/member_actions_test.dart`；社群设置、转让和解散只有群主有入口：`app/test/features/community_admin/manage_page_test.dart`。

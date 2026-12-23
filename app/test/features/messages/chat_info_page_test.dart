@@ -186,7 +186,7 @@ void main() {
     await tapOn(tester, key('chat.info'));
     await tapOn(tester, key('info.delete'));
     for (final part in [
-      '聊天记录会从这部手机上删掉，找不回来。',
+      '聊天记录会从这台手机上删掉，找不回来。',
       '对方会看到你退出了。',
       '手机和以后的备份里仍留着对方的账号 ID 和身份密钥，不留消息。',
     ]) {
@@ -210,7 +210,7 @@ void main() {
     await pumpPage(tester, signedIn(chats), _page);
     expect(key('info.neverServer'), findsNothing);
     await tapOn(tester, key('info.delete'));
-    expect(find.textContaining('聊天记录会从这部手机上删掉'), findsOneWidget);
+    expect(find.textContaining('聊天记录会从这台手机上删掉'), findsOneWidget);
     expect(find.textContaining('对方会看到你退出了'), findsNothing);
   });
 

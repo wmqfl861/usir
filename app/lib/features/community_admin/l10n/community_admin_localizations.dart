@@ -144,13 +144,13 @@ abstract class CommunityAdminLocalizations {
   /// At the top of the list of applications: what an approval gives away.
   ///
   /// In zh, this message translates to:
-  /// **'你同意以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方，对方看得到加入之前的内容。'**
+  /// **'你同意以后，这台手机会把群公告、群文件和还没到期的聊天消息交给对方，对方看得到加入之前的内容。'**
   String get adminApproveGives;
 
   /// The same as adminApproveGives where the owner turned earlier chat messages off for new members.
   ///
   /// In zh, this message translates to:
-  /// **'你同意以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。'**
+  /// **'你同意以后，这台手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。'**
   String get adminApproveGivesLess;
 
   /// Below adminApproveGives and similar texts.
@@ -282,7 +282,7 @@ abstract class CommunityAdminLocalizations {
   /// Below adminPartly and on those whom this phone is still inviting.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机过一会儿会接着发，不用你做什么。'**
+  /// **'这台手机过一会儿会接着发，不用你做什么。'**
   String get adminPartlyGoesOn;
 
   /// Button: sends the invitations that are still missing.
@@ -300,7 +300,7 @@ abstract class CommunityAdminLocalizations {
   /// Why somebody is not invited: this phone lost whom the private chat was with.
   ///
   /// In zh, this message translates to:
-  /// **'你和对方私聊过，可是这部手机不记得对方当时的身份，比如聊天是从服务器恢复的。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。'**
+  /// **'你和对方私聊过，可是这台手机不记得对方当时的身份，比如聊天是从服务器恢复的。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。'**
   String get adminIdentityLostText;
 
   /// Why somebody is not invited: they have no encryption identity yet.
@@ -408,13 +408,13 @@ abstract class CommunityAdminLocalizations {
   /// Above the button adminInviteSend: what the invitation gives away.
   ///
   /// In zh, this message translates to:
-  /// **'邀请以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方。对方接受了，就看得到加入之前的内容。'**
+  /// **'邀请以后，这台手机会把群公告、群文件和还没到期的聊天消息交给对方。对方接受了，就看得到加入之前的内容。'**
   String get adminInviteGives;
 
   /// The same as adminInviteGives where the owner turned earlier chat messages off for new members.
   ///
   /// In zh, this message translates to:
-  /// **'邀请以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。'**
+  /// **'邀请以后，这台手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。'**
   String get adminInviteGivesLess;
 
   /// Above the button adminInviteSend in a community that is open to everybody.
@@ -468,7 +468,7 @@ abstract class CommunityAdminLocalizations {
   /// At the top of the list of unfinished invitations.
   ///
   /// In zh, this message translates to:
-  /// **'这些成员已经在社群里，还没有收到有的频道的邀请，所以看不到里面的内容。同意他们加入的那部手机没有发完，你确认以后，可以由这部手机补发。'**
+  /// **'这些成员已经在社群里，还没有收到有的频道的邀请，所以看不到里面的内容。同意他们加入的那台手机没有发完，你确认以后，可以由这台手机补发。'**
   String get adminWaitingText;
 
   /// Below adminWaitingText: why the user has to look at who it is.
@@ -486,7 +486,7 @@ abstract class CommunityAdminLocalizations {
   /// On a member whom this phone was inviting.
   ///
   /// In zh, this message translates to:
-  /// **'对方的加密身份变了，所以这部手机停了下来，等你决定。'**
+  /// **'对方的加密身份变了，所以这台手机停了下来，等你决定。'**
   String get adminWaitingChanged;
 
   /// Button: sends a member the invitations that are missing.

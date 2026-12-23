@@ -45,11 +45,11 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String get adminApproveGives =>
-      '你同意以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方，对方看得到加入之前的内容。';
+      '你同意以后，这台手机会把群公告、群文件和还没到期的聊天消息交给对方，对方看得到加入之前的内容。';
 
   @override
   String get adminApproveGivesLess =>
-      '你同意以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。';
+      '你同意以后，这台手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。';
 
   @override
   String get adminTakesTime => '邀请要一个频道一个频道地发，有时要几分钟。你不用等在这一页，它会接着发。';
@@ -127,7 +127,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminPartly => '社群的邀请发出去了，有的频道还没有';
 
   @override
-  String get adminPartlyGoesOn => '这部手机过一会儿会接着发，不用你做什么。';
+  String get adminPartlyGoesOn => '这台手机过一会儿会接着发，不用你做什么。';
 
   @override
   String get adminGoOn => '接着发';
@@ -138,7 +138,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String get adminIdentityLostText =>
-      '你和对方私聊过，可是这部手机不记得对方当时的身份，比如聊天是从服务器恢复的。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。';
+      '你和对方私聊过，可是这台手机不记得对方当时的身份，比如聊天是从服务器恢复的。先当面或者打电话问一问。你确认之前，社群的内容不会交给对方。';
 
   @override
   String get adminIdentityNotSetUpText => '对方登录 U社 以后，App 会自己设好。到时候再试一次。';
@@ -200,11 +200,11 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String get adminInviteGives =>
-      '邀请以后，这部手机会把群公告、群文件和还没到期的聊天消息交给对方。对方接受了，就看得到加入之前的内容。';
+      '邀请以后，这台手机会把群公告、群文件和还没到期的聊天消息交给对方。对方接受了，就看得到加入之前的内容。';
 
   @override
   String get adminInviteGivesLess =>
-      '邀请以后，这部手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。';
+      '邀请以后，这台手机会把以前的群公告和群文件交给对方。加入之前的聊天消息，对方看不到。';
 
   @override
   String get adminInviteOpen => '谁都能加入这个社群。对方会收到邀请，接受了就进来。';
@@ -243,7 +243,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String get adminWaitingText =>
-      '这些成员已经在社群里，还没有收到有的频道的邀请，所以看不到里面的内容。同意他们加入的那部手机没有发完，你确认以后，可以由这部手机补发。';
+      '这些成员已经在社群里，还没有收到有的频道的邀请，所以看不到里面的内容。同意他们加入的那台手机没有发完，你确认以后，可以由这台手机补发。';
 
   @override
   String get adminWaitingWho => '名单是服务器给的。补发会把以前的内容交给对方，不认识的人先问清楚，不要急着补发。';
@@ -252,7 +252,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminWaitingChannels => '还差的频道';
 
   @override
-  String get adminWaitingChanged => '对方的加密身份变了，所以这部手机停了下来，等你决定。';
+  String get adminWaitingChanged => '对方的加密身份变了，所以这台手机停了下来，等你决定。';
 
   @override
   String get adminWaitingSend => '补发';
