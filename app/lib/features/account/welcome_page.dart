@@ -23,6 +23,7 @@ import 'l10n/account_localizations.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
 import 'server_page.dart';
+import 'service_page.dart';
 
 /// The first page on a phone without an account: which server, and which way
 /// to sign up or log in there. Both are the same to the user, who may not
@@ -102,12 +103,21 @@ class _WelcomePageState extends State<WelcomePage> {
   );
 
   Future<void> _continueWith(LoginMethod method) async {
-    if (method != LoginMethod.key) {
-      await openPage<void>(context, AddressPage(draft: _draft, method: method));
-      return;
-    }
-    await openPage<void>(context, KeyPage(draft: _draft));
-    await _waitingKey?.look();
+    final page = switch (method) {
+      LoginMethod.email ||
+      LoginMethod.phone => AddressPage(draft: _draft, method: method),
+      LoginMethod.google => ServicePage(
+        draft: _draft,
+        service: LoginService.google,
+      ),
+      LoginMethod.apple => ServicePage(
+        draft: _draft,
+        service: LoginService.apple,
+      ),
+      LoginMethod.key => KeyPage(draft: _draft),
+    };
+    await openPage<void>(context, page);
+    if (method == LoginMethod.key) await _waitingKey?.look();
   }
 
   /// Goes on with a key that was made here and is not registered yet, on
@@ -315,8 +325,14 @@ class _Ways extends StatelessWidget {
 
   final ValueChanged<LoginMethod> onChosen;
 
-  /// The ways that have pages, in the order of the buttons.
-  static const _order = [LoginMethod.email, LoginMethod.phone, LoginMethod.key];
+  /// The ways in the order of the buttons.
+  static const _order = [
+    LoginMethod.email,
+    LoginMethod.phone,
+    LoginMethod.google,
+    LoginMethod.apple,
+    LoginMethod.key,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -346,8 +362,13 @@ class _Ways extends StatelessWidget {
             label: switch (way) {
               LoginMethod.email => texts.accountWithEmail,
               LoginMethod.phone => texts.accountWithPhone,
+              LoginMethod.google => texts.accountWithService(
+                texts.accountServiceGoogle,
+              ),
+              LoginMethod.apple => texts.accountWithService(
+                texts.accountServiceApple,
+              ),
               LoginMethod.key => texts.accountWithKey,
-              _ => loginMethodName(context, way),
             },
             onPressed: () => onChosen(way),
           ),

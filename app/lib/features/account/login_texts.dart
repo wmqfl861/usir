@@ -29,6 +29,9 @@ abstract final class LoginErrorCodes {
   /// The login was for another account than the one on this phone.
   static const otherAccount = 'USIR_LOGIN_OTHER_ACCOUNT';
 
+  /// Google or Apple sent the user back without letting them in.
+  static const serviceFailed = 'USIR_LOGIN_SERVICE_FAILED';
+
   /// The account was deleted.
   static const deactivated = 'M_USER_DEACTIVATED';
 }
@@ -51,6 +54,21 @@ String loginMethodNames(BuildContext context, Iterable<LoginMethod> methods) =>
         .map((method) => loginMethodName(context, method))
         .join(AccountLocalizations.of(context).accountListComma);
 
+/// The way of logging in with an account of [service].
+LoginMethod serviceMethod(LoginService service) => switch (service) {
+  LoginService.google => LoginMethod.google,
+  LoginService.apple => LoginMethod.apple,
+};
+
+/// The name of [service].
+String serviceName(BuildContext context, LoginService service) {
+  final texts = AccountLocalizations.of(context);
+  return switch (service) {
+    LoginService.google => texts.accountServiceGoogle,
+    LoginService.apple => texts.accountServiceApple,
+  };
+}
+
 /// What to tell the user when the server called [name] cannot be used.
 String serverErrorText(BuildContext context, UsirError error, String name) {
   final texts = AccountLocalizations.of(context);
@@ -69,8 +87,9 @@ String serverErrorText(BuildContext context, UsirError error, String name) {
   };
 }
 
-/// What to tell the user when asking for a login code with [method] failed.
-String sendCodeErrorText(
+/// What to tell the user when a login with [method] did not get under way: no
+/// code was sent, or the login service could not be asked.
+String startErrorText(
   BuildContext context,
   UsirError error,
   LoginMethod method,
@@ -119,5 +138,27 @@ String logInErrorText(
     LoginErrorCodes.deactivated => texts.accountErrorDeleted,
     LoginErrorCodes.otherAccount => texts.accountErrorOtherAccount,
     _ => errorText(context, error),
+  };
+}
+
+/// What to tell the user when what [service] answered did not log them in.
+String serviceErrorText(
+  BuildContext context,
+  UsirError error,
+  LoginService service,
+) {
+  final texts = AccountLocalizations.of(context);
+  final name = serviceName(context, service);
+  return switch (error.code) {
+    LoginErrorCodes.serviceFailed => texts.accountErrorServiceFailed(name),
+    UsirErrorCodes.authOidcTokenInvalid ||
+    UsirErrorCodes.authOidcNonceMismatch => texts.accountErrorServiceAnswer(
+      name,
+    ),
+    LoginErrorCodes.invalidInput => texts.accountErrorServiceExpired,
+    UsirErrorCodes.authInviteCodeRequired => texts.accountErrorServiceInvite(
+      name,
+    ),
+    _ => logInErrorText(context, error, serviceMethod(service)),
   };
 }

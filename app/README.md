@@ -9,7 +9,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、选文件和存文件，由 `lib/platform/` 实现（WP9，还没有） |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、选文件和存文件、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`OpenedLinks` 把在 App 外面点开的链接交给核心库 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |

@@ -546,7 +546,7 @@ abstract class AccountLocalizations {
   /// The code is right, there is no account, and a new one needs an invite code.
   ///
   /// In zh, this message translates to:
-  /// **'{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。'**
+  /// **'{method, select, phone{这个手机号} other{这个邮箱}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。'**
   String accountErrorInviteRequired(String method);
 
   /// The server does not take the invite code.
@@ -708,7 +708,7 @@ abstract class AccountLocalizations {
   /// For whoever expected to get into their old account.
   ///
   /// In zh, this message translates to:
-  /// **'本来想登录原来的账号？那就是这次用的邮箱、手机号或者服务器和上次不一样。可以在“我的”里退出登录，再用原来的登录一次。'**
+  /// **'本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。'**
   String get accountNewUnexpected;
 
   /// Button: goes on to the app after signing up.
@@ -722,6 +722,102 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'用密钥身份继续'**
   String get accountWithKey;
+
+  /// The name of the login service Google.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google'**
+  String get accountServiceGoogle;
+
+  /// The name of the login service Apple.
+  ///
+  /// In zh, this message translates to:
+  /// **'Apple'**
+  String get accountServiceApple;
+
+  /// Button on the first page, and the heading of the page after it: sign up or log in with an account of this service, Google or Apple.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 {service} 账号继续'**
+  String accountWithService(String service);
+
+  /// What logging in with Google or Apple means, before the user goes there.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 {service} 那里登录，由它告诉服务器你是谁。服务器不保存你的邮箱和名字，只保存由账号编号算出来的一个值，用来在登录时认出账号。{service} 会知道你登录了 U社。'**
+  String accountServiceIntro(String service);
+
+  /// While the login page of Google or Apple is open in the browser.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在打开的网页上登录 {service}，登录完会回到这里。网页关掉了或者打不开，可以再打开一次，也可以换一种方式。'**
+  String accountServiceInBrowser(String service);
+
+  /// Button: opens the login page of Google or Apple in the browser once more.
+  ///
+  /// In zh, this message translates to:
+  /// **'再打开一次登录页'**
+  String get accountServiceOpenAgain;
+
+  /// Heading once Google or Apple has answered in the browser: asks whether to go on with that account.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录这个账号？'**
+  String get accountServiceAskHeading;
+
+  /// Below the email address of the Google account that the answer from the browser is for.
+  ///
+  /// In zh, this message translates to:
+  /// **'不是你刚才登录的账号，就不要继续：登进去会是别人的账号，你在里面写的，那个人都看得到。'**
+  String get accountServiceAsk;
+
+  /// Instead of accountServiceAsk when the service, Apple, gave no email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'{service} 没有说是哪个账号。登录以后要是发现不是你的，就退出登录，换一种方式再试。'**
+  String accountServiceUnknown(String service);
+
+  /// Button: the Google or Apple account is not the one of the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我的账号'**
+  String get accountServiceNotMine;
+
+  /// This phone has no component for logging in with the service, and its page cannot be opened either.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上用不了 {service} 登录，请换一种方式。'**
+  String accountServiceNoWay(String service);
+
+  /// The service sent the user back without letting them in.
+  ///
+  /// In zh, this message translates to:
+  /// **'{service} 没有让你登录，也可能是登录取消了。可以再试一次，或者返回换一种方式。'**
+  String accountErrorServiceFailed(String service);
+
+  /// The server refused the token of the service.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器不认 {service} 的答复。请再登录一次；还是不行的话，返回换一种方式。'**
+  String accountErrorServiceAnswer(String service);
+
+  /// More than 10 minutes went by since the user started to log in with Google or Apple.
+  ///
+  /// In zh, this message translates to:
+  /// **'隔得太久，这次登录过期了。请再来一次。'**
+  String get accountErrorServiceExpired;
+
+  /// Signing up with this Google or Apple account needs an invite code; the field for it is on the same page.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个 {service} 账号在这台服务器上还没有账号。注册新账号要邀请码，请填好再继续。'**
+  String accountErrorServiceInvite(String service);
+
+  /// Button that goes back to the first page, where the user chooses how to log in.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一种方式'**
+  String get accountServiceOtherWay;
 }
 
 class _AccountLocalizationsDelegate
