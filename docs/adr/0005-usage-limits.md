@@ -38,7 +38,7 @@
 2. 低档额度由 `governance` 统一给出：`ctx.usage.scale(账号, 普通档的上限) -> int` 返回这个账号适用的整数上限（接口由 WP1 在 `common/usage.py` 定义，`governance` 装上实现）。账号 ID 是密钥身份的格式（`@k` 加 32 个字符，见 `contracts/formats/account-id.md`），并且 Synapse 记的注册时间（`creation_ts`）距今不到 `governance.low_tier_days`（默认 7）天的，在低档：上限取 `governance.low_tier_percent`（默认 20，最小 1）%，用整数向上取整，所以正数的上限至少为 1，0 仍是 0。其余账号原样返回。到期自动回到普通档，不用后台任务，也不用另建表。可调数值每次都现读，改了立即生效。
 
 3. `ctx.usage.check(账号, 动作, **参数)` 由 `governance` 的检查器实现：
-   1. 被暂停的账号，经过检查的动作一律答 403 `M_USER_SUSPENDED`（`admin-governance.yaml` 的 `suspendAccount`），是否暂停读 Synapse 的账号信息。所以模块用服务账号代办的入口都要在动手之前调检查：建立社群（`community.create`）、文件声明、中继凭据（`relay.credentials`）、私聊请求和叫对方上线。被暂停的账号还能做的事（登录、读、离开房间、撤回自己的消息）不走检查。用户自己经 Matrix 发出的事件，比如新建频道写空间的状态、审核人发邀请、加入，Synapse 已经拒绝被暂停的账号。
+   1. 被暂停的账号，经过检查的动作一律答 403 `M_USER_SUSPENDED`（`admin-governance.yaml` 的 `suspendAccount`），是否暂停读 Synapse 的账号信息。所以模块用服务账号代办的入口都要在动手之前调检查：建立社群（`community.create`）、文件声明、中继凭据（`relay.credentials`）、私聊请求和叫对方上线。被暂停的账号还能做的事（登录、读、离开房间、撤回自己的消息）不走检查。用户自己经 Matrix 发出的事件，比如新建频道写空间的状态、审核人发邀请、加入，Synapse 已经拒绝被暂停的账号。Synapse 没有拒绝的有两样，由 `governance` 的 `suspended.py` 用同一个答复拒绝：改别人的成员状态（移出成员、解除拉黑、拒绝申请和收回邀请，在 Matrix 里和自己离开一样都是 `leave`），以及上传文件（暂停以前声明过的，和不用声明的小文件）。手机之间的消息照样放行，因为 App 读消息要靠它传密钥和回执；所以改过的 App 仍然能绕过服务器，在已经有的私聊里接着聊，对方可以拉黑它，停用以后也就不能了。
    2. 计数的只有上表中由 WP10 计数的两项。放行时计数，被拒的不计，所以调高上限立即有用；窗口从窗口里第一次计数开始。检查器拒绝时抛出 `UsageLimitExceeded`（`USIR_USAGE_LIMIT_EXCEEDED`），带着窗口还剩多少毫秒（`retry_in_ms`；上限是 0 时什么都不计，给一整个窗口）；调用方换成自己约定里的码，比如 `dm` 的两个码，把这个时间交给 App。计数放在 `ctx.state`，首版只有一个进程，放在内存里，重启后清零。
    3. 其他动作不计数，只做第 1 步。
 
