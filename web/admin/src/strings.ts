@@ -738,7 +738,7 @@ export const COMMON_TEXT = {
   state: "状态",
   open: "待处理",
   resolved: "已处理",
-  noteLabel: "备注（只有运营者看得到，最多 1000 字）",
+  noteLabel: "备注（只有运营者看得到，最多 1000 字，不要写姓名、号码和邮箱）",
   confirm: "确定",
   cancel: "取消",
   reload: "刷新",
