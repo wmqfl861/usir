@@ -61,6 +61,8 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
+    # WP10's servers protocol doc, which a governance test (#821) checks against the code.
+    - docs/protocol/wp10-*
     # The install job runs WP1's backup, restore and upgrade of its server, and
     # switches the push gateway on and off there.
     - tests/e2e/wp1/backup_restore.sh
@@ -70,6 +72,8 @@ pipelines:
     # What that job installs it from, and the network it does so in.
     - tools/release/server_package.py
     - tools/release/server_package.txt
+    # install.sh --from installs a trial signed release this makes (the upgrade test).
+    - tools/release/trial_release.py
     - tools/ci/own-network.sh
     - .github/workflows/server.yml
   directory:

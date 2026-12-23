@@ -14,6 +14,12 @@ them that closed a hole, so a server on an older one still has it. Only the two 
 the date are read. Nothing is installed, and no text of the answer is shown to anybody: the
 worst a false answer can do is to announce a version that is not there, or to hide one.
 
+Once the project has made its release keys, the file read is instead the signed manifest
+(contracts/formats/server-release.md), checked against the keys the server trusts; an answer
+that does not check out is ignored, so a false one cannot even announce or hide a version.
+Only release, security and date are read from it. Before the keys exist the unsigned
+release.json is read, as above (ADR 0022).
+
 The operator hears of it where there is a chance that they look: in the back end
 (``GET /_usir/admin/v1/updates``), in the log once a day while a security update is missing,
 in ``bin/selfcheck``, and by one email for each security update.
@@ -31,14 +37,16 @@ import datetime
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from importlib import resources
 from typing import Any
 
 from synapse.module_api import ModuleApi
 
+from usir_synapse.auth import server_release
 from usir_synapse.auth.mail import DeliveryFailedError, Mailer, update_mail
+from usir_synapse.common import constants
 from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Call, Group, Router
 from usir_synapse.common.service import HttpSender
@@ -97,6 +105,23 @@ def installed_release() -> Release:
     return parse_release((resources.files("usir_synapse") / "release.json").read_bytes())
 
 
+def trusted_release_keys() -> tuple[str, ...]:
+    """The release public keys this build trusts (base64url), empty until the project makes
+    them. Empty means the unsigned ``release.json`` is read, as before (ADR 0022)."""
+    keys = getattr(constants, "SERVER_RELEASE_KEYS", ())
+    return tuple(keys) if keys else ()
+
+
+def latest_from(body: bytes, trusted: Sequence[str]) -> Release:
+    """The release an update answer reports: the signed manifest once the server has release
+    keys, the unsigned ``release.json`` before that. Raises ``server_release.ManifestError``
+    (a ``ValueError``) when a signed manifest does not check out."""
+    if trusted:
+        m = server_release.read_manifest(body, trusted)
+        return Release(m.release, m.security, m.date)
+    return parse_release(body)
+
+
 @dataclass(frozen=True)
 class UpdatesConfig:
     url: str
@@ -136,12 +161,15 @@ class Updates:
         clock_ms: Callable[[], int],
         config: UpdatesConfig | None,
         mailer: Callable[[], Mailer | None],
+        trusted: Sequence[str] | None = None,
     ) -> None:
         self._api = api
         self._clock_ms = clock_ms
         self._config = config
         self._mailer = mailer
-        self.sender: HttpSender = TimedHttpSender(api, timeout_ms=TIMEOUT_MS, max_bytes=MAX_BYTES)
+        self._trusted = tuple(trusted) if trusted is not None else trusted_release_keys()
+        max_bytes = server_release.MAX_BYTES if self._trusted else MAX_BYTES
+        self.sender: HttpSender = TimedHttpSender(api, timeout_ms=TIMEOUT_MS, max_bytes=max_bytes)
         self.installed = installed_release()
         self._failed_ts: int | None = None
 
@@ -207,10 +235,16 @@ class Updates:
             if answer.code != 200:
                 logger.warning("no answer about newer versions: status %d", answer.code)
                 return None
-            return parse_release(answer.body)
+            return self._read(answer.body)
+        except server_release.ManifestError as e:  # a signed manifest that does not check out
+            logger.warning("the manifest of newer versions is refused: %s", e.reason)
+            return None
         except Exception as e:  # whatever keeps the answer away, it must not stop the sweeps
             logger.warning("no answer about newer versions: %s", type(e).__name__)
             return None
+
+    def _read(self, body: bytes) -> Release:
+        return latest_from(body, self._trusted)
 
     async def _tell(self, address: str | None) -> bool:
         """Whether the operator has been written to. If not, the next day's check tries again."""

@@ -84,7 +84,9 @@ usage() {
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
-  --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
+  --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main（没有签名，会警告）
+  --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
+                          GitHub 的机器，在别处下载好拷过去就能装
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
@@ -134,6 +136,155 @@ die() {
 here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
+# ---- Verifying a signed release manifest (ADR 0022) ----------------------------
+# One line of canonical JSON, newline-terminated, "sig" last, Ed25519 over the rest
+# (the "ctx" field is the purpose); contracts/formats/server-release.md. The module
+# does the same with PyNaCl (usir_synapse/auth/server_release.py); both keep to the
+# vectors in contracts/testvectors/server-release/. openssl, not python3, which a
+# minimal install may lack (ADR 0022, item 6).
+
+# The release public keys this build trusts (the project's two, base64url, 32 bytes
+# each). Empty until the project has made them; while empty install.sh installs main
+# (ADR 0022, item 11). One line on purpose: a test checks it against constants.yaml.
+RELEASE_KEYS=()
+
+RELEASE_CTX='usir:server-release:v1'
+RELEASE_KEYS_CTX='usir:server-release-keys:v1'
+
+# Set by verify_manifest to the manifest's own fields: its signed text with the next_keys
+# changes taken out, so release/security/commit/archive_sha256 are read from the authenticated
+# top level and never from a value a change of keys could carry. Read only after a 0 return.
+RELEASE_FIELDS=''
+
+# base64url without padding -> bytes on stdout (binary stays out of variables).
+release_unb64() {
+  local s=${1//-/+}
+  s=${s//_//}
+  case $((${#s} % 4)) in
+    2) s+='==' ;;
+    3) s+='=' ;;
+  esac
+  printf '%s' "$s" | openssl base64 -d -A 2>/dev/null
+}
+
+# A PEM Ed25519 public key for base64url raw key $1, written to $2. Non-zero unless 32 bytes.
+release_pubkey_pem() {
+  local raw=$2.raw std
+  release_unb64 "$1" >"$raw" 2>/dev/null || :
+  if [ "$(wc -c <"$raw")" -ne 32 ]; then
+    rm -f "$raw"
+    return 1
+  fi
+  std=$(openssl base64 -A <"$raw")
+  rm -f "$raw"
+  printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$std" >"$2"
+}
+
+# release_verify_sig <input-file> <sig-base64url> <key-base64url> : 0 if the signature is valid.
+release_verify_sig() {
+  local dir rc=1
+  dir=$(mktemp -d)
+  if release_pubkey_pem "$3" "$dir/pub.pem"; then
+    release_unb64 "$2" >"$dir/sig" 2>/dev/null || :
+    if [ "$(wc -c <"$dir/sig")" -eq 64 ] &&
+      openssl pkeyutl -verify -pubin -inkey "$dir/pub.pem" -rawin -in "$1" -sigfile "$dir/sig" \
+        >/dev/null 2>&1; then
+      rc=0
+    fi
+  fi
+  rm -rf "$dir"
+  return $rc
+}
+
+# Cuts the signed one-line object $1 into the text its signature covers (RELEASE_SIGNED) and the
+# signature (RELEASE_SIG). The 86 characters of the signature are all that may stand behind the
+# signed text: anybody could put words of their own there, between a real text and its signature.
+release_split() {
+  [[ $1 =~ ^(\{.+),\"sig\":\"([A-Za-z0-9_-]{86})\"\}$ ]] || return 1
+  RELEASE_SIGNED="${BASH_REMATCH[1]}}"
+  RELEASE_SIG=${BASH_REMATCH[2]}
+}
+
+# release_verified <object-text> <key>... : 0 if the object's signature verifies under one of
+# the keys. What it is a signature of, the caller reads in RELEASE_SIGNED, not in the object.
+release_verified() {
+  local dir key rc=1
+  release_split "$1" || return 1
+  shift
+  dir=$(mktemp -d)
+  printf '%s' "$RELEASE_SIGNED" >"$dir/in"
+  for key in "$@"; do
+    if release_verify_sig "$dir/in" "$RELEASE_SIG" "$key"; then
+      rc=0
+      break
+    fi
+  done
+  rm -rf "$dir"
+  return $rc
+}
+
+# verify_manifest <manifest-text> : 0 if signed by the trusted chain (RELEASE_KEYS, then the
+# next_keys changes it carries) and every field is well formed. Agrees with the module's
+# reader on every test vector.
+verify_manifest() {
+  local m=${1%$'\n'} entries entry fields RELEASE_SIGNED RELEASE_SIG
+  local change="^\\{\"ctx\":\"$RELEASE_KEYS_CTX\",\"keys\":\\[\"([A-Za-z0-9_-]{43})\",\"([A-Za-z0-9_-]{43})\"\\][,}]"
+  [[ $m != *$'\n'* ]] || return 1
+  [ "${#m}" -le 65536 ] || return 1
+  release_split "$m" || return 1
+  local -a current=("${RELEASE_KEYS[@]}")
+  [ "${#current[@]}" -ge 1 ] || return 1
+  # The manifest without its changes of keys, where its own fields are looked up.
+  fields=$RELEASE_SIGNED
+  if [[ $fields == *'"next_keys":['* ]]; then
+    entries=${fields#*'"next_keys":['}
+    [[ $entries == *'],"release":'* ]] || return 1
+    fields=${fields%%'"next_keys":['*}'"release":'${entries#*'],"release":'}
+    entries=${entries%%'],"release":'*}
+    while [ -n "$entries" ]; do
+      if [[ $entries == *'},{'* ]]; then
+        entry=${entries%%'},{'*}'}'
+        entries='{'${entries#*'},{'}
+      else
+        entry=$entries
+        entries=''
+      fi
+      # Signed, and a change of keys: not another text that was signed with the same key.
+      if release_verified "$entry" "${current[@]}" && [[ $RELEASE_SIGNED =~ $change ]]; then
+        current=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+      fi
+    done
+  fi
+  release_verified "$m" "${current[@]}" || return 1
+  [[ $fields == *"\"ctx\":\"$RELEASE_CTX\""* ]] || return 1
+  local rel sec
+  rel=$(release_tail_int "$fields" release)
+  { [ -n "$rel" ] && [ "$rel" -ge 1 ] && [ "$rel" -le 1000000 ]; } || return 1
+  sec=$(release_tail_int "$fields" security)
+  { [ -n "$sec" ] && [ "$sec" -ge 0 ] && [ "$sec" -le "$rel" ]; } || return 1
+  [[ $fields =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
+  [[ $fields =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
+  [[ $fields =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
+  [[ $fields =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  [[ $fields =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  # What the caller reads its fields from, now that they are all checked.
+  RELEASE_FIELDS=$fields
+}
+
+# The hex-string value of field $2 in verified manifest text $1. commit and archive_sha256 sort
+# before next_keys, so the first match is the manifest's own.
+release_hex() {
+  if [[ $1 =~ \"$2\":\"([0-9a-f]+)\" ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
+# The integer value of the LAST "$2": in $1, for release and security: they sort after
+# next_keys, so the manifest's own value is the last one in the text, and a same-named field a
+# change of keys inside next_keys carries (earlier in the text) is never taken.
+release_tail_int() {
+  local tail=${1##*\"$2\":}
+  if [[ $tail =~ ^([0-9]{1,7})[,}] ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
 # ---- Running from a downloaded install.sh: fetch the source first --------------
 
 in_source_tree() {
@@ -144,14 +295,34 @@ in_source_tree() {
 }
 
 bootstrap() {
-  local ref=$DEFAULT_REF previous="" arg sha tmp
+  local ref="" from="" home="$DEFAULT_HOME" previous="" arg
   for arg in "$@"; do
-    [ "$previous" = --ref ] && ref=$arg
+    case $previous in
+      --ref) ref=$arg ;;
+      --from) from=$arg ;;
+      --home) home=$arg ;;
+    esac
     previous=$arg
   done
-  [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref 的值不对：$ref" 2
+  { [ -z "$ref" ] || [ -z "$from" ]; } || die "--ref 和 --from 不能一起用" 2
   command -v curl >/dev/null || die "需要 curl：apt-get install -y curl"
   command -v tar >/dev/null || die "需要 tar"
+  if [ -n "$ref" ]; then
+    warn "按 --ref 装的是没有签名的版本（$ref），只给开发和测试用"
+    bootstrap_ref "$ref" "$@"
+  elif [ -n "$from" ] || [ "${#RELEASE_KEYS[@]}" -gt 0 ]; then
+    bootstrap_signed "$from" "$home" "$@"
+  else
+    bootstrap_ref "$DEFAULT_REF" "$@"
+  fi
+}
+
+# Downloads the whole repository at a commit-ish from GitHub and runs its install.sh. No
+# signature: --ref, or main before the project has release keys (ADR 0022, item 11).
+bootstrap_ref() {
+  local ref=$1 sha tmp
+  shift
+  [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref 的值不对：$ref" 2
   say "下载 U社 服务器的源码（$ref）"
   sha=$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
     "https://api.github.com/repos/$REPOSITORY/commits/$ref") ||
@@ -163,7 +334,62 @@ bootstrap() {
   USIR_SOURCE_REVISION=$sha USIR_SOURCE_TMP=$tmp exec bash "$tmp/server/deploy/install.sh" "$@"
 }
 
+# Fetches the signed release manifest and package (from GitHub, or the directory or URL of
+# --from), checks the signature and the package SHA-256, and runs the package's install.sh,
+# which keeps the manifest at $HOME_DIR/signed-release.json (ADR 0022, item 3).
+bootstrap_signed() {
+  local from=$1 home=$2 tmp m release want got src url installed
+  shift 2
+  [ "${#RELEASE_KEYS[@]}" -gt 0 ] ||
+    die "这个版本还没有发布公钥，核对不了签名。要装没有签名的提交：--ref <提交>，风险自负" 2
+  tmp=$(mktemp -d)
+  if [ -z "$from" ]; then
+    url="https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/server/deploy/signed-release.json"
+    curl -fsSL "$url" -o "$tmp/signed-release.json" 2>/dev/null ||
+      die "还没有签好的版本（取不到清单）。公钥刚生成、第一份清单还没合并时会这样，或者连不上。要装没有签名的提交：--ref <提交>，风险自负"
+  elif [[ $from == https://* ]]; then
+    curl -fsSL "${from%/}/signed-release.json" -o "$tmp/signed-release.json" ||
+      die "从 $from 取不到 signed-release.json"
+  else
+    [ -f "$from/signed-release.json" ] || die "$from 里没有 signed-release.json" 2
+    cp "$from/signed-release.json" "$tmp/signed-release.json"
+  fi
+  m=$(cat "$tmp/signed-release.json")
+  verify_manifest "$m" || die "发布清单的签名核对不通过，没有安装"
+  # Read from verify_manifest's checked fields, not the whole object. release by its last match:
+  # it sorts after next_keys, so a change of keys there cannot shadow it. commit and
+  # archive_sha256 sort before next_keys, so release_hex's first match is the manifest's own.
+  release=$(release_tail_int "$RELEASE_FIELDS" release)
+  # Never go back to a release older than the one already installed (ADR 0022, item 4). The
+  # installed manifest was verified when it was written; here it is only read for its number.
+  if [ -f "$home/signed-release.json" ]; then
+    installed=$(release_tail_int "$(cat "$home/signed-release.json")" release)
+    [ -z "$installed" ] || [ "$release" -ge "$installed" ] ||
+      die "装着的已经是第 $installed 版，不会退回更旧的第 $release 版"
+  fi
+  want=$(release_hex "$RELEASE_FIELDS" archive_sha256)
+  if [ -z "$from" ]; then
+    url="https://github.com/$REPOSITORY/releases/download/server-v$release/usir-server-$release.tar.gz"
+    curl -fsSL "$url" -o "$tmp/pkg.tar.gz" || die "取不到第 $release 版的代码包，原因见上面"
+  elif [[ $from == https://* ]]; then
+    curl -fsSL "${from%/}/usir-server-$release.tar.gz" -o "$tmp/pkg.tar.gz" ||
+      die "从 $from 取不到 usir-server-$release.tar.gz"
+  else
+    [ -f "$from/usir-server-$release.tar.gz" ] || die "$from 里没有 usir-server-$release.tar.gz" 2
+    cp "$from/usir-server-$release.tar.gz" "$tmp/pkg.tar.gz"
+  fi
+  got=$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)
+  [ "$got" = "$want" ] || die "代码包的 SHA-256 和清单不符，没有安装"
+  src=$tmp/src
+  mkdir "$src"
+  tar -xzf "$tmp/pkg.tar.gz" -C "$src" --strip-components=1 || die "代码包解不开"
+  say "装的是签名核对过的第 $release 版"
+  USIR_SIGNED_MANIFEST=$tmp/signed-release.json USIR_SOURCE_REVISION=$(release_hex "$RELEASE_FIELDS" commit) \
+    USIR_SOURCE_TMP=$tmp exec bash "$src/server/deploy/install.sh" "$@"
+}
+
 if ! in_source_tree; then
+  [ -z "${USIR_SOURCE_TMP:-}" ] || die "下载的代码包里缺文件，装不了（这是程序的问题，不是你的）"
   bootstrap "$@"
 fi
 if [ -n "${USIR_SOURCE_TMP:-}" ]; then
@@ -213,7 +439,7 @@ parse_args() {
         SMS_TOKEN_FILE=$2
         shift 2
         ;;
-      --ref)
+      --ref | --from)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         shift 2
         ;;
@@ -1216,6 +1442,10 @@ copy_files() {
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
   install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
   install -m 0755 "$here/publish-site.sh" "$HOME_DIR/bin/publish-site"
+  # The very script that installed this server, kept as bin/upgrade so `usir-admin upgrade`
+  # can fetch and verify a newer signed release with the keys baked into it, then run that
+  # release's installer (ADR 0022, item 4).
+  install -m 0755 "$here/install.sh" "$HOME_DIR/bin/upgrade"
 }
 
 # The keys this server signed with before --new-secrets, one a line, public
@@ -1272,6 +1502,14 @@ renew_identity() {
   find "$HOME_DIR/data/caddy" -mindepth 1 -delete
 }
 
+# The address the daily update check (and bin/selfcheck) reads: the signed release manifest
+# once the project has release keys, the unsigned release.json before that (ADR 0022).
+update_url() {
+  local path=$RELEASE_FILE
+  [ "${#RELEASE_KEYS[@]}" -eq 0 ] || path=server/deploy/signed-release.json
+  printf 'https://raw.githubusercontent.com/%s/%s/%s' "$REPOSITORY" "$DEFAULT_REF" "$path"
+}
+
 write_server_yaml() {
   local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys
   local file=$HOME_DIR/config/server.yaml
@@ -1315,10 +1553,10 @@ write_server_yaml() {
   fi
   if [ "$UPDATE_CHECK" = yes ]; then
     updates="
-        # Once a day: is there a newer version? One GET, which says nothing about
-        # this server (install.sh --update-check no turns it off).
+        # Once a day: is there a newer version? One GET, which says nothing about this
+        # server (install.sh --update-check no turns it off).
         updates:
-          url: \"https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/$RELEASE_FILE\""
+          url: \"$(update_url)\""
     if [ -n "$OPERATOR_EMAIL" ]; then
       updates+="
           email: \"$OPERATOR_EMAIL\""
@@ -1635,7 +1873,13 @@ write_admin_command() {
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Written by U社 install.sh: the back end of the server in $HOME_DIR on the
-# command line (usir-admin --help), run inside its Synapse container.
+# command line (usir-admin --help), run inside its Synapse container — except
+# \`upgrade\`, which runs on the host to reinstall from a newer signed release with
+# bin/upgrade (ADR 0022, item 4).
+if [ "\$1" = upgrade ]; then
+  shift
+  exec '$HOME_DIR/bin/upgrade' --home '$HOME_DIR' "\$@"
+fi
 exec docker compose --project-directory '$HOME_DIR' -f '$HOME_DIR/compose.yaml' \\
   exec -T -u $SYNAPSE_UID:$SYNAPSE_UID synapse \\
   usir-admin -c /config/baseline.yaml -c /config/production.yaml -c /config/server.yaml "\$@"
@@ -2021,6 +2265,17 @@ new_secrets_summary() {
   echo "  以前的备份里都是旧的密钥。现在就做一个新的：$HOME_DIR/bin/backup"
 }
 
+# Keeps the signed release manifest this install was checked against, where the website
+# reads the version and install.sh's SHA-256 (ADR 0022; WP10 bin/publish-site). An unsigned
+# install (--ref, or main before there are keys) keeps none and clears a stale one.
+persist_release() {
+  if [ -n "${USIR_SIGNED_MANIFEST:-}" ] && [ -f "$USIR_SIGNED_MANIFEST" ]; then
+    install -m 0644 "$USIR_SIGNED_MANIFEST" "$HOME_DIR/signed-release.json"
+  else
+    rm -f "$HOME_DIR/signed-release.json"
+  fi
+}
+
 main() {
   parse_args "$@"
   if [ "$CHECK_ONLY" = 1 ]; then
@@ -2064,6 +2319,7 @@ main() {
   write_site_config
   write_env
   write_admin_command
+  persist_release
   if [ -n "$RESTORE_FILE" ]; then
     restore_database
   fi
