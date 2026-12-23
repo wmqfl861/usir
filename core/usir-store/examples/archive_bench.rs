@@ -21,7 +21,7 @@ use futures::executor::block_on;
 use serde_json::{Value, json};
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
-use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
 use usir_types::{Archive, ConversationId, EventId, MessageId, Rng, SecretBytes, SecretStore, Timestamp, UserId};
 
 const CONVERSATIONS: usize = 500;
@@ -344,28 +344,7 @@ async fn measure_use(dir: &Path) {
     let mut times = receive(&archive, &dice, 1 << 40).await;
     report("收到一条消息（一次提交）", &mut times);
 
-    let begin = Instant::now();
-    let (mut messages, mut bytes) = (0, 0);
-    for conversation in archive.conversations().await.expect("the list") {
-        let mut window = Window::Latest { limit: 1000 };
-        loop {
-            let part = page(&archive, &conversation.id, window).await;
-            messages += part.len();
-            bytes += part.iter().map(|m| size_of_json(&m.content)).sum::<usize>();
-            let Some(first) = part.into_iter().next() else {
-                break;
-            };
-            window = Window::Before {
-                anchor: first.id,
-                limit: 1000,
-            };
-        }
-    }
-    let megabytes = bytes as f64 / 1e6;
-    println!(
-        "读出全部 {messages} 条（正文 {megabytes:.0} MB）: {}",
-        rate(messages, begin.elapsed())
-    );
+    copy_to(&archive, &open(&dir.join("copy")).await).await;
 
     let begin = Instant::now();
     archive
@@ -373,6 +352,41 @@ async fn measure_use(dir: &Path) {
         .await
         .expect("delete");
     println!("删除最大的会话: {}", millis(begin.elapsed()));
+}
+
+/// Takes everything out as for a backup file, and into the archive of
+/// another phone.
+async fn copy_to(archive: &SqlArchive, other: &SqlArchive) {
+    let (mut exporting, mut importing) = (Duration::ZERO, Duration::ZERO);
+    let (mut count, mut bytes) = (0, 0);
+    let mut last = None;
+    loop {
+        let begin = Instant::now();
+        let rows = archive.export(last.as_ref(), 1000).await.expect("export");
+        exporting += begin.elapsed();
+        if rows.is_empty() {
+            break;
+        }
+        count += rows.len();
+        bytes += rows
+            .iter()
+            .map(|row| match row {
+                ArchiveRow::Message(message) => size_of_json(&message.content),
+                _ => 0,
+            })
+            .sum::<usize>();
+        last = rows.last().cloned();
+        let begin = Instant::now();
+        let imported = other.import(rows).await.expect("import");
+        importing += begin.elapsed();
+        assert_eq!(imported.skipped, 0);
+    }
+    let megabytes = bytes as f64 / 1e6;
+    println!(
+        "导出全部 {count} 行（正文 {megabytes:.0} MB），每批 1000 行: {}",
+        rate(count, exporting)
+    );
+    println!("导入一个空的存档，每批 1000 行: {}", rate(count, importing));
 }
 
 // -- numbers ----------------------------------------------------------------------

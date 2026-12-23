@@ -12,7 +12,8 @@ publish.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# What an archive keeps must be equal when it is read again, floats too.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 uuid.workspace = true
 zeroize.workspace = true
 

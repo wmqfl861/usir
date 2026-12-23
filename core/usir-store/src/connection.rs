@@ -4,10 +4,12 @@
 //! connection, and what SQLite's errors mean to a caller.
 
 use std::fmt::Write as _;
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, Rng, SecretBytes, UsirError};
 use zeroize::Zeroizing;
@@ -18,6 +20,11 @@ use zeroize::Zeroizing;
 /// container shared with an extension only if it recognizes the file as
 /// SQLite. The file has no room for its salt then, so the key brings it.
 const PLAIN_HEADER_BYTES: i64 = 32;
+
+/// How every archive file starts: SQLite's mark, pages of 4096 bytes, WAL,
+/// the 80 bytes that SQLCipher keeps for itself at the end of a page, and
+/// three numbers that never change.
+const HEADER: [u8; 24] = *b"SQLite format 3\0\x10\x00\x02\x02\x50\x40\x20\x20";
 
 /// How long a write waits for another process, the notification extension,
 /// to finish its own.
@@ -81,6 +88,32 @@ pub(crate) enum Access {
     Read,
 }
 
+/// Fails with [`codes::UNREADABLE`] when the file at `path` is there and does
+/// not start as an archive does. SQLCipher neither encrypts nor checks these
+/// bytes: with another number in the place of the 80, everything can still
+/// be read, and the next writes go into the middle of older messages.
+///
+/// Only before the first connection: when a process closes a file, it loses
+/// the locks that its other handles have on it.
+pub(crate) fn check_header(path: &Path) -> Result<()> {
+    let mut start = Vec::with_capacity(HEADER.len());
+    let read = File::open(path).and_then(|file| file.take(HEADER.len() as u64).read_to_end(&mut start));
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // The path stays out: it can have the account's name in it.
+        Err(e) => return Err(UsirError::internal(format!("archive: read the start: {:?}", e.kind()))),
+        Ok(_) => {}
+    }
+    // Its creation was cut off: SQLite takes back what there is by the
+    // journal, or starts anew.
+    let begun = start.is_empty() || path.with_extension("db-journal").exists();
+    if begun || start == HEADER {
+        Ok(())
+    } else {
+        Err(unreadable("the file does not start as an archive does"))
+    }
+}
+
 /// Opens the archive at `path`. Fails with [`codes::UNREADABLE`] when `key`
 /// does not open it.
 ///
@@ -92,7 +125,17 @@ pub(crate) fn open(path: &Path, key: &ArchiveKey, access: Access) -> Result<Conn
     if access == Access::Write {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
     }
-    let conn = Connection::open_with_flags(path, flags).map_err(|e| error("open", &e))?;
+    // The error would name the path, with the account's name in it.
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| UsirError::internal(format!("archive: open: {:?}", e.sqlite_error_code())))?;
+    // A plain SQLite takes the key without a word and writes plaintext.
+    let cipher: Option<String> = conn
+        .query_row("PRAGMA cipher_version", [], |row| row.get(0))
+        .optional()
+        .map_err(|e| error("open", &e))?;
+    if cipher.is_none() {
+        return Err(UsirError::internal("archive: this SQLite is not SQLCipher"));
+    }
     // The error would quote the statement, with the key in it.
     conn.pragma_update(None, "key", key.literal().as_str())
         .map_err(|_| UsirError::internal("archive: set the key"))?;
@@ -127,8 +170,10 @@ fn configure(conn: &Connection, access: Access) -> rusqlite::Result<()> {
     conn.pragma_update(None, "journal_size_limit", WAL_BYTES)?;
     conn.pragma_update(None, "cache_size", -WRITER_CACHE_KIB)?;
     // A commit that has returned survives a loss of power: the direct chats
-    // confirm a message to its sender after that.
+    // confirm a message to its sender after that. On Apple's systems that
+    // takes a call of its own, which is off in SQLite.
     conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "fullfsync", true)?;
     // What is deleted is overwritten, for whoever gets the key later.
     conn.pragma_update(None, "secure_delete", "ON")?;
     conn.pragma_update(None, "foreign_keys", true)
@@ -172,6 +217,7 @@ mod tests {
         writer.execute_batch("CREATE TABLE t (x INTEGER) STRICT").unwrap();
         assert_eq!(pragma::<String>(&writer, "journal_mode"), "wal");
         assert_eq!(pragma::<i64>(&writer, "synchronous"), 2, "FULL");
+        assert_eq!(pragma::<i64>(&writer, "fullfsync"), 1);
         assert_eq!(pragma::<i64>(&writer, "secure_delete"), 1);
         assert_eq!(pragma::<i64>(&writer, "foreign_keys"), 1);
         assert_eq!(pragma::<i64>(&writer, "auto_vacuum"), 2, "INCREMENTAL");
@@ -186,7 +232,7 @@ mod tests {
         reader.execute_batch("INSERT INTO t VALUES (1)").unwrap_err();
         drop((reader, writer));
         let file = std::fs::read(&path).unwrap();
-        assert_eq!(&file[..16], b"SQLite format 3\0", "iOS knows the file by this");
+        assert_eq!(file[..HEADER.len()], HEADER, "and iOS knows the file by it");
     }
 
     /// Another account on the same phone has another key, also when the
@@ -215,10 +261,14 @@ mod tests {
         let literal = key.literal();
         let hex = literal.trim_start_matches("x'").trim_end_matches('\'');
         assert_eq!(hex.len(), 2 * ArchiveKey::LEN);
-        let dir = tempfile::tempdir().unwrap();
+        // SQLite cannot open a directory.
+        let dir = tempfile::Builder::new()
+            .prefix("@alice:hs1.usir.test")
+            .tempdir()
+            .unwrap();
         let err = open(dir.path(), &key, Access::Write).unwrap_err();
         for text in [format!("{key:?}"), format!("{err:?}"), err.to_string()] {
-            assert!(!text.contains(hex), "{text}");
+            assert!(!text.contains(hex) && !text.contains("alice"), "{text}");
         }
     }
 }

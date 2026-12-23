@@ -71,6 +71,76 @@ fn a_damaged_page_loses_only_what_stood_there() {
     });
 }
 
+/// The first bytes of the file are neither encrypted nor checked by
+/// SQLCipher. With a wrong one, an archive could be read, and new messages
+/// would go into the middle of old ones; so it is not opened at all, and is
+/// whole again once the byte is put right.
+#[test]
+fn a_file_with_a_changed_start_is_left_alone() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        let row = Mutation::PutConversation(conversation("c", 5));
+        archive.commit(vec![row]).await.unwrap();
+        drop(archive);
+        let whole = place.files();
+        for byte in 0..24 {
+            let mut start = whole["archive.db"].clone();
+            start[byte] ^= 1;
+            std::fs::write(place.file(), &start).unwrap();
+            let err = place.open().await.err().expect("not the start of an archive");
+            assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Internal, codes::UNREADABLE));
+            assert_eq!(
+                place.files().values().collect::<Vec<_>>(),
+                [&start],
+                "nothing was written"
+            );
+        }
+        std::fs::write(place.file(), &whole["archive.db"]).unwrap();
+        let archive = place.open().await.unwrap();
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 5)]);
+    });
+}
+
+/// An app that was killed while it created its archive had nothing in it,
+/// and begins again.
+#[test]
+fn an_archive_that_was_never_finished_starts_anew() {
+    block_on(async {
+        let place = TestArchive::new();
+        std::fs::write(place.file(), []).unwrap();
+        let archive = place.open().await.unwrap();
+        let row = Mutation::PutConversation(conversation("c", 5));
+        archive.commit(vec![row]).await.unwrap();
+        drop(archive);
+        assert_eq!(place.open().await.unwrap().conversations().await.unwrap().len(), 1);
+    });
+}
+
+/// Once the log is moved into the file, the file alone has what was
+/// written, and no longer what was deleted.
+#[test]
+fn a_settled_archive_has_everything_in_its_file() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        let rows = ["a", "b"].map(|id| Mutation::PutConversation(conversation(id, 1)));
+        archive.commit(rows.to_vec()).await.unwrap();
+        let gone = Mutation::DeleteConversation(ConversationId::new("a"));
+        archive.commit(vec![gone]).await.unwrap();
+        assert!(!place.files()["archive.db-wal"].is_empty());
+        archive.settle().await.unwrap();
+        let files = place.files();
+        assert!(files["archive.db-wal"].is_empty());
+
+        // The file alone, as if the log was lost.
+        let copy = TestArchive::with_key_of(&place).await;
+        std::fs::write(copy.file(), &files["archive.db"]).unwrap();
+        let there = copy.open().await.unwrap().conversations().await.unwrap();
+        assert_eq!(there, [conversation("b", 1)]);
+    });
+}
+
 /// Set for the process that writes until it is killed: the archive's
 /// directory, and its key in hexadecimal.
 const DIR: &str = "USIR_TEST_ARCHIVE_DIR";

@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use serde_json::json;
-use usir_types::archive::{ArchiveChange, ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use serde_json::{Value, json};
+use usir_types::archive::{
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
+};
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Timestamp, UserId};
 
 /// Opens archives for the suite.
@@ -37,6 +39,12 @@ macro_rules! archive_conformance_tests {
             settings_and_records,
             changes_follow_commits,
             delete_conversation_removes_its_messages,
+            only_registered_kinds_are_kept,
+            what_would_not_come_back_is_refused,
+            exports_go_on_from_any_row,
+            exports_leave_out_what_stays_on_the_phone,
+            imports_add_only_what_is_missing,
+            imports_skip_what_does_not_belong,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -75,6 +83,34 @@ fn message(conversation: &str, id: &str, at: i64, body: &str) -> MessageRecord {
 
 fn ids(messages: &[MessageRecord]) -> Vec<&str> {
     messages.iter().map(|m| m.id.as_str()).collect()
+}
+
+fn record(module: &str, key: &str, value: u8) -> Mutation {
+    Mutation::SetRecord {
+        module: module.to_owned(),
+        key: key.to_owned(),
+        value: Some(vec![value]),
+    }
+}
+
+fn setting(key: &str, value: Value) -> Mutation {
+    Mutation::SetSetting {
+        key: key.to_owned(),
+        value: Some(value),
+    }
+}
+
+/// Every row for a backup file, `limit` at a time.
+async fn exported(archive: &dyn Archive, limit: usize) -> Vec<ArchiveRow> {
+    let mut rows: Vec<ArchiveRow> = Vec::new();
+    loop {
+        let more = archive.export(rows.last(), limit).await.unwrap();
+        assert!(more.len() <= limit);
+        if more.is_empty() {
+            return rows;
+        }
+        rows.extend(more);
+    }
 }
 
 /// Conversations come newest activity first, then by ID.
@@ -293,26 +329,10 @@ pub async fn settings_and_records(harness: &dyn ArchiveHarness) {
                 key: "privacy.never_use_server".into(),
                 value: Some(json!(true)),
             },
-            Mutation::SetRecord {
-                module: "dm".into(),
-                key: "peer/!r1".into(),
-                value: Some(vec![1]),
-            },
-            Mutation::SetRecord {
-                module: "dm".into(),
-                key: "peer/!r2".into(),
-                value: Some(vec![2]),
-            },
-            Mutation::SetRecord {
-                module: "dm".into(),
-                key: "probe".into(),
-                value: Some(vec![3]),
-            },
-            Mutation::SetRecord {
-                module: "security".into(),
-                key: "peer/!r1".into(),
-                value: Some(vec![4]),
-            },
+            record("dm", "known/!r1", 1),
+            record("dm", "known/!r2", 2),
+            record("dm", "later/", 3),
+            record("identity", "root/!r1", 4),
         ])
         .await
         .unwrap();
@@ -321,10 +341,10 @@ pub async fn settings_and_records(harness: &dyn ArchiveHarness) {
         archive.setting("privacy.never_use_server").await.unwrap(),
         Some(json!(true))
     );
-    assert_eq!(archive.record("dm", "peer/!r1").await.unwrap(), Some(vec![1]));
+    assert_eq!(archive.record("dm", "known/!r1").await.unwrap(), Some(vec![1]));
     assert_eq!(
-        archive.records("dm", "peer/").await.unwrap(),
-        [("peer/!r1".to_owned(), vec![1]), ("peer/!r2".to_owned(), vec![2])]
+        archive.records("dm", "known/").await.unwrap(),
+        [("known/!r1".to_owned(), vec![1]), ("known/!r2".to_owned(), vec![2])]
     );
     assert_eq!(archive.records("dm", "").await.unwrap().len(), 3);
     assert!(archive.records("none", "").await.unwrap().is_empty());
@@ -337,7 +357,7 @@ pub async fn settings_and_records(harness: &dyn ArchiveHarness) {
             },
             Mutation::SetRecord {
                 module: "dm".into(),
-                key: "probe".into(),
+                key: "later/".into(),
                 value: None,
             },
             Mutation::SetRecord {
@@ -356,12 +376,12 @@ pub async fn settings_and_records(harness: &dyn ArchiveHarness) {
             },
             ArchiveChange::RecordChanged {
                 module: "dm".into(),
-                key: "probe".into()
+                key: "later/".into()
             },
         ]
     );
     assert_eq!(archive.setting("privacy.never_use_server").await.unwrap(), None);
-    assert_eq!(archive.record("security", "peer/!r1").await.unwrap(), Some(vec![4]));
+    assert_eq!(archive.record("identity", "root/!r1").await.unwrap(), Some(vec![4]));
 }
 
 /// Every subscriber gets the changes of each commit as one list, in order;
@@ -458,4 +478,289 @@ pub async fn delete_conversation_removes_its_messages(harness: &dyn ArchiveHarne
         .await
         .unwrap();
     assert!(again.is_empty());
+}
+
+/// A setting or a record needs a row in the tables of `usir_types::archive`,
+/// which say whether a backup file takes it along. One that is there from
+/// before can still be removed.
+pub async fn only_registered_kinds_are_kept(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    for refused in [
+        setting("no_such.setting", json!(1)),
+        record("dm", "no_such/!r1", 1),
+        record("no_such", "known/!r1", 1),
+    ] {
+        let good = setting("privacy.test", json!(1));
+        let err = archive.commit(vec![good, refused]).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidInput);
+    }
+    assert_eq!(archive.setting("privacy.test").await.unwrap(), None, "all or nothing");
+    let removed = archive
+        .commit(vec![
+            Mutation::SetSetting {
+                key: "no_such.setting".into(),
+                value: None,
+            },
+            Mutation::SetRecord {
+                module: "no_such".into(),
+                key: "x".into(),
+                value: None,
+            },
+        ])
+        .await;
+    assert!(removed.unwrap().is_empty());
+}
+
+/// `levels` lists, one in the other.
+fn nested(levels: usize) -> Value {
+    (0..levels).fold(json!(1), |inner, _| json!([inner]))
+}
+
+/// Somebody can send a message that JSON readers take in and never read
+/// again (nested deeper than they go). It is refused, rather than taking the
+/// window that it is in with it.
+pub async fn what_would_not_come_back_is_refused(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    let c = ConversationId::new("c");
+    archive
+        .commit(vec![
+            Mutation::PutConversation(conversation("c", 1)),
+            Mutation::InsertMessage(message("c", "m1", 1, "before")),
+        ])
+        .await
+        .unwrap();
+    let mut deep_message = message("c", "m2", 2, "");
+    deep_message.content = json!({ "body": "hello", "x": nested(180) });
+    let mut deep_conversation = conversation("d", 1);
+    deep_conversation.data = nested(128);
+    for refused in [
+        Mutation::InsertMessage(deep_message.clone()),
+        Mutation::PutMessage(deep_message),
+        Mutation::PutConversation(deep_conversation),
+        setting("privacy.test", nested(128)),
+    ] {
+        let after = Mutation::InsertMessage(message("c", "m3", 3, "after"));
+        let err = archive.commit(vec![after, refused]).await.unwrap_err();
+        assert_eq!(
+            (err.kind, err.code.as_str()),
+            (ErrorKind::InvalidInput, codes::NOT_STORABLE)
+        );
+    }
+    let latest = archive.messages(&c, Window::Latest { limit: 10 }).await.unwrap();
+    assert_eq!(ids(&latest), ["m1"]);
+    let mut as_deep_as_it_goes = message("c", "m4", 4, "");
+    as_deep_as_it_goes.content = nested(127);
+    let kept = archive
+        .commit(vec![Mutation::InsertMessage(as_deep_as_it_goes.clone())])
+        .await;
+    assert_eq!(kept.unwrap().len(), 1);
+    let latest = archive.messages(&c, Window::Latest { limit: 1 }).await.unwrap();
+    assert_eq!(latest, [as_deep_as_it_goes]);
+}
+
+/// Fills `archive` with a few rows of everything, and answers with the rows
+/// of its backup file.
+async fn filled(archive: &dyn Archive) -> Vec<ArchiveRow> {
+    let direct = ConversationRecord {
+        kind: ConversationKind::Direct,
+        room_id: Some(usir_types::RoomId::new("!r:a.usir.test")),
+        ..conversation("b", 7)
+    };
+    let mut with_event = message("b", "m2", 5, "second");
+    with_event.event_id = Some(usir_types::EventId::new("$e"));
+    let (id, count) = (ConversationId::new("b"), 2);
+    archive
+        .commit(vec![
+            setting("privacy.b", json!({ "x": [1.5, null] })),
+            setting("privacy.a", json!(true)),
+            setting("device.a", json!("stays")),
+            record("identity", "root/@z", 1),
+            record("identity", "record_key/@z", 2),
+            record("dm", "known/!r", 3),
+            record("community", "space/!s", 4),
+            // The newer activity comes first in the list, not in the file.
+            Mutation::PutConversation(conversation("c", 9)),
+            Mutation::PutConversation(direct.clone()),
+            Mutation::PutConversation(conversation("a", 8)),
+            Mutation::InsertMessage(with_event.clone()),
+            Mutation::InsertMessage(message("b", "m3", 5, "third")),
+            Mutation::InsertMessage(message("b", "m9", 4, "first")),
+            Mutation::InsertMessage(message("c", "m1", 1, "other")),
+            Mutation::SetUnread {
+                conversation: id.clone(),
+                count,
+            },
+        ])
+        .await
+        .unwrap();
+    let kept = |module: &str, key: &str, value: u8| ArchiveRow::Record {
+        module: module.to_owned(),
+        key: key.to_owned(),
+        value: vec![value],
+    };
+    let set = |key: &str, value: Value| ArchiveRow::Setting {
+        key: key.to_owned(),
+        value,
+    };
+    vec![
+        set("privacy.a", json!(true)),
+        set("privacy.b", json!({ "x": [1.5, null] })),
+        kept("community", "space/!s", 4),
+        kept("dm", "known/!r", 3),
+        kept("identity", "root/@z", 1),
+        ArchiveRow::Conversation(conversation("a", 8)),
+        ArchiveRow::Conversation(direct),
+        ArchiveRow::Unread {
+            conversation: id,
+            count,
+        },
+        ArchiveRow::Message(message("b", "m9", 4, "first")),
+        ArchiveRow::Message(with_event),
+        ArchiveRow::Message(message("b", "m3", 5, "third")),
+        ArchiveRow::Conversation(conversation("c", 9)),
+        ArchiveRow::Message(message("c", "m1", 1, "other")),
+    ]
+}
+
+/// The rows of a backup file come in their order however many are asked for
+/// at once, and also go on from a row that is gone by then.
+pub async fn exports_go_on_from_any_row(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    assert!(exported(archive.as_ref(), 10).await.is_empty());
+    let rows = filled(archive.as_ref()).await;
+    for limit in [1, 2, 3, 7, 100, usize::MAX] {
+        assert_eq!(exported(archive.as_ref(), limit).await, rows, "{limit} at a time");
+    }
+    assert!(archive.export(None, 0).await.unwrap().is_empty());
+
+    let message = rows
+        .iter()
+        .position(|row| matches!(row, ArchiveRow::Message(m) if m.id.as_str() == "m2"));
+    let message = message.expect("the message");
+    let (b, m2) = (ConversationId::new("b"), MessageId::new("m2"));
+    let gone = Mutation::DeleteMessage {
+        conversation: b.clone(),
+        id: m2,
+    };
+    archive.commit(vec![gone]).await.unwrap();
+    let rest = archive.export(Some(&rows[message]), 100).await.unwrap();
+    assert_eq!(rest, rows[message + 1..]);
+    archive.commit(vec![Mutation::DeleteConversation(b)]).await.unwrap();
+    let rest = archive.export(Some(&rows[message]), 100).await.unwrap();
+    assert_eq!(rest, rows[message + 2..], "goes on with the next conversation");
+}
+
+/// A backup file leaves out what the tables say stays on this phone, and
+/// there is nothing in it that cannot be taken in again.
+pub async fn exports_leave_out_what_stays_on_the_phone(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    archive
+        .commit(vec![
+            setting("device.a", json!(1)),
+            record("identity", "declaration", 1),
+            record("identity", "check/@z", 1),
+            record("community", "device/!s", 1),
+        ])
+        .await
+        .unwrap();
+    assert!(exported(archive.as_ref(), 10).await.is_empty());
+    let rows = filled(archive.as_ref()).await;
+    assert_eq!(exported(archive.as_ref(), 10).await, rows);
+    assert!(rows.iter().all(ArchiveRow::is_carried));
+
+    let other = harness.open().await;
+    let mut changes = other.changes();
+    let imported = other.import(rows.clone()).await.unwrap();
+    let added = rows.len() as u64;
+    assert_eq!(imported, Imported { added, skipped: 0 });
+    assert_eq!(exported(other.as_ref(), 10).await, rows, "a copy");
+    let changes = changes.next().await.unwrap();
+    assert_eq!(changes.len(), rows.len());
+    assert_eq!(
+        changes[0],
+        ArchiveChange::SettingChanged {
+            key: "privacy.a".into()
+        }
+    );
+    let list: Vec<_> = other.conversations().await.unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(other.unread(&ConversationId::new("b")).await.unwrap(), 2);
+}
+
+/// What the phone has stays as it is; a backup only adds to it, once.
+pub async fn imports_add_only_what_is_missing(harness: &dyn ArchiveHarness) {
+    let old = harness.open().await;
+    let rows = filled(old.as_ref()).await;
+
+    let phone = harness.open().await;
+    let b = ConversationId::new("b");
+    phone
+        .commit(vec![
+            setting("privacy.a", json!(false)),
+            record("dm", "known/!r", 30),
+            Mutation::PutConversation(conversation("b", 100)),
+            Mutation::InsertMessage(message("b", "m3", 50, "as it came here")),
+            // Read here since: the old count does not come back.
+            Mutation::PutConversation(conversation("a", 100)),
+        ])
+        .await
+        .unwrap();
+    // All but the setting, the record, two conversations, one message and
+    // the unread count.
+    let added = rows.len() as u64 - 6;
+    let imported = phone.import(rows.clone()).await.unwrap();
+    assert_eq!(imported, Imported { added, skipped: 0 });
+    assert_eq!(phone.setting("privacy.a").await.unwrap(), Some(json!(false)));
+    assert_eq!(phone.record("dm", "known/!r").await.unwrap(), Some(vec![30]));
+    assert_eq!(phone.conversation(&b).await.unwrap(), Some(conversation("b", 100)));
+    assert_eq!(phone.unread(&b).await.unwrap(), 0);
+    let messages = phone.messages(&b, Window::Latest { limit: 10 }).await.unwrap();
+    assert_eq!(ids(&messages), ["m9", "m2", "m3"]);
+    assert_eq!(messages[2], message("b", "m3", 50, "as it came here"));
+
+    let before = exported(phone.as_ref(), 10).await;
+    let again = phone.import(rows).await.unwrap();
+    assert_eq!(again, Imported::default(), "the second time adds nothing");
+    assert_eq!(exported(phone.as_ref(), 10).await, before);
+}
+
+/// A row that a backup file has no business to bring is left out and
+/// counted, and takes nothing else with it.
+pub async fn imports_skip_what_does_not_belong(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    let set = |key: &str, value: Value| ArchiveRow::Setting {
+        key: key.to_owned(),
+        value,
+    };
+    let kept = |module: &str, key: &str| ArchiveRow::Record {
+        module: module.to_owned(),
+        key: key.to_owned(),
+        value: vec![1],
+    };
+    let mut deep = message("c", "m2", 2, "");
+    deep.content = nested(128);
+    let bad = vec![
+        set("no_such.setting", json!(1)),
+        set("device.a", json!(1)),
+        set("privacy.deep", nested(128)),
+        kept("no_such", "x"),
+        kept("dm", "no_such/x"),
+        // It comes from secret storage alone, never from a file.
+        kept("identity", "record_key/@z"),
+        ArchiveRow::Message(message("missing", "m1", 1, "nowhere to go")),
+        ArchiveRow::Unread {
+            conversation: ConversationId::new("missing"),
+            count: 1,
+        },
+        ArchiveRow::Message(deep),
+    ];
+    let skipped = bad.len() as u64;
+    let mut rows = vec![ArchiveRow::Conversation(conversation("c", 1))];
+    rows.extend(bad);
+    rows.push(ArchiveRow::Message(message("c", "m1", 1, "good")));
+    let imported = archive.import(rows).await.unwrap();
+    assert_eq!(imported, Imported { added: 2, skipped });
+    assert_eq!(exported(archive.as_ref(), 10).await.len(), 2);
+    assert_eq!(archive.setting("device.a").await.unwrap(), None);
+    assert_eq!(archive.records("identity", "").await.unwrap(), []);
 }
