@@ -280,11 +280,35 @@ fn asks_for_waiting_keys_and_sends_nothing() {
             assert!(sync.contains(part), "{part} is missing: {sync}");
         }
 
-        // No key would help with a message that was redacted.
+        // No key would help with one that has no ciphertext.
         server.has(json!({ "type": "m.room.encrypted", "sender": BOB, "content": {} }));
         let event = read(&config, &community()).await.expect("the event");
         assert_eq!(event.encryption, EventEncryption::UnableToDecrypt);
         assert_eq!(server.requests().len(), 1);
+    });
+}
+
+/// A deleted message is not there, encrypted or not, and nothing is asked for
+/// it.
+#[test]
+fn deleted_messages_are_not_found() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (_dir, config) = phone(&server).await;
+        for event_type in ["m.room.encrypted", "m.room.message"] {
+            server.has(json!({
+                "type": event_type,
+                "sender": BOB,
+                "content": {},
+                "unsigned": { "redacted_because": { "type": "m.room.redaction", "sender": BOB } },
+            }));
+            let error = read(&config, &community()).await.expect_err("a deleted message");
+            assert_eq!(
+                (error.kind, error.code.as_str()),
+                (ErrorKind::NotFound, codes::M_NOT_FOUND)
+            );
+            assert_eq!(server.requests().len(), 1);
+        }
     });
 }
 

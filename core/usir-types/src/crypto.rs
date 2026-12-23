@@ -467,8 +467,9 @@ pub trait CryptoGateway: Send + Sync {
     ///
     /// All or nothing: fails with `NotFound` when the server does not show an
     /// event or this device does not know its session, with `InvalidInput`
-    /// when an event is not encrypted with Megolm (`m.megolm.v1.aes-sha2`),
-    /// with [`crate::matrix::codes::ROOM_KEY_INDEX_UNAVAILABLE`] when this
+    /// when an event is not encrypted with Megolm (`m.megolm.v1.aes-sha2`) or
+    /// was deleted, with
+    /// [`crate::matrix::codes::ROOM_KEY_INDEX_UNAVAILABLE`] when this
     /// device knows the session only from a later message on, and with
     /// `Conflict` [`crate::matrix::codes::EVENT_NOT_AS_SHOWN`] when an event
     /// is another one than the user chose, or cannot be decrypted at all.
