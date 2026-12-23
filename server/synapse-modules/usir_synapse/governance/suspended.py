@@ -11,7 +11,9 @@ by itself, with two gaps:
 - it does not ask about uploads: of a file declared before the suspension, or of a small
   one without a declaration (``media``).
 
-Both are refused here with the code of all the rest, 403 ``M_USER_SUSPENDED``.
+Both are refused here with the code of all the rest, 403 ``M_USER_SUSPENDED``. Every request
+with which an app changes something, and what a suspended account gets for it, is in
+``tests/governance/test_synapse_suspended.py``.
 
 Messages between devices still go through. The app needs them to read: keys and receipts
 travel that way. They are also all that two phones need to find each other, so an app that

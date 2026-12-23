@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - communities and media
-  version: 0.2.0
+  version: 0.2.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -239,7 +239,8 @@ paths:
       description: |
         For the account that made the claim, and for the owner and admins of its community
         with an account on this server. Everyone else gets 404, as for a claim that does not
-        exist.
+        exist. An owner or admin whose account is suspended gets 403 M_USER_SUSPENDED for the
+        claims of others.
 
 
         A file that was sent needs no release: deleting its message is enough, on any
@@ -264,6 +265,7 @@ paths:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND]

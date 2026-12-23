@@ -1705,68 +1705,6 @@ def test_a_suspended_account_stays_suspended_after_deactivation(server: Server) 
     assert "deactivated a suspended account at its owner's request" in log
 
 
-def test_a_suspended_account_changes_only_its_own_membership(server: Server) -> None:
-    """Synapse takes every membership of ``leave`` from a suspended account, whoever it is
-    about, and does not ask about uploads; ``governance/suspended.py`` refuses both."""
-    owner, stays, banned = "suspended-owner", "stays-in", "stays-banned"
-    tokens = {name: dev_login(server, name) for name in (owner, stays, banned)}
-    cookie = admin_cookie(server, "probe-suspender")
-    suspended = (403, "M_USER_SUSPENDED")
-
-    def user(name: str) -> str:
-        return f"@{name}:hs1.usir.test"
-
-    def ask(name: str, method: str, path: str, body: Any) -> tuple[int, Any]:
-        status, _, answer = server.request(
-            method, "/_matrix/client/v3" + path, body, token=tokens[name]
-        )
-        return status, answer.get("errcode") if status != 200 else answer
-
-    def suspend(on: bool) -> None:
-        body = {"user_id": user(owner), "suspend": on}
-        status, _, answer = server.request(
-            "POST", "/_usir/admin/v1/probe/suspend", body, headers=cookie
-        )
-        assert status == 200, answer
-
-    def upload() -> tuple[int, Any]:
-        status, _, answer = server.request(
-            "POST",
-            "/_matrix/media/v3/upload",
-            raw=b"probe",
-            headers={"Content-Type": "application/octet-stream"},
-            token=tokens[owner],
-        )
-        return status, answer.get("errcode")
-
-    status, room = ask(owner, "POST", "/createRoom", {"preset": "public_chat"})
-    assert status == 200, room
-    path = f"/rooms/{urllib.parse.quote(room['room_id'])}"
-    assert ask(stays, "POST", f"{path}/join", {})[0] == 200
-    assert ask(owner, "POST", f"{path}/ban", {"user_id": user(banned)})[0] == 200
-    assert upload() == (200, None)
-
-    suspend(True)
-    message = {"msgtype": "m.text", "body": "probe"}
-    assert ask(owner, "PUT", f"{path}/send/m.room.message/t1", message) == suspended
-    assert ask(owner, "POST", f"{path}/kick", {"user_id": user(stays)}) == suspended
-    member = f"{path}/state/m.room.member/{urllib.parse.quote(user(stays))}"
-    assert ask(owner, "PUT", member, {"membership": "leave"}) == suspended
-    assert ask(owner, "POST", f"{path}/unban", {"user_id": user(banned)}) == suspended
-    assert upload() == suspended
-    _, members = ask(stays, "GET", f"{path}/members", None)
-    assert {e["state_key"]: e["content"]["membership"] for e in members["chunk"]} == {
-        user(owner): "join",
-        user(stays): "join",
-        user(banned): "ban",
-    }
-
-    suspend(False)
-    assert ask(owner, "POST", f"{path}/unban", {"user_id": user(banned)})[0] == 200
-    suspend(True)
-    assert ask(owner, "POST", f"{path}/leave", {})[0] == 200
-
-
 def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> None:
     from email import message_from_bytes
     from email.header import decode_header, make_header

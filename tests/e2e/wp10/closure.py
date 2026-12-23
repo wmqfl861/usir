@@ -7,7 +7,8 @@
 Uses only the standard library. hs1 and hs2 restart once at the start, so that they
 run the module code of this checkout, and hs1 again after a closure. The admin sessions
 come from one-time login links; neither is printed. Every account is new (a timestamp in
-the name). hs1's appeal period is set to 0 near the end and put back however the run ends.
+the name). An appeal period lasts a week at least, so near the end this ends one in hs1's
+database.
 
 erin is on hs1 and fred on hs2. erin's community on hs1 has fred in its chat channel and
 is listed in the directory; fred's community on hs2 has erin in its space. hs1 cannot
@@ -18,7 +19,6 @@ owned it, can be deactivated. That hs1 deletes the channels ten minutes later, a
 space after days, is checked in compressed time (tests/e2e/wp2/test_retention.py).
 """
 
-import atexit
 import datetime
 import re
 import sys
@@ -32,6 +32,7 @@ from devenv import (
     admin_session,
     community,
     compose,
+    end_appeal_period,
     join,
     login,
     logs,
@@ -46,7 +47,6 @@ from devenv import (
     wait_healthy,
 )
 
-APPEAL = "governance.appeal_period_days"
 LISTING = "org.usir.community.listing"
 
 results = Results()
@@ -66,11 +66,6 @@ def admin(base, method, path, body=None):
 def close(base, space, note=None):
     body = {"v": 1} if note is None else {"v": 1, "note": note}
     return admin(base, "POST", f"/communities/{q(space)}/closure", body)
-
-
-def set_appeal(days):
-    st, res = admin(HS1, "PATCH", "/config", {"v": 1, "values": {APPEAL: days}})
-    need("appeal period", st, res)
 
 
 def got(st, res):
@@ -113,10 +108,6 @@ def rooms_of_hs1():
     found = re.search(r"(\d+) *\| *(\d+)", psql("hs1-db", "synapse", "synapse", counts))
     return int(found[1]), int(found[2])
 
-
-st, config = admin(HS1, "GET", "/config")
-need("config", st, config)
-atexit.register(set_appeal, config["values"][APPEAL]["value"])
 
 tag = str(time.time_ns())
 erin, erin_id = login(HS1, f"erin{tag}")
@@ -203,9 +194,9 @@ seen = membership_becomes(HS1, erin, space2, erin_id, "leave")
 check("erin is removed from it", seen == "leave", seen)
 
 # erin owned a community; once it is closed she can be banned like anyone else.
-set_appeal(0)
 st, res = admin(HS1, "PUT", f"/accounts/{q(erin_id)}/suspension", {"v": 1})
 need("suspend erin", st, res)
+end_appeal_period("hs1", erin_id)
 st, res = admin(
     HS1, "POST", f"/accounts/{q(erin_id)}/deactivation", {"v": 1, "confirm_user_id": erin_id}
 )

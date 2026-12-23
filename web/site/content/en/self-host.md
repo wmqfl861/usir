@@ -129,6 +129,8 @@ If the console says that a link is invalid or already used, although it is less 
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
 
+Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the overview shows it, and you can take it back if it was a mistake or if it was not you.
+
 A browser that has opened the console uses only HTTPS for this server name for a year, on every port. If the machine also has pages that work over plain HTTP only, open those under another domain name or by the IP address.
 
 ### Sign-ups and invite codes {#invites}
@@ -185,9 +187,9 @@ This is what you can do:
 
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
-When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`.
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
 
-The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
+The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
 
 What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
 

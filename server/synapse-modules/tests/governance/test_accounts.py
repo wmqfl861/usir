@@ -21,6 +21,7 @@ from usir_synapse.common.testing import (
     FakeUser,
     resolve,
 )
+from usir_synapse.common.tunables import TunableError
 from usir_synapse.governance import Governance
 from usir_synapse.governance.accounts import PAGE_SIZE, decode_cursor
 from usir_synapse.governance.usage import DAY_MS
@@ -133,6 +134,10 @@ class Admin:
     def tune(self, **values: Any) -> None:
         resolve(self.module.ctx.tunables.update({f"governance.{k}": v for k, v in values.items()}))
 
+    def suspend_until_the_appeal_is_over(self, user_id: str, note: str | None = None) -> None:
+        assert self.suspend(user_id, note)[0] == 200
+        self.api.advance(APPEAL_MS)
+
 
 @pytest.fixture
 def admin() -> Admin:
@@ -226,8 +231,7 @@ def test_deactivation_waits_for_the_end_of_the_appeal_period(admin: Admin) -> No
 
 
 def test_the_deactivation_note_replaces_the_suspension_note(admin: Admin) -> None:
-    admin.tune(appeal_period_days=0)
-    admin.suspend(ALICE, "first")
+    admin.suspend_until_the_appeal_is_over(ALICE, "first")
     st, res = admin.deactivate(ALICE, note="appeal refused")
     assert st == 200 and res["account"]["note"] == "appeal refused"
     assert admin.actions()[-1] == ("ak", "account.deactivate", ALICE, "appeal refused")
@@ -240,8 +244,7 @@ def test_only_a_suspended_account_can_be_deactivated(admin: Admin) -> None:
 
 
 def test_deactivation_must_repeat_the_account_id(admin: Admin) -> None:
-    admin.tune(appeal_period_days=0)
-    admin.suspend(ALICE)
+    admin.suspend_until_the_appeal_is_over(ALICE)
     path = f"/accounts/{quote(ALICE, safe='')}/deactivation"
     st, res = admin.call("POST", path, {"v": 1})
     assert (st, res["errcode"]) == (400, "M_MISSING_PARAM")
@@ -251,8 +254,7 @@ def test_deactivation_must_repeat_the_account_id(admin: Admin) -> None:
 
 
 def test_an_account_that_owns_communities_is_not_deactivated(admin: Admin) -> None:
-    admin.tune(appeal_period_days=0)
-    admin.suspend(ALICE)
+    admin.suspend_until_the_appeal_is_over(ALICE)
     admin.owners.add(ALICE)
     st, res = admin.deactivate(ALICE)
     assert (st, res["errcode"], res["count"]) == (409, "USIR_AUTH_OWNS_COMMUNITIES", 1)
@@ -263,8 +265,7 @@ def test_an_account_that_owns_communities_is_not_deactivated(admin: Admin) -> No
 
 
 def test_deactivation_is_final(admin: Admin) -> None:
-    admin.tune(appeal_period_days=0)
-    admin.suspend(ALICE)
+    admin.suspend_until_the_appeal_is_over(ALICE)
     _, done = admin.deactivate(ALICE)
     admin.api.advance(60_000)
     for st, res in (admin.suspend(ALICE), admin.unsuspend(ALICE)):
@@ -277,11 +278,20 @@ def test_deactivation_is_final(admin: Admin) -> None:
 
 def test_the_appeal_period_is_fixed_when_the_suspension_begins(admin: Admin) -> None:
     admin.suspend(ALICE)
-    admin.tune(appeal_period_days=0)
-    assert admin.deactivate(ALICE)[1]["errcode"] == "USIR_GOVERNANCE_APPEAL_PERIOD"
+    admin.tune(appeal_period_days=7)
     _, res = admin.suspend(BOB)
-    assert res["account"]["appeal_until_ts"] == admin.now
+    assert res["account"]["appeal_until_ts"] == admin.now + 7 * DAY_MS
+    admin.api.advance(7 * DAY_MS)
+    assert admin.deactivate(ALICE)[1]["errcode"] == "USIR_GOVERNANCE_APPEAL_PERIOD"
     assert admin.deactivate(BOB)[0] == 200
+
+
+@pytest.mark.parametrize("days", [0, 6])
+def test_nobody_sets_the_appeal_period_below_a_week(admin: Admin, days: int) -> None:
+    with pytest.raises(TunableError, match="at least 7"):
+        admin.tune(appeal_period_days=days)
+    _, res = admin.suspend(ALICE)
+    assert res["account"]["appeal_until_ts"] == admin.now + APPEAL_MS
 
 
 def test_only_accounts_of_this_server(admin: Admin) -> None:
@@ -348,8 +358,7 @@ def test_a_suspension_lifted_outside_this_api_is_forgotten(admin: Admin) -> None
 
 
 def test_an_interrupted_deactivation_is_finished(admin: Admin) -> None:
-    admin.tune(appeal_period_days=0)
-    admin.suspend(ALICE, "note")
+    admin.suspend_until_the_appeal_is_over(ALICE, "note")
     admin.api.users[ALICE].deactivated = True  # Synapse finished, the row was not written
     admin.api.advance(60_000)
     st, res = admin.get(ALICE)

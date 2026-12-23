@@ -69,11 +69,12 @@
 | T21 | 借网页的地址读服务器上别的文件 | W | 构建出来的文件在启动时读进内存，只认构建会产生的类型，跳过隐藏文件和符号链接；请求时不碰磁盘 | `governance/test_console.py::test_only_the_files_of_the_build_are_loaded` |
 | T22 | 用错的链接一直试：猜中一个，或者让运营者自己也登录不了 | W | 令牌带 HMAC-SHA-256，猜不出来；只有错的才计数，对的从不被挡 | `auth/test_admin.py::test_tampered_links_fail`、`test_only_refusals_are_rate_limited` |
 | T23 | 两个运营者同时处理同一件事，后一个盖掉前一个 | 失误 | 处理过的举报、改过状态的社群答“已经有人处理”，页面照实说，再读一次 | `report-pages.test.tsx`“says when another operator got there first”、`directory-pages.test.tsx`“say when another operator got there first” |
+| T24 | 改一个数值，就让服务器删掉以前的内容，或者跳过申诉期：拿到会话的人做的，或者运营者打错了一个数字 | O，失误 | 把保存期改短，7 天以后才生效，比会话长得多；在那以前仍按原来的，概况页和设置页都写着，点一下就能收回。申诉期最短 7 天。只给测试用的数值（一天有多长），后台不列出，也不收。写在服务器上的配置里的不受这些限制 | `common/test_tunables.py::test_a_lower_value_that_deletes_something_waits_a_week`、`test_another_lower_value_waits_from_when_it_was_set`；`retention/test_retention.py::test_a_shorter_range_deletes_nothing_for_a_week`；`governance/test_accounts.py::test_nobody_sets_the_appeal_period_below_a_week`；`auth/test_admin.py::test_what_only_tests_change_is_neither_listed_nor_changed`；`overview-page.test.tsx`“names what will soon be kept for less time, while it can still be taken back” |
 
 ## 接受的剩余风险
 
 - R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
-- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，停用和关闭不能撤销，看过的内容也收不回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
+- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，改短保存期要等 7 天（T24）。马上生效、又撤不掉的有关闭社群和删除文件；关闭社群没有停用那样的一段时间可以反悔，准备加上，见“后续工作”。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
 - R3 登录链接谁先打开谁登录。被别人先用掉的，运营者自己打不开，看得出来，部署说明写了这时怎么办。
 - R4 模块先做改动，再写治理日志。中间数据库正好出错，就会有一次改动没有记录，后台会报错。看内容和文件的顺序相反：先记，再给。目录在同一个事务里做这两件事。
 - R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
@@ -87,6 +88,7 @@
 ## 后续工作
 
 - WP1：只结束后台会话的命令和接口（`usir-admin logout-operators`），概况页加一个按钮。做好以后改 T13 和 R2。
+- 关闭社群改成先冻结：马上停下来，几天以后才解散，这几天里能撤销。做好以后改 T7 和 R2。
 - 签名的升级命令（[0022](../adr/0022-signed-server-releases.md)）合并以后，后台里提示的升级命令跟着换。
 - 每天查漏洞公告的流水线（`.github/workflows/advisories.yml`）只查 Rust 的依赖和服务器的各个组件，不查网页的 npm 包，也不查 Synapse 镜像里的 Python 包，提给集成值守（wp0）加上。2026-12-23 手工查过一遍：npm 的三份锁文件里没有已知的漏洞；镜像里 82 个 Python 包，有公告的三个，出问题的那一部分这里都用不到。
 - 登录和退出现在只在 Synapse 的日志里，不在治理日志里。几个人共用时可以加一个“正在登录的”列表，等有人需要再做。

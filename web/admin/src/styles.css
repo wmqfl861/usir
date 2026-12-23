@@ -325,6 +325,14 @@ nav section h2 {
   margin: 0.25rem 0;
 }
 
+/* What will be deleted in a few days and can still be kept. */
+section.waiting,
+.tunable p.waiting {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid #c27c0e;
+  background: color-mix(in srgb, #c27c0e 6%, transparent);
+}
+
 .field {
   display: grid;
   gap: 0.25rem;
