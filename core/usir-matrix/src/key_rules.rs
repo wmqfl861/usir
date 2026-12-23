@@ -26,6 +26,10 @@
 //! devices, so a master key that the server swaps in while a message is
 //! being sent cannot slip through between the two steps.
 //!
+//! While a key rotation pauses this device ([`crate::pause`]), the second
+//! step refuses every room key, whatever the rule: it would also go to the
+//! account's own devices that the old self-signing key signed.
+//!
 //! Whether a message is encrypted at all is checked before the SDK gets it
 //! (`send_message` in [`crate::client`]), because the SDK sends in the clear
 //! wherever the server shows no `m.room.encryption`. Nothing can change
@@ -35,7 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk_base::crypto::UserIdentityData;
@@ -44,6 +48,8 @@ use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use usir_types::matrix::KeyRule;
 use usir_types::{DeviceKey, MasterKey};
+
+use crate::pause::RotationPause;
 
 /// Who gets the room keys of one room, in the SDK's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +89,8 @@ pub(crate) enum Refusal {
     PeerKey,
     /// The crypto store could not be read for the check.
     Unreadable,
+    /// A key rotation pauses this device.
+    Paused,
 }
 
 impl fmt::Display for Refusal {
@@ -92,6 +100,7 @@ impl fmt::Display for Refusal {
             Self::NotARecipient => "key rule: an account outside the rule was about to get the room key",
             Self::PeerKey => "key rule: a device of the peer is not signed by the registered master key",
             Self::Unreadable => "key rule: the crypto store could not be read for the check",
+            Self::Paused => "key rule: a key rotation pauses this device",
         })
     }
 }
@@ -106,9 +115,18 @@ pub(crate) struct KeyRules {
     rooms: RwLock<HashMap<OwnedRoomId, (KeyRule, Option<Recipients>)>>,
     /// The last refusal of each room, until the sender takes it.
     refusals: Mutex<HashMap<OwnedRoomId, Refusal>>,
+    pause: Arc<RotationPause>,
 }
 
 impl KeyRules {
+    /// No rules yet, for a device that `pause` may hold back.
+    pub(crate) fn new(pause: Arc<RotationPause>) -> Self {
+        Self {
+            pause,
+            ..Self::default()
+        }
+    }
+
     /// Sets the logged-in account, whose own devices always get room keys.
     pub(crate) fn set_own_user(&self, user: OwnedUserId) {
         *write(&self.own_user) = Some(user);
@@ -169,7 +187,8 @@ impl KeyRules {
     /// recorded for the room, for the sender.
     ///
     /// Without recipients not even a session for the account's own devices
-    /// passes: a message that only they can read is of no use.
+    /// passes: a message that only they can read is of no use. And none at
+    /// all passes while a key rotation pauses this device.
     pub(crate) async fn check_outbound(
         &self,
         sessions: &[OutboundGroupSession],
@@ -182,6 +201,7 @@ impl KeyRules {
                 continue;
             }
             let allowed = match self.recipients(session.room_id()) {
+                _ if self.pause.is_paused() => Err(Refusal::Paused),
                 None => Err(Refusal::NoRule),
                 Some(recipients) => {
                     let waiting = waiting_devices(session).await;
@@ -583,6 +603,32 @@ mod tests {
         rules.check_outbound(&[session], store().as_ref()).await.unwrap();
     }
 
+    /// A key rotation stops them all, whatever the rule: of the account's
+    /// own devices too, some may be signed by the old self-signing key alone.
+    #[tokio::test]
+    async fn a_key_rotation_stops_every_room_key() {
+        let pause = Arc::new(RotationPause::default());
+        let rules = KeyRules::new(Arc::clone(&pause));
+        rules.set_own_user(alice());
+        let store = store();
+        let for_own_device = session(&[(alice(), "OTHERDEVICE", Some(some_key()))]);
+        let for_nobody = session(&[]);
+        for set in [community, direct] {
+            set(&rules);
+            pause.begin(store.as_ref()).await.unwrap();
+            for session in [&for_own_device, &for_nobody] {
+                let checked = rules.check_outbound(std::slice::from_ref(session), store.as_ref());
+                assert!(checked.await.is_err());
+                assert_eq!(rules.take_refusal(&room()), Some(Refusal::Paused));
+            }
+            pause.end(store.as_ref()).await.unwrap();
+            rules
+                .check_outbound(std::slice::from_ref(&for_own_device), store.as_ref())
+                .await
+                .unwrap();
+        }
+    }
+
     /// A room that is meant to be unencrypted has no room key to share.
     #[tokio::test]
     async fn unencrypted_rooms_share_no_room_keys() {
@@ -703,6 +749,7 @@ mod tests {
             Refusal::NotARecipient,
             Refusal::PeerKey,
             Refusal::Unreadable,
+            Refusal::Paused,
         ] {
             assert!(!refusal.to_string().contains('@'), "{refusal}");
         }

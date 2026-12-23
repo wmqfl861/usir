@@ -31,12 +31,14 @@
 //!   identity, and the cross-signing state of this and other accounts;
 //! - secret storage and recovery (`m.secret_storage`): setting it up with a
 //!   passphrase or recovery key, restoring the cross-signing keys and the
-//!   backup key on a new device, changing the secret at once or in the
-//!   steps of a key rotation (C7), a new key backup version, restoring the
-//!   room keys of the key backup and deleting its other versions, and the
-//!   app's own secrets such as the record key of C7;
+//!   backup key on a new device, changing the secret, a new key backup
+//!   version, restoring the room keys of the key backup, and the app's own
+//!   secrets such as the record key of C7;
 //! - resetting cross-signing with a second verification (the Matrix UIA
-//!   stage `org.usir.reauth` of C3), and dropping the outbound room keys.
+//!   stage `org.usir.reauth` of C3), and dropping the outbound room keys;
+//! - the steps of a key rotation (C7), with the pause that holds back what
+//!   the holder of the old seed could use, and the old key backups taken
+//!   over at its end (`docs/adr/0015-key-rotation.md`).
 //!
 //! Secret storage is read and written in its account data directly, with
 //! the SDK's cryptography, rather than through the SDK's `SecretStore`
@@ -74,6 +76,12 @@
 //! member list the caller reads comes from the member events and is not
 //! narrowed.
 //!
+//! The client builds matrix-sdk's `BaseClient` itself and gives it to the
+//! SDK's builder, to keep a way to the crypto machine: a switch and an import
+//! there have no counterpart in the SDK's client. The builder's method for it
+//! is public but hidden from its documentation, so check it with every
+//! upgrade.
+//!
 //! Still to do by WP3: see the list in [`usir_types::matrix`]; also the
 //! trust requirement for decrypting (now the SDK's default, which decrypts
 //! messages from unsigned devices too), refresh tokens and reporting changed
@@ -88,8 +96,10 @@ mod convert;
 mod error;
 mod history;
 mod key_rules;
+mod pause;
 mod recovery;
 mod reset;
+mod rotation;
 pub mod selfcheck;
 mod stores;
 

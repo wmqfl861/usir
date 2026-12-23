@@ -5,7 +5,7 @@
 //! device, and what the archive or secret storage holds that this version
 //! does not read.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::join;
@@ -24,10 +24,8 @@ use crate::{own_chain, signing};
 
 mod network;
 
-use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive, transition_secret};
+use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 
-/// The account data that names the default key of secret storage.
-const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 /// A chain secret in a version of its format that does not exist yet.
 const NEWER_CHAIN: &str = r#"{"links":[],"v":2}"#;
 
@@ -39,8 +37,6 @@ struct RealIdentityHarness {
     clock: Arc<ManualClock>,
     /// The crypto gateway of every provider made.
     devices: Mutex<Vec<Arc<Keys>>>,
-    /// The accounts whose secret storage was copied so far.
-    spares: AtomicUsize,
 }
 
 impl RealIdentityHarness {
@@ -49,7 +45,6 @@ impl RealIdentityHarness {
             network: Arc::default(),
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
-            spares: AtomicUsize::new(0),
         }
     }
 
@@ -62,28 +57,16 @@ impl RealIdentityHarness {
         keys.expect("a provider of this harness").clone()
     }
 
-    /// Steps 2 to 4 of a rotation to `key` for the logged-in `provider`: a
-    /// new default key, with only the transition secret under it. C2 has no
-    /// step for that yet, so the key is made on a spare account, and its
-    /// description moved.
-    async fn change_default_key(&self, server: &FakeMatrix, provider: &DeviceIdentity, key: &OwnKey) {
-        let recovery = key.recovery().unwrap();
-        let name = format!("spare{}", self.spares.fetch_add(1, Ordering::Relaxed));
-        let spare = server.logged_in_client(&name).await;
-        spare.bootstrap_cross_signing().await.unwrap();
-        spare.enable_recovery(&recovery).await.unwrap();
-        let spare = spare.session().unwrap().user_id;
-        let default = server.account_data(&spare, DEFAULT_KEY).unwrap();
-        let description = format!("m.secret_storage.key.{}", default["key"].as_str().unwrap());
-        for event_type in [description.as_str(), DEFAULT_KEY] {
-            let content = server.account_data(&spare, event_type);
-            server.set_account_data(&key.own.user_id, event_type, content).unwrap();
-        }
-        let transition = transition_secret(key.own.chain.statements());
-        let written = provider
-            .crypto
-            .set_secret(&recovery, "org.usir.key_rotation", &transition);
-        written.await.unwrap();
+    /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
+    /// `provider`: a new default key, with only the transition secret under
+    /// it.
+    async fn change_default_key(&self, provider: &DeviceIdentity, old: &OwnKey, key: &OwnKey) {
+        let (current, new) = (old.recovery().unwrap(), key.recovery().unwrap());
+        let chain = Value::Array(key.own.chain.statements().to_vec());
+        let device = &self.keys(provider).device;
+        let prepared = device.prepare_key_rotation(&current, &new, &chain);
+        prepared.await.unwrap();
+        device.set_default_recovery_key(&new).await.unwrap();
     }
 }
 
@@ -135,7 +118,7 @@ impl IdentityHarness for RealIdentityHarness {
         self.network.set_reachable(server_name, reachable);
     }
 
-    async fn rotate_key(&self, server: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
+    async fn rotate_key(&self, _: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
         let old = provider.own_key().await.unwrap();
         let seed = IdentitySeed::generate(&*provider.rng);
         let new_key = seed.identity_key().public_key();
@@ -151,14 +134,16 @@ impl IdentityHarness for RealIdentityHarness {
         provider.keep_own_key(&mut known, &key).await.unwrap();
         drop(known);
         if provider.own_session().await.is_ok() {
-            self.change_default_key(server, provider, &key).await;
+            self.change_default_key(provider, &old, &key).await;
         }
         key.own.identity()
     }
 
     async fn store_cross_signing_keys(&self, provider: &DeviceIdentity, _: &MasterKey) {
         let recovery = provider.recovery_secret().await.unwrap();
-        provider.crypto.enable_recovery(&recovery).await.unwrap();
+        let device = &self.keys(provider).device;
+        let made = device.held_master_key().await.unwrap().expect("the keys of the reset");
+        device.store_cross_signing_keys(&recovery, &made).await.unwrap();
     }
 
     async fn copy_key_identity(&self, from: &DeviceIdentity, to: &DeviceIdentity) {
@@ -711,26 +696,28 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
     block_on(async {
         let alice = setup.key_account(480).await;
         let alice_id = alice.user_id();
+        let carol_id = setup.regular_account("carol", 483).await.user_id();
         let root = contacts::root_id(&alice_id).unwrap();
-        for (n, key) in [
-            root_record(root),
-            scan_record(root),
-            in_person_record(&alice_id),
-            check_record(&alice_id),
+        for (n, (user, key)) in [
+            (&alice_id, root_record(root)),
+            (&alice_id, scan_record(root)),
+            (&alice_id, in_person_record(&alice_id)),
+            (&alice_id, check_record(&alice_id)),
+            (&carol_id, accepted_record(&carol_id)),
         ]
         .into_iter()
         .enumerate()
         {
             let bob = setup.regular_account(&format!("bob{n}"), 481).await;
-            bob.check(&alice_id).await;
+            bob.check(user).await;
             let unreadable = Some(b"{\"from\":\"a later version\"}".to_vec());
             bob.identity
                 .write_record(key.clone(), unreadable.clone())
                 .await
                 .unwrap();
             for error in [
-                bob.identity.check_contact(&alice_id).await.unwrap_err(),
-                bob.identity.last_check(&alice_id).await.unwrap_err(),
+                bob.identity.check_contact(user).await.unwrap_err(),
+                bob.identity.last_check(user).await.unwrap_err(),
             ] {
                 assert_eq!(error.kind, ErrorKind::Internal, "{key}");
             }
@@ -759,6 +746,63 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
         }
         let stored = phone.secrets.get(own::SECRET_NAME).await.unwrap();
         assert_eq!(stored, Some(unreadable()));
+    });
+}
+
+/// The names and the texts of what the user accepted: backups and later
+/// versions of the app have them.
+#[test]
+fn what_the_user_accepted_is_kept_by_these_names() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(484).await;
+        let carol = setup.regular_account("carol", 485).await;
+        let bob = setup.regular_account("bob", 486).await;
+        // Alice is unbound when Bob scans her phone, and declares later.
+        let declaration = harness.declaration(&alice.user_id());
+        harness.set_declaration(&alice.user_id(), None);
+        for contact in [&alice, &carol] {
+            let scanned = contact.scan().await;
+            let verified = bob.identity.verify_in_person(&contact.user_id(), &scanned).await;
+            verified.unwrap();
+        }
+        let (alice_id, carol_id) = (alice.user_id(), carol.user_id());
+        let root = contacts::root_id(&alice_id).unwrap();
+        let (key, master_key) = (&alice.chain().await[0], alice.master_key().await);
+        let carols = json!(carol.master_key().await.as_str());
+        let scan = json!({ "key": key.as_str(), "master_key": master_key.as_str() });
+        let kept = async |name: String| {
+            let bytes = bob.identity.archive.record("identity", &name).await.unwrap();
+            bytes.map(|bytes| serde_json::from_slice::<Json>(&bytes).unwrap())
+        };
+        assert_eq!(kept(format!("scan/{root}")).await, Some(scan));
+        assert_eq!(
+            kept(format!("in_person/{alice_id}")).await,
+            Some(json!(master_key.as_str()))
+        );
+        assert_eq!(kept(format!("accepted/{alice_id}")).await, None);
+        assert_eq!(kept(format!("in_person/{carol_id}")).await, Some(carols.clone()));
+        assert_eq!(kept(format!("accepted/{carol_id}")).await, Some(carols));
+        assert_eq!(kept(format!("root/{root}")).await, None);
+
+        harness.set_declaration(&alice_id, declaration);
+        bob.check(&alice_id).await;
+        assert_eq!(kept(format!("scan/{root}")).await, None);
+        let account = json!({
+            "user": alice_id.as_str(),
+            "master_key": master_key.as_str(),
+            "ts": START,
+            "from": { "kind": "in_person" },
+        });
+        let memory = json!({
+            "chain": { "keys": [key.as_str()] },
+            "chain_from": { "kind": "in_person" },
+            "pending": null,
+            "disputed": false,
+            "accounts": [account],
+        });
+        assert_eq!(kept(format!("root/{root}")).await, Some(memory));
     });
 }
 

@@ -30,6 +30,8 @@ from wp10_report_fakes import (
     OTHER_ROOM,
     OTHER_SPACE,
     PARENTED,
+    SERVICE_HERE,
+    SERVICE_THERE,
     SPACE,
     THERE,
     UNKNOWN_SPACE,
@@ -40,6 +42,7 @@ from wp10_report_fakes import (
     direct,
     dm,
     key_of,
+    marker,
     megolm,
     report_body,
     rid,
@@ -356,7 +359,6 @@ def test_megolm_evidence_in_another_shape_is_refused(world: World, entry: dict[s
         (community(), room(OTHER_ROOM, "$other")),  # another community's room
         (community(), room(UNLINKED, "$unlinked")),  # a parent without via
         (community(), room(DM_CAROL, "$carol")),  # a private chat
-        (community(), room(rid("w"), "$w")),  # a room this server has none of
         (community(), direct(("reported", 1, "x"))),  # direct messages: chats only
         (dm(), room(OPEN, "$spam")),  # not the reported chat
         (community(LOCAL_SPACE, HERE), room(OPEN, "$spam")),
@@ -379,13 +381,55 @@ def test_the_rooms_of_another_servers_community(world: World, room_id: str) -> N
     assert status == 200
 
 
-def test_the_rooms_of_this_servers_community_are_wp2s_classes(world: World) -> None:
+def test_the_rooms_of_this_servers_community(world: World) -> None:
     status, answer = world.report(
         report_body(community(LOCAL_SPACE, HERE), room(LOCAL_CHAT, "$local"))
     )
     assert status == 200
     assert answer["evidence"] == [{"event_id": "$local", "status": "verified"}]
     assert answer["recipients"] == [{"kind": "this_server"}]  # not listed: invite only
+
+
+def staged(world: World, creator: str, space_id: str) -> dict[str, Any]:
+    """Evidence from a room that ``creator`` made and gave all that a channel of the
+    community says of itself."""
+    fake = rid("f")
+    world.api.create(fake, creator)
+    world.api.put(fake, "org.usir.channel", "", marker(space_id), creator)
+    world.api.put(fake, "m.space.parent", space_id, {"via": [THERE]}, creator)
+    world.api.member(fake, ALICE)
+    world.api.store("$staged", fake, CAROL, "m.room.message", {"msgtype": "m.text", "body": "x"})
+    return room(fake, "$staged")
+
+
+@pytest.mark.parametrize(
+    ("target", "creator"),
+    [
+        (community(), ALICE),
+        (community(), CAROL),  # on the community's own server
+        (community(), "@usir-service:hs3.usir.test"),
+        (community(LOCAL_SPACE, HERE), DAVE),
+        (community(LOCAL_SPACE, HERE), SERVICE_THERE),
+    ],
+)
+def test_a_room_somebody_made_cannot_be_passed_off_as_a_communitys(
+    world: World, target: dict[str, Any], creator: str
+) -> None:
+    """Or two could say in a chat of their own what is to have a community closed."""
+    evidence = staged(world, creator, target["community"]["space_id"])
+    assert evidence_invalid(world.report(report_body(target, evidence)))
+    assert count(world) == 0
+
+
+def test_rooms_of_a_community_this_server_has_none_of(world: World) -> None:
+    """Its server decides which are its rooms; one that nobody there made is none."""
+    evidence = staged(world, SERVICE_THERE, UNKNOWN_SPACE)
+    body = report_body(community(UNKNOWN_SPACE, THERE), evidence)
+    status, answer = world.report(body)
+    assert status == 200
+    assert answer["evidence"] == [{"event_id": "$staged", "status": "verified"}]
+    staged(world, ALICE, UNKNOWN_SPACE)
+    assert evidence_invalid(world.report(body))
 
 
 @pytest.mark.parametrize(
@@ -467,7 +511,6 @@ def test_long_direct_messages_fit_the_body_limit(world: World) -> None:
         community(rid("v"), HERE),  # this server has no such community
         dm(DM_CAROL, ALICE),  # the reporter herself
         dm(DM_BOB, CAROL),  # carol is not in it
-        dm(GROUP, BOB),  # three accounts
         dm(OPEN, CAROL),  # a channel
         dm(LOCAL_CHAT, DAVE),
         dm(rid("w"), CAROL),  # a room this server has none of
@@ -478,9 +521,178 @@ def test_targets_that_do_not_exist_are_refused(world: World, target: dict[str, A
     assert count(world) == 0
 
 
-def test_a_chat_the_reporter_was_never_in_is_refused(world: World) -> None:
-    world.api.member(DM_BOB, ALICE, "invite")
-    assert target_invalid(world.report(report_body(dm(DM_BOB, BOB))))
+def test_a_chat_of_others_is_refused(world: World) -> None:
+    assert target_invalid(world.report(report_body(dm(DM_BOB, BOB)), user_id=DAVE))
+
+
+# ---- What happened stays reportable, whatever was done to the room since -----------------
+
+CHAT = rid("k")  # another chat of carol and alice
+EVE = f"@eve:{THERE}"
+THREAT = [{"event_id": "$threat", "status": "verified"}]
+
+
+def chat_with_carol(world: World) -> None:
+    world.api.invitation(CHAT, ALICE, ("invite", CAROL))
+    world.api.create(CHAT, CAROL)
+    world.api.member(CHAT, CAROL)
+    world.api.member(CHAT, ALICE)
+    world.api.store("$threat", CHAT, CAROL, "m.room.message", {"msgtype": "m.text", "body": "等着"})
+
+
+@pytest.mark.parametrize(
+    ("membership", "sender"),
+    [("leave", ALICE), ("leave", CAROL), ("ban", CAROL)],
+    ids=["left", "put out", "banned"],
+)
+def test_a_chat_can_be_reported_once_the_reporter_is_out(
+    world: World, membership: str, sender: str
+) -> None:
+    chat_with_carol(world)
+    world.api.member(CHAT, ALICE, membership, sender)
+    assert CHAT not in world.api.state  # nobody from here is in it
+    status, answer = world.report(report_body(dm(CHAT), room(CHAT, "$threat")))
+    assert status == 200, answer
+    assert answer["evidence"] == THREAT
+    assert answer["recipients"] == [
+        {"kind": "this_server"},
+        {"kind": "peer_server", "server_name": THERE},
+    ]
+    assert target_invalid(world.report(report_body(dm(CHAT, EVE))))  # was not in it
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [("invite", CAROL)],
+        [("invite", CAROL), ("leave", ALICE)],
+        [("invite", CAROL), ("leave", CAROL)],
+        [("invite", CAROL), ("leave", ALICE), ("invite", f"@mallory:{THERE}")],
+    ],
+    ids=["open", "declined", "taken back", "invited again by another"],
+)
+def test_whoever_sent_a_chat_request_can_be_reported(
+    world: World, steps: list[tuple[str, str]]
+) -> None:
+    world.api.invitation(CHAT, ALICE, *steps)
+    status, answer = world.report(report_body(dm(CHAT), direct(("reported", 1, "加我"))))
+    assert status == 200, answer
+    assert answer["evidence"] == [{"status": "unverified"}]
+    assert target_invalid(world.report(report_body(dm(CHAT, EVE))))
+    assert target_invalid(world.report(report_body(dm(CHAT)), user_id=BOB))  # not to him
+
+
+def test_an_invite_after_the_chat_does_not_hide_the_chat(world: World) -> None:
+    chat_with_carol(world)
+    world.api.member(CHAT, ALICE, "ban", CAROL)
+    world.api.invitation(CHAT, ALICE, ("invite", EVE), ("leave", ALICE))
+    status, answer = world.report(report_body(dm(CHAT), room(CHAT, "$threat")))
+    assert (status, answer.get("evidence")) == (200, THREAT)
+
+
+def test_a_chat_on_this_server_that_both_have_left(world: World) -> None:
+    world.api.member(DM_BOB, BOB, "leave")
+    world.api.member(DM_BOB, ALICE, "leave")
+    assert DM_BOB not in world.api.state
+    _, answer = world.report(report_body(dm(DM_BOB, BOB), room(DM_BOB, "$bob")))
+    assert answer["evidence"] == [{"event_id": "$bob", "status": "verified"}]
+    status, _ = world.report(report_body(dm(DM_BOB, ALICE)), user_id=BOB)
+    assert status == 200
+
+
+def test_a_third_account_in_a_chat_changes_nothing(world: World) -> None:
+    """Only two belong into one; the app warns of a third (docs/adr/0008)."""
+    for other in (BOB, DAVE):  # the other side, and the one who came in
+        assert world.report(report_body(dm(GROUP, other)))[0] == 200
+    chat_with_carol(world)
+    world.api.member(CHAT, EVE)
+    world.api.member(CHAT, ALICE, "ban", CAROL)
+    assert world.report(report_body(dm(CHAT)))[0] == 200
+
+
+def test_a_chat_cannot_be_passed_off_as_a_channel(world: World) -> None:
+    """Whoever made the room can write a channel's marker into it."""
+    chat_with_carol(world)
+    world.api.put(CHAT, "org.usir.channel", "", marker(SPACE), CAROL)
+    assert resolve(world.module.ctx.rooms.classify(CHAT, remote=True)).is_channel
+    assert world.report(report_body(dm(CHAT), room(CHAT, "$threat")))[0] == 200
+    # What a community's service account made is no private chat, after a ban either.
+    for user_id in (CAROL, ALICE):
+        world.api.member(OPEN, user_id)
+    world.api.member(OPEN, ALICE, "ban", SERVICE_THERE)
+    assert OPEN not in world.api.state
+    assert target_invalid(world.report(report_body(dm(OPEN, CAROL))))
+
+
+def test_a_community_can_be_reported_by_whoever_it_put_out(world: World) -> None:
+    for room_id in (SPACE, CHANNEL, CHILD):
+        world.api.member(room_id, ALICE)
+        world.api.member(room_id, ALICE, "ban", SERVICE_THERE)
+        assert room_id not in world.api.state
+    status, answer = world.report(
+        report_body(community(), megolm("$a3"), room(CHILD, "$child", "$gone"))
+    )
+    assert status == 200, answer
+    assert [e["status"] for e in answer["evidence"]] == ["verified", "verified", "not_found"]
+    assert DIRECTORY in answer["recipients"]  # it was listed when alice was put out
+    # A room that was never the community's is still none of its rooms.
+    assert evidence_invalid(world.report(report_body(community(), room(OTHER_ROOM, "$other"))))
+
+
+def test_events_of_rooms_that_are_gone_are_not_found(world: World) -> None:
+    world.api.purge(OPEN)
+    status, answer = world.report(
+        report_body(community(), room(OPEN, "$spam"), megolm("$a3"), room(rid("w"), "$w"))
+    )
+    assert status == 200, answer
+    assert answer["evidence"] == [
+        {"event_id": "$spam", "status": "not_found"},
+        {"event_id": "$a3", "status": "verified"},
+        {"event_id": "$w", "status": "not_found"},
+    ]
+
+
+def test_nothing_is_read_from_a_room_the_reporter_never_saw(world: World) -> None:
+    """bob's chat with carol, which he has left. Nobody can say any more what the room was,
+    so what was said there does not pass for said in the reported community."""
+    chat = rid("h")
+    world.api.create(chat, CAROL)
+    for membership in ("join", "leave"):
+        world.api.member(chat, BOB, membership)
+    world.api.store("$theirs", chat, CAROL, "m.room.message", {"msgtype": "m.text", "body": "x"})
+    _, answer = world.report(report_body(community(), room(chat, "$theirs")))
+    assert answer["evidence"] == [{"event_id": "$theirs", "status": "not_found"}]
+    # Nor does a made-up room ID get at an event of another room.
+    _, answer = world.report(report_body(community(), room(rid("w"), "$other")))
+    assert answer["evidence"] == [{"event_id": "$other", "status": "not_found"}]
+
+
+def test_a_dissolved_community_of_this_server(world: World) -> None:
+    world.api.put(LOCAL_CHAT, "org.usir.channel", "", marker(LOCAL_SPACE), SERVICE_HERE)
+    body = report_body(community(LOCAL_SPACE, HERE), room(LOCAL_CHAT, "$local"))
+    world.dissolve(LOCAL_SPACE)
+    for known in (True, False):  # WP2 knows the channel until it starts again
+        status, answer = world.report(body)
+        assert status == 200, (known, answer)
+        assert answer["evidence"] == [{"event_id": "$local", "status": "verified"}]
+        world.classes.pop(LOCAL_CHAT, None)
+    world.api.purge(LOCAL_CHAT)
+    _, answer = world.report(body)
+    assert answer["evidence"] == [{"event_id": "$local", "status": "not_found"}]
+    assert answer["recipients"] == [{"kind": "this_server"}]
+    world.api.purge(LOCAL_SPACE)
+    assert target_invalid(world.report(body))
+
+
+def test_only_what_the_service_account_made_is_a_dissolved_community(world: World) -> None:
+    for room_id, creator, space in ((rid("i"), DAVE, True), (rid("j"), SERVICE_HERE, False)):
+        world.api.create(room_id, creator, space=space)
+        world.api.put(room_id, "org.usir.community.dissolved", "", {"v": 1}, creator)
+        assert target_invalid(world.report(report_body(community(room_id, HERE))))
+    # Nor does a room somebody made belong to a community because it says so.
+    world.api.put(rid("i"), "org.usir.channel", "", marker(LOCAL_SPACE), DAVE)
+    body = report_body(community(LOCAL_SPACE, HERE), room(rid("i"), "$local"))
+    assert evidence_invalid(world.report(body))
 
 
 def test_a_community_this_server_has_none_of_goes_to_its_server(world: World) -> None:
@@ -674,7 +886,6 @@ def test_the_preview_asks_no_one_it_need_not(world: World) -> None:
         community(LOCAL_SPACE, THERE),
         community(rid("v"), HERE),
         dm(DM_CAROL, ALICE),
-        dm(GROUP, BOB),
         dm(rid("w"), CAROL),
     ],
 )

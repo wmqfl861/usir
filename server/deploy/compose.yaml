@@ -48,6 +48,14 @@ services:
       - port=5432
       - -c
       - hba_file=/etc/usir/pg_hba.conf
+      # PostgreSQL's defaults expect a hard disk, and recursive queries that find ten
+      # times as much with every step. So it reads a whole table for each membership
+      # or permission event, for the few rows of its auth chain. These are closer to
+      # an SSD and to Synapse's queries (docs/verification/14-selfhost-resources.md).
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - recursive_worktable_factor=1
     environment:
       POSTGRES_USER: synapse
       POSTGRES_DB: synapse

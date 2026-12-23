@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.4.3
+  version: 0.4.4
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -273,12 +273,18 @@ paths:
       operationId: closeCommunity
       summary: Close a community created on this server
       description: >
-        Fires the close_community hook of the shared part: WP2's reconciler marks the
-        community dissolved, has the directory delist it, stops rebuilding it, removes
-        the members and deletes the rooms. Irreversible. A community created on another
-        server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead. A
-        room that is not a community's space, such as a channel, and a community closed
-        already answer USIR_COMMUNITY_NOT_FOUND.
+        Fires the close_community hook of the shared part and answers once the community
+        is marked dissolved. The rest follows in the background, in a big community for
+        minutes: WP2's reconciler has the directory delist it, leaves nobody able to write
+        in its channels, removes the members from its space and stops rebuilding it. The
+        channels go with their messages and files at least 10 minutes later, the space
+        after community.dissolved_days (a tunable, 7 by default), so that a phone that was
+        off meanwhile still learns of it; until then the community can still be reported.
+        Reports received before keep their evidence. Irreversible. A community created on
+        another server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
+        A room that is not a community's space, such as a channel, and a community whose
+        members are all out already answer USIR_COMMUNITY_NOT_FOUND; until they are,
+        closing it again answers 200, to no further effect.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
       requestBody: {$ref: '#/components/requestBodies/Note'}

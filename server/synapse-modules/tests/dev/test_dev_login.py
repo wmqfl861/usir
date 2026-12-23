@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from synapse.module_api import errors
 
+from tests import contracts
 from usir_synapse import UsirModule
 from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import ERROR_CODES
@@ -35,7 +36,7 @@ def login(api: FakeModuleApi, req: DevLoginRequest, lifetime: int = 120_000) -> 
 
 def post(api: FakeModuleApi, body: bytes) -> tuple[int, dict[str, Any]]:
     request = FakeRequest("POST", DEV_LOGIN_PATH, body=body)
-    return resolve(router_for(api).dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+    return contracts.dispatch(router_for(api), Group.CLIENT, request)
 
 
 @pytest.mark.parametrize(
@@ -140,7 +141,7 @@ def dm_rules_call(
     api: FakeModuleApi, method: str, body: bytes = b"", token: str | None = None
 ) -> tuple[int, dict[str, Any]]:
     request = FakeRequest(method, DM_RULES_PATH, body=body, access_token=token)
-    return resolve(router_for(api).dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+    return contracts.dispatch(router_for(api), Group.CLIENT, request)
 
 
 def test_the_dm_rules_are_switched_for_the_whole_server() -> None:

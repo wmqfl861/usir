@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Pictures of pages, compared with the ones next to the test. See "App 的
+// 界面测试" in CONTRIBUTING.md.
+
+import 'dart:ui' as ui;
+
+import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/shell/languages.dart';
+import 'package:usir_app/shell/usir_shell.dart';
+
+import 'golden_fonts.dart';
+import 'readable_text.dart';
+
+/// The phone in the pictures, in logical pixels.
+const phone = Size(360, 780);
+
+/// The smallest phone the app has to work on, with the text at twice its
+/// size.
+const smallPhone = Size(320, 568);
+const largeText = 2.0;
+
+/// What time it is in the pictures: a Wednesday afternoon, wherever the
+/// machine is.
+final pictureTime = DateTime(2026, 7, 1, 14, 30);
+
+/// The space between the phones in a picture, which has one pixel per
+/// logical pixel: enough to see everything, and small enough to keep a
+/// picture of every page in the repository.
+const _gap = 12;
+
+/// Prepares a test file for [pageGolden]; call it at the start of `main`.
+void setUpGoldens() {
+  setUpAll(() async {
+    installThrowingCore();
+    await loadGoldenFonts();
+    // As in screenshots that `flutter run` takes: without the debug banner.
+    WidgetsApp.debugAllowBannerOverride = false;
+  });
+  tearDownAll(() => WidgetsApp.debugAllowBannerOverride = true);
+}
+
+/// Defines a test that compares [page] with the picture
+/// `goldens/<name>.png` next to the test file. The picture shows the page
+/// four times: in Chinese and in English, light and dark.
+///
+/// [core] makes the core library that the page runs on, a new one each
+/// time; an empty mock core by default. [act] brings the page into the state
+/// to show, such as by a tap; it runs in every language, so it finds things
+/// by their keys and not by their texts. [opened] says that the page was
+/// opened from another one and has an arrow that leads back. The time stands
+/// still at [pictureTime].
+///
+/// The test also checks what holds for every page:
+///
+/// - what can be tapped is at least 48 pixels wide and high and has a name
+///   for screen readers, and the text stands out from its background;
+/// - on a small phone with the text at twice its size, in both languages,
+///   nothing overflows.
+void pageGolden(
+  String name, {
+  required Widget Function() page,
+  UsirApp Function()? core,
+  Future<void> Function(WidgetTester tester)? act,
+  bool opened = true,
+  Size size = phone,
+}) {
+  Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
+      withClock(Clock.fixed(pictureTime), () async {
+        await tester.pumpWidget(
+          UsirShell(
+            // A new state every time.
+            key: UniqueKey(),
+            core: core?.call() ?? MockUsirApp(),
+            locale: locale,
+            themeMode: mode,
+            home: opened ? const SizedBox.shrink() : page(),
+          ),
+        );
+        if (opened) {
+          tester
+              .state<NavigatorState>(find.byType(Navigator).first)
+              .push(MaterialPageRoute<void>(builder: (context) => page()));
+        }
+        await settle(tester);
+        if (act != null) {
+          await act(tester);
+          await settle(tester);
+        }
+      });
+
+  testWidgets('picture of $name', (tester) async {
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+
+    final phones = <ui.Image>[];
+    for (final locale in supportedLocales) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        await show(tester, locale, mode);
+        final reason = '$name in ${locale.languageCode}, ${mode.name}';
+        for (final guideline in [
+          androidTapTargetGuideline,
+          labeledTapTargetGuideline,
+        ]) {
+          await expectLater(tester, meetsGuideline(guideline), reason: reason);
+        }
+        final screen = (await tester.runAsync(() => _capture(tester)))!;
+        phones.add(screen);
+        expect(
+          await tester.runAsync(() => textsThatFade(tester, screen)),
+          isEmpty,
+          reason: reason,
+        );
+      }
+    }
+    final picture = (await tester.runAsync(() => _sideBySide(phones)))!;
+    await expectLater(picture, matchesGoldenFile('goldens/$name.png'));
+    for (final image in [...phones, picture]) {
+      image.dispose();
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('$name on a small phone with large text', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = smallPhone;
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
+    for (final locale in supportedLocales) {
+      // Whatever overflows reports an error, which fails the test.
+      await show(tester, locale, ThemeMode.light);
+    }
+  });
+}
+
+/// Lets a page finish what it is doing: its opening, and answers of the mock
+/// core. Unlike `pumpAndSettle` it also ends while a wheel turns, always at
+/// the same moment, so that the pictures stay the same.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+}
+
+/// The whole screen, dialogs included.
+Future<ui.Image> _capture(WidgetTester tester) {
+  final view = tester.binding.renderViews.single;
+  return (view.debugLayer! as OffsetLayer).toImage(view.paintBounds);
+}
+
+/// One picture of all [phones] in a row.
+Future<ui.Image> _sideBySide(List<ui.Image> phones) {
+  final step = phones.first.width + _gap;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder)
+    ..drawColor(const Color(0xff9aa0a8), BlendMode.src);
+  for (final (index, image) in phones.indexed) {
+    canvas.drawImage(
+      image,
+      Offset((_gap + step * index).toDouble(), _gap.toDouble()),
+      Paint(),
+    );
+  }
+  final picture = recorder.endRecording();
+  return picture
+      .toImage(_gap + step * phones.length, phones.first.height + 2 * _gap)
+      .whenComplete(picture.dispose);
+}

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.5.2
+  version: 0.6.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -38,17 +38,30 @@ paths:
         DM they can tell who reported.
 
         The target: a community this server has a copy of must be a space created on
-        server_name (this server's own communities as their reconciler classes them); one
-        it has none of is taken as named, and its server decides when the report reaches
-        it. A DM is a room of exactly the reporter (joined now or before) and user_id,
-        outside every community. Otherwise USIR_GOVERNANCE_TARGET_INVALID.
+        server_name (this server's own communities as their reconciler classes them, and
+        a dissolved one while its space is here); one it has none of is taken as named,
+        and its server decides when the report reaches it. A DM is a room outside every
+        community in which both the reporter and user_id are or were, or to which user_id
+        invited the reporter. Otherwise USIR_GOVERNANCE_TARGET_INVALID.
+
+        Nobody gets out of a report by what they do to the room afterwards. A reporter who
+        left, was put out or banned reports the room as it was at that moment; an invite
+        counts whether it is open, was declined or taken back; a third account in a DM
+        changes nothing. So the app can offer the report in all of these cases: on a chat
+        request before and after it is declined, on a chat or community the user is no
+        longer in, on a chat it warns about because somebody else came in, and on a
+        dissolved community while the user still sees it (org.usir.community.dissolved).
 
         The module checks the evidence before it answers. megolm and room evidence must
-        come from rooms of the target that this server has (the DM's room; the community's
-        space, the rooms its m.space.child events list and the rooms whose org.usir.channel
-        or m.space.parent names it), direct evidence only from a DM, and events the
-        reporter sent cannot be cited: otherwise USIR_GOVERNANCE_EVIDENCE_INVALID, as for
-        a message_key that is not in the format of MegolmMessageKey. The message keys are
+        come from rooms of the target: the DM's room; the community's space, and the rooms
+        that the account which created the space created as well and that its m.space.child
+        events list or whose org.usir.channel or m.space.parent names it. The creator
+        counts as it does for the app (field.org.usir.origin.schema.json): anybody can
+        write a channel's marker into a room of their own. direct evidence comes only from
+        a DM, and events the reporter sent cannot be cited. Otherwise
+        USIR_GOVERNANCE_EVIDENCE_INVALID, as for a message_key that is not in the format of
+        MegolmMessageKey. Events of a room this server has nothing of are not_found, as
+        those of a channel deleted since. The message keys are
         used to check and decrypt the cited events in this server's copy, then kept only
         until the hand-over is picked up (at most 1 hour) and deleted; never stored or
         logged. A check that fails is not an error: the report is kept with the evidence
@@ -211,7 +224,7 @@ components:
             kind: {const: community}
             community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
         - type: object
-          description: Harassment in a DM. user_id is the other account; the reporter must be the second member of the room.
+          description: Harassment in a DM or by a request for one. user_id is the other account; see submitReport for who can report what.
           required: [kind, room_id, user_id]
           properties:
             kind: {const: dm}

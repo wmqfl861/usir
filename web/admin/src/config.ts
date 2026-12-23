@@ -133,6 +133,7 @@ export const RETENTION_KEYS = [
   "community.retention_default_days",
   "community.retention_min_days",
   "community.retention_max_days",
+  "community.dissolved_days",
   "media.system_days",
   "governance.report_retention_days",
 ] as const;

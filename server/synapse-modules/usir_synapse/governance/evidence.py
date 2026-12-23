@@ -33,7 +33,7 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -338,16 +338,21 @@ async def check_evidence(
     *,
     reporter: str | None,
     server_name: str,
+    unknown_rooms: Container[str] = (),
 ) -> list[Checked]:
     """Every cited event read from this server's copy and checked; direct messages as
     leads. An event of the reporter's own is an error of the request: it is found
     before anything is kept or answered. ``reporter`` is None for a report another
-    server handed over, which names no reporter (that server checked)."""
+    server handed over, which names no reporter (that server checked). The events of
+    ``unknown_rooms`` are not looked for: nobody can say what they belong to."""
     entries = list(entries)
     stored: dict[tuple[str, str], Mapping[str, Any] | None] = {}
     for entry in entries:
         if isinstance(entry, EventsSubmission):
             for cited in entry.events:
+                if entry.room_id in unknown_rooms:
+                    stored[(entry.room_id, cited.event_id)] = None
+                    continue
                 try:
                     event = await events.event(entry.room_id, cited.event_id)
                 except AdminApiError as e:

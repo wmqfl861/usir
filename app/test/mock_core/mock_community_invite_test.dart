@@ -273,6 +273,22 @@ void main() {
     await expectLater(_invite(community, _carol), _throwsChanged);
   });
 
+  test(
+    'an identity with nothing to compare it with is confirmed too',
+    () async {
+      const noRecord = MockCommunityErrors.identityNoRecord;
+      final community = MockCommunity(_view(JoinMode.invite))
+        ..identityProblems[_bob] = noRecord;
+      await expectLater(
+        _invite(community, _bob),
+        _throwsUsir('USIR_COMMUNITY_IDENTITY_NO_RECORD', ErrorKind.conflict),
+      );
+      expect(community.memberList, isEmpty);
+      await community.confirmIdentity(userId: _bob);
+      expect((await _invite(community, _bob)).invited, _inOrder);
+    },
+  );
+
   test('what cannot be confirmed ends with why', () async {
     for (final (error, code, kind) in [
       (

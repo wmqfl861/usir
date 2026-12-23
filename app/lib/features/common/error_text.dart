@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/error.dart';
+import 'l10n/common_localizations.dart';
+
+/// Error codes of the core library that mean the same in every part of the
+/// app (`usir_types::error::codes` and `usir_types::archive::codes`); the
+/// codes of the servers are in `UsirErrorCodes`.
+abstract final class CoreErrorCodes {
+  /// The operation did not finish in time.
+  static const timeout = 'USIR_CLIENT_TIMEOUT';
+
+  /// The archive's key is not on this phone.
+  static const archiveKeyMissing = 'USIR_ARCHIVE_KEY_MISSING';
+
+  /// The archive, or a part of it, cannot be read.
+  static const archiveUnreadable = 'USIR_ARCHIVE_UNREADABLE';
+
+  /// A newer version of the app wrote the archive.
+  static const archiveTooNew = 'USIR_ARCHIVE_TOO_NEW';
+
+  /// The phone has no space left; nothing was written.
+  static const archiveStorageFull = 'USIR_ARCHIVE_STORAGE_FULL';
+
+  /// Another process kept the archive locked; nothing was written.
+  static const archiveBusy = 'USIR_ARCHIVE_BUSY';
+}
+
+/// What to tell the user about [error], from its code where that means the
+/// same everywhere, and from its kind otherwise.
+///
+/// A page knows better what some codes mean for it. It looks at those first
+/// and leaves the rest to this function:
+///
+/// ```dart
+/// String inviteErrorText(BuildContext context, UsirError error) =>
+///     switch (error.code) {
+///       UsirErrorCodes.authInviteCodeInvalid => texts.inviteCodeInvalid,
+///       _ => errorText(context, error),
+///     };
+/// ```
+///
+/// [UsirError.message] is for developers and never shown.
+String errorText(BuildContext context, UsirError error) {
+  final texts = CommonLocalizations.of(context);
+  switch (error.code) {
+    case CoreErrorCodes.timeout:
+      return texts.commonErrorTimeout;
+    case CoreErrorCodes.archiveKeyMissing:
+      return texts.commonErrorArchiveKeyMissing;
+    case CoreErrorCodes.archiveUnreadable:
+      return texts.commonErrorArchiveUnreadable;
+    case CoreErrorCodes.archiveTooNew:
+      return texts.commonErrorArchiveTooNew;
+    case CoreErrorCodes.archiveStorageFull:
+      return texts.commonErrorStorageFull;
+    case CoreErrorCodes.archiveBusy:
+      return texts.commonErrorArchiveBusy;
+  }
+  final wait = retryAfter(error);
+  return switch (error.kind) {
+    ErrorKind.network => texts.commonErrorNetwork,
+    ErrorKind.unavailable =>
+      wait == null
+          ? texts.commonErrorUnavailable
+          : texts.commonErrorUnavailableWait(waitText(context, wait)),
+    ErrorKind.rateLimited =>
+      wait == null
+          ? texts.commonErrorRateLimited
+          : texts.commonErrorRateLimitedWait(waitText(context, wait)),
+    ErrorKind.unauthorized => texts.commonErrorUnauthorized,
+    ErrorKind.forbidden => texts.commonErrorForbidden,
+    ErrorKind.notFound => texts.commonErrorNotFound,
+    ErrorKind.conflict => texts.commonErrorConflict,
+    ErrorKind.invalidInput => texts.commonErrorInvalidInput,
+    ErrorKind.unsupported => texts.commonErrorUnsupported,
+    ErrorKind.cancelled => texts.commonErrorCancelled,
+    ErrorKind.internal => texts.commonErrorInternal(error.code),
+  };
+}
+
+/// How long to wait before trying again, if [error] says so and it is not
+/// over already.
+Duration? retryAfter(UsirError error) {
+  final ms = error.retryAfterMs;
+  if (ms == null || ms <= BigInt.zero) return null;
+  return Duration(milliseconds: ms.toInt());
+}
+
+/// [wait] in words, such as "5 minutes": rounded up, so that trying again
+/// after it is never too early.
+String waitText(BuildContext context, Duration wait) {
+  final texts = CommonLocalizations.of(context);
+  int up(int unit) => (wait.inMilliseconds / unit).ceil();
+  if (wait <= const Duration(minutes: 1)) {
+    return texts.commonWaitSeconds(up(Duration.millisecondsPerSecond));
+  }
+  if (wait <= const Duration(hours: 1)) {
+    return texts.commonWaitMinutes(up(Duration.millisecondsPerMinute));
+  }
+  if (wait <= const Duration(days: 2)) {
+    return texts.commonWaitHours(up(Duration.millisecondsPerHour));
+  }
+  return texts.commonWaitDays(up(Duration.millisecondsPerDay));
+}
