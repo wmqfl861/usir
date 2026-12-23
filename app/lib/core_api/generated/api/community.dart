@@ -6,6 +6,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'chats.dart';
 import 'conversation.dart';
 import 'error.dart';
 
@@ -16,7 +17,7 @@ import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -98,6 +99,24 @@ abstract class Community implements RustOpaqueInterface {
   /// the app started, or it was answered already.
   Future<void> confirmIdentity({required String userId});
 
+  /// How much space the files of each member take, the one with the most
+  /// first, without those who have none. Asked of the server of the user's
+  /// account, which knows the members with an account there and no others
+  /// ([`FileSpace`]); the app says so. For the owner and admins
+  /// ([`CommunityAction::ManageFiles`]); anyone else gets `M_FORBIDDEN`.
+  Future<List<MemberFileUsage>> fileUsage();
+
+  /// The group files: the whole list first, then every change. Never
+  /// fails. What is known of it besides the files is in
+  /// [`Self::group_files_state`].
+  Stream<List<GroupFileListDiff>> groupFiles();
+
+  /// Whether the list of group files is complete, and how much space is
+  /// left for files: the current state first, then every change. Never
+  /// fails. After an upload or a deletion the space follows within
+  /// seconds.
+  Stream<GroupFilesState> groupFilesState();
+
   /// Invites an account, from the user's link or QR code
   /// (`LinkTarget::User`), into the community; an encrypted one also into
   /// every channel, with the earlier messages as
@@ -125,6 +144,21 @@ abstract class Community implements RustOpaqueInterface {
   /// created. A channel the user is not in, or not yet, opens too: its
   /// conversation shows what the phone holds, which may be nothing.
   Future<Conversation> openChannel({required String key});
+
+  /// Pins an announcement for everyone in the community. Does nothing for
+  /// one that is pinned. The pinned ones have it once the call returns.
+  ///
+  /// For the owner and admins ([`CommunityAction::PostAnnouncement`]);
+  /// anyone else gets `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` for
+  /// a message that is not in the announcements channel (any more) or has
+  /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
+  /// (`Conflict`) when 10 are pinned: one of them has to go first.
+  Future<void> pinAnnouncement({required String messageId});
+
+  /// The pinned announcements, the one pinned last first: those there are
+  /// now, then all of them again after every change. Never fails. At most
+  /// 10. One that was taken back or deleted is not among them.
+  Stream<List<MessageView>> pinnedAnnouncements();
 
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
@@ -173,6 +207,11 @@ abstract class Community implements RustOpaqueInterface {
   /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
   /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
   Future<void> unban({required String userId});
+
+  /// Takes an announcement off the pinned ones, for everyone; the message
+  /// stays. Does nothing for one that is not pinned. For the owner and
+  /// admins, as [`Self::pin_announcement`].
+  Future<void> unpinAnnouncement({required String messageId});
 
   /// The view: the current one first, then every change. Never fails. A
   /// community that goes off the list shows as left, and nothing follows.
@@ -1132,6 +1171,34 @@ class DirectoryListing {
           lang == other.lang;
 }
 
+/// The space that a community has for files on one server.
+///
+/// Each server counts what its own accounts upload: the group files, the
+/// files of announcements, and the images, voice messages and files of the
+/// chat channels until they expire. Members with an account on another
+/// server upload to that one.
+class FileSpace {
+  /// How much is taken, in bytes.
+  final BigInt usedBytes;
+
+  /// How much there is, in bytes. The operator can lower it below what is
+  /// taken; then nothing goes in until enough was deleted.
+  final BigInt limitBytes;
+
+  const FileSpace({required this.usedBytes, required this.limitBytes});
+
+  @override
+  int get hashCode => usedBytes.hashCode ^ limitBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileSpace &&
+          runtimeType == other.runtimeType &&
+          usedBytes == other.usedBytes &&
+          limitBytes == other.limitBytes;
+}
+
 /// Who may upload group files.
 enum FileUploaders {
   /// The owner and admins.
@@ -1139,6 +1206,64 @@ enum FileUploaders {
 
   /// Every member.
   members,
+}
+
+@freezed
+sealed class GroupFileListDiff with _$GroupFileListDiff {
+  const GroupFileListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory GroupFileListDiff.reset({
+    /// Every file, in order.
+    required List<MessageView> items,
+  }) = GroupFileListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory GroupFileListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new file.
+    required MessageView item,
+  }) = GroupFileListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory GroupFileListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The file as it is now.
+    required MessageView item,
+  }) = GroupFileListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory GroupFileListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = GroupFileListDiff_Remove;
+}
+
+/// What the app shows of the group files besides the list.
+class GroupFilesState {
+  /// Whether all of them are in the list.
+  final OlderFiles older;
+
+  /// The file space of the community on the server of the user's account.
+  /// `None` until that server has said.
+  final FileSpace? space;
+
+  const GroupFilesState({required this.older, this.space});
+
+  @override
+  int get hashCode => older.hashCode ^ space.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupFilesState &&
+          runtimeType == other.runtimeType &&
+          older == other.older &&
+          space == other.space;
 }
 
 @freezed
@@ -1383,6 +1508,46 @@ class MemberEntry {
           actions == other.actions;
 }
 
+/// How much of a [`FileSpace`] the files of one member take.
+class MemberFileUsage {
+  /// The member's handle, as in [`MemberEntry::handle`]; also of somebody
+  /// who is no longer in the community.
+  final String handle;
+
+  /// The account, which the owner and admins see.
+  final String userId;
+
+  /// The nickname in this community, if this phone knows it.
+  final String? displayName;
+
+  /// How much the files take, in bytes.
+  final BigInt usedBytes;
+
+  const MemberFileUsage({
+    required this.handle,
+    required this.userId,
+    this.displayName,
+    required this.usedBytes,
+  });
+
+  @override
+  int get hashCode =>
+      handle.hashCode ^
+      userId.hashCode ^
+      displayName.hashCode ^
+      usedBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemberFileUsage &&
+          runtimeType == other.runtimeType &&
+          handle == other.handle &&
+          userId == other.userId &&
+          displayName == other.displayName &&
+          usedBytes == other.usedBytes;
+}
+
 @freezed
 sealed class MemberListDiff with _$MemberListDiff {
   const MemberListDiff._();
@@ -1416,6 +1581,26 @@ sealed class MemberListDiff with _$MemberListDiff {
     /// Position in the list as it is after the changes before this one.
     required int index,
   }) = MemberListDiff_Remove;
+}
+
+@freezed
+sealed class OlderFiles with _$OlderFiles {
+  const OlderFiles._();
+
+  /// It does.
+  const factory OlderFiles.complete() = OlderFiles_Complete;
+
+  /// Older files are on their way. The core library fetches all there are
+  /// without being asked: after the user joined, and after the phone was
+  /// off for long.
+  const factory OlderFiles.loading() = OlderFiles_Loading;
+
+  /// They did not come. The core library tries again once the phone is
+  /// online, and whenever the app listens to the list anew.
+  const factory OlderFiles.failed({
+    /// Why.
+    required UsirError error,
+  }) = OlderFiles_Failed;
 }
 
 /// Why a change of the community's settings did not take effect.
