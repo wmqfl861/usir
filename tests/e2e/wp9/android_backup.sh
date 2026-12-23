@@ -6,11 +6,12 @@
 #
 #   tests/e2e/wp9/android_backup.sh <device> <debug apk>
 #
-# Installs the app, puts a file into each directory that Android backs up
-# unless the app says no, and asks for both kinds of backup. Android's own
-# transport for tests stands in for the cloud and for the new phone; it writes
-# what it gets into its own directory, and none of the files may be there. At the
-# end the app is gone again and the device's own settings for backups are back.
+# Installs the app and opens it once, because Android leaves out an app that
+# never ran. Puts a file into each directory that Android backs up unless the
+# app says no, and asks for both kinds of backup. Android's own transport for
+# tests stands in for the cloud and for the new phone; it writes what it gets
+# into its own directory, and none of the files may be there. At the end the app
+# is gone again and the device's own settings for backups are back.
 #
 # Needs an emulator whose system image allows `adb root` (google_apis, not
 # google_apis_playstore), and an app that may be debugged, for `run-as`.
@@ -66,6 +67,10 @@ step="installing the app"
 limit=120
 on_device install -r -t "$apk" >/dev/null
 limit=30
+step="opening the app"
+shell am start -W -n "$package/.MainActivity" >/dev/null
+shell input keyevent HOME
+[[ "$(shell dumpsys package "$package")" == *" stopped=false "* ]]
 step="putting the files into the app"
 shell run-as "$package" sh -c "'for d in files databases shared_prefs app_other; do mkdir -p \$d; echo $marker >\$d/$marker; done'"
 [ "$(shell grep -r -l -F "$marker" "/data/data/$package" | wc -l)" = 4 ] || {
