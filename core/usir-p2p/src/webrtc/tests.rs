@@ -750,7 +750,12 @@ async fn with_relays_only_no_packet_goes_straight_to_the_peer() {
             });
             let signaling = network.device(from.clone());
             signaling
-                .send(&[to.clone()], &fake_master_key(&to.user_id), &room(), candidates)
+                .send(
+                    std::slice::from_ref(to),
+                    &fake_master_key(&to.user_id),
+                    &room(),
+                    candidates,
+                )
                 .await
                 .unwrap();
             let mut packet = [0; 1500];
