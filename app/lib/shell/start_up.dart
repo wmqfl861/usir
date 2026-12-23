@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
+import '../design/design.dart';
 import '../features/common/common.dart';
 import 'user_action.dart';
 import 'usir_shell.dart';
@@ -70,9 +71,8 @@ class StartUpErrorPage extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: PageError(error: error, onRetry: onRetry),
-    ),
+  Widget build(BuildContext context) => UsirPage.custom(
+    title: CommonLocalizations.of(context).commonAppName,
+    body: PageError(error: error, onRetry: onRetry),
   );
 }
