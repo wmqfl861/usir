@@ -89,6 +89,8 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、integration、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
+编社群目录的镜像要一分半钟，所以 integration 和 server 的 devserver 把编好的存进缓存（`USIR_DEV_DIRECTORY_IMAGE`，见 `tools/dev/env.sh`）。缓存的名字由编它用到的每一个文件算出来，改了哪一个都重新编；只有主干写这份缓存，每晚的测试照旧从源码编。以后编这个镜像要多用一个文件，`server/directory/Dockerfile.dockerignore` 和两个工作流里的名单一起改，漏了 `tools/tests/test_ci_workflow.py` 会报。
+
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
 
 一部分运行器的 TCP 443 从开机起就被平台自己的程序 `outbound-proxy` 占着（#120），而安装脚本要独占这个端口。所以用 `server/deploy/install.sh` 装服务器的任务（server 的 install、e2e-nightly 的 installed）先跑 `tools/ci/own-network.sh`：它在运行器上隔出一个网络命名空间 `usir`，里面的端口全空着，再把 Docker 搬进去，`network_mode: host` 的容器用的就是这个网络。安装脚本，以及要和服务器“在同一台机器上”的检查，都用 `sudo nsenter --net=/run/netns/usir <命令>` 运行；`docker` 命令在哪里都能用。新加这样的任务也照做。
@@ -145,7 +147,7 @@ C1 的写法和三条限制写在 `core/usir-ffi/src/api/mod.rs` 的开头。改
 ```sh
 (cd core && cargo build -p usir-ffi)      # 本机版的核心库，在 core/target/debug/
 cd app
-flutter test --exclude-tags host-core      # 对着 Mock 核心
+flutter test -j 4 --exclude-tags host-core # 对着 Mock 核心；-j 写处理器的个数，不写只用一半
 flutter test --tags host-core              # 对着本机版的核心库
 ```
 

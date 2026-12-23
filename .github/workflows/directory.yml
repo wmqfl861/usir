@@ -69,8 +69,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             server/directory/target
-          key: directory-${{ hashFiles('server/directory/rust-toolchain.toml', 'server/directory/Cargo.lock') }}
-          restore-keys: directory-
+          key: directory-${{ hashFiles('server/directory/rust-toolchain.toml') }}-${{ hashFiles('server/directory/Cargo.lock') }}
+          restore-keys: directory-${{ hashFiles('server/directory/rust-toolchain.toml') }}-
       - name: rustfmt
         run: cargo fmt --check
       - name: clippy
@@ -81,16 +81,8 @@ jobs:
         run: cargo test --locked
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        # Keeps the third-party crates, which take most of the build time;
-        # drops the directory's own crate, its test binaries and incremental data.
-        run: |
-          find target -type d -name incremental -prune -exec rm -rf {} +
-          find target \( -name 'usir_*' -o -name 'libusir_*' -o -name 'usir-*' \) -prune -exec rm -rf {} +
-          for test in tests/*.rs; do
-            name=$(basename "$test" .rs)
-            find target -path '*/deps/*' \( -name "$name-*" -o -name "lib$name-*" \) -delete
-          done
-          du -sh target
+        working-directory: .
+        run: tools/ci/prune_cargo_target.py server/directory/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
