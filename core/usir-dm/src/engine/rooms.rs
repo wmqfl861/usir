@@ -249,7 +249,7 @@ impl Core {
 
     /// The peer declined or left. The chat stays in the list, and this
     /// account in the room, until the user deletes it.
-    fn over(&mut self, id: &ConversationId, state: ChatState) {
+    pub fn over(&mut self, id: &ConversationId, state: ChatState) {
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));

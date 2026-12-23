@@ -544,7 +544,7 @@ impl Core {
             }
             Task::Fetch(id, event) => {
                 self.later.get(&(id.clone(), event.clone()))?;
-                let chat = self.chats.get(id).filter(|_| self.lines.contains_key(id))?;
+                let chat = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming)?;
                 remote.fetch(chat.room_id.clone(), event.clone()).boxed()
             }
         })

@@ -65,10 +65,19 @@ pub(super) struct Later {
     pub chat: ConversationId,
     pub event: EventId,
     pub at: Timestamp,
-    /// This phone looks for the device that wrote it, or did so since the app
-    /// opened.
     #[serde(skip)]
-    pub looked: bool,
+    pub look: Look,
+}
+
+/// Whether this phone looked for the device that wrote a message, since the
+/// app opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Look {
+    #[default]
+    NotYet,
+    /// The look is on its way.
+    Begun,
+    Over,
 }
 
 impl Later {
@@ -354,7 +363,9 @@ impl Core {
                 self.tasks.start_over(&Task::SendReceipt(id.clone()), now);
                 self.tasks.start_over(&Task::SendPolicy(id.clone()), now);
             }
-            self.take_up_later(&id);
+            if last {
+                self.look_is_over(&id);
+            }
         }
         for mut stranger in self.strangers.remove(peer).unwrap_or_default() {
             if self.phones[peer].devices.contains_key(&stranger.device) {
@@ -497,11 +508,14 @@ impl Core {
             // The server can write such a one itself.
             EventEncryption::Plain => return,
         }
-        let Some(line) = self.lines.get(&id) else {
-            if chat.state.is_waiting_or_active() {
-                self.wait_for(&id, &event.event_id);
-            }
-            return;
+        if chat.state == ChatState::Declined {
+            // It accepted, wrote this and left while this phone was away.
+            self.activate(&id);
+            self.over(&id, ChatState::PeerLeft);
+        }
+        let (Some(chat), Some(line)) = (self.chats.get(&id), self.lines.get(&id)) else {
+            // Once both accounts are in the chat.
+            return self.wait_for(&id, &event.event_id);
         };
         let Ok(msg) = IncomingMsg::from_room_event(event) else {
             return self.forget_later(&id, &event.event_id);
@@ -509,11 +523,9 @@ impl Core {
         if msg.device.as_ref() != line.peer_device() && chat.state.is_wanted() {
             // The peer may have another phone. When this one is not it, the
             // message is kept all the same, without a receipt.
-            let find = Task::FindPhones(chat.peer.clone());
-            let later = self.later.get(&(id.clone(), event.event_id.clone()));
-            let looked = later.is_some_and(|later| later.looked);
-            if !looked || self.tasks.has(&find) {
-                return self.wait_for_phones(&id, &event.event_id, find);
+            let (key, peer) = ((id.clone(), event.event_id.clone()), chat.peer.clone());
+            if self.later.get(&key).is_none_or(|later| later.look != Look::Over) {
+                return self.wait_for_phones(&id, &event.event_id, peer);
             }
         }
         self.forget_later(&id, &event.event_id);
@@ -549,7 +561,7 @@ impl Core {
             chat: id.clone(),
             event: event.clone(),
             at: self.now(),
-            looked: false,
+            look: Look::NotYet,
         };
         let key = later.key();
         if self.later.contains_key(&key) {
@@ -564,15 +576,17 @@ impl Core {
         self.drop_old_later();
     }
 
-    /// The same until the look for the peer's phones is over, which begins
-    /// now unless it did for this message before.
-    fn wait_for_phones(&mut self, id: &ConversationId, event: &EventId, find: Task) {
+    /// The same until this phone looked for the devices of `peer`, who wrote
+    /// the message.
+    fn wait_for_phones(&mut self, id: &ConversationId, event: &EventId, peer: UserId) {
         self.wait_for(id, event);
         let now = self.now();
         if let Some(later) = self.later.get_mut(&(id.clone(), event.clone()))
-            && !std::mem::replace(&mut later.looked, true)
+            && later.look == Look::NotYet
         {
-            self.tasks.schedule(find, now);
+            // One that is under way may have begun before the peer wrote.
+            later.look = Look::Begun;
+            self.tasks.schedule(Task::FindPhones(peer), now);
         }
     }
 
@@ -589,6 +603,15 @@ impl Core {
         for (id, event) in keys_where(&self.later, |later| later.at.saturating_add(kept) < now) {
             self.forget_later(&id, &event);
         }
+    }
+
+    /// The peer's phones are known as of now.
+    fn look_is_over(&mut self, id: &ConversationId) {
+        let begun = |later: &&mut Later| later.chat == *id && later.look == Look::Begun;
+        for later in self.later.values_mut().filter(begun) {
+            later.look = Look::Over;
+        }
+        self.take_up_later(id);
     }
 
     /// Something changed that the messages of a chat may have waited for.

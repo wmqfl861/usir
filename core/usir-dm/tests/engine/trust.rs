@@ -17,7 +17,8 @@ use usir_types::matrix::{DeviceTarget, MatrixGateway, SyncItem, ToDeviceEvent};
 use usir_types::{Clock, ConversationId, DeviceKey, ErrorKind, MasterKey, MessageId, Timestamp, UserId, UsirError};
 
 use crate::network::{Call, Fault};
-use crate::world::{Phone, World, room_of, said, talking, through_server, waiting};
+use crate::peers::key_phone;
+use crate::world::{Phone, World, room_of, said, start, talking, through_server, waiting};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -251,6 +252,59 @@ fn what_a_new_phone_wrote_before_the_peer_left_shows() {
 }
 
 #[test]
+fn what_the_peer_wrote_before_it_left_shows_also_when_this_phone_missed_the_answer() {
+    for late in [false, true] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.start(&alice, start(&bob.user)).unwrap();
+        world.sync(&bob);
+        // He accepts, writes and leaves while her phone is away.
+        world.accept(&bob, &chat).unwrap();
+        world.send(&bob, &chat, "Sorry, wrong Bob").unwrap();
+        world.delete(&bob, &chat).unwrap();
+        if late {
+            alice.network.hold_keys();
+            world.sync(&alice);
+            // As far as she knows by now.
+            assert_eq!(alice.state(&chat), Some(ChatState::Declined));
+            alice.network.bring_keys();
+            world.pass(MINUTE);
+        } else {
+            world.sync(&alice);
+        }
+        assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Sorry, wrong Bob")]));
+        assert_eq!(world.unread(&alice, &chat), 1);
+        assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
+        assert_eq!(alice.view(&chat).unwrap().request, None);
+    }
+}
+
+#[test]
+fn a_look_for_a_new_phone_that_a_block_ended_begins_anew() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    // His server withholds what he declared, so nothing goes to him.
+    world.identities.set_declaration(&bob.user, None);
+    world.pass(DAY);
+    world.check_peer(&alice, &chat).unwrap();
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityRefused]);
+    let backup = bob.disk.copy();
+    let bob = world.replace_phone(bob, backup, &[]);
+    world.sync(&bob);
+    world.send(&bob, &chat, "Hello").unwrap();
+    let down = UsirError::network("down");
+    alice.network.fault(Call::Devices, Fault::Refused(down));
+    world.sync(&alice);
+    world.block(&alice, &bob.user).unwrap();
+    world.pass(MINUTE);
+    assert_eq!(world.unread(&alice, &chat), 0);
+    world.unblock(&alice, &bob.user).unwrap();
+    assert_eq!(world.unread(&alice, &chat), 1);
+}
+
+#[test]
 fn what_turns_out_to_be_no_message_is_forgotten() {
     let (mut world, alice, bob, chat) = talking();
     alice.network.hold_keys();
@@ -282,6 +336,20 @@ fn a_new_phone_is_looked_for_also_when_the_key_of_its_message_came_late() {
     world.sync(&bob);
     let status = world.outgoing(&bob, &chat, &id);
     assert_eq!(status, through_server(OutgoingState::Delivered));
+}
+
+#[test]
+fn what_a_phone_wrote_that_is_gone_since_shows() {
+    let (mut world, alice, bob, chat) = talking();
+    let backup = bob.disk.copy();
+    let bob = world.replace_phone(bob, backup, &[]);
+    world.sync(&bob);
+    world.send(&bob, &chat, "I log out now").unwrap();
+    // The account has no phone any more.
+    world.log_out(&bob.client());
+    world.sync(&alice);
+    let message = said(&[("bob", "I log out now")]);
+    assert_eq!(world.messages(&alice, &chat), message);
 }
 
 #[test]
