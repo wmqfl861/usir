@@ -223,6 +223,13 @@ def test_the_package_has_what_install_sh_names() -> None:
     named = {f"server/deploy/{path}" for path in re.findall(r"\$here/(\w[\w./-]*)", script)}
     named |= set(re.findall(r"\$root/(\w[\w./-]*)", script))
     assert len(named) > 20
+    # What the images are built from it says in the .dockerignore of each.
+    commands = re.findall(r"docker build .*", script.replace("\\\n", " "))
+    builds = [re.search(r'-f "\$root/([^"]+)" .*?"\$root/?([^"]*)" >', command) for command in commands if " -f " in command]
+    assert len(builds) >= 2
+    for dockerfile, context in (build.groups() for build in builds):  # type: ignore[union-attr]
+        read_by_it = server_package.read(root, "HEAD", f"{dockerfile}.dockerignore").decode()
+        named |= {f"{context}/{path}".lstrip("/") for path in re.findall(r"^!(.+)", read_by_it, re.MULTILINE)}
     missing = {name for name in named if name not in paths and not any(path.startswith(f"{name}/") for path in paths)}
     assert missing == set()
     assert not any("usir_synapse_dev" in path for path in paths)

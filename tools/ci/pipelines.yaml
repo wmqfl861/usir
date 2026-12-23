@@ -166,6 +166,7 @@ pipelines:
     - contracts/constants.yaml
     - tools/testvectors/usir_ref.py
     - tools/testvectors/wp1/release_ref.py
-    # The package has to have the files that it names.
+    # The package has to have the files that it names, and what its images are built from.
     - server/deploy/install.sh
+    - "**/Dockerfile.dockerignore"
     - .github/workflows/release.yml

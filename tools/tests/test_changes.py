@@ -51,6 +51,7 @@ def test_releases_have_their_own_pipeline() -> None:
     assert "release" in select(config, ["server/deploy/signed-release.json"])
     # It has to have what the installer uses, and CI installs a server from it.
     assert "release" in select(config, ["server/deploy/install.sh"])
+    assert "release" in select(config, ["server/directory/Dockerfile.dockerignore"])
     assert "server" in select(config, ["tools/release/server_package.py"])
 
 

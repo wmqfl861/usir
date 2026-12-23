@@ -34,9 +34,18 @@ RELEASE_JSON = "server/synapse-modules/usir_synapse/release.json"
 INSTALL = "server/deploy/install.sh"
 
 #: What install.sh installs from. The package has it where the repository has it, ...
-CONTENTS = ("LICENSE", "server/deploy/", "server/synapse-modules/usir_synapse/", "web/admin/", "web/shared/")
+CONTENTS = (
+    "LICENSE",
+    "core/usir-types/src/constants.rs",
+    "core/usir-types/src/error_codes.rs",
+    "server/deploy/",
+    "server/directory/",
+    "server/synapse-modules/usir_synapse/",
+    "web/admin/",
+    "web/shared/",
+)
 #: ... without the development environment and the tests, ...
-LEFT_OUT = ("server/deploy/dev/", "web/admin/test/")
+LEFT_OUT = ("server/deploy/dev/", "server/directory/config/", "server/directory/tests/", "web/admin/test/")
 #: ... except for the configuration that both environments start from.
 BASELINE = "server/deploy/dev/synapse/baseline.yaml"
 
