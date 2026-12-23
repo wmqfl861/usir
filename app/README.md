@@ -11,7 +11,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
 | `lib/main_measure.dart` | 测量 App，发给测试者用：从自己的网络连测试服务器要多久，手机里有一百万条消息时多快，长列表滚动流不流畅。页面在 `lib/features/measure/` |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`ConnectionWatch` 留意和服务器的连接，断开超过 3 秒才告诉页面；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
@@ -27,6 +27,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 
 - **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
 - **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
+- **账号的状态**：三个底部页面，和下面跟账号有关的页面，把 `AccountBanner`（`lib/features/account/account_banner.dart`）放进 `banner`：账号只能看时按原因说明，点进去可以重新登录；没有网络、连不上服务器时也由它提示，平时什么都不显示。只读时要收起的按钮和选项用 `ReadOnlyValue`。
 - **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
 - **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。
 - **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。
