@@ -354,11 +354,15 @@ impl Account {
         self.inner.awake.notify_waiters();
     }
 
-    /// Tells whether all that was at work for this account has ended.
+    /// Tells whether all that was at work for this account has ended, and the
+    /// archive that is open now is closed.
     #[cfg(test)]
     pub(crate) fn when_ended(&self) -> impl Fn() -> bool + use<> {
         let inner = Arc::downgrade(&self.inner);
-        move || inner.strong_count() == 0
+        // Whoever follows the account still has its last state in hand, until
+        // they find out that there will be no other.
+        let archive = self.state().archive.as_ref().map(Arc::downgrade);
+        move || inner.strong_count() == 0 && archive.as_ref().is_none_or(|archive| archive.strong_count() == 0)
     }
 
     /// How the account logs in; `None` when there is none. When its archive
