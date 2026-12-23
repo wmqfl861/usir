@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
@@ -59,6 +60,14 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Shows an image as large as the screen.
   void openImage(MessageView message);
+
+  /// Opens the file of [message] in another app, or lets the user keep it
+  /// where it is one that this app does not hand on.
+  void openFile(MessageView message);
+
+  /// The message whose file or image is on its way out of the app, for which
+  /// a large one takes a while.
+  ValueListenable<String?> get goesOut;
 
   /// What the user listens to.
   VoicePlayback get voices;

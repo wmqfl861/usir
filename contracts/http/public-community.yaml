@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - community join info
-  version: 0.1.1
+  version: 0.1.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -22,9 +22,10 @@ paths:
       operationId: getJoinInfo
       summary: Preview data of a community
       description: >
-        Name, avatar, member count, join mode and join question. Invite-only communities
-        also return their data, without a join question. Space IDs cannot be guessed, so
-        only someone with the link gets it. Other servers fetch it with Synapse's
+        Name, avatar, member count, join mode and join question, and while the operator of
+        this server is closing the community, when it will be dissolved. Invite-only
+        communities also return their data, without a join question. Space IDs cannot be
+        guessed, so only someone with the link gets it. Other servers fetch it with Synapse's
         federation client, so the request carries an X-Matrix signature; it is not
         checked, as the answer is the same for everyone.
 

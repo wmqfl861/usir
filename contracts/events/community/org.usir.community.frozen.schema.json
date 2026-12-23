@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.frozen",
+  "description": "The operator of the community's server is closing the community. Closing comes in two steps, so that a mistake, or someone who got hold of the operator's account, cannot make thousands of people lose a community at once: first the community is frozen for some days, during which the operator can take it back, then the service account dissolves it (org.usir.community.dissolved). While it is frozen nobody can write, upload, join without an invitation they already have, invite, remove, mute or change a setting, the owner and the admins included; members read on, can leave, and delete messages of their own, and the owner can still dissolve the community at once. All settings stay as they are, applications that wait go on waiting, and the community is not in the directory. frozen false ends it: everything is as it was, with the same members, messages and settings. A community that was never frozen has no such event. Apps show in the space and in its channels that the community is being closed, and when.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "service",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "frozen"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "frozen": {
+      "type": "boolean"
+    },
+    "dissolves_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "When the community will be dissolved unless the operator takes it back; it can be a few minutes later. Only while frozen."
+    }
+  },
+  "if": {
+    "properties": {
+      "frozen": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "dissolves_ts"
+    ]
+  },
+  "examples": [
+    {
+      "v": 1,
+      "frozen": true,
+      "dissolves_ts": 1798070400000
+    },
+    {
+      "v": 1,
+      "frozen": false
+    }
+  ]
+}

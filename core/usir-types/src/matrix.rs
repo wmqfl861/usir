@@ -10,9 +10,9 @@
 //!
 //! Event contents are JSON. Each module parses the events it owns according
 //! to C4; no matrix-sdk or ruma type appears here. Room messages are
-//! end-to-end encrypted except in rooms with [`KeyRule::Unencrypted`], and
-//! to-device messages always are; state events go in the clear, as Matrix
-//! requires.
+//! end-to-end encrypted except in rooms with [`KeyRule::Unencrypted`] and
+//! for [`MatrixGateway::nudge`], which says nothing, and to-device messages
+//! always are; state events go in the clear, as Matrix requires.
 //!
 //! # Key recipient rules
 //!
@@ -47,7 +47,6 @@
 //!
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
-//! - push registration and push rules;
 //! - transaction IDs for sending exactly once;
 //! - the display name and avatar of the account, which the server also
 //!   writes into the member event of every room.
@@ -65,8 +64,8 @@ use serde_json::Value;
 
 use crate::ids::string_id;
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Pushers, Result, RoomCreation, RoomId, Timestamp, UserId,
-    UsirError,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
+    Timestamp, UserId, UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -567,6 +566,10 @@ pub struct RoomEvent {
     pub replaces: Option<ReplacedState>,
 }
 
+/// The type of the message that asks the other side of a direct chat to come
+/// online ([`MatrixGateway::nudge`]).
+pub const NUDGE: &str = "org.usir.dm.nudge";
+
 /// The message event types that matrix-sdk sends in the clear even in an
 /// encrypted room, so [`check_encryptable`] refuses them. An encrypted
 /// reaction needs a type of our own, with the emoji outside `m.relates_to`
@@ -1063,15 +1066,18 @@ pub struct Device {
     pub crypto: Arc<dyn CryptoGateway>,
     /// Where the server sends signals that something has arrived.
     pub pushers: Arc<dyn Pushers>,
+    /// What it sends them for.
+    pub push_rules: Arc<dyn PushRules>,
 }
 
 impl Device {
     /// The device that `client` is.
-    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + PushRules + 'static>(client: Arc<C>) -> Self {
         Self {
             matrix: client.clone(),
             crypto: client.clone(),
-            pushers: client,
+            pushers: client.clone(),
+            push_rules: client,
         }
     }
 }
@@ -1478,6 +1484,32 @@ pub trait MatrixGateway: Send + Sync {
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
         let _ = (room, event);
         Err(UsirError::unsupported("redact"))
+    }
+
+    /// Asks the other side of the direct chat `room` to come online: sends a
+    /// message of the type [`NUDGE`] with nothing in it. Their server sends a
+    /// signal to their phone for it if they have a push rule for that
+    /// ([`PushRules`]).
+    ///
+    /// It goes out unencrypted, as the only message to do so in an encrypted
+    /// room: the server has to see that it is no other message, to count it
+    /// and to find the push rule. So this needs no [`KeyRule`] and works
+    /// while a key rotation pauses this device. Whoever gets one knows from
+    /// the server only who sent it, and that server can make one up.
+    ///
+    /// Each call sends another one, so the caller decides whether to repeat
+    /// one that failed: unless it failed with `Network` [`codes::NOT_SENT`],
+    /// it may have arrived. In a sync it comes like any message, on this
+    /// device as well.
+    ///
+    /// Fails with `Forbidden` (`M_FORBIDDEN`) when the room is no direct
+    /// chat (`org.usir.dm`, C4) or this account is not in it, with
+    /// `RateLimited` (`USIR_DM_NUDGE_LIMIT_EXCEEDED`) and `retry_after_ms`
+    /// when the server lets the account ask this peer no more for now, and
+    /// with `NotFound` when this device does not know the room.
+    async fn nudge(&self, room: &RoomId) -> Result<()> {
+        let _ = room;
+        Err(UsirError::unsupported("nudge"))
     }
 
     /// The devices of `user`, asking the server when this device does not

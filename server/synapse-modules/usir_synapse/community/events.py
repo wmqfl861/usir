@@ -25,6 +25,7 @@ JOIN_QUESTION = f"{NAMESPACE}.community.join_question"
 MUTE = f"{NAMESPACE}.community.mute"
 MUTE_ALL = f"{NAMESPACE}.community.mute_all"
 DISSOLVED = f"{NAMESPACE}.community.dissolved"
+FROZEN = f"{NAMESPACE}.community.frozen"
 STATUS = f"{NAMESPACE}.community.status"
 CHANNEL = f"{NAMESPACE}.channel"
 #: To-device message from the service account to an applicant (``applications``).
@@ -40,7 +41,9 @@ RETENTION = "m.room.retention"
 #: Desired-state events and the role their writer needs (``x-usir.writer``).
 OWNER_TYPES = frozenset({SETTINGS, ROLES, CHANNELS, LISTING, JOIN_QUESTION, DISSOLVED})
 ADMIN_TYPES = frozenset({MUTE, MUTE_ALL})
-DESIRED_TYPES = OWNER_TYPES | ADMIN_TYPES
+#: What nobody but the service account decides, on behalf of the server's operator.
+SERVICE_TYPES = frozenset({FROZEN})
+DESIRED_TYPES = OWNER_TYPES | ADMIN_TYPES | SERVICE_TYPES
 
 JOIN_MODES = ("open", "approval", "invite")
 #: Join modes whose channels are end-to-end encrypted. Once a community used one of
@@ -439,6 +442,35 @@ def parse_dissolved(content: Any) -> Dissolved:
 
 
 # ---------------------------------------------------------------------------
+# org.usir.community.frozen
+
+
+@dataclass(frozen=True)
+class Frozen:
+    #: When the operator's closing of the community takes effect. None: it is not frozen.
+    dissolves_ts: int | None = None
+
+    def content(self) -> dict[str, Any]:
+        if self.dissolves_ts is None:
+            return {"v": 1, "frozen": False}
+        return {"v": 1, "frozen": True, "dissolves_ts": self.dissolves_ts}
+
+
+NOT_FROZEN = Frozen()
+
+
+def parse_frozen(content: Any) -> Frozen:
+    c = _object(content)
+    _has(c, "v", "frozen")
+    _version(c)
+    frozen = _bool(c["frozen"], "frozen")
+    if frozen:
+        _has(c, "dissolves_ts")
+    dissolves_ts = _ts(c["dissolves_ts"], "dissolves_ts") if "dissolves_ts" in c else None
+    return Frozen(dissolves_ts) if frozen else NOT_FROZEN
+
+
+# ---------------------------------------------------------------------------
 # org.usir.community.application_closed (written only, by the service account)
 
 #: Outcomes of an application that ends without the applicant getting in.
@@ -647,6 +679,7 @@ PARSERS = {
     MUTE: parse_mute,
     MUTE_ALL: parse_mute_all,
     DISSOLVED: parse_dissolved,
+    FROZEN: parse_frozen,
     STATUS: parse_status,
     CHANNEL: parse_channel_marker,
 }

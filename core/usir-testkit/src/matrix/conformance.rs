@@ -43,8 +43,9 @@
 //! The cases of a key rotation and of a reset of cross-signing are in
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
 //! those of the rooms of a community in [`community`], those of the
-//! registrations for push in [`push`], and those of a server that shows an
-//! identity from before a reset in [`replaced_identity`]. The
+//! registrations and the rules for push in [`push`], those of nudges in
+//! [`nudges`], and those of a server that shows an identity from before a
+//! reset in [`replaced_identity`]. The
 //! last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
@@ -69,15 +70,17 @@ use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
     PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
 };
+use usir_types::push::PushRuleKind;
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, RoomId, SecretBytes, Timestamp,
-    UserId, UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, SecretBytes,
+    Timestamp, UserId, UsirError,
 };
 
 mod backup_file;
 mod community;
 mod deletion;
 mod gaps;
+mod nudges;
 mod push;
 mod replaced_identity;
 mod rotation;
@@ -87,6 +90,7 @@ pub use backup_file::*;
 pub use community::*;
 pub use deletion::*;
 pub use gaps::*;
+pub use nudges::*;
 pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
@@ -102,17 +106,20 @@ pub struct TestAccount {
     pub crypto: Arc<dyn CryptoGateway>,
     /// The same device as [`Pushers`].
     pub pushers: Arc<dyn Pushers>,
+    /// The same device as [`PushRules`].
+    pub push_rules: Arc<dyn PushRules>,
 }
 
 impl TestAccount {
     /// Wraps a logged-in client.
-    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + PushRules + 'static>(client: Arc<C>) -> Self {
         let user_id = client.session().expect("the test account is logged in").user_id;
         Self {
             user_id,
             matrix: client.clone(),
             crypto: client.clone(),
-            pushers: client,
+            pushers: client.clone(),
+            push_rules: client,
         }
     }
 
@@ -165,6 +172,11 @@ pub trait MatrixHarness: Send + Sync {
     /// `account` takes the name `name` in its global profile
     /// (`PUT /profile/{user}/displayname`).
     async fn set_global_name(&self, account: &TestAccount, name: &str);
+
+    /// Another app of `account` switches the push rule of `kind` with the
+    /// name `id` off (`PUT /pushrules/global/{kind}/{id}/enabled`); the
+    /// account must have it.
+    async fn switch_push_rule_off(&self, account: &TestAccount, kind: PushRuleKind, id: &str);
 
     /// Another app of `account` writes `text` as secret `name` under the
     /// secret storage key `key_id`, which `recovery` opens, next to the
@@ -430,6 +442,12 @@ macro_rules! matrix_conformance_tests {
             push_registrations_belong_to_the_account,
             phones_that_change_hands_are_registered_once,
             push_ends_when_a_device_logs_out,
+            push_rules_hold_for_the_whole_account,
+            push_rules_that_are_switched_off_count_as_none,
+            push_rules_need_a_name_of_the_app,
+            nudges_go_in_the_clear_into_direct_chats,
+            nudges_go_nowhere_else,
+            nudges_have_a_limit,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

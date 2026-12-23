@@ -152,6 +152,21 @@ def test_dissolving_and_closing_are_submitted() -> None:
     assert server.submission(a) is None and server.submission(b) is None
 
 
+def test_a_community_that_is_being_closed_leaves_the_directory_until_that_is_taken_back() -> None:
+    server = Server()
+    sid = server.community(1)
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    server.freeze(sid)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.directory_service.submitted() == [sid, sid]
+    assert server.submission(sid) is None  # it pulled, got 404 and delisted it
+    server.freeze(sid, frozen=False)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.directory_service.submitted() == [sid, sid, sid]
+    assert server.submission(sid) is not None
+
+
 def test_listed_communities_are_submitted_again_every_day() -> None:
     server = Server()
     sid = server.community(1, listed=False)

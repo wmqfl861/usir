@@ -31,6 +31,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
    - 创建者要经过证明：房间版本 12 的房间 ID 就是建房事件的哈希，`MatrixGateway::room_creation` 用服务器给的发送者、时间和内容重算一遍，对得上才给出（`core/usir-types/src/room_creation.rs`）。对不上的，或者别的版本的房间，答 `USIR_MATRIX_ROOM_CREATION_UNPROVEN`，不能设成 `Community`；`room_creator` 对这样的房间答不知道。被邀请、敲门的时候，带来的建房事件没有时间，核对不了：`room_creation` 答不知道，`room_creator` 照对方说的给，只用来决定要不要让用户看见。
    - 加不加密由规则决定，服务器说了不算。`Community` 和 `Direct` 的房间，服务器没有给出 `m.room.encryption` 时答 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`，只拒绝这一条，下一条再问服务器。`Unencrypted` 的房间其实加密了（社群刚从自由加入改成审核时会这样），答 `USIR_MATRIX_KEY_RULE_MISSING`，换成别的规则以后再发。
    - 没有规则的房间发消息，不管加不加密都答 `USIR_MATRIX_KEY_RULE_MISSING`；私聊的对方当前的主密钥不是登记的那把时答 `USIR_MATRIX_PEER_KEY_CHANGED`。
+   - 故意不加密的消息只有一种：`MatrixGateway::nudge` 发的 `org.usir.dm.nudge`（叫对方上线）。内容固定是 `{"v":1}`，调用方给不了内容；它不用 SDK 的房间发，不经过上面这些判断，也不需要规则（WP5）。
    - 加密的房间里，服务器仍然读得到内容的消息不收，答 `InvalidInput`（`check_encryptable`）。这样的消息有两种：`m.reaction`（`NEVER_ENCRYPTED_TYPES`），matrix-sdk 在加密的房间里也总是把它发成原文；`m.relates_to` 里除了事件 ID 和关系的种类还有别的内容，Matrix 把整个 `m.relates_to` 放在密文外面。以后做表情回应要用我们自己的事件类型，表情放在 `m.relates_to` 外面，`rel_type` 不能是 `m.annotation`（Synapse 要求它带着表情）。
    - 房间换成另一条规则时，下一条消息用新的房间密钥。对方换了密钥之后，它的设备没有变，SDK 不会自己换；旧的房间密钥可能在对方旧的密钥备份里，旧的恢复密钥还解得开（WP5 指出）。换的过程里房间没有规则，什么也不发：不然新规则放行的消息可能还用着旧的房间密钥（审核线程指出）。
    - 设成 `Direct` 的房间不能再换成别的规则，答 `InvalidInput`：服务器把一段私聊列进社群时，社群的引擎不能把它的密钥放宽到整个社群，也不能让它发成原文。反过来可以：规则只在内存里，启动后可能是社群的引擎先设了规则，私聊的引擎要能设回来，而且只会让收件人变少（WP6 和审核线程商定）。

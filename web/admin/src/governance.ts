@@ -30,6 +30,15 @@ export interface BlockedCommunity {
   blocked_ts: number;
 }
 
+/** A community of this server that was closed and can still be given back. */
+export interface ClosingCommunity {
+  space_id: string;
+  name?: string;
+  note?: string;
+  closed_ts: number;
+  dissolves_ts: number;
+}
+
 export interface BlockedServer {
   entry: string;
   note?: string;

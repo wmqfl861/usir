@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The account's registrations for push.
+//! The account's registrations for push, and its push rules.
 
 use serde_json::json;
-use usir_types::push::Pusher;
+use usir_types::ErrorKind;
+use usir_types::push::{PushRule, PushRuleKind, Pusher};
 
 use super::{MatrixHarness, TestAccount};
 
@@ -88,4 +89,102 @@ pub async fn push_ends_when_a_device_logs_out(harness: &dyn MatrixHarness) {
     register(&tablet, &of_tablet).await;
     phone.matrix.log_out().await.expect("log out");
     assert_eq!(registered(&tablet).await, [of_tablet]);
+}
+
+/// A rule of `kind` for events of the type `event_type` that wakes a phone.
+fn loud(kind: PushRuleKind, id: &str, event_type: &str) -> PushRule {
+    PushRule {
+        kind,
+        id: id.to_owned(),
+        conditions: vec![json!({ "kind": "event_match", "key": "type", "pattern": event_type })],
+        actions: vec![json!("notify"), json!({ "set_tweak": "sound", "value": "default" })],
+    }
+}
+
+async fn write_rule(account: &TestAccount, rule: &PushRule) {
+    account.push_rules.set_push_rule(rule).await.expect("write a push rule");
+}
+
+async fn read_rule(account: &TestAccount, rule: &PushRule) -> Option<PushRule> {
+    let found = account.push_rules.push_rule(rule.kind, &rule.id).await;
+    found.expect("read a push rule")
+}
+
+/// Every device of the account reads a push rule as it was written, a second
+/// one with the same kind and name takes the place of the first, and removing
+/// one leaves the others. Other accounts have their own.
+pub async fn push_rules_hold_for_the_whole_account(harness: &dyn MatrixHarness) {
+    let phone = harness.new_account().await;
+    let tablet = harness.new_device(&phone).await;
+    let somebody = harness.new_account().await;
+    let first = loud(PushRuleKind::Underride, "org.usir.test", "org.usir.test.first");
+    let same_name = loud(PushRuleKind::Override, "org.usir.test", "org.usir.test.other");
+    let quiet = PushRule {
+        kind: PushRuleKind::Room,
+        id: "!quiet:usir.test".to_owned(),
+        conditions: Vec::new(),
+        actions: Vec::new(),
+    };
+    let rules = [&first, &same_name, &quiet];
+    for rule in rules {
+        assert_eq!(read_rule(&phone, rule).await, None);
+    }
+    for rule in rules {
+        write_rule(&phone, rule).await;
+    }
+    for rule in rules {
+        assert_eq!(read_rule(&tablet, rule).await.as_ref(), Some(rule));
+        assert_eq!(read_rule(&somebody, rule).await, None);
+    }
+
+    let mut second = loud(PushRuleKind::Underride, "org.usir.test", "org.usir.test.second");
+    second.actions.pop();
+    write_rule(&tablet, &second).await;
+    for _ in 0..2 {
+        let removed = phone.push_rules.remove_push_rule(quiet.kind, &quiet.id).await;
+        removed.expect("a second time, too");
+        assert_eq!(read_rule(&phone, &quiet).await, None);
+        assert_eq!(read_rule(&phone, &first).await.as_ref(), Some(&second));
+        assert_eq!(read_rule(&phone, &same_name).await.as_ref(), Some(&same_name));
+    }
+}
+
+/// A push rule that another app of the account switched off is as good as
+/// none. Writing it again switches it on.
+pub async fn push_rules_that_are_switched_off_count_as_none(harness: &dyn MatrixHarness) {
+    let phone = harness.new_account().await;
+    let rule = loud(PushRuleKind::Underride, "org.usir.test", "org.usir.test.first");
+    write_rule(&phone, &rule).await;
+    harness.switch_push_rule_off(&phone, rule.kind, &rule.id).await;
+    assert_eq!(read_rule(&phone, &rule).await, None);
+    write_rule(&phone, &rule).await;
+    assert_eq!(read_rule(&phone, &rule).await.as_ref(), Some(&rule));
+
+    harness.switch_push_rule_off(&phone, rule.kind, &rule.id).await;
+    let removed = phone.push_rules.remove_push_rule(rule.kind, &rule.id).await;
+    removed.expect("remove a rule that is off");
+    write_rule(&phone, &rule).await;
+    assert_eq!(read_rule(&phone, &rule).await.as_ref(), Some(&rule));
+}
+
+/// The rules that every account has from the start are none of the app's, and
+/// neither is one with another name.
+pub async fn push_rules_need_a_name_of_the_app(harness: &dyn MatrixHarness) {
+    let phone = harness.new_account().await;
+    let names = [
+        (PushRuleKind::Underride, ".m.rule.message"),
+        (PushRuleKind::Override, "com.example.rule"),
+        (PushRuleKind::Room, "org.usir.test"),
+        (PushRuleKind::Underride, "org.usir.a/b"),
+    ];
+    for (kind, id) in names {
+        let refused = [
+            phone.push_rules.push_rule(kind, id).await.map(drop),
+            phone.push_rules.set_push_rule(&loud(kind, id, "org.usir.test")).await,
+            phone.push_rules.remove_push_rule(kind, id).await,
+        ];
+        for result in refused {
+            assert_eq!(result.expect_err(id).kind, ErrorKind::InvalidInput);
+        }
+    }
 }

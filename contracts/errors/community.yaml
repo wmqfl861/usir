@@ -30,7 +30,7 @@ errors:
     via: callback
   - code: USIR_COMMUNITY_UNSUPPORTED_CHANGE
     http: 403
-    doc: 不允许的改动，例如把已加密的社群改回自由加入、把群主转给其他服务器上的账号或非成员、删除群公告或群文件频道、改变频道的类别、群主退出自己的社群
+    doc: 不允许的改动，例如把已加密的社群改回自由加入、把群主转给其他服务器上的账号或非成员、删除群公告或群文件频道、改变频道的类别、群主退出自己的社群；社群正在被运营者关闭时（org.usir.community.frozen），除了群主解散它以外的一切改动
     via: callback
   - code: USIR_COMMUNITY_REMOTE_UNREACHABLE
     http: 502

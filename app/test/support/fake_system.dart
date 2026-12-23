@@ -81,6 +81,19 @@ class FakeSystem implements SystemServices {
   /// How large those of them are that are not small, in bytes.
   final Map<String, int> sizes = {};
 
+  /// Whether the user lets the app add to their photos.
+  bool letsAddPictures = true;
+
+  /// The names of the pictures that the app added to them, the latest last.
+  final List<String> savedPictures = [];
+
+  /// Whether the user has an app for every file.
+  bool opensFiles = true;
+
+  /// The names of the files that the app opened in another one, the latest
+  /// last.
+  final List<String> openedFiles = [];
+
   /// What the user does in the next dialog for files: they take the file of
   /// this name among [kept], or close the dialog when there is none. By
   /// default they take the one that they kept last.
@@ -266,6 +279,22 @@ class FakeSystem implements SystemServices {
       case null:
         keptTexts.add(name);
     }
+    return true;
+  }
+
+  @override
+  Future<bool> savePicture(String path, {required String name}) async {
+    _throwFileError();
+    if (letsAddPictures) savedPictures.add(name);
+    return letsAddPictures;
+  }
+
+  @override
+  Future<bool> openFile(String path, {required String name}) async {
+    _throwFileError();
+    if (!opensFiles || name.toLowerCase().endsWith('.apk')) return false;
+    await deleteFile(path);
+    openedFiles.add(name);
     return true;
   }
 

@@ -3,6 +3,7 @@
 
 import {
   USIR_AUTH_OWNS_COMMUNITIES,
+  USIR_COMMUNITY_DISSOLVED,
   USIR_COMMUNITY_NOT_FOUND,
   USIR_GOVERNANCE_APPEAL_PERIOD,
   USIR_GOVERNANCE_IS_LOCAL,
@@ -161,12 +162,12 @@ export const ACCOUNT_TEXT = {
     "暂停不切断它已有的私聊：那些消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
   ],
   deactivateHint:
-    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们。",
+    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。",
   confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
   inAppeal: (time: string) => `还在申诉期内，${time} 以后才能停用。`,
   final: "已停用，不能恢复。",
   ownsCommunities: (count: number) =>
-    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，才能停用。`,
+    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。`,
   notSuspended: "这个账号没有处于暂停状态，请刷新后再看。",
   notLocal: "只能处理本服务器的账号。",
   invalid: "服务器不接受这个请求：服务账号不能暂停或停用，或者填写的内容不对。",
@@ -198,13 +199,14 @@ export const COMMUNITY_TEXT = {
   choose: "确定",
   close: "关闭社群",
   closeHint:
-    "关闭不能撤销：社群从目录下架，谁也不能再在里面发言，成员被移出，十来分钟后频道连同消息和文件一起删除，服务器不再重建它。已经收到的举报和证据不受影响。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
+    "关闭以后，社群先冻结几天（可调数值 governance.closure_days，默认 7 天）：谁也不能在里面发言、邀请和改设置，新的人进不来，目录里也下架；成员还能看，也能退出。这几天里可以撤销，一切照旧。时间到了才解散，那以后就收不回来了：成员被移出，十来分钟后频道连同消息和文件一起删除，服务器不再重建它。已经收到的举报和证据不受影响。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
   spaceIdLabel: "社群的空间 ID",
   spaceIdPlaceholder: "! 开头的房间 ID",
   badSpaceId: "这不是房间 ID，格式是 ! 开头的一串字母、数字和 ._~+/=:-。",
   confirmClose: (spaceId: string) => `确认关闭：请再输入一遍空间 ID ${spaceId}`,
-  closed:
-    "已经关闭。服务器在后台移出成员，大的社群要几分钟，再过十来分钟删除频道。社群的空间再留几天（天数在“保留期”里），让当时没有联网的成员也能知道。",
+  closed: (time: string) =>
+    `已经关闭，社群冻结了。${time} 解散，在那以前可以在下面的“正在关闭的社群”里撤销。`,
+  reopen: "撤销关闭",
   blockedNow: "已经屏蔽，见下面的“屏蔽的社群”。",
   blocked: "屏蔽的社群",
   blockHint:
@@ -222,7 +224,24 @@ export const COMMUNITY_TEXT = {
   notListed: "目录里没有这个社群，不用下架。",
   notLocal: "这个社群不是建在本服务器上的，不能在这里关闭，请屏蔽它。",
   isLocal: "这个社群建在本服务器上，不能屏蔽，请关闭它。",
-  notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
+  notFound: "没有这个社群：它可能已经解散了，或者这不是社群的空间。",
+  dissolved: "这个社群已经解散了，收不回来。",
+} as const;
+
+/** The communities that are being closed (closing-communities.tsx). */
+export const CLOSING_TEXT = {
+  title: "正在关闭的社群",
+  hint: "冻结了、还没有解散的社群，最先解散的在前面。到了时间就解散，收不回来；在那以前撤销，成员、消息和设置都还在。",
+  closedAt: (time: string) => `${time} 关闭`,
+  dissolvesAt: (time: string) => `${time} 解散`,
+  reopenHint:
+    "撤销以后，社群马上恢复原样：成员又能发言，群主和管理员又能管理，上架了的会回到目录里。",
+  notClosing: "这个社群没有正在关闭：可能已经有人撤销了，或者时间到了，收不回来。请刷新后再看。",
+  line: (time: string) => `，${time} 解散`,
+  more: "还有更多，都在“社群”一页。",
+  notYours: "到了时间就解散，收不回来。不是你关的，或者关错了，现在还能撤销，一切照旧。",
+  open: "去看，或者撤销",
+  unavailable: "读不到。",
 } as const;
 
 /** The communities that their owners list (listed-communities.tsx). */
@@ -441,7 +460,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "community.retention_min_days": "群主给聊天频道设的保留期最短多少天",
   "community.retention_max_days": "群主给聊天频道设的保留期最长多少天，设得更长的按这个算",
   "community.dissolved_days":
-    "社群解散或关闭以后，它的空间再留多少天。这几天里，当时没有联网的成员还能知道它解散了，也还能举报它；频道连同消息和文件十来分钟后就删除，不受这一项影响",
+    "社群解散以后，它的空间再留多少天；被关闭的社群，冻结的几天过完才算解散。这几天里，当时没有联网的成员还能知道它解散了，也还能举报它；频道连同消息和文件十来分钟后就删除，不受这一项影响",
   "media.system_days": "上传前没有登记用途的文件，多少天后删掉",
   "media.account_bytes": "每个账号在这台服务器上能放的文件总量",
   "media.community_bytes": "每个社群在这台服务器上的文件空间（它在这台服务器上的成员合计）",
@@ -653,8 +672,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "停用账号",
   "account.remove_login_guard": "关掉账号的登录保护口令",
   "community.close": "关闭社群",
+  "community.reopen": "撤销关闭社群",
   "community.block": "屏蔽社群",
-  "community.note": "改屏蔽的社群的备注",
+  "community.note": "改屏蔽或者正在关闭的社群的备注",
   "community.unblock": "解除屏蔽社群",
   "media.view": "查看文件的内容",
   "media.quarantine": "隔离文件",
@@ -737,9 +757,18 @@ export function communityNotice(error: unknown): string {
         return COMMUNITY_TEXT.isLocal;
       case USIR_COMMUNITY_NOT_FOUND:
         return COMMUNITY_TEXT.notFound;
+      case USIR_COMMUNITY_DISSOLVED:
+        return COMMUNITY_TEXT.dissolved;
     }
   }
   return adminNotice(error);
+}
+
+/** What to tell the operator when a community that is being closed cannot be given back. */
+export function closingNotice(error: unknown): string {
+  return error instanceof ApiError && error.errcode === "M_NOT_FOUND"
+    ? CLOSING_TEXT.notClosing
+    : communityNotice(error);
 }
 
 /** What to tell the operator about a failed list of a community's files. */

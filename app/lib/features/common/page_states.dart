@@ -38,13 +38,15 @@ class _PageLoadingState extends State<PageLoading> {
   }
 
   @override
-  Widget build(BuildContext context) => _shown
-      ? Center(
-          child: CircularProgressIndicator(
-            semanticsLabel: CommonLocalizations.of(context).commonLoading,
-          ),
-        )
-      : const SizedBox.expand();
+  Widget build(BuildContext context) => KeepStartScreen(
+    child: _shown
+        ? Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: CommonLocalizations.of(context).commonLoading,
+            ),
+          )
+        : const SizedBox.expand(),
+  );
 }
 
 /// What a page shows when its content could not be loaded: why, and a

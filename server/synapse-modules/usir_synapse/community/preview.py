@@ -7,7 +7,8 @@
   for other servers on behalf of their users: name, avatar, member count and the most
   members it takes, join mode, and the join question while the community takes
   applications (R06-10). Invite-only communities answer too, without a question
-  (R06-17). Not authenticated and rate limited per client address; space IDs cannot be
+  (R06-17), and one that the operator is closing says when that takes effect: until then
+  nobody can join. Not authenticated and rate limited per client address; space IDs cannot be
   guessed, so only someone with the link asks. The join mode and the question are what
   the reconciler accepted, not the space's current state, which can briefly hold a
   write it is about to undo.
@@ -109,6 +110,7 @@ def _preview(
     join_mode: str,
     avatar: Any,
     question: Any,
+    dissolves_ts: int | None = None,
 ) -> dict[str, Any]:
     preview: dict[str, Any] = {
         "v": 1,
@@ -122,6 +124,8 @@ def _preview(
         preview["avatar"] = url
     if join_mode == "approval" and isinstance(question, str) and question:
         preview["join_question"] = question[:MAX_QUESTION]
+    if dissolves_ts is not None:
+        preview["dissolves_ts"] = dissolves_ts
     return preview
 
 
@@ -138,7 +142,12 @@ def clean_preview(answer: Any) -> dict[str, Any] | None:
     if not isinstance(name, str) or count is None or mode not in ev.JOIN_MODES:
         return None
     most = _count(answer.get("max_members"))
-    return _preview(name, count, most, mode, answer.get("avatar"), answer.get("join_question"))
+    ends = _count(answer.get("dissolves_ts"))
+    if ends is not None and ends > ev.MAX_SAFE_INTEGER:
+        ends = None
+    return _preview(
+        name, count, most, mode, answer.get("avatar"), answer.get("join_question"), ends
+    )
 
 
 def summary_preview(summary: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -186,6 +195,8 @@ class Previews:
         mode = ev.parse_settings(settings.content).join_mode
         question_row = accepted.get((ev.JOIN_QUESTION, ""))
         question = ev.parse_join_question(question_row.content).question if question_row else None
+        frozen_row = accepted.get((ev.FROZEN, ""))
+        frozen = ev.parse_frozen(frozen_row.content) if frozen_row else ev.NOT_FROZEN
         state = await self._rooms.state(space_id, [(plan.NAME, ""), (AVATAR, "")])
         name = _content(state, plan.NAME).get("name")
         return _preview(
@@ -195,6 +206,7 @@ class Previews:
             mode,
             _content(state, AVATAR).get("url"),
             question,
+            frozen.dissolves_ts,
         )
 
 

@@ -34,15 +34,7 @@ const _largeOnAndroid = 2.0;
 
 /// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
 /// room for [largeText] on one takes it out.
-const _roomForAndroidOnly = {
-  'channels_news',
-  'chat_requested',
-  'compose_blocked',
-  'compose_consent',
-  'compose_too_long',
-  'connection_wrong_address',
-  'conversation_doubts',
-};
+const _roomForAndroidOnly = {'connection_wrong_address'};
 
 /// The pictures without the name of a page: it is still being loaded, or they
 /// show what several pages have in them, one below the other.
@@ -104,6 +96,9 @@ void pageGolden(
 }) {
   Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
       withClock(Clock.fixed(pictureTime), () async {
+        // The app has started long ago, so the phone also shows a page that is
+        // still loading.
+        await tester.pumpWidget(const SizedBox.shrink());
         final app = core?.call() ?? MockUsirApp();
         await tester.pumpWidget(
           UsirShell(
@@ -231,8 +226,16 @@ const _mostScreens = 40;
 /// core. Unlike `pumpAndSettle` it also ends while a wheel turns, always at
 /// the same moment, so that the pictures stay the same.
 Future<void> settle(WidgetTester tester) async {
+  final binding = tester.binding;
   for (var i = 0; i < 4; i++) {
+    final waits = !binding.sendFramesToEngine;
     await tester.pump(const Duration(milliseconds: 250));
+    // A phone draws the page that comes after its start screen by itself, see
+    // [KeepStartScreen]; in a test nothing does.
+    if (waits && binding.sendFramesToEngine) {
+      binding.scheduleFrame();
+      await tester.pump();
+    }
   }
 }
 

@@ -247,7 +247,8 @@ class _AppLockCoverState extends State<AppLockCover> {
           ),
         ),
         if (_screen == _Screen.lock) LockedPage(onUnlock: _unlock),
-        if (_screen == _Screen.nothing) const Scaffold(),
+        if (_screen == _Screen.nothing)
+          const KeepStartScreen(child: Scaffold()),
       ],
     );
   }

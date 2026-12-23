@@ -848,14 +848,6 @@
   "@communitiesFilesLook": {
     "description": "What the user can do with a group file that is an image."
   },
-  "communitiesFilesSave": "另存到手机",
-  "@communitiesFilesSave": {
-    "description": "Lets the user keep a copy of a group file outside of the app, in the dialog of the phone."
-  },
-  "communitiesFilesSaved": "已经另存到手机",
-  "@communitiesFilesSaved": {
-    "description": "Shown for a moment after communitiesFilesSave."
-  },
   "communitiesFilesDeleteTitle": "删除“{name}”？",
   "@communitiesFilesDeleteTitle": {
     "description": "Asks before a group file is deleted for everyone.",

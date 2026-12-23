@@ -183,8 +183,6 @@
   "communitiesFilesStopUpload": "Stop uploading",
   "communitiesFilesForget": "Do not upload it",
   "communitiesFilesLook": "View the image",
-  "communitiesFilesSave": "Save a copy",
-  "communitiesFilesSaved": "Copy saved",
   "communitiesFilesDeleteTitle": "Delete “{name}”?",
   "communitiesFilesDeleteText": "The official app takes it off everybody’s group files, and the servers delete it. Whoever saved a copy still has it.",
   "communitiesFilesDeleted": "Deleted",

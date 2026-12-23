@@ -93,6 +93,7 @@ class Desired:
     mutes: Mapping[str, ev.Mute] = field(default_factory=dict)
     mute_all: ev.MuteAll = ev.NOT_MUTED_ALL
     dissolved: ev.Dissolved | None = None
+    frozen: ev.Frozen = ev.NOT_FROZEN
     #: Sticky: the community used an encrypted join mode at some point.
     encrypted: bool = False
 
@@ -103,6 +104,12 @@ class Desired:
     @property
     def admins(self) -> frozenset[str]:
         return frozenset(self.roles.admins) - {self.settings.owner}
+
+    @property
+    def is_frozen(self) -> bool:
+        """The operator is closing the community: nobody changes anything in it, except
+        that the owner may still dissolve it."""
+        return self.frozen.dissolves_ts is not None
 
     def role(self, user_id: str) -> Role:
         if user_id == self.settings.owner:
@@ -158,6 +165,8 @@ class Desired:
             new = replace(self, mute_all=value)
         elif event_type == ev.DISSOLVED:
             new = replace(self, dissolved=value)
+        elif event_type == ev.FROZEN:
+            new = replace(self, frozen=value)
         else:
             raise ValueError(f"{event_type} is not a desired-state event")
         left: Leftovers = {}
@@ -233,10 +242,14 @@ async def check(
         return value
     if desired.dissolved is not None:
         raise Rejection(Reason.UNSUPPORTED_CHANGE, "the community is dissolved")
+    if event_type in ev.SERVICE_TYPES:
+        raise Rejection(Reason.INSUFFICIENT_POWER, f"{event_type} is the service account's")
     role = desired.role(writer.user_id)
     needed = Role.OWNER if event_type in ev.OWNER_TYPES else Role.ADMIN
     if role < needed:
         raise Rejection(Reason.INSUFFICIENT_POWER, f"{event_type} needs {needed.name.lower()}")
+    if desired.is_frozen and event_type != ev.DISSOLVED:
+        raise Rejection(Reason.UNSUPPORTED_CHANGE, "the community is frozen")
 
     if event_type == ev.SETTINGS:
         await _check_settings(desired, value, server_name, service_user_id, limits, membership)
@@ -345,6 +358,8 @@ def neutral_content(event_type: str) -> dict[str, Any] | None:
         return ev.Listing(False).content()
     if event_type == ev.JOIN_QUESTION:
         return ev.NO_QUESTION.content()
+    if event_type == ev.FROZEN:
+        return ev.NOT_FROZEN.content()
     return None
 
 
@@ -385,6 +400,7 @@ def desired_from_state(state: Mapping[tuple[str, str], Any]) -> Desired | None:
         mutes=mutes,
         mute_all=parsed(ev.MUTE_ALL, ev.parse_mute_all) or ev.MuteAll(),
         dissolved=parsed(ev.DISSOLVED, ev.parse_dissolved),
+        frozen=parsed(ev.FROZEN, ev.parse_frozen) or ev.NOT_FROZEN,
         encrypted=settings.encrypted,
     )
     return desired

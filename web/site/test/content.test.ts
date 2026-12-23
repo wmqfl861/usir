@@ -135,6 +135,8 @@ describe("the self-hosting guide", () => {
       .flatMap((m) => decode(m[1] ?? "").split("\n"))
       .filter((line) => line !== "");
   const pages = LANGUAGES.map((language) => TEXTS[language]["self-host"]);
+  /** The same with all that is only there once the project has signed a release. */
+  const signedPages = LANGUAGES.map((language) => SIGNED[language]);
 
   it("reads the scripts' options and usir-admin's commands", () => {
     expect(options.size).toBeGreaterThan(10);
@@ -150,7 +152,7 @@ describe("the self-hosting guide", () => {
 
   it("names only options that the script has", () => {
     const either = new Set([...options, ...backupOptions]);
-    for (const page of pages) {
+    for (const page of [...pages, ...signedPages]) {
       const named = code(page)
         .filter((line) => !line.includes("usir-admin") || line.includes("usir-admin upgrade"))
         .flatMap((line) =>
@@ -257,6 +259,7 @@ describe("the self-hosting guide", () => {
     for (const [setting, name, inZh, inEn] of [
       ["report_retention_days", "REPORT_RETENTION_DAYS", "再留 # 天", "for another # days"],
       ["appeal_period_days", "APPEAL_PERIOD_DAYS", "默认 # 天", "is # days by default"],
+      ["closure_days", "CLOSURE_DAYS", "先冻结 # 天", "frozen for # days"],
     ] as const) {
       const [, days = ""] = new RegExp(`${name},\\n\\s+(\\d+),`).exec(governance) ?? [];
       expect(days, setting).not.toBe("");
@@ -271,8 +274,8 @@ describe("the self-hosting guide", () => {
     const [, results = ""] = /EVIDENCE_LABELS = \{([^}]+)\}/.exec(strings) ?? [];
     const labels = [...results.matchAll(/: "([^"]+)"/g)].map((m) => m[1] ?? "");
     expect(labels).toHaveLength(4);
-    const titles = [...strings.matchAll(/\{ path: "\w+", title: "([^"]+)" \}/g)].map((m) => m[1]);
-    const named = ["举报", "账号", "社群", "文件", "屏蔽的服务器", "公告"];
+    const titles = [...strings.matchAll(/\{ path: "\w*", title: "([^"]+)" \}/g)].map((m) => m[1]);
+    const named = ["概况", "举报", "账号", "社群", "文件", "屏蔽的服务器", "公告", "治理日志"];
     expect(titles).toEqual(expect.arrayContaining(named));
     for (const label of [...labels, ...named]) {
       expect(zh, label).toContain(label);
@@ -300,9 +303,11 @@ describe("the self-hosting guide", () => {
     for (const [i, language] of LANGUAGES.entries()) {
       const page = pages[i] as Document;
       const signed = SIGNED[language];
-      expect(ids(signed).filter((id) => !ids(page).includes(id))).toEqual(["### verify"]);
-      const lines = code(signed).filter((line) => !code(page).includes(line));
-      expect(lines).toEqual([
+      const added = ids(signed).filter((id) => !ids(page).includes(id));
+      expect(added).toEqual(["### verify", "### without-github"]);
+      const section = /<h3 id="verify">[\s\S]*?(?=<h[23] )/.exec(signed.body.text)?.[0] ?? "";
+      const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(section) ?? [];
+      expect(decode(block).trimEnd().split("\n")).toEqual([
         `curl -fsSLO ${script}`,
         `echo "${RELEASE.installSha256}  install.sh" | sha256sum --check &&`,
         "  sudo bash install.sh --domain chat.example.org",
@@ -315,6 +320,25 @@ describe("the self-hosting guide", () => {
     const [, archive = ""] =
       /`(https:\/\/[^`]+\/)usir-server-<release>\.tar\.gz`/.exec(contract) ?? [];
     expect(script).toBe(`${archive.replace("<release>", "7")}install.sh`);
+  });
+
+  it("says which files a server needs that cannot reach GitHub, as the installer reads them", () => {
+    const urls = [
+      ...read("contracts/formats/server-release.md").matchAll(
+        /`(https:\/\/[^`]+\/(?:signed-release\.json|usir-server-<release>\.tar\.gz))`/g,
+      ),
+    ].map((m) => m[1] ?? "");
+    expect(urls).toHaveLength(2);
+    for (const [i, number] of ["<编号>", "<number>"].entries()) {
+      const lines = code(signedPages[i] as Document);
+      for (const url of urls) {
+        expect(lines).toContain(url.replaceAll("<release>", number));
+      }
+      expect(lines).toContainEqual(expect.stringMatching(/^sudo usir-admin upgrade --from \/\S+$/));
+    }
+    for (const name of ["signed-release.json", "usir-server-$release.tar.gz"]) {
+      expect(installer).toContain(`[ -f "$from/${name}" ]`);
+    }
   });
 
   it("upgrades the way the server's letter about a security update says", () => {

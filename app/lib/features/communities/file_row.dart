@@ -13,6 +13,7 @@ import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/message_files.dart';
 import '../conversation/message_menu.dart';
 import '../conversation/message_texts.dart';
+import '../conversation/outside.dart';
 import 'community_texts.dart';
 import 'l10n/communities_localizations.dart';
 
@@ -26,6 +27,9 @@ enum FileCommand {
 
   /// Stop bringing it.
   stopDownload,
+
+  /// Open it in another app.
+  open,
 
   /// Keep a copy outside of the app.
   save,
@@ -56,7 +60,8 @@ enum FileCommand {
       look => texts.communitiesFilesLook,
       download => shared.conversationDownload,
       stopDownload => shared.conversationStopDownload,
-      save => texts.communitiesFilesSave,
+      open => shared.conversationOpen,
+      save => shared.conversationSave,
       forward => shared.conversationForward,
       uploadAgain => CommonLocalizations.of(context).commonRetry,
       stopUpload => texts.communitiesFilesStopUpload,
@@ -73,6 +78,7 @@ enum FileCommand {
     look => Icons.image_outlined,
     download => Icons.download,
     stopDownload || stopUpload => Icons.close,
+    open => Icons.open_in_new,
     save => Icons.save_outlined,
     forward => Icons.shortcut,
     uploadAgain => Icons.refresh,
@@ -84,7 +90,12 @@ enum FileCommand {
   /// Whether it is the next thing to do with a file, which has a button of
   /// its own beside it.
   bool get isNext => switch (this) {
-    download || stopDownload || save || uploadAgain || stopUpload => true,
+    download ||
+    stopDownload ||
+    open ||
+    save ||
+    uploadAgain ||
+    stopUpload => true,
     look || forward || forgetUpload || person || delete => false,
   };
 }
@@ -133,7 +144,10 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
         AttachmentState_Failed() => const [FileCommand.download],
         AttachmentState_Transferring() ||
         AttachmentState_Paused() => const [FileCommand.stopDownload],
-        AttachmentState_Local() => const [FileCommand.save],
+        AttachmentState_Local() => [
+          if (mayOpen(file)) FileCommand.open,
+          FileCommand.save,
+        ],
         AttachmentState_Gone() => const <FileCommand>[],
       },
     if (file.content is MessageContent_Image &&
