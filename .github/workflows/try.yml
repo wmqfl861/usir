@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: how GitHub's advisory database answers about packages.
+name: try
+on:
+  push:
+    branches: ["claude/wp0-try-advisories-1798051216"]
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: known holes
+        run: |
+          ask() {
+            echo "== $*"
+            local fields=()
+            for field in "$@"; do fields+=(-f "$field"); done
+            gh api --method GET advisories "${fields[@]}" -f per_page=100 \
+              --jq '.[] | "\(.ghsa_id) \(.type) \(.severity) \(.published_at[0:10]) | \([.vulnerabilities[] | "\(.package.ecosystem):\(.package.name) \(.vulnerable_version_range) -> \(.first_patched_version)"] | join("; "))"' \
+              || echo "failed: $?"
+          }
+          ask ecosystem=pip affects=twisted@24.3.0
+          ask ecosystem=pip affects=Twisted@24.3.0
+          ask ecosystem=pip affects=twisted@24.7.0
+          ask ecosystem=pip affects=pillow@10.2.0
+          ask ecosystem=pip affects=Pillow@10.2.0
+          ask ecosystem=pip affects=jaraco.context@6.0.1,jaraco-context@6.0.1
+          ask ecosystem=pip affects=zope.interface@7.2,typing_extensions@4.0,PyYAML@5.3
+          ask ecosystem=npm affects=@babel/traverse@7.23.0,vite@6.2.0
+          ask ecosystem=npm affects=@babel/traverse@7.23.2,vite@99.0.0
+          ask ecosystem=npm affects=debug@4.4.2,chalk@5.6.1
+          ask type=malware ecosystem=npm affects=debug@4.4.2,chalk@5.6.1
+          ask type=unreviewed ecosystem=npm affects=debug@4.4.2
+          ask ecosystem=pub affects=http@0.13.2,archive@3.3.7
+          ask ecosystem=pub affects=http@1.5.0,archive@4.0.7
+      - name: one answer in full
+        run: gh api --method GET advisories -f ecosystem=pip -f affects=twisted@24.3.0 -f per_page=1
+      - name: what is in the images
+        run: |
+          tools/dev/ci-docker-mirror.sh
+          for image in matrixdotorg/synapse matrixdotorg/sygnal; do
+            pinned=$(git grep -hoE "$image:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}" -- '*compose*.yaml' '*Dockerfile*' | sort -u)
+            for full in $pinned; do
+              echo "== $full"
+              time docker run --rm --network none --entrypoint python3 "$full" -c \
+                'import importlib.metadata as m, json; print(json.dumps(sorted({(d.metadata["Name"], d.version) for d in m.distributions()})))'
+            done
+          done
