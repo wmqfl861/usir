@@ -235,7 +235,11 @@ class _MigrationPageState extends State<MigrationPage> {
           Section(
             footer: texts.movingThisPhoneText,
             children: [
-              SectionRow(title: texts.movingThisPhone, subtitle: code.deviceId),
+              SectionRow(
+                title: texts.movingThisPhone,
+                subtitle: code.deviceId,
+                isCode: true,
+              ),
             ],
           ),
         ],

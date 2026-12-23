@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
 use usir_types::{ConversationId, ErrorKind, RoomId, UserId, UsirError};
 
+use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Change, Chat, ChatState, has_extra, has_left};
-use crate::events::{POLICY, RECEIPT, REQUEST};
+use crate::events::{POLICY, RECALL, RECEIPT, REQUEST};
 
 /// A room this account still has to leave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +25,9 @@ pub(super) struct Leaving {
     /// that it does not see when this phone is online.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<UserId>,
+    /// What comes before this account leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back: Option<TakenBack>,
 }
 
 impl Core {
@@ -37,7 +41,9 @@ impl Core {
             }
             SyncItem::Gone { room_id: room } => self.knows(room),
             SyncItem::Gap { room_id, .. } => self.chats.contains_key(&Chat::id_of(room_id)),
-            SyncItem::ToDevice(event) => matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY),
+            SyncItem::ToDevice(event) => {
+                matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY | RECALL)
+            }
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
             SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } | SyncItem::OwnDevices => false,
         }
@@ -58,7 +64,7 @@ impl Core {
             SyncItem::Gap { room_id, gap } => self.on_gap(&Chat::id_of(&room_id), gap),
             SyncItem::Gone { room_id } => self.out_of(&room_id),
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
-            SyncItem::ToDevice(event) => self.on_note(event),
+            SyncItem::ToDevice(event) => self.on_note(event).await,
             SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
                 self.refresh(&Chat::id_of(&room_id)).await;
             }
@@ -279,10 +285,14 @@ impl Core {
 
     /// Takes a chat out of the list and leaves its room.
     pub fn leave(&mut self, id: &ConversationId) {
+        let taken_back = self.end_line(id);
         if let Some(chat) = self.remove(id) {
             self.answered(&chat.peer);
             let invited = (chat.state == ChatState::Requested).then_some(chat.peer);
-            self.leave_room(chat.room_id, invited);
+            self.leave_room(chat.room_id.clone(), invited);
+            if let Some(leaving) = self.leaving.get_mut(&chat.room_id) {
+                leaving.taken_back = taken_back;
+            }
         }
     }
 
@@ -293,6 +303,7 @@ impl Core {
             room_id: room.clone(),
             invited,
             unanswered: None,
+            taken_back: None,
         };
         self.leaving.insert(room, leaving);
     }
@@ -307,6 +318,7 @@ impl Core {
                 room_id: room.clone(),
                 invited: None,
                 unanswered: Some(chat.peer),
+                taken_back: None,
             };
             self.leaving.insert(room, leaving);
         }

@@ -151,7 +151,16 @@ fn to_json(frame: &Frame) -> Json {
         }
         Body::Ack(a) => ("ack", ack(a)),
         Body::Summary(s) => ("summary", summary(s)),
-        Body::Recall(r) => ("recall", Object::default().text("message_id", &r.message_id).done()),
+        Body::Recall(r) => (
+            "recall",
+            Object::default()
+                .text("message_id", &r.message_id)
+                .u64("seq", r.seq)
+                .u64("epoch", r.epoch)
+                .u64("clock", r.clock)
+                .u64("message_seq", r.message_seq)
+                .done(),
+        ),
         Body::Policy(p) => ("policy", policy(p)),
         Body::FileOffer(f) => (
             "file_offer",

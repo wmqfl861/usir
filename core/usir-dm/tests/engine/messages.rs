@@ -114,13 +114,9 @@ fn a_message_waits_for_the_network_and_outlives_the_app() {
     world.set_online(&alice, false);
     let first = world.send(&alice, &chat, "one").unwrap();
     let second = world.send(&alice, &chat, "two").unwrap();
-    let begun = through_server(OutgoingState::Pending);
-    assert_eq!(
-        world.outgoing(&alice, &chat, &first),
-        begun,
-        "the server may have seen it"
-    );
-    assert_eq!(world.outgoing(&alice, &chat, &second), waiting());
+    for id in [&first, &second] {
+        assert_eq!(world.outgoing(&alice, &chat, id), waiting(), "nothing left the phone");
+    }
     world.restart(&mut alice);
     world.pass(DAY);
     world.set_online(&alice, true);
@@ -509,12 +505,12 @@ fn a_message_that_comes_with_the_answer_to_the_request_shows() {
 
 #[test]
 fn a_message_that_comes_before_the_phone_knows_that_the_peer_accepted_shows() {
-    for writes in [true, false] {
-        accepted_unnoticed(writes);
+    for opens in [true, false] {
+        accepted_unnoticed(opens);
     }
 }
 
-fn accepted_unnoticed(writes: bool) {
+fn accepted_unnoticed(opens: bool) {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.start(&alice, start(&bob.user)).unwrap();
@@ -525,17 +521,18 @@ fn accepted_unnoticed(writes: bool) {
     // Alice's phone cannot read who is in the room when the answer comes.
     alice.network.set_unreadable(true);
     world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+    if !opens {
+        alice.network.hold_keys();
+    }
     world.send(&bob, &chat, "one").unwrap();
     world.sync(&alice);
-    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
-    alice.network.set_unreadable(false);
-    // Another message tells it, or whatever else happens to him in the room.
-    let mut messages = said(&[("bob", "one")]);
-    if writes {
-        world.send(&bob, &chat, "two").unwrap();
-        world.sync(&alice);
-        messages.extend(said(&[("bob", "two")]));
-    } else {
+    if !opens {
+        // Nobody can tell yet that this is from him. Whatever else happens to
+        // him in the room says that he is there.
+        assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+        alice.network.bring_keys();
+        alice.network.set_unreadable(false);
         alice.network.make_up(&SyncItem::State(RoomEvent {
             event_id: EventId::new("$member"),
             room_id: room_of(&chat),
@@ -550,7 +547,7 @@ fn accepted_unnoticed(writes: bool) {
         world.run();
     }
     assert_eq!(alice.state(&chat), Some(ChatState::Active));
-    assert_eq!(world.messages(&alice, &chat), messages);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "one")]));
 }
 
 #[test]
@@ -594,8 +591,7 @@ fn a_message_waits_until_the_user_ends_a_key_rotation() {
     }
     let id = world.send(&alice, &chat, "Hello").unwrap();
     world.pass(2 * DAY);
-    let status = world.outgoing(&alice, &chat, &id);
-    assert_eq!(status, through_server(OutgoingState::Pending));
+    assert_eq!(world.outgoing(&alice, &chat, &id), waiting(), "nothing left the phone");
     alice.network.clear_faults();
     world.pass(10 * MINUTE);
     world.sync_all(&[&bob, &alice]);

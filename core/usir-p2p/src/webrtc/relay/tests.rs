@@ -416,6 +416,15 @@ async fn a_server_can_name_only_so_many_addresses() {
     let phone = Phone::new(named(&refusing));
     assert_eq!(phone.servers().await.unwrap_err().code, codes::CONNECT_FAILED);
     assert_eq!(web.asked(), 1);
+
+    // Names with two addresses each make no more of them.
+    let ips = ["192.0.2.1", "2001:db8::1"].map(|ip| ip.parse::<IpAddr>().unwrap());
+    let names = (0..MAX_ADDRESSES).map(|n| format!("turn:relay{n}.example"));
+    let names: Vec<_> = names.map(|uri| Named::of(&uri).unwrap()).collect();
+    let known = names.iter().map(|name| (name.host.as_str(), ips.to_vec())).collect();
+    let asked = to_ask(&names, &known);
+    assert_eq!(asked.len(), MAX_ADDRESSES);
+    assert!(asked[..2].iter().map(|address| address.ip.ip()).eq(ips));
 }
 
 #[tokio::test]

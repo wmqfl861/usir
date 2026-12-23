@@ -46,6 +46,11 @@ pub(super) enum Task {
     FindPhones(UserId),
     /// Give the server the message of a chat whose turn it is.
     Post(ConversationId),
+    /// Tell the peer's phone of the next message of a chat that the user
+    /// took back.
+    SendRecall(ConversationId),
+    /// Delete the next copy on the server of such a message.
+    Redact(ConversationId),
     /// Send the receipt that a chat owes the peer.
     SendReceipt(ConversationId),
     /// Tell the peer of a chat this side's delivery settings.
@@ -70,6 +75,7 @@ impl Task {
     pub fn sends_in(&self) -> Option<&ConversationId> {
         match self {
             Self::Post(id)
+            | Self::SendRecall(id)
             | Self::SendReceipt(id)
             | Self::SendPolicy(id)
             | Self::SendWatch(id)
@@ -83,6 +89,8 @@ impl Task {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Run {
     pub task: Task,
+    /// The number that the delivery of the chat gave what this run sends.
+    pub attempt: Option<u64>,
     number: u64,
 }
 
@@ -255,6 +263,7 @@ impl Tasks {
         entry.again = None;
         Some(Run {
             task,
+            attempt: None,
             number: self.runs,
         })
     }

@@ -154,6 +154,7 @@ def define_tunables(tunables: Tunables) -> None:
         doc="处理完的举报，证据的内容、举报人和说明保留多少天，之后删掉，只留核对和处理的结果",
         minimum=0,
         maximum=3650,
+        lowering_deletes=True,
     )
 
 

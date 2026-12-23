@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The delivery fields on the wire: `Msg` frames, the room event
-//! `org.usir.dm.msg` and the to-device receipt `org.usir.dm.ack` (C4, C5).
+//! The delivery fields on the wire: `Msg` and `Recall` frames, the room event
+//! `org.usir.dm.msg` and the to-device messages `org.usir.dm.ack` and
+//! `org.usir.dm.recall` (C4, C5).
 
 use serde_json::{Map, Value, json};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{DeviceId, EventId, MessageId, Result, RoomId, UsirError};
 
+use super::outgoing::Message;
 use super::seqs::ack_is_valid;
-use super::{DM_KEY, MSG, Outgoing};
-use crate::frame::{Ack, Gap, Msg, MsgKind};
+use super::{DM_KEY, MSG};
+use crate::frame::{Ack, Gap, Msg, MsgKind, Recall};
 
 /// Integers in JSON stay below 2^53.
 pub(crate) const MAX_JSON_INT: u64 = (1 << 53) - 1;
 
-/// The version of the delivery fields and of the receipt.
+/// The version of the delivery fields, of the receipt and of the recall.
 const FIELDS_VERSION: u64 = 1;
 
 /// How many levels of objects and arrays the content of a message has at
@@ -135,13 +137,8 @@ impl IncomingMsg {
         event_id: Option<EventId>,
         device: Option<DeviceId>,
     ) -> Result<Self> {
-        if !is_uuid_v7(id.as_str()) {
-            return Err(UsirError::invalid_input("message IDs are lowercase UUIDs version 7"));
-        }
+        check_id_and_numbers(&id, epoch, seq, clock)?;
         check_reply_to(reply_to.as_ref())?;
-        if seq == 0 || seq > MAX_JSON_INT || epoch > MAX_JSON_INT || clock > MAX_JSON_INT {
-            return Err(UsirError::invalid_input("seq, epoch or clock out of range"));
-        }
         check_content(&content)?;
         Ok(Self {
             id,
@@ -154,6 +151,85 @@ impl IncomingMsg {
             device,
         })
     }
+}
+
+/// The peer took one of its messages back: from a `Recall` frame or a
+/// to-device message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncomingRecall {
+    /// The message.
+    pub id: MessageId,
+    /// The peer's epoch.
+    pub epoch: u64,
+    /// The recall's own sequence number in that epoch.
+    pub seq: u64,
+    /// The clock of the message.
+    pub clock: u64,
+    /// The sequence number of the message in that epoch, if it has one.
+    pub message_seq: Option<u64>,
+    /// The peer's device that sent it.
+    pub device: DeviceId,
+}
+
+impl IncomingRecall {
+    /// Reads a `Recall` frame from the channel to the peer's `device`.
+    pub fn from_frame(recall: &Recall, device: &DeviceId) -> Result<Self> {
+        Self {
+            id: MessageId::new(recall.message_id.clone()),
+            epoch: recall.epoch,
+            seq: recall.seq,
+            clock: recall.clock,
+            message_seq: (recall.message_seq != 0).then_some(recall.message_seq),
+            device: device.clone(),
+        }
+        .checked()
+    }
+
+    /// Reads the content of an `org.usir.dm.recall` to-device message of the
+    /// peer's `device` about the direct chat `room_id`. For the caller to
+    /// check: that the registered identity of the peer vouches for `device`.
+    pub fn from_content(room_id: &RoomId, content: &Value, device: &DeviceId) -> Result<Self> {
+        let invalid = || UsirError::invalid_input("not an org.usir.dm.recall for this room");
+        if !is_about(room_id, content) {
+            return Err(invalid());
+        }
+        let number = |key: &str| content.get(key).and_then(Value::as_u64).ok_or_else(invalid);
+        let id = content.get("message_id").and_then(Value::as_str).ok_or_else(invalid)?;
+        Self {
+            id: MessageId::new(id),
+            epoch: number("epoch")?,
+            seq: number("seq")?,
+            clock: number("clock")?,
+            message_seq: content.get("message_seq").map(|_| number("message_seq")).transpose()?,
+            device: device.clone(),
+        }
+        .checked()
+    }
+
+    fn checked(self) -> Result<Self> {
+        for seq in [Some(self.seq), self.message_seq].into_iter().flatten() {
+            check_id_and_numbers(&self.id, self.epoch, seq, self.clock)?;
+        }
+        Ok(self)
+    }
+}
+
+fn check_id_and_numbers(id: &MessageId, epoch: u64, seq: u64, clock: u64) -> Result<()> {
+    if !is_uuid_v7(id.as_str()) {
+        return Err(UsirError::invalid_input("message IDs are lowercase UUIDs version 7"));
+    }
+    if seq == 0 || seq > MAX_JSON_INT || epoch > MAX_JSON_INT || clock > MAX_JSON_INT {
+        return Err(UsirError::invalid_input("seq, epoch or clock out of range"));
+    }
+    Ok(())
+}
+
+/// Whether `content` is that of a to-device message about the direct chat
+/// `room_id`.
+fn is_about(room_id: &RoomId, content: &Value) -> bool {
+    let version = content.get("v").and_then(Value::as_u64);
+    let room = content.get("room_id").and_then(Value::as_str);
+    room == Some(room_id.as_str()) && version.is_some_and(|v| v >= FIELDS_VERSION)
 }
 
 /// Whether `text` is a lowercase hyphenated UUID version 7.
@@ -219,43 +295,82 @@ fn kind_of(content: &Map<String, Value>) -> MsgKind {
     }
 }
 
-/// The value of [`DM_KEY`].
-pub(crate) fn dm_fields(id: &MessageId, epoch: u64, seq: u64, clock: u64, reply_to: Option<&MessageId>) -> Value {
-    let mut fields = json!({ "v": FIELDS_VERSION, "id": id, "seq": seq, "epoch": epoch, "clock": clock });
+/// Something that goes to the peer: a message, or the recall of one.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Numbered<'a> {
+    /// The message.
+    pub id: &'a MessageId,
+    pub epoch: u64,
+    pub seq: u64,
+    /// The clock of the message.
+    pub clock: u64,
+}
+
+impl Numbered<'_> {
+    /// The content of the room event `org.usir.dm.msg` with `message`.
+    pub fn room_content(self, message: &Message) -> Value {
+        let mut fields = dm_fields(self.id, self.clock, message.reply_to.as_ref());
+        fields["epoch"] = json!(self.epoch);
+        fields["seq"] = json!(self.seq);
+        with_fields(message.content.clone(), fields)
+    }
+
+    /// The `Msg` frame with `message`.
+    pub fn msg_frame(self, message: &Message) -> Msg {
+        Msg {
+            message_id: self.id.to_string(),
+            seq: self.seq,
+            epoch: self.epoch,
+            clock: self.clock,
+            kind: kind_of(&message.content) as i32,
+            body: serde_json::to_vec(&message.content).expect("JSON serializes"),
+            reply_to: message.reply_to.as_ref().map(ToString::to_string).unwrap_or_default(),
+        }
+    }
+
+    /// The content of the to-device message `org.usir.dm.recall` about the
+    /// direct chat `room_id`.
+    pub fn recall_content(self, room_id: &RoomId, message_seq: Option<u64>) -> Value {
+        let mut content = json!({
+            "v": FIELDS_VERSION,
+            "room_id": room_id,
+            "message_id": self.id,
+            "seq": self.seq,
+            "epoch": self.epoch,
+            "clock": self.clock,
+        });
+        if let Some(message_seq) = message_seq {
+            content["message_seq"] = json!(message_seq);
+        }
+        content
+    }
+
+    /// The `Recall` frame.
+    pub fn recall_frame(self, message_seq: Option<u64>) -> Recall {
+        Recall {
+            message_id: self.id.to_string(),
+            seq: self.seq,
+            epoch: self.epoch,
+            clock: self.clock,
+            message_seq: message_seq.unwrap_or_default(),
+        }
+    }
+}
+
+/// The value of [`DM_KEY`] in the archive. The number of a message is not in
+/// it: it changes with every epoch, and matters only on the way.
+pub(super) fn dm_fields(id: &MessageId, clock: u64, reply_to: Option<&MessageId>) -> Value {
+    let mut fields = json!({ "v": FIELDS_VERSION, "id": id, "clock": clock });
     if let Some(reply_to) = reply_to {
         fields["reply_to"] = json!(reply_to);
     }
     fields
 }
 
-/// The content of the room event `org.usir.dm.msg` with the current
-/// assignment of the message.
-pub(crate) fn room_content(message: &Outgoing) -> Value {
-    let mut content = message.content.clone();
-    content.insert(
-        DM_KEY.to_owned(),
-        dm_fields(
-            &message.id,
-            message.epoch,
-            message.seq,
-            message.clock,
-            message.reply_to.as_ref(),
-        ),
-    );
+/// `content` with the delivery fields.
+pub(super) fn with_fields(mut content: Map<String, Value>, fields: Value) -> Value {
+    content.insert(DM_KEY.to_owned(), fields);
     Value::Object(content)
-}
-
-/// The `Msg` frame with the current assignment of the message.
-pub(crate) fn msg_frame(message: &Outgoing) -> Msg {
-    Msg {
-        message_id: message.id.to_string(),
-        seq: message.seq,
-        epoch: message.epoch,
-        clock: message.clock,
-        kind: kind_of(&message.content) as i32,
-        body: serde_json::to_vec(&message.content).expect("JSON serializes"),
-        reply_to: message.reply_to.as_ref().map(ToString::to_string).unwrap_or_default(),
-    }
 }
 
 /// The content of the to-device message `org.usir.dm.ack` about the direct
@@ -276,12 +391,7 @@ pub fn ack_content(room_id: &RoomId, ack: &Ack) -> Value {
 /// room or a malformed receipt.
 pub fn ack_from_content(room_id: &RoomId, content: &Value) -> Result<Ack> {
     let invalid = || UsirError::invalid_input("not an org.usir.dm.ack for this room");
-    if content.get("room_id").and_then(Value::as_str) != Some(room_id.as_str())
-        || content
-            .get("v")
-            .and_then(Value::as_u64)
-            .is_none_or(|v| v < FIELDS_VERSION)
-    {
+    if !is_about(room_id, content) {
         return Err(invalid());
     }
     let number = |key: &str| content.get(key).and_then(Value::as_u64).ok_or_else(invalid);
@@ -512,5 +622,99 @@ mod tests {
         let mut broken = content.clone();
         broken["max_seq"] = json!(42);
         assert!(ack_from_content(&room, &broken).is_err(), "a gap reaches the maximum");
+    }
+
+    #[test]
+    fn a_recall_says_the_same_on_a_channel_and_through_the_server() {
+        let (room, device) = (RoomId::new("!dm:example.org"), DeviceId::new("ALICEPHONE"));
+        let id = MessageId::new(ID);
+        let numbered = Numbered {
+            id: &id,
+            epoch: 1_797_465_600_000,
+            seq: 44,
+            clock: 1_797_465_723_456,
+        };
+        for message_seq in [None, Some(42)] {
+            let recall = IncomingRecall {
+                id: id.clone(),
+                epoch: 1_797_465_600_000,
+                seq: 44,
+                clock: 1_797_465_723_456,
+                message_seq,
+                device: device.clone(),
+            };
+            let content = numbered.recall_content(&room, message_seq);
+            assert_eq!(content.get("message_seq").is_some(), message_seq.is_some());
+            assert_eq!(IncomingRecall::from_content(&room, &content, &device).unwrap(), recall);
+            let frame = numbered.recall_frame(message_seq);
+            assert_eq!(IncomingRecall::from_frame(&frame, &device).unwrap(), recall);
+        }
+    }
+
+    #[test]
+    fn malformed_recalls_are_refused() {
+        let (room, device) = (RoomId::new("!dm:example.org"), DeviceId::new("ALICEPHONE"));
+        let content = json!({
+            "v": 1, "room_id": room, "message_id": ID, "seq": 44, "epoch": 3, "clock": 5, "message_seq": 42,
+        });
+        let read = |content: &Value| IncomingRecall::from_content(&room, content, &device);
+        assert!(read(&content).is_ok());
+        let too_much = MAX_JSON_INT + 1;
+        for (key, value) in [
+            ("v", json!(0)),
+            ("room_id", json!("!other:example.org")),
+            ("message_id", json!("nope")),
+            ("message_id", json!(ID.to_uppercase())),
+            ("seq", json!(0)),
+            ("seq", json!(too_much)),
+            ("epoch", json!(too_much)),
+            ("clock", json!(too_much)),
+            ("clock", json!("5")),
+            ("message_seq", json!(0)),
+            ("message_seq", json!(too_much)),
+            ("message_seq", Value::Null),
+        ] {
+            let mut broken = content.clone();
+            broken[key] = value.clone();
+            assert!(read(&broken).is_err(), "{key} {value}");
+        }
+        for key in ["v", "room_id", "message_id", "seq", "epoch", "clock"] {
+            let mut broken = content.clone();
+            broken.as_object_mut().unwrap().remove(key);
+            assert!(read(&broken).is_err(), "no {key}");
+        }
+
+        let frame = Recall {
+            message_id: ID.to_owned(),
+            seq: 44,
+            epoch: 3,
+            clock: 5,
+            message_seq: 42,
+        };
+        assert!(IncomingRecall::from_frame(&frame, &device).is_ok());
+        for broken in [
+            Recall {
+                message_id: String::new(),
+                ..frame.clone()
+            },
+            Recall {
+                seq: 0,
+                ..frame.clone()
+            },
+            Recall {
+                epoch: too_much,
+                ..frame.clone()
+            },
+            Recall {
+                clock: too_much,
+                ..frame.clone()
+            },
+            Recall {
+                message_seq: too_much,
+                ..frame.clone()
+            },
+        ] {
+            assert!(IncomingRecall::from_frame(&broken, &device).is_err(), "{broken:?}");
+        }
     }
 }

@@ -88,10 +88,16 @@
 //!   in all, before it goes through the server; once the peer did not answer
 //!   the next ones do not wait. When only the peer can help, its phone is
 //!   asked to say when its app opens.
+//! - What the user takes back is gone from this phone at once. If it may have
+//!   left, the peer's phone is told, whatever the settings say, and the
+//!   server is asked to delete every copy that this phone knows of, one that
+//!   it hears of later too. The peer's phone goes by what this phone says,
+//!   never by the server. An account that the user blocked is told as well,
+//!   but only once. A chat that the user deletes is left when both are done.
 //!
 //! Still to come: restoring the registration from peer records, the
-//! community that a request names, recalls, files, reminders, and the block
-//! list on the server (C2 has no call for it yet).
+//! community that a request names, files, reminders, and the block list on
+//! the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -102,6 +108,7 @@ mod link;
 mod messages;
 mod peers;
 mod progress;
+mod recalls;
 mod rooms;
 mod state;
 mod tasks;
@@ -117,14 +124,16 @@ use futures::{FutureExt, select_biased};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::ArchiveChange;
+#[cfg(doc)]
+use usir_types::archive::MessageRecord;
 use usir_types::identity::IdentityEvent;
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
-    AppLifecycle, Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, MessageId,
-    NetworkState, Result, Rng, Signaling, Timestamp, UserId, UsirError,
+    AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
+    MatrixGateway, MessageId, NetworkState, Result, Rng, Signaling, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -132,7 +141,6 @@ use crate::codes;
 use crate::delivery::DeliveryConfig;
 #[cfg(doc)]
 use crate::delivery::{Delivery, MAX_CONTENT_LEN};
-use crate::events::CommunityRef;
 use channels::{ChannelStep, Happened};
 use jobs::Done;
 use state::Core;
@@ -314,6 +322,7 @@ enum Command {
         reply: Reply<()>,
     },
     SendNow(ConversationId, MessageId, Reply<()>),
+    Recall(ConversationId, MessageId, Reply<()>),
     MarkRead(ConversationId, Reply<()>),
     SetNeverServer(ConversationId, Option<bool>, Reply<()>),
     SetHideIp(ConversationId, Option<bool>, Reply<()>),
@@ -521,6 +530,21 @@ impl Engine {
             .await
     }
 
+    /// Takes a message of this side back. One that never left this phone goes
+    /// away without a trace. Of any other the archive keeps only that it was
+    /// taken back ([`MessageRecord::recalled_by`]). The peer's phone hears of
+    /// it and keeps no more either, and the server deletes its copies, both
+    /// as soon as there is a way. No setting holds that up: what goes through
+    /// the server says nothing but which message is meant. Answers once the
+    /// archive has it, and does nothing for a message that was taken back.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of this
+    /// side.
+    pub async fn recall(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        self.call(|reply| Command::Recall(chat.clone(), message.clone(), reply))
+            .await
+    }
+
     /// The user has seen the messages of a chat: none is unread.
     pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
@@ -650,7 +674,7 @@ impl Runner {
         self.core.load().await?;
         loop {
             self.core.settle().await;
-            self.jobs.extend(self.core.start_jobs());
+            self.jobs.extend(self.core.start_jobs().await);
             self.channels.extend(self.core.channel_steps());
             match self.next_of_concern().await {
                 Input::Settings => self.core.defaults_due = true,

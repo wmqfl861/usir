@@ -154,6 +154,10 @@ void main() {
     slider.onChanged!(2);
     await tester.pump();
     expect(tester.widget<Slider>(key('picture.zoom')).value, 2);
+    expect(
+      tester.getSemantics(key('picture.zoom')),
+      isSemantics(label: '放大', value: '200%', isSlider: true),
+    );
     final cut = await use(tester);
     // Half as wide around the same middle, which is all in one stripe.
     expect(cut.size, const Size(100, 100));

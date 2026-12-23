@@ -23,6 +23,7 @@ import 'package:usir_app/shell/system_services.dart';
 import '../features/account/pages.dart';
 import '../support/fake_system.dart';
 import '../support/page_goldens.dart';
+import '../support/read_aloud.dart';
 import '../support/taps.dart';
 
 /// Starts the app with the demo data and the lock on. The user answers with
@@ -80,9 +81,10 @@ void main() {
     final system = await _start(tester, dialog: dialog);
     _expectLocked();
     expect(system.ownerReasons, ['解锁 U社']);
-    // Neither does a screen reader.
+    // Neither does a screen reader, which says that the app is locked.
     final name = DemoPerson.yuan.nickname!;
     expect(find.bySemanticsLabel(RegExp(name)), findsNothing);
+    expect(namesOfPage(tester), ['U社 已锁定']);
 
     dialog.complete();
     await settle(tester);

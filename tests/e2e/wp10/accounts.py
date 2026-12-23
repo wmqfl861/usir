@@ -6,14 +6,14 @@
 
 Uses only the standard library. hs1 restarts once at the start, so that it runs the
 module code of this checkout. The admin session comes from a one-time login link;
-neither is printed. Every account is new (a timestamp in the name). The appeal period
-is set to 0 for the second half and put back however the run ends; carol is restored
-however it ends, dave stays deactivated (that cannot be undone).
+neither is printed. Every account is new (a timestamp in the name). The appeal period lasts
+a week at least, so for the second half this ends it in the database; carol is restored
+however the run ends, dave stays deactivated (that cannot be undone).
 
 carol is suspended and restored; while suspended, Synapse refuses her messages, the
 module refuses her a new community, removing dave from her room and uploading a file, and
 she can still read and redact her own message. Once she owns a community she cannot be
-deactivated. dave is deactivated after a zero appeal period. The operator's note never
+deactivated. dave is deactivated once the appeal period is over. The operator's note never
 reaches hs1's log.
 """
 
@@ -28,6 +28,7 @@ from devenv import (
     Results,
     admin_session,
     compose,
+    end_appeal_period,
     login,
     logs,
     need,
@@ -76,11 +77,6 @@ def listed(state):
     return [item["user_id"] for item in res.get("items", [])] if st == 200 else []
 
 
-def set_appeal(days):
-    st, res = admin("PATCH", "/config", {"v": 1, "values": {APPEAL: days}})
-    need("appeal period", st, res)
-
-
 def message(token, room, body):
     path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/t{time.time_ns()}"
     return req(HS1, "PUT", path, {"msgtype": "m.text", "body": body}, token)
@@ -103,11 +99,6 @@ def upload(token):
 def got(st, res):
     return f"http {st} {res.get('errcode')}"
 
-
-st, config = admin("GET", "/config")
-need("config", st, config)
-appeal_days = config["values"][APPEAL]["value"]
-atexit.register(set_appeal, appeal_days)
 
 stamp = time.time_ns()
 carol_token, carol = login(HS1, f"banc{stamp}")
@@ -203,10 +194,16 @@ check(
     got(st, res),
 )
 
-# -- deactivation, with an appeal period of 0 ------------------------------------------
-set_appeal(0)
+# -- deactivation, once the appeal period is over ----------------------------------------
+st, res = admin("PATCH", "/config", {"v": 1, "values": {APPEAL: 0}})
+check(
+    "the back end cannot make the appeal period shorter than a week: 400 M_INVALID_PARAM",
+    (st, res.get("errcode")) == (400, "M_INVALID_PARAM"),
+    got(st, res),
+)
 st, res = suspension(carol)
 need("suspend carol again", st, res)
+end_appeal_period("hs1", carol)
 st, res = deactivation(carol, carol)
 check(
     "an account that owns a community is not deactivated: 409 USIR_AUTH_OWNS_COMMUNITIES",
@@ -219,6 +216,7 @@ need("restore carol", st, res)
 
 st, res = suspension(dave, note)
 need("suspend dave", st, res)
+end_appeal_period("hs1", dave)
 st, res = deactivation(dave, carol)
 check(
     "deactivation must repeat the account ID: 400 M_INVALID_PARAM",
@@ -240,7 +238,6 @@ st, res = restore(dave)
 check("nor restored: 404", st == 404, got(st, res))
 check("dave is on the list of deactivated accounts", dave in listed("deactivated"))
 check("dave's account shows the deactivation", account(dave) == done)
-set_appeal(appeal_days)
 
 st, res = admin("GET", f"/accounts/{q('@someone:hs2.usir.test')}")
 check(

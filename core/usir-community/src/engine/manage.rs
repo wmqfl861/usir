@@ -17,6 +17,7 @@
 
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
+use usir_types::JoinMode;
 use usir_types::error_codes::{
     USIR_COMMUNITY_INVALID_MUTE_TARGET, USIR_COMMUNITY_INVALID_STATE, USIR_COMMUNITY_LIMIT_EXCEEDED,
     USIR_COMMUNITY_UNSUPPORTED_CHANGE,
@@ -24,7 +25,7 @@ use usir_types::error_codes::{
 use usir_types::matrix::StateEvent;
 
 use super::*;
-use crate::events::{FileUploaders, JoinMode, RejectReason};
+use crate::events::{FileUploaders, RejectReason};
 use crate::ops::Outcome;
 use crate::roles::{MemberAction, Role};
 
@@ -313,12 +314,9 @@ impl Engine {
                 let name = text(name, events::MAX_NAME)?;
                 draft.put("m.room.name", "", json!({ "name": name })).await?;
             }
-            Change::Description(description) => {
-                let description = description.as_deref().unwrap_or_default().trim();
-                if description.chars().count() > events::MAX_DESCRIPTION {
-                    return Err(UsirError::invalid_input("the description is too long"));
-                }
-                draft.put("m.room.topic", "", json!({ "topic": description })).await?;
+            Change::Description(new) => {
+                let topic = json!({ "topic": description(new.as_deref())? });
+                draft.put("m.room.topic", "", topic).await?;
             }
             Change::Avatar(avatar) => {
                 let content = match avatar {
@@ -676,6 +674,16 @@ pub(super) fn text(text: &str, max: usize) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(UsirError::invalid_input(format!("not 1 to {max} characters")));
+    }
+    Ok(text)
+}
+
+/// The description of a community without the white space around it, if it
+/// has at most [`events::MAX_DESCRIPTION`] characters; empty for none.
+pub(super) fn description(text: Option<&str>) -> Result<&str> {
+    let text = text.unwrap_or_default().trim();
+    if text.chars().count() > events::MAX_DESCRIPTION {
+        return Err(UsirError::invalid_input("the description is too long"));
     }
     Ok(text)
 }

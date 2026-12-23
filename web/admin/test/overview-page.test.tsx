@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
-import { COMMON_TEXT as C, OVERVIEW_TEXT as O } from "../src/strings.ts";
+import {
+  COMMON_TEXT as C,
+  formatTime,
+  OVERVIEW_TEXT as O,
+  TUNABLE_LABELS,
+} from "../src/strings.ts";
 import { dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -34,6 +39,17 @@ afterEach(() => {
 
 function toggle(value: boolean): Tunable {
   return { value, default: true, type: "boolean", description: "" };
+}
+
+function days(value: number, next?: { value: number; from: number }): Tunable {
+  return {
+    value,
+    default: value,
+    type: "integer",
+    description: "kept",
+    lower_after_days: 7,
+    ...(next === undefined ? {} : { next_value: next.value, next_from_ts: next.from }),
+  };
 }
 
 function items(n: number): unknown[] {
@@ -149,6 +165,36 @@ describe("the overview", () => {
       expect(navigate).toHaveBeenLastCalledWith(to);
     }
     expect(navigate).toHaveBeenCalledTimes(6);
+  });
+
+  it("names what will soon be kept for less time, while it can still be taken back", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+    expect(root.querySelector(".waiting")).toBeNull();
+
+    render(null, root);
+    const from = Date.UTC(2026, 11, 30, 12);
+    server.answer("GET", CONFIG, 200, {
+      v: 1,
+      values: {
+        "retention.other_days": days(3),
+        "retention.dm_days": days(30, { value: 3, from }),
+        "x.kept_days": days(5, { value: 1, from }),
+      },
+    });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await page.shows(O.waiting);
+    const lines = [...root.querySelectorAll(".waiting li")].map((li) => li.textContent);
+    const time = formatTime(from);
+    expect(lines).toEqual([
+      O.waitingLine(TUNABLE_LABELS["retention.dm_days"] ?? "", "30 天", "3 天", time),
+      O.waitingLine("kept", "5 天", "1 天", time),
+    ]);
+    page.click(root.querySelector<HTMLElement>(".waiting a"));
+    expect(navigate).toHaveBeenLastCalledWith("retention");
   });
 
   it("says which list it cannot read and shows the others", async () => {

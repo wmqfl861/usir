@@ -7,7 +7,7 @@
 //! `FakeMatrix` has no federation, so a member "on another server" is one
 //! whose community reference names another server than the member's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::task::Poll;
@@ -23,13 +23,17 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
+use usir_testkit::server_api::{FakeServer, FakeServerApi};
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
     StateEvent, ToDeviceReport,
 };
 use usir_types::room_creation::PROVABLE_VERSION;
-use usir_types::{CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, RoomCreation, RoomId, Timestamp, UserId};
+use usir_types::server_api::{CommunityMedia, CommunityPreview, NewCommunity, Reachability, ServerAddress};
+use usir_types::{
+    CryptoGateway, DeviceId, EventId, JoinMode, MasterKey, MatrixGateway, RoomCreation, RoomId, Timestamp, UserId,
+};
 
 use super::*;
 use crate::events::{ChannelKind, JoinLimit};
@@ -46,6 +50,7 @@ mod origin;
 mod outside;
 mod pins;
 mod profile;
+mod server;
 
 const SERVER: &str = "hs1.usir.test";
 const ELSEWHERE: &str = "hs2.usir.test";
@@ -79,6 +84,9 @@ fn created_as(origin: Value) -> serde_json::Map<String, Value> {
 /// One community on the fake server, with its service account and owner.
 struct Community {
     server: FakeMatrix,
+    /// The server modules, and what they were asked.
+    modules: FakeServer,
+    script: Arc<Script>,
     /// The profiles and secret storages of its accounts.
     identities: FakeIdentityNetwork,
     clock: Arc<ManualClock>,
@@ -185,6 +193,8 @@ impl Community {
             .unwrap();
         server.force_join(&space, &user("owner")).unwrap();
         let mut community = Self {
+            modules: FakeServer::new(&server),
+            script: Arc::default(),
             server,
             identities: FakeIdentityNetwork::new(),
             clock,
@@ -509,6 +519,71 @@ impl DirectContacts for Contacts {
     }
 }
 
+/// What a device has of the server modules.
+struct Modules {
+    inner: FakeServerApi,
+    script: Arc<Script>,
+}
+
+/// What the server modules were asked to do, and what goes wrong with it.
+#[derive(Default)]
+struct Script {
+    /// The numbers under which they were to create communities.
+    requests: std::sync::Mutex<Vec<String>>,
+    /// How the next of these requests fail, the first one first. With
+    /// `true` the server does what it was asked all the same.
+    failures: std::sync::Mutex<VecDeque<(bool, UsirError)>>,
+    /// How often they were asked for something else.
+    questions: AtomicU32,
+    /// What a community shows does not come while set.
+    stuck: AtomicBool,
+}
+
+#[async_trait]
+impl ServerApi for Modules {
+    fn address(&self) -> &ServerAddress {
+        self.inner.address()
+    }
+
+    fn server_time(&self) -> Option<Timestamp> {
+        self.inner.server_time()
+    }
+
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> usir_types::Result<CommunityRef> {
+        self.script.requests.lock().unwrap().push(request_id.to_owned());
+        let failure = self.script.failures.lock().unwrap().pop_front();
+        if let Some((done, error)) = failure {
+            if done {
+                self.inner.create_community(new, request_id).await?;
+            }
+            return Err(error);
+        }
+        self.inner.create_community(new, request_id).await
+    }
+
+    async fn preview_community(&self, community: &CommunityRef) -> usir_types::Result<CommunityPreview> {
+        self.script.questions.fetch_add(1, Ordering::SeqCst);
+        while self.script.stuck.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        self.inner.preview_community(community).await
+    }
+
+    async fn community_media(
+        &self,
+        community: &CommunityRef,
+        cursor: Option<&str>,
+    ) -> usir_types::Result<CommunityMedia> {
+        self.script.questions.fetch_add(1, Ordering::SeqCst);
+        self.inner.community_media(community, cursor).await
+    }
+
+    async fn server_reachability(&self, server_name: &str) -> usir_types::Result<Reachability> {
+        self.script.questions.fetch_add(1, Ordering::SeqCst);
+        self.inner.server_reachability(server_name).await
+    }
+}
+
 /// A device of the fake server, with what it checks identities with: the
 /// client itself, also where a [`Flaky`] one stands in front of it.
 trait Device: MatrixGateway + 'static {
@@ -548,16 +623,22 @@ impl Member {
         archive: Arc<MemoryArchive>,
         id: UserId,
     ) -> Self {
+        let token = device.client().session().map(|session| session.access_token);
+        let modules = Modules {
+            inner: community.modules.api(token.as_deref()),
+            script: community.script.clone(),
+        };
         let client: Arc<dyn MatrixGateway> = Arc::new(device);
-        let engine = Engine::new(
-            client.clone(),
-            identity.clone(),
-            contacts.clone(),
-            archive.clone(),
-            community.clock.clone(),
-            Arc::new(SeededRng::new(7)),
-            id.clone(),
-        );
+        let parts = Parts {
+            matrix: client.clone(),
+            server: Arc::new(modules),
+            identity: identity.clone(),
+            contacts: contacts.clone(),
+            archive: archive.clone(),
+            clock: community.clock.clone(),
+            rng: Arc::new(SeededRng::new(7)),
+        };
+        let engine = Engine::new(parts, id.clone());
         Self {
             client,
             identity,
@@ -1838,14 +1919,14 @@ async fn a_community_seen_encrypted_never_counts_as_open_again() {
     // approval cannot go back to.
     c.show_settings(settings("open")).await;
     carol.settle().await;
-    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert_eq!(carol.view(&c).join_mode, Some(JoinMode::Open));
     assert!(carol.shown_encrypted(&c));
 
     // After a restart the device reads the space again, and still knows. A
     // channel it is joined to only now gets the rule as well.
     let carol = carol.restart(&c).await;
     carol.engine.start().await.unwrap();
-    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert_eq!(carol.view(&c).join_mode, Some(JoinMode::Open));
     assert!(carol.shown_encrypted(&c));
     assert_eq!(carol.rules(&c), c.encrypted_rules());
     let news = c.create_channel("news").await;
@@ -1871,7 +1952,7 @@ async fn a_community_that_took_an_application_counts_as_encrypted() {
     c.show_settings(settings("open")).await;
     c.owner.invite(&c.space, &dave.id).await.unwrap();
     dave.settle().await;
-    assert_eq!(dave.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert_eq!(dave.view(&c).join_mode, Some(JoinMode::Open));
     assert!(dave.shown_encrypted(&c));
     // The server joins the member to the channels, as in an open community.
     c.reconcile_join(&dave.id);

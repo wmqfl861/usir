@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page: what waits on this server (open reports, suspended accounts), what it
-// blocks, which listed communities the directory has not got, how registering is set, and
-// its version. The counts are those of each list's first page; each links to its page. A
-// list that cannot be read says so and leaves the others.
+// blocks, which listed communities the directory has not got, what will soon be kept for
+// less time, how registering is set, and its version. The counts are those of each list's
+// first page; each links to its page. A list that cannot be read says so and leaves the
+// others.
 
+import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
+import { formatValue } from "./config-pages.tsx";
 import { hrefOf, type PagePath } from "./routes.ts";
-import { adminNotice, COMMON_TEXT as C, METHOD_LABELS, OVERVIEW_TEXT as O } from "./strings.ts";
+import {
+  adminNotice,
+  COMMON_TEXT as C,
+  formatTime,
+  METHOD_LABELS,
+  OVERVIEW_TEXT as O,
+  TUNABLE_LABELS,
+} from "./strings.ts";
 import { type Read, useFailure } from "./ui.tsx";
 import { ServerVersion } from "./update-notice.tsx";
 import type { Updates } from "./updates.ts";
@@ -144,6 +154,9 @@ export function OverviewPage({
           );
         })}
       </ul>
+      {config !== null && "value" in config && (
+        <Waiting config={config.value} open={go("retention", O.waitingOpen)} />
+      )}
       <section class="registration">
         <h3>{O.registration}</h3>
         {config === null && <p class="state">{C.loading}</p>}
@@ -165,6 +178,34 @@ export function OverviewPage({
       </section>
       <ServerVersion updates={updates} />
     </>
+  );
+}
+
+/** What will be kept for less time, so that a change nobody meant is seen before it counts. */
+function Waiting({ config, open }: { config: Config; open: JSX.Element }) {
+  const lines = Object.entries(config.values).flatMap(([key, tunable]) =>
+    tunable.next_value === undefined
+      ? []
+      : [
+          O.waitingLine(
+            TUNABLE_LABELS[key] ?? tunable.description,
+            formatValue(key, tunable.value),
+            formatValue(key, tunable.next_value),
+            formatTime(tunable.next_from_ts ?? 0),
+          ),
+        ],
+  );
+  return lines.length === 0 ? null : (
+    <section class="waiting">
+      <h3>{O.waiting}</h3>
+      <ul>
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      <p class="hint">{O.waitingHint}</p>
+      <p class="actions">{open}</p>
+    </section>
   );
 }
 

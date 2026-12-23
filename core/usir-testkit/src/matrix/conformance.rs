@@ -76,6 +76,7 @@ use usir_types::{
 
 mod backup_file;
 mod community;
+mod deletion;
 mod gaps;
 mod push;
 mod replaced_identity;
@@ -84,6 +85,7 @@ mod syncs;
 
 pub use backup_file::*;
 pub use community::*;
+pub use deletion::*;
 pub use gaps::*;
 pub use push::*;
 pub use replaced_identity::*;
@@ -329,6 +331,8 @@ macro_rules! matrix_conformance_tests {
             gaps_of_direct_chats_leave_third_accounts_out,
             refused_gaps_have_their_own_code,
             deleted_rooms_are_gone,
+            deleted_messages_are_gone,
+            who_may_delete_a_message,
             messages_need_a_key_rule,
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,

@@ -24,7 +24,7 @@ A Matrix login whose device is to be called ``SLOW_LOGIN`` stops between the log
 until the test lets it go on.
 
 With ``ask_for_updates_every_ms`` the module looks for a newer version that often, not once
-a day.
+a day, and with ``release_keys`` it goes by these keys, not by the project's.
 """
 
 from __future__ import annotations
@@ -243,6 +243,8 @@ class ProbeModule:
         if "ask_for_updates_every_ms" in config:  # Synapse calls this before it makes any module
             updates.TICK_MS = config["ask_for_updates_every_ms"]
             updates.CHECK_EVERY_MS = updates.RETRY_MS = 0
+        if "release_keys" in config:
+            updates.trusted_release_keys = lambda: tuple(config["release_keys"])
         return config
 
     async def _hold_login(

@@ -6,7 +6,6 @@
 //! nothing on that word.
 
 use super::*;
-use crate::events::JoinMode;
 
 impl Community {
     /// The owner invites `user` into the space.
@@ -90,7 +89,7 @@ impl Member {
 
     /// What the backup of this device has now: what matters only on one
     /// device is not in it.
-    async fn backup(&self) -> Arc<MemoryArchive> {
+    pub(super) async fn backup(&self) -> Arc<MemoryArchive> {
         let backup = Arc::new(MemoryArchive::new());
         self.back_up_into(&backup).await;
         backup
@@ -108,7 +107,7 @@ impl Member {
 
     /// A new phone of the account that starts with `backup`, before its
     /// first sync.
-    async fn new_phone(&self, c: &Community, backup: Arc<MemoryArchive>) -> Member {
+    pub(super) async fn new_phone(&self, c: &Community, backup: Arc<MemoryArchive>) -> Member {
         let client = c.server.logged_in_client(self.id.localpart().unwrap()).await;
         let phone = Member::new(c, client, backup, self.id.clone());
         phone.engine.start().await.unwrap();

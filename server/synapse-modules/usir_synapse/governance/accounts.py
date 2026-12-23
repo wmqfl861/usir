@@ -2,8 +2,9 @@
 """Suspending, restoring and deactivating this server's accounts (admin-governance.yaml).
 
 A ban has two steps (R10-06): the account is suspended, and once the appeal period is
-over (tunable ``governance.appeal_period_days``, fixed when the suspension begins) it can
-be deactivated, which cannot be undone. Synapse holds the state, ``suspended`` and
+over (tunable ``governance.appeal_period_days``, fixed when the suspension begins and
+never shorter than ``APPEAL_PERIOD_MIN_DAYS``) it can be deactivated, which cannot be
+undone. Synapse holds the state, ``suspended`` and
 ``is_deactivated`` of its user info, changed through its admin API (``ctx.admin``). The
 table ``usir_governance_accounts`` keeps what Synapse does not: when the suspension
 began, when its appeal period ends, when the account was deactivated, and the
@@ -69,6 +70,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 APPEAL_PERIOD_DAYS = "governance.appeal_period_days"
+#: Time for the owner to appeal, and for the operator to notice a suspension that somebody
+#: else made: whoever holds a session of the back end can change the period.
+APPEAL_PERIOD_MIN_DAYS = 7
 DAY_MS = 24 * 60 * 60 * 1000
 PAGE_SIZE = 50
 ACTIVE = "active"
@@ -84,7 +88,7 @@ def define_tunables(tunables: Tunables) -> None:
         APPEAL_PERIOD_DAYS,
         30,
         doc="账号被暂停后的申诉期，单位为天，过后才能停用；在暂停时定下，之后修改只影响新的暂停",
-        minimum=0,
+        minimum=APPEAL_PERIOD_MIN_DAYS,
         maximum=365,
     )
 

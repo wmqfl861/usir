@@ -37,6 +37,13 @@ from usir_synapse.governance.assertions import AssertionKey
 from usir_synapse.relay.traffic import Endpoint
 
 SELFCHECK = Path(__file__).resolve().parents[3] / "deploy" / "selfcheck.py"
+MANIFESTS = (
+    Path(__file__).resolve().parents[4]
+    / "contracts"
+    / "testvectors"
+    / "server-release"
+    / "manifest.json"
+)
 
 
 @pytest.fixture(scope="module")
@@ -1032,9 +1039,44 @@ def test_whether_there_is_a_newer_version(
     path: str,
     says: str,
 ) -> None:
-    """None of it is a failure: --ref may be installing an older version on purpose."""
+    """None of it is a failure: --ref may be installing an older version on purpose. This is
+    the file from before the project has release keys."""
+    monkeypatch.setattr(updates, "trusted_release_keys", lambda: ())
     monkeypatch.setattr(updates, "installed_release", lambda: updates.Release(4, 4, "2027-01-04"))
     sc.release_check({"auth": {"updates": {"url": elsewhere + path}}})
+    assert capsys.readouterr().out == f"{says}\n"
+    assert failures == []
+
+
+@pytest.mark.parametrize(
+    ("manifest", "says"),
+    [
+        (
+            "signed",
+            "注意  有安全更新：第 7 版（2027-01-10），这台是第 4 版（2027-01-04）。"
+            "升级：再运行一次 install.sh",
+        ),
+        ("first-release", "通过  版本：第 4 版（2027-01-04），是最新的"),
+        ("other-key", "注意  查不到有没有新版本（应答不对）。这台是第 4 版（2027-01-04）"),
+        # The unsigned release.json does not count any more.
+        (None, "注意  查不到有没有新版本（应答不对）。这台是第 4 版（2027-01-04）"),
+    ],
+)
+def test_with_release_keys_only_a_signed_manifest_tells_of_a_newer_version(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    manifest: str | None,
+    says: str,
+) -> None:
+    cases = {case["id"]: case for case in json.loads(MANIFESTS.read_text(encoding="utf-8"))["read"]}
+    unsigned = {"text": _Elsewhere.answers["/release-7"][1], "trusted": cases["signed"]["trusted"]}
+    case = unsigned if manifest is None else cases[manifest]
+    monkeypatch.setattr(updates, "trusted_release_keys", lambda: tuple(case["trusted"]))
+    monkeypatch.setattr(updates, "installed_release", lambda: updates.Release(4, 4, "2027-01-04"))
+    monkeypatch.setattr(sc, "ask", lambda _: case["text"].encode())
+    sc.release_check({"auth": {"updates": {"url": "https://example.org/signed-release.json"}}})
     assert capsys.readouterr().out == f"{says}\n"
     assert failures == []
 

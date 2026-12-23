@@ -45,11 +45,20 @@ def configured(home: Path, *options: str, smtp_host: str = "") -> UpdatesConfig 
     return written(home)
 
 
+def address() -> str:
+    """Where a server of this version looks. The release keys decide it (see
+    ``test_the_update_address_follows_the_release_keys``), and the other tests hold before
+    the project has them and after."""
+    asked = bash("install.sh", ("update_url",), "update_url")
+    assert asked.returncode == 0, asked.stderr
+    return asked.stdout
+
+
 # -- the options -------------------------------------------------------------------------
 
 
 def test_a_server_looks_for_newer_versions_unless_told_not_to(tmp_path: Path) -> None:
-    looks = UpdatesConfig(RAW + RELEASE_FILE)
+    looks = UpdatesConfig(address())
     assert configured(tmp_path) == looks
     assert configured(tmp_path, "--update-check", "no") is None
     # The next run keeps it, with nothing given again.
@@ -70,18 +79,18 @@ def test_the_update_address_follows_the_release_keys() -> None:
 
 
 def test_the_operator_is_written_to_when_there_is_a_mail_server(tmp_path: Path) -> None:
-    told = UpdatesConfig(RAW + RELEASE_FILE, OPERATOR)
+    told = UpdatesConfig(address(), OPERATOR)
     assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) == told
     assert configured(tmp_path, smtp_host=SMTP) == told
     # An empty value takes the address away.
-    silent = UpdatesConfig(RAW + RELEASE_FILE)
+    silent = UpdatesConfig(address())
     assert configured(tmp_path, "--operator-email", "", smtp_host=SMTP) == silent
     assert configured(tmp_path, smtp_host=SMTP) == silent
 
 
 def test_the_address_goes_with_what_it_needs(tmp_path: Path) -> None:
     """The module does not start with an address and no mail server: --no-smtp takes both."""
-    silent = UpdatesConfig(RAW + RELEASE_FILE)
+    silent = UpdatesConfig(address())
     assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) != silent
     assert configured(tmp_path) == silent
     assert configured(tmp_path, smtp_host=SMTP) == silent

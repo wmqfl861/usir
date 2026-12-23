@@ -4917,6 +4917,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-core",
  "usir-matrix",
  "usir-security",
  "usir-testkit",

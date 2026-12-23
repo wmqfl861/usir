@@ -29,6 +29,25 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
     }
 }
 
+/// An error of a message that did not go, before anything of it could reach
+/// the server: without an answer from the network it is
+/// [`matrix_codes::NOT_SENT`].
+pub(crate) fn not_sent(error: UsirError) -> UsirError {
+    if error.kind != ErrorKind::Network {
+        return error;
+    }
+    UsirError {
+        code: matrix_codes::NOT_SENT.to_owned(),
+        ..error
+    }
+}
+
+/// Whether there was no connection for the request that failed, so that the
+/// server has nothing of it.
+pub(crate) fn never_connected(err: &Error) -> bool {
+    matches!(err, Error::Http(http) if matches!(&**http, HttpError::Reqwest(e) if e.is_connect()))
+}
+
 /// An error of joining a room during `step`: a refusal by a restricted join
 /// rule gets [`matrix_codes::RESTRICTED_JOIN_DENIED`], anything else is
 /// [`sdk`]'s.

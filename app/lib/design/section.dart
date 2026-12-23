@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'read_in_order.dart';
 import 'text_size.dart';
 import 'tokens.dart';
 import 'whole_text.dart';
@@ -26,34 +27,36 @@ class Section extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium!
         .copyWith(color: colors.muted);
     const inset = EdgeInsets.symmetric(horizontal: Gaps.l);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title case final title?)
-          Padding(
-            padding: inset.copyWith(bottom: Gaps.s),
-            child: Semantics(header: true, child: Text(title, style: style)),
-          ),
-        Material(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(Corners.large),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, child) in children.indexed) ...[
-                if (index > 0) const Divider(indent: Gaps.l),
-                child,
+    return ReadInOrder(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title case final title?)
+            Padding(
+              padding: inset.copyWith(bottom: Gaps.s),
+              child: Semantics(header: true, child: Text(title, style: style)),
+            ),
+          Material(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(Corners.large),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, child) in children.indexed) ...[
+                  if (index > 0) const Divider(indent: Gaps.l),
+                  child,
+                ],
               ],
-            ],
+            ),
           ),
-        ),
-        if (footer case final footer?)
-          Padding(
-            padding: inset.copyWith(top: Gaps.s),
-            child: Text(footer, style: style),
-          ),
-      ],
+          if (footer case final footer?)
+            Padding(
+              padding: inset.copyWith(top: Gaps.s),
+              child: Text(footer, style: style),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -66,6 +69,7 @@ class SectionRow extends StatelessWidget {
     this.leading,
     required this.title,
     this.subtitle,
+    this.isCode = false,
     this.value,
     this.trailing,
     this.onTap,
@@ -81,6 +85,10 @@ class SectionRow extends StatelessWidget {
 
   /// An explanation below the title.
   final String? subtitle;
+
+  /// Whether [subtitle] is a code to compare with another one. Screen readers
+  /// say its characters one by one.
+  final bool isCode;
 
   /// The current value, after the title, or below it when there is no room.
   final String? value;
@@ -128,6 +136,7 @@ class SectionRow extends StatelessWidget {
         ],
       ),
       subtitle: subtitle,
+      isCode: isCode,
     );
     if (onTap == null) return MergeSemantics(child: row);
     return MergeSemantics(
@@ -290,20 +299,22 @@ class _RowFrame extends StatelessWidget {
     required this.leading,
     required this.title,
     required this.subtitle,
+    this.isCode = false,
     required this.trailing,
   });
 
   final Widget? leading;
   final Widget title;
   final String? subtitle;
+  final bool isCode;
   final List<Widget> trailing;
 
   @override
   Widget build(BuildContext context) {
     final about = switch (subtitle) {
       null => null,
-      final subtitle => Text(
-        subtitle,
+      final subtitle => Text.rich(
+        TextSpan(text: subtitle, spellOut: isCode),
         style: Theme.of(context).textTheme.bodyMedium!
             .copyWith(color: UsirColors.of(context).muted),
       ),

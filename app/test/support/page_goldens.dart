@@ -18,6 +18,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 
 import 'fake_system.dart';
 import 'golden_fonts.dart';
+import 'read_aloud.dart';
 import 'readable_text.dart';
 
 /// The phone in the pictures, in logical pixels.
@@ -41,6 +42,16 @@ const _roomForAndroidOnly = {
   'compose_too_long',
   'connection_wrong_address',
   'conversation_doubts',
+};
+
+/// The pictures without the name of a page: it is still being loaded, or they
+/// show what several pages have in them, one below the other.
+const _nameless = {
+  'chat_loading',
+  'community_outside',
+  'contact_others',
+  'scroll_test_failed',
+  'scroll_test_passed',
 };
 
 /// What time it is in the pictures: a Wednesday afternoon, wherever the
@@ -80,6 +91,7 @@ void setUpGoldens() {
 ///
 /// - what can be tapped is at least 48 pixels wide and high and has a name
 ///   for screen readers, and the text stands out from its background;
+/// - screen readers say the name of the page when it opens;
 /// - on a small phone with the largest text, in both languages, nothing
 ///   overflows, from the top of the page to its end.
 void pageGolden(
@@ -135,6 +147,11 @@ void pageGolden(
         ]) {
           await expectLater(tester, meetsGuideline(guideline), reason: reason);
         }
+        expect(
+          namesOfPage(tester),
+          _nameless.contains(name) ? isEmpty : isNotEmpty,
+          reason: reason,
+        );
         final screen = (await tester.runAsync(() => _capture(tester)))!;
         phones.add(screen);
         expect(

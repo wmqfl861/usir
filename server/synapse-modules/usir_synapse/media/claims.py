@@ -30,10 +30,10 @@ encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail)
 community picture must be the space's ``m.room.avatar``. A profile picture has no event:
 the account's profile must show it. From then on the file goes when that event is deleted
 (``deletions``). ``release`` gives a claim up and deletes its file without that: the
-account that made it, or an admin or the owner of its community. ``usage`` and ``list``
-show what the claims hold; ``operator_list`` is the operator's list of a community's files
-on this server (``GET /_usir/admin/v1/communities/{space_id}/media``,
-contracts/http/admin-governance.yaml).
+account that made it, or an admin or the owner of its community, unless suspended.
+``usage`` and ``list`` show what the claims hold; ``operator_list`` is the operator's list
+of a community's files on this server (``GET
+/_usir/admin/v1/communities/{space_id}/media``, contracts/http/admin-governance.yaml).
 
 What the module cannot check: what an encrypted event holds. A member can confirm a
 claim with any encrypted message of theirs in the claim's channel, keeping a file of a
@@ -441,8 +441,10 @@ class Claims:
 
     async def release(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id, claim = await self._own_claim(call)
-        if claim.user_id != user_id and not await self._is_admin(user_id, claim.space_id):
-            raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no such claim")
+        if claim.user_id != user_id:
+            if not await self._is_admin(user_id, claim.space_id):
+                raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no such claim")
+            await self._usage.check(user_id, "media.release")
         await self._delete_file(claim)
         return 200, {"v": 1}
 

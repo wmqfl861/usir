@@ -48,12 +48,14 @@ class MadeUpSecret extends StatelessWidget {
     final parts = secret.split(' ');
     if (parts.length == 1) return text(secret);
     final width = _widest(context, parts, style);
-    return Wrap(
-      spacing: Gaps.l,
-      runSpacing: Gaps.xs,
-      children: [
-        for (final part in parts) SizedBox(width: width, child: text(part)),
-      ],
+    return MergeSemantics(
+      child: Wrap(
+        spacing: Gaps.l,
+        runSpacing: Gaps.xs,
+        children: [
+          for (final part in parts) SizedBox(width: width, child: text(part)),
+        ],
+      ),
     );
   }
 

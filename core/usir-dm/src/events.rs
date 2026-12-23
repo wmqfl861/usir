@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usir_types::identity::ChainEnd;
 use usir_types::matrix::{CreateRoom, StateEvent};
-use usir_types::{Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::chat::Registration;
 use crate::frame;
@@ -26,6 +26,8 @@ pub const POLICY: &str = "org.usir.dm.policy";
 /// The receipt for messages that came through the server, an encrypted
 /// to-device message.
 pub const RECEIPT: &str = "org.usir.dm.ack";
+/// That the user took a message back, an encrypted to-device message.
+pub const RECALL: &str = "org.usir.dm.recall";
 /// The peer record, sealed, in the account data of the room.
 pub const PEER_RECORD: &str = "org.usir.dm.peer";
 /// The purpose that seals a peer record (`sealed-record.md`).
@@ -36,15 +38,6 @@ pub const MAX_NOTE_CHARS: usize = 500;
 
 /// The version of the events this app writes.
 const VERSION: u64 = 1;
-
-/// A community: the server it was created on and the room ID of its space.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct CommunityRef {
-    /// The community's server.
-    pub server_name: String,
-    /// Its space.
-    pub space_id: RoomId,
-}
 
 /// The room of a direct chat with `peer`, in the shape every U社 server
 /// requires of one (`usir_synapse/dm/template.py`).

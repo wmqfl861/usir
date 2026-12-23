@@ -403,7 +403,9 @@ jobs:
   # are closed to the outside but for the documented ports. The first has the community
   # directory and the website as well. Then the second moves to a third machine from its
   # backup, and the first comes back from one, goes on without the directory and gets it
-  # again, while the website moves to the server's own name and goes: about 10 minutes.
+  # again, while the website moves to the server's own name and goes. At last the first
+  # upgrades to the next release: about 12 minutes. The releases are signed, with keys
+  # made for the run (tools/release/trial_release.py).
   # The second and the third machine have one core and 2 GB, the least
   # server/deploy/README.md gives. All four systems that the script supports. On a
   # failure the script prints the machines' logs itself.
@@ -419,6 +421,12 @@ jobs:
       - uses: actions/checkout@v6
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - run: pip install -r tools/requirements.txt
       - name: the one-step script on fresh machines (WP1)
         run: tests/e2e/wp1/two_servers.sh --systems "${{ matrix.systems }}"
 

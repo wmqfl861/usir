@@ -6,7 +6,13 @@ export type TunableType = "boolean" | "integer" | "number" | "string";
 export type TunableValue = boolean | number | string;
 
 export interface Tunable {
+  /** The one in effect. */
   value: TunableValue;
+  /** A lower one that was set and does not count yet: from ``next_from_ts`` on. */
+  next_value?: number;
+  next_from_ts?: number;
+  /** It says how long something is kept: a lower value takes effect only days later. */
+  lower_after_days?: number;
   default: TunableValue;
   type: TunableType;
   description: string;
@@ -18,6 +24,16 @@ export interface Tunable {
 export interface Config {
   v: 1;
   values: Record<string, Tunable>;
+}
+
+/** What the operator set, whether it counts yet or not. */
+export function setValue(tunable: Tunable): TunableValue {
+  return tunable.next_value ?? tunable.value;
+}
+
+/** Whether a value deletes what is older, some days after it is set. */
+export function deletesLater(tunable: Tunable, value: TunableValue): boolean {
+  return tunable.lower_after_days !== undefined && value < tunable.value;
 }
 
 export interface InviteCode {

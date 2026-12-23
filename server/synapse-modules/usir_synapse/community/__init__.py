@@ -148,6 +148,8 @@ class Community:
             doc="Retention of chat channel messages of a new community, in days.",
             minimum=1,
             maximum=3650,
+            # Channels that do not state their retention yet go by it.
+            lowering_deletes=True,
         )
         t.define(
             "community.retention_min_days",
@@ -162,6 +164,7 @@ class Community:
             doc="Longest retention an owner may set for chat channel messages, in days.",
             minimum=1,
             maximum=3650,
+            lowering_deletes=True,
         )
         t.define(
             "community.dissolved_days",
