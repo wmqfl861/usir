@@ -84,7 +84,9 @@ usage() {
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
-  --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
+  --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main（没有签名，会警告）
+  --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
+                          GitHub 的机器，在别处下载好拷过去就能装
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
@@ -272,6 +274,16 @@ verify_manifest() {
   [[ $m =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
 }
 
+# The bare integer value of field $2 in verified manifest text $1 (use after verify_manifest).
+release_int() {
+  if [[ $1 =~ \"$2\":([0-9]+)[,}] ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
+# The hex-string value of field $2 in verified manifest text $1.
+release_hex() {
+  if [[ $1 =~ \"$2\":\"([0-9a-f]+)\" ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
 # ---- Running from a downloaded install.sh: fetch the source first --------------
 
 in_source_tree() {
@@ -282,14 +294,33 @@ in_source_tree() {
 }
 
 bootstrap() {
-  local ref=$DEFAULT_REF previous="" arg sha tmp
+  local ref="" from="" previous="" arg
   for arg in "$@"; do
-    [ "$previous" = --ref ] && ref=$arg
+    case $previous in
+      --ref) ref=$arg ;;
+      --from) from=$arg ;;
+    esac
     previous=$arg
   done
-  [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref 的值不对：$ref" 2
+  { [ -z "$ref" ] || [ -z "$from" ]; } || die "--ref 和 --from 不能一起用" 2
   command -v curl >/dev/null || die "需要 curl：apt-get install -y curl"
   command -v tar >/dev/null || die "需要 tar"
+  if [ -n "$ref" ]; then
+    warn "按 --ref 装的是没有签名的版本（$ref），只给开发和测试用"
+    bootstrap_ref "$ref" "$@"
+  elif [ -n "$from" ] || [ "${#RELEASE_KEYS[@]}" -gt 0 ]; then
+    bootstrap_signed "$from" "$@"
+  else
+    bootstrap_ref "$DEFAULT_REF" "$@"
+  fi
+}
+
+# Downloads the whole repository at a commit-ish from GitHub and runs its install.sh. No
+# signature: --ref, or main before the project has release keys (ADR 0022, item 11).
+bootstrap_ref() {
+  local ref=$1 sha tmp
+  shift
+  [[ $ref =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref 的值不对：$ref" 2
   say "下载 U社 服务器的源码（$ref）"
   sha=$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
     "https://api.github.com/repos/$REPOSITORY/commits/$ref") ||
@@ -301,7 +332,52 @@ bootstrap() {
   USIR_SOURCE_REVISION=$sha USIR_SOURCE_TMP=$tmp exec bash "$tmp/server/deploy/install.sh" "$@"
 }
 
+# Fetches the signed release manifest and package (from GitHub, or the directory or URL of
+# --from), checks the signature and the package SHA-256, and runs the package's install.sh,
+# which keeps the manifest at $HOME_DIR/signed-release.json (ADR 0022, item 3).
+bootstrap_signed() {
+  local from=$1 tmp m release want got src url
+  shift
+  [ "${#RELEASE_KEYS[@]}" -gt 0 ] ||
+    die "这个版本还没有发布公钥，核对不了签名。要装没有签名的提交：--ref <提交>，风险自负" 2
+  tmp=$(mktemp -d)
+  if [ -z "$from" ]; then
+    url="https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/server/deploy/signed-release.json"
+    curl -fsSL "$url" -o "$tmp/signed-release.json" 2>/dev/null ||
+      die "还没有签好的版本（取不到清单）。公钥刚生成、第一份清单还没合并时会这样，或者连不上。要装没有签名的提交：--ref <提交>，风险自负"
+  elif [[ $from == https://* ]]; then
+    curl -fsSL "${from%/}/signed-release.json" -o "$tmp/signed-release.json" ||
+      die "从 $from 取不到 signed-release.json"
+  else
+    [ -f "$from/signed-release.json" ] || die "$from 里没有 signed-release.json" 2
+    cp "$from/signed-release.json" "$tmp/signed-release.json"
+  fi
+  m=$(cat "$tmp/signed-release.json")
+  verify_manifest "$m" || die "发布清单的签名核对不通过，没有安装"
+  release=$(release_int "$m" release)
+  want=$(release_hex "$m" archive_sha256)
+  if [ -z "$from" ]; then
+    url="https://github.com/$REPOSITORY/releases/download/server-v$release/usir-server-$release.tar.gz"
+    curl -fsSL "$url" -o "$tmp/pkg.tar.gz" || die "取不到第 $release 版的代码包，原因见上面"
+  elif [[ $from == https://* ]]; then
+    curl -fsSL "${from%/}/usir-server-$release.tar.gz" -o "$tmp/pkg.tar.gz" ||
+      die "从 $from 取不到 usir-server-$release.tar.gz"
+  else
+    [ -f "$from/usir-server-$release.tar.gz" ] || die "$from 里没有 usir-server-$release.tar.gz" 2
+    cp "$from/usir-server-$release.tar.gz" "$tmp/pkg.tar.gz"
+  fi
+  got=$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)
+  [ "$got" = "$want" ] || die "代码包的 SHA-256 和清单不符，没有安装"
+  src=$tmp/src
+  mkdir "$src"
+  tar -xzf "$tmp/pkg.tar.gz" -C "$src" --strip-components=1 || die "代码包解不开"
+  say "装的是签名核对过的第 $release 版"
+  USIR_SIGNED_MANIFEST=$tmp/signed-release.json USIR_SOURCE_REVISION=$(release_hex "$m" commit) \
+    USIR_SOURCE_TMP=$tmp exec bash "$src/server/deploy/install.sh" "$@"
+}
+
 if ! in_source_tree; then
+  [ -z "${USIR_SOURCE_TMP:-}" ] || die "下载的代码包里缺文件，装不了（这是程序的问题，不是你的）"
   bootstrap "$@"
 fi
 if [ -n "${USIR_SOURCE_TMP:-}" ]; then
@@ -351,7 +427,7 @@ parse_args() {
         SMS_TOKEN_FILE=$2
         shift 2
         ;;
-      --ref)
+      --ref | --from)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         shift 2
         ;;
@@ -2159,6 +2235,17 @@ new_secrets_summary() {
   echo "  以前的备份里都是旧的密钥。现在就做一个新的：$HOME_DIR/bin/backup"
 }
 
+# Keeps the signed release manifest this install was checked against, where the website
+# reads the version and install.sh's SHA-256 (ADR 0022; WP10 bin/publish-site). An unsigned
+# install (--ref, or main before there are keys) keeps none and clears a stale one.
+persist_release() {
+  if [ -n "${USIR_SIGNED_MANIFEST:-}" ] && [ -f "$USIR_SIGNED_MANIFEST" ]; then
+    install -m 0644 "$USIR_SIGNED_MANIFEST" "$HOME_DIR/signed-release.json"
+  else
+    rm -f "$HOME_DIR/signed-release.json"
+  fi
+}
+
 main() {
   parse_args "$@"
   if [ "$CHECK_ONLY" = 1 ]; then
@@ -2202,6 +2289,7 @@ main() {
   write_site_config
   write_env
   write_admin_command
+  persist_release
   if [ -n "$RESTORE_FILE" ]; then
     restore_database
   fi

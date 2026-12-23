@@ -9,6 +9,7 @@ install.sh need only agree on accept/reject; the exact reason is the module's to
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -50,3 +51,79 @@ def test_install_sh_agrees_with_the_module(case: dict[str, Any]) -> None:
         assert accepts(case["text"], case["trusted"]), "should be accepted"
     else:
         assert not accepts(case["text"], case["trusted"]), f"should be refused ({case['error']})"
+
+
+SIGNED = next(case for case in VECTORS["read"] if case["id"] == "signed")
+
+
+def test_fields_are_read_from_a_verified_manifest() -> None:
+    result = bash(
+        "install.sh",
+        ("release_int", "release_hex"),
+        'm=$(cat)\nprintf "%s %s %s" "$(release_int "$m" release)"'
+        ' "$(release_hex "$m" archive_sha256)" "$(release_hex "$m" commit)"',
+        stdin=SIGNED["text"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"{SIGNED['manifest']['release']} {SIGNED['manifest']['archive_sha256']}"
+        f" {SIGNED['manifest']['commit']}"
+    )
+
+
+def test_persist_release_keeps_the_signed_manifest(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    manifest = tmp_path / "m.json"
+    manifest.write_text('{"release":7}\n', encoding="utf-8")
+    result = bash(
+        "install.sh",
+        ("persist_release",),
+        "persist_release",
+        env={"HOME_DIR": str(home), "USIR_SIGNED_MANIFEST": str(manifest)},
+    )
+    assert result.returncode == 0, result.stderr
+    saved = home / "signed-release.json"
+    assert saved.read_text(encoding="utf-8") == '{"release":7}\n'
+    assert oct(saved.stat().st_mode)[-3:] == "644"
+
+
+def test_persist_release_clears_a_stale_one_when_unsigned(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "signed-release.json").write_text("old", encoding="utf-8")
+    result = bash(
+        "install.sh", ("persist_release",), "persist_release", env={"HOME_DIR": str(home)}
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (home / "signed-release.json").exists()
+
+
+def _route(options: str, keys: tuple[str, ...]) -> str:
+    keyarr = " ".join(f"'{key}'" for key in keys)
+    result = bash(
+        "install.sh",
+        ("bootstrap",),
+        f"RELEASE_KEYS=({keyarr})\n"
+        'bootstrap_ref() { echo "ref $1"; exit 0; }\n'
+        'bootstrap_signed() { echo "signed [$1]"; exit 0; }\n'
+        f"bootstrap {options}",
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_without_keys_or_options_it_installs_main() -> None:
+    assert _route("--domain x", ()) == "ref main"
+
+
+def test_with_keys_it_installs_the_signed_release() -> None:
+    assert _route("--domain x", ("key",)) == "signed []"
+
+
+def test_from_forces_a_signed_install_even_without_keys_here() -> None:
+    assert _route("--from /tmp/rel", ()) == "signed [/tmp/rel]"
+
+
+def test_ref_installs_an_unsigned_version() -> None:
+    assert _route("--ref abc123", ("key",)) == "ref abc123"
