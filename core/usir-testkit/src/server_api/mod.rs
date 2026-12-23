@@ -420,12 +420,12 @@ impl FakeServer {
     /// needs a moment for them, too. They are logged out once it is not slow
     /// any more.
     pub fn set_slow_to_log_out(&self, slow: bool) {
-        let to_log_out = {
-            let mut state = self.lock();
-            let after = slow.then(|| state.to_log_out.take().unwrap_or_default());
-            std::mem::replace(&mut state.to_log_out, after)
-        };
-        for (user, device) in to_log_out.into_iter().flatten().filter(|_| !slow) {
+        if slow {
+            self.lock().to_log_out.get_or_insert_default();
+            return;
+        }
+        let waiting = self.lock().to_log_out.take();
+        for (user, device) in waiting.into_iter().flatten() {
             self.matrix.leave_account_to(&user, &device);
         }
     }

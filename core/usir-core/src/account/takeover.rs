@@ -140,9 +140,9 @@ impl Inner {
     /// more. Either a word that it is done has arrived, whose answer was lost
     /// or is still on its way, or the takeover has come to nothing. Answers
     /// whether the account is on this phone; `None` when that is not settled
-    /// yet. The server ends a takeover first, and then logs out whoever has
-    /// lost: this phone can be one of them for as long as another one is
-    /// there, and is not before the server says so.
+    /// yet: the server ends a takeover first and then logs out whoever has
+    /// lost, and as long as this phone and another one are there, that can be
+    /// either.
     async fn takeover_is_over(self: &Arc<Self>, login: &Login) -> Result<Option<bool>> {
         match self.is_alone(login, &[]).await {
             Ok(true) => return Ok(Some(self.takeover_is_done(login).await)),
