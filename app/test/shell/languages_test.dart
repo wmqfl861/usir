@@ -30,4 +30,8 @@ void main() {
       expect(chooseLocale(preferred), expected, reason: '$preferred');
     }
   });
+
+  test('its languages have tags for the servers', () {
+    expect(supportedLocales.map(languageTag), ['zh-Hans', 'en']);
+  });
 }

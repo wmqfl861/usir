@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:clock/clock.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/chats.dart';
+import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/conversation.dart';
+import '../../core_api/generated/api/error.dart';
+import '../../design/design.dart';
+import '../common/common.dart';
+import 'l10n/conversation_localizations.dart';
+
+/// Puts an error into words.
+typedef DescribeError = String Function(BuildContext context, UsirError error);
+
+/// How the messages of a private chat travel, with the same words and icons
+/// everywhere. Null stands for one that waits on this phone.
+extension MessagePathTexts on MessagePath? {
+  /// In a word.
+  String label(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return switch (this) {
+      MessagePath.direct => texts.conversationDirect,
+      MessagePath.relayed => texts.conversationRelayed,
+      MessagePath.server => texts.conversationViaServer,
+      null => texts.conversationWaiting,
+    };
+  }
+
+  /// As a picture beside the word.
+  IconData get icon => switch (this) {
+    MessagePath.direct => Icons.bolt,
+    MessagePath.relayed => Icons.swap_horiz,
+    MessagePath.server => Icons.cloud_outlined,
+    null => Icons.schedule,
+  };
+}
+
+/// How far a message of the user is, with the same words and icons
+/// everywhere.
+extension SendStateTexts on SendState {
+  /// In a word.
+  String label(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return switch (this) {
+      SendState_Sending() => texts.conversationSending,
+      SendState_Waiting() => texts.conversationWaiting,
+      SendState_AsksForServer() => texts.conversationAsks,
+      SendState_Sent() => texts.conversationSent,
+      SendState_Delivered() => texts.conversationDelivered,
+      SendState_NotReceived() => texts.conversationNotReceived,
+      SendState_Failed() => texts.conversationFailed,
+    };
+  }
+
+  /// As a picture beside the word.
+  IconData get icon => switch (this) {
+    SendState_Sending() => Icons.arrow_upward,
+    SendState_Waiting() => Icons.schedule,
+    SendState_AsksForServer() => Icons.help_outline,
+    SendState_Sent() => Icons.check,
+    SendState_Delivered() => Icons.done_all,
+    SendState_NotReceived() => Icons.undo,
+    SendState_Failed() => Icons.error_outline,
+  };
+
+  /// What stands out: it needs the user, or did not arrive.
+  Tone? get tone => switch (this) {
+    SendState_AsksForServer() || SendState_NotReceived() => Tone.warning,
+    SendState_Failed() => Tone.danger,
+    _ => null,
+  };
+
+  /// Why it has not arrived, and what comes next; `null` when there is
+  /// nothing to say. [describe] puts an error into words.
+  String? explanation(BuildContext context, DescribeError describe) {
+    final texts = ConversationLocalizations.of(context);
+    return switch (this) {
+      SendState_Waiting(:final reason) => switch (reason) {
+        WaitReason.network => texts.conversationWaitsForNetwork,
+        WaitReason.myChoice => texts.conversationWaitsByMyChoice,
+        WaitReason.peerChoice => texts.conversationWaitsByPeerChoice,
+        WaitReason.bothChoices => texts.conversationWaitsByBothChoices,
+        WaitReason.peerChoiceUnknown => texts.conversationWaitsForPeerChoice,
+        WaitReason.peerIdentity => texts.conversationWaitsForIdentity,
+        WaitReason.fromBackup => texts.conversationWaitsFromBackup,
+      },
+      SendState_AsksForServer() => texts.conversationAsksText,
+      SendState_NotReceived() => texts.conversationNotReceivedText,
+      SendState_Failed(:final error) => describe(context, error),
+      SendState_Sending() || SendState_Sent() || SendState_Delivered() => null,
+    };
+  }
+}
+
+/// [text] without line breaks and wide gaps, for a row that shows its start.
+String oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// A message on one line: the start of its [text], or a word for what it is.
+String messageOnOneLine(BuildContext context, PreviewKind kind, String? text) {
+  final texts = ConversationLocalizations.of(context);
+  final start = oneLine(text ?? '');
+  return switch (kind) {
+    PreviewKind.text => start,
+    PreviewKind.image => texts.conversationImage,
+    PreviewKind.voice => texts.conversationVoice,
+    PreviewKind.video => texts.conversationVideo,
+    PreviewKind.file => texts.conversationFile(start).trim(),
+    PreviewKind.recalled => texts.conversationRecalled,
+    PreviewKind.unknown => texts.conversationUnknownKind,
+  };
+}
+
+/// What a message says, on one line.
+String contentOnOneLine(BuildContext context, MessageContent content) {
+  final (kind, text) = switch (content) {
+    MessageContent_Text(:final text) => (PreviewKind.text, text),
+    MessageContent_Image() => (PreviewKind.image, null),
+    MessageContent_Voice() => (PreviewKind.voice, null),
+    MessageContent_File(:final file) => (PreviewKind.file, file.name),
+    MessageContent_Recalled() => (PreviewKind.recalled, null),
+    _ => (PreviewKind.unknown, null),
+  };
+  return messageOnOneLine(context, kind, text);
+}
+
+/// What the app calls somebody else who sent a message. Names come from
+/// other phones; one of spaces is none.
+String nameOfSender(
+  BuildContext context,
+  String? name, {
+  required bool inChannel,
+}) {
+  if (name != null && name.trim().isNotEmpty) return name;
+  final texts = ConversationLocalizations.of(context);
+  return inChannel ? texts.conversationNameless : texts.conversationPeer;
+}
+
+/// The line in place of a message that was taken back. [name] is the name of
+/// its sender in a channel, `null` in a private chat.
+String recalledText(
+  BuildContext context,
+  RecalledBy by, {
+  required bool outgoing,
+  required String? name,
+}) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (by) {
+    RecalledBy.sender when outgoing => texts.conversationRecalledOwn,
+    RecalledBy.sender when name == null => texts.conversationRecalledPeer,
+    RecalledBy.sender => texts.conversationRecalledBy(name!),
+    RecalledBy.admin when outgoing => texts.conversationDeletedOwn,
+    RecalledBy.admin => texts.conversationDeletedByAdmin,
+    RecalledBy.operator_ => texts.conversationDeletedByOperator,
+  };
+}
+
+/// The line about something that happened in a conversation.
+String noteText(BuildContext context, TimelineNote note) {
+  final texts = ConversationLocalizations.of(context);
+  switch (note) {
+    case TimelineNote_ChatStarted():
+      return texts.conversationChatStarted;
+    case TimelineNote_PeerLeft():
+      return texts.conversationPeerLeft;
+    case TimelineNote_PeerConfirmed():
+      return texts.conversationPeerConfirmed;
+    case TimelineNote_Member(:final name, :final change, :final byOperator):
+      final who = name == null || name.trim().isEmpty
+          ? texts.conversationSomebody
+          : name;
+      final what = switch (change) {
+        MemberChange.joined => texts.conversationMemberJoined(who),
+        MemberChange.left => texts.conversationMemberLeft(who),
+        MemberChange.removed => texts.conversationMemberRemoved(who),
+        MemberChange.banned => texts.conversationMemberBanned(who),
+      };
+      return byOperator ? texts.conversationByOperator(what) : what;
+    case TimelineNote_ChannelRenamed(:final name):
+      return texts.conversationChannelRenamed(name);
+    case TimelineNote_Encrypted():
+      return texts.conversationEncrypted;
+  }
+}
+
+/// The line above the first message there is.
+String historyStartText(BuildContext context, HistoryStart start) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (start) {
+    HistoryStart_Beginning() => texts.conversationBeginning,
+    HistoryStart_Deleted() => texts.conversationHistoryDeleted,
+    HistoryStart_Joined(:final reason) => switch (reason) {
+      SinceJoinedReason.historyOff => texts.conversationHistoryOff,
+      SinceJoinedReason.withoutHistoryKeys =>
+        texts.conversationHistoryWithoutKeys,
+    },
+    HistoryStart_Archive() => texts.conversationArchiveStart,
+  };
+}
+
+/// Why the user cannot write in a conversation. What a private chat knows
+/// better, its page says itself.
+String noSendText(BuildContext context, NoSendReason reason) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (reason) {
+    NoSendReason_AdminsOnly() => texts.conversationAdminsOnly,
+    NoSendReason_MutedAll() => texts.conversationMutedAll,
+    NoSendReason_Muted(:final untilMs) => texts.conversationMuted(
+      fullTime(context, DateTime.fromMillisecondsSinceEpoch(untilMs)),
+    ),
+    NoSendReason_NotInChannel() => texts.conversationNotInChannel,
+    NoSendReason_AccountReadOnly() => texts.conversationReadOnly,
+    NoSendReason_Archive() => texts.conversationArchive,
+    NoSendReason_ChatNotActive() ||
+    NoSendReason_PeerBlocked() ||
+    NoSendReason_ChatAlert() => texts.conversationClosed,
+  };
+}
+
+/// The line above the first message of a [day].
+String dayText(BuildContext context, DateTime day) =>
+    DateUtils.isSameDay(day, clock.now())
+    ? ConversationLocalizations.of(context).conversationToday
+    : listTime(context, day);

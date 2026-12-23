@@ -160,4 +160,8 @@ class CommonLocalizationsEn extends CommonLocalizations {
   @override
   String get commonErrorArchiveBusy =>
       'The message history was in use, and nothing was saved. Try again.';
+
+  @override
+  String get commonNoBrowser =>
+      'No app on this phone opens web pages. Open this address on another device';
 }

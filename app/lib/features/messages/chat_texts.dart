@@ -3,10 +3,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
+import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../common/common.dart';
+import '../conversation/message_texts.dart';
 import 'l10n/messages_localizations.dart';
 
 /// The core library's error codes of private chats
@@ -95,49 +97,19 @@ class ChatAvatar extends StatelessWidget {
   );
 }
 
-/// How the messages of a private chat travel, with the same words and icons
-/// everywhere. Null stands for one that waits on this phone.
-extension MessagePathTexts on MessagePath? {
-  /// In a word.
-  String label(BuildContext context) {
-    final texts = MessagesLocalizations.of(context);
-    return switch (this) {
-      MessagePath.direct => texts.messagesDirect,
-      MessagePath.relayed => texts.messagesRelayed,
-      MessagePath.server => texts.messagesViaServer,
-      null => texts.messagesWaiting,
-    };
-  }
-
-  /// As a picture beside the word.
-  IconData get icon => switch (this) {
-    MessagePath.direct => Icons.bolt,
-    MessagePath.relayed => Icons.swap_horiz,
-    MessagePath.server => Icons.cloud_outlined,
-    null => Icons.schedule,
-  };
-}
-
-/// [text] without line breaks and wide gaps, for a row that shows its start.
-String oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
-
 /// The latest message of a chat, on one line.
 String previewText(BuildContext context, ChatPreview preview) {
-  final texts = MessagesLocalizations.of(context);
-  final text = oneLine(preview.text ?? '');
-  final what = switch (preview.kind) {
-    PreviewKind.text => text,
-    PreviewKind.image => texts.messagesImage,
-    PreviewKind.voice => texts.messagesVoice,
-    PreviewKind.video => texts.messagesVideo,
-    PreviewKind.file => texts.messagesFile(text).trim(),
-    PreviewKind.recalled =>
-      preview.outgoing ? texts.messagesRecalledOwn : texts.messagesRecalledPeer,
-    PreviewKind.unknown => texts.messagesUnknownKind,
-  };
-  return preview.outgoing && preview.kind != PreviewKind.recalled
-      ? texts.messagesOwn(what)
-      : what;
+  final outgoing = preview.outgoing;
+  if (preview.kind == PreviewKind.recalled) {
+    return recalledText(
+      context,
+      RecalledBy.sender,
+      outgoing: outgoing,
+      name: null,
+    );
+  }
+  final what = messageOnOneLine(context, preview.kind, preview.text);
+  return outgoing ? MessagesLocalizations.of(context).messagesOwn(what) : what;
 }
 
 /// What the app says about something that is wrong with the safety of a
@@ -168,6 +140,15 @@ extension ChatAlertTexts on ChatAlert {
       ChatAlert.peerUnconfirmed => texts.messagesPeerUnconfirmedText,
     };
   }
+
+  /// Whether nothing goes to the peer before the user has dealt with it.
+  bool get stopsSending => switch (this) {
+    ChatAlert.extraAccount || ChatAlert.identityUpdating => false,
+    ChatAlert.identityChanged ||
+    ChatAlert.identityRefused ||
+    ChatAlert.peerChoiceNeeded ||
+    ChatAlert.peerUnconfirmed => true,
+  };
 
   /// How serious it is. "They are updating" passes by itself.
   Tone get tone => switch (this) {

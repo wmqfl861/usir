@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'account_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class AccountLocalizationsEn extends AccountLocalizations {
+  AccountLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get accountSlogan => 'Open-source communities and private chats';
+
+  @override
+  String get accountServer => 'Server';
+
+  @override
+  String get accountServerOfficial => 'Official server';
+
+  @override
+  String get accountServerOwn => 'Self-hosted server';
+
+  @override
+  String get accountOneWay =>
+      'If you have no account yet, this makes one. If you have one, it logs you in.';
+
+  @override
+  String get accountWithEmail => 'Continue with email';
+
+  @override
+  String get accountWithPhone => 'Continue with phone number';
+
+  @override
+  String get accountOnlyLogIn =>
+      'This server takes no new accounts right now. You can log in to an account you have.';
+
+  @override
+  String accountOnlyLogInWith(String ways) {
+    return '$ways: only to log in to an account you have, not to make a new one.';
+  }
+
+  @override
+  String get accountTerms =>
+      'By continuing you agree to the rules of use and confirm that you have read the privacy notice.';
+
+  @override
+  String get accountRules => 'Rules of use';
+
+  @override
+  String get accountPrivacy => 'Privacy notice';
+
+  @override
+  String get accountTakeoverEnded =>
+      'Your last login was not completed and has been cancelled. Your account is still on the other phone, and nothing changed there.';
+
+  @override
+  String get accountMethodEmail => 'Email';
+
+  @override
+  String get accountMethodPhone => 'Phone number';
+
+  @override
+  String get accountMethodGoogle => 'Google account';
+
+  @override
+  String get accountMethodApple => 'Apple account';
+
+  @override
+  String get accountMethodKey => 'Key identity';
+
+  @override
+  String get accountListComma => ', ';
+
+  @override
+  String get accountServerHeading => 'Choose a server';
+
+  @override
+  String get accountServerIntro =>
+      'Your account lives on one server and can’t move to another later. People on different U社 servers can chat with each other and join each other’s communities.';
+
+  @override
+  String get accountServerOwnHint =>
+      'Run by a community’s owner or another person';
+
+  @override
+  String get accountServerName => 'Server name';
+
+  @override
+  String get accountServerNameHelper =>
+      'Ask its operator, for example chat.example.org';
+
+  @override
+  String get accountServerUse => 'Use this server';
+
+  @override
+  String get accountServerTrust =>
+      'Only use a server run by someone you trust. Its operator can’t read encrypted chats, but does see which communities you are in, who you are in contact with, when you send and receive messages, and your IP address.';
+
+  @override
+  String get accountServerSignUp => 'Sign up with';
+
+  @override
+  String get accountServerNoSignUp => 'No new accounts';
+
+  @override
+  String get accountServerInvite => 'New accounts';
+
+  @override
+  String get accountServerInviteNeeded => 'Need an invite code';
+
+  @override
+  String get accountServerInviteFree => 'Need no invite code';
+
+  @override
+  String get accountServerPrivateDays =>
+      'Private messages stay on the server for';
+
+  @override
+  String get accountServerCommunityDays =>
+      'Community messages stay on the server for';
+
+  @override
+  String accountServerCommunityDaysHint(int min, int max) {
+    return 'By default. The owner can choose $min to $max days';
+  }
+
+  @override
+  String accountDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get accountServerRelay => 'Hide IP';
+
+  @override
+  String get accountServerRelayYes => 'Available';
+
+  @override
+  String get accountServerRelayNo => 'Not available: it has no relay';
+
+  @override
+  String get accountServerVersion => 'Server software version';
+
+  @override
+  String get accountAnnouncements => 'Server announcements';
+
+  @override
+  String get accountAnnouncementsNone => 'No announcements right now';
+
+  @override
+  String get accountEmailHeading => 'Your email address';
+
+  @override
+  String get accountEmailIntro =>
+      'You’ll get a 6-digit code there. The server doesn’t keep the address itself, only a value computed from it that finds your account when you log in. Other users can’t see your address.';
+
+  @override
+  String get accountEmailLabel => 'Email address';
+
+  @override
+  String get accountPhoneHeading => 'Your phone number';
+
+  @override
+  String get accountPhoneIntro =>
+      'You’ll get a 6-digit code by text message. The server doesn’t keep the number itself, only a value computed from it that finds your account when you log in. Other users can’t see your number.';
+
+  @override
+  String get accountPhoneLabel => 'Phone number with country code';
+
+  @override
+  String get accountPhoneRealName =>
+      'Phone numbers from mainland China are registered with the carrier under your real name, so they can be traced to you. If you want to stay anonymous, use an email address or a key identity instead.';
+
+  @override
+  String get accountInviteLabel => 'Invite code';
+
+  @override
+  String accountInviteHelper(String server) {
+    return 'Needed for a new account; ask the operator of $server. Leave it empty if you have an account';
+  }
+
+  @override
+  String get accountSendCode => 'Send code';
+
+  @override
+  String get accountHumanCheck => 'Checking that you’re not a robot';
+
+  @override
+  String get accountCodeHeading => 'Enter the code';
+
+  @override
+  String accountCodeIntro(String address, int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '1 minute',
+    );
+    return 'We sent it to $address. It’s valid for $_temp0.';
+  }
+
+  @override
+  String get accountCodeLabel => '6 digits';
+
+  @override
+  String get accountCodeResend => 'Send another code';
+
+  @override
+  String accountCodeResendIn(String wait) {
+    return 'Send another code in $wait';
+  }
+
+  @override
+  String get accountCodeResent => 'Another code is on its way';
+
+  @override
+  String get accountCodeNone =>
+      'No email? Look in your spam folder, and check that the address is right.';
+
+  @override
+  String get accountCodeNoneSms =>
+      'No text message? Check that the number is right and that you have reception.';
+
+  @override
+  String get accountGuardHeading => 'Enter the login passphrase';
+
+  @override
+  String get accountGuardIntro =>
+      'The code is right. This account has a login passphrase, which a login on a new phone needs, too.';
+
+  @override
+  String get accountGuardLabel => 'Login passphrase';
+
+  @override
+  String get accountGuardForgot => 'Forgot the passphrase?';
+
+  @override
+  String accountGuardForgotText(String server) {
+    return 'If another phone is still logged in to this account, open “Account and backup” under “Me” there: with a code you can change the passphrase or turn it off.\n\nIf you have no such phone, contact the operator of $server. Once they have made sure that it’s you, they can turn the passphrase off. There is no automatic way.';
+  }
+
+  @override
+  String get accountLogIn => 'Log in';
+
+  @override
+  String get accountErrorNotServerName =>
+      'This isn’t a server name. Enter the name you got from the operator, such as chat.example.org, not the address of a web page.';
+
+  @override
+  String accountErrorServerUnreachable(String server) {
+    return 'Can’t reach $server. Check the name, then your connection.';
+  }
+
+  @override
+  String accountErrorServerUnsupported(String server) {
+    return '$server is not a U社 server, or this app can’t use its version.';
+  }
+
+  @override
+  String accountErrorServerMismatch(String server) {
+    return '$server calls itself by another name, so the app went no further. Check the server name with the operator.';
+  }
+
+  @override
+  String get accountErrorEmailInvalid =>
+      'This isn’t a complete email address. Check it.';
+
+  @override
+  String get accountErrorPhoneInvalid =>
+      'This number can’t get text messages. Write it with its country code, such as +86 138 0013 8000. Landlines don’t work.';
+
+  @override
+  String accountErrorMethodDisabled(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': 'an email address',
+      'phone': 'a phone number',
+      'google': 'a Google account',
+      'apple': 'an Apple account',
+      'key': 'a key identity',
+      'other': 'this',
+    });
+    return 'This server no longer takes logins with $_temp0. Go back and choose another way.';
+  }
+
+  @override
+  String accountErrorNoSignUp(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': 'email address',
+      'phone': 'phone number',
+      'google': 'Google account',
+      'apple': 'Apple account',
+      'other': 'login',
+    });
+    return 'There is no account with this $_temp0 on this server, and it takes no new ones this way right now. Go back and choose another way, or another server.';
+  }
+
+  @override
+  String accountErrorInviteRequired(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': 'email address',
+      'phone': 'phone number',
+      'google': 'Google account',
+      'apple': 'Apple account',
+      'other': 'login',
+    });
+    return 'There is no account with this $_temp0 on this server yet, and a new one needs an invite code. Go back and enter it.';
+  }
+
+  @override
+  String get accountErrorInviteInvalid =>
+      'This invite code doesn’t work: it’s mistyped, expired or used up. If you have an account, leave it empty.';
+
+  @override
+  String get accountErrorTooManyCodes =>
+      'Too many codes were sent. Try again later.';
+
+  @override
+  String accountErrorTooManyCodesWait(String wait) {
+    return 'Too many codes were sent. Try again in $wait.';
+  }
+
+  @override
+  String get accountErrorDelivery =>
+      'The code couldn’t be sent. Try again in a while, or go back and choose another way.';
+
+  @override
+  String get accountErrorCodeInvalid =>
+      'That code isn’t right. Check it and try again';
+
+  @override
+  String get accountErrorCodeExpired =>
+      'This code can’t be used any more: it’s too old, or was wrong too often. Send another one.';
+
+  @override
+  String get accountErrorGuardInvalid =>
+      'That passphrase isn’t right. Try again';
+
+  @override
+  String accountErrorGuardWait(String wait) {
+    return 'That passphrase isn’t right, and there were too many wrong ones. Try again in $wait. Until then not even the right one works.';
+  }
+
+  @override
+  String get accountErrorDeleted =>
+      'This account was deleted. Nobody can log in to it any more.';
+
+  @override
+  String get accountErrorOtherAccount =>
+      'That was the login of another account, and nothing changed on this phone. Log in to the account you had here.';
+
+  @override
+  String get accountTakeoverHeading => 'Your account is on another phone';
+
+  @override
+  String get accountTakeoverIntro =>
+      'An account is used on one phone at a time. Once you start using it here, the other phone is logged out, and the messages on it can’t be brought over any more.';
+
+  @override
+  String get accountTakeoverGo => 'Start without the messages';
+
+  @override
+  String get accountTakeoverGoTitle => 'Start without the messages?';
+
+  @override
+  String get accountTakeoverGoText =>
+      'The other phone is logged out at once. The messages on it stay there, to read and to export, but they can’t come straight to this phone any more.';
+
+  @override
+  String get accountTakeoverStop => 'Cancel the login';
+
+  @override
+  String get accountArchiveHeading => 'Can’t open the messages on this phone';
+
+  @override
+  String get accountArchiveKeyMissing =>
+      'The key that opens them is gone, most often because the files were copied from another phone. Nobody can open these any more. If you still have that other phone, the messages on it are fine.';
+
+  @override
+  String get accountArchiveDamaged => 'The file is damaged and can’t be read.';
+
+  @override
+  String get accountArchiveTooNew =>
+      'A newer version of the app wrote them, and this version can’t open them. Update the app. Nothing was changed or deleted.';
+
+  @override
+  String get accountArchiveStartOver => 'Start over';
+
+  @override
+  String get accountArchiveStartOverHint =>
+      'Starting over deletes these messages and the account’s data from this phone. Then you can log in again. With a backup file or a recovery key you can get your messages back after that.';
+
+  @override
+  String get accountArchiveStartOverTitle => 'Delete these messages?';
+
+  @override
+  String get accountArchiveStartOverKey =>
+      'An account with a key identity needs its 12 words or its key file to log in again. Without either, the account is lost.';
+
+  @override
+  String get accountNewHeading => 'Your new account is ready';
+
+  @override
+  String get accountNewIntro =>
+      'Nothing about your email address or phone number is in the account. Others can’t see what you signed up with.';
+
+  @override
+  String get accountNewUnexpected =>
+      'Did you want to get into an account you had? Then the email address, phone number or server was another one last time. You can log out under “Me” and log in again with the right one.';
+
+  @override
+  String get accountNewGo => 'Start';
+
+  @override
+  String get accountWithKey => 'Continue with a key identity';
+}

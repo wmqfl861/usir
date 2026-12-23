@@ -25,6 +25,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationBeginning => 'The conversation begins here';
 
   @override
+  String get conversationEmpty => 'No messages yet';
+
+  @override
   String get conversationHistoryDeleted =>
       'Older messages are past the retention period and gone from the server';
 
@@ -258,6 +261,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationAllow => 'Allow this one';
 
   @override
+  String get conversationAllowServer => 'Let this one go via the server';
+
+  @override
   String get conversationKeepWaiting => 'Keep waiting';
 
   @override
@@ -273,6 +279,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationImageFailed =>
       'The image did not load. Tap to try again';
+
+  @override
+  String get conversationImageBroken => 'This image cannot be opened';
 
   @override
   String get conversationImageGone => 'The image is gone';
@@ -325,6 +334,24 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationBackspace => 'Delete';
 
   @override
+  String get conversationEmojiFaces => 'Faces and hands';
+
+  @override
+  String get conversationEmojiNature => 'Animals and nature';
+
+  @override
+  String get conversationEmojiFood => 'Food and drink';
+
+  @override
+  String get conversationEmojiActivity => 'Activities and travel';
+
+  @override
+  String get conversationEmojiObjects => 'Objects';
+
+  @override
+  String get conversationEmojiSymbols => 'Symbols';
+
+  @override
   String conversationTooLong(int max, int over) {
     return 'At most $max characters. This is $over too many.';
   }
@@ -335,10 +362,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
-  String get conversationReplyToPeer => 'Reply';
+  String get conversationReplyToSelf => 'Reply to yourself';
 
   @override
-  String get conversationReplyToSelf => 'Reply to yourself';
+  String get conversationReplyToUnknown => 'Reply to a message';
 
   @override
   String get conversationReplyCancel => 'Remove the quote';

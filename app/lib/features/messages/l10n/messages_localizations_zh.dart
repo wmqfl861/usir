@@ -41,44 +41,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   }
 
   @override
-  String get messagesDirect => '直连';
-
-  @override
-  String get messagesRelayed => '经中继';
-
-  @override
-  String get messagesViaServer => '经服务器';
-
-  @override
-  String get messagesWaiting => '待发送';
-
-  @override
   String messagesOwn(String text) {
     return '我：$text';
   }
-
-  @override
-  String get messagesImage => '[图片]';
-
-  @override
-  String get messagesVoice => '[语音]';
-
-  @override
-  String get messagesVideo => '[视频]';
-
-  @override
-  String messagesFile(String name) {
-    return '[文件] $name';
-  }
-
-  @override
-  String get messagesRecalledOwn => '你撤回了一条消息';
-
-  @override
-  String get messagesRecalledPeer => '对方撤回了一条消息';
-
-  @override
-  String get messagesUnknownKind => '[更新 App 之后才能看]';
 
   @override
   String get messagesRequested => '请求已发出，等对方接受';
@@ -96,6 +61,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesExtraAccount => '多出了一个别的账号';
 
   @override
+  String messagesExtraAccountNamed(String account) {
+    return '服务器把别的账号加进了这段私聊：$account。它读不到你们的消息。';
+  }
+
+  @override
   String get messagesExtraAccountText =>
       '只有服务器能把别的账号加进来。它读不到你们的消息，它发的内容也不会显示。你们可以照常聊天。';
 
@@ -107,11 +77,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
       '对方可能换了手机，或者重置了加密，也可能有人在冒充。最好先当面或者打电话问一问，不要在这个聊天里问。确认之前，什么都不会发给对方。';
 
   @override
-  String get messagesIdentityUpdating => '对方正在更新，暂时不能发送';
+  String get messagesIdentityUpdating => '对方正在更换密钥，消息会晚一点发出';
 
   @override
   String get messagesIdentityUpdatingText =>
-      '对方正在更换身份密钥，一般几秒钟就好。这期间什么都不会发给对方，好了会自己恢复，不用你做什么。';
+      '对方正在更换身份密钥，一般几秒钟就好。这期间你发的消息先留在手机上，好了会自己发出，不用你做什么。';
 
   @override
   String get messagesIdentityRefused => '对方的身份没有通过核对，不能发送';
@@ -328,6 +298,12 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesAccountId => '账号 ID';
+
+  @override
+  String get messagesMute => '免打扰';
+
+  @override
+  String get messagesMuteText => '有新消息时不提醒，未读数照常显示。';
 
   @override
   String get messagesDelivery => '消息怎么送达';

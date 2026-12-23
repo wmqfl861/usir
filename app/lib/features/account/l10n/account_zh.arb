@@ -1,0 +1,517 @@
+{
+  "@@locale": "zh",
+  "accountSlogan": "开源的社群和私聊",
+  "@accountSlogan": {
+    "description": "One line about the app below its name on the first page."
+  },
+  "accountServer": "服务器",
+  "@accountServer": {
+    "description": "Title of the row with the server the user signs up or logs in on."
+  },
+  "accountServerOfficial": "官方服务器",
+  "@accountServerOfficial": {
+    "description": "Says that the chosen server is the one of the makers of the app."
+  },
+  "accountServerOwn": "自建服务器",
+  "@accountServerOwn": {
+    "description": "Says that the chosen server is run by somebody else than the makers of the app."
+  },
+  "accountOneWay": "没有账号会自动注册，有账号会直接登录。",
+  "@accountOneWay": {
+    "description": "Below the ways to continue on the first page: signing up and logging in are the same."
+  },
+  "accountWithEmail": "用邮箱继续",
+  "@accountWithEmail": {
+    "description": "Button: sign up or log in with an email address."
+  },
+  "accountWithPhone": "用手机号继续",
+  "@accountWithPhone": {
+    "description": "Button: sign up or log in with a phone number."
+  },
+  "accountOnlyLogIn": "这台服务器现在只让已有账号登录，不接受新账号。",
+  "@accountOnlyLogIn": {
+    "description": "Shown on the first page when the chosen server has closed the sign-up."
+  },
+  "accountOnlyLogInWith": "{ways}：只能登录已有账号，不能注册新的。",
+  "@accountOnlyLogInWith": {
+    "description": "Shown on the first page for the ways that the chosen server takes for logging in and not for signing up.",
+    "placeholders": {
+      "ways": {
+        "type": "String",
+        "description": "Their names, such as \"Email, Phone number\"."
+      }
+    }
+  },
+  "accountTerms": "继续即表示你同意使用规则，并且看过隐私说明。",
+  "@accountTerms": {
+    "description": "At the bottom of the first page, above the links to the two texts."
+  },
+  "accountRules": "使用规则",
+  "@accountRules": {
+    "description": "Link to the rules of use on the website."
+  },
+  "accountPrivacy": "隐私说明",
+  "@accountPrivacy": {
+    "description": "Link to the privacy notice on the website."
+  },
+  "accountTakeoverEnded": "上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。",
+  "@accountTakeoverEnded": {
+    "description": "Notice on the first page after a takeover from another phone ended early."
+  },
+  "accountMethodEmail": "邮箱",
+  "@accountMethodEmail": {
+    "description": "A way to sign up and log in."
+  },
+  "accountMethodPhone": "手机号",
+  "@accountMethodPhone": {
+    "description": "A way to sign up and log in."
+  },
+  "accountMethodGoogle": "Google 账号",
+  "@accountMethodGoogle": {
+    "description": "A way to sign up and log in."
+  },
+  "accountMethodApple": "Apple 账号",
+  "@accountMethodApple": {
+    "description": "A way to sign up and log in."
+  },
+  "accountMethodKey": "密钥身份",
+  "@accountMethodKey": {
+    "description": "A way to sign up and log in: an account without any personal information, which a key on the phone stands for."
+  },
+  "accountListComma": "、",
+  "@accountListComma": {
+    "description": "Between the entries of a list in one line."
+  },
+  "accountServerHeading": "选择服务器",
+  "@accountServerHeading": {
+    "description": "Heading of the page on which the user chooses the server."
+  },
+  "accountServerIntro": "账号建在一台服务器上，以后不能换到别的服务器。不同 U社 服务器上的人可以互相聊天，也可以加入对方服务器上的社群。",
+  "@accountServerIntro": {
+    "description": "Below the heading of the page on which the user chooses the server."
+  },
+  "accountServerOwnHint": "群主或个人自己架设的",
+  "@accountServerOwnHint": {
+    "description": "Below the choice of a self-hosted server."
+  },
+  "accountServerName": "服务器名称",
+  "@accountServerName": {
+    "description": "Label of the field for the name of a self-hosted server."
+  },
+  "accountServerNameHelper": "向运营者要，例如 chat.example.org",
+  "@accountServerNameHelper": {
+    "description": "Below the field for the name of a self-hosted server."
+  },
+  "accountServerUse": "使用这台服务器",
+  "@accountServerUse": {
+    "description": "Button: chooses the server that the page shows."
+  },
+  "accountServerTrust": "只用你信得过的人运营的服务器。运营者看不到加密的聊天内容，但是看得到你加入了哪些社群、和谁联系、什么时候收发消息，还有你的 IP 地址。",
+  "@accountServerTrust": {
+    "description": "Below the name of a self-hosted server, before the user chooses it."
+  },
+  "accountServerSignUp": "注册方式",
+  "@accountServerSignUp": {
+    "description": "Row about a server: the ways to sign up there."
+  },
+  "accountServerNoSignUp": "不接受新账号",
+  "@accountServerNoSignUp": {
+    "description": "Row about a server: nobody can sign up there."
+  },
+  "accountServerInvite": "新账号",
+  "@accountServerInvite": {
+    "description": "Row about a server: whether signing up needs an invite code."
+  },
+  "accountServerInviteNeeded": "要邀请码",
+  "@accountServerInviteNeeded": {
+    "description": "Row about a server: signing up needs an invite code."
+  },
+  "accountServerInviteFree": "不要邀请码",
+  "@accountServerInviteFree": {
+    "description": "Row about a server: signing up needs no invite code."
+  },
+  "accountServerPrivateDays": "私聊消息在服务器上保留",
+  "@accountServerPrivateDays": {
+    "description": "Row about a server: for how long it keeps private messages that went through it."
+  },
+  "accountServerCommunityDays": "社群消息在服务器上保留",
+  "@accountServerCommunityDays": {
+    "description": "Row about a server: for how long it keeps the messages of a community."
+  },
+  "accountServerCommunityDaysHint": "默认值，群主可以改成 {min} 到 {max} 天",
+  "@accountServerCommunityDaysHint": {
+    "description": "Below the row about how long community messages are kept.",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "accountDays": "{count} 天",
+  "@accountDays": {
+    "description": "A number of days.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "accountServerRelay": "隐藏 IP",
+  "@accountServerRelay": {
+    "description": "Row about a server: whether private chats can hide the IP address of the user there."
+  },
+  "accountServerRelayYes": "可以用",
+  "@accountServerRelayYes": {
+    "description": "Row about a server: hiding the IP address works there."
+  },
+  "accountServerRelayNo": "不能用，没有中继",
+  "@accountServerRelayNo": {
+    "description": "Row about a server: hiding the IP address does not work there."
+  },
+  "accountServerVersion": "服务器软件的版本",
+  "@accountServerVersion": {
+    "description": "Row about a server: the version of its software."
+  },
+  "accountAnnouncements": "服务器公告",
+  "@accountAnnouncements": {
+    "description": "Title of the row and of the page with what the operator of the server announces."
+  },
+  "accountAnnouncementsNone": "目前没有公告",
+  "@accountAnnouncementsNone": {
+    "description": "Shown on the page of announcements when there are none."
+  },
+  "accountEmailHeading": "你的邮箱",
+  "@accountEmailHeading": {
+    "description": "Heading of the page that asks for the email address."
+  },
+  "accountEmailIntro": "会发一个 6 位数字的验证码到这个邮箱。服务器不保存邮箱地址本身，只保存由它算出来的一个值，用来在登录时认出账号。别的用户看不到你的邮箱。",
+  "@accountEmailIntro": {
+    "description": "Below the heading of the page that asks for the email address."
+  },
+  "accountEmailLabel": "邮箱地址",
+  "@accountEmailLabel": {
+    "description": "Label of the field for the email address."
+  },
+  "accountPhoneHeading": "你的手机号",
+  "@accountPhoneHeading": {
+    "description": "Heading of the page that asks for the phone number."
+  },
+  "accountPhoneIntro": "会用短信发一个 6 位数字的验证码到这个号码。服务器不保存号码本身，只保存由它算出来的一个值，用来在登录时认出账号。别的用户看不到你的手机号。",
+  "@accountPhoneIntro": {
+    "description": "Below the heading of the page that asks for the phone number."
+  },
+  "accountPhoneLabel": "手机号，带国家或地区代码",
+  "@accountPhoneLabel": {
+    "description": "Label of the field for the phone number."
+  },
+  "accountPhoneRealName": "中国大陆的手机号在运营商那里是实名登记的，查得到是谁的。重视匿名的话，可以改用邮箱或者密钥身份。",
+  "@accountPhoneRealName": {
+    "description": "Notice on the page that asks for the phone number when it is one of mainland China."
+  },
+  "accountInviteLabel": "邀请码",
+  "@accountInviteLabel": {
+    "description": "Label of the field for the invite code."
+  },
+  "accountInviteHelper": "注册新账号要用，向 {server} 的运营者要。已有账号的不用填",
+  "@accountInviteHelper": {
+    "description": "Below the field for the invite code.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "description": "The name of the server.",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "accountSendCode": "发送验证码",
+  "@accountSendCode": {
+    "description": "Button: sends a code to the address."
+  },
+  "accountHumanCheck": "正在做人机检查，用来挡住批量注册",
+  "@accountHumanCheck": {
+    "description": "Next to a progress bar, while the phone solves the puzzle of the server."
+  },
+  "accountCodeHeading": "输入验证码",
+  "@accountCodeHeading": {
+    "description": "Heading of the page that asks for the code."
+  },
+  "accountCodeIntro": "已经发到 {address}，{minutes} 分钟内有效。",
+  "@accountCodeIntro": {
+    "description": "Below the heading of the page that asks for the code.",
+    "placeholders": {
+      "address": {
+        "type": "String"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "accountCodeLabel": "6 位数字",
+  "@accountCodeLabel": {
+    "description": "Label of the field for the code."
+  },
+  "accountCodeResend": "重新发送",
+  "@accountCodeResend": {
+    "description": "Button: sends another code to the same address."
+  },
+  "accountCodeResendIn": "{wait}后可以重新发送",
+  "@accountCodeResendIn": {
+    "description": "On the button that sends another code, while it is too early for that.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "description": "How long, such as \"5 minutes\"."
+      }
+    }
+  },
+  "accountCodeResent": "已经发了一个新的验证码",
+  "@accountCodeResent": {
+    "description": "Shown for a moment after another code was sent."
+  },
+  "accountCodeNone": "没有收到时，看看是不是在垃圾邮件里，地址有没有写错。",
+  "@accountCodeNone": {
+    "description": "Below the code field when the code went to an email address."
+  },
+  "accountCodeNoneSms": "没有收到时，检查一下号码有没有写错，手机信号好不好。",
+  "@accountCodeNoneSms": {
+    "description": "Below the code field when the code went to a phone number."
+  },
+  "accountGuardHeading": "输入登录保护口令",
+  "@accountGuardHeading": {
+    "description": "Heading once the code is right and the account has a login passphrase."
+  },
+  "accountGuardIntro": "验证码对了。这个账号设了登录保护口令，在新手机上登录还要输入它。",
+  "@accountGuardIntro": {
+    "description": "Below the heading that asks for the login passphrase."
+  },
+  "accountGuardLabel": "登录保护口令",
+  "@accountGuardLabel": {
+    "description": "Label of the field for the login passphrase."
+  },
+  "accountGuardForgot": "忘了口令",
+  "@accountGuardForgot": {
+    "description": "Button: what to do without the login passphrase."
+  },
+  "accountGuardForgotText": "如果还有登录着这个账号的手机，在那台手机的“我的”里打开“账号与备份”，收一次验证码就能更改或者关掉口令。\n\n没有这样的手机时，联系 {server} 的运营者。运营者核实是你本人以后，可以替你关掉口令。没有自动的办法。",
+  "@accountGuardForgotText": {
+    "description": "What to do without the login passphrase.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "description": "The name of the server.",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "accountLogIn": "登录",
+  "@accountLogIn": {
+    "description": "Button: logs in with what was typed."
+  },
+  "accountErrorNotServerName": "这不是服务器名称。请填运营者给你的名称，例如 chat.example.org，不是网页的地址。",
+  "@accountErrorNotServerName": {
+    "description": "The typed text cannot be the name of a server."
+  },
+  "accountErrorServerUnreachable": "连不上 {server}。请检查名称有没有写错，再检查网络。",
+  "@accountErrorServerUnreachable": {
+    "description": "Nothing answers at the typed name.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "description": "The name of the server.",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "accountErrorServerUnsupported": "{server} 不是 U社 的服务器，或者它的版本这个 App 用不了。",
+  "@accountErrorServerUnsupported": {
+    "description": "Something answers at the typed name that the app cannot use.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "description": "The name of the server.",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "accountErrorServerMismatch": "{server} 自报的名称不是这个，App 没有继续。请向运营者核对服务器名称。",
+  "@accountErrorServerMismatch": {
+    "description": "The server gives itself another name than the typed one.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "description": "The name of the server.",
+        "example": "chat.example.org"
+      }
+    }
+  },
+  "accountErrorEmailInvalid": "这不是完整的邮箱地址，请检查。",
+  "@accountErrorEmailInvalid": {
+    "description": "The typed text is no email address."
+  },
+  "accountErrorPhoneInvalid": "这个号码收不了短信。请连国家或地区代码一起写，例如 +86 138 0013 8000。固定电话不行。",
+  "@accountErrorPhoneInvalid": {
+    "description": "The typed text is no number that can get an SMS."
+  },
+  "accountErrorMethodDisabled": "这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} key{用密钥身份} other{这样}}登录。请返回，换一种方式。",
+  "@accountErrorMethodDisabled": {
+    "description": "The server does not take this way of logging in.",
+    "placeholders": {
+      "method": {
+        "type": "String",
+        "description": "The way of logging in: email, phone, google, apple or key."
+      }
+    }
+  },
+  "accountErrorNoSignUp": "{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上没有账号，这台服务器现在也不接受这样注册。请返回，换一种方式，或者换一台服务器。",
+  "@accountErrorNoSignUp": {
+    "description": "The code is right, there is no account, and nobody can sign up this way.",
+    "placeholders": {
+      "method": {
+        "type": "String",
+        "description": "The way of logging in: email, phone, google, apple or key."
+      }
+    }
+  },
+  "accountErrorInviteRequired": "{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。",
+  "@accountErrorInviteRequired": {
+    "description": "The code is right, there is no account, and a new one needs an invite code.",
+    "placeholders": {
+      "method": {
+        "type": "String",
+        "description": "The way of logging in: email, phone, google, apple or key."
+      }
+    }
+  },
+  "accountErrorInviteInvalid": "这个邀请码用不了：写错了，过期了，或者已经用完。已有账号的可以不填。",
+  "@accountErrorInviteInvalid": {
+    "description": "The server does not take the invite code."
+  },
+  "accountErrorTooManyCodes": "验证码发得太频繁了，请稍后再试。",
+  "@accountErrorTooManyCodes": {
+    "description": "The server sends no more codes for now."
+  },
+  "accountErrorTooManyCodesWait": "验证码发得太频繁了，请 {wait}后再试。",
+  "@accountErrorTooManyCodesWait": {
+    "description": "The server sends no more codes for now, and says how long.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "description": "How long, such as \"5 minutes\"."
+      }
+    }
+  },
+  "accountErrorDelivery": "验证码没有发出去。请过一会儿再试，或者返回换一种方式。",
+  "@accountErrorDelivery": {
+    "description": "The server could not send the code."
+  },
+  "accountErrorCodeInvalid": "验证码不对，请看清楚再输一次",
+  "@accountErrorCodeInvalid": {
+    "description": "Below the code field: the code is wrong."
+  },
+  "accountErrorCodeExpired": "这个验证码不能用了：过了时间，或者错了太多次。请重新发送一个。",
+  "@accountErrorCodeExpired": {
+    "description": "The code is too old or was wrong too often."
+  },
+  "accountErrorGuardInvalid": "口令不对，请再输一次",
+  "@accountErrorGuardInvalid": {
+    "description": "Below the field for the login passphrase: it is wrong."
+  },
+  "accountErrorGuardWait": "口令不对，而且错得太多了，请 {wait}后再试。在那之前输对了也不行。",
+  "@accountErrorGuardWait": {
+    "description": "Below the field for the login passphrase: it is wrong, and cannot be tried again yet.",
+    "placeholders": {
+      "wait": {
+        "type": "String",
+        "description": "How long, such as \"5 minutes\"."
+      }
+    }
+  },
+  "accountErrorDeleted": "这个账号已经注销，不能再登录。",
+  "@accountErrorDeleted": {
+    "description": "The account was deleted."
+  },
+  "accountErrorOtherAccount": "这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。",
+  "@accountErrorOtherAccount": {
+    "description": "The login was for another account than the one on this phone."
+  },
+  "accountTakeoverHeading": "账号还在另一台手机上",
+  "@accountTakeoverHeading": {
+    "description": "Heading after a login to an account that is in use on another phone."
+  },
+  "accountTakeoverIntro": "一个账号同一时间只在一台手机上用。在这台手机上开始使用以后，那台手机会退出登录，它上面的聊天记录就不能再带过来了。",
+  "@accountTakeoverIntro": {
+    "description": "Below the heading after a login to an account that is in use on another phone."
+  },
+  "accountTakeoverGo": "不带聊天记录，直接开始用",
+  "@accountTakeoverGo": {
+    "description": "Button: ends the takeover without the messages of the other phone."
+  },
+  "accountTakeoverGoTitle": "不带聊天记录？",
+  "@accountTakeoverGoTitle": {
+    "description": "Title of the question before the takeover ends without the messages."
+  },
+  "accountTakeoverGoText": "那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。",
+  "@accountTakeoverGoText": {
+    "description": "What happens when the takeover ends without the messages."
+  },
+  "accountTakeoverStop": "取消登录",
+  "@accountTakeoverStop": {
+    "description": "Button: gives the takeover up."
+  },
+  "accountArchiveHeading": "打不开手机上的聊天记录",
+  "@accountArchiveHeading": {
+    "description": "Heading when the message history of the account cannot be opened."
+  },
+  "accountArchiveKeyMissing": "打开它的密钥不在了，常见的原因是记录从另一台手机复制过来。这份记录谁也打不开了。原来那台手机还在的话，那上面的记录是好的。",
+  "@accountArchiveKeyMissing": {
+    "description": "Why the message history cannot be opened: its key is missing."
+  },
+  "accountArchiveDamaged": "文件损坏了，读不出来。",
+  "@accountArchiveDamaged": {
+    "description": "Why the message history cannot be opened: it is damaged."
+  },
+  "accountArchiveTooNew": "它是更新版本的 App 写的，这个版本打不开。请更新 App，记录没有改动，也没有删除。",
+  "@accountArchiveTooNew": {
+    "description": "Why the message history cannot be opened: the app is too old."
+  },
+  "accountArchiveStartOver": "从头再来",
+  "@accountArchiveStartOver": {
+    "description": "Button: deletes the message history that cannot be opened."
+  },
+  "accountArchiveStartOverHint": "从头再来会删掉手机上这份打不开的记录和账号的数据，然后可以重新登录。有备份文件或者恢复密钥的，登录以后可以用来找回聊天记录。",
+  "@accountArchiveStartOverHint": {
+    "description": "What starting over does."
+  },
+  "accountArchiveStartOverTitle": "删掉这份记录？",
+  "@accountArchiveStartOverTitle": {
+    "description": "Title of the question before starting over."
+  },
+  "accountArchiveStartOverKey": "密钥身份的账号要用助记词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。",
+  "@accountArchiveStartOverKey": {
+    "description": "Added to the question before starting over: what key identities need."
+  },
+  "accountNewHeading": "账号建好了",
+  "@accountNewHeading": {
+    "description": "Heading after the login has made a new account."
+  },
+  "accountNewIntro": "账号里不含你的邮箱或手机号，别人看不到你是用什么注册的。",
+  "@accountNewIntro": {
+    "description": "Below the heading after the login has made a new account."
+  },
+  "accountNewUnexpected": "本来想登录原来的账号？那就是这次用的邮箱、手机号或者服务器和上次不一样。可以在“我的”里退出登录，再用原来的登录一次。",
+  "@accountNewUnexpected": {
+    "description": "For whoever expected to get into their old account."
+  },
+  "accountNewGo": "开始使用",
+  "@accountNewGo": {
+    "description": "Button: goes on to the app after signing up."
+  },
+  "accountWithKey": "用密钥身份继续",
+  "@accountWithKey": {
+    "description": "Button on the first page that signs up or logs in with a key identity."
+  }
+}

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Any sequence of commits gives the same answers, changes and errors in the
-//! SQLCipher archive as in the one in memory, which the other modules are
-//! tested with.
+//! Any sequence of commits and imports gives the same answers, changes and
+//! errors in the SQLCipher archive as in the one in memory, which the other
+//! modules are tested with.
 
 mod common;
 
@@ -12,8 +12,8 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::block_on;
-use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
-use usir_types::{Archive, ConversationId, EventId, MessageId, Result, RoomId, Timestamp, UserId};
+use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId};
 
 /// Few of each, so that the mutations of a case meet the same rows. The
 /// texts sort differently by byte, by code point and by locale, and have
@@ -21,7 +21,16 @@ use usir_types::{Archive, ConversationId, EventId, MessageId, Result, RoomId, Ti
 const CONVERSATIONS: [&str; 4] = ["b", "a", "Ä", "!room:hs1.usir.test"];
 const MESSAGES: [&str; 6] = ["m1", "m10", "m2", "M2", "é", "\u{10ffff}"];
 const KEYS: [&str; 9] = ["", "a", "a%", "a_", "a_b", "ab", "b", "é", "\u{10ffff}"];
-const MODULES: [&str; 3] = ["dm", "dm2", "community"];
+/// What the keys start with: kinds that backup files take along, kinds that
+/// they do not, and one that no archive takes.
+const RECORDS: [(&str, &str); 5] = [
+    ("dm", "known/"),
+    ("dm", "out/"),
+    ("community", "space/"),
+    ("community", "device/"),
+    ("dm", "no_such/"),
+];
+const SETTINGS: [&str; 3] = ["privacy.", "device.", "no_such."];
 
 fn conversation_id() -> impl Strategy<Value = ConversationId> {
     prop::sample::select(&CONVERSATIONS[..]).prop_map(ConversationId::new)
@@ -31,8 +40,18 @@ fn message_id() -> impl Strategy<Value = MessageId> {
     prop::sample::select(&MESSAGES[..]).prop_map(MessageId::new)
 }
 
-fn key() -> impl Strategy<Value = String> {
-    prop::sample::select(&KEYS[..]).prop_map(str::to_owned)
+fn setting_key() -> impl Strategy<Value = String> {
+    (prop::sample::select(&SETTINGS[..]), prop::sample::select(&KEYS[..]))
+        .prop_map(|(prefix, key)| format!("{prefix}{key}"))
+}
+
+fn record_key() -> impl Strategy<Value = (String, String)> {
+    (prop::sample::select(&RECORDS[..]), prop::sample::select(&KEYS[..]))
+        .prop_map(|((module, prefix), key)| (module.to_owned(), format!("{prefix}{key}")))
+}
+
+fn bytes() -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(any::<u8>(), 0..2)
 }
 
 fn time() -> impl Strategy<Value = Timestamp> {
@@ -92,10 +111,45 @@ fn mutation() -> impl Strategy<Value = Mutation> {
         2 => (conversation_id(), message_id())
             .prop_map(|(conversation, id)| Mutation::DeleteMessage { conversation, id }),
         2 => (conversation_id(), 0..3_u32).prop_map(|(conversation, count)| Mutation::SetUnread { conversation, count }),
-        2 => (key(), prop::option::of(json_value())).prop_map(|(key, value)| Mutation::SetSetting { key, value }),
-        4 => (prop::sample::select(&MODULES[..]), key(), prop::option::of(prop::collection::vec(any::<u8>(), 0..2)))
-            .prop_map(|(module, key, value)| Mutation::SetRecord { module: module.to_owned(), key, value }),
+        2 => (setting_key(), prop::option::of(json_value()))
+            .prop_map(|(key, value)| Mutation::SetSetting { key, value }),
+        4 => (record_key(), prop::option::of(bytes()))
+            .prop_map(|((module, key), value)| Mutation::SetRecord { module, key, value }),
     ]
+}
+
+fn row() -> impl Strategy<Value = ArchiveRow> {
+    prop_oneof![
+        2 => conversation().prop_map(ArchiveRow::Conversation),
+        4 => message().prop_map(ArchiveRow::Message),
+        1 => (conversation_id(), 0..3_u32)
+            .prop_map(|(conversation, count)| ArchiveRow::Unread { conversation, count }),
+        1 => (setting_key(), json_value()).prop_map(|(key, value)| ArchiveRow::Setting { key, value }),
+        1 => (record_key(), bytes()).prop_map(|((module, key), value)| ArchiveRow::Record { module, key, value }),
+    ]
+}
+
+/// What happens to an archive in one step.
+#[derive(Clone, Debug)]
+enum Step {
+    Commit(Vec<Mutation>),
+    Import(Vec<ArchiveRow>),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => prop::collection::vec(mutation(), 0..6).prop_map(Step::Commit),
+        1 => prop::collection::vec(row(), 0..8).prop_map(Step::Import),
+    ]
+}
+
+/// What a step answers, as far as archives must agree on it.
+async fn take(archive: &dyn Archive, step: Step) -> std::result::Result<String, (ErrorKind, String)> {
+    let answer = match step {
+        Step::Commit(mutations) => archive.commit(mutations).await.map(|changes| format!("{changes:?}")),
+        Step::Import(rows) => archive.import(rows).await.map(|imported| format!("{imported:?}")),
+    };
+    answer.map_err(|err| (err.kind, err.code))
 }
 
 /// Every answer that an archive can give about these rows.
@@ -134,11 +188,23 @@ async fn everything(archive: &dyn Archive) -> Vec<String> {
         }
     }
     for key in KEYS {
-        answers.push(shown(archive.setting(key).await));
-        for module in MODULES {
-            answers.push(shown(archive.record(module, key).await));
-            answers.push(shown(archive.records(module, key).await));
+        for prefix in SETTINGS {
+            answers.push(shown(archive.setting(&format!("{prefix}{key}")).await));
         }
+        for (module, prefix) in RECORDS {
+            let key = format!("{prefix}{key}");
+            answers.push(shown(archive.record(module, &key).await));
+            answers.push(shown(archive.records(module, &key).await));
+        }
+    }
+    answers.push(shown(archive.records("dm", "").await));
+    answers.push(shown(archive.export(None, usize::MAX).await));
+    let mut last = None;
+    while let Ok(rows) = archive.export(last.as_ref(), 3).await
+        && let Some(row) = rows.last()
+    {
+        answers.push(format!("{rows:?}"));
+        last = Some(row.clone());
     }
     answers
 }
@@ -147,23 +213,21 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn any_commits_give_the_same_answers(commits in prop::collection::vec(prop::collection::vec(mutation(), 0..6), 1..16)) {
+    fn any_steps_give_the_same_answers(steps in prop::collection::vec(step(), 1..16)) {
         block_on(async {
             let place = TestArchive::new();
             let mut sql = place.open().await.unwrap();
             let memory = MemoryArchive::new();
             let (mut sql_changes, mut memory_changes) = (sql.changes(), memory.changes());
-            let half = commits.len() / 2;
-            for (n, commit) in commits.into_iter().enumerate() {
+            let half = steps.len() / 2;
+            for (n, step) in steps.into_iter().enumerate() {
                 if n == half {
                     // The file holds everything there is.
                     drop(sql);
                     sql = place.open().await.unwrap();
                     sql_changes = sql.changes();
                 }
-                let failure = |err: usir_types::UsirError| (err.kind, err.code);
-                let answer = sql.commit(commit.clone()).await.map_err(failure);
-                prop_assert_eq!(&answer, &memory.commit(commit).await.map_err(failure));
+                prop_assert_eq!(take(&sql, step.clone()).await, take(&memory, step).await);
                 prop_assert_eq!(sql_changes.next().now_or_never(), memory_changes.next().now_or_never());
                 prop_assert_eq!(everything(&sql).await, everything(&memory).await);
             }

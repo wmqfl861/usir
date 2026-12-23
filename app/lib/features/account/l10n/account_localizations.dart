@@ -1,0 +1,761 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:intl/intl.dart' as intl;
+
+import 'account_localizations_en.dart';
+import 'account_localizations_zh.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of AccountLocalizations
+/// returned by `AccountLocalizations.of(context)`.
+///
+/// Applications need to include `AccountLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/account_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: AccountLocalizations.localizationsDelegates,
+///   supportedLocales: AccountLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the AccountLocalizations.supportedLocales
+/// property.
+abstract class AccountLocalizations {
+  AccountLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static AccountLocalizations of(BuildContext context) {
+    return Localizations.of<AccountLocalizations>(
+      context,
+      AccountLocalizations,
+    )!;
+  }
+
+  static const LocalizationsDelegate<AccountLocalizations> delegate =
+      _AccountLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegates.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// One line about the app below its name on the first page.
+  ///
+  /// In zh, this message translates to:
+  /// **'开源的社群和私聊'**
+  String get accountSlogan;
+
+  /// Title of the row with the server the user signs up or logs in on.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器'**
+  String get accountServer;
+
+  /// Says that the chosen server is the one of the makers of the app.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方服务器'**
+  String get accountServerOfficial;
+
+  /// Says that the chosen server is run by somebody else than the makers of the app.
+  ///
+  /// In zh, this message translates to:
+  /// **'自建服务器'**
+  String get accountServerOwn;
+
+  /// Below the ways to continue on the first page: signing up and logging in are the same.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有账号会自动注册，有账号会直接登录。'**
+  String get accountOneWay;
+
+  /// Button: sign up or log in with an email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'用邮箱继续'**
+  String get accountWithEmail;
+
+  /// Button: sign up or log in with a phone number.
+  ///
+  /// In zh, this message translates to:
+  /// **'用手机号继续'**
+  String get accountWithPhone;
+
+  /// Shown on the first page when the chosen server has closed the sign-up.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器现在只让已有账号登录，不接受新账号。'**
+  String get accountOnlyLogIn;
+
+  /// Shown on the first page for the ways that the chosen server takes for logging in and not for signing up.
+  ///
+  /// In zh, this message translates to:
+  /// **'{ways}：只能登录已有账号，不能注册新的。'**
+  String accountOnlyLogInWith(String ways);
+
+  /// At the bottom of the first page, above the links to the two texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续即表示你同意使用规则，并且看过隐私说明。'**
+  String get accountTerms;
+
+  /// Link to the rules of use on the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用规则'**
+  String get accountRules;
+
+  /// Link to the privacy notice on the website.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私说明'**
+  String get accountPrivacy;
+
+  /// Notice on the first page after a takeover from another phone ended early.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。'**
+  String get accountTakeoverEnded;
+
+  /// A way to sign up and log in.
+  ///
+  /// In zh, this message translates to:
+  /// **'邮箱'**
+  String get accountMethodEmail;
+
+  /// A way to sign up and log in.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机号'**
+  String get accountMethodPhone;
+
+  /// A way to sign up and log in.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 账号'**
+  String get accountMethodGoogle;
+
+  /// A way to sign up and log in.
+  ///
+  /// In zh, this message translates to:
+  /// **'Apple 账号'**
+  String get accountMethodApple;
+
+  /// A way to sign up and log in: an account without any personal information, which a key on the phone stands for.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥身份'**
+  String get accountMethodKey;
+
+  /// Between the entries of a list in one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'、'**
+  String get accountListComma;
+
+  /// Heading of the page on which the user chooses the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择服务器'**
+  String get accountServerHeading;
+
+  /// Below the heading of the page on which the user chooses the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号建在一台服务器上，以后不能换到别的服务器。不同 U社 服务器上的人可以互相聊天，也可以加入对方服务器上的社群。'**
+  String get accountServerIntro;
+
+  /// Below the choice of a self-hosted server.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主或个人自己架设的'**
+  String get accountServerOwnHint;
+
+  /// Label of the field for the name of a self-hosted server.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器名称'**
+  String get accountServerName;
+
+  /// Below the field for the name of a self-hosted server.
+  ///
+  /// In zh, this message translates to:
+  /// **'向运营者要，例如 chat.example.org'**
+  String get accountServerNameHelper;
+
+  /// Button: chooses the server that the page shows.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用这台服务器'**
+  String get accountServerUse;
+
+  /// Below the name of a self-hosted server, before the user chooses it.
+  ///
+  /// In zh, this message translates to:
+  /// **'只用你信得过的人运营的服务器。运营者看不到加密的聊天内容，但是看得到你加入了哪些社群、和谁联系、什么时候收发消息，还有你的 IP 地址。'**
+  String get accountServerTrust;
+
+  /// Row about a server: the ways to sign up there.
+  ///
+  /// In zh, this message translates to:
+  /// **'注册方式'**
+  String get accountServerSignUp;
+
+  /// Row about a server: nobody can sign up there.
+  ///
+  /// In zh, this message translates to:
+  /// **'不接受新账号'**
+  String get accountServerNoSignUp;
+
+  /// Row about a server: whether signing up needs an invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'新账号'**
+  String get accountServerInvite;
+
+  /// Row about a server: signing up needs an invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'要邀请码'**
+  String get accountServerInviteNeeded;
+
+  /// Row about a server: signing up needs no invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'不要邀请码'**
+  String get accountServerInviteFree;
+
+  /// Row about a server: for how long it keeps private messages that went through it.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊消息在服务器上保留'**
+  String get accountServerPrivateDays;
+
+  /// Row about a server: for how long it keeps the messages of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群消息在服务器上保留'**
+  String get accountServerCommunityDays;
+
+  /// Below the row about how long community messages are kept.
+  ///
+  /// In zh, this message translates to:
+  /// **'默认值，群主可以改成 {min} 到 {max} 天'**
+  String accountServerCommunityDaysHint(int min, int max);
+
+  /// A number of days.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 天'**
+  String accountDays(int count);
+
+  /// Row about a server: whether private chats can hide the IP address of the user there.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏 IP'**
+  String get accountServerRelay;
+
+  /// Row about a server: hiding the IP address works there.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以用'**
+  String get accountServerRelayYes;
+
+  /// Row about a server: hiding the IP address does not work there.
+  ///
+  /// In zh, this message translates to:
+  /// **'不能用，没有中继'**
+  String get accountServerRelayNo;
+
+  /// Row about a server: the version of its software.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器软件的版本'**
+  String get accountServerVersion;
+
+  /// Title of the row and of the page with what the operator of the server announces.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器公告'**
+  String get accountAnnouncements;
+
+  /// Shown on the page of announcements when there are none.
+  ///
+  /// In zh, this message translates to:
+  /// **'目前没有公告'**
+  String get accountAnnouncementsNone;
+
+  /// Heading of the page that asks for the email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的邮箱'**
+  String get accountEmailHeading;
+
+  /// Below the heading of the page that asks for the email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'会发一个 6 位数字的验证码到这个邮箱。服务器不保存邮箱地址本身，只保存由它算出来的一个值，用来在登录时认出账号。别的用户看不到你的邮箱。'**
+  String get accountEmailIntro;
+
+  /// Label of the field for the email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'邮箱地址'**
+  String get accountEmailLabel;
+
+  /// Heading of the page that asks for the phone number.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的手机号'**
+  String get accountPhoneHeading;
+
+  /// Below the heading of the page that asks for the phone number.
+  ///
+  /// In zh, this message translates to:
+  /// **'会用短信发一个 6 位数字的验证码到这个号码。服务器不保存号码本身，只保存由它算出来的一个值，用来在登录时认出账号。别的用户看不到你的手机号。'**
+  String get accountPhoneIntro;
+
+  /// Label of the field for the phone number.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机号，带国家或地区代码'**
+  String get accountPhoneLabel;
+
+  /// Notice on the page that asks for the phone number when it is one of mainland China.
+  ///
+  /// In zh, this message translates to:
+  /// **'中国大陆的手机号在运营商那里是实名登记的，查得到是谁的。重视匿名的话，可以改用邮箱或者密钥身份。'**
+  String get accountPhoneRealName;
+
+  /// Label of the field for the invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'邀请码'**
+  String get accountInviteLabel;
+
+  /// Below the field for the invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'注册新账号要用，向 {server} 的运营者要。已有账号的不用填'**
+  String accountInviteHelper(String server);
+
+  /// Button: sends a code to the address.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送验证码'**
+  String get accountSendCode;
+
+  /// Next to a progress bar, while the phone solves the puzzle of the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在做人机检查，用来挡住批量注册'**
+  String get accountHumanCheck;
+
+  /// Heading of the page that asks for the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入验证码'**
+  String get accountCodeHeading;
+
+  /// Below the heading of the page that asks for the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经发到 {address}，{minutes} 分钟内有效。'**
+  String accountCodeIntro(String address, int minutes);
+
+  /// Label of the field for the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'6 位数字'**
+  String get accountCodeLabel;
+
+  /// Button: sends another code to the same address.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新发送'**
+  String get accountCodeResend;
+
+  /// On the button that sends another code, while it is too early for that.
+  ///
+  /// In zh, this message translates to:
+  /// **'{wait}后可以重新发送'**
+  String accountCodeResendIn(String wait);
+
+  /// Shown for a moment after another code was sent.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经发了一个新的验证码'**
+  String get accountCodeResent;
+
+  /// Below the code field when the code went to an email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有收到时，看看是不是在垃圾邮件里，地址有没有写错。'**
+  String get accountCodeNone;
+
+  /// Below the code field when the code went to a phone number.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有收到时，检查一下号码有没有写错，手机信号好不好。'**
+  String get accountCodeNoneSms;
+
+  /// Heading once the code is right and the account has a login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入登录保护口令'**
+  String get accountGuardHeading;
+
+  /// Below the heading that asks for the login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码对了。这个账号设了登录保护口令，在新手机上登录还要输入它。'**
+  String get accountGuardIntro;
+
+  /// Label of the field for the login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录保护口令'**
+  String get accountGuardLabel;
+
+  /// Button: what to do without the login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'忘了口令'**
+  String get accountGuardForgot;
+
+  /// What to do without the login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'如果还有登录着这个账号的手机，在那台手机的“我的”里打开“账号与备份”，收一次验证码就能更改或者关掉口令。\n\n没有这样的手机时，联系 {server} 的运营者。运营者核实是你本人以后，可以替你关掉口令。没有自动的办法。'**
+  String accountGuardForgotText(String server);
+
+  /// Button: logs in with what was typed.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get accountLogIn;
+
+  /// The typed text cannot be the name of a server.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是服务器名称。请填运营者给你的名称，例如 chat.example.org，不是网页的地址。'**
+  String get accountErrorNotServerName;
+
+  /// Nothing answers at the typed name.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上 {server}。请检查名称有没有写错，再检查网络。'**
+  String accountErrorServerUnreachable(String server);
+
+  /// Something answers at the typed name that the app cannot use.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 不是 U社 的服务器，或者它的版本这个 App 用不了。'**
+  String accountErrorServerUnsupported(String server);
+
+  /// The server gives itself another name than the typed one.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 自报的名称不是这个，App 没有继续。请向运营者核对服务器名称。'**
+  String accountErrorServerMismatch(String server);
+
+  /// The typed text is no email address.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是完整的邮箱地址，请检查。'**
+  String get accountErrorEmailInvalid;
+
+  /// The typed text is no number that can get an SMS.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个号码收不了短信。请连国家或地区代码一起写，例如 +86 138 0013 8000。固定电话不行。'**
+  String get accountErrorPhoneInvalid;
+
+  /// The server does not take this way of logging in.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} key{用密钥身份} other{这样}}登录。请返回，换一种方式。'**
+  String accountErrorMethodDisabled(String method);
+
+  /// The code is right, there is no account, and nobody can sign up this way.
+  ///
+  /// In zh, this message translates to:
+  /// **'{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上没有账号，这台服务器现在也不接受这样注册。请返回，换一种方式，或者换一台服务器。'**
+  String accountErrorNoSignUp(String method);
+
+  /// The code is right, there is no account, and a new one needs an invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。'**
+  String accountErrorInviteRequired(String method);
+
+  /// The server does not take the invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个邀请码用不了：写错了，过期了，或者已经用完。已有账号的可以不填。'**
+  String get accountErrorInviteInvalid;
+
+  /// The server sends no more codes for now.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码发得太频繁了，请稍后再试。'**
+  String get accountErrorTooManyCodes;
+
+  /// The server sends no more codes for now, and says how long.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码发得太频繁了，请 {wait}后再试。'**
+  String accountErrorTooManyCodesWait(String wait);
+
+  /// The server could not send the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码没有发出去。请过一会儿再试，或者返回换一种方式。'**
+  String get accountErrorDelivery;
+
+  /// Below the code field: the code is wrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'验证码不对，请看清楚再输一次'**
+  String get accountErrorCodeInvalid;
+
+  /// The code is too old or was wrong too often.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个验证码不能用了：过了时间，或者错了太多次。请重新发送一个。'**
+  String get accountErrorCodeExpired;
+
+  /// Below the field for the login passphrase: it is wrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'口令不对，请再输一次'**
+  String get accountErrorGuardInvalid;
+
+  /// Below the field for the login passphrase: it is wrong, and cannot be tried again yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'口令不对，而且错得太多了，请 {wait}后再试。在那之前输对了也不行。'**
+  String accountErrorGuardWait(String wait);
+
+  /// The account was deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号已经注销，不能再登录。'**
+  String get accountErrorDeleted;
+
+  /// The login was for another account than the one on this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。'**
+  String get accountErrorOtherAccount;
+
+  /// Heading after a login to an account that is in use on another phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号还在另一台手机上'**
+  String get accountTakeoverHeading;
+
+  /// Below the heading after a login to an account that is in use on another phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'一个账号同一时间只在一台手机上用。在这台手机上开始使用以后，那台手机会退出登录，它上面的聊天记录就不能再带过来了。'**
+  String get accountTakeoverIntro;
+
+  /// Button: ends the takeover without the messages of the other phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'不带聊天记录，直接开始用'**
+  String get accountTakeoverGo;
+
+  /// Title of the question before the takeover ends without the messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'不带聊天记录？'**
+  String get accountTakeoverGoTitle;
+
+  /// What happens when the takeover ends without the messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。'**
+  String get accountTakeoverGoText;
+
+  /// Button: gives the takeover up.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消登录'**
+  String get accountTakeoverStop;
+
+  /// Heading when the message history of the account cannot be opened.
+  ///
+  /// In zh, this message translates to:
+  /// **'打不开手机上的聊天记录'**
+  String get accountArchiveHeading;
+
+  /// Why the message history cannot be opened: its key is missing.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开它的密钥不在了，常见的原因是记录从另一台手机复制过来。这份记录谁也打不开了。原来那台手机还在的话，那上面的记录是好的。'**
+  String get accountArchiveKeyMissing;
+
+  /// Why the message history cannot be opened: it is damaged.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件损坏了，读不出来。'**
+  String get accountArchiveDamaged;
+
+  /// Why the message history cannot be opened: the app is too old.
+  ///
+  /// In zh, this message translates to:
+  /// **'它是更新版本的 App 写的，这个版本打不开。请更新 App，记录没有改动，也没有删除。'**
+  String get accountArchiveTooNew;
+
+  /// Button: deletes the message history that cannot be opened.
+  ///
+  /// In zh, this message translates to:
+  /// **'从头再来'**
+  String get accountArchiveStartOver;
+
+  /// What starting over does.
+  ///
+  /// In zh, this message translates to:
+  /// **'从头再来会删掉手机上这份打不开的记录和账号的数据，然后可以重新登录。有备份文件或者恢复密钥的，登录以后可以用来找回聊天记录。'**
+  String get accountArchiveStartOverHint;
+
+  /// Title of the question before starting over.
+  ///
+  /// In zh, this message translates to:
+  /// **'删掉这份记录？'**
+  String get accountArchiveStartOverTitle;
+
+  /// Added to the question before starting over: what key identities need.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥身份的账号要用助记词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。'**
+  String get accountArchiveStartOverKey;
+
+  /// Heading after the login has made a new account.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号建好了'**
+  String get accountNewHeading;
+
+  /// Below the heading after the login has made a new account.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号里不含你的邮箱或手机号，别人看不到你是用什么注册的。'**
+  String get accountNewIntro;
+
+  /// For whoever expected to get into their old account.
+  ///
+  /// In zh, this message translates to:
+  /// **'本来想登录原来的账号？那就是这次用的邮箱、手机号或者服务器和上次不一样。可以在“我的”里退出登录，再用原来的登录一次。'**
+  String get accountNewUnexpected;
+
+  /// Button: goes on to the app after signing up.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始使用'**
+  String get accountNewGo;
+
+  /// Button on the first page that signs up or logs in with a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'用密钥身份继续'**
+  String get accountWithKey;
+}
+
+class _AccountLocalizationsDelegate
+    extends LocalizationsDelegate<AccountLocalizations> {
+  const _AccountLocalizationsDelegate();
+
+  @override
+  Future<AccountLocalizations> load(Locale locale) {
+    return SynchronousFuture<AccountLocalizations>(
+      lookupAccountLocalizations(locale),
+    );
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_AccountLocalizationsDelegate old) => false;
+}
+
+AccountLocalizations lookupAccountLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return AccountLocalizationsEn();
+    case 'zh':
+      return AccountLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'AccountLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

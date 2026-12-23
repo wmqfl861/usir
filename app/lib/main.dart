@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core_api/generated/api/app.dart';
 import 'core_api/library.dart';
 import 'platform/data_directory.dart';
+import 'shell/languages.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
 
@@ -40,7 +41,7 @@ Future<UsirApp> openCore() async {
   return UsirApp.open(
     config: AppConfig(
       appVersion: appVersion,
-      locale: PlatformDispatcher.instance.locale.toLanguageTag(),
+      locale: languageTag(chooseLocale(PlatformDispatcher.instance.locales)),
     ),
     host: HostServices(
       dataDir: data,
