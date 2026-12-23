@@ -19,9 +19,7 @@ version: 1
 # caretaker, which may change them without the cross-wp label. The integration
 # on-call removes a line when the coordinator opens that work package.
 caretakers:
-  wp7: wp0
   wp8: wp0
-  wp9: wp0
 
 paths:
   # Everything not listed below: repository basics (README, LICENSE, CONTRIBUTING,

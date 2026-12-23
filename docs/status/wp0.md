@@ -1,7 +1,7 @@
 # WP0 公共基础
 
 - 阶段：骨架和 0A 已完成，本线程转为集成值守；0B（客户端底座）两步都已完成，交给 WP3、WP7 和 WP9
-- 更新时间：2026-12-22
+- 更新时间：2026-12-23
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
 
@@ -22,7 +22,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 第一批测试向量（#2）：账号 ID 的推导、签名的通用做法（含 Ed25519 严格核对的反例）、第三方登录的随机数，以及 Synapse 回调返回的错误应答。
 - 接口约定的流水线（#2）：Schema 和 OpenAPI 的格式校验、引用检查、Redocly 和 json-schema-ref-parser 的复核、错误码和常量的生成结果一致、测试向量可重新生成；合并后按 `OWNERS.yaml` 给使用方建 issue。
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
-- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。WP3 到 WP6 在 2026-12-16 同时开启，四行一起去掉（#150），指向它们的 issue 交给了各包。
+- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。WP3 到 WP6 在 2026-12-16 同时开启，四行一起去掉（#150），指向它们的 issue 交给了各包。WP7 和 WP9 在 2026-12-23 开启，同样去掉了（#TBD），只剩 WP8 由 wp0 代管。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 - 入口代理自己回答 `/.well-known/matrix/server`（#221，本地验证 #220 时发现的）：原先转给 Synapse，对方的 Synapse 正在启动时答 502；刚启动的 Synapse 把这个失败记 1 小时，其间改连没有人监听的 8448 端口，所以两台服务器先后重启时，一台可能一小时连不上另一台。冒烟测试经回显的代理核对这个应答不经上游。正式部署的入口代理（WP1 的 `server/deploy/ingress/Caddyfile`）同样转给 Synapse，已告诉 WP1。
 - 约定的改动记录按工作包分表（#408）：`contracts/CHANGELOG.md` 原来只有一张表，新的一行都加在最上面，几个工作包的 PR 同时开着时，合并一个，别的就都冲突，要再并一次主干、重跑一轮 CI。现在每个工作包一张表，只往自己那张里加；`tools/tests/test_contracts.py` 检查各加一行能合并到一起。CI 照旧只看有没有新增一行。
@@ -34,7 +34,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前检出之后的步骤用 `hashFiles` 跳过，在 #222 的 CI 上第一次完整地跑通（约 45 秒）后去掉了这个条件（#246）；同一个 PR 里，原来什么都不做的 `tools/check.sh web` 照 web 流水线在本机检查管理后台和官网（Node 要是 `.nvmrc` 的主版本且不更旧，否则跳过并注明），浏览器里的检查要下载 Chromium，留给 CI。
 - 入口代理拒绝被屏蔽的服务器（WP10 的 #381 和 #388，[ADR 0004](../adr/0004-server-blocking.md)）：开发环境和正式部署的两份 Caddyfile 用同样的规则，`/_matrix/federation/` 下的请求先问模块的 `/_usir/internal/v1/federation_check`，答 200 才转给 Synapse，`/_usir/internal/` 从外面一律 404。冒烟测试核对路径的各种写法都先问、模块答 403 和 503 都原样还给对方、名单外的服务器照常。改了开发环境的 Caddyfile，再跑一次 `env.sh up` 就会重启入口代理（#524）。
-- 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。2026-12-22 同步到第 273 版（#520）：逐行和原文对过，改了两条，举报证据（R10-05：只交被举报的那几条消息各自的密钥）和治理后台（R10-06：被屏蔽的服务器的用户同时被移出本服务器上的社群），没有新增和删除。版本以后只写在 `docs/trace/README.md` 里，各节的文件不再各写一份。同一天再同步到第 282 版（#568）：要改 11 行，R06-13 和 R07-33 两行等 WP6 的 #565 和 WP5 的 #541 合并以后再改，免得和它们冲突。每个社群最多 5000 人、30 个频道，和自建服务器的最低配置，三个指标定下了，从待确认改成首版（R15-35、R15-36、R15-40）；其余八行是已经照做、需求文档补写进去的规则。WP0 自己牵头的四行（开源许可、统计与日志、可审计、iOS 版的许可）原来空着，这次填上了证据。
+- 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。2026-12-22 同步到第 273 版（#520）：逐行和原文对过，改了两条，举报证据（R10-05：只交被举报的那几条消息各自的密钥）和治理后台（R10-06：被屏蔽的服务器的用户同时被移出本服务器上的社群），没有新增和删除。版本以后只写在 `docs/trace/README.md` 里，各节的文件不再各写一份。同一天再同步到第 282 版（#568）：改了 11 行，其中 R06-13 和 R07-33 等 WP6 的 #565 和 WP5 的 #541 合并以后才改（#TBD），免得和它们冲突。每个社群最多 5000 人、30 个频道，和自建服务器的最低配置，三个指标定下了，从待确认改成首版（R15-35、R15-36、R15-40）；其余八行是已经照做、需求文档补写进去的规则。WP0 自己牵头的四行（开源许可、统计与日志、可审计、iOS 版的许可）原来空着，这次填上了证据。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
 - 接口约定的改动也跑 server 流水线（#268）：模块的测试读 `contracts/http/` 的 OpenAPI、`contracts/events/` 的事件 Schema 和 `contracts/testvectors/` 的测试向量，原来只有 `testvectors/errors/` 触发 server，WP4 的 #250 改了密钥登录的测试向量，server 的测试却没有跑。本机在 #250 之后的主干上跑过模块的测试，全部通过。
@@ -54,8 +54,9 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 私聊的服务器端规则（WP1 的 #304 之后，#320）：`tests/e2e/wp1/dm_rules.py` 每晚在 Google 和 Apple 登录之后、宽松限速下跑，约 1 分钟：只建私聊模板的房间、私聊里没有第三个账号、两类都不是的房间被拒或者被请出、提醒和私聊请求的上限。它经开发包的开关在两台服务器上打开两条规则，结束时放回原值。开发环境的 `common.yaml` 仍是 `config: {}`（`rooms` 关、`two_person` 开），等各包的测试都只建私聊模板的房间，WP1 再通知改成 `dm_rules: {rooms: true}`。约定检查的一条用例原来假定 `dev.yaml` 不声明 `matrixAccessToken`，先改用 `adminSession`（#308）。`tests/e2e/README.md` 的表同时补上已经接进每晚的 Google 和 Apple 登录、目录的管理和后台的三组浏览器检查。
 - 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。再接着跑服务器的屏蔽（`server_blocking.py`，WP10 的 #388，46 项，约 30 秒）。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271）、治理的四页（`governance.mjs`，WP10 的 #288 之后，#290）、设置的五页（`settings.mjs`，WP10 的 #299 之后，#302）和官网的注销页（`delete-account.mjs`，WP10 的 #345 之后，#353，先在 `web/site/` 里装好构建官网要的包），共用装好的 Chromium。注销页从本机地址发 4 封验证码邮件和 2 条短信，排在换成基线限速的重启之后，计数从零开始。
 - 不带 U社 模块的第三台服务器（WP10 的 #428，[ADR 0004](../adr/0004-server-blocking.md)）：`hs3` 是一台普通的 Matrix 服务器，平时不启动，`tools/dev/env.sh up hs3` 才起来，用来测互通的默认设置。同一个 PR 把 hs1 和 hs2 的 Synapse 改成固定地址：两台一起重启时可能互换分配来的地址，目录服务记着旧的，就会向另一台取上架资料。`tools/tests/test_dev_config.py` 检查这两处。
-- 每晚的流水线加上 WP10 其余的检查（WP10 的 #428）：`devserver` 多了互通的默认设置（`interop.py`，自己启动和停掉 hs3）和原来手动运行的六组；新的任务 `installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台，约两分钟。`devserver` 多跑约三分钟，时限从 30 分钟放宽到 45 分钟；`installed` 遇到 443 被平台占着的运行器（#120）就跳过这一晚（#435）。WP1 的 #553 起又多了任务 `two-servers`：一键部署的验收，在两台全新的机器上各装一台，两组系统各用一台运行器，约 7 分钟。全部套件的说明在 [tests/e2e/README.md](../../tests/e2e/README.md)。
+- 每晚的流水线加上 WP10 其余的检查（WP10 的 #428）：`devserver` 多了互通的默认设置（`interop.py`，自己启动和停掉 hs3）和原来手动运行的六组；新的任务 `installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台，约两分钟。`devserver` 多跑约三分钟，时限从 30 分钟放宽到 45 分钟；`installed` 遇到 443 被平台占着的运行器（#120）就跳过这一晚（#435）。WP1 的 #553 起又多了任务 `two-servers`：一键部署的验收，在两台全新的机器上各装一台，两组系统各用一台运行器，约 7 分钟。2026-12-22 夜里第一次带着这些检查定时运行，全部通过；5000 人加入社群的空间从前几晚的 37 到 59 分钟降到 23 分钟，是 WP2 的 #495 和 #511 起了作用，内存没有变。全部套件的说明在 [tests/e2e/README.md](../../tests/e2e/README.md)。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
+- PostgreSQL 按固态硬盘估计随机读的代价（#566，WP2 发现的）：默认按机械硬盘估计，Synapse 每存一个成员或权限的变化就把授权链的整张表读一遍，表有几万到几十万行时要几十毫秒。开发环境的 `random_page_cost` 改成 1.1，大社群里新成员进完 30 个频道从 4.7 秒到 3.3 秒；正式部署的那一处由 WP1 改。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
 - 手机编译没排到机器也建 issue（#431 和它的后续）：2026-12-22 主干上有 5 次编译，iOS 的任务等了 15 分钟没有等到 macOS 的运行器，被 GitHub 放弃，`report` 却没有建 issue：它的条件只认失败和取消，而这样的任务在 `needs` 里的结果是 `abandoned`（GitHub 的文档没有写，试验的运行 51056809203 打印出来的）。现在 iOS 没等到机器时，`ios-again` 在同一次运行里再排一次，步骤用 YAML 的锚点共用；还是没等到，就为这个平台建一条 issue，开着的时候不再建第二条，以后在主干上编译通过时自动关掉。编译失败照旧每个提交建一条。
@@ -119,7 +120,9 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 代管的工作包
 
-WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-22：
+WP8 还没有开启，由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。WP7 和 WP9 在 2026-12-23 开启，它们的文件和下面指向它们的 issue 已经交给它们。
+
+指向各包的约定变更 issue 都带 `contracts` 和包的标签，开工时先逐条对照，处理完就关，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。表里写了每一条要各包做什么，截至 2026-12-23；WP7 和 WP9 以后的新变更只看 issue，这里不再加。
 
 | 工作包 | issue |
 | --- | --- |
@@ -129,7 +132,7 @@ WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 加密记录的格式（#422、#455）给这三个包建的 #451、#460、#461 看过了：它们不读加密记录，对方记录里面的内容也没变，不受影响，已经关掉。更换密钥用的两个秘密（#474）给 WP9 建的 #501，记录密钥的交接（#521）给三个包建的 #532、#533、#534，更换密钥的步骤（#539）给 WP9 建的 #549 同样不受影响，也关掉了。
 
-C1 里已经有签名和 Mock 的部分，WP7 和 WP8 开工时可以直接对着做，用法写在 `core/usir-ffi/src/api/` 各文件的注释里，不另开 issue：私聊列表、请求、拉黑名单和每个私聊的传送设置（`ChatsApi`，WP5 的 #396），社群和目录（`CommunitiesApi`、`Community`、`DirectoryApi`，WP6 的 #377、#432 和 #516；批准和补交返回任务对象，能报进度、能停下；管理社群的改动等服务器确认，最长 20 秒，等不到时 App 提示还没确认；#551 起能凭用户的链接或二维码邀请，加密的社群里批准、邀请和补交之前先核对对方的加密身份，没有通过的五种情形各怎样提示，写在 `community.rs` 开头的“Who gets the earlier messages”里）。真实的核心库现在大多答 `Unsupported`。
+C1 里已经有签名和 Mock 的部分，WP7 和 WP8 开工时可以直接对着做，用法写在 `core/usir-ffi/src/api/` 各文件的注释里，不另开 issue：私聊列表、请求、拉黑名单和每个私聊的传送设置（`ChatsApi`，WP5 的 #396；#541 起多一种告警“对方正在更新”，没有要用户确认的，发起和接受私聊时遇到就请他过一会儿再试；删除私聊的确认框要写明，手机和它的备份文件里仍留着对方的账号 ID 和身份密钥），社群和目录（`CommunitiesApi`、`Community`、`DirectoryApi`，WP6 的 #377、#432 和 #516；批准和补交返回任务对象，能报进度、能停下；管理社群的改动等服务器确认，最长 20 秒，等不到时 App 提示还没确认；#551 起能凭用户的链接或二维码邀请，加密的社群里批准、邀请和补交之前先核对对方的加密身份，没有通过的五种情形各怎样提示，写在 `community.rs` 开头的“Who gets the earlier messages”里）。真实的核心库现在大多答 `Unsupported`。
 
 C2 的改动同样不开 issue。和这三个包有关的是 WP3 的本地存档（#522，[ADR 0014](../adr/0014-local-archive.md)）：
 
@@ -145,7 +148,7 @@ C2 的改动同样不开 issue。和这三个包有关的是 WP3 的本地存档
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 
-0B 的 #309 在 `OWNERS.yaml` 里把 `app/lib/features/messages/` 和 `communities/` 登记给 wp8，`app/lib/features/me/` 和 `app/.flutter-version` 登记给 wp7（`app/` 本来默认归 wp7），`app/licenses/` 和推送的接口对象（`core/usir-ffi/src/api/push.rs`、`app/lib/core_api/mock/mock_push.dart`）登记给 wp9。这些在各包开启之前同样由 wp0 代管。
+0B 的 #309 在 `OWNERS.yaml` 里把 `app/lib/features/messages/` 和 `communities/` 登记给 wp8，`app/lib/features/me/` 和 `app/.flutter-version` 登记给 wp7（`app/` 本来默认归 wp7），`app/licenses/` 和推送的接口对象（`core/usir-ffi/src/api/push.rs`、`app/lib/core_api/mock/mock_push.dart`）登记给 wp9。wp8 的两个目录在它开启之前由 wp0 代管。
 
 ## 给 WP3 到 WP6 的交接说明（0B 第一步）
 
