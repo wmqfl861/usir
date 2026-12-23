@@ -12,6 +12,7 @@ import '../directory/directory_entry.dart';
 import '../scan/scan_page.dart';
 import 'community_page.dart';
 import 'community_row.dart';
+import 'create_page.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'past_communities_page.dart';
@@ -26,38 +27,62 @@ class CommunitiesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
     return ReadOnlyValue(
-      builder: (context, readOnly) => UsirPage.custom(
-        title: texts.communitiesTitle,
-        actions: [ScanButton(enabled: !readOnly)],
-        banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
-        body: CommunitiesValue(
-          builder: (context, communities) => ContentWidth(
-            child: CustomScrollView(
-              slivers: [
-                // Nobody joins anything on a phone that only reads.
-                if (!readOnly)
-                  const SliverToBoxAdapter(child: DirectoryEntry()),
-                if (communities == null)
-                  const SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: PageLoading(),
-                  )
-                else if (communities.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: PagePlaceholder(
-                      icon: Icons.groups_outlined,
-                      title: texts.communitiesEmpty,
-                      text: readOnly ? null : texts.communitiesEmptyHint,
-                    ),
-                  )
-                else
-                  ..._groups(context, communities),
-              ],
+      builder: (context, readOnly) {
+        final create = readOnly
+            ? null
+            : () => openPage<void>(context, const CreateCommunityPage());
+        return UsirPage.custom(
+          title: texts.communitiesTitle,
+          actions: [
+            ScanButton(enabled: !readOnly),
+            IconButton(
+              key: const Key('communities.create'),
+              tooltip: texts.communitiesCreate,
+              icon: const Icon(Icons.add),
+              onPressed: create,
+            ),
+          ],
+          banner: readOnly
+              ? StatusBanner(text: texts.communitiesReadOnly)
+              : null,
+          body: CommunitiesValue(
+            builder: (context, communities) => ContentWidth(
+              child: CustomScrollView(
+                slivers: [
+                  // Nobody joins anything on a phone that only reads.
+                  if (!readOnly)
+                    const SliverToBoxAdapter(child: DirectoryEntry()),
+                  if (communities == null)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: PageLoading(),
+                    )
+                  else if (communities.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: PagePlaceholder(
+                        icon: Icons.groups_outlined,
+                        title: texts.communitiesEmpty,
+                        text: readOnly ? null : texts.communitiesEmptyHint,
+                        action: create == null
+                            ? null
+                            : UsirButton(
+                                key: const Key('communities.createFirst'),
+                                label: texts.communitiesCreate,
+                                rank: ButtonRank.secondary,
+                                expand: false,
+                                onPressed: create,
+                              ),
+                      ),
+                    )
+                  else
+                    ..._groups(context, communities),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

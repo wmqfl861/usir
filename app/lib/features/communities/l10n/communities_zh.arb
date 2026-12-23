@@ -64,6 +64,73 @@
       }
     }
   },
+  "communitiesCreate": "建立社群",
+  "@communitiesCreate": {
+    "description": "Button that starts creating a community, and the button that does it at the end."
+  },
+  "communitiesNewName": "给社群起个名字",
+  "@communitiesNewName": {
+    "description": "Heading of the first step of creating a community."
+  },
+  "communitiesNewNameText": "名称和简介不加密。有社群链接的人都看得到名称。",
+  "@communitiesNewNameText": {
+    "description": "Explains communitiesNewName."
+  },
+  "communitiesName": "名称",
+  "@communitiesName": {
+    "description": "Label of the field for the name of a community."
+  },
+  "communitiesDescriptionField": "简介（可以不写）",
+  "@communitiesDescriptionField": {
+    "description": "Label of the field for the description of a community."
+  },
+  "communitiesTooLong": "最多 {max} 个字",
+  "@communitiesTooLong": {
+    "description": "Error at a field: the text is too long.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "64",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "communitiesNewJoinMode": "别人怎样加入？",
+  "@communitiesNewJoinMode": {
+    "description": "Heading of the second step of creating a community."
+  },
+  "communitiesNewOpenText": "任何人可加入，内容不加密：加入的人和服务器都看得到。",
+  "@communitiesNewOpenText": {
+    "description": "Explains communitiesModeOpen to the person who creates a community. The product requirements fix the first two parts of the Chinese sentence."
+  },
+  "communitiesNewApprovalText": "端到端加密。有人申请时，由你或管理员决定。",
+  "@communitiesNewApprovalText": {
+    "description": "Explains communitiesModeApproval to the person who creates a community."
+  },
+  "communitiesNewInviteText": "端到端加密。只有你或管理员邀请的人能加入，别人搜不到。",
+  "@communitiesNewInviteText": {
+    "description": "Explains communitiesModeInvite to the person who creates a community."
+  },
+  "communitiesNewJoinModeNote": "前两种以后可以放进公开的社群目录，让别人搜到。\n端到端加密开了就关不掉：选了后两种，以后不能改成自由加入。",
+  "@communitiesNewJoinModeNote": {
+    "description": "Below the three ways to join: what can be changed later."
+  },
+  "communitiesNewRetention": "聊天消息保留多久？",
+  "@communitiesNewRetention": {
+    "description": "Heading of the last step of creating a community."
+  },
+  "communitiesNewRetentionDefault": "先按服务器的默认值来，以后可以改。",
+  "@communitiesNewRetentionDefault": {
+    "description": "In place of the choice how long chat messages are kept, while the app does not know what the server allows."
+  },
+  "communitiesCreated": "社群建好了",
+  "@communitiesCreated": {
+    "description": "Shown for a moment after a community was created."
+  },
+  "communitiesCreateUnsure": "社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。",
+  "@communitiesCreateUnsure": {
+    "description": "Added to the error when the server did not answer while a community was being created."
+  },
   "communitiesMuted": "免打扰",
   "@communitiesMuted": {
     "description": "What screen readers say for the sign of a community whose notifications are off."
@@ -570,11 +637,11 @@
       }
     }
   },
-  "communitiesLimitJoined": "你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。",
+  "communitiesLimitJoined": "你的账号加入的社群已经到了服务器的上限。先退出一个再试。",
   "@communitiesLimitJoined": {
-    "description": "Why the user cannot join a community, or why their joining was undone."
+    "description": "Why the user cannot join or create a community, or why their joining was undone."
   },
-  "communitiesLimitJoinedMax": "你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个，再来加入。",
+  "communitiesLimitJoinedMax": "你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个再试。",
   "@communitiesLimitJoinedMax": {
     "description": "As communitiesLimitJoined, when the server says how many communities one account can be in.",
     "placeholders": {

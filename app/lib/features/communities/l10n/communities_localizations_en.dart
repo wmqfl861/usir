@@ -69,6 +69,65 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   }
 
   @override
+  String get communitiesCreate => 'Create a community';
+
+  @override
+  String get communitiesNewName => 'Name your community';
+
+  @override
+  String get communitiesNewNameText =>
+      'The name and the description are not encrypted. Everybody who has the community\'s link can see the name.';
+
+  @override
+  String get communitiesName => 'Name';
+
+  @override
+  String get communitiesDescriptionField => 'Description (optional)';
+
+  @override
+  String communitiesTooLong(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '$maxString characters at most';
+  }
+
+  @override
+  String get communitiesNewJoinMode => 'How do people join?';
+
+  @override
+  String get communitiesNewOpenText =>
+      'Anyone can join; not encrypted: everybody in it can read it, and so can the servers.';
+
+  @override
+  String get communitiesNewApprovalText =>
+      'End-to-end encrypted. People apply, and you or an admin decide.';
+
+  @override
+  String get communitiesNewInviteText =>
+      'End-to-end encrypted. Only people whom you or an admin invite can join, and nobody finds it by searching.';
+
+  @override
+  String get communitiesNewJoinModeNote =>
+      'The first two can be listed in the public directory later, so that people find them.\nEncryption cannot be turned off again: after either of the last two, it can never become a community that anyone can join.';
+
+  @override
+  String get communitiesNewRetention => 'How long are chat messages kept?';
+
+  @override
+  String get communitiesNewRetentionDefault =>
+      'The server\'s default applies for now; you can change it later.';
+
+  @override
+  String get communitiesCreated => 'Community created';
+
+  @override
+  String get communitiesCreateUnsure =>
+      'It may have been created all the same. Look on the Communities page before you try again.';
+
+  @override
   String get communitiesMuted => 'Muted';
 
   @override

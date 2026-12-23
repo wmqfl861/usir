@@ -177,6 +177,96 @@ abstract class CommunitiesLocalizations {
   /// **'{count} 条未读'**
   String communitiesUnread(int count);
 
+  /// Button that starts creating a community, and the button that does it at the end.
+  ///
+  /// In zh, this message translates to:
+  /// **'建立社群'**
+  String get communitiesCreate;
+
+  /// Heading of the first step of creating a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'给社群起个名字'**
+  String get communitiesNewName;
+
+  /// Explains communitiesNewName.
+  ///
+  /// In zh, this message translates to:
+  /// **'名称和简介不加密。有社群链接的人都看得到名称。'**
+  String get communitiesNewNameText;
+
+  /// Label of the field for the name of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'名称'**
+  String get communitiesName;
+
+  /// Label of the field for the description of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'简介（可以不写）'**
+  String get communitiesDescriptionField;
+
+  /// Error at a field: the text is too long.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多 {max} 个字'**
+  String communitiesTooLong(int max);
+
+  /// Heading of the second step of creating a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'别人怎样加入？'**
+  String get communitiesNewJoinMode;
+
+  /// Explains communitiesModeOpen to the person who creates a community. The product requirements fix the first two parts of the Chinese sentence.
+  ///
+  /// In zh, this message translates to:
+  /// **'任何人可加入，内容不加密：加入的人和服务器都看得到。'**
+  String get communitiesNewOpenText;
+
+  /// Explains communitiesModeApproval to the person who creates a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'端到端加密。有人申请时，由你或管理员决定。'**
+  String get communitiesNewApprovalText;
+
+  /// Explains communitiesModeInvite to the person who creates a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'端到端加密。只有你或管理员邀请的人能加入，别人搜不到。'**
+  String get communitiesNewInviteText;
+
+  /// Below the three ways to join: what can be changed later.
+  ///
+  /// In zh, this message translates to:
+  /// **'前两种以后可以放进公开的社群目录，让别人搜到。\n端到端加密开了就关不掉：选了后两种，以后不能改成自由加入。'**
+  String get communitiesNewJoinModeNote;
+
+  /// Heading of the last step of creating a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天消息保留多久？'**
+  String get communitiesNewRetention;
+
+  /// In place of the choice how long chat messages are kept, while the app does not know what the server allows.
+  ///
+  /// In zh, this message translates to:
+  /// **'先按服务器的默认值来，以后可以改。'**
+  String get communitiesNewRetentionDefault;
+
+  /// Shown for a moment after a community was created.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群建好了'**
+  String get communitiesCreated;
+
+  /// Added to the error when the server did not answer while a community was being created.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。'**
+  String get communitiesCreateUnsure;
+
   /// What screen readers say for the sign of a community whose notifications are off.
   ///
   /// In zh, this message translates to:
@@ -849,16 +939,16 @@ abstract class CommunitiesLocalizations {
   /// **'社群满员了，最多 {max} 人，要等有人退出才能加入。'**
   String communitiesLimitMembersMax(int max);
 
-  /// Why the user cannot join a community, or why their joining was undone.
+  /// Why the user cannot join or create a community, or why their joining was undone.
   ///
   /// In zh, this message translates to:
-  /// **'你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。'**
+  /// **'你的账号加入的社群已经到了服务器的上限。先退出一个再试。'**
   String get communitiesLimitJoined;
 
   /// As communitiesLimitJoined, when the server says how many communities one account can be in.
   ///
   /// In zh, this message translates to:
-  /// **'你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个，再来加入。'**
+  /// **'你的账号最多同时加入 {max} 个社群，已经到了上限。先退出一个再试。'**
   String communitiesLimitJoinedMax(int max);
 
   /// Why the user cannot create a community.

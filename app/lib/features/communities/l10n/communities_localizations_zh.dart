@@ -55,6 +55,59 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
+  String get communitiesCreate => '建立社群';
+
+  @override
+  String get communitiesNewName => '给社群起个名字';
+
+  @override
+  String get communitiesNewNameText => '名称和简介不加密。有社群链接的人都看得到名称。';
+
+  @override
+  String get communitiesName => '名称';
+
+  @override
+  String get communitiesDescriptionField => '简介（可以不写）';
+
+  @override
+  String communitiesTooLong(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '最多 $maxString 个字';
+  }
+
+  @override
+  String get communitiesNewJoinMode => '别人怎样加入？';
+
+  @override
+  String get communitiesNewOpenText => '任何人可加入，内容不加密：加入的人和服务器都看得到。';
+
+  @override
+  String get communitiesNewApprovalText => '端到端加密。有人申请时，由你或管理员决定。';
+
+  @override
+  String get communitiesNewInviteText => '端到端加密。只有你或管理员邀请的人能加入，别人搜不到。';
+
+  @override
+  String get communitiesNewJoinModeNote =>
+      '前两种以后可以放进公开的社群目录，让别人搜到。\n端到端加密开了就关不掉：选了后两种，以后不能改成自由加入。';
+
+  @override
+  String get communitiesNewRetention => '聊天消息保留多久？';
+
+  @override
+  String get communitiesNewRetentionDefault => '先按服务器的默认值来，以后可以改。';
+
+  @override
+  String get communitiesCreated => '社群建好了';
+
+  @override
+  String get communitiesCreateUnsure => '社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。';
+
+  @override
   String get communitiesMuted => '免打扰';
 
   @override
@@ -433,7 +486,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesLimitJoined => '你的账号加入的社群已经到了服务器的上限。先退出一个，再来加入。';
+  String get communitiesLimitJoined => '你的账号加入的社群已经到了服务器的上限。先退出一个再试。';
 
   @override
   String communitiesLimitJoinedMax(int max) {
@@ -442,7 +495,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
     );
     final String maxString = maxNumberFormat.format(max);
 
-    return '你的账号最多同时加入 $maxString 个社群，已经到了上限。先退出一个，再来加入。';
+    return '你的账号最多同时加入 $maxString 个社群，已经到了上限。先退出一个再试。';
   }
 
   @override
