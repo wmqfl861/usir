@@ -13,21 +13,20 @@ use usir_types::archive::Mutation;
 use usir_types::crypto::{CrossSigningKeys, KeyBackupKey, PrivateKeys, RoomKeysImported};
 use usir_types::identity::OwnKeyIdentity;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, Result, SecretBytes, Timestamp, UserId, UsirError};
+use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use super::{
-    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, key_identity_exists,
-    master_key_bytes, no_key_identity, put_changed, read_stored, root_record, scan_record,
+    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, master_key_bytes,
+    no_key_identity, put_changed, read_stored, root_record, scan_record,
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
-use crate::backup::codes as backup_codes;
 use crate::backup::origin::{LoggedIn, Origin, origin};
 use crate::contacts::{self, Accepted, ContactKey, Memory, RootMemory, Scan};
 use crate::declaration;
 use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
-use crate::seed::IdentitySeed;
+use crate::stored_key::{StoredKey, key_identity_exists};
 
 /// How many contacts are put together with those of a backup at a time.
 const CONTACTS: usize = 200;
@@ -74,12 +73,11 @@ impl DeviceIdentity {
     /// one.
     pub async fn key_file_front(&self) -> Result<Front> {
         let key = self.read_own_key().await?.ok_or_else(no_key_identity)?;
-        Ok(Front {
-            user_id: key.own.user_id.clone(),
-            created: self.clock.now(),
-            identity: Some(self.identity_for_backup(key).await?),
-            secrets: BackupSecrets::default(),
-        })
+        let mut front = StoredKey(key).key_file(self.clock.now());
+        if let Some(identity) = &mut front.identity {
+            identity.declaration = self.last_signed().await?;
+        }
+        Ok(front)
     }
 
     async fn identity_for_backup(&self, key: OwnKey) -> Result<BackupIdentity> {
@@ -110,23 +108,10 @@ impl DeviceIdentity {
     /// device's key identity, to log in with
     /// (`BackupInfo::can_log_in` in C1). Before anybody is logged in here,
     /// or with the key identity that is here already. Fails with `NotFound`
-    /// [`NO_KEY`](backup_codes::NO_KEY) when the backup has none, and with
+    /// [`NO_KEY`](crate::backup::codes::NO_KEY) when the backup has none, and with
     /// `KEY_IDENTITY_EXISTS` when another one is here.
     pub async fn restore_from_backup(&self, front: &Front) -> Result<OwnKeyIdentity> {
-        let Some(identity) = &front.identity else {
-            return Err(UsirError::new(
-                ErrorKind::NotFound,
-                backup_codes::NO_KEY,
-                "there is no key of a key identity in the backup",
-            ));
-        };
-        let key = OwnKey {
-            own: Own {
-                user_id: front.user_id.clone(),
-                chain: identity.chain.clone(),
-            },
-            seed: IdentitySeed::from_bytes(*identity.seed.expose()),
-        };
+        let StoredKey(key) = StoredKey::from_backup(front)?;
         let mut known = self.own.lock().await;
         match self.own_of(&mut known).await? {
             Some(own) if *own == key.own => {}
@@ -134,7 +119,9 @@ impl DeviceIdentity {
             None => self.keep_own_key(&mut known, &key).await?,
         }
         drop(known);
-        self.keep_declared_ts(&key.own, identity).await?;
+        if let Some(identity) = &front.identity {
+            self.keep_declared_ts(&key.own, identity).await?;
+        }
         Ok(key.own.identity())
     }
 

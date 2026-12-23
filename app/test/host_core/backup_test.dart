@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // BackupApi against the core library built for this machine (`cargo build
-// -p usir-ffi` in core/ first). Its functions are not implemented yet and
-// say so; the streams of its tasks cannot be reached before that.
+// -p usir-ffi` in core/ first). Only opening a file is implemented, which
+// security_test.dart does with a key file; the other functions say that they
+// are not, and the streams of their tasks cannot be reached before that.
 @Tags(['host-core'])
 library;
 
@@ -44,7 +45,11 @@ void main() {
     );
     await expectLater(
       backup.openBackup(path: path, password: password),
-      _throwsUnsupported,
+      throwsA(
+        isA<UsirError>()
+            .having((e) => e.kind, 'kind', ErrorKind.notFound)
+            .having((e) => e.code, 'code', 'USIR_CLIENT_NOT_FOUND'),
+      ),
     );
     await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(

@@ -136,6 +136,7 @@ impl IdentityHarness for RealIdentityHarness {
         let key = OwnKey {
             own: Own { user_id, chain },
             seed,
+            new: None,
         };
         let mut known = provider.own.lock().await;
         provider.keep_own_key(&mut known, &key).await.unwrap();
@@ -230,7 +231,7 @@ impl IdentityHarness for RealIdentityHarness {
     }
 
     fn key_login_is_signed_by(&self, key: &IdentityPublicKey, object: &Json) -> bool {
-        is_signed_by(key, object, key_login::LOGIN_CTX)
+        is_signed_by(key, object, crate::key_login::LOGIN_CTX)
     }
 
     fn key_reauth_is_signed_by(&self, key: &IdentityPublicKey, object: &Json) -> bool {

@@ -32,7 +32,8 @@ pub(super) struct Login {
 #[derive(Default)]
 pub(super) struct Network {
     down: bool,
-    lose_next_answer: bool,
+    /// How many requests get their answer before one does not.
+    lose_answer_after: Option<u32>,
 }
 
 impl Network {
@@ -47,10 +48,12 @@ impl Network {
     /// The server's answer comes back, if the way is still there.
     pub(super) fn bring_answer(&mut self) -> Result<()> {
         self.reach()?;
-        match std::mem::take(&mut self.lose_next_answer) {
-            true => Err(UsirError::network("the answer was lost")),
-            false => Ok(()),
+        let left = self.lose_answer_after.take();
+        if left == Some(0) {
+            return Err(UsirError::network("the answer was lost"));
         }
+        self.lose_answer_after = left.map(|left| left - 1);
+        Ok(())
     }
 }
 
@@ -184,9 +187,9 @@ impl FakeMatrix {
         self.lock().network.down = !reachable;
     }
 
-    /// See [`crate::server_api::FakeServer::lose_next_answer`].
-    pub(crate) fn lose_next_answer(&self) {
-        self.lock().network.lose_next_answer = true;
+    /// See [`crate::server_api::FakeServer::lose_answer_after`].
+    pub(crate) fn lose_answer_after(&self, answered: u32) {
+        self.lock().network.lose_answer_after = Some(answered);
     }
 
     /// The device that `access_token` belongs to.
