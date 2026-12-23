@@ -581,9 +581,7 @@ impl Core {
     fn wait_for_phones(&mut self, id: &ConversationId, event: &EventId, peer: UserId) {
         self.wait_for(id, event);
         let now = self.now();
-        if let Some(later) = self.later.get_mut(&(id.clone(), event.clone()))
-            && later.look == Look::NotYet
-        {
+        if let Some(later) = self.later.get_mut(&(id.clone(), event.clone())) {
             // One that is under way may have begun before the peer wrote.
             later.look = Look::Begun;
             self.tasks.schedule(Task::FindPhones(peer), now);

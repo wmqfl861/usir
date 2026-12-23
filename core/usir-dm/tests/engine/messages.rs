@@ -12,7 +12,7 @@ use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem, codes as matrix_codes};
-use usir_types::{Archive, Clock, ConversationId, ErrorKind, EventId, MessageId, UsirError};
+use usir_types::{Archive, Clock, ConversationId, ErrorKind, EventId, MessageId, UserId, UsirError};
 
 use crate::network::{Call, Fault};
 use crate::world::{Phone, World, room_of, said, start, talking, text, through_server, waiting};
@@ -320,22 +320,44 @@ fn a_message_is_not_asked_for_once_the_server_deleted_it() {
     assert_eq!(world.kept(&bob, "later/"), Vec::<String>::new());
 }
 
+/// A message of `sender` that the server makes up, so that it never opens.
+fn unreadable(world: &World, chat: &ConversationId, sender: &UserId, id: &str) -> SyncItem {
+    SyncItem::Timeline(RoomEvent {
+        event_id: EventId::new(id),
+        room_id: room_of(chat),
+        sender: sender.clone(),
+        origin_server_ts: world.clock.now(),
+        event_type: "m.room.encrypted".to_owned(),
+        state_key: None,
+        content: json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
+        encryption: EventEncryption::UnableToDecrypt,
+    })
+}
+
+#[test]
+fn a_message_that_comes_before_the_answer_is_not_looked_up() {
+    let mut world = World::new();
+    let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    bob.network.take_calls();
+    // As if he were in the room already.
+    bob.network.make_up(&unreadable(&world, &chat, &alice.user, "$one"));
+    world.run();
+    world.pass(MINUTE);
+    world.restart(&mut bob);
+    world.pass(MINUTE);
+    assert_eq!(bob.network.take_calls(), [], "Alice does not see that Bob is there");
+    world.accept(&bob, &chat).unwrap();
+    assert!(bob.network.take_calls().contains(&Call::Event));
+}
+
 #[test]
 fn only_so_many_messages_wait_for_their_keys() {
     let (mut world, alice, bob, chat) = talking();
-    // The server makes them up. Each is the first to go when there are too
-    // many.
+    // Each is the first to go when there are too many.
     for n in (0..210).rev() {
-        bob.network.make_up(&SyncItem::Timeline(RoomEvent {
-            event_id: EventId::new(format!("${n:03}")),
-            room_id: room_of(&chat),
-            sender: alice.user.clone(),
-            origin_server_ts: world.clock.now(),
-            event_type: "m.room.encrypted".to_owned(),
-            state_key: None,
-            content: json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
-            encryption: EventEncryption::UnableToDecrypt,
-        }));
+        let id = format!("${n:03}");
+        bob.network.make_up(&unreadable(&world, &chat, &alice.user, &id));
     }
     world.run();
     assert_eq!(world.kept(&bob, "later/").len(), 200);

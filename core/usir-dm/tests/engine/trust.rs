@@ -220,6 +220,36 @@ fn a_message_that_was_noted_waits_for_a_look_at_the_devices_of_now() {
     world.sync(&bob);
     let status = world.outgoing(&bob, &chat, &id);
     assert_eq!(status, through_server(OutgoingState::Delivered));
+
+    // Carol's new phone is found before his, and meanwhile something else
+    // has Alice's phone take up his message.
+    let carol = world.phone("carol");
+    let other = world.chat(&alice, &carol);
+    let backups = [&bob, &carol].map(|phone| phone.disk.copy());
+    let [bob, carol] = [bob, carol]
+        .into_iter()
+        .zip(backups)
+        .map(|(phone, backup)| {
+            let phone = world.replace_phone(phone, backup, &[]);
+            world.sync(&phone);
+            phone
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .ok()
+        .unwrap();
+    let id = world.send(&bob, &chat, "A better one").unwrap();
+    world.send(&carol, &other, "Hello").unwrap();
+    let gate = alice.network.hold(Call::Devices);
+    world.sync(&alice);
+    assert_eq!(world.messages(&alice, &other), said(&[("carol", "Hello")]));
+    world.confirm(&alice, &bob.user);
+    assert_eq!(world.messages(&alice, &chat).len(), 2);
+    gate.open();
+    world.run();
+    world.sync(&bob);
+    let status = world.outgoing(&bob, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
 }
 
 #[test]
@@ -323,13 +353,29 @@ fn what_turns_out_to_be_no_message_is_forgotten() {
 
 #[test]
 fn a_new_phone_is_looked_for_also_when_the_key_of_its_message_came_late() {
+    // Also when Alice's phone looked before the server listed it.
+    for looked in [false, true] {
+        key_of_a_new_phone(looked);
+    }
+}
+
+fn key_of_a_new_phone(looked: bool) {
     let (mut world, alice, bob, chat) = talking();
     let backup = bob.disk.copy();
     let bob = world.replace_phone(bob, backup, &[]);
     world.sync(&bob);
     alice.network.hold_keys();
     let id = world.send(&bob, &chat, "Hello").unwrap();
+    if looked {
+        let device = world.device_key(&bob.client());
+        alice.network.list_late(device, 2);
+    }
     world.sync(&alice);
+    if looked {
+        alice.identity.devices_changed(&bob.user);
+        world.run();
+        world.sync(&alice);
+    }
     alice.network.bring_keys();
     world.pass(MINUTE);
     assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
