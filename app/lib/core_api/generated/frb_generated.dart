@@ -15084,10 +15084,11 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
 
   /// Leaves a community, its channels first, then the community itself;
   /// withdraws an application or declines an invitation the same way.
-  /// What the phone holds stays, and the community shows as left. The
-  /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
-  /// leaves any channel, and the owner hands the community over or
-  /// dissolves it instead. Leaving again does nothing.
+  /// What the phone holds stays, and the community shows as left; only a
+  /// declined invitation to a community that the account was never in
+  /// takes it off the list. The owner cannot leave: the call fails with
+  /// `M_FORBIDDEN` before it leaves any channel, and the owner hands the
+  /// community over or dissolves it instead. Leaving again does nothing.
   ///
   /// The reviewers no longer see an application that was withdrawn, unless
   /// the community is on another server that could not be reached at that
@@ -15107,7 +15108,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
       );
 
   /// What a community shows before joining, fetched from its server
-  /// through this account's server.
+  /// through this account's server. A link to a community on another
+  /// server says so in `ask_first` of `LinkTarget::Community`: the app asks
+  /// the user before it calls this.
   Future<CommunityPreview> previewCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiPreviewCommunity(
         that: this,
@@ -15291,7 +15294,8 @@ class CommunityImpl extends RustOpaque implements Community {
   Future<void> unban({required String userId}) => RustLib.instance.api
       .crateApiCommunityCommunityUnban(that: this, userId: userId);
 
-  /// The view: the current one first, then every change. Never fails.
+  /// The view: the current one first, then every change. Never fails. A
+  /// community that goes off the list shows as left, and nothing follows.
   Stream<CommunityView> view() =>
       RustLib.instance.api.crateApiCommunityCommunityView(that: this);
 
