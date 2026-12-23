@@ -232,7 +232,8 @@ pub struct ChatSettings {
     pub never_server: Option<bool>,
     /// Whether it is on, by that choice or by the default.
     pub never_server_on: bool,
-    /// The chat's own choice for "hide IP"; `None` follows the default.
+    /// The choice for "hide IP" from this peer, the same in every chat with
+    /// it; `None` follows the default.
     pub hide_ip: Option<bool>,
     /// Whether it is on, by that choice or by the default. It can be on
     /// without a relay, when the default is or when the relay went away. The
@@ -410,13 +411,13 @@ impl Engine {
     }
 
     /// Accepts an incoming request; does nothing for an active chat. With
-    /// `hide_ip` the chat's own "hide IP" is turned on first, and stays on
-    /// when the rest fails.
+    /// `hide_ip` it first hides this phone's address from the peer, as
+    /// [`Engine::set_hide_ip`] does; that stays when the rest fails.
     ///
     /// Fails with `USIR_CLIENT_NOT_FOUND` for a chat that is not there, also
     /// when the peer withdrew it meanwhile, with [`codes::WRONG_STATE`] for
     /// one that is no incoming request, and, with nothing answered, with
-    /// [`codes::NO_RELAY`] as [`Engine::set_hide_ip`] does and otherwise as
+    /// [`codes::NO_RELAY`] for `hide_ip` without a relay, and otherwise as
     /// [`Engine::start_chat`] does.
     pub async fn accept(&self, chat: &ConversationId, hide_ip: bool) -> Result<()> {
         self.call(|reply| Command::Accept(chat.clone(), hide_ip, reply)).await
@@ -534,9 +535,11 @@ impl Engine {
             .await
     }
 
-    /// Sets the chat's own "hide IP", or with `None` has it follow the
-    /// default. A channel that shows this phone's address closes at once, and
-    /// the next one goes through relays. Turning it on fails with
+    /// Sets whether to hide this phone's address from the peer, or with
+    /// `None` has it follow the default. It is about the peer, so it holds
+    /// for every chat with it: there are two when both sides asked at the
+    /// same time. A channel that shows the address closes at once, and the
+    /// next one goes through relays. Turning it on fails with
     /// [`codes::NO_RELAY`] when the account's server has no relay.
     pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await

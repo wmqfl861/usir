@@ -923,7 +923,7 @@ impl Run {
             let open = !self.world.channels(phone).is_empty();
             assert!(!open || self.shown[i], "the app of {} is not open", phone.user);
             let chats = phone.chats().into_iter();
-            // Two accounts have one chat at a time.
+            // Who hides the address does so in every chat with that person.
             for chat in chats.filter(|chat| chat.state == ChatState::Active && chat.settings.hide_ip_on) {
                 let peer = &self.phones[self.place(&chat.peer)];
                 for channel in self.world.channels_between(phone, peer) {

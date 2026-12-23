@@ -257,7 +257,7 @@ pub(crate) struct Chat {
     /// the default of all chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_server: Option<bool>,
-    /// The same for "hide IP".
+    /// The same for "hide IP". All chats with the same peer have the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_ip: Option<bool>,
     /// The delivery settings of this side, by its own choices and the

@@ -1063,9 +1063,11 @@ impl Core {
         self.choose(id, |chat| chat.never_server = choice)
     }
 
-    /// The same for "hide IP".
+    /// The same for "hide IP", but for every chat with the peer: the two have
+    /// more than one when both asked at the same time, and each of them could
+    /// show the address.
     pub fn set_hide_ip(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
-        self.chat(id)?;
+        let peer = self.chat(id)?.peer.clone();
         if choice == Some(true) && !(self.deps.has_relay)() {
             return Err(UsirError::new(
                 ErrorKind::Forbidden,
@@ -1073,7 +1075,10 @@ impl Core {
                 "the server of the account has no relay",
             ));
         }
-        self.choose(id, |chat| chat.hide_ip = choice)
+        for id in self.with_peer(&peer) {
+            self.choose(&id, |chat| chat.hide_ip = choice)?;
+        }
+        Ok(())
     }
 
     fn choose(&mut self, id: &ConversationId, choice: impl FnOnce(&mut Chat)) -> Result<()> {

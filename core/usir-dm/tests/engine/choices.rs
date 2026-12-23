@@ -15,7 +15,7 @@ use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
 
 use crate::channels::{SECOND, apps_open, clear, connected, is_connected, no_address_shows, over, signals};
 use crate::network::{Call, Fault};
-use crate::world::{Phone, World, said, talking, through_server, waiting};
+use crate::world::{Phone, World, said, start, talking, through_server, waiting};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -574,6 +574,48 @@ fn who_accepts_can_hide_the_address_from_the_beginning() {
     world.set_hide_ip(&bob, &chat, Some(false)).unwrap();
     world.accept_hidden(&bob, &chat).unwrap();
     assert_eq!(hides(&bob, &chat), (Some(false), false), "it was accepted before");
+}
+
+#[test]
+fn the_address_is_hidden_from_a_person_in_every_chat() {
+    // Both ask before they hear of the other's request.
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let asked = world.start(&alice, start(&bob.user)).unwrap();
+    let also_asked = world.start(&bob, start(&alice.user)).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    for phone in [&alice, &bob] {
+        world.show_app(phone, true);
+    }
+    world.accept_hidden(&bob, &asked).unwrap();
+    assert_eq!(hides(&bob, &also_asked), (Some(true), true), "in his own request too");
+    clear(&[&alice, &bob]);
+    world.accept(&alice, &also_asked).unwrap();
+    let _shown = [&asked, &also_asked].map(|chat| world.show(&alice, chat));
+    world.sync_all(&[&alice, &bob]);
+    for chat in [&asked, &also_asked] {
+        assert_eq!(way(&mut world, &alice, chat), Path::Relayed);
+    }
+    assert_eq!(world.channels_between(&alice, &bob).len(), 2);
+    no_address_shows(&[&alice, &bob]);
+
+    // What he chooses later is about her as well.
+    world.set_hide_ip(&bob, &also_asked, Some(false)).unwrap();
+    assert_eq!(hides(&bob, &asked), (Some(false), false));
+    world.set_hide_ip(&bob, &asked, Some(true)).unwrap();
+    assert_eq!(hides(&bob, &also_asked), (Some(true), true));
+
+    // So it is in the next chat, when she left these.
+    for chat in [&asked, &also_asked] {
+        world.delete(&alice, chat).unwrap();
+    }
+    world.sync_all(&[&alice, &bob]);
+    clear(&[&alice, &bob]);
+    let again = world.start(&bob, start(&alice.user)).unwrap();
+    assert_eq!(hides(&bob, &again), (Some(true), true));
+    let mut told = bob.network.take_to_devices().into_iter();
+    let (_, request) = told.find(|(kind, _)| kind == "org.usir.dm.request").unwrap();
+    assert_eq!(request["policy"]["hide_ip"], true);
 }
 
 #[test]
