@@ -16,7 +16,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
 };
 use usir_types::matrix::RoomProfile;
-use usir_types::{EventId, RoomId, Timestamp, UserId};
+use usir_types::{EventId, JoinMode, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
 pub const SETTINGS: &str = "org.usir.community";
@@ -82,25 +82,6 @@ pub const DESIRED: [&str; 8] = [
     MUTE,
     MUTE_ALL,
 ];
-
-/// How people join.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JoinMode {
-    /// Anyone may join: the space's join rule is `public`.
-    Open,
-    /// Applicants knock and an admin approves; the channels are encrypted.
-    Approval,
-    /// Only invited people join; the channels are encrypted.
-    Invite,
-}
-
-impl JoinMode {
-    /// Whether the community's channels are end-to-end encrypted.
-    pub fn encrypted(self) -> bool {
-        !matches!(self, Self::Open)
-    }
-}
 
 /// The kind of a channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

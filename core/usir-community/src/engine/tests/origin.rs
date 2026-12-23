@@ -697,7 +697,7 @@ async fn a_community_created_encrypted_is_not_open_whatever_the_server_says() {
     let c = Community::shown_open("open", true).await;
     let alice = c.member("alice").await;
     alice.engine.join(c.here()).await.unwrap();
-    assert_eq!(alice.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert_eq!(alice.view(&c).join_mode, Some(JoinMode::Open));
     assert!(alice.shown_encrypted(&c));
     c.reconcile_join(&alice.id);
     alice.settle().await;

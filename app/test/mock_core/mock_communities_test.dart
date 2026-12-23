@@ -216,7 +216,6 @@ void main() {
 
   test("the retention must be within the server's range", () async {
     final api = MockCommunitiesApi();
-    // The core checks it itself, so it is the input that is wrong.
     for (final days in [6, 366]) {
       await expectLater(
         api.createCommunity(
@@ -226,7 +225,7 @@ void main() {
             retentionDays: days,
           ),
         ),
-        _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+        throwsA(MockCommunityErrors.overLimit('retention_days', 365)),
       );
     }
     expect(api.communities, isEmpty);

@@ -11,7 +11,7 @@ use usir_types::error_codes::{
 };
 
 use super::*;
-use crate::events::{FileUploaders, JoinMode, RejectReason};
+use crate::events::{FileUploaders, RejectReason};
 
 /// What the reconciler does with the change it finds.
 enum Answer {
