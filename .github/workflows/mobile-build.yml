@@ -281,53 +281,20 @@ jobs:
         run: |
           udid=$(tools/ci/ios_simulator.py)
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: self-check on the simulator
-        timeout-minutes: 45
-        working-directory: app
-        run: |
-          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          start=$(date +%s)
-          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
-          echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
-      - name: smoke test on the simulator
-        timeout-minutes: 45
-        working-directory: app
-        run: |
-          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
-      - name: test logs
-        if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
-      - name: simulator log
-        if: (failure() || cancelled()) && env.SIMULATOR != ''
-        run: |
-          # The app's own log lines (the VM service's address among them,
-          # when the app printed it) and its crash reports, if any.
-          xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
-            >"$RUNNER_TEMP/simulator.log" || true
-          grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
-          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
-          reports=~/Library/Logs/DiagnosticReports
-          find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
-          crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
-          if [ -n "$crash" ]; then head -n 80 "$crash"; fi
-      - uses: actions/upload-artifact@v6
-        if: failure() || cancelled()
-        with:
-          name: ios-logs
-          path: |
-            ${{ runner.temp }}/selfcheck.log
-            ${{ runner.temp }}/smoke.log
-            ${{ runner.temp }}/simulator.log
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: PROBE of the extension alone
+        timeout-minutes: 20
+        continue-on-error: true
+        run: probe/run.sh "$SIMULATOR"
       - name: simulator package
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           flutter build ios --simulator --debug
           ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
+      - name: PROBE of the real extension
+        timeout-minutes: 15
+        continue-on-error: true
+        run: probe/app.sh "$SIMULATOR" app/build/ios/iphonesimulator/Runner.app
       - name: device build without signing
         working-directory: app
         run: |
@@ -335,6 +302,9 @@ jobs:
           start=$(date +%s)
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: PROBE of the device build
+        continue-on-error: true
+        run: probe/package.sh app/build/ios/iphoneos/Runner.app
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"

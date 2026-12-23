@@ -9,6 +9,12 @@ public class CoreLibraryPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "org.usir.core", binaryMessenger: registrar.messenger())
     registrar.addMethodCallDelegate(CoreLibraryPlugin(), channel: channel)
+    if ProcessInfo.processInfo.arguments.contains("--probe") {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+        ProbeStartExtension(
+          "org.usir.app.NotificationService", ["room_id": "!room:a.usir.test", "event_id": "$event"])
+      }
+    }
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
