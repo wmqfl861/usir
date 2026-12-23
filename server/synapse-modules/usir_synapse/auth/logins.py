@@ -43,6 +43,7 @@ from synapse.module_api.errors import Codes
 from usir_synapse.auth.ids import new_device_id
 from usir_synapse.auth.keys import hold_current_txn, record_device_txn
 from usir_synapse.auth.logouts import Logouts
+from usir_synapse.auth.payload import is_text
 from usir_synapse.auth.takeover import Takeovers, begin_txn
 from usir_synapse.common.error_codes import USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_LOGIN_NOT_ALLOWED
 from usir_synapse.common.errors import UsirError, callback_rejection
@@ -175,6 +176,10 @@ class Logins:
         """
         if auth_provider_id != AUTH_PROVIDER_ID or self._service.is_service(user_id):
             logger.info("refused a login that the module did not grant")
+            return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
+        if device_id is not None and not (isinstance(device_id, str) and is_text(device_id)):
+            # Synapse hands on whatever JSON the client wrote; the database would not take it.
+            logger.info("refused a login whose device ID is none")
             return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
         others = False
         if device_id is not None:

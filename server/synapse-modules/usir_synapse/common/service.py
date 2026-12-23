@@ -60,8 +60,9 @@ class RoomSummary:
     """A room as ``GET /_synapse/admin/v1/rooms`` lists it."""
 
     room_id: str
-    #: The sender of the create event. Synapse records it for remote rooms too once
-    #: joined; it is "" for a room this server only holds an invite to.
+    #: No evidence of who made a room of another server: Synapse writes down what that
+    #: server says when someone here tries to join, and only then checks it (#569, #620).
+    #: The create event in the room's state says it. "" with nothing but an invite.
     creator: str
     joined_local_members: int
 

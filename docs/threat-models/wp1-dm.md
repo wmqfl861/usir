@@ -21,6 +21,7 @@
 本服务器的用户（官方 App 或改造过的客户端）──Matrix 客户端接口──> Synapse ──回调──> usir_synapse.dm
 其他服务器 ──联邦（邀请和它附带的状态、房间的事件）──> Synapse ──回调──> usir_synapse.dm
 测试 ──/_usir/client/v1/auth/dev/dm_rules（只在开发包里）──> 开关
+测试 ──/_usir/client/v1/auth/dev/delete_room（只在开发包里）──> 删掉一个房间
 ```
 
 - 本服务器的用户：官方 App 守规矩；改造过的客户端可以用 Matrix 的标准接口任意发请求（攻击者 M）。
@@ -56,7 +57,7 @@
 | T11 | 反复“叫对方上线”刷对方的推送，或者把它发进群里 | N、M | `org.usir.dm.nudge` 只能发进私聊（别处答 `M_FORBIDDEN`），每小时对同一个人计数（`governance.nudges_per_hour`，默认 3），超过答 `USIR_DM_NUDGE_LIMIT_EXCEEDED` 带 `retry_in_ms`；它同时也算发消息的频率 | `test_rules.py::test_a_nudge_counts_towards_the_other_account`、`test_nudges_go_into_dms_only`、`test_the_limits_of_governance`；集成 `test_nudges_and_dm_requests_are_limited`；端到端的第 4 次 |
 | T12 | 和被屏蔽或不互通的服务器的用户建私聊 | M | 建房之前问 `ctx.policy.server_allowed`（`USIR_GOVERNANCE_SERVER_BLOCKED`），房间不会建出来 | `test_rules.py::test_a_dm_with_a_blocked_server_is_refused_before_the_room_exists` |
 | T13 | 被暂停的账号继续发私聊请求 | M | 用量检查对被暂停的账号答 403 `M_USER_SUSPENDED`，原样交回 | `test_rules.py::test_a_suspended_account_gets_the_checks_answer` |
-| T14 | 开发包的开关出现在正式服务器上，规则被人关掉 | P（失误）、M | 开发包在开发域名以外拒绝加载，发布的镜像里没有它；部署自检核对这个路径答 404（开发包在时不带令牌答 401） | `tests/dev/test_dev_login.py::test_module_refuses_to_load_on_a_real_server`、`test_the_dm_rules_are_switched_for_the_whole_server`；`server/deploy/selfcheck.py`（CI 的 `server / install` 每次跑） |
+| T14 | 开发包出现在正式服务器上：开关把规则关掉，`delete_room` 让任何账号删掉任何房间 | P（失误）、M | 开发包在开发域名以外拒绝加载，发布的镜像里没有它；部署自检核对开关的路径答 404（开发包在时不带令牌答 401） | `tests/dev/test_dev_login.py::test_module_refuses_to_load_on_a_real_server`、`test_the_dm_rules_are_switched_for_the_whole_server`；`server/deploy/selfcheck.py`（CI 的 `server / install` 每次跑） |
 | T15 | 日志里留下谁和谁私聊、进了哪个房间 | 读得到日志的人 | 模块的日志不带账号、房间和内容；检查失败时只记异常的类型，不记 Synapse 的错误信息和调用栈（里面有房间和账号） | `test_rules.py::test_the_logs_name_no_account_or_room` |
 | T16 | 用大量加入不认识的房间拖垮检查 | M | 等着检查的加入最多 1 万个，再多丢掉最早的；检查在一个后台任务里依次做；加入本身受 Synapse 的 `rc_joins` 限速 | 代码审查；`test_rules.py::test_a_room_unknown_before_the_join_is_checked_after_it` |
 | T17 | 消息发给了对方的旧手机，新手机解不开：这台服务器记着的对方的设备名单是旧的。两台服务器只在有共同的房间时互相告知新设备，解散的社群的频道两边最多差一小时才都删掉，中间换的手机没有人告知后删的一方 | 自然发生 | 邀请（发出的和收到的）和加入的那一刻，对方的名单不再当成最新的，下一次查就去问对方的服务器。自己发出的邀请在建立之前就标好：Synapse 不等模块处理完自己的事件就回答 App | `test_rules.py` 的 `test_the_devices_of_the_other_are_asked_for_anew`、`test_they_are_marked_before_the_invite_is_made`、`test_so_are_those_of_who_started_a_dm_from_elsewhere`；端到端：换了手机的人在邀请和加入时都被重新问到 |

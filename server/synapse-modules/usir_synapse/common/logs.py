@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Log records without network addresses, push keys and what a database error quotes.
+"""Log records without network addresses, push keys, and what people wrote or sent.
 
 The server keeps no client addresses (技术方案“不保留 IP”): the ingress proxy passes
 none to Synapse, and the modules never log one. Synapse's own warnings can still carry
@@ -26,6 +26,11 @@ that lets whoever has it send to that phone. The warning stays, without the two.
 of the row or the key they are about and a piece of the statement: accounts, tokens, the
 content of a message. What kind of error it was and in which table stays. PostgreSQL's
 own log leaves them out by its settings (server/deploy/compose.yaml).
+
+``RedactContent`` is the same for the few warnings of Synapse that quote what they are
+about: a request that is no JSON is written out whole, be it a message or a login with its
+token, and a login names the email address or phone number that someone tried, also where
+they wrote it as a user name.
 """
 
 from __future__ import annotations
@@ -56,6 +61,19 @@ VALUES = "<values>"
 #: Synapse's loggers whose messages name pushers: the user, the app and the push key.
 PUSHER_LOGGERS = ("synapse.push.httppusher", "synapse.push.pusherpool")
 PUSHER = "<pusher>"
+
+#: How Synapse's warnings begin whose last argument is what someone wrote or sent, by
+#: logger. ``tests/common/test_logs.py`` finds them in Synapse's source, and new ones.
+QUOTING = {
+    "synapse.http.servlet": ("Unable to parse JSON from",),  # the body of the request
+    "synapse.handlers.auth": (
+        "unknown 3pid identifier",  # the email address or number
+        "Attempted to login as %s but they do not exist",  # whatever stood for the name
+    ),
+    "synapse.handlers.message": ("Failed to encode content",),  # the content of an event
+    "synapse.storage._base": ("Tried to decode",),  # a damaged row of the database
+}
+CONTENT = "<content>"
 
 _FORMATTER = logging.Formatter()
 
@@ -119,6 +137,17 @@ class RedactDatabaseErrors(_RedactText):
 
     def redact(self, text: str) -> str:
         return redact_database_values(text)
+
+
+class RedactContent(logging.Filter):
+    """Replaces the last argument of the warnings in ``QUOTING``."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args and str(record.msg).startswith(QUOTING.get(record.name, ())):
+            # logging unpacks a single argument that is a mapping.
+            given = record.args if isinstance(record.args, tuple) else (record.args,)
+            record.args = (*given[:-1], CONTENT)
+        return True
 
 
 class RedactPushers(logging.Filter):

@@ -125,6 +125,8 @@
 | T59 | 账号结束了，设备还登录着：注销或者被运营者停用的那一刻，正好有一次登录。Synapse 先登出全部设备，隔几步（大约 0.1 秒）才把账号标成停用，中间的登录照样放行；它核对令牌时不看账号是不是停用了，所以这台设备能一直用下去。收得到验证码的人和要被停用的人都可以故意碰这个时刻。被结束的接管也一样：登录检查放行之后 Synapse 才建设备，这中间的登出找不到它 | C、F、G | 结束设备的每一处（注销和停用、接管完成或者过期、被后来的登录替换、设了口令）都在让它结束的事务里记下是哪些设备，停用的记全部设备；提交之后登出，之后的一分钟里每次清理（每 30 秒）再登出一遍，失败的一直试到成功。停用的在 Synapse 通知停用完成时才记，从这时起它拒绝这个账号的登录，已经放行的登录用不了一分钟就建好设备。运营者重新启用的账号不再登出 | `tests/auth/test_logouts.py`；`test_deactivate.py` 的 `test_a_login_while_the_account_is_deactivated`、`test_the_sweep_logs_out_what_synapse_did_not`、`test_a_reactivated_account_can_log_in`；`test_takeover.py::test_a_logout_that_fails_is_made_up_for`；端到端：注销的同一刻登录三次，40 秒内全部下线 |
 | T60 | 让接口从此不再应答：一百多个请求同时等同一个结果（取一次 Google 的公钥、问一次别的服务器连不连得上）。每个请求轮流拿锁、发现结果已经有了就往下走时，锁一层套一层地叫醒下一个，到了 Python 的递归上限就一直占着，之后的请求都等不到，要重启才恢复 | A、G | 不用锁：第一个请求去做，后来的等它的结果，做完由一个循环逐个叫醒（`common/shared.py`）。取公钥、建新账号和社群查别的服务器都用它；取公钥另有 10 秒的期限 | `tests/common/test_shared.py::test_a_crowd_is_answered`（3000 个同时等）；`test_oidc.py::test_logins_during_the_first_fetch_wait_for_it`；`tests/community/test_reachability.py::test_a_crowd_during_a_probe_is_answered` |
 | T61 | 数据库的日志里留下个人数据和令牌：PostgreSQL 默认把出错的语句连同里面的值写进日志，也写出冲突的那一行。两个事务同时改同一处这样的错误平时就有，值可以是账号、访问令牌、不加密的频道里的消息。Synapse 记下数据库的错误时也带着冲突的值 | D（无意）、E | 数据库只记错误的种类（`log_min_error_statement=panic`、`log_error_verbosity=terse`），进程被杀掉时也不写出正在跑的语句；Synapse 的日志经过滤器 `RedactDatabaseErrors`，只留下是什么错误、在哪张表。剩下的见 R29 | `tests/deploy/test_deploy_files.py` 的 `test_the_database_logs_no_statements_and_no_values`、`test_synapse_logs_no_values_of_a_database_error`；`tests/common/test_logs.py::test_database_errors_quote_no_values`；`tests/e2e/wp1/two_servers.sh`（装好的服务器上故意出一次错，再看日志） |
+| T62 | 请求的内容留在 Synapse 的日志里：请求不是正确的 JSON 时（App 有错、传到一半断了、有人故意发），Synapse 在警告里写出整个请求，里面可以是消息、登录的令牌和凭证；有人拿邮箱或手机号登录 Synapse 自己的接口时，警告里写着这个邮箱或号码 | D（无意）、E | 日志的过滤器 `RedactContent` 把引用的部分换成 `<content>`，留下是哪个接口、错在第几个字符。哪几条警告会引用，由测试从 Synapse 的源码里找，升级后多出一条测试就失败 | `tests/common/test_logs.py` 的 `test_a_request_that_is_no_json_is_not_written_out`、`test_the_other_warnings_that_quote`、`test_every_warning_of_synapse_that_quotes_is_known`；`tests/deploy/test_deploy_files.py::test_synapse_logs_no_content_of_requests`；`tests/e2e/wp1/two_servers.sh`（向装好的服务器发一个写坏的请求，再看日志） |
+| T63 | 利用 Synapse 自己的漏洞：房间里谁能做什么、事件是谁发的，都由 Synapse 核对，它有漏洞时模块的规则也跟着落空。1.167.0 就有 5 个严重的，别的服务器经联邦能绕过房间的授权规则、伪造本服务器用户的事件和邀请 | H | 版本和镜像的摘要都固定，升级是一次能审查的改动；安全更新出来就升，全部测试和两台服务器上的端到端测试通过后合并（1.167.1，#614）。自建服务器再运行一次 `install.sh` 就升级。剩下的见 R30 | `tests/deploy/test_deploy_files.py` 查部署的镜像和测试用的是同一个版本；每次升级要看的事列在 `docs/status/wp1.md` 的“下一步”第 11 条 |
 
 ## 接受的剩余风险
 
@@ -157,6 +159,7 @@
 - R27 一台设备都没有的账号（刚注册，或者设备全都登出了），两次登录在同一刻到达、都没看到对方的设备时，两台都直接登录，不算接管，谁也看不到另一台；到下一次接管完成时才一起下线。要借它登录的人得收得到验证码，又正好碰上本人登录的那几毫秒；本人故意这样做只影响自己。
 - R28 已经结束的设备极少数时候能多用一会儿：登录检查之后才建出来的，下一次清理（最多 30 秒）才登出；Synapse 的管理接口不可用时要等它恢复，和 R15 一样。
 - R29 PostgreSQL 有几种错误的第一行本身就带着值，比如把文字当成数字（`invalid input syntax for type bigint: "…"`），两处日志都留着这一行：去掉它，磁盘满了这样的错误就看不到了。Synapse 和模块的语句里数字都由程序给出，不会这样出错；用户给的文字先查过 U+0000 和半个代理对。
+- R30 Synapse 的安全更新发布以后，到每台自建服务器的运营者升级之前，别的服务器能照着公开的修复写出攻击（T63）。官方服务器由我们升级；自建服务器的运营者要自己运行一次 `install.sh`，现在也没有办法通知他们有新版本，这要在正式发布之前定下来。
 
 ## 第二、三阶段补进来的部分
 

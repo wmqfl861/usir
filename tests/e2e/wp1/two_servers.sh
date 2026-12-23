@@ -276,13 +276,20 @@ check_again() {
       docker compose logs --no-color --no-log-prefix db' sh "'a value'" >"$log" 2>&1
     grep -q 'ERROR:  division by zero' "$log" || fail "$machine 的数据库没有记下出错的语句是什么错误"
     ! grep -qE 'a value|STATEMENT:|DETAIL:' "$log" || fail "$machine 的数据库日志里有语句或者里面的值"
+    # Synapse writes out a request that is no JSON, tokens and messages included.
+    log=$work/out/$machine-synapse.txt
+    docker exec -w /opt/usir "$name-$machine" sh -c '
+      curl -s -o /dev/null -d "{\"token\": \"a value" http://127.0.0.1:8008/_matrix/client/v3/login
+      docker compose logs --no-color --no-log-prefix synapse' >"$log" 2>&1
+    grep -q 'Unable to parse JSON from POST .*<content>' "$log" || fail "$machine 的 Synapse 没有记下写坏的请求"
+    ! grep -q 'a value' "$log" || fail "$machine 的 Synapse 日志里有请求的内容"
     # cgroup v2, else v1
     killed=$(docker exec "$name-$machine" sh -c \
       'cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.oom_control' |
       awk '$1 == "oom_kill" {print $2}')
     [ "$killed" = 0 ] || fail "$machine 的内存不够，有 ${killed:-?} 个进程被杀掉"
   done
-  printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错时日志里只有错误的种类；内存够用"
+  printf '        通过  %s\n' "用过以后自检仍然全部通过：数据库和日志里没有手机和另一台服务器的地址；数据库出错和请求写坏时，日志里只有错误的种类；内存够用"
 }
 
 # ---- The run ----------------------------------------------------------------------
