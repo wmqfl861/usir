@@ -13,6 +13,7 @@ import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
+import '../features/scan/l10n/scan_localizations.dart';
 import 'core_scope.dart';
 import 'core_values.dart';
 import 'languages.dart';
@@ -123,6 +124,7 @@ class UsirFrame extends StatelessWidget {
     CommunitiesLocalizations.delegate,
     ConversationLocalizations.delegate,
     MeLocalizations.delegate,
+    ScanLocalizations.delegate,
   ];
 
   static final _light = usirTheme(Brightness.light);

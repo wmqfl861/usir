@@ -11,10 +11,10 @@ import 'core_scope.dart';
 import 'system_services.dart';
 
 /// Hands the links that open the app ([SystemServices.openedLinks]) to the
-/// core library, which says what they are.
-///
-/// Only the answers of login services go on from here so far, to the page
-/// that waits for one ([loginAnswersOf]).
+/// core library, which says what they are: the answers of login services go
+/// to the page that waits for one ([loginAnswersOf]), and the others wait
+/// until the account is there and the tabs follow them ([waitingOf],
+/// `FollowOpenedLinks`).
 class OpenedLinks extends StatefulWidget {
   const OpenedLinks({super.key, required this.child});
 
@@ -31,12 +31,21 @@ class OpenedLinks extends StatefulWidget {
     return scope!.loginAnswers;
   }
 
+  /// The link that the user opened last, until somebody follows it: who does
+  /// sets this to null. The page before the login says that one waits.
+  static ValueNotifier<String?> waitingOf(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_LinksScope>();
+    assert(scope != null, 'no OpenedLinks above this widget');
+    return scope!.waiting;
+  }
+
   @override
   State<OpenedLinks> createState() => _OpenedLinksState();
 }
 
 class _OpenedLinksState extends State<OpenedLinks> {
   final _loginAnswers = StreamController<LinkTarget_LoginCallback>.broadcast();
+  final _waiting = ValueNotifier<String?>(null);
   SystemServices? _system;
   StreamSubscription<String>? _links;
 
@@ -54,6 +63,7 @@ class _OpenedLinksState extends State<OpenedLinks> {
   void dispose() {
     _links?.cancel();
     _loginAnswers.close();
+    _waiting.dispose();
     super.dispose();
   }
 
@@ -64,25 +74,44 @@ class _OpenedLinksState extends State<OpenedLinks> {
         link: link,
         entry: const LinkEntry.opened(),
       );
-      if (target is LinkTarget_LoginCallback && mounted) {
-        _loginAnswers.add(target);
+      if (!mounted) return;
+      switch (target) {
+        case LinkTarget_LoginCallback():
+          _loginAnswers.add(target);
+        // Nobody logs in with it (any more).
+        case LinkTarget_NotHere(kind: LinkKind.loginCallback):
+          break;
+        default:
+          _waiting.value = link;
       }
     } on UsirError catch (error) {
-      if (error.code == LoginErrorCodes.serviceFailed && mounted) {
+      if (!mounted) return;
+      if (error.code == LoginErrorCodes.serviceFailed) {
         _loginAnswers.addError(error);
+      } else {
+        // Whoever follows it says what is wrong.
+        _waiting.value = link;
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _LinksScope(loginAnswers: _loginAnswers.stream, child: widget.child);
+  Widget build(BuildContext context) => _LinksScope(
+    loginAnswers: _loginAnswers.stream,
+    waiting: _waiting,
+    child: widget.child,
+  );
 }
 
 class _LinksScope extends InheritedWidget {
-  const _LinksScope({required this.loginAnswers, required super.child});
+  const _LinksScope({
+    required this.loginAnswers,
+    required this.waiting,
+    required super.child,
+  });
 
   final Stream<LinkTarget_LoginCallback> loginAnswers;
+  final ValueNotifier<String?> waiting;
 
   @override
   bool updateShouldNotify(_LinksScope oldWidget) => false;

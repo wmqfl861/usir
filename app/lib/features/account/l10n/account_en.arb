@@ -120,5 +120,6 @@
   "accountErrorServiceInvite": "There is no account with this {service} account on this server yet. A new one needs an invite code: enter it and go on.",
   "accountServiceOtherWay": "Use another way",
   "accountServerKeeps": "How long the server keeps messages",
-  "accountServerKeepsText": "After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time."
+  "accountServerKeepsText": "After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time.",
+  "accountLinkWaits": "After you log in or sign up, the link you opened comes up again."
 }

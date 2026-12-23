@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../scan/l10n/scan_localizations.dart';
+import '../scan/scan_page.dart';
 import 'l10n/me_localizations.dart';
 import 'own_avatar.dart';
 
@@ -34,6 +37,14 @@ class OwnCodePage extends StatelessWidget {
         final link = own.link;
         return UsirPage(
           title: texts.meCode,
+          actions: [
+            IconButton(
+              key: const Key('code.scan'),
+              tooltip: ScanLocalizations.of(context).scanTitle,
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: () => replacePage<void>(context, const ScanPage()),
+            ),
+          ],
           children: [
             Section(
               children: [
