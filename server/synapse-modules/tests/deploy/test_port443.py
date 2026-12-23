@@ -260,5 +260,5 @@ def test_caddy_answers_the_certificate_authority_on_the_ports_of_the_host() -> N
 def test_the_connections_of_phones_that_are_gone_end() -> None:
     """Threat model wp1-relay, T13. The ingress proxy, which would find out itself, sees
     only the connection from HAProxy."""
-    keepalive = ["option clitcpka", "clitcpka-idle 15s", "clitcpka-intvl 15s", "clitcpka-cnt 9"]
+    keepalive = ["option clitcpka", "clitcpka-idle 300s", "clitcpka-intvl 15s", "clitcpka-cnt 9"]
     assert set(keepalive) <= set(HAPROXY["defaults"])
