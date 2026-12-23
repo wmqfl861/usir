@@ -61,6 +61,8 @@ After the first installation the script ends by printing a sign-in link for the 
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
+| `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
+| `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet) |
 | `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
@@ -186,13 +188,38 @@ Both are in MiB. Setting `relay.daily_mib` to 0 lets nobody use the relay.
 /opt/usir/bin/selfcheck
 ```
 
-It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. If a community directory is set, the check asks it once too, and only says so when it does not answer; that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
+It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It also looks on GitHub once for a newer version and, if a community directory is set, asks that once; when either does not answer it only says so, and that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
 
 ## Upgrading {#upgrade}
 
-Run a newer installer again, without options. It rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute. To install a given version, add `--ref <tag or commit>`.
+Download the newer installer and run it again, without options:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
+sudo bash install.sh
+```
+
+If you installed the server with `--home`, give that again. The installer rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute. To install a given version, add `--ref <tag or commit>`.
 
 When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+
+### Hearing of new versions {#updates}
+
+Nobody knows that you run a server, so nobody can write to you about it. The server looks for itself instead: once a day it reads the number of the newest version from GitHub and compares it with its own. The request says nothing about your server; GitHub sees only its IP address. The server never upgrades by itself, it only tells you:
+
+- The console's overview shows which version is installed and whether there is a newer one. While a security update is missing, every page of the console says so, and how to upgrade.
+- If you left an address with `--operator-email`, you get one email for each security update.
+- The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
+
+You may not open the console every day, so set up a mail server and leave an address that you read:
+
+```sh
+sudo bash install.sh --operator-email you@example.org
+```
+
+**Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.
+
+If you do not want the server to look, add `--update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
 
 ## Backups {#backup}
 

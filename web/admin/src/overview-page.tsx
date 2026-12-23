@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page: what waits on this server (open reports, suspended accounts), what it
-// blocks, and how registering is set. The counts are those of each list's first page;
-// each links to its page. A list that cannot be read says so and leaves the others.
+// blocks, how registering is set, and its version. The counts are those of each list's
+// first page; each links to its page. A list that cannot be read says so and leaves the
+// others.
 
 import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { hrefOf, type PagePath } from "./routes.ts";
 import { adminNotice, COMMON_TEXT as C, METHOD_LABELS, OVERVIEW_TEXT as O } from "./strings.ts";
-import { useFailure } from "./ui.tsx";
+import { type Read, useFailure } from "./ui.tsx";
+import { ServerVersion } from "./update-notice.tsx";
+import type { Updates } from "./updates.ts";
 
 export interface OverviewPageProps {
   api: AdminApi;
+  /** Read by the frame, which shows a missing security update on every page. */
+  updates: Read<Updates>;
+  readUpdates: () => void;
   onSessionEnded: () => void;
   onNavigate: (to: PagePath) => void;
 }
@@ -23,15 +29,18 @@ const COUNTS = [
   { label: O.blockedCommunities, path: "/blocked_communities", page: "communities" },
 ] as const satisfies readonly { label: string; path: string; page: PagePath }[];
 
-/** A list read for its count, or the tunables; null while it is being read. */
-type Read<T> = { value: T } | { failed: true } | null;
-
 interface FirstPage {
   items: unknown[];
   next_cursor?: string;
 }
 
-export function OverviewPage({ api, onSessionEnded, onNavigate }: OverviewPageProps) {
+export function OverviewPage({
+  api,
+  updates,
+  readUpdates,
+  onSessionEnded,
+  onNavigate,
+}: OverviewPageProps) {
   const [counts, setCounts] = useState<Read<FirstPage>[]>(COUNTS.map(() => null));
   const [config, setConfig] = useState<Read<Config>>(null);
   const [round, setRound] = useState(0);
@@ -117,11 +126,18 @@ export function OverviewPage({ api, onSessionEnded, onNavigate }: OverviewPagePr
         <p class="actions">
           {go("settings", O.change)}
           {go("invites", O.invites)}
-          <button type="button" onClick={() => setRound(round + 1)}>
+          <button
+            type="button"
+            onClick={() => {
+              setRound(round + 1);
+              readUpdates();
+            }}
+          >
             {C.reload}
           </button>
         </p>
       </section>
+      <ServerVersion updates={updates} />
     </>
   );
 }
