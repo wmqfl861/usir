@@ -133,6 +133,20 @@ abstract final class MockSecurityErrors {
     message: 'the key is being replaced (mock core)',
   );
 
+  /// This phone's clock is too far away from the server's.
+  static const clockWrong = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_SECURITY_CLOCK_WRONG',
+    message: "this phone's clock is wrong (mock core)",
+  );
+
+  /// Somebody else has replaced the key of the account before.
+  static const keyRotationConflict = UsirError(
+    kind: ErrorKind.conflict,
+    code: UsirErrorCodes.authKeyRotationConflict,
+    message: 'somebody else has replaced the key (mock core)',
+  );
+
   /// The key was replaced as often as it can be.
   static const keyChainFull = UsirError(
     kind: ErrorKind.forbidden,
@@ -570,7 +584,7 @@ class MockPhone {
     return switch (checkKey(file.key)) {
       KeyBackupCheck.current => BackupOrigin.own,
       KeyBackupCheck.earlier => BackupOrigin.beforeKeyReplacement,
-      KeyBackupCheck.other => BackupOrigin.unknown,
+      KeyBackupCheck.next || KeyBackupCheck.other => BackupOrigin.unknown,
     };
   }
 
@@ -626,6 +640,9 @@ class MockNewKey with MockOpaque implements NewKey {
 
   @override
   String userId() => _userId;
+
+  @override
+  String serverName() => MockPhone.serverOf(_userId);
 
   @override
   Future<bool> backedUp() async => isBackedUp;
@@ -778,6 +795,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The identities of contacts, by what the app asks for.
   final Map<ContactRef, ContactIdentity> contacts;
 
+  /// The accounts behind those [contacts] whose identity does not say it,
+  /// as with members of communities.
+  final Map<ContactRef, String> accounts = {};
+
   /// The links that name another identity than the servers show.
   final Set<String> mismatchedLinks = {};
 
@@ -817,6 +838,14 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       if (request.requestId != requestId) request,
   ];
 
+  /// The account that [contact] is of; throws when the mock knows none.
+  String accountOf(ContactRef contact) =>
+      switch (contact) {
+        ContactRef_User(:final userId) => userId,
+        _ => accounts[contact] ?? contacts[contact]?.userId,
+      } ??
+      (throw MockErrors.notFound);
+
   /// The user verified [userId] in person, as `UsirApp.openLink` does with
   /// [LinkEntry.inPersonScan].
   void verifyInPerson(String userId) {
@@ -830,8 +859,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       linkMismatch: false,
     );
     contacts.updateAll(
-      (_, known) =>
-          known.userId == userId ? _fine(known, inPerson: true) : known,
+      (contact, known) => userId == (accounts[contact] ?? known.userId)
+          ? _fine(known, inPerson: true)
+          : known,
     );
   }
 
@@ -851,7 +881,12 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   @override
   Future<void> dismissAlert({required SecurityAlert alert}) async {
-    if (alert == SecurityAlert.oldKeyUsed) phone.settle({alert});
+    const dismissible = {
+      SecurityAlert.oldKeyUsed,
+      SecurityAlert.earlierMessagesLost,
+      SecurityAlert.identityRebuilt,
+    };
+    if (dismissible.contains(alert)) phone.settle({alert});
   }
 
   @override
@@ -1066,10 +1101,14 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The key of the account that is logged in.
   int _key() => phone.key ?? (throw MockSecurityErrors.noKeyIdentity);
 
+  /// Whose key a backup with [key] holds.
+  KeyBackupCheck _backupOf(int key) =>
+      key == replacementKey?.key ? KeyBackupCheck.next : phone.checkKey(key);
+
   @override
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic}) async {
     _key();
-    return phone.checkKey(MockMnemonics.keyOf(mnemonic));
+    return _backupOf(MockMnemonics.keyOf(mnemonic));
   }
 
   @override
@@ -1079,8 +1118,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   }) async {
     _key();
     final file = phone.openFile(path, password);
-    if (file.key == null) throw MockBackupErrors.noKey;
-    return phone.checkKey(file.key);
+    final key = file.key;
+    if (key == null) throw MockBackupErrors.noKey;
+    return _backupOf(key);
   }
 
   @override

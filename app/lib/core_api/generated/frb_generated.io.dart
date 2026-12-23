@@ -736,6 +736,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  IdentityChange dco_decode_box_autoadd_identity_change(dynamic raw);
+
+  @protected
   InviteStop dco_decode_box_autoadd_invite_stop(dynamic raw);
 
   @protected
@@ -746,6 +749,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinMode dco_decode_box_autoadd_join_mode(dynamic raw);
+
+  @protected
+  LinkEntry dco_decode_box_autoadd_link_entry(dynamic raw);
 
   @protected
   MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
@@ -1207,6 +1213,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunitySettings? dco_decode_opt_box_autoadd_community_settings(dynamic raw);
 
   @protected
+  ContactRef? dco_decode_opt_box_autoadd_contact_ref(dynamic raw);
+
+  @protected
   DirectoryListing? dco_decode_opt_box_autoadd_directory_listing(dynamic raw);
 
   @protected
@@ -1355,6 +1364,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingMember dco_decode_waiting_member(dynamic raw);
+
+  @protected
+  WarningReason dco_decode_warning_reason(dynamic raw);
 
   @protected
   WindowEdge dco_decode_window_edge(dynamic raw);
@@ -2013,6 +2025,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  IdentityChange sse_decode_box_autoadd_identity_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   InviteStop sse_decode_box_autoadd_invite_stop(SseDeserializer deserializer);
 
   @protected
@@ -2025,6 +2042,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinMode sse_decode_box_autoadd_join_mode(SseDeserializer deserializer);
+
+  @protected
+  LinkEntry sse_decode_box_autoadd_link_entry(SseDeserializer deserializer);
 
   @protected
   MemberEntry sse_decode_box_autoadd_member_entry(SseDeserializer deserializer);
@@ -2572,6 +2592,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ContactRef? sse_decode_opt_box_autoadd_contact_ref(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DirectoryListing? sse_decode_opt_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   );
@@ -2744,6 +2769,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingMember sse_decode_waiting_member(SseDeserializer deserializer);
+
+  @protected
+  WarningReason sse_decode_warning_reason(SseDeserializer deserializer);
 
   @protected
   WindowEdge sse_decode_window_edge(SseDeserializer deserializer);
@@ -3548,6 +3576,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_identity_change(
+    IdentityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_invite_stop(
     InviteStop self,
     SseSerializer serializer,
@@ -3568,6 +3602,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_join_mode(
     JoinMode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_link_entry(
+    LinkEntry self,
     SseSerializer serializer,
   );
 
@@ -4276,6 +4316,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_contact_ref(
+    ContactRef? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_directory_listing(
     DirectoryListing? self,
     SseSerializer serializer,
@@ -4487,6 +4533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_waiting_member(WaitingMember self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_warning_reason(WarningReason self, SseSerializer serializer);
 
   @protected
   void sse_encode_window_edge(WindowEdge self, SseSerializer serializer);

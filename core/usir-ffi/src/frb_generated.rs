@@ -54,7 +54,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -402593028;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 965198875;
 
 // Section: executor
 
@@ -4166,7 +4166,7 @@ fn wire__crate__api__backup__Migration_cancel_impl(
         },
     )
 }
-fn wire__crate__api__backup__Migration_confirm_numbers_impl(
+fn wire__crate__api__backup__Migration_enter_numbers_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -4174,7 +4174,7 @@ fn wire__crate__api__backup__Migration_confirm_numbers_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "Migration_confirm_numbers",
+            debug_name: "Migration_enter_numbers",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -4187,7 +4187,7 @@ fn wire__crate__api__backup__Migration_confirm_numbers_impl(
                 <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Migration>>>::sse_decode(
                     &mut deserializer,
                 );
-            let api_same = <bool>::sse_decode(&mut deserializer);
+            let api_digits = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::UsirError>(
@@ -4204,7 +4204,7 @@ fn wire__crate__api__backup__Migration_confirm_numbers_impl(
                         }
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
-                            crate::api::backup::Migration::confirm_numbers(&*api_that_guard, api_same).await?;
+                            crate::api::backup::Migration::enter_numbers(&*api_that_guard, api_digits).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -4464,6 +4464,44 @@ fn wire__crate__api__security__NewKey_save_key_file_impl(
                     .await,
                 )
             }
+        },
+    )
+}
+fn wire__crate__api__security__NewKey_server_name_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "NewKey_server_name",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NewKey>>>::sse_decode(
+                &mut deserializer,
+            );
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::security::NewKey::server_name(&*api_that_guard))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -8546,7 +8584,11 @@ impl SseDecode for crate::api::security::ContactIdentityState {
             }
             2 => {
                 let mut var_change = <crate::api::security::IdentityChange>::sse_decode(deserializer);
-                return crate::api::security::ContactIdentityState::Changed { change: var_change };
+                let mut var_wasVerifiedInPerson = <bool>::sse_decode(deserializer);
+                return crate::api::security::ContactIdentityState::Changed {
+                    change: var_change,
+                    was_verified_in_person: var_wasVerifiedInPerson,
+                };
             }
             3 => {
                 return crate::api::security::ContactIdentityState::Unconfirmed;
@@ -8558,7 +8600,8 @@ impl SseDecode for crate::api::security::ContactIdentityState {
                 return crate::api::security::ContactIdentityState::Unproven;
             }
             6 => {
-                return crate::api::security::ContactIdentityState::Warning;
+                let mut var_reason = <crate::api::security::WarningReason>::sse_decode(deserializer);
+                return crate::api::security::ContactIdentityState::Warning { reason: var_reason };
             }
             _ => {
                 unimplemented!("");
@@ -8915,13 +8958,24 @@ impl SseDecode for i64 {
 impl SseDecode for crate::api::security::IdentityChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => crate::api::security::IdentityChange::Reset,
-            1 => crate::api::security::IdentityChange::KeyReplaced,
-            2 => crate::api::security::IdentityChange::OtherAccount,
-            _ => unreachable!("Invalid variant for IdentityChange: {}", inner),
-        };
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::security::IdentityChange::Reset;
+            }
+            1 => {
+                return crate::api::security::IdentityChange::KeyReplaced;
+            }
+            2 => {
+                let mut var_rechecked = <bool>::sse_decode(deserializer);
+                return crate::api::security::IdentityChange::OtherAccount {
+                    rechecked: var_rechecked,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -8998,8 +9052,9 @@ impl SseDecode for crate::api::security::KeyBackupCheck {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::security::KeyBackupCheck::Current,
-            1 => crate::api::security::KeyBackupCheck::Earlier,
-            2 => crate::api::security::KeyBackupCheck::Other,
+            1 => crate::api::security::KeyBackupCheck::Next,
+            2 => crate::api::security::KeyBackupCheck::Earlier,
+            3 => crate::api::security::KeyBackupCheck::Other,
             _ => unreachable!("Invalid variant for KeyBackupCheck: {}", inner),
         };
     }
@@ -9021,15 +9076,28 @@ impl SseDecode for crate::api::security::KeyReplacement {
 impl SseDecode for crate::api::app::LinkEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => crate::api::app::LinkEntry::InPersonScan,
-            1 => crate::api::app::LinkEntry::MigrationScan,
-            2 => crate::api::app::LinkEntry::Scan,
-            3 => crate::api::app::LinkEntry::Opened,
-            4 => crate::api::app::LinkEntry::Paste,
-            _ => unreachable!("Invalid variant for LinkEntry: {}", inner),
-        };
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_contact = <Option<crate::api::security::ContactRef>>::sse_decode(deserializer);
+                return crate::api::app::LinkEntry::InPersonScan { contact: var_contact };
+            }
+            1 => {
+                return crate::api::app::LinkEntry::MigrationScan;
+            }
+            2 => {
+                return crate::api::app::LinkEntry::Scan;
+            }
+            3 => {
+                return crate::api::app::LinkEntry::Opened;
+            }
+            4 => {
+                return crate::api::app::LinkEntry::Paste;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -9078,15 +9146,19 @@ impl SseDecode for crate::api::app::LinkTarget {
                 return crate::api::app::LinkTarget::VerifiedInPerson { user_id: var_userId };
             }
             3 => {
+                let mut var_userId = <String>::sse_decode(deserializer);
+                return crate::api::app::LinkTarget::AnotherAccount { user_id: var_userId };
+            }
+            4 => {
                 let mut var_deviceId = <String>::sse_decode(deserializer);
                 return crate::api::app::LinkTarget::Migration {
                     device_id: var_deviceId,
                 };
             }
-            4 => {
+            5 => {
                 return crate::api::app::LinkTarget::LoginCallback;
             }
-            5 => {
+            6 => {
                 let mut var_url = <String>::sse_decode(deserializer);
                 let mut var_host = <String>::sse_decode(deserializer);
                 return crate::api::app::LinkTarget::Web {
@@ -9094,7 +9166,7 @@ impl SseDecode for crate::api::app::LinkTarget {
                     host: var_host,
                 };
             }
-            6 => {
+            7 => {
                 let mut var_kind = <crate::api::app::LinkKind>::sse_decode(deserializer);
                 return crate::api::app::LinkTarget::NotHere { kind: var_kind };
             }
@@ -9847,21 +9919,20 @@ impl SseDecode for crate::api::backup::MigrationState {
             }
             2 => {
                 let mut var_digits = <String>::sse_decode(deserializer);
-                let mut var_ask = <bool>::sse_decode(deserializer);
-                return crate::api::backup::MigrationState::CompareNumbers {
-                    digits: var_digits,
-                    ask: var_ask,
-                };
+                return crate::api::backup::MigrationState::ShowNumbers { digits: var_digits };
             }
             3 => {
+                return crate::api::backup::MigrationState::EnterNumbers;
+            }
+            4 => {
                 let mut var_progress = <crate::api::task::TaskProgress>::sse_decode(deserializer);
                 return crate::api::backup::MigrationState::Transferring { progress: var_progress };
             }
-            4 => {
+            5 => {
                 let mut var_report = <crate::api::backup::TransferReport>::sse_decode(deserializer);
                 return crate::api::backup::MigrationState::Done { report: var_report };
             }
-            5 => {
+            6 => {
                 let mut var_error = <crate::api::error::UsirError>::sse_decode(deserializer);
                 return crate::api::backup::MigrationState::Failed { error: var_error };
             }
@@ -10208,6 +10279,17 @@ impl SseDecode for Option<crate::api::community::CommunitySettings> {
     }
 }
 
+impl SseDecode for Option<crate::api::security::ContactRef> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::security::ContactRef>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::community::DirectoryListing> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10504,9 +10586,12 @@ impl SseDecode for crate::api::security::SecurityAlert {
         return match inner {
             0 => crate::api::security::SecurityAlert::KeyLeaked,
             1 => crate::api::security::SecurityAlert::IdentityReplaced,
-            2 => crate::api::security::SecurityAlert::OldKeyUsed,
-            3 => crate::api::security::SecurityAlert::KeyUnreadable,
-            4 => crate::api::security::SecurityAlert::UpdateNeeded,
+            2 => crate::api::security::SecurityAlert::IdentityRebuilt,
+            3 => crate::api::security::SecurityAlert::OldKeyUsed,
+            4 => crate::api::security::SecurityAlert::EarlierMessagesLost,
+            5 => crate::api::security::SecurityAlert::KeyHistoryMissing,
+            6 => crate::api::security::SecurityAlert::KeyUnreadable,
+            7 => crate::api::security::SecurityAlert::UpdateNeeded,
             _ => unreachable!("Invalid variant for SecurityAlert: {}", inner),
         };
     }
@@ -10972,6 +11057,19 @@ impl SseDecode for crate::api::community::WaitingMember {
     }
 }
 
+impl SseDecode for crate::api::security::WarningReason {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::security::WarningReason::UpdateNeeded,
+            1 => crate::api::security::WarningReason::KeyLeaked,
+            2 => crate::api::security::WarningReason::NotRight,
+            _ => unreachable!("Invalid variant for WarningReason: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::conversation::WindowEdge {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11145,51 +11243,51 @@ fn pde_ffi_dispatcher_primary_impl(
         86 => wire__crate__api__conversation__MessageWindow_load_newer_impl(port, ptr, rust_vec_len, data_len),
         87 => wire__crate__api__conversation__MessageWindow_load_older_impl(port, ptr, rust_vec_len, data_len),
         89 => wire__crate__api__backup__Migration_cancel_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__backup__Migration_confirm_numbers_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__backup__Migration_enter_numbers_impl(port, ptr, rust_vec_len, data_len),
         91 => wire__crate__api__backup__Migration_states_impl(port, ptr, rust_vec_len, data_len),
         92 => wire__crate__api__security__NewKey_answer_quiz_impl(port, ptr, rust_vec_len, data_len),
         93 => wire__crate__api__security__NewKey_backed_up_impl(port, ptr, rust_vec_len, data_len),
         94 => wire__crate__api__security__NewKey_check_key_file_impl(port, ptr, rust_vec_len, data_len),
         95 => wire__crate__api__security__NewKey_quiz_impl(port, ptr, rust_vec_len, data_len),
         96 => wire__crate__api__security__NewKey_save_key_file_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__security__NewKey_words_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__backup__ReadOnlyArchive_conversations_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__backup__ReadOnlyArchive_export_again_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__backup__ReadOnlyArchive_open_conversation_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__backup__ReadOnlyTask_cancel_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__backup__ReadOnlyTask_progress_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__backup__ReadOnlyTask_wait_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__security__SecurityApi_accept_verification_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__security__SecurityApi_check_key_file_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__security__SecurityApi_check_mnemonic_backup_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__security__SecurityApi_confirm_contact_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__security__SecurityApi_contact_identity_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__security__SecurityApi_decline_verification_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__security__SecurityApi_devices_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__security__SecurityApi_discard_new_key_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__security__SecurityApi_dismiss_alert_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__security__SecurityApi_new_key_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__security__SecurityApi_own_link_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__security__SecurityApi_prepare_key_replacement_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__security__SecurityApi_remove_device_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__security__SecurityApi_replace_key_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__security__SecurityApi_reset_identity_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__security__SecurityApi_save_key_file_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__security__SecurityApi_security_state_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__security__SecurityApi_set_recovery_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__security__SecurityApi_start_verification_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__security__SecurityApi_verification_requests_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__backup__TransferTask_cancel_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__backup__TransferTask_progress_impl(port, ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__backup__TransferTask_wait_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__security__NewKey_words_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__backup__ReadOnlyArchive_conversations_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__backup__ReadOnlyArchive_export_again_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__backup__ReadOnlyArchive_open_conversation_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__backup__ReadOnlyTask_cancel_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__backup__ReadOnlyTask_progress_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__backup__ReadOnlyTask_wait_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__security__SecurityApi_accept_verification_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__security__SecurityApi_check_key_file_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__security__SecurityApi_check_mnemonic_backup_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__security__SecurityApi_confirm_contact_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__security__SecurityApi_contact_identity_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__security__SecurityApi_decline_verification_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__security__SecurityApi_devices_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__security__SecurityApi_discard_new_key_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__security__SecurityApi_dismiss_alert_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__security__SecurityApi_new_key_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__security__SecurityApi_own_link_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__security__SecurityApi_prepare_key_replacement_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__security__SecurityApi_remove_device_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__security__SecurityApi_replace_key_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__security__SecurityApi_reset_identity_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__security__SecurityApi_save_key_file_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__security__SecurityApi_security_state_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__security__SecurityApi_set_recovery_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__security__SecurityApi_start_verification_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__security__SecurityApi_verification_requests_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__backup__TransferTask_cancel_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__backup__TransferTask_progress_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__backup__TransferTask_wait_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -11206,23 +11304,24 @@ fn pde_ffi_dispatcher_sync_impl(
         2 => wire__crate__api__auth__AuthApi_complete_mnemonic_word_impl(ptr, rust_vec_len, data_len),
         15 => wire__crate__api__backup__BackupFile_info_impl(ptr, rust_vec_len, data_len),
         88 => wire__crate__api__conversation__MessageWindow_place_impl(ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__security__NewKey_user_id_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__backup__ReadOnlyArchive_info_impl(ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__security__SecurityApi_check_new_password_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__security__SecurityApi_generate_password_impl(ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__security__SecurityApi_generate_recovery_key_impl(ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__security__NewKey_server_name_impl(ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__security__NewKey_user_id_impl(ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__backup__ReadOnlyArchive_info_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__security__SecurityApi_check_new_password_impl(ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__security__SecurityApi_generate_password_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__security__SecurityApi_generate_recovery_key_impl(ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -12506,13 +12605,21 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::ContactIdentityStat
         match self {
             crate::api::security::ContactIdentityState::Fine => [0.into_dart()].into_dart(),
             crate::api::security::ContactIdentityState::NotSetUp => [1.into_dart()].into_dart(),
-            crate::api::security::ContactIdentityState::Changed { change } => {
-                [2.into_dart(), change.into_into_dart().into_dart()].into_dart()
-            }
+            crate::api::security::ContactIdentityState::Changed {
+                change,
+                was_verified_in_person,
+            } => [
+                2.into_dart(),
+                change.into_into_dart().into_dart(),
+                was_verified_in_person.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::security::ContactIdentityState::Unconfirmed => [3.into_dart()].into_dart(),
             crate::api::security::ContactIdentityState::Updating => [4.into_dart()].into_dart(),
             crate::api::security::ContactIdentityState::Unproven => [5.into_dart()].into_dart(),
-            crate::api::security::ContactIdentityState::Warning => [6.into_dart()].into_dart(),
+            crate::api::security::ContactIdentityState::Warning { reason } => {
+                [6.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -12907,10 +13014,14 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app::HostServices> for crate:
 impl flutter_rust_bridge::IntoDart for crate::api::security::IdentityChange {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::Reset => 0.into_dart(),
-            Self::KeyReplaced => 1.into_dart(),
-            Self::OtherAccount => 2.into_dart(),
-            _ => unreachable!(),
+            crate::api::security::IdentityChange::Reset => [0.into_dart()].into_dart(),
+            crate::api::security::IdentityChange::KeyReplaced => [1.into_dart()].into_dart(),
+            crate::api::security::IdentityChange::OtherAccount { rechecked } => {
+                [2.into_dart(), rechecked.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
         }
     }
 }
@@ -13011,8 +13122,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::KeyBackupCheck {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Current => 0.into_dart(),
-            Self::Earlier => 1.into_dart(),
-            Self::Other => 2.into_dart(),
+            Self::Next => 1.into_dart(),
+            Self::Earlier => 2.into_dart(),
+            Self::Other => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -13044,12 +13156,16 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::security::KeyReplacement> for
 impl flutter_rust_bridge::IntoDart for crate::api::app::LinkEntry {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::InPersonScan => 0.into_dart(),
-            Self::MigrationScan => 1.into_dart(),
-            Self::Scan => 2.into_dart(),
-            Self::Opened => 3.into_dart(),
-            Self::Paste => 4.into_dart(),
-            _ => unreachable!(),
+            crate::api::app::LinkEntry::InPersonScan { contact } => {
+                [0.into_dart(), contact.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::app::LinkEntry::MigrationScan => [1.into_dart()].into_dart(),
+            crate::api::app::LinkEntry::Scan => [2.into_dart()].into_dart(),
+            crate::api::app::LinkEntry::Opened => [3.into_dart()].into_dart(),
+            crate::api::app::LinkEntry::Paste => [4.into_dart()].into_dart(),
+            _ => {
+                unimplemented!("");
+            }
         }
     }
 }
@@ -13107,18 +13223,21 @@ impl flutter_rust_bridge::IntoDart for crate::api::app::LinkTarget {
             crate::api::app::LinkTarget::VerifiedInPerson { user_id } => {
                 [2.into_dart(), user_id.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::app::LinkTarget::Migration { device_id } => {
-                [3.into_dart(), device_id.into_into_dart().into_dart()].into_dart()
+            crate::api::app::LinkTarget::AnotherAccount { user_id } => {
+                [3.into_dart(), user_id.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::app::LinkTarget::LoginCallback => [4.into_dart()].into_dart(),
+            crate::api::app::LinkTarget::Migration { device_id } => {
+                [4.into_dart(), device_id.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::app::LinkTarget::LoginCallback => [5.into_dart()].into_dart(),
             crate::api::app::LinkTarget::Web { url, host } => [
-                5.into_dart(),
+                6.into_dart(),
                 url.into_into_dart().into_dart(),
                 host.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::app::LinkTarget::NotHere { kind } => {
-                [6.into_dart(), kind.into_into_dart().into_dart()].into_dart()
+                [7.into_dart(), kind.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -13442,20 +13561,18 @@ impl flutter_rust_bridge::IntoDart for crate::api::backup::MigrationState {
                 [0.into_dart(), code.into_into_dart().into_dart()].into_dart()
             }
             crate::api::backup::MigrationState::Connecting => [1.into_dart()].into_dart(),
-            crate::api::backup::MigrationState::CompareNumbers { digits, ask } => [
-                2.into_dart(),
-                digits.into_into_dart().into_dart(),
-                ask.into_into_dart().into_dart(),
-            ]
-            .into_dart(),
+            crate::api::backup::MigrationState::ShowNumbers { digits } => {
+                [2.into_dart(), digits.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::backup::MigrationState::EnterNumbers => [3.into_dart()].into_dart(),
             crate::api::backup::MigrationState::Transferring { progress } => {
-                [3.into_dart(), progress.into_into_dart().into_dart()].into_dart()
+                [4.into_dart(), progress.into_into_dart().into_dart()].into_dart()
             }
             crate::api::backup::MigrationState::Done { report } => {
-                [4.into_dart(), report.into_into_dart().into_dart()].into_dart()
+                [5.into_dart(), report.into_into_dart().into_dart()].into_dart()
             }
             crate::api::backup::MigrationState::Failed { error } => {
-                [5.into_dart(), error.into_into_dart().into_dart()].into_dart()
+                [6.into_dart(), error.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -13906,9 +14023,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::SecurityAlert {
         match self {
             Self::KeyLeaked => 0.into_dart(),
             Self::IdentityReplaced => 1.into_dart(),
-            Self::OldKeyUsed => 2.into_dart(),
-            Self::KeyUnreadable => 3.into_dart(),
-            Self::UpdateNeeded => 4.into_dart(),
+            Self::IdentityRebuilt => 2.into_dart(),
+            Self::OldKeyUsed => 3.into_dart(),
+            Self::EarlierMessagesLost => 4.into_dart(),
+            Self::KeyHistoryMissing => 5.into_dart(),
+            Self::KeyUnreadable => 6.into_dart(),
+            Self::UpdateNeeded => 7.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -14377,6 +14497,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::WaitingMember {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::community::WaitingMember {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::community::WaitingMember> for crate::api::community::WaitingMember {
     fn into_into_dart(self) -> crate::api::community::WaitingMember {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::security::WarningReason {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::UpdateNeeded => 0.into_dart(),
+            Self::KeyLeaked => 1.into_dart(),
+            Self::NotRight => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::security::WarningReason {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::security::WarningReason> for crate::api::security::WarningReason {
+    fn into_into_dart(self) -> crate::api::security::WarningReason {
         self
     }
 }
@@ -15880,9 +16017,13 @@ impl SseEncode for crate::api::security::ContactIdentityState {
             crate::api::security::ContactIdentityState::NotSetUp => {
                 <i32>::sse_encode(1, serializer);
             }
-            crate::api::security::ContactIdentityState::Changed { change } => {
+            crate::api::security::ContactIdentityState::Changed {
+                change,
+                was_verified_in_person,
+            } => {
                 <i32>::sse_encode(2, serializer);
                 <crate::api::security::IdentityChange>::sse_encode(change, serializer);
+                <bool>::sse_encode(was_verified_in_person, serializer);
             }
             crate::api::security::ContactIdentityState::Unconfirmed => {
                 <i32>::sse_encode(3, serializer);
@@ -15893,8 +16034,9 @@ impl SseEncode for crate::api::security::ContactIdentityState {
             crate::api::security::ContactIdentityState::Unproven => {
                 <i32>::sse_encode(5, serializer);
             }
-            crate::api::security::ContactIdentityState::Warning => {
+            crate::api::security::ContactIdentityState::Warning { reason } => {
                 <i32>::sse_encode(6, serializer);
+                <crate::api::security::WarningReason>::sse_encode(reason, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -16191,17 +16333,21 @@ impl SseEncode for i64 {
 impl SseEncode for crate::api::security::IdentityChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(
-            match self {
-                crate::api::security::IdentityChange::Reset => 0,
-                crate::api::security::IdentityChange::KeyReplaced => 1,
-                crate::api::security::IdentityChange::OtherAccount => 2,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
+        match self {
+            crate::api::security::IdentityChange::Reset => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::security::IdentityChange::KeyReplaced => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::security::IdentityChange::OtherAccount { rechecked } => {
+                <i32>::sse_encode(2, serializer);
+                <bool>::sse_encode(rechecked, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -16271,8 +16417,9 @@ impl SseEncode for crate::api::security::KeyBackupCheck {
         <i32>::sse_encode(
             match self {
                 crate::api::security::KeyBackupCheck::Current => 0,
-                crate::api::security::KeyBackupCheck::Earlier => 1,
-                crate::api::security::KeyBackupCheck::Other => 2,
+                crate::api::security::KeyBackupCheck::Next => 1,
+                crate::api::security::KeyBackupCheck::Earlier => 2,
+                crate::api::security::KeyBackupCheck::Other => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -16302,19 +16449,27 @@ impl SseEncode for crate::api::security::KeyReplacement {
 impl SseEncode for crate::api::app::LinkEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(
-            match self {
-                crate::api::app::LinkEntry::InPersonScan => 0,
-                crate::api::app::LinkEntry::MigrationScan => 1,
-                crate::api::app::LinkEntry::Scan => 2,
-                crate::api::app::LinkEntry::Opened => 3,
-                crate::api::app::LinkEntry::Paste => 4,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
+        match self {
+            crate::api::app::LinkEntry::InPersonScan { contact } => {
+                <i32>::sse_encode(0, serializer);
+                <Option<crate::api::security::ContactRef>>::sse_encode(contact, serializer);
+            }
+            crate::api::app::LinkEntry::MigrationScan => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::app::LinkEntry::Scan => {
+                <i32>::sse_encode(2, serializer);
+            }
+            crate::api::app::LinkEntry::Opened => {
+                <i32>::sse_encode(3, serializer);
+            }
+            crate::api::app::LinkEntry::Paste => {
+                <i32>::sse_encode(4, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -16365,20 +16520,24 @@ impl SseEncode for crate::api::app::LinkTarget {
                 <i32>::sse_encode(2, serializer);
                 <String>::sse_encode(user_id, serializer);
             }
-            crate::api::app::LinkTarget::Migration { device_id } => {
+            crate::api::app::LinkTarget::AnotherAccount { user_id } => {
                 <i32>::sse_encode(3, serializer);
+                <String>::sse_encode(user_id, serializer);
+            }
+            crate::api::app::LinkTarget::Migration { device_id } => {
+                <i32>::sse_encode(4, serializer);
                 <String>::sse_encode(device_id, serializer);
             }
             crate::api::app::LinkTarget::LoginCallback => {
-                <i32>::sse_encode(4, serializer);
+                <i32>::sse_encode(5, serializer);
             }
             crate::api::app::LinkTarget::Web { url, host } => {
-                <i32>::sse_encode(5, serializer);
+                <i32>::sse_encode(6, serializer);
                 <String>::sse_encode(url, serializer);
                 <String>::sse_encode(host, serializer);
             }
             crate::api::app::LinkTarget::NotHere { kind } => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
                 <crate::api::app::LinkKind>::sse_encode(kind, serializer);
             }
             _ => {
@@ -17008,21 +17167,23 @@ impl SseEncode for crate::api::backup::MigrationState {
             crate::api::backup::MigrationState::Connecting => {
                 <i32>::sse_encode(1, serializer);
             }
-            crate::api::backup::MigrationState::CompareNumbers { digits, ask } => {
+            crate::api::backup::MigrationState::ShowNumbers { digits } => {
                 <i32>::sse_encode(2, serializer);
                 <String>::sse_encode(digits, serializer);
-                <bool>::sse_encode(ask, serializer);
+            }
+            crate::api::backup::MigrationState::EnterNumbers => {
+                <i32>::sse_encode(3, serializer);
             }
             crate::api::backup::MigrationState::Transferring { progress } => {
-                <i32>::sse_encode(3, serializer);
+                <i32>::sse_encode(4, serializer);
                 <crate::api::task::TaskProgress>::sse_encode(progress, serializer);
             }
             crate::api::backup::MigrationState::Done { report } => {
-                <i32>::sse_encode(4, serializer);
+                <i32>::sse_encode(5, serializer);
                 <crate::api::backup::TransferReport>::sse_encode(report, serializer);
             }
             crate::api::backup::MigrationState::Failed { error } => {
-                <i32>::sse_encode(5, serializer);
+                <i32>::sse_encode(6, serializer);
                 <crate::api::error::UsirError>::sse_encode(error, serializer);
             }
             _ => {
@@ -17336,6 +17497,16 @@ impl SseEncode for Option<crate::api::community::CommunitySettings> {
     }
 }
 
+impl SseEncode for Option<crate::api::security::ContactRef> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::security::ContactRef>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::community::DirectoryListing> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17614,9 +17785,12 @@ impl SseEncode for crate::api::security::SecurityAlert {
             match self {
                 crate::api::security::SecurityAlert::KeyLeaked => 0,
                 crate::api::security::SecurityAlert::IdentityReplaced => 1,
-                crate::api::security::SecurityAlert::OldKeyUsed => 2,
-                crate::api::security::SecurityAlert::KeyUnreadable => 3,
-                crate::api::security::SecurityAlert::UpdateNeeded => 4,
+                crate::api::security::SecurityAlert::IdentityRebuilt => 2,
+                crate::api::security::SecurityAlert::OldKeyUsed => 3,
+                crate::api::security::SecurityAlert::EarlierMessagesLost => 4,
+                crate::api::security::SecurityAlert::KeyHistoryMissing => 5,
+                crate::api::security::SecurityAlert::KeyUnreadable => 6,
+                crate::api::security::SecurityAlert::UpdateNeeded => 7,
                 _ => {
                     unimplemented!("");
                 }
@@ -18020,6 +18194,23 @@ impl SseEncode for crate::api::community::WaitingMember {
         <Vec<String>>::sse_encode(self.channels, serializer);
         <bool>::sse_encode(self.continued_here, serializer);
         <bool>::sse_encode(self.identity_changed, serializer);
+    }
+}
+
+impl SseEncode for crate::api::security::WarningReason {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::security::WarningReason::UpdateNeeded => 0,
+                crate::api::security::WarningReason::KeyLeaked => 1,
+                crate::api::security::WarningReason::NotRight => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
