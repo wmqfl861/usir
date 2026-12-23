@@ -127,7 +127,7 @@
   "@communitiesCreated": {
     "description": "Shown for a moment after a community was created."
   },
-  "communitiesCreateUnsure": "社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。",
+  "communitiesCreateUnsure": "社群也可能已经建好了。什么都不改，再试一次，不会多建一个。",
   "@communitiesCreateUnsure": {
     "description": "Added to the error when the server did not answer while a community was being created."
   },

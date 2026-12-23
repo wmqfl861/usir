@@ -15,7 +15,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'security.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `waiting`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DeviceVerification>>
@@ -44,7 +44,9 @@ abstract class NewKey implements RustOpaqueInterface {
   Future<bool> answerQuiz({required List<String> words});
 
   /// Whether a backup has been checked, by [`Self::answer_quiz`] or
-  /// [`Self::check_key_file`]; kept like the key itself.
+  /// [`Self::check_key_file`]; kept like the key itself. This and
+  /// everything below fails with `USIR_CLIENT_NOT_FOUND` once the key does
+  /// not wait any more.
   Future<bool> backedUp();
 
   /// Reads a key file back, to see that the user has it and knows the
@@ -58,6 +60,14 @@ abstract class NewKey implements RustOpaqueInterface {
   /// positions from 1 to 12, in ascending order. They stay the same until
   /// they are answered.
   Future<Uint32List> quiz();
+
+  /// Whether the server has the account already, as far as this phone
+  /// knows (`AuthApi::unregistered_key_identity` says how that comes).
+  /// Then there is a backup, nothing shows the words, and
+  /// `AuthApi::register_key_identity` just logs in to it. As this phone
+  /// may be the only one with the key, the app says before it drops it
+  /// that without the backup the account is lost.
+  bool registered();
 
   /// Writes a key file: the key and nothing else, encrypted with
   /// `password`, to the new file `path`, which the app then hands to
@@ -783,9 +793,9 @@ enum SecurityAlert {
   /// (`SessionPhase::SignedIn`) and this phone holds the encryption identity
   /// ([`EncryptionState::Ready`]), as setting up recovery needs its keys. The
   /// three days are counted on this phone and are in no backup; they start
-  /// again on a new phone, and after an account had one and lost it, as with
-  /// [`SecurityApi::reset_identity`]. Goes away once the account has one, and
-  /// for 30 days with [`SecurityApi::dismiss_alert`].
+  /// again on a new phone, and after an account had one and lost it. Goes
+  /// away once the account has one, and for 30 days with
+  /// [`SecurityApi::dismiss_alert`].
   recoveryMissing,
 }
 

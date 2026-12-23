@@ -15,6 +15,7 @@ import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
+import 'package:usir_app/features/conversation/conversation_host.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/mentioning.dart';
 import 'package:usir_app/shell/navigation.dart';
@@ -191,6 +192,7 @@ Widget conversationPage(
   Future<Mentioned?> Function(BuildContext context, {required bool everyone})?
   whom,
   bool offersEveryone = false,
+  Forward? onForward = _forwardNowhere,
 }) => UsirPage.custom(
   title: channel ? '活动' : 'Ada',
   body: ConversationView(
@@ -201,9 +203,19 @@ Widget conversationPage(
     onSender: whom == null ? null : (context, sender) {},
     whom: whom,
     offersEveryone: offersEveryone,
+    onForward: onForward,
     notices: notices,
   ),
 );
+
+/// Every conversation of the app can send its messages on. How it goes on is
+/// not up to it.
+void _forwardNowhere(
+  BuildContext context, {
+  required MessageView message,
+  required ShownMessages messages,
+  required FileHost host,
+}) {}
 
 /// Shows [page] of the app in Chinese, on top of another page, at
 /// [pictureTime]. It runs on a [FakeSystem], which the test gets with

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.dm.recall",
-  "description": "Recall of a message that did not go through the server. Used only when the other side is offline and the recall frame cannot be sent on the channel.",
+  "description": "The user took back a message of this DM (C5 Recall), sent through the server when no channel is up. Every message that may have left the sender's phone is taken back this way or with the frame, whatever path it took; the copies of it that are in the room are redacted as well, but the receiver ignores a redaction, which any server could make up. The receiver puts the recall in the place of the message and keeps nothing of a copy that arrives later. It ignores a recall of a message that is not of the sender of the recall.",
   "x-usir": {
     "owner": "wp5",
     "kind": "to-device",
@@ -12,7 +12,10 @@
   "required": [
     "v",
     "room_id",
-    "message_id"
+    "message_id",
+    "seq",
+    "epoch",
+    "clock"
   ],
   "properties": {
     "v": {
@@ -22,14 +25,46 @@
       "$ref": "../defs.schema.json#/$defs/room_id"
     },
     "message_id": {
-      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+      "$ref": "../defs.schema.json#/$defs/uuid_v7",
+      "description": "The message taken back."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The recall's own sequence number: recalls and messages share one count per epoch, and org.usir.dm.ack confirms both."
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The sender's epoch."
+    },
+    "clock": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "The clock of the message taken back. A receiver that does not have the message puts the recall there."
+    },
+    "message_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The sequence number that the message has in this epoch, absent when it has none. The message may never arrive, so the receiver counts this number as received too."
     }
   },
   "examples": [
     {
       "v": 1,
       "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
-      "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e"
+      "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+      "seq": 44,
+      "epoch": 1797465600000,
+      "clock": 1797465723456,
+      "message_seq": 42
+    },
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+      "seq": 1,
+      "epoch": 1797552000000,
+      "clock": 1797465723456
     }
   ]
 }

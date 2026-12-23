@@ -22,7 +22,7 @@ use usir_types::{
 
 use super::channels::{Connection, Happened};
 use super::incoming::{Invite, Waiting};
-use super::jobs::{Done, Finding, Outcome, Remote};
+use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Defaults, Later, Phones, Stranger};
 use super::peers::Known;
 use super::progress::Follower;
@@ -31,7 +31,7 @@ use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, ChatChange, ChatSettings, ChatView, Deps, Job, Reply};
 use crate::chat::{Chat, ChatState, Watch};
 use crate::codes;
-use crate::delivery::{Delivery, RECORD_MODULE};
+use crate::delivery::{Delivery, RECORD_MODULE, ServerUse};
 use crate::events::{PolicyMessage, Request};
 
 /// How long after a failure to save the engine tries again.
@@ -490,18 +490,43 @@ impl Core {
 
     /// The steps to begin now. Tasks wait until everything is saved: the
     /// archive knows a decision before the network does.
-    pub fn start_jobs(&mut self) -> Vec<Job> {
+    pub async fn start_jobs(&mut self) -> Vec<Job> {
         let mut jobs = self.jobs.take();
-        if self.is_saved() {
-            while let Some(run) = self.tasks.start_next(self.now()) {
-                match self.step(&run.task) {
-                    Some(step) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
-                    // What it was for is gone.
-                    None => self.tasks.cancel(&run.task),
-                }
+        while self.is_saved()
+            && let Some(mut run) = self.tasks.start_next(self.now())
+        {
+            let Some(step) = self.step(&run.task) else {
+                // What it was for is gone.
+                self.tasks.cancel(&run.task);
+                continue;
+            };
+            match self.post_begins(&mut run).await {
+                Ok(()) => jobs.push(step.map(move |outcome| Done::Task(run, outcome)).boxed()),
+                Err(error) => drop(self.tasks.failed(&run, &error, self.now())),
             }
         }
         jobs
+    }
+
+    /// Notes in the archive that the server may have a message from now on:
+    /// when the app ends before the answer comes, nobody can tell any more.
+    async fn post_begins(&mut self, run: &mut Run) -> Result<()> {
+        let (id, attempt) = match &run.task {
+            Task::Post(id) => (id, self.lines[id].posting().map(|post| post.attempt)),
+            Task::SendRecall(id) => (id, self.lines[id].recalling().map(|recall| recall.attempt)),
+            _ => return Ok(()),
+        };
+        run.attempt = attempt;
+        let Some(attempt) = attempt else {
+            return Ok(());
+        };
+        self.deliver(id, |line, _| line.post_begins(attempt));
+        let saved = self.save().await;
+        if saved.is_err() {
+            self.deliver(id, |line, _| line.post_failed(attempt, false));
+        }
+        self.show_progress();
+        saved
     }
 
     /// What the task does; `None` when there is nothing to do for it now.
@@ -564,20 +589,43 @@ impl Core {
                 if leaving.unanswered.is_some() {
                     return None;
                 }
+                let first = leaving.taken_back.as_ref();
+                if let Some(step) = first.and_then(|taken_back| taken_back.step(remote.clone(), room)) {
+                    return Some(step);
+                }
                 remote.leave(room.clone(), leaving.invited.clone()).boxed()
             }
             Task::FindPhones(peer) => {
-                if !self.listens_to(peer) {
+                if !self.looks_for(peer) {
                     return None;
                 }
                 let registered = self.registered(peer)?.master_key.clone();
                 remote.find_phones(peer.clone(), registered).boxed()
             }
             Task::Post(id) => {
-                let post = self.lines.get(id)?.posting()?;
-                let may = self.server_use(id).takes(post.exception);
+                let line = self.lines.get(id)?;
+                let post = line.posting()?;
+                let may = line.server_use() <= self.server_use(id);
                 let chat = self.chats.get(id).filter(|_| may)?;
                 remote.post(chat.room_id.clone(), post).boxed()
+            }
+            Task::SendRecall(id) => {
+                let recall = self.lines.get(id)?.recalling()?;
+                let may = self.server_use(id) >= ServerUse::Recalls;
+                let chat = self.chats.get(id).filter(|_| may)?;
+                let (_, phone) = self.phone(id)?;
+                let registered = chat.registration.master_key.clone();
+                remote.send_recall(phone.clone(), registered, recall.content).boxed()
+            }
+            Task::Redact(id) => {
+                let copy = self.lines.get(id)?.owed_redaction()?;
+                let chat = self.chats.get(id)?;
+                // A device that does not know the room yet takes the message
+                // for one that is gone.
+                if self.unknown_rooms.contains(&chat.room_id) {
+                    return None;
+                }
+                remote.redact(chat.room_id.clone(), copy.clone()).boxed()
             }
             Task::SendReceipt(id) => {
                 let receipt = self.due_receipt(id)?;
@@ -646,7 +694,7 @@ impl Core {
                     self.on_failure(&run, &sealed()).await;
                 }
                 Ok(finding) if self.tasks.done(&run) => {
-                    self.on_finding(&run.task, finding, check).await;
+                    self.on_finding(&run, finding, check).await;
                 }
                 Ok(finding) => self.on_late_finding(finding),
                 Err(error) => self.on_failure(&run, &error).await,
@@ -654,8 +702,8 @@ impl Core {
         }
     }
 
-    async fn on_finding(&mut self, task: &Task, finding: Finding, check: Option<IdentityCheck>) {
-        match (task, finding) {
+    async fn on_finding(&mut self, run: &Run, finding: Finding, check: Option<IdentityCheck>) {
+        match (&run.task, finding) {
             (Task::SendRequest(id), Finding::Request { sent, policy }) => {
                 if let Some((phone, clock)) = sent.first().cloned().zip(policy) {
                     self.told_settings(id, phone, clock);
@@ -687,10 +735,22 @@ impl Core {
                 self.leaving.remove(room);
                 self.unsaved.insert(Kept::Leaving(room.clone()));
             }
+            (Task::Leave(room), Finding::Recalled | Finding::Redacted(_)) => self.go_on_leaving(room),
             (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
-            (Task::Post(id), Finding::Posted { message, attempt }) => {
-                self.deliver(id, |line, now| line.server_sent(&message, attempt, now));
+            (Task::Post(id), Finding::Posted { message, event }) => {
+                let begun = |attempt: &u64| self.lines.get(id).is_some_and(|line| line.has_begun(*attempt));
+                match run.attempt.filter(begun) {
+                    Some(attempt) => self.deliver(id, |line, now| line.server_sent(attempt, &event, now)),
+                    // The user took it back meanwhile, for example.
+                    None => self.on_copy(id, &message, &event).await,
+                }
             }
+            (Task::SendRecall(id), Finding::Recalled) => {
+                if let Some(attempt) = run.attempt {
+                    self.deliver(id, |line, now| line.recall_sent(attempt, now));
+                }
+            }
+            (Task::Redact(id), Finding::Redacted(copy)) => self.deliver(id, |line, _| line.redacted(&copy)),
             (Task::SendReceipt(id), Finding::Receipt(receipt)) => {
                 self.deliver(id, |line, _| line.receipt_sent(&receipt));
             }
@@ -757,6 +817,11 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
+            // It does not keep this account in the room.
+            (Task::Leave(room), Failed::GivenUp) => self.go_on_leaving(room),
+            (Task::SendRecall(id), Failed::GivenUp) if self.is_blocked(id) => {
+                self.deliver(id, |line, _| line.give_up_recalls());
+            }
             (task, Failed::GivenUp) if stays_owed(task) => {
                 self.tasks
                     .once_more(task.clone(), error.clone(), now.saturating_add(ONCE_MORE));
@@ -764,6 +829,9 @@ impl Core {
             (_, Failed::Again | Failed::GivenUp) => {}
         }
         if let Some(id) = run.task.sends_in() {
+            if let Some(attempt) = run.attempt {
+                self.deliver(id, |line, _| line.post_failed(attempt, may_have_arrived(error)));
+            }
             self.on_refusal(id, error);
         }
     }
@@ -837,7 +905,8 @@ fn record<T: Serialize>(prefix: &str, name: impl std::fmt::Display, value: Optio
 
 /// Whether what a task is for stays owed when it was given up.
 fn stays_owed(task: &Task) -> bool {
-    task.sends_in().is_some() || matches!(task, Task::WriteRecord(_) | Task::FindPhones(_))
+    let others = matches!(task, Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_));
+    others || task.sends_in().is_some()
 }
 
 /// Why this phone gets a message again later.

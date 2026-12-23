@@ -76,8 +76,8 @@ impl Inner {
         self.places.sweep(&file).await.and(forgotten)
     }
 
-    /// Deletes the key of a user who has logged out, if that is still to be
-    /// done.
+    /// Deletes the key that is to go, if there is one (`forget_key` in the
+    /// file).
     pub(super) async fn forget_key(&self, held: &mut Option<AccountFile>) -> Result<()> {
         let Some(mut file) = held.clone() else { return Ok(()) };
         let Some(key) = file.forget_key.take() else {

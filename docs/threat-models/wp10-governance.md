@@ -57,7 +57,7 @@
 | T2 | 自己开一个房间编好话，当成某个社群或某个人的私聊来举报 | F | 证据只能来自被举报的那个社群或私聊。属于社群的，是建空间的账号建的、空间列着的房间，自己写上标记的不算；举报人自己发的消息不能引用 | `governance/test_reports.py::test_a_room_somebody_made_cannot_be_passed_off_as_a_communitys`、`test_a_chat_cannot_be_passed_off_as_a_channel`、`test_the_reporters_own_events_cannot_be_cited` |
 | T3 | 运营者借一次举报看到别的消息 | 收举报的服务器 | 每条消息只交它自己的 32 字节密钥，推不出前后的；别的格式一律不收。App 交出以前先在本机解开，确认就是用户选的那一条，服务器换不走 | `governance/test_reports.py::test_a_key_opens_neither_the_messages_before_nor_after_its_own`、`test_megolm_evidence_in_another_shape_is_refused`；核心库的一致性测试 `reported_messages_open_with_their_own_keys` |
 | T4 | 做坏事的人躲掉举报：发完就撤回、离开、踢人、解散，或者把消息写成 App 看得到、服务器读不了的样子 | R | 房间没有现状时，按举报人最后在场的那一刻算；邀请、拒绝过的、第三个人进来过的都照样能举报。消息的读法和 App 用的库逐条一样。文件在收下举报时就留一份，之后撤回没有用 | `governance/test_reports.py::test_a_chat_can_be_reported_once_the_reporter_is_out`、`test_a_community_can_be_reported_by_whoever_it_put_out`、`test_a_dissolved_community_of_this_server`；`governance/test_megolm.py::test_a_message_opens_however_its_fields_are_written`、`test_plaintexts_read_as_the_app_reads_them`；`governance/test_kept.py::test_the_files_of_a_reported_message_outlive_the_message` |
-| T5 | 被举报的人查出是谁举报的 | R、S | 转交的那份里没有举报人的账号，举报人写的说明原样交出。可以选择不转交（只有上架的社群照样送到项目方），提交以前问得到会交给谁。App 要在举报的页面上写明这些，那一页还没有写，见“后续工作”。处理完 90 天，举报人和说明也从自己的服务器上删掉 | `governance/test_handover.py::test_the_copy_never_names_the_reporter`、`test_not_forwarded_neither_server_gets_it_the_directory_still_does`；`governance/test_reports.py::test_the_preview_lists_the_recipients_the_report_gets`；`governance/test_reports_admin.py::test_the_content_and_the_reporter_go_after_the_retention_period`、`test_a_report_without_content_forgets_the_reporter_too` |
+| T5 | 被举报的人查出是谁举报的 | R、S | 转交的那份里没有举报人的账号，举报人写的说明原样交出。可以选择不转交（只有上架的社群照样送到项目方），提交以前问得到会交给谁。App 要在举报的页面上写明这些，那一页还没有写，见“后续工作”。处理完 90 天，举报人和说明也从自己的服务器上删掉；举报私聊的，房间和消息的编号、发送的时间也删，两边的服务器都一样，因为从它们找得到那个房间，成员除了被举报的就是举报人 | `governance/test_handover.py::test_the_copy_never_names_the_reporter`、`test_not_forwarded_neither_server_gets_it_the_directory_still_does`、`test_the_receiving_server_forgets_the_room_of_a_private_chat_too`；`governance/test_reports.py::test_the_preview_lists_the_recipients_the_report_gets`；`governance/test_reports_admin.py::test_the_content_and_the_reporter_go_after_the_retention_period`、`test_a_report_without_content_forgets_the_reporter_too`、`test_nothing_of_a_private_chats_report_leads_to_who_reported` |
 | T6 | 冒充一台服务器送来假的举报 | W、S | 通知里只有编号和口令，收的一方回头去那台服务器取，取不到就丢弃。取来的逐个字段检查；自己有副本的重新核对，以自己的为准；和本服务器无关的不留 | `governance/test_handover.py::test_a_forged_announcement_is_dropped`、`test_the_receiving_server_trusts_its_own_copy`、`test_copies_are_checked_field_by_field`、`test_reports_that_do_not_concern_this_server_are_dropped` |
 | T7 | 截下或猜中取详情的口令 | W、E | 32 字节的随机数，每个收件方一个，用一次就失效，1 小时到期；放在正文里，所以不进任何日志；数据库里只有散列。错的、用过的、到期的回答都一样 | `governance/test_handover.py::test_a_token_works_once`、`test_wrong_tokens_old_tokens_and_unknown_reports_answer_alike`、`test_no_token_is_ever_in_a_path` |
 | T8 | 交上来的消息密钥留了下来 | E、收举报的服务器 | 核对完就丢；要转交的只放在内存里，最多 1 小时，也只给持有这个房间的服务器。目录的那份从不带密钥 | `governance/test_handover.py::test_keys_never_reach_the_database`、`test_keys_go_when_the_hour_is_over`、`test_the_directory_is_told_and_its_copy_has_no_keys` |
@@ -83,7 +83,7 @@
 | T18 | 它的消息和人经第三台服务器绕进来 | S | 它的消息不管从哪里来都不显示；它的用户加入、邀请和申请都不算数。本服务器的用户加入它的房间，事先知道的当场拒绝，事先不知道的加入以后马上退出 | `governance/test_servers.py::test_events_of_blocked_servers_are_soft_failed_except_state`、`test_invites_to_and_from_blocked_servers_are_refused`、`test_joins_are_refused_when_the_room_is_known_and_undone_otherwise` |
 | T19 | 屏蔽以前就在同一个房间里，消息照样送过去 | S | 马上清扫一遍，以后每天一遍：本服务器的用户退出它的房间和与它的用户的私聊，它的用户被移出本服务器的社群 | `governance/test_sweep.py::test_local_members_leave_rooms_created_on_a_blocked_server`、`test_the_sweep_also_runs_every_day`；`governance/test_removals.py::test_they_are_removed_from_the_space_and_its_channels` |
 | T20 | 借清扫害别人：让本服务器的用户从没有被屏蔽的社群里退出来 | S | 房间是谁建的只看建房事件，别的服务器能写假的那一栏不看；本服务器的房间不能屏蔽，没有人会退出它 | `governance/test_sweep.py::test_synapses_list_does_not_say_who_created_a_room`、`test_nobody_leaves_a_community_created_here`；`governance/test_blocked_communities.py::test_this_servers_rooms_cannot_be_blocked` |
-| T21 | 趁服务器启动或者出错的时候进来 | S | 名单读好以前一直等着，模块起不来就什么都不放行；没有查成的加入，加入以后退出 | `governance/test_ingress.py::test_requests_wait_until_the_list_is_read`、`test_nothing_passes_when_the_module_failed_to_start`；`governance/test_blocked_communities.py::test_a_join_that_could_not_be_checked_is_undone` |
+| T21 | 趁服务器启动或者出错的时候进来 | S | 入口代理对每个请求都先问模块，模块答 200 才转。名单读好以前模块一直不答，没有时限；它起不来、没有装上，或者 Synapse 没有开，代理就什么都不转。Synapse 自己也问模块（往回翻到的消息、加入、邀请），它不等模块启动：第一次问的时候先把名单读出来，读不到就报错，不放行。没有查成的加入，加入以后退出 | `governance/test_start.py::test_requests_wait_however_long_the_start_takes`、`test_no_request_passes_after_a_failed_start`、`test_the_lists_count_before_the_start_is_done_and_after_a_failed_one`、`test_nothing_passes_while_a_list_cannot_be_read`；`governance/test_blocked_communities.py::test_a_join_that_could_not_be_checked_is_undone`；代理怎样对待各种应答，由 `tools/dev/smoke.py` 的 `check_ingress` 在真的 Caddy 上核对 |
 
 ### 用量
 
@@ -96,10 +96,10 @@
 
 - R1 私聊只有两个人，所以对方的服务器收到举报就知道是谁举报的。人很少的服务器也一样：收件方看得到举报来自哪台服务器。举报人可以选择不转交，App 要在提交前说明。
 - R2 “通过核对”证明消息出自那个会话、内容没有改过，不证明是本人按下的发送键：设备可能被别人拿着；他自己的服务器也能用他的名义造一个会话，再由同伙来举报（[0003](../adr/0003-report-evidence-decryption.md) 的“它证明不了的”）。所以先暂停、听申诉，再停用。
-- R3 收举报的一方没有这个房间的副本时，核对结果是举报人的服务器说的。后台和目录都写明是谁核对的，恶意的服务器仍然能替自己的用户编。
+- R3 收举报的一方没有这个房间的副本时，核对结果是举报人的服务器说的，恶意的服务器能替自己的用户编。所以后台从不把它显示成核对过的：举报的列表分开数，详情里写“某某服务器说核对属实，本服务器没有核对过”；目录什么也核对不了，一律写成是那台服务器说的，不管它在举报里写了谁。
 - R4 举报以前就撤回的消息、已经过了保留期的消息，服务器上没有内容，举报收得下，但是核对不了。
 - R5 直连的消息服务器没有副本，只能当线索。
-- R6 没有处理的举报一直留着，连同内容和举报人，直到运营者处理。处理完 90 天以后，私聊的房间编号还在，能读数据库的人对着成员名单，仍然推得出举报人是谁。
+- R6 没有处理的举报一直留着，连同内容和举报人，直到运营者处理。处理完 90 天以后也不是一点不剩：举报社群的，社群还在，成员很少时猜得出是谁；运营者自己在备注里写了举报人的，备注还在；在那以前做的备份里都有，要等备份过期。
 - R7 密钥在内存里最多留 1 小时，Python 不能保证把内存清零。读得到模块进程内存的人本来就控制了服务器。
 - R8 举报能让一个文件多留一阵：知道文件地址的人可以借举报留住它。每个举报人合起来最多 1 GiB，而且只有运营者取得到。
 - R9 被暂停的账号，手机之间的消息照样送得到，因为 App 读消息要靠它传密钥和回执。改过的 App 可以用它在已有的私聊里说话，对方可以拉黑他。要完全断开就停用。

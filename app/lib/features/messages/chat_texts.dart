@@ -69,6 +69,11 @@ String chatName(BuildContext context, ChatSummary chat) =>
     chat.peerUserId ??
     MessagesLocalizations.of(context).messagesNameless;
 
+/// The account of the peer of [chat], for below what [chatName] gives: names
+/// can be alike. `null` where that is the account already.
+String? accountBelowName(ChatSummary chat) =>
+    nameLine(chat.peerName) == null ? null : chat.peerUserId;
+
 /// What the app calls [blocked].
 String blockedName(BuildContext context, BlockedAccount blocked) =>
     nameLine(blocked.name) ??

@@ -29,7 +29,7 @@ proptest.workspace = true
 usir-matrix.workspace = true
 usir-security.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 
 # Needs the development environment, like usir-matrix's own: run with
 # `--features usir-matrix/devserver --test devserver`.

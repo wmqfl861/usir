@@ -319,7 +319,7 @@ class MockBackupFile with MockOpaque implements BackupFile {
   Future<void> logIn() async {
     final key = file.key;
     if (key == null) throw MockBackupErrors.noKey;
-    _api.phone.signInWithKey(key, MockPhone.serverOf(file.userId));
+    _api.phone.signInWithBackup(key, MockPhone.serverOf(file.userId));
   }
 
   @override

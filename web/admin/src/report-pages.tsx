@@ -225,6 +225,8 @@ function ReportEntry({
 
 function ReportHeading({ summary }: { summary: ReportSummary }) {
   const { target } = summary;
+  const here = summary.verified_here_count ?? 0;
+  const said = (summary.verified_count ?? 0) - here;
   return (
     <>
       <h3>
@@ -237,10 +239,10 @@ function ReportHeading({ summary }: { summary: ReportSummary }) {
         {" · "}
         {summary.state === "open" ? C.open : C.resolved}
         {" · "}
-        {summary.evidence_count === 0
-          ? R.noEvidence
-          : R.counts(summary.evidence_count, summary.verified_count ?? 0)}
-        {summary.listed === true && ` · ${R.listed}`}
+        {summary.evidence_count === 0 ? R.noEvidence : R.counts(summary.evidence_count, here)}
+        {said > 0 && R.countsSaid(said, summary.from_server)}
+        {summary.listed === true &&
+          ` · ${summary.origin === "local" ? R.listed : R.listedSaid(summary.from_server)}`}
       </p>
       {target.kind === "community" ? (
         <p class="ids">
@@ -248,7 +250,8 @@ function ReportHeading({ summary }: { summary: ReportSummary }) {
         </p>
       ) : (
         <p class="ids">
-          {R.reportedUser(target.user_id)} · {target.room_id}
+          {R.reportedUser(target.user_id)}
+          {target.room_id !== undefined && ` · ${target.room_id}`}
         </p>
       )}
     </>
@@ -319,6 +322,7 @@ function ReportDetails({
       {report.origin === "local" && (
         <p>{report.reporter === undefined ? R.reporterGone : R.reporter(report.reporter)}</p>
       )}
+      {report.target.kind === "dm" && report.target.room_id === undefined && <p>{R.roomGone}</p>}
       {report.source_report_id !== undefined && (
         <p class="ids">{R.sourceId(report.source_report_id)}</p>
       )}
@@ -330,6 +334,7 @@ function ReportDetails({
         api={api}
         onSessionEnded={onSessionEnded}
         reportId={report.report_id}
+        from={report.origin === "local" ? null : report.from_server}
       />
       {report.evidence_viewed_ts !== undefined && (
         <p class="meta">{R.viewed(formatTime(report.evidence_viewed_ts))}</p>

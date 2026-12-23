@@ -1004,6 +1004,78 @@
   "@messagesPersonAnywayText": {
     "description": "Explains messagesPersonAnywayTitle."
   },
+  "messagesForwardFind": "按名字或账号 ID 找",
+  "@messagesForwardFind": {
+    "description": "Hint of the field on the page where the user chooses where to forward a message: it finds private chats and communities."
+  },
+  "messagesForwardChats": "私聊",
+  "@messagesForwardChats": {
+    "description": "Heading of the private chats on the page where the user chooses where to forward a message."
+  },
+  "messagesForwardAllChats": "全部 {count} 个私聊",
+  "@messagesForwardAllChats": {
+    "description": "Row that shows all of the private chats where only the latest ones are in the list. Count is more than 6.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "32"
+      }
+    }
+  },
+  "messagesForwardNotFound": "没有找到这样的私聊或社群",
+  "@messagesForwardNotFound": {
+    "description": "In place of the list when nothing fits what the user typed."
+  },
+  "messagesForwardNowhere": "还没有可以转发的地方",
+  "@messagesForwardNowhere": {
+    "description": "In place of the list for a user without a private chat and without a community."
+  },
+  "messagesForwardNowhereText": "先发起一段私聊，或者加入一个社群。",
+  "@messagesForwardNowhereText": {
+    "description": "What to do about messagesForwardNowhere."
+  },
+  "messagesForwardTo": "转发给",
+  "@messagesForwardTo": {
+    "description": "Title of the page that shows the place and the content before the message goes. The place is right below it."
+  },
+  "messagesForwardChannel": "频道“{name}”",
+  "@messagesForwardChannel": {
+    "description": "Below the name of a community: the channel of it that a message is forwarded to.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Tours"
+      }
+    }
+  },
+  "messagesForwardNote": "只发内容，不带原来是谁写的、从哪里来的。",
+  "@messagesForwardNote": {
+    "description": "Below the content of a message that the user forwards."
+  },
+  "messagesForwardDownload": "它还不在这台手机上，会先下载，再转发。",
+  "@messagesForwardDownload": {
+    "description": "Below the content of a message that the user forwards, when that is a file, a picture or a voice message that has to come first."
+  },
+  "messagesForwardVoiceWaits": "现在连不上对方的手机，语音等连上以后再发。",
+  "@messagesForwardVoiceWaits": {
+    "description": "Below a voice message that the user forwards to a private chat, when it cannot go right away."
+  },
+  "messagesForwardWaiting": "下载完就转发。离开这一页，就不转发了。",
+  "@messagesForwardWaiting": {
+    "description": "Below the progress of the download after the user has pressed the button to forward a file."
+  },
+  "messagesForwarded": "已转发",
+  "@messagesForwarded": {
+    "description": "At the bottom of the screen after a message was forwarded."
+  },
+  "messagesForwardGone": "这条消息已经不在了",
+  "@messagesForwardGone": {
+    "description": "On the page that forwards a message, when it was recalled or deleted meanwhile."
+  },
+  "messagesForwardGoneText": "它被撤回或者删除了，不能再转发。",
+  "@messagesForwardGoneText": {
+    "description": "Explains messagesForwardGone."
+  },
   "messagesBlockedTitle": "拉黑名单",
   "@messagesBlockedTitle": {
     "description": "Title of the page with the accounts that the user blocked."

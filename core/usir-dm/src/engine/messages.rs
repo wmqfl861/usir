@@ -25,13 +25,14 @@ use usir_types::{
 
 use super::calls::peer_blocked;
 use super::incoming::surplus;
+use super::recalls::no_such_message;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use super::{HIDE_IP, NEVER_SERVER};
 use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
 use crate::codes;
 use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
-use crate::events::{POLICY, Policy, PolicyMessage, RECEIPT, clock_after};
+use crate::events::{POLICY, Policy, PolicyMessage, RECALL, RECEIPT, clock_after};
 use crate::frame::Body;
 
 /// How often this phone asks again for what only the peer can give: a phone,
@@ -205,10 +206,15 @@ impl Core {
     pub fn align(&mut self) {
         // This phone does not hear of new devices of an account that it does
         // not listen to.
-        let peers = self.phones.keys().chain(self.strangers.keys());
-        for peer in peers.filter(|peer| !self.listens_to(peer)).cloned().collect::<Vec<_>>() {
-            self.phones.remove(&peer);
-            self.strangers.remove(&peer);
+        for peer in self.strangers.keys().cloned().collect::<Vec<_>>() {
+            if !self.listens_to(&peer) {
+                self.strangers.remove(&peer);
+            }
+        }
+        for peer in self.phones.keys().cloned().collect::<Vec<_>>() {
+            if !self.looks_for(&peer) {
+                self.phones.remove(&peer);
+            }
         }
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.align_told(&id);
@@ -224,7 +230,9 @@ impl Core {
         if !proceeds && !self.lines[id].is_held() {
             self.deliver(id, |line, _| line.peer_identity_changed());
         }
-        self.close_server(id, server);
+        if server < self.lines[id].server_use() {
+            self.deliver(id, |line, _| line.set_server_use(server));
+        }
         if proceeds && let Some(phone) = self.phone(id).map(|(_, phone)| phone.device_id.clone()) {
             if self.lines[id].peer_device() != Some(&phone) {
                 self.deliver(id, |line, now| line.set_peer_device(phone, now));
@@ -291,25 +299,12 @@ impl Core {
     fn open_server(&mut self, id: &ConversationId, server: ServerUse) {
         self.deliver(id, |line, _| line.set_server_use(server));
         let now = self.now();
-        for task in [Task::Post(id.clone()), Task::SendReceipt(id.clone())] {
+        let sends = [Task::Post, Task::SendRecall, Task::SendReceipt];
+        for task in sends.map(|task| task(id.clone())) {
             // It may have failed for what kept the server closed since.
             if !self.tasks.is_running(&task) {
                 self.tasks.start_over(&task, now);
             }
-        }
-    }
-
-    /// No more of a chat than `server` says goes through the server from now
-    /// on. What is under way ends as it does.
-    fn close_server(&mut self, id: &ConversationId, server: ServerUse) {
-        if let Some(post) = self.lines[id].posting()
-            && !server.takes(post.exception)
-            && !self.tasks.is_running(&Task::Post(id.clone()))
-        {
-            self.deliver(id, |line, _| line.server_send_failed(&post.id, post.attempt));
-        }
-        if server < self.lines[id].server_use() {
-            self.deliver(id, |line, _| line.set_server_use(server));
         }
     }
 
@@ -319,6 +314,7 @@ impl Core {
         if let Some(gap) = self.next_gap(id).cloned() {
             self.tasks.ensure(Task::FillGap(id.clone(), gap), now);
         }
+        self.schedule_recalls(id);
         let chat = &self.chats[id];
         let tells = self.tells_settings(id);
         if !self.talks_in(chat) || !(tells || chat.state == ChatState::Active) {
@@ -383,7 +379,7 @@ impl Core {
     /// their way that it would not name yet, it waits for them.
     pub fn due_receipt(&self, id: &ConversationId) -> Option<Value> {
         let receipt = self.lines.get(id)?.owed_receipt()?;
-        (self.server_use(id) != ServerUse::Nothing && !self.is_filling(id)).then_some(receipt)
+        (self.server_use(id) >= ServerUse::Receipts && !self.is_filling(id)).then_some(receipt)
     }
 
     /// Whether this phone sends the peer anything at all.
@@ -393,26 +389,28 @@ impl Core {
 
     /// Whether both are in the chat and nothing stands against the peer.
     pub fn is_live(&self, chat: &Chat) -> bool {
-        chat.state == ChatState::Active && self.talks_in(chat)
+        chat.is_open() && self.talks_in(chat)
     }
 
-    /// What of a chat may go through the server now. Nothing, unless it is
-    /// live, this phone knows whom it sends to and what both sides want, and
-    /// the messages do not wait for a channel.
+    /// What of a chat may go through the server now. Nothing, unless both are
+    /// in it, this phone knows whom it sends to, and nothing waits for a
+    /// channel; and only that the user took a message back, unless nothing
+    /// stands against the peer and this phone knows what both sides want.
     pub fn server_use(&self, id: &ConversationId) -> ServerUse {
-        let Some(chat) = self.chats.get(id).filter(|chat| self.is_live(chat)) else {
+        let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
             return ServerUse::Nothing;
         };
-        let ready = !self.defaults_due
-            && !self.rules_due.contains(id)
-            && !self.waits_for_channel(id)
-            && self.phone(id).is_some();
-        match (chat.policy.never_server, peer_never_server(chat)) {
-            _ if !ready => ServerUse::Nothing,
-            (_, None) => ServerUse::Nothing,
-            (_, Some(true)) => ServerUse::Receipts,
-            (true, Some(false)) => ServerUse::Exceptions,
-            (false, Some(false)) => ServerUse::Everything,
+        if self.waits_for_channel(id) || self.phone(id).is_none() {
+            return ServerUse::Nothing;
+        }
+        let ready = self.is_live(chat) && !self.defaults_due && !self.rules_due.contains(id);
+        let Some(peer_never) = peer_never_server(chat).filter(|_| ready) else {
+            return ServerUse::Recalls;
+        };
+        match (chat.policy.never_server, peer_never) {
+            (_, true) => ServerUse::Receipts,
+            (true, false) => ServerUse::Exceptions,
+            (false, false) => ServerUse::Everything,
         }
     }
 
@@ -476,13 +474,18 @@ impl Core {
         // since this one began.
         let last = !self.tasks.has(&Task::FindPhones(peer.clone()));
         let changed = self.phones.get(peer) != Some(&phones);
+        let gives_up = phones.devices.is_empty() && !self.listens_to(peer);
         self.phones.insert(peer.clone(), phones);
         let now = self.now();
         for id in self.with_peer(peer) {
             if changed {
                 // What goes to the old phone is of no use.
-                self.tasks.start_over(&Task::SendReceipt(id.clone()), now);
-                self.tasks.start_over(&Task::SendPolicy(id.clone()), now);
+                for task in [Task::SendRecall, Task::SendReceipt, Task::SendPolicy] {
+                    self.tasks.start_over(&task(id.clone()), now);
+                }
+            }
+            if gives_up {
+                self.deliver(&id, |line, _| line.give_up_recalls());
             }
             if last {
                 self.look_is_over(&id);
@@ -492,7 +495,7 @@ impl Core {
             if self.phones[peer].devices.contains_key(&stranger.device) {
                 for note in stranger.notes {
                     match note {
-                        Note::Event(event) => self.on_note(event),
+                        Note::Event(event) => self.on_note(event).await,
                         Note::Signal(signal, at) => self.take_signal(*signal, at).await,
                     }
                 }
@@ -578,10 +581,9 @@ impl Core {
         if unconfirmed.any(|sent| sent.id == *message) {
             return Ok(true);
         }
-        let key = Delivery::outgoing_key(id, message);
-        match self.deps.archive.record(RECORD_MODULE, &key).await? {
+        match self.outgoing_status(id, message).await? {
             Some(_) => Ok(false),
-            None => Err(UsirError::not_found("no such message of this account")),
+            None => Err(no_such_message()),
         }
     }
 
@@ -651,19 +653,15 @@ impl Core {
     /// because it was no use the first time.
     pub async fn on_message(&mut self, event: &RoomEvent) {
         let id = Chat::id_of(&event.room_id);
+        if event.sender == self.me {
+            return self.on_own_message(&id, event).await;
+        }
         let Some(chat) = self.chats.get(&id).filter(|chat| chat.peer == event.sender) else {
             return;
         };
         if self.blocks.contains_key(&chat.peer) {
             return;
         }
-        if chat.state == ChatState::Requested {
-            // The peer writes, so it accepted.
-            self.refresh(&id).await;
-        }
-        let Some(chat) = self.chats.get(&id) else {
-            return;
-        };
         let registered = &chat.registration.master_key;
         match &event.encryption {
             // The server can write such a one itself.
@@ -684,13 +682,9 @@ impl Core {
             }
             _ => return self.forget_later(&id, &event.event_id),
         }
-        if chat.state == ChatState::Declined {
-            // It accepted, wrote this and left while this phone was away.
-            self.activate(&id);
-            self.over(&id, ChatState::PeerLeft);
-        }
+        self.take_as_accepted(&id);
         let (Some(chat), Some(line)) = (self.chats.get(&id), self.lines.get(&id)) else {
-            // Once both accounts are in the chat.
+            // Once the user accepts the request.
             return self.wait_for(&id, &event.event_id);
         };
         let Ok(msg) = IncomingMsg::from_room_event(event) else {
@@ -707,6 +701,19 @@ impl Core {
         self.forget_later(&id, &event.event_id);
         self.peer_wrote(&id);
         self.receive(&id, msg, Path::Server).await;
+    }
+
+    /// The peer's phone sent something that it sends only in a chat. So the
+    /// peer accepted the request, also when the server did not say so yet.
+    /// When the request counts as declined, it left since.
+    pub fn take_as_accepted(&mut self, id: &ConversationId) {
+        let state = self.chats.get(id).map(|chat| chat.state);
+        if matches!(state, Some(ChatState::Requested | ChatState::Declined)) {
+            self.activate(id);
+        }
+        if state == Some(ChatState::Declined) {
+            self.over(id, ChatState::PeerLeft);
+        }
     }
 
     /// Takes in a message that the peer sent.
@@ -749,9 +756,7 @@ impl Core {
     }
 
     async fn has_message(&self, id: &ConversationId, message: &MessageId) -> bool {
-        let mut writes = self.writes.get(id).into_iter().flatten();
-        writes.any(|mutation| matches!(mutation, Mutation::InsertMessage(waiting) if waiting.id == *message))
-            || matches!(self.deps.archive.message(id, message).await, Ok(Some(_)))
+        matches!(self.message(id, message).await, Ok(Some(_)))
     }
 
     // --- Messages for later ------------------------------------------------
@@ -829,8 +834,8 @@ impl Core {
 
     // --- Receipts and settings ---------------------------------------------
 
-    /// A receipt or the settings of the peer.
-    pub fn on_note(&mut self, note: ToDeviceEvent) {
+    /// A receipt or the settings of the peer, or a message that it took back.
+    pub async fn on_note(&mut self, note: ToDeviceEvent) {
         let Some(id) = self.chat_of(&note) else {
             return self.amend_request(&note);
         };
@@ -840,14 +845,14 @@ impl Core {
         }
         let (device, vouched_by) = (note.sender_key.as_ref(), note.sender_master_key.as_ref());
         if self.is_from_phone(&self.chats[&id], device, vouched_by) {
-            self.heed(&id, &note);
+            self.heed(&id, &note).await;
         } else {
             self.on_stranger(&id, note);
         }
     }
 
-    /// Keeps a receipt or settings of a device that this phone cannot place,
-    /// and looks for the device, unless it did.
+    /// Keeps what came from a device that this phone cannot place, and looks
+    /// for the device, unless it did.
     fn on_stranger(&mut self, id: &ConversationId, note: ToDeviceEvent) {
         let (Some(device), peer) = (note.sender_key.clone(), note.sender.clone()) else {
             return;
@@ -964,9 +969,10 @@ impl Core {
         asks || is_vouched_for()
     }
 
-    fn heed(&mut self, id: &ConversationId, note: &ToDeviceEvent) {
+    async fn heed(&mut self, id: &ConversationId, note: &ToDeviceEvent) {
         self.peer_wrote(id);
         match note.event_type.as_str() {
+            RECALL => self.on_recall_note(id, note).await,
             RECEIPT => {
                 if let Ok(ack) = ack_from_content(&self.chats[id].room_id, &note.content) {
                     self.deliver(id, |line, now| line.on_ack(&ack, Path::Server, now));

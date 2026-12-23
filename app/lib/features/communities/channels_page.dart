@@ -14,6 +14,7 @@ import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/mentioning.dart';
 import '../conversation/message_menu.dart';
+import '../messages/forward_page.dart';
 import 'channel_tabs.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -290,6 +291,7 @@ class _Channel extends StatelessWidget {
             )
           : null,
       offersEveryone: channel.kind == ChannelKind.announcement,
+      onForward: forwardMessage,
       // A phone that was in the channel before still has its messages.
       empty: wait == null
           ? null

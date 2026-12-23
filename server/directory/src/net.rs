@@ -477,6 +477,8 @@ impl Dns for StaticDns {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::Router;
@@ -484,6 +486,7 @@ mod tests {
     use axum::http::header::LOCATION;
     use axum::response::IntoResponse;
     use axum::routing::get;
+    use reqwest::dns::Resolve;
 
     use super::*;
 
@@ -491,19 +494,54 @@ mod tests {
         s.parse().expect("ip")
     }
 
-    fn fetcher(allow_private_addresses: bool) -> HttpFetcher {
-        let mut dns = StaticDns::default();
-        dns.hosts
-            .insert("inside.usir.test".into(), vec![ip("127.0.0.1")]);
+    fn fetcher_with(allow_private_addresses: bool, dns: Arc<dyn Dns>) -> HttpFetcher {
         let config = FetchConfig {
             allow_private_addresses,
             ..FetchConfig::default()
         };
-        HttpFetcher::new(&config, Arc::new(dns)).expect("fetcher")
+        HttpFetcher::new(&config, dns).expect("fetcher")
+    }
+
+    fn fetcher(allow_private_addresses: bool) -> HttpFetcher {
+        let mut dns = StaticDns::default();
+        dns.hosts
+            .insert("inside.usir.test".into(), vec![ip("127.0.0.1")]);
+        fetcher_with(allow_private_addresses, Arc::new(dns))
+    }
+
+    /// DNS that answers the same question differently each time, as it does for somebody
+    /// who wants a name to pass a check first and to lead inside afterwards.
+    #[derive(Default)]
+    struct TurningDns {
+        answers: Mutex<VecDeque<IpAddr>>,
+    }
+
+    impl TurningDns {
+        fn with(answers: &[&str]) -> Arc<Self> {
+            Arc::new(TurningDns {
+                answers: Mutex::new(answers.iter().map(|s| ip(s)).collect()),
+            })
+        }
+
+        /// The answers that nobody has asked for yet.
+        fn left(&self) -> usize {
+            self.answers.lock().expect("answers").len()
+        }
+    }
+
+    impl Dns for TurningDns {
+        fn lookup_ip<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Vec<IpAddr>, DnsError>> {
+            let next = self.answers.lock().expect("answers").pop_front();
+            Box::pin(async move { next.map(|ip| vec![ip]).ok_or(DnsError::NotFound) })
+        }
+
+        fn lookup_srv<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Vec<SrvRecord>, DnsError>> {
+            Box::pin(async { Err(DnsError::NotFound) })
+        }
     }
 
     /// A server on this machine. `/left/{n}` leads to its `/end` in `n` redirects and
-    /// `/to/{host}` in one, by that name; `/end` answers, and counts who asks.
+    /// `/to/{host}/{n}` to that name's in `n`; `/end` answers, and counts who asks.
     async fn redirecting() -> (SocketAddr, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -523,9 +561,12 @@ mod tests {
                 }),
             )
             .route(
-                "/to/{host}",
-                get(move |Path(host): Path<String>| async move {
-                    to(format!("http://{host}:{}/end", addr.port()))
+                "/to/{host}/{n}",
+                get(move |Path((host, n)): Path<(String, usize)>| async move {
+                    match n {
+                        1 => to(format!("http://{host}:{}/end", addr.port())),
+                        n => to(format!("/to/{host}/{}", n - 1)),
+                    }
                 }),
             )
             .route(
@@ -559,16 +600,107 @@ mod tests {
     async fn no_redirect_leads_inside() {
         let (addr, asked) = redirecting().await;
         let outside = fetcher(false);
-        for host in ["127.0.0.1", "[::1]", "inside.usir.test"] {
-            // The server stands for a public one that redirects inside: what `check_url`
-            // would refuse at once is asked for here.
-            let request = outside
-                .few_redirects
-                .get(format!("http://{addr}/to/{host}"));
-            let answer = outside.send(request, 1024).await;
-            assert!(matches!(answer, Err(FetchError::NotPublic)), "{host}");
+        for host in [
+            "127.0.0.1",
+            "[::1]",
+            "inside.usir.test",
+            // Other spellings of the first two.
+            "127.1",
+            "2130706433",
+            "0x7f.0.0.1",
+            "0177.0.0.1",
+            "127.0.0.1.",
+            "[::ffff:127.0.0.1]",
+            "[0:0:0:0:0:0:0:1]",
+        ] {
+            for redirects in [1, 2, MAX_REDIRECTS] {
+                // The server stands for a public one that redirects inside: what `check_url`
+                // would refuse at once is asked for here.
+                let request = outside
+                    .few_redirects
+                    .get(format!("http://{addr}/to/{host}/{redirects}"));
+                let answer = outside.send(request, 1024).await;
+                assert!(
+                    matches!(answer, Err(FetchError::NotPublic)),
+                    "{host} after {redirects}: {answer:?}"
+                );
+            }
         }
         assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn only_the_public_addresses_of_an_answer_count() {
+        let mut dns = StaticDns::default();
+        let answer = [
+            "127.0.0.1",
+            "93.184.216.34",
+            "10.0.0.1",
+            "2606:4700::1111",
+            "::1",
+        ];
+        dns.hosts.insert(
+            "mixed.usir.test".into(),
+            answer.iter().map(|s| ip(s)).collect(),
+        );
+        let resolver = PublicResolver {
+            dns: Arc::new(dns),
+            allow_private: false,
+        };
+        let name = "mixed.usir.test".parse().expect("name");
+        let found = resolver.resolve(name).await.expect("the public ones");
+        let found: Vec<IpAddr> = found.map(|addr| addr.ip()).collect();
+        assert_eq!(found, [ip("93.184.216.34"), ip("2606:4700::1111")]);
+    }
+
+    /// The address that was checked is the one connected to: a name is not looked up again
+    /// in between, so it does not help to answer with another address the second time.
+    #[tokio::test]
+    async fn the_connection_goes_to_the_address_that_was_checked() {
+        let (addr, asked) = redirecting().await;
+        // This server listens on the first address only.
+        let answers = [
+            addr.ip().to_string(),
+            "127.0.0.2".into(),
+            "127.0.0.3".into(),
+        ];
+        let answers = answers.each_ref().map(String::as_str);
+        let url = Url::parse(&format!("http://turning.usir.test:{}/end", addr.port()));
+        let url = url.expect("url");
+
+        let dns = TurningDns::with(&answers);
+        let answer = fetcher_with(true, dns.clone()).get(&url, None).await;
+        assert_eq!(answer.expect("one lookup").body, "end");
+        assert_eq!(dns.left(), 2);
+
+        // Each redirect is a request of its own, to a name that is looked up once.
+        let dns = TurningDns::with(&answers);
+        let few = fetcher_with(true, dns.clone());
+        let to = Url::parse(&format!("http://{addr}/to/turning.usir.test/2")).expect("url");
+        let answer = few.get_following_redirects(&to).await;
+        assert_eq!(answer.expect("one lookup").body, "end");
+        assert_eq!(dns.left(), 2);
+
+        // The target of an SRV record was looked up to find the server. The name in the
+        // URL, which TLS goes by, is not looked up at all.
+        let dns = TurningDns::with(&answers[1..]);
+        let found = ConnectTo::Found(vec![addr.ip()]);
+        let answer = fetcher_with(true, dns.clone())
+            .get(&url, Some(&found))
+            .await;
+        assert_eq!(answer.expect("no lookup").body, "end");
+        assert_eq!(dns.left(), 2);
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+
+        // Every lookup is checked, whatever the one before it said.
+        let dns = TurningDns::with(&answers);
+        let outside = fetcher_with(false, dns.clone());
+        for left in [2, 1, 0] {
+            let refused = outside.get(&url, None).await;
+            assert!(matches!(refused, Err(FetchError::NotPublic)), "{refused:?}");
+            assert_eq!(dns.left(), left);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
     }
 
     #[test]

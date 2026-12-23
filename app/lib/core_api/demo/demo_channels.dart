@@ -98,6 +98,10 @@ MockConversation _open(
   }
   final conversation = DemoConversation(
     channel.roomId!,
+    place: ForwardTarget.channel(
+      communityId: view.communityId,
+      key: channel.key,
+    ),
     items: items,
     start: start,
     route: demoRoute(null, inChannel: true),

@@ -10,7 +10,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
-use usir_core::{Host, HttpServers, MatrixDevices, Online, OsRng, SystemClock};
+use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, SystemClock};
 use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
 
@@ -28,6 +28,7 @@ pub(crate) struct Core {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) account: Account,
     pub(crate) logins: Logins,
+    pub(crate) key_backup: KeyBackup,
     pub(crate) push: Registration,
     _registering: Working,
     /// Whether the app is in front, and the network.
@@ -78,7 +79,7 @@ impl Core {
         let rng = parts.rng.clone();
         let account = Account::open(parts).await?;
         let phone = Host::new(lifecycle(host.foreground), host.network.into());
-        let online = Online::start(&account, &phone, clock.clone(), rng);
+        let online = Online::start(&account, &phone, clock.clone(), rng.clone());
         let (gateway, runtime) = (Gateway::default(), Handle::current());
         let (push, work) = Registration::new(gateway, account.clone(), secrets.clone(), clock.clone(), &phone);
         Ok(Self {
@@ -87,6 +88,7 @@ impl Core {
             measurements: Measurements::default(),
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
+            key_backup: KeyBackup::new(&account, clock.clone(), rng),
             account,
             push,
             _registering: Working(runtime.spawn(work).abort_handle()),

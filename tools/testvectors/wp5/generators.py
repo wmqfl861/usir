@@ -378,7 +378,12 @@ FRAMES: list[tuple[str, str, dict[str, Any]]] = [
     ("summary", "", {
         "summary": {"epoch": T0 + 7, "sent_max_seq": 12, "received": {"epoch": T0, "acked_seq": 49, "max_seq": 49}}
     }),
-    ("recall", "", {"recall": {"message_id": MESSAGE_IDS[0]}}),
+    ("recall", "The message has the number 2 in the same epoch; the recall has its own.", {
+        "recall": {"message_id": MESSAGE_IDS[0], "seq": 4, "epoch": T0, "clock": T0 + 1_500, "message_seq": 2}
+    }),
+    ("recall-in-a-later-epoch", "The message has no number in this epoch: message_seq is left out.", {
+        "recall": {"message_id": MESSAGE_IDS[0], "seq": 1, "epoch": T0 + 86_400_000, "clock": T0 + 1_500}
+    }),
     ("policy", "", {"policy": {"never_server": True, "hide_ip": False, "clock": T0 + 60_000}}),
     ("file-offer", "", {
         "file_offer": {

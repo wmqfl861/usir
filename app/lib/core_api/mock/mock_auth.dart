@@ -175,8 +175,9 @@ class MockAuthApi with MockOpaque implements AuthApi {
   /// communities.
   bool Function() ownsCommunities = () => false;
 
-  /// The key identity that waits on this phone to be registered.
-  MockNewKey? unregistered;
+  /// The key identity that waits on this phone ([MockPhone.waitingKey]).
+  MockNewKey? get unregistered => phone.waitingKey;
+  set unregistered(MockNewKey? key) => phone.waitingKey = key;
 
   /// What reading a stored key identity fails with:
   /// [MockSecurityErrors.keyIdentityUnreadable] or
@@ -530,6 +531,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<NewKey?> unregisteredKeyIdentity() async {
+    if (phone.session.value.phase != SessionPhase.signedOut) return null;
     _throwStoredKeyError();
     return unregistered;
   }
@@ -559,16 +561,18 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<void> registerKeyIdentity({String? inviteCode}) async {
-    _throwStoredKeyError();
-    final waiting = unregistered;
+    final waiting = await unregisteredKeyIdentity() as MockNewKey?;
     if (waiting == null) throw MockSecurityErrors.noKeyIdentity;
     if (!waiting.isBackedUp) throw MockSecurityErrors.backupUnchecked;
     final userId = waiting.userId();
     final server = MockPhone.serverOf(userId);
+    if (waiting.isRegistered) {
+      phone.signInWithKey(waiting.key, server);
+      return;
+    }
     phone.server(server).requireSignUp(LoginMethod.key, inviteCode);
     await _useHumanCheck(server, LoginMethod.key);
     phone.serverKeys[userId] = [waiting.key];
-    unregistered = null;
     phone.signIn(userId, key: waiting.key);
   }
 
@@ -593,7 +597,6 @@ class MockAuthApi with MockOpaque implements AuthApi {
   }) async {
     final key = MockMnemonics.keyOf(mnemonic);
     _throwStoredKeyError();
-    if (unregistered != null) throw MockSecurityErrors.keyIdentityExists;
-    phone.signInWithKey(key, server);
+    phone.signInWithBackup(key, server);
   }
 }

@@ -14,6 +14,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../community_admin/file_usage_page.dart';
 import '../conversation/action_problem.dart';
+import '../conversation/attachments.dart';
 import '../conversation/chosen_file.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
@@ -24,6 +25,7 @@ import '../conversation/loaded_window.dart';
 import '../conversation/message_texts.dart';
 import '../conversation/opened_conversation.dart';
 import '../conversation/timeline_lines.dart';
+import '../messages/forward_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
 import 'file_row.dart';
@@ -284,6 +286,15 @@ class _GroupFilesState extends State<_GroupFiles>
     () => conversation.cancelDownload(messageId: message.messageId),
   );
 
+  @override
+  void Function(BuildContext context, MessageView message) get onForward =>
+      (context, message) => forwardMessage(
+        context,
+        message: message,
+        messages: _list,
+        host: this,
+      );
+
   void _do(MessageView file, Future<void> Function() action) =>
       unawaited(_actionOf(file).run(action));
 
@@ -301,6 +312,8 @@ class _GroupFilesState extends State<_GroupFiles>
         cancelDownload(file);
       case FileCommand.save:
         await _save(file);
+      case FileCommand.forward:
+        onForward(context, file);
       case FileCommand.uploadAgain:
         _do(file, () => conversation.sendNow(messageId: id));
       case FileCommand.stopUpload || FileCommand.forgetUpload:

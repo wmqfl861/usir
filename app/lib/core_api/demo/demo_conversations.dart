@@ -14,6 +14,7 @@ import '../generated/api/chats.dart' show MessagePath;
 import '../generated/api/conversation.dart';
 import '../generated/api/task.dart';
 import '../mock/mock_conversation.dart';
+import 'demo_people.dart';
 
 /// A private chat of [length] messages and notes, up to now: texts of every
 /// length, pictures, voice messages, files and quotes, about sixty a day.
@@ -236,7 +237,14 @@ class DemoConversation extends MockConversation {
     super.start,
     super.route,
     super.clock,
-  });
+    ForwardTarget? place,
+  }) {
+    if (place != null) _places[place] = this;
+  }
+
+  /// Where the conversations of the latest demo are, for what the user
+  /// forwards from one to another.
+  static final Map<ForwardTarget, DemoConversation> _places = {};
 
   static const _steps = 12;
 
@@ -249,6 +257,43 @@ class DemoConversation extends MockConversation {
       thumbnailBytes[messageId] = mediaBytes[messageId] = demoPicture;
     }
     return messageId;
+  }
+
+  /// What the user forwards shows up where it goes to.
+  @override
+  Future<void> forward({
+    required String messageId,
+    required ForwardTarget to,
+  }) async {
+    await super.forward(messageId: messageId, to: to);
+    _places[to]?._take(this, message(messageId)!);
+  }
+
+  void _take(DemoConversation from, MessageView message) {
+    const sending = SendState.sending();
+    final messageId = '$id-forwarded-${items.length}';
+    if (from.thumbnailBytes[message.messageId] case final picture?) {
+      thumbnailBytes[messageId] = mediaBytes[messageId] = picture;
+    }
+    receive(
+      MessageView(
+        messageId: messageId,
+        outgoing: true,
+        sentAtMs: demoTime(Duration.zero),
+        content: switch (message.content) {
+          // Nobody there is who it mentions here.
+          MessageContent_Text(:final text) => MessageContent.text(
+            text: text,
+            mentions: const [],
+          ),
+          final file => file,
+        },
+        mentionsMe: false,
+        sending: sending,
+        actions: mockActions(sending),
+      ),
+    );
+    onSend?.call(messageId);
   }
 
   /// A voice message is a hum as loud as its bars are high.

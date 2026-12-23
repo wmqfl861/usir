@@ -62,14 +62,15 @@ use usir_types::{
 use crate::canonical_json::Value;
 use crate::contacts::{self, Contact, Declared, Fetched, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey};
-use crate::mnemonic::{self, Language, MnemonicError};
-use crate::own::{self, Own, OwnKey};
+use crate::mnemonic;
+use crate::own::{self, Own, OwnKey, word_list};
 use crate::own_chain::{IDENTITY_CHAIN_SECRET, read_identity_chain};
 use crate::record_key::RECORD_KEY_MESSAGE;
 use crate::sealed::{self, KID_BYTES, OpenError, SealError};
 use crate::seed::IdentitySeed;
 use crate::signing::PublicKey;
-use crate::{b64, key_login, key_reauth};
+use crate::stored_key::{StoredKey, key_identity_exists};
+use crate::{b64, key_reauth};
 
 mod backup;
 mod migration;
@@ -513,16 +514,7 @@ impl IdentityProvider for DeviceIdentity {
     }
 
     async fn restore_key_identity(&self, mnemonic: &str, server_name: &str) -> Result<OwnKeyIdentity> {
-        let (_, seed) = mnemonic::parse(mnemonic).map_err(|error| {
-            let code = match error {
-                MnemonicError::WrongWordCount => codes::MNEMONIC_WORD_COUNT,
-                MnemonicError::UnknownWord => codes::MNEMONIC_UNKNOWN_WORD,
-                MnemonicError::BadChecksum => codes::MNEMONIC_CHECKSUM,
-            };
-            UsirError::new(ErrorKind::InvalidInput, code, "the mnemonic cannot be read")
-        })?;
-        let key = OwnKey::unrotated(seed, server_name)
-            .map_err(|error| UsirError::invalid_input(format!("no account ID on this server name: {error}")))?;
+        let StoredKey(key) = StoredKey::from_mnemonic(mnemonic, server_name)?;
         let mut known = self.own.lock().await;
         match self.own_of(&mut known).await? {
             Some(own) if *own == key.own => Ok(own.identity()),
@@ -587,15 +579,7 @@ impl IdentityProvider for DeviceIdentity {
     }
 
     async fn sign_key_login(&self, challenge: &[u8; 32]) -> Result<Json> {
-        let key = self.own_key().await?;
-        key_login::key_login(
-            &key.seed.identity_key(),
-            key.own.server_name(),
-            challenge,
-            self.clock.now(),
-        )
-        .map(|signature| signature.to_json())
-        .map_err(|error| UsirError::internal(format!("no key-login signature: {error}")))
+        StoredKey(self.own_key().await?).sign_login(challenge, self.clock.now())
     }
 
     async fn sign_key_reauth(&self, reauth_id: &[u8; 32], purpose: ReauthPurpose) -> Result<Json> {
@@ -911,26 +895,11 @@ fn key_id_of(sealed: &Value) -> Option<[u8; KID_BYTES]> {
     b64::decode_array(sealed.as_object()?.get("kid")?.as_str()?)
 }
 
-fn word_list(language: MnemonicLanguage) -> Language {
-    match language {
-        MnemonicLanguage::English => Language::English,
-        MnemonicLanguage::ChineseSimplified => Language::ChineseSimplified,
-    }
-}
-
 fn no_key_identity() -> UsirError {
     UsirError::new(
         ErrorKind::NotFound,
         codes::NO_KEY_IDENTITY,
         "this device holds no key identity",
-    )
-}
-
-fn key_identity_exists() -> UsirError {
-    UsirError::new(
-        ErrorKind::Conflict,
-        codes::KEY_IDENTITY_EXISTS,
-        "this device already holds another key identity",
     )
 }
 

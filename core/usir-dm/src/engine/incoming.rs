@@ -158,7 +158,8 @@ impl Core {
                     event_type: POLICY.to_owned(),
                     content,
                     ..event.clone()
-                });
+                })
+                .await;
             }
             return;
         }

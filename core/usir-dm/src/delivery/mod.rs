@@ -2,7 +2,8 @@
 
 //! The delivery protocol of direct chats (C5): one message ID on the three
 //! paths, sequence numbers per epoch, a hybrid logical clock for the order,
-//! receipts, and resending what the peer never confirmed.
+//! receipts, resending what the peer never confirmed, and taking messages
+//! back.
 //!
 //! [`Delivery`] is the state of one direct chat on one phone, without any
 //! I/O. Every input returns a [`Step`]: first commit its archive mutations
@@ -22,6 +23,15 @@
 //! - The server gets one message at a time, and the next one once it took
 //!   this one: the room has them in their order, and those that still wait
 //!   can go on a channel that opens, unseen by the server.
+//! - A message has its number in the epoch from the moment that a path gets
+//!   it. One that only waited on this phone up to now can go away without a
+//!   trace: a number that never left goes to the next message.
+//! - The user takes any other message back with a recall. It has a number of
+//!   its own, and is confirmed, sent again and numbered anew like a message:
+//!   on the channel, otherwise as an encrypted to-device message, which has
+//!   no content, so that the transport settings do not keep it. The copies
+//!   on the server are deleted besides ([`Delivery::owed_redaction`]), but
+//!   the peer goes by the recall alone: a server could make up a deletion.
 //! - Receipts go back on the channel when it is open, otherwise as an
 //!   encrypted to-device message once the server may be used, otherwise with
 //!   the summary of the next channel. What came through the server gets its
@@ -41,9 +51,10 @@
 //!   (a restore), and when the peer's summary shows that it lost what it had
 //!   confirmed. A receipt about an epoch this phone never started, or about
 //!   numbers it never sent, means this phone lost its state: it starts an
-//!   epoch above. Messages the peer never confirmed get new sequence numbers
-//!   in the new epoch and are sent once more, with their IDs and clocks.
+//!   epoch above. What the peer never confirmed gets new sequence numbers in
+//!   the new epoch and is sent once more, with the same IDs and clocks.
 
+mod outgoing;
 mod seqs;
 mod wire;
 
@@ -52,14 +63,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use usir_types::archive::{MessageRecord, Mutation};
-use usir_types::{ConversationId, DeviceId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
+use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
+use usir_types::{ConversationId, DeviceId, EventId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
 
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
-pub use wire::{IncomingMsg, ack_content, ack_from_content};
+pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content};
 
 use crate::frame::{Ack, Body, Summary};
-use wire::{MAX_JSON_INT, check_content, check_reply_to, dm_fields, msg_frame, room_content};
+use outgoing::{Message, Numbers, Outgoing, Slot, What, note_copy};
+use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, with_fields};
 
 /// The module name of the archive records of direct chats.
 pub const RECORD_MODULE: &str = "dm";
@@ -108,8 +120,12 @@ pub enum ServerUse {
     /// Nothing.
     #[default]
     Nothing,
-    /// The receipt for what came through it. The peer keeps its messages off
-    /// the server, and this side cannot make an exception from that.
+    /// That the user took a message back: a message without content for the
+    /// peer's phone, which the user asks for whatever stands between the two.
+    Recalls,
+    /// That, and the receipt for what came through it. The peer keeps its
+    /// messages off the server, and this side cannot make an exception from
+    /// that.
     Receipts,
     /// That, and the messages that the user made an exception for: this side
     /// keeps its messages off the server, and the peer does not.
@@ -164,23 +180,28 @@ impl Path {
 }
 
 /// What became of one of this phone's messages, for the delivery marker:
-/// the archive record [`Delivery::outgoing_key`], as JSON.
+/// the archive record [`Delivery::outgoing_key`], as JSON. For one that the
+/// user took back it stays as it was then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutgoingStatus {
     /// Where it is.
     pub state: OutgoingState,
-    /// Every path it was handed to, in order of exposure: the marker shows
-    /// the last one. A post that failed counts, because the server may have
-    /// seen it.
+    /// Every path it may have taken, in order of exposure: the marker shows
+    /// the last one. The server counts from the moment that a post begins,
+    /// unless it failed before anything left this phone.
     pub paths: BTreeSet<Path>,
+    /// The latest copies of it on the server that this phone knows of, to
+    /// delete them if the user takes the message back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<EventId>,
 }
 
 /// Where one of this phone's messages is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutgoingState {
-    /// Waiting for a path: no channel, and the server may not be used or the
-    /// post has not completed.
+    /// Waiting for a path: no channel, and the server may not be used or has
+    /// not taken it yet.
     Pending,
     /// On its way; not confirmed yet.
     Sent,
@@ -209,12 +230,30 @@ pub struct Unconfirmed {
 pub struct Post {
     /// The message.
     pub id: MessageId,
-    /// The user made an exception for it.
-    pub exception: bool,
-    /// Names this post in the report.
+    /// Names this post in the reports.
     pub attempt: u64,
-    /// The decrypted content of the room event.
+    /// The decrypted content of the room event `org.usir.dm.msg`.
     pub content: Value,
+}
+
+/// A recall on its way to the peer's phone through the server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecallPost {
+    /// Names this one in the reports; no post has the same.
+    pub attempt: u64,
+    /// The decrypted content of the to-device message `org.usir.dm.recall`.
+    pub content: Value,
+}
+
+/// What a chat that ends on this phone still owes the others for the messages
+/// that the user took back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unfinished {
+    /// What the peer's phone still has to hear: the contents of to-device
+    /// messages `org.usir.dm.recall`.
+    pub recalls: Vec<Value>,
+    /// The copies on the server that are still to be deleted.
+    pub redactions: Vec<EventId>,
 }
 
 /// What a [`Step`] asks the caller to do, after committing its mutations.
@@ -225,11 +264,15 @@ pub enum Action {
     /// Send `Hello` on the new channel with this summary, filling in the
     /// session, the transport settings and the relay limit.
     Hello(Summary),
-    /// Post this content (`org.usir.dm.msg`) to the direct-chat room, then
-    /// report the outcome with [`Delivery::server_sent`] or
-    /// [`Delivery::server_send_failed`]. There is one post at a time, which
-    /// [`Delivery::posting`] gives as well.
+    /// Post this message to the direct-chat room: report first that it
+    /// begins ([`Delivery::post_begins`]), then the outcome with
+    /// [`Delivery::server_sent`] or [`Delivery::post_failed`]. There is one
+    /// at a time, which [`Delivery::posting`] gives as well.
     Post(Post),
+    /// Send this recall to the peer's device: the same, but it ends with
+    /// [`Delivery::recall_sent`], and [`Delivery::recalling`] gives it as
+    /// well.
+    SendRecall(RecallPost),
     /// Send this receipt to the peer's device as the encrypted to-device
     /// message `org.usir.dm.ack`, then report it with
     /// [`Delivery::receipt_sent`]. Until then [`Delivery::owed_receipt`]
@@ -253,9 +296,9 @@ struct State {
     /// The device that wrote this state; another one loading it means a
     /// restore.
     device: DeviceId,
-    /// This phone's current epoch and the next sequence number in it.
+    /// This phone's current epoch and the sequence numbers in it.
     epoch: u64,
-    next_seq: u64,
+    numbers: Numbers,
     /// The hybrid logical clock: the last clock sent or merged.
     clock: u64,
     /// Sending stopped until the user confirms the peer's new identity.
@@ -273,50 +316,15 @@ struct State {
     /// Some of what it is for came through the server.
     #[serde(default)]
     server_brought: bool,
-    /// This phone's messages that the peer has not confirmed, in sending
-    /// order.
+    /// The messages and recalls of this phone that the peer has not
+    /// confirmed, in the order that they go.
     outgoing: Vec<Outgoing>,
+    /// The copies on the server of messages that the user took back.
+    redactions: Vec<EventId>,
     /// Counters that name channels and posts; kept across restarts, so that
     /// nothing from an earlier run is taken for the current channel or post.
     channels: u64,
     posts: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Outgoing {
-    pub(crate) id: MessageId,
-    pub(crate) clock: u64,
-    pub(crate) content: Map<String, Value>,
-    pub(crate) reply_to: Option<MessageId>,
-    /// The current assignment; a new epoch gives it a new one.
-    pub(crate) epoch: u64,
-    pub(crate) seq: u64,
-    slot: Slot,
-    paths: BTreeSet<Path>,
-    /// When the current server copy was posted.
-    posted: Option<Timestamp>,
-    /// [`Unconfirmed::exception`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    exception: Option<bool>,
-}
-
-impl Outgoing {
-    fn is_exception(&self) -> bool {
-        self.exception == Some(true)
-    }
-}
-
-/// Where an unconfirmed message is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Slot {
-    Pending,
-    /// Handed to the caller as this post, which has not completed.
-    Posting(u64),
-    /// Sent on this channel.
-    OnChannel(u64),
-    OnServer,
-    NotReceived,
 }
 
 /// The open channel.
@@ -350,7 +358,7 @@ impl Delivery {
         let state = State {
             device: chat.device.clone(),
             epoch: millis(now),
-            next_seq: 1,
+            numbers: Numbers::default(),
             clock: 0,
             hold: false,
             peer_acked: 0,
@@ -360,6 +368,7 @@ impl Delivery {
             owes_receipt: false,
             server_brought: false,
             outgoing: Vec::new(),
+            redactions: Vec::new(),
             channels: 0,
             posts: 0,
         };
@@ -373,14 +382,17 @@ impl Delivery {
     pub fn load(chat: Chat, config: DeliveryConfig, record: &[u8], now: Timestamp) -> Result<(Self, Step)> {
         let mut state: State = serde_json::from_slice(record)
             .map_err(|err| UsirError::internal(format!("direct-chat delivery state does not parse: {err}")))?;
+        let restored = state.device != chat.device;
         let mut touched = BTreeSet::new();
-        for message in &mut state.outgoing {
-            if matches!(message.slot, Slot::Posting(_) | Slot::OnChannel(_)) {
-                message.slot = Slot::Pending;
-                touched.insert(message.id.clone());
+        for entry in &mut state.outgoing {
+            if matches!(entry.slot, Slot::Posting { .. } | Slot::OnChannel(_)) {
+                entry.wait_again();
+                touched.insert(entry.id.clone());
+            }
+            if let Some(message) = entry.message_mut() {
+                message.had_elsewhere |= restored;
             }
         }
-        let restored = state.device != chat.device;
         let mut delivery = Self::with_state(chat, config, state);
         delivery.touched = touched;
         if restored {
@@ -464,15 +476,111 @@ impl Delivery {
     /// The message that the server is to take now and has not taken yet; the
     /// others wait for it.
     pub fn posting(&self) -> Option<Post> {
-        self.state.outgoing.iter().find_map(|message| match message.slot {
-            Slot::Posting(attempt) => Some(Post {
-                id: message.id.clone(),
-                exception: message.is_exception(),
-                attempt,
-                content: room_content(message),
-            }),
+        self.posts().find_map(|action| match action {
+            Action::Post(post) => Some(post),
             _ => None,
         })
+    }
+
+    /// The same for the recalls, which do not wait for the messages.
+    pub fn recalling(&self) -> Option<RecallPost> {
+        self.posts().find_map(|action| match action {
+            Action::SendRecall(post) => Some(post),
+            _ => None,
+        })
+    }
+
+    fn posts(&self) -> impl Iterator<Item = Action> {
+        let entries = self.state.outgoing.iter();
+        entries
+            .filter(|entry| attempt_of(entry).is_some())
+            .filter_map(|entry| self.action(entry))
+    }
+
+    /// What takes `entry` where it is on its way to; `None` when it is not.
+    fn action(&self, entry: &Outgoing) -> Option<Action> {
+        let numbered = Numbered {
+            id: &entry.id,
+            epoch: self.state.epoch,
+            seq: entry.seq?,
+            clock: entry.clock,
+        };
+        Some(match (&entry.what, attempt_of(entry)) {
+            (What::Message(message), Some(attempt)) => Action::Post(Post {
+                id: entry.id.clone(),
+                attempt,
+                content: numbered.room_content(message),
+            }),
+            (What::Message(message), None) => Action::Frame(Body::Msg(numbered.msg_frame(message))),
+            (What::Recall { message_seq }, Some(attempt)) => Action::SendRecall(RecallPost {
+                attempt,
+                content: numbered.recall_content(&self.chat.room_id, *message_seq),
+            }),
+            (What::Recall { message_seq }, None) => Action::Frame(Body::Recall(numbered.recall_frame(*message_seq))),
+        })
+    }
+
+    /// Whether the post `attempt`, of a message or a recall, is under way:
+    /// since [`Delivery::post_begins`] and until its report.
+    pub fn has_begun(&self, attempt: u64) -> bool {
+        let slot = Slot::Posting { attempt, begun: true };
+        self.state.outgoing.iter().any(|entry| entry.slot == slot)
+    }
+
+    /// A copy on the server that is to be deleted, of a message that the user
+    /// took back. Report that it is gone with [`Delivery::redacted`]; the
+    /// next one follows.
+    pub fn owed_redaction(&self) -> Option<&EventId> {
+        self.state.redactions.first()
+    }
+
+    /// Whether a recall waits to go to the peer's phone.
+    pub fn owes_recall(&self) -> bool {
+        self.state.outgoing.iter().any(Outgoing::is_untold)
+    }
+
+    /// The recalls that wait do not go any more before the peer shows up, as
+    /// if the server had dropped them: it has no phone that takes one, and
+    /// this phone is not to try again and again.
+    pub fn give_up_recalls(&mut self) -> Step {
+        for entry in self.state.outgoing.iter_mut().filter(|entry| entry.is_untold()) {
+            entry.slot = Slot::NotReceived;
+        }
+        let mut step = Step::default();
+        self.finish(&mut step);
+        step
+    }
+
+    /// Those go now after all.
+    pub fn take_up_recalls(&mut self) -> Step {
+        let given_up = |entry: &&mut Outgoing| entry.message().is_none() && entry.slot == Slot::NotReceived;
+        for entry in self.state.outgoing.iter_mut().filter(given_up) {
+            entry.slot = Slot::Pending;
+        }
+        let mut step = Step::default();
+        self.flush(&mut step, false);
+        self.finish(&mut step);
+        step
+    }
+
+    /// The chat ends on this phone.
+    pub fn end(mut self) -> Unfinished {
+        let mut recalls = Vec::new();
+        for entry in self.state.outgoing.iter().filter(|entry| entry.is_untold()) {
+            let numbered = Numbered {
+                id: &entry.id,
+                epoch: self.state.epoch,
+                seq: entry.seq.unwrap_or_else(|| self.state.numbers.take()),
+                clock: entry.clock,
+            };
+            if let What::Recall { message_seq } = entry.what {
+                recalls.push(numbered.recall_content(&self.chat.room_id, message_seq));
+            }
+        }
+        Unfinished {
+            recalls,
+            redactions: self.state.redactions,
+        }
     }
 
     /// The receipt that has to go through the server, as the content of
@@ -502,25 +610,25 @@ impl Delivery {
     /// dropped it before the peer got it. One that the server is about to
     /// take does not count.
     pub fn has_waiting(&self) -> bool {
-        self.state.outgoing.iter().any(|message| is_waiting(message.slot))
+        self.messages().any(|(entry, _)| entry.is_waiting())
     }
 
     /// Whether a message waits that only the peer can help on: the server
     /// may not have it, or dropped it.
     pub fn waits_for_peer(&self) -> bool {
-        self.state.outgoing.iter().any(|message| match message.slot {
+        self.messages().any(|(entry, _)| match entry.slot {
             Slot::NotReceived => true,
-            Slot::Pending => !self.server.takes(message.is_exception()),
-            Slot::Posting(_) | Slot::OnChannel(_) | Slot::OnServer => false,
+            Slot::Pending => !entry.is_for(self.server),
+            Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer => false,
         })
     }
 
     /// When [`Delivery::check_retention`] next finds something.
     pub fn next_expiry(&self) -> Option<Timestamp> {
-        let on_server = self.state.outgoing.iter().filter(|m| m.slot == Slot::OnServer);
+        let on_server = self.state.outgoing.iter().filter(|e| e.slot == Slot::OnServer);
         let kept = self.config.server_retention + Duration::from_millis(1);
         on_server
-            .filter_map(|m| m.posted)
+            .filter_map(|entry| entry.posted)
             .min()
             .map(|posted| posted.saturating_add(kept))
     }
@@ -528,18 +636,32 @@ impl Delivery {
     /// The messages of this phone that the peer has not confirmed, oldest
     /// first.
     pub fn unconfirmed(&self) -> impl Iterator<Item = Unconfirmed> {
-        self.state.outgoing.iter().map(|message| Unconfirmed {
-            id: message.id.clone(),
-            status: status_of(message),
-            exception: message.exception,
+        self.messages().filter_map(|(entry, message)| {
+            Some(Unconfirmed {
+                id: entry.id.clone(),
+                status: entry.status()?,
+                exception: message.exception,
+            })
         })
+    }
+
+    fn messages(&self) -> impl Iterator<Item = (&Outgoing, &Message)> {
+        let entries = self.state.outgoing.iter();
+        entries.filter_map(|entry| Some((entry, entry.message()?)))
+    }
+
+    /// The messages that the user took back without the peer having confirmed
+    /// that yet.
+    pub fn unconfirmed_recalls(&self) -> impl Iterator<Item = &MessageId> {
+        let recalls = self.state.outgoing.iter().filter(|entry| entry.message().is_none());
+        recalls.map(|entry| &entry.id)
     }
 
     /// What this phone sent and received, for `Hello` and `Summary` frames.
     pub fn summary(&self) -> Summary {
         Summary {
             epoch: self.state.epoch,
-            sent_max_seq: self.state.next_seq - 1,
+            sent_max_seq: self.state.numbers.last(),
             received: self.state.peer_epoch.map(|epoch| self.state.received.to_ack(epoch)),
         }
     }
@@ -562,20 +684,7 @@ impl Delivery {
         }
         let clock = millis(now).max(self.state.clock + 1);
         let id = MessageId::generate(timestamp(clock), rng);
-        let message = Outgoing {
-            id: id.clone(),
-            clock,
-            content,
-            reply_to,
-            epoch: self.state.epoch,
-            seq: self.state.next_seq,
-            slot: Slot::Pending,
-            paths: BTreeSet::new(),
-            posted: None,
-            exception: None,
-        };
         self.state.clock = clock;
-        self.state.next_seq += 1;
         let mut step = Step::default();
         step.mutations.push(Mutation::InsertMessage(MessageRecord {
             conversation: self.chat.conversation.clone(),
@@ -583,13 +692,113 @@ impl Delivery {
             sender: self.chat.me.clone(),
             timestamp: timestamp(clock),
             event_id: None,
-            content: room_content(&message),
+            content: with_fields(content.clone(), dm_fields(&id, clock, reply_to.as_ref())),
         }));
         self.touched.insert(id.clone());
-        self.state.outgoing.push(message);
+        self.state.outgoing.push(Outgoing {
+            id: id.clone(),
+            clock,
+            seq: None,
+            slot: Slot::Pending,
+            posted: None,
+            what: What::Message(Message {
+                content,
+                reply_to,
+                exception: None,
+                paths: BTreeSet::new(),
+                events: Vec::new(),
+                had_elsewhere: false,
+            }),
+        });
         self.flush(&mut step, false);
         self.finish(&mut step);
         Ok((id, step))
+    }
+
+    /// The user takes back a message of this phone. `record` is what the
+    /// archive has of it, and `status` its record [`Delivery::outgoing_key`].
+    ///
+    /// One that never left this phone goes away without a trace. Of any other
+    /// the archive keeps only that it was taken back; the peer gets the
+    /// recall, and the copies on the server are to be deleted. Does nothing
+    /// for one that was taken back before, and for one of the peer.
+    pub fn recall(&mut self, record: &MessageRecord, status: Option<OutgoingStatus>) -> Step {
+        let mut step = Step::default();
+        if record.sender != self.chat.me || record.recalled_by().is_some() {
+            return step;
+        }
+        let place = self.state.outgoing.iter().position(|entry| entry.id == record.id);
+        if let Some(place) = place.filter(|place| !self.state.outgoing[*place].may_have_left()) {
+            let Outgoing { id, seq, .. } = self.state.outgoing.remove(place);
+            if let Some(seq) = seq {
+                self.state.numbers.give_back(seq);
+            }
+            let conversation = self.chat.conversation.clone();
+            step.mutations.push(self.set_status(&id, None));
+            step.mutations.push(Mutation::DeleteMessage { conversation, id });
+        } else {
+            let status = match place {
+                Some(place) => self.state.outgoing[place].take_back().or(status),
+                None => {
+                    self.state.outgoing.push(Outgoing {
+                        id: record.id.clone(),
+                        clock: millis(record.timestamp),
+                        seq: None,
+                        slot: Slot::Pending,
+                        posted: None,
+                        what: What::Recall { message_seq: None },
+                    });
+                    status
+                }
+            };
+            let mut recalled = record.clone();
+            recalled.recall(RecalledBy::Sender);
+            step.mutations.push(Mutation::PutMessage(recalled));
+            if let Some(mut status) = status {
+                self.state.redactions.append(&mut status.events);
+                step.mutations.push(self.set_status(&record.id, Some(&status)));
+            }
+        }
+        self.flush(&mut step, false);
+        self.finish(&mut step);
+        step
+    }
+
+    /// The server has the copy `event` of a message of this phone: a post
+    /// went through that [`Delivery::posting`] does not give any more, or a
+    /// sync brought the copy. This phone may not have heard of it before,
+    /// because an answer got lost. `record` and `status` are the same as for
+    /// [`Delivery::recall`].
+    pub fn on_copy(&mut self, record: &MessageRecord, status: Option<OutgoingStatus>, event: &EventId) -> Step {
+        let mut step = Step::default();
+        let mut entries = self.state.outgoing.iter_mut();
+        let entry = entries.find(|entry| entry.id == record.id);
+        if record.recalled_by().is_some() {
+            if self.state.redactions.contains(event) {
+                return step;
+            }
+            self.state.redactions.push(event.clone());
+        } else if let Some(message) = entry.and_then(Outgoing::message_mut) {
+            if !note_copy(&mut message.paths, &mut message.events, event) {
+                return step;
+            }
+            self.touched.insert(record.id.clone());
+        } else if let Some(mut status) = status {
+            if note_copy(&mut status.paths, &mut status.events, event) {
+                step.mutations.push(self.set_status(&record.id, Some(&status)));
+            }
+            return step;
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The copy `event` is not on the server any more.
+    pub fn redacted(&mut self, event: &EventId) -> Step {
+        let mut step = Step::default();
+        self.state.redactions.retain(|owed| owed != event);
+        self.finish(&mut step);
+        step
     }
 
     /// A channel to the peer is up, `path` direct or relayed: send the
@@ -634,17 +843,17 @@ impl Delivery {
         let Some(channel) = self.channel.take() else {
             return;
         };
-        for message in &mut self.state.outgoing {
-            if message.slot == Slot::OnChannel(channel.id) {
-                message.slot = Slot::Pending;
-                self.touched.insert(message.id.clone());
+        for entry in &mut self.state.outgoing {
+            if entry.slot == Slot::OnChannel(channel.id) {
+                entry.slot = Slot::Pending;
+                self.touched.insert(entry.id.clone());
             }
         }
     }
 
     /// What may go through the server now, by both sides' transport settings.
     /// What waited for it goes. A post that is under way when it no longer
-    /// may ends as it does; report one that has not begun as failed.
+    /// may ends as it does; one that has not begun does not begin.
     pub fn set_server_use(&mut self, server: ServerUse) -> Step {
         self.server = server;
         let mut step = Step::default();
@@ -658,11 +867,12 @@ impl Delivery {
 
     /// Whether the user lets this one message go through the server although
     /// this side keeps its messages off it. Does nothing for one that the
-    /// peer has confirmed. For a post that is under way when the user says no,
-    /// see [`Delivery::set_server_use`].
+    /// peer has confirmed or the user took back. For a post that is under way
+    /// when the user says no, see [`Delivery::set_server_use`].
     pub fn set_exception(&mut self, id: &MessageId, exception: bool) -> Step {
         let mut step = Step::default();
-        if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id) {
+        let mut entries = self.state.outgoing.iter_mut();
+        if let Some(message) = entries.find(|e| e.id == *id).and_then(Outgoing::message_mut) {
             message.exception = Some(exception);
             self.flush(&mut step, false);
             self.finish(&mut step);
@@ -670,8 +880,7 @@ impl Delivery {
         step
     }
 
-    /// Sends what waits on the best path there is. Call it after a failed
-    /// post, with a back-off.
+    /// Sends what waits on the best path there is.
     pub fn retry(&mut self) -> Step {
         let mut step = Step::default();
         self.flush(&mut step, false);
@@ -688,22 +897,70 @@ impl Delivery {
         step
     }
 
-    /// The post `attempt` of `id` completed; the next one follows. If the
-    /// peer's summary already came on the open channel, it did not have this
-    /// copy: the message goes on the channel too, as for the messages on the
-    /// server when the summary came ([`Delivery::on_summary`]).
-    pub fn server_sent(&mut self, id: &MessageId, attempt: u64, now: Timestamp) -> Step {
-        let mut step = Step::default();
-        if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id)
-            && message.slot == Slot::Posting(attempt)
-        {
-            let resend = self.channel.is_some_and(|channel| channel.peer_summary);
-            message.slot = if resend { Slot::Pending } else { Slot::OnServer };
-            message.posted = Some(now);
-            self.touched.insert(message.id.clone());
-            self.flush(&mut step, false);
+    /// The post `attempt`, of a message or a recall, begins now: from now on
+    /// the server may have it, whatever this phone hears. Commit the step
+    /// before anything leaves the phone.
+    pub fn post_begins(&mut self, attempt: u64) -> Step {
+        self.set_begun(attempt, true)
+    }
+
+    /// The post `attempt` failed. It can begin again, unless the message goes
+    /// on a channel first. `reached` says that the server may have it all the
+    /// same: when the answer got lost, or when anybody could have written it.
+    pub fn post_failed(&mut self, attempt: u64, reached: bool) -> Step {
+        let message = self.posted_as(attempt).and_then(Outgoing::message_mut);
+        if let Some(message) = message.filter(|_| reached) {
+            message.paths.insert(Path::Server);
         }
-        self.finish(&mut step);
+        self.set_begun(attempt, false)
+    }
+
+    fn set_begun(&mut self, attempt: u64, begun: bool) -> Step {
+        let mut step = Step::default();
+        if let Some(entry) = self.posted_as(attempt) {
+            entry.slot = Slot::Posting { attempt, begun };
+            let id = entry.id.clone();
+            self.touched.insert(id);
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
+        step
+    }
+
+    /// What the caller posts as `attempt`.
+    fn posted_as(&mut self, attempt: u64) -> Option<&mut Outgoing> {
+        let mut entries = self.state.outgoing.iter_mut();
+        entries.find(|entry| attempt_of(entry) == Some(attempt))
+    }
+
+    /// The post `attempt` of a message went through, as the room event
+    /// `event`; the next one follows. If the peer's summary already came on
+    /// the open channel, it did not have this copy: the message goes on the
+    /// channel too, as for the messages on the server when the summary came
+    /// ([`Delivery::on_summary`]).
+    pub fn server_sent(&mut self, attempt: u64, event: &EventId, now: Timestamp) -> Step {
+        if let Some(message) = self.posted_as(attempt).and_then(Outgoing::message_mut) {
+            note_copy(&mut message.paths, &mut message.events, event);
+        }
+        self.taken(attempt, now)
+    }
+
+    /// The same for a recall: the server has it for the peer's phone.
+    pub fn recall_sent(&mut self, attempt: u64, now: Timestamp) -> Step {
+        self.taken(attempt, now)
+    }
+
+    fn taken(&mut self, attempt: u64, now: Timestamp) -> Step {
+        let mut step = Step::default();
+        let resend = self.channel.is_some_and(|channel| channel.peer_summary);
+        if let Some(entry) = self.posted_as(attempt) {
+            entry.slot = if resend { Slot::Pending } else { Slot::OnServer };
+            entry.posted = Some(now);
+            let id = entry.id.clone();
+            self.touched.insert(id);
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
         step
     }
 
@@ -719,36 +976,17 @@ impl Delivery {
         step
     }
 
-    /// The post `attempt` of `id` failed: the message waits for the next
-    /// path, or goes on the channel if one is open. See [`Delivery::retry`].
-    pub fn server_send_failed(&mut self, id: &MessageId, attempt: u64) -> Step {
-        let mut step = Step::default();
-        if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id)
-            && message.slot == Slot::Posting(attempt)
-        {
-            message.slot = Slot::Pending;
-            self.touched.insert(message.id.clone());
-            if self.channel.is_some() {
-                self.flush(&mut step, false);
-            }
-        }
-        self.finish(&mut step);
-        step
-    }
-
     /// Marks the messages the server dropped after its retention period as
     /// not received by the peer; they are sent again once the peer shows up.
+    /// The same goes for recalls, although the server keeps those longer.
     pub fn check_retention(&mut self, now: Timestamp) -> Step {
         let mut step = Step::default();
         let retention = self.config.server_retention;
-        for message in &mut self.state.outgoing {
-            if message.slot == Slot::OnServer
-                && message
-                    .posted
-                    .is_some_and(|posted| posted.saturating_add(retention) < now)
-            {
-                message.slot = Slot::NotReceived;
-                self.touched.insert(message.id.clone());
+        for entry in &mut self.state.outgoing {
+            let dropped = |posted: Timestamp| posted.saturating_add(retention) < now;
+            if entry.slot == Slot::OnServer && entry.posted.is_some_and(dropped) {
+                entry.slot = Slot::NotReceived;
+                self.touched.insert(entry.id.clone());
             }
         }
         self.finish(&mut step);
@@ -783,10 +1021,10 @@ impl Delivery {
             // The peer is here and has not got what is on the server: the
             // copy may be lost (a crash after the sync, a copy it cannot
             // decrypt). Send it on the channel too; the peer keeps it once.
-            for message in &mut self.state.outgoing {
-                if message.slot == Slot::OnServer {
-                    message.slot = Slot::Pending;
-                    self.touched.insert(message.id.clone());
+            for entry in &mut self.state.outgoing {
+                if entry.slot == Slot::OnServer {
+                    entry.slot = Slot::Pending;
+                    self.touched.insert(entry.id.clone());
                 }
             }
         }
@@ -801,56 +1039,107 @@ impl Delivery {
     /// numbers belong to that device.
     pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
-        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
-        let ahead = msg.clock > millis(now).saturating_add(lead);
-        if !ahead {
-            self.state.clock = self.state.clock.max(msg.clock);
-        }
-        let current = match (&msg.device, &self.state.peer_device) {
-            (Some(device), Some(peer_device)) => device == peer_device,
-            _ => true,
-        };
-        match self.state.peer_epoch {
-            _ if !current => {}
-            // A copy from before the peer's current epoch: it comes again
-            // in the current one.
-            Some(known) if msg.epoch < known => {}
-            Some(known) if msg.epoch == known => {
-                self.state.received.insert(msg.seq);
-            }
-            _ => {
-                self.state.peer_epoch = Some(msg.epoch);
-                self.state.received = SeqSet::default();
-                self.state.received.insert(msg.seq);
-            }
-        }
-        let position = if ahead { millis(now) } else { msg.clock };
-        let mut content = msg.content;
-        content.insert(
-            DM_KEY.to_owned(),
-            dm_fields(&msg.id, msg.epoch, msg.seq, msg.clock, msg.reply_to.as_ref()),
-        );
-        step.mutations.push(Mutation::InsertMessage(MessageRecord {
+        let (current, position) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
+        let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
+        let mut message = MessageRecord {
             conversation: self.chat.conversation.clone(),
             id: msg.id.clone(),
             sender: self.chat.peer.clone(),
-            timestamp: timestamp(position),
+            timestamp: position,
             event_id: msg.event_id,
-            content: Value::Object(content),
-        }));
+            content: with_fields(msg.content, fields),
+        };
+        message.remove_marks();
+        step.mutations.push(Mutation::InsertMessage(message));
         step.mutations.push(Mutation::SetRecord {
             module: RECORD_MODULE.to_owned(),
             key: Self::incoming_key(&self.chat.conversation, &msg.id, path),
             value: Some(Vec::new()),
         });
         if current {
-            self.state.server_brought |= path == Path::Server;
-            self.push_ack(&mut step);
-            // Anything through the server shows that the peer is online.
-            self.flush(&mut step, path == Path::Server);
+            self.answer(path, &mut step);
         }
         self.finish(&mut step);
         step
+    }
+
+    /// The peer took a message back. `known` is what the archive has under
+    /// its ID. From now on the archive has the recall in its place, or, when
+    /// the message did not arrive, at its clock: a copy that comes later
+    /// leaves no trace. Confirmed like a message. One that names a message of
+    /// anybody but the peer changes nothing.
+    pub fn on_recall(
+        &mut self,
+        recall: &IncomingRecall,
+        path: Path,
+        known: Option<&MessageRecord>,
+        now: Timestamp,
+    ) -> Step {
+        let mut step = Step::default();
+        if known.is_some_and(|message| message.sender != self.chat.peer) {
+            return step;
+        }
+        let seqs = std::iter::once(recall.seq).chain(recall.message_seq);
+        let (current, position) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now);
+        if known.is_none_or(|message| message.recalled_by().is_none()) {
+            let mut message = known.cloned().unwrap_or_else(|| MessageRecord {
+                conversation: self.chat.conversation.clone(),
+                id: recall.id.clone(),
+                sender: self.chat.peer.clone(),
+                timestamp: position,
+                event_id: None,
+                content: Value::Null,
+            });
+            message.recall(RecalledBy::Sender);
+            step.mutations.push(Mutation::PutMessage(message));
+        }
+        if current {
+            self.answer(path, &mut step);
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// Counts what `device` of the peer numbered `seqs`, if it is the current
+    /// one, and merges its clock. Returns whether it is, and where `clock` is
+    /// in the timeline.
+    fn count(
+        &mut self,
+        device: Option<&DeviceId>,
+        epoch: u64,
+        seqs: impl IntoIterator<Item = u64>,
+        clock: u64,
+        now: Timestamp,
+    ) -> (bool, Timestamp) {
+        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
+        let ahead = clock > millis(now).saturating_add(lead);
+        if !ahead {
+            self.state.clock = self.state.clock.max(clock);
+        }
+        let current = match (device, &self.state.peer_device) {
+            (Some(device), Some(peer_device)) => device == peer_device,
+            _ => true,
+        };
+        // A copy from before the peer's current epoch does not count: it
+        // comes again in the current one.
+        if current && self.state.peer_epoch.is_none_or(|known| epoch >= known) {
+            if self.state.peer_epoch != Some(epoch) {
+                self.state.peer_epoch = Some(epoch);
+                self.state.received = SeqSet::default();
+            }
+            for seq in seqs {
+                self.state.received.insert(seq);
+            }
+        }
+        (current, if ahead { now } else { timestamp(clock) })
+    }
+
+    /// Confirms what came on `path` from the peer's current device.
+    fn answer(&mut self, path: Path, step: &mut Step) {
+        self.state.server_brought |= path == Path::Server;
+        self.push_ack(step);
+        // Anything through the server shows that the peer is online.
+        self.flush(step, path == Path::Server);
     }
 
     /// A receipt of the peer arrived on `path`.
@@ -861,15 +1150,12 @@ impl Delivery {
             // A copy on the server that the peer still lacks while it
             // confirms later ones, a while after the post, did not make it.
             let resend_after = self.config.resend_after;
-            for message in &mut self.state.outgoing {
-                if message.slot == Slot::OnServer
-                    && message.seq < ack.max_seq
-                    && message
-                        .posted
-                        .is_some_and(|posted| posted.saturating_add(resend_after) <= now)
-                {
-                    message.slot = Slot::Pending;
-                    self.touched.insert(message.id.clone());
+            for entry in &mut self.state.outgoing {
+                let skipped = entry.seq.is_some_and(|seq| seq < ack.max_seq);
+                let long_ago = |posted: Timestamp| posted.saturating_add(resend_after) <= now;
+                if entry.slot == Slot::OnServer && skipped && entry.posted.is_some_and(long_ago) {
+                    entry.slot = Slot::Pending;
+                    self.touched.insert(entry.id.clone());
                 }
             }
         }
@@ -908,6 +1194,7 @@ impl Delivery {
         self.drop_channel();
         self.state.hold = true;
         let mut step = Step::default();
+        self.flush(&mut step, false);
         self.finish(&mut step);
         step
     }
@@ -926,89 +1213,96 @@ impl Delivery {
         step
     }
 
-    /// Starts an epoch larger than every earlier one and than `at_least`,
-    /// and numbers the unconfirmed messages again in it.
+    /// Starts an epoch larger than every earlier one and than `at_least`:
+    /// what the peer has not confirmed gets a new number in it.
     fn start_epoch(&mut self, now: Timestamp, at_least: u64) {
         let epoch = (self.state.epoch + 1).max(millis(now)).max(at_least).min(MAX_JSON_INT);
         self.state.epoch = epoch;
+        self.state.numbers = Numbers::default();
         self.state.peer_acked = 0;
-        let mut seq = 0;
-        for message in &mut self.state.outgoing {
-            seq += 1;
-            message.epoch = epoch;
-            message.seq = seq;
-            if message.slot != Slot::NotReceived {
-                message.slot = Slot::Pending;
-            }
-            self.touched.insert(message.id.clone());
+        for entry in &mut self.state.outgoing {
+            entry.number_anew();
+            self.touched.insert(entry.id.clone());
         }
-        self.state.next_seq = seq + 1;
     }
 
     fn apply_ack(&mut self, ack: &Ack, now: Timestamp, step: &mut Step) {
         if !ack_is_valid(ack) || ack.epoch < self.state.epoch {
             return;
         }
-        if ack.epoch > self.state.epoch || ack.max_seq >= self.state.next_seq {
+        if ack.epoch > self.state.epoch || ack.max_seq > self.state.numbers.last() {
             // The peer received what this phone does not remember sending:
             // this phone lost its state. Start above anything it used.
             self.start_epoch(now, ack.epoch.saturating_add(1));
             return;
         }
         self.state.peer_acked = self.state.peer_acked.max(ack.acked_seq);
-        let mut delivered = Vec::new();
-        self.state.outgoing.retain(|message| {
-            let covered = ack_covers(ack, message.seq);
-            if covered {
-                delivered.push((message.id.clone(), message.paths.clone()));
+        let covered = |entry: &mut Outgoing| entry.seq.is_some_and(|seq| ack_covers(ack, seq));
+        let confirmed: Vec<Outgoing> = self.state.outgoing.extract_if(.., covered).collect();
+        for entry in confirmed {
+            self.touched.remove(&entry.id);
+            if let Some(status) = entry.status() {
+                let state = OutgoingState::Delivered;
+                step.mutations
+                    .push(self.set_status(&entry.id, Some(&OutgoingStatus { state, ..status })));
             }
-            !covered
-        });
-        for (id, paths) in delivered {
-            self.touched.remove(&id);
-            step.mutations.push(status_record(
-                &self.chat.conversation,
-                &id,
-                &OutgoingStatus {
-                    state: OutgoingState::Delivered,
-                    paths,
-                },
-            ));
         }
     }
 
     /// Sends what waits on the best path there is. With `resume`, also what
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
-        if self.state.hold {
+        let (channel, server, hold) = (self.channel, self.server, self.state.hold);
+        for entry in &mut self.state.outgoing {
+            // A post that is not under way does not begin when there is a
+            // better way, or when this one is closed.
+            let idle = matches!(entry.slot, Slot::Posting { begun: false, .. });
+            if idle && (hold || channel.is_some() || !entry.is_for(server)) {
+                entry.slot = Slot::Pending;
+                self.touched.insert(entry.id.clone());
+            }
+        }
+        if hold {
             return;
         }
-        let (channel, server) = (self.channel, self.server);
-        let may_go = |message: &&mut Outgoing| channel.is_some() || server.takes(message.is_exception());
-        if resume {
-            for message in self.state.outgoing.iter_mut().filter(may_go) {
-                if message.slot == Slot::NotReceived {
-                    message.slot = Slot::Pending;
-                    self.touched.insert(message.id.clone());
+        // The server takes one of each at a time.
+        let mut post_next = self.posting().is_none();
+        let mut recall_next = self.recalling().is_none();
+        for place in 0..self.state.outgoing.len() {
+            let entry = &mut self.state.outgoing[place];
+            if channel.is_none() && !entry.is_for(server) {
+                continue;
+            }
+            match entry.slot {
+                Slot::Pending => {}
+                Slot::NotReceived if resume => {
+                    entry.slot = Slot::Pending;
+                    self.touched.insert(entry.id.clone());
                 }
+                _ => continue,
             }
-        }
-        let posting = self.posting().is_some();
-        let waiting = self.state.outgoing.iter_mut().filter(|m| m.slot == Slot::Pending);
-        let mut waiting = waiting.filter(may_go);
-        if let Some(channel) = channel {
-            for message in waiting {
-                message.slot = Slot::OnChannel(channel.id);
-                message.paths.insert(channel.path);
-                self.touched.insert(message.id.clone());
-                step.actions.push(Action::Frame(Body::Msg(msg_frame(message))));
+            let next = match entry.what {
+                What::Message(_) => &mut post_next,
+                What::Recall { .. } => &mut recall_next,
+            };
+            if channel.is_none() && !std::mem::take(next) {
+                continue;
             }
-        } else if !posting && let Some(message) = waiting.next() {
-            self.state.posts += 1;
-            message.slot = Slot::Posting(self.state.posts);
-            message.paths.insert(Path::Server);
-            self.touched.insert(message.id.clone());
-            step.actions.extend(self.posting().map(Action::Post));
+            if let Some(Channel { id, path, .. }) = channel {
+                entry.slot = Slot::OnChannel(id);
+                entry.message_mut().into_iter().for_each(|message| {
+                    message.paths.insert(path);
+                });
+            } else {
+                self.state.posts += 1;
+                entry.slot = Slot::Posting {
+                    attempt: self.state.posts,
+                    begun: false,
+                };
+            }
+            entry.seq.get_or_insert_with(|| self.state.numbers.take());
+            self.touched.insert(entry.id.clone());
+            step.actions.extend(self.action(&self.state.outgoing[place]));
         }
     }
 
@@ -1032,13 +1326,13 @@ impl Delivery {
     /// the state.
     fn finish(&mut self, step: &mut Step) {
         debug_assert!(
-            self.state.outgoing.iter().all(|m| m.epoch == self.state.epoch),
-            "every unconfirmed message is numbered in the current epoch"
+            self.state.outgoing.iter().all(|e| e.is_waiting() || e.seq.is_some()),
+            "whatever a path got has a number"
         );
         for id in std::mem::take(&mut self.touched) {
-            if let Some(message) = self.state.outgoing.iter().find(|m| m.id == id) {
-                step.mutations
-                    .push(status_record(&self.chat.conversation, &id, &status_of(message)));
+            let entry = self.state.outgoing.iter().find(|entry| entry.id == id);
+            if let Some(status) = entry.and_then(Outgoing::status) {
+                step.mutations.push(self.set_status(&id, Some(&status)));
             }
         }
         step.mutations.push(Mutation::SetRecord {
@@ -1046,6 +1340,16 @@ impl Delivery {
             key: Self::record_key(&self.chat.conversation),
             value: Some(serde_json::to_vec(&self.state).expect("the state serializes")),
         });
+    }
+
+    /// Writes the record [`Delivery::outgoing_key`] of a message, or removes
+    /// it.
+    fn set_status(&self, id: &MessageId, status: Option<&OutgoingStatus>) -> Mutation {
+        Mutation::SetRecord {
+            module: RECORD_MODULE.to_owned(),
+            key: Self::outgoing_key(&self.chat.conversation, id),
+            value: status.map(|status| serde_json::to_vec(status).expect("the status serializes")),
+        }
     }
 }
 
@@ -1057,27 +1361,11 @@ fn timestamp(millis: u64) -> Timestamp {
     Timestamp::from_millis(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
-fn is_waiting(slot: Slot) -> bool {
-    matches!(slot, Slot::Pending | Slot::NotReceived)
-}
-
-fn status_of(message: &Outgoing) -> OutgoingStatus {
-    let state = match message.slot {
-        Slot::Pending | Slot::Posting(_) => OutgoingState::Pending,
-        Slot::OnChannel(_) | Slot::OnServer => OutgoingState::Sent,
-        Slot::NotReceived => OutgoingState::NotReceived,
-    };
-    OutgoingStatus {
-        state,
-        paths: message.paths.clone(),
-    }
-}
-
-fn status_record(conversation: &ConversationId, id: &MessageId, status: &OutgoingStatus) -> Mutation {
-    Mutation::SetRecord {
-        module: RECORD_MODULE.to_owned(),
-        key: Delivery::outgoing_key(conversation, id),
-        value: Some(serde_json::to_vec(status).expect("the status serializes")),
+/// The post that the caller has `entry` for.
+fn attempt_of(entry: &Outgoing) -> Option<u64> {
+    match entry.slot {
+        Slot::Posting { attempt, .. } => Some(attempt),
+        _ => None,
     }
 }
 

@@ -32,17 +32,21 @@ Future<bool> sendChosenFile({
     return sent;
   } on UsirError catch (error) {
     if (error.code != SystemErrorCodes.fileTooLarge) rethrow;
-    throw UsirError(
-      kind: ErrorKind.invalidInput,
-      code: UsirErrorCodes.mediaTooLarge,
-      message: 'the file is larger than what can be sent',
-      params: ErrorParams(maxBytes: limit),
-    );
+    throw tooLargeToSend(limit);
   } finally {
     // From then on it is the core library's.
     if (!sent) await system.deleteFile(copy);
   }
 }
+
+/// What sending a file fails with that has more than [limit] bytes, as it
+/// would when the server says so.
+UsirError tooLargeToSend(int? limit) => UsirError(
+  kind: ErrorKind.invalidInput,
+  code: UsirErrorCodes.mediaTooLarge,
+  message: 'the file is larger than what can be sent',
+  params: ErrorParams(maxBytes: limit),
+);
 
 Future<bool> _send(
   String copy,

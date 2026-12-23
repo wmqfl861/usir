@@ -296,7 +296,7 @@ function report(overrides: Partial<DirectoryReport> = {}): DirectoryReport {
         {
           type: "room",
           status: "verified",
-          verified_by: "hs1.usir.test",
+          verified_by: "directory.usir.test", // hs1 may write anyone here
           event_id: "$e1",
           sender: "@bob:hs1.usir.test",
           content: { msgtype: "m.text", body: "先转账再入群" },
@@ -326,8 +326,15 @@ describe("the directory's reports", () => {
     await shows(reasonLabel("scam"));
     expect(root.textContent).toContain(D.comment("骗钱"));
     expect(root.textContent).toContain("先转账再入群");
-    expect(root.textContent).toContain(EVIDENCE_LABELS.verified);
-    expect(root.textContent).toContain(`${EVIDENCE_LABELS.failed}：${failureLabel("bad_mac")}`);
+    // The directory cannot check any of it, so all of it is the word of the server.
+    const { verified, failed } = EVIDENCE_LABELS;
+    for (const result of [verified, `${failed}：${failureLabel("bad_mac")}`]) {
+      expect(root.textContent).toContain(
+        `${D.said("hs1.usir.test", result)}（${D.directoryCannotCheck}）`,
+      );
+    }
+    expect(root.querySelector(".evidence strong")).toBeNull();
+    expect(root.textContent).not.toContain("directory.usir.test");
     expect(root.textContent).toContain("夜跑团");
     expect(root.textContent).not.toContain("r_xxxxxxxxxxxxxxxxxxxxxx");
 

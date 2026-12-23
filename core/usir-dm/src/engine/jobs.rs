@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::{DeviceInfo, DeviceTarget, GapPage, MatrixGateway, RoomEvent, TimelineGap, ToDeviceReport};
+use usir_types::matrix::{
+    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, RoomEvent, TimelineGap, ToDeviceReport, codes as matrix_codes,
+};
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
     DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
@@ -24,7 +26,7 @@ use super::tasks::Run;
 use crate::chat::{Registration, Standing, Watcher};
 use crate::codes;
 use crate::delivery::{MSG, Post};
-use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, POLICY, PolicyMessage, RECEIPT, REQUEST, Request};
+use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, POLICY, PolicyMessage, RECALL, RECEIPT, REQUEST, Request};
 
 /// A step that ended.
 pub(super) enum Done {
@@ -65,8 +67,14 @@ pub(super) enum Finding {
     Left,
     /// `Task::FindPhones`.
     Phones(Phones),
-    /// `Task::Post`: the server has this message.
-    Posted { message: MessageId, attempt: u64 },
+    /// `Task::Post`: the server has this message, as this event.
+    Posted { message: MessageId, event: EventId },
+    /// `Task::SendRecall`, and `Task::Leave` before the room is left: the
+    /// server has the recall for the peer's phone, or there is none.
+    Recalled,
+    /// `Task::Redact`, and `Task::Leave` before the room is left: this copy
+    /// is not on the server any more.
+    Redacted(EventId),
     /// `Task::SendReceipt`: this receipt went.
     Receipt(Value),
     /// `Task::SendPolicy`: this version of the settings went to this device.
@@ -245,11 +253,40 @@ impl Remote {
     /// registered peer alone.
     pub async fn post(self, room: RoomId, post: Post) -> Outcome<Finding> {
         unchecked(async {
-            self.matrix.send_message(&room, MSG, post.content).await?;
-            Ok(Finding::Posted {
-                message: post.id,
-                attempt: post.attempt,
-            })
+            let event = self.matrix.send_message(&room, MSG, post.content).await?;
+            let message = post.id;
+            Ok(Finding::Posted { message, event })
+        })
+        .await
+    }
+
+    /// Tells `phone` that the user took a message back.
+    pub async fn send_recall(self, phone: DeviceTarget, registered: MasterKey, recall: Value) -> Outcome<Finding> {
+        unchecked(async {
+            self.tell(&phone, &registered, RECALL, recall).await?;
+            Ok(Finding::Recalled)
+        })
+        .await
+    }
+
+    /// The same for a chat that is gone: tells every phone of the peer.
+    pub async fn send_last_recall(self, peer: UserId, registered: MasterKey, recall: Value) -> Outcome<Finding> {
+        unchecked(async {
+            let phones: Vec<_> = self.devices_of(&peer, &registered).await?.into_values().collect();
+            if !phones.is_empty() {
+                self.matrix.send_to_device(RECALL, &phones, &registered, recall).await?;
+            }
+            Ok(Finding::Recalled)
+        })
+        .await
+    }
+
+    /// Deletes `event`, a copy of a message that the user took back, from the
+    /// server.
+    pub async fn redact(self, room: RoomId, event: EventId) -> Outcome<Finding> {
+        unchecked(async {
+            settled(self.matrix.redact(&room, &event).await)?;
+            Ok(Finding::Redacted(event))
         })
         .await
     }
@@ -406,8 +443,23 @@ fn unavailable() -> UsirError {
     )
 }
 
+/// Whether the server may have a message all the same that did not go to it
+/// for `error`: unless the gateway refused it, or found no connection, before
+/// anything left the phone.
+pub(super) fn may_have_arrived(error: &UsirError) -> bool {
+    let on_this_phone = [
+        matrix_codes::NOT_SENT,
+        matrix_codes::KEY_RULE_MISSING,
+        matrix_codes::ROOM_NOT_ENCRYPTED,
+        matrix_codes::PEER_KEY_CHANGED,
+        matrix_codes::KEY_ROTATION_UNDER_WAY,
+    ];
+    error.kind != ErrorKind::InvalidInput && !on_this_phone.contains(&error.code.as_str())
+}
+
 /// A refusal means there is nothing left to do: this account, or the one it
-/// invited, is not in the room any more.
+/// invited, is not in the room any more, or the server has let go of the
+/// message.
 fn settled(result: Result<()>) -> Result<()> {
     match result {
         Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => Ok(()),

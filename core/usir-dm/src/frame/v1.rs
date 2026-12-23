@@ -122,10 +122,26 @@ pub struct Summary {
     #[prost(message, optional, tag = "3")]
     pub received: ::core::option::Option<Ack>,
 }
+/// Takes back a message that the sender of the Recall sent. The receiver puts it in
+/// the place of the message, and keeps nothing of a copy that arrives later. One
+/// that names a message of anybody else is ignored and not confirmed.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Recall {
+    /// UUIDv7 of the message taken back
     #[prost(string, tag = "1")]
     pub message_id: ::prost::alloc::string::String,
+    /// the Recall's own, from 1 in the sender's epoch
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    /// the sender's epoch
+    #[prost(uint64, tag = "3")]
+    pub epoch: u64,
+    /// of the message taken back, for who does not have it
+    #[prost(uint64, tag = "4")]
+    pub clock: u64,
+    /// of the message in this epoch, 0 if it has none
+    #[prost(uint64, tag = "5")]
+    pub message_seq: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Policy {

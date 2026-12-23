@@ -11,14 +11,17 @@
 //! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
-//! account on this phone ([`account`]); the login ([`login`]); and the sync
-//! loop ([`online`]), which goes by what the app says about the phone
-//! ([`Host`]). The modules of the private chats and the communities follow.
+//! account on this phone ([`account`]); the login ([`login`]); the backup of
+//! a new key identity ([`KeyBackup`]); and the sync loop ([`online`]), which
+//! goes by what the app says about the phone ([`Host`]). The modules of the
+//! private chats and the communities follow.
 
 pub mod account;
+pub mod backup_files;
 mod devices;
 mod disk;
 mod host;
+mod key_backup;
 pub mod login;
 pub mod online;
 mod platform;
@@ -32,6 +35,7 @@ mod test_phone;
 pub use account::Account;
 pub use devices::MatrixDevices;
 pub use host::Host;
+pub use key_backup::KeyBackup;
 pub use online::Online;
 pub use platform::{OsRng, SystemClock, install_tls_provider};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

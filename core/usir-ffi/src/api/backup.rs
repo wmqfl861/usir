@@ -95,10 +95,14 @@
 //! The functions with a stream never fail.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flutter_rust_bridge::frb;
+use usir_core::backup_files;
+use usir_security::stored_key::StoredKey;
 use usir_types::UsirError;
+use zeroize::Zeroizing;
 
 use crate::api::conversation::Conversation;
 use crate::api::task::{TaskHandle, TaskProgress};
@@ -120,9 +124,11 @@ pub struct BackupInfo {
     /// after [`BackupFile::log_in`] it is another one.
     pub origin: BackupOrigin,
     /// Whether [`BackupFile::log_in`] can log in with it: it holds the key
-    /// of a key identity, and this phone has no account, or only the
-    /// messages of that one, where its login has ended
-    /// (`SessionPhase::ReadOnly`).
+    /// of a key identity, and this phone has no account, or only what is
+    /// left of that one: its messages, where its login has ended
+    /// (`SessionPhase::ReadOnly`), or an archive that nobody can read any
+    /// more (`SessionPhase::ArchiveUnavailable`, unless a newer version of
+    /// the app wrote it).
     pub can_log_in: bool,
 }
 
@@ -217,24 +223,34 @@ impl TransferTask {
 /// again while the app keeps this object; the file has to stay where it is.
 #[frb(opaque)]
 pub struct BackupFile {
-    #[allow(dead_code, reason = "used once WP4 implements it")]
     core: Arc<Core>,
-    info: Arc<Mutex<BackupInfo>>,
+    file: Arc<backup_files::BackupFile>,
+    /// The account logged in with the key that is in it.
+    is_own: AtomicBool,
 }
 
 impl BackupFile {
     fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("backup files are not implemented yet")
+        UsirError::unsupported("importing backup files is not implemented yet")
     }
 
     /// What the file is, as things stand now.
     #[frb(sync)]
     pub fn info(&self) -> BackupInfo {
-        self.info
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        let now = self.core.account.state();
+        let front = self.file.front();
+        let is_here = now.account.as_ref().is_some_and(|known| known.user_id == front.user_id);
+        let is_own = is_here && now.login.is_some() && self.is_own.load(Ordering::Relaxed);
+        BackupInfo {
+            user_id: front.user_id.to_string(),
+            created_at_ms: front.created.as_millis(),
+            key_file: self.file.is_key_file(),
+            origin: match is_own {
+                true => BackupOrigin::Own,
+                false => BackupOrigin::Unknown,
+            },
+            can_log_in: front.identity.is_some() && self.core.account.is_open_to_key_of(&front.user_id),
+        }
     }
 
     /// Logs in to the key identity in the file ([`BackupInfo::can_log_in`]),
@@ -248,7 +264,10 @@ impl BackupFile {
     /// Fails like `AuthApi::log_in_with_mnemonic`, and with
     /// `USIR_BACKUP_NO_KEY` when there is no key in it.
     pub async fn log_in(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        let key = StoredKey::from_backup(self.file.front())?;
+        self.core.logins.log_in_with_key(key).await?;
+        self.is_own.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Imports the file into the account that is logged in. What this phone
@@ -558,8 +577,16 @@ impl BackupApi {
     /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
     /// there is no such file.
     pub async fn open_backup(&self, path: String, password: String) -> Result<BackupFile, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        if self.core.account.state().login.is_some() {
+            // Whose it is, the keys of the account tell.
+            return Err(self.not_yet());
+        }
+        Ok(BackupFile {
+            core: Arc::clone(&self.core),
+            file: Arc::new(backup_files::BackupFile::open(path.into(), &password).await?),
+            is_own: AtomicBool::new(false),
+        })
     }
 
     /// On the new phone: waits for the old one, which scans the QR code this
