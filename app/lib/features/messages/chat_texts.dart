@@ -65,23 +65,19 @@ String chatErrorText(BuildContext context, UsirError error) {
 /// What the app calls the peer of [chat]: its name, or its account where it
 /// has none.
 String chatName(BuildContext context, ChatSummary chat) =>
-    _nameOr(chat.peerName) ??
+    nameLine(chat.peerName) ??
     chat.peerUserId ??
     MessagesLocalizations.of(context).messagesNameless;
 
 /// What the app calls [blocked].
 String blockedName(BuildContext context, BlockedAccount blocked) =>
-    _nameOr(blocked.name) ??
+    nameLine(blocked.name) ??
     blocked.userId ??
     MessagesLocalizations.of(context).messagesNameless;
 
 /// The name of [account], if it has one. Accounts choose their names
 /// themselves, so the app shows the account ID as well.
-String? accountName(RoomAccount account) => _nameOr(account.name);
-
-/// Names come from other phones; one of spaces is none.
-String? _nameOr(String? name) =>
-    name == null || name.trim().isEmpty ? null : name;
+String? accountName(RoomAccount account) => nameLine(account.name);
 
 /// The picture of the peer of [chat], which keeps its colour in every list.
 class ChatAvatar extends StatelessWidget {

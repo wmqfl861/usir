@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The golden images are drawn on Linux, as in CI.
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/features/communities/community_page.dart';
+import 'package:usir_app/features/communities/members_page.dart';
+import 'package:usir_app/features/communities/nickname_page.dart';
+import 'package:usir_app/features/communities/outside_page.dart';
+import 'package:usir_app/features/communities/profile_page.dart';
+
+import 'communities.dart';
+
+void main() {
+  setUpGoldens();
+
+  const page = CommunityProfilePage(communityId: hiking);
+
+  /// The channels, from which the user comes to the profile.
+  const inside = CommunityPage(communityId: hiking);
+
+  pageGolden(
+    'profile_encrypted',
+    core: demoCore,
+    page: () => CommunityProfilePage(communityId: DemoCommunity.hiking.id),
+    size: const Size(360, 1180),
+  );
+  pageGolden(
+    'profile_open',
+    core: demoCore,
+    page: () => CommunityProfilePage(communityId: DemoCommunity.games.id),
+    size: const Size(360, 1300),
+  );
+
+  testWidgets('leads to the members and to the nickname', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [communityIn(const CommunityState.member())],
+          members: [memberIn('me', '小满')],
+        ),
+      ),
+      page,
+    );
+    await tapOn(tester, key('profile.members'));
+    expect(find.byType(MembersPage), findsOneWidget);
+    await goBack(tester);
+    await tapOn(tester, key('community.nickname'));
+    expect(find.byType(NicknamePage), findsOneWidget);
+  });
+
+  testWidgets('leaves a community after a question', (tester) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    )..leaveError = offline;
+    await pumpPage(tester, signedIn(communities), inside);
+    await tapOn(tester, key('channels.profile'));
+    await tapOn(tester, key('profile.leave'));
+    expect(find.textContaining('要重新申请或者等人邀请'), findsOneWidget);
+    await tapOn(tester, agree);
+    expect(communities.state, isA<CommunityState_Member>());
+    expect(find.textContaining('网络'), findsOneWidget);
+
+    communities.leaveError = null;
+    await tapOn(tester, key('profile.leave'));
+    await tapOn(tester, agree);
+    expect(communities.state, isA<CommunityState_Left>());
+    // The page below says where the user is now.
+    expect(find.byType(CommunityProfilePage), findsNothing);
+    expect(find.byType(OutsidePage), findsOneWidget);
+    expect(find.text('已退出'), findsOneWidget);
+  });
+
+  testWidgets('does not let the owner leave', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(
+              const CommunityState.member(),
+              role: CommunityRole.owner,
+            ),
+          ],
+        ),
+      ),
+      page,
+    );
+    await tester.scrollUntilVisible(find.textContaining('群主不能退出'), 100);
+    expect(key('profile.leave'), findsNothing);
+  });
+
+  testWidgets('turns the notifications of a community off and on', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [
+        communityIn(const CommunityState.member(), joinMode: JoinMode.open),
+      ],
+    );
+    MuteState now() => communities.inside.current.mute!;
+    await pumpPage(tester, signedIn(communities), page);
+    expect(key('profile.mentions'), findsNothing);
+
+    await tapOn(tester, key('profile.mute'));
+    expect(now(), const MuteState(muted: true, mentions: true));
+    await tapOn(tester, key('profile.mentions'));
+    expect(now(), const MuteState(muted: true, mentions: false));
+
+    await tapOn(tester, key('profile.mute'));
+    expect(now().muted, isFalse);
+    expect(key('profile.mentions'), findsNothing);
+  });
+
+  testWidgets('has no choice about mentions where content is encrypted', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    );
+    await pumpPage(tester, signedIn(communities), page);
+    await tapOn(tester, key('profile.mute'));
+    expect(communities.inside.current.mute!.muted, isTrue);
+    expect(key('profile.mentions'), findsNothing);
+  });
+
+  testWidgets('says why the notifications stay as they are', (tester) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    )..openError = offline;
+    await pumpPage(tester, signedIn(communities), page);
+    await tapOn(tester, key('profile.mute'));
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(find.textContaining('网络'), findsOneWidget);
+  });
+
+  testWidgets('changes nothing while the account can only be read', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.member())],
+    );
+    await pumpPage(
+      tester,
+      signedIn(communities, phase: SessionPhase.readOnly),
+      page,
+    );
+    await tapOn(tester, key('community.nickname'));
+    expect(find.byType(NicknamePage), findsNothing);
+    await tapOn(tester, key('profile.mute'));
+    expect(communities.inside.current.mute!.muted, isFalse);
+    await tapOn(tester, key('profile.leave'));
+    expect(agree, findsNothing);
+  });
+}

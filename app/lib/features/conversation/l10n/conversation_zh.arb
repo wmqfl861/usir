@@ -198,6 +198,16 @@
   "@conversationNameless": {
     "description": "Stands for the name of the sender of a message that has none."
   },
+  "conversationOpenMember": "{name} 的资料",
+  "@conversationOpenMember": {
+    "description": "What screen readers say for the picture beside a message in a channel, which opens the page about its sender.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小本"
+      }
+    }
+  },
   "conversationOwner": "群主",
   "@conversationOwner": {
     "description": "Beside the name of the owner of the community."

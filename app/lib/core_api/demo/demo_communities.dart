@@ -7,6 +7,7 @@ import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
 import '../mock/mock_communities.dart';
 import '../mock/mock_community.dart';
+import 'demo_channels.dart';
 import 'demo_directory.dart';
 import 'demo_people.dart';
 
@@ -83,7 +84,10 @@ MockCommunitiesApi demoCommunitiesApi() => MockCommunitiesApi(
 );
 
 /// The communities of [demoCommunitiesApi].
-List<MockCommunity> demoCommunities() => [
+List<MockCommunity> demoCommunities() =>
+    _demoCommunities()..forEach(fillDemoChannels);
+
+List<MockCommunity> _demoCommunities() => [
   _hiking(),
   _translation(),
   _reading(),
