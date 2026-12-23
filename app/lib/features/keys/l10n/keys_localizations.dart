@@ -1,0 +1,530 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:intl/intl.dart' as intl;
+
+import 'keys_localizations_en.dart';
+import 'keys_localizations_zh.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of KeysLocalizations
+/// returned by `KeysLocalizations.of(context)`.
+///
+/// Applications need to include `KeysLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/keys_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: KeysLocalizations.localizationsDelegates,
+///   supportedLocales: KeysLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the KeysLocalizations.supportedLocales
+/// property.
+abstract class KeysLocalizations {
+  KeysLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static KeysLocalizations of(BuildContext context) {
+    return Localizations.of<KeysLocalizations>(context, KeysLocalizations)!;
+  }
+
+  static const LocalizationsDelegate<KeysLocalizations> delegate =
+      _KeysLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegates.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// Heading of the page where the user chooses between a new key identity and one they have.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥身份'**
+  String get keysHeading;
+
+  /// Under the heading of the page about key identities.
+  ///
+  /// In zh, this message translates to:
+  /// **'不用邮箱，也不用手机号。这台手机会生成一把密钥，谁拿着它，谁就是这个账号。'**
+  String get keysIntro;
+
+  /// Button that starts a new account with a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建密钥身份'**
+  String get keysNew;
+
+  /// Button that leads to logging in to an account with a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录已有的密钥身份'**
+  String get keysLogIn;
+
+  /// Shown instead of the button for a new account when the server takes none with a key.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器现在不接受新的密钥身份，只能登录已有的。'**
+  String get keysNoNew;
+
+  /// Heading of the page with the three risks of a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'先确认三件事'**
+  String get keysRisksHeading;
+
+  /// Under the heading of the page with the three risks.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥身份没有“忘记密码”。请逐条看清楚，打上勾再继续。'**
+  String get keysRisksIntro;
+
+  /// The first risk, which the user ticks.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器不保存任何能找回账号的东西。'**
+  String get keysRiskServer;
+
+  /// The second risk, which the user ticks.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机丢了，或者卸载了 App，又没有备份，账号和聊天记录就都找不回来了。'**
+  String get keysRiskBackup;
+
+  /// The third risk, which the user ticks.
+  ///
+  /// In zh, this message translates to:
+  /// **'做这个 App 的人也没有办法替你恢复。'**
+  String get keysRiskMakers;
+
+  /// Button that makes the key, once the three risks are ticked.
+  ///
+  /// In zh, this message translates to:
+  /// **'都清楚了，生成密钥'**
+  String get keysCreate;
+
+  /// Heading of the page that starts the backup of the key.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份密钥'**
+  String get keysBackupHeading;
+
+  /// Under the heading of the page that starts the backup of the key.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份好并且核对过，才能开始使用。'**
+  String get keysBackupIntro;
+
+  /// Title of the warning about whoever gets hold of the backup.
+  ///
+  /// In zh, this message translates to:
+  /// **'谁拿到备份，谁就是你'**
+  String get keysBackupRiskTitle;
+
+  /// The warning about whoever gets hold of the backup.
+  ///
+  /// In zh, this message translates to:
+  /// **'拿到备份的人能接管这个账号，以后再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。'**
+  String get keysBackupRisk;
+
+  /// Button that shows the 12 words of the key.
+  ///
+  /// In zh, this message translates to:
+  /// **'抄下 12 个助记词'**
+  String get keysBackupWords;
+
+  /// Heading of the page with the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'按顺序抄下这 12 个词'**
+  String get keysWordsHeading;
+
+  /// Under the heading of the page with the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'抄在纸上，收在别人看不到的地方。不要截屏或者拍照，也不要发给任何人。'**
+  String get keysWordsIntro;
+
+  /// On the page with the 12 words after the user filled in a wrong one.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才有词对不上。请拿着抄下的词和这里逐个比一遍，把抄错的改过来。下次核对会问别的位置。'**
+  String get keysWordsWrong;
+
+  /// Button on the page with the 12 words that leads to checking them.
+  ///
+  /// In zh, this message translates to:
+  /// **'抄好了，去核对'**
+  String get keysWordsDone;
+
+  /// Button that changes the 12 words from Chinese to English ones.
+  ///
+  /// In zh, this message translates to:
+  /// **'换成英文词'**
+  String get keysWordsToEnglish;
+
+  /// Button that changes the 12 words from English to Chinese ones.
+  ///
+  /// In zh, this message translates to:
+  /// **'换成中文词'**
+  String get keysWordsToChinese;
+
+  /// Title of the question before the language of the 12 words changes.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一种语言的词？'**
+  String get keysWordsChangeTitle;
+
+  /// What changing the language of the 12 words means.
+  ///
+  /// In zh, this message translates to:
+  /// **'会重新生成一把密钥，已经抄下的词就作废了，要重新抄。'**
+  String get keysWordsChangeText;
+
+  /// Confirms changing the language of the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新生成'**
+  String get keysWordsChange;
+
+  /// Heading of the page that asks for three of the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'核对抄下的词'**
+  String get keysQuizHeading;
+
+  /// Under the heading of the page that asks for three of the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'看着你抄的那张纸，填出这几个位置的词。'**
+  String get keysQuizIntro;
+
+  /// Label of a field for one of the 12 words, by its place.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {number} 个词'**
+  String keysQuizWord(int number);
+
+  /// Button that compares the three words.
+  ///
+  /// In zh, this message translates to:
+  /// **'核对'**
+  String get keysQuizCheck;
+
+  /// Heading of the page that registers the account, once the backup has been checked.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份没有问题'**
+  String get keysRegisterHeading;
+
+  /// Under the heading of the page that registers the account.
+  ///
+  /// In zh, this message translates to:
+  /// **'最后一步：在 {server} 上注册这个账号。'**
+  String keysRegisterIntro(String server);
+
+  /// Reminds the user to keep the backup, on the page that registers the account.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份要一直留着。换手机，或者重新安装 App 以后，都要用它登录。'**
+  String get keysRegisterKeep;
+
+  /// Button that registers the account.
+  ///
+  /// In zh, this message translates to:
+  /// **'注册'**
+  String get keysRegister;
+
+  /// On the first page, title of the card about a key identity that was made and not registered.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一个密钥身份还没有注册完'**
+  String get keysWaitingTitle;
+
+  /// On the first page, about a key identity that was made and not registered.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥已经生成，在这台手机里，要注册到 {server}。'**
+  String keysWaitingText(String server);
+
+  /// Goes on with the key identity that is not registered yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做'**
+  String get keysWaitingGo;
+
+  /// Deletes a key that is not registered or cannot be read.
+  ///
+  /// In zh, this message translates to:
+  /// **'丢掉'**
+  String get keysWaitingDrop;
+
+  /// Title of the question before a key that is not registered is deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'丢掉这把密钥？'**
+  String get keysDropTitle;
+
+  /// What deleting a key that is not registered means.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号没有注册成功的话，已经抄下的词也就没有用了。'**
+  String get keysDropText;
+
+  /// On the first page, title of the card about a key that cannot be read.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机里有一把读不出来的密钥'**
+  String get keysUnreadableTitle;
+
+  /// On the first page, about a key that cannot be read.
+  ///
+  /// In zh, this message translates to:
+  /// **'谁也用不了它了。要在这台手机上用密钥身份，先丢掉它；有它的备份的话，之后可以用备份登录。'**
+  String get keysUnreadableText;
+
+  /// What deleting a key that cannot be read means.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不出来的密钥留着也没有用。没有备份的话，那个账号就找不回来了。'**
+  String get keysUnreadableDropText;
+
+  /// On the first page, about a key that a newer version of the app has made.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新版本的 App 在这台手机上留下了一把密钥，这个版本用不了它。要用密钥身份，请先更新 App。'**
+  String get keysNewer;
+
+  /// Heading of the page for logging in with the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入你的 12 个助记词'**
+  String get keysLogInHeading;
+
+  /// Under the heading of the page for logging in with the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'照抄下的顺序输入。中文词之间可以不加空格。'**
+  String get keysLogInIntro;
+
+  /// Warns against the words of a wallet for cryptocurrency, where the user types 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'只输入这个 App 给你的词，不要输入加密货币钱包的助记词。它们看起来一样，但是输进来以后，会留在这台手机和它的备份里。'**
+  String get keysWallet;
+
+  /// Label of the field for the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'12 个词'**
+  String get keysWordsLabel;
+
+  /// Under the field for the 12 words: how many the user has typed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已输入 {count} 个，共 12 个'**
+  String keysWordsCount(int count);
+
+  /// Under the field for the 12 words: one of them is not in the list.
+  ///
+  /// In zh, this message translates to:
+  /// **'词表里没有“{word}”，请检查'**
+  String keysWordUnknown(String word);
+
+  /// Under the field for the 12 words: there are more than 12.
+  ///
+  /// In zh, this message translates to:
+  /// **'一共只有 12 个词，现在有 {count} 个'**
+  String keysWordsTooMany(int count);
+
+  /// Under the field for the 12 words: they do not belong together.
+  ///
+  /// In zh, this message translates to:
+  /// **'这 12 个词对不上：有一个抄错了，或者顺序不对'**
+  String get keysWordsChecksum;
+
+  /// Error when no account on the server has the key of the 12 words.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server} 上没有这些词的账号。请核对每个词和它们的顺序，再想一想是不是在别的服务器上注册的。'**
+  String keysErrorNotRegistered(String server);
+
+  /// Error when the account has replaced the key.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。'**
+  String get keysErrorSuperseded;
+
+  /// Error when the clock of the phone is wrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。'**
+  String get keysErrorClock;
+
+  /// Error when the account of the key was deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号已经注销。它的密钥以后也不能再注册。'**
+  String get keysErrorDeleted;
+
+  /// Error when the server takes no new accounts with a key.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器现在不接受新的密钥身份。密钥还在这台手机里，可以以后再来注册。'**
+  String get keysErrorNoNew;
+
+  /// Error when the server does not let anybody log in with a key.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不再接受用密钥身份登录。'**
+  String get keysErrorDisabled;
+
+  /// Error when a new account with a key needs an invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'在这台服务器上注册新账号要邀请码，请填上。'**
+  String get keysErrorInviteRequired;
+
+  /// Error when the invite code for a new account with a key is not good.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个邀请码用不了：写错了，过期了，或者已经用完。请向运营者再要一个。'**
+  String get keysErrorInviteInvalid;
+
+  /// Error when a key that is not registered yet stands in the way.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机里还有一个没有注册完的密钥身份。请回到第一页，接着做，或者丢掉它。'**
+  String get keysErrorWaiting;
+
+  /// Title of a card on the page about a message history that cannot be opened: the account is a key identity, and its key is still on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'账号的密钥还在这台手机上'**
+  String get keysArchiveTitle;
+
+  /// The text of that card, above the button to log in with the key
+  ///
+  /// In zh, this message translates to:
+  /// **'直接用它登录，账号还是原来的。登录以后，手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。'**
+  String get keysArchiveText;
+
+  /// Button: logs in with the key that is on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'用手机上的密钥登录'**
+  String get keysArchiveLogIn;
+
+  /// In the question before the user deletes everything on a phone that still has the key of their key identity
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件的话，这个账号就找不回来了。'**
+  String get keysArchiveStartOver;
+
+  /// Error when logging in with the key on this phone: the account has another key by now
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号换过密钥，手机上的这一把已经作废，要用换密钥时做的新备份登录。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。'**
+  String get keysErrorStoredSuperseded;
+
+  /// Error when logging in with the key on this phone: it is damaged
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的密钥也坏了，用不了。请用 12 个词或者密钥文件登录。'**
+  String get keysErrorStoredUnreadable;
+}
+
+class _KeysLocalizationsDelegate
+    extends LocalizationsDelegate<KeysLocalizations> {
+  const _KeysLocalizationsDelegate();
+
+  @override
+  Future<KeysLocalizations> load(Locale locale) {
+    return SynchronousFuture<KeysLocalizations>(
+      lookupKeysLocalizations(locale),
+    );
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_KeysLocalizationsDelegate old) => false;
+}
+
+KeysLocalizations lookupKeysLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return KeysLocalizationsEn();
+    case 'zh':
+      return KeysLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'KeysLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

@@ -102,5 +102,6 @@
   "accountNewHeading": "Your new account is ready",
   "accountNewIntro": "Nothing about your email address or phone number is in the account. Others can’t see what you signed up with.",
   "accountNewUnexpected": "Did you want to get into an account you had? Then the email address, phone number or server was another one last time. You can log out under “Me” and log in again with the right one.",
-  "accountNewGo": "Start"
+  "accountNewGo": "Start",
+  "accountWithKey": "Continue with a key identity"
 }

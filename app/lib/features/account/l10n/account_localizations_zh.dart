@@ -385,4 +385,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountNewGo => '开始使用';
+
+  @override
+  String get accountWithKey => '用密钥身份继续';
 }

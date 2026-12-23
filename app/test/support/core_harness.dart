@@ -28,6 +28,16 @@ Future<void> pumpUntilFound(
   fail('nothing found for $finder');
 }
 
+/// Taps what [finder] finds once it is there and its page has come to its
+/// place, after scrolling to it if need be.
+Future<void> tapWhenFound(WidgetTester tester, Finder finder) async {
+  await pumpUntilFound(tester, finder);
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+}
+
 /// Loads the core library built for this machine. The bindings would look
 /// in rust/target/release/, so the path is given explicitly:
 /// `cargo build -p usir-ffi` in core/ puts the library in core/target/debug/,

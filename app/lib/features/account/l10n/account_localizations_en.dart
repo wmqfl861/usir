@@ -418,4 +418,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNewGo => 'Start';
+
+  @override
+  String get accountWithKey => 'Continue with a key identity';
 }
