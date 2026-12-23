@@ -482,6 +482,196 @@
   "@conversationKeyboard": {
     "description": "Button that shows the keyboard instead of the emoji."
   },
+  "conversationAttach": "图片和文件",
+  "@conversationAttach": {
+    "description": "Button beside the field for writing, a plus sign: what the user can send besides text."
+  },
+  "conversationPictures": "图片",
+  "@conversationPictures": {
+    "description": "Button that lets the user choose pictures to send, below a picture of one. Short."
+  },
+  "conversationFiles": "文件",
+  "@conversationFiles": {
+    "description": "Button that lets the user choose a file to send, below a picture of one. Short."
+  },
+  "conversationReading": "正在读取",
+  "@conversationReading": {
+    "description": "For screen readers, while the phone copies what the user chose to send."
+  },
+  "conversationRouteDirect": "文件现在直接发到对方的手机{limit, select, none{，大小不限} other{，最大 {limit}}}。",
+  "@conversationRouteDirect": {
+    "description": "How a file would travel in a private chat, and how large it may be. The limit is none where there is none.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteRelayed": "文件现在经中继发送{limit, select, none{} other{，最大 {limit}}}。",
+  "@conversationRouteRelayed": {
+    "description": "How a file would travel in a private chat, and how large it may be: the smaller one of the limits of both sides. The limit is none where there is none.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteServer": "文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。",
+  "@conversationRouteServer": {
+    "description": "How a file would travel, and how large it may be. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationRouteWaits": "现在连不上对方的手机，文件等连上以后再发。",
+  "@conversationRouteWaits": {
+    "description": "How a file would travel in a private chat: not yet."
+  },
+  "conversationFileSend": "发送“{name}”？",
+  "@conversationFileSend": {
+    "description": "Asked before a file goes.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "route.gpx"
+      }
+    }
+  },
+  "conversationFileAsItIs": "照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。",
+  "@conversationFileAsItIs": {
+    "description": "Below conversationFileSend, for a photo or a video from which the app cannot take out where it was taken."
+  },
+  "conversationFileSendAsItIs": "原样发送",
+  "@conversationFileSendAsItIs": {
+    "description": "Button that agrees to conversationFileSend after conversationFileAsItIs."
+  },
+  "conversationPicturesTitle": "发送图片",
+  "@conversationPicturesTitle": {
+    "description": "Title of the page with the pictures that the user chose to send."
+  },
+  "conversationPictureOf": "第 {number} 张，共 {count} 张，{size}",
+  "@conversationPictureOf": {
+    "description": "For screen readers: one of the pictures that the user chose to send.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      },
+      "count": {
+        "type": "int",
+        "example": "5"
+      },
+      "size": {
+        "type": "String",
+        "example": "3.2 MB"
+      }
+    }
+  },
+  "conversationPictureTooLarge": "太大",
+  "@conversationPictureTooLarge": {
+    "description": "On a picture that is too large to send as the original. Very short."
+  },
+  "conversationPictureLeaveOut": "去掉第 {number} 张",
+  "@conversationPictureLeaveOut": {
+    "description": "Button on one of the pictures that the user chose to send.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "conversationPicturesUnreadable": "有 {count} 张读不出来，没有放进来。{count, plural, =1{它} other{它们}}可能还在网盘里，连上网以后再选一次。",
+  "@conversationPicturesUnreadable": {
+    "description": "Above the pictures that the user chose to send.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationPicturesTooMany": "一次最多发 {max} 张，多选的 {count} 张没有放进来。",
+  "@conversationPicturesTooMany": {
+    "description": "Above the pictures that the user chose to send.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "9"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationOriginal": "{count, plural, other{发送原图}}",
+  "@conversationOriginal": {
+    "description": "Switch: the pictures go as they are, instead of smaller versions.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationOriginalText": "{count, plural, =1{原图 {size}} other{原图一共 {size}}}。不开的话，发的是压缩过的，更快，也更省流量。",
+  "@conversationOriginalText": {
+    "description": "Below conversationOriginal.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "size": {
+        "type": "String",
+        "example": "12.4 MB"
+      }
+    }
+  },
+  "conversationOriginalEither": "不管发哪一种，拍摄的地点和相机的信息都会去掉。",
+  "@conversationOriginalEither": {
+    "description": "Below the switch conversationOriginal."
+  },
+  "conversationPicturesTooLarge": "有 {count} 张超过 {limit}，发不了原图。关掉“发送原图”，或者去掉{count, plural, =1{它} other{它们}}。",
+  "@conversationPicturesTooLarge": {
+    "description": "Above the button that sends the pictures, which does nothing then.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationPicturesBroken": "{count, plural, =1{这张图片读不出来，发不了。} other{第 1 张图片读不出来，发不了。去掉它，再发别的。}}",
+  "@conversationPicturesBroken": {
+    "description": "Why sending stopped. The count is how many are left.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationPicturesSend": "{count, plural, =1{发送} other{发送 {count} 张}}",
+  "@conversationPicturesSend": {
+    "description": "Button that sends the pictures.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "conversationBackspace": "退格",
   "@conversationBackspace": {
     "description": "Button that deletes the character before the cursor."

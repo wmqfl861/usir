@@ -374,7 +374,7 @@ void main() {
       final conversation = _conversation(chatter(40));
       await pumpPage(tester, conversationPage(conversation));
       await _scroll(tester, 600);
-      expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
+      expect(key('input.send'), findsNothing);
 
       await tester.enterText(_field, '  我到了\n');
       await tester.pump();
@@ -395,7 +395,7 @@ void main() {
       await tester.enterText(_field, ' \n ');
       await tester.pump();
 
-      expect(tester.widget<IconButton>(key('input.send')).onPressed, isNull);
+      expect(key('input.send'), findsNothing);
     });
 
     testWidgets('puts back what could not be sent, and says why', (

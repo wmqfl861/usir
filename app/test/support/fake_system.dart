@@ -89,6 +89,14 @@ class FakeSystem implements SystemServices {
   /// pictures; without one they close it.
   Uint8List? picture;
 
+  /// The pictures that the user takes in the next picker for several;
+  /// without any they close it.
+  List<FakePicture> pictures = const [];
+
+  /// The picker for several stays open until this is completed, if there is
+  /// one.
+  Completer<void>? picker;
+
   /// What the app has written into its cache, by path.
   final Map<String, Uint8List> written = {};
 
@@ -187,6 +195,26 @@ class FakeSystem implements SystemServices {
   }
 
   @override
+  Future<ChosenPictures> pickPictures({required int most}) async {
+    await picker?.future;
+    _throwFileError();
+    final chosen = pictures.take(most);
+    return ChosenPictures(
+      pictures: [
+        for (final picture in chosen)
+          if (picture.readable)
+            ChosenPicture(
+              path: await writeFile(picture.file),
+              bytes: picture.bytes ?? picture.file.length,
+              image: MemoryImage(picture.file),
+            ),
+      ],
+      unreadable: chosen.where((picture) => !picture.readable).length,
+      tooMany: pictures.length - chosen.length,
+    );
+  }
+
+  @override
   Future<String> writeFile(Uint8List bytes) async {
     _throwFileError();
     final path = await newFile();
@@ -252,6 +280,20 @@ class FakeSystem implements SystemServices {
     final error = fileError;
     if (error != null) throw error;
   }
+}
+
+/// A picture that the user of a [FakeSystem] can choose.
+class FakePicture {
+  const FakePicture(this.file, {this.bytes, this.readable = true});
+
+  /// Its file.
+  final Uint8List file;
+
+  /// How large the phone says that it is, if not as large as [file] is.
+  final int? bytes;
+
+  /// Whether the phone can read it.
+  final bool readable;
 }
 
 /// The camera of a [FakeSystem], which sees what [FakeSystem.showCode] shows

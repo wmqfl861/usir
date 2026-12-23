@@ -100,6 +100,7 @@ MockConversation _open(
     channel.roomId!,
     items: items,
     start: start,
+    route: demoRoute(null, inChannel: true),
     state: ConversationState(
       noSend: _noSend(view, channel),
       unread: channel.unread,

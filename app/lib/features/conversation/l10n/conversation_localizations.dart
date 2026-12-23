@@ -681,6 +681,144 @@ abstract class ConversationLocalizations {
   /// **'键盘'**
   String get conversationKeyboard;
 
+  /// Button beside the field for writing, a plus sign: what the user can send besides text.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片和文件'**
+  String get conversationAttach;
+
+  /// Button that lets the user choose pictures to send, below a picture of one. Short.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片'**
+  String get conversationPictures;
+
+  /// Button that lets the user choose a file to send, below a picture of one. Short.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件'**
+  String get conversationFiles;
+
+  /// For screen readers, while the phone copies what the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在读取'**
+  String get conversationReading;
+
+  /// How a file would travel in a private chat, and how large it may be. The limit is none where there is none.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件现在直接发到对方的手机{limit, select, none{，大小不限} other{，最大 {limit}}}。'**
+  String conversationRouteDirect(String limit);
+
+  /// How a file would travel in a private chat, and how large it may be: the smaller one of the limits of both sides. The limit is none where there is none.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件现在经中继发送{limit, select, none{} other{，最大 {limit}}}。'**
+  String conversationRouteRelayed(String limit);
+
+  /// How a file would travel, and how large it may be. The limit is none where the app does not know it.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件经服务器发送{limit, select, none{} other{，最大 {limit}}}。'**
+  String conversationRouteServer(String limit);
+
+  /// How a file would travel in a private chat: not yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在连不上对方的手机，文件等连上以后再发。'**
+  String get conversationRouteWaits;
+
+  /// Asked before a file goes.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送“{name}”？'**
+  String conversationFileSend(String name);
+
+  /// Below conversationFileSend, for a photo or a video from which the app cannot take out where it was taken.
+  ///
+  /// In zh, this message translates to:
+  /// **'照片和视频里常常写着拍摄的地点和时间。这个文件里的，App 去不掉，收到的人看得到。'**
+  String get conversationFileAsItIs;
+
+  /// Button that agrees to conversationFileSend after conversationFileAsItIs.
+  ///
+  /// In zh, this message translates to:
+  /// **'原样发送'**
+  String get conversationFileSendAsItIs;
+
+  /// Title of the page with the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送图片'**
+  String get conversationPicturesTitle;
+
+  /// For screen readers: one of the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {number} 张，共 {count} 张，{size}'**
+  String conversationPictureOf(int number, int count, String size);
+
+  /// On a picture that is too large to send as the original. Very short.
+  ///
+  /// In zh, this message translates to:
+  /// **'太大'**
+  String get conversationPictureTooLarge;
+
+  /// Button on one of the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉第 {number} 张'**
+  String conversationPictureLeaveOut(int number);
+
+  /// Above the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 张读不出来，没有放进来。{count, plural, =1{它} other{它们}}可能还在网盘里，连上网以后再选一次。'**
+  String conversationPicturesUnreadable(int count);
+
+  /// Above the pictures that the user chose to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'一次最多发 {max} 张，多选的 {count} 张没有放进来。'**
+  String conversationPicturesTooMany(int max, int count);
+
+  /// Switch: the pictures go as they are, instead of smaller versions.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{发送原图}}'**
+  String conversationOriginal(int count);
+
+  /// Below conversationOriginal.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{原图 {size}} other{原图一共 {size}}}。不开的话，发的是压缩过的，更快，也更省流量。'**
+  String conversationOriginalText(int count, String size);
+
+  /// Below the switch conversationOriginal.
+  ///
+  /// In zh, this message translates to:
+  /// **'不管发哪一种，拍摄的地点和相机的信息都会去掉。'**
+  String get conversationOriginalEither;
+
+  /// Above the button that sends the pictures, which does nothing then.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 张超过 {limit}，发不了原图。关掉“发送原图”，或者去掉{count, plural, =1{它} other{它们}}。'**
+  String conversationPicturesTooLarge(int count, String limit);
+
+  /// Why sending stopped. The count is how many are left.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{这张图片读不出来，发不了。} other{第 1 张图片读不出来，发不了。去掉它，再发别的。}}'**
+  String conversationPicturesBroken(int count);
+
+  /// Button that sends the pictures.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{发送} other{发送 {count} 张}}'**
+  String conversationPicturesSend(int count);
+
   /// Button that deletes the character before the cursor.
   ///
   /// In zh, this message translates to:
