@@ -148,10 +148,28 @@ def test_post_reads_an_answer_within_the_cap() -> None:
             max_bytes=1024,
         )
     )
-    assert answer == {"report": {"v": 1}}
+    assert answer == b'{"report": {"v": 1}}'
     destination, path, body, timeout, ignore = client.sent[0]
     assert (destination, path, body) == ("u.example", "/pickup", {"pickup_token": "x"})
     assert timeout == 7000 and ignore is True
+
+
+def test_an_answer_is_parsed_as_synapse_parses_one() -> None:
+    assert fed.parse(b'{"report": {"v": 1}}') == {"report": {"v": 1}}
+    for body in (b"", b"<html>", b"NaN", b'"\xff"', b"[" * 100_000):
+        with pytest.raises(ValueError):
+            fed.parse(body)
+
+
+def test_post_refuses_what_does_not_say_that_it_is_json() -> None:
+    page = FakeResponse(200, [b"<html>"])
+    page.headers = Headers({b"Content-Type": [b"text/html"]})
+    with pytest.raises(RequestSendFailed):
+        resolve(
+            fed.post(
+                api_with(FakePostClient(page)), "u.example", "/x", {}, timeout_ms=1, max_bytes=99
+            )
+        )
 
 
 def test_post_drops_an_answer_over_the_cap() -> None:

@@ -12,13 +12,14 @@ The task ``governance_handover`` announces the report (``receiveReport``: the ot
 server's ``/_usir/public/v1/reports/inbound`` through Synapse's federation client, or
 the directory's ``/v1/reports`` at its configured URL), again with backoff while the
 token is valid (1 hour); a recipient that answers another 4xx than 429 is not asked
-again. The recipient fetches the details back with the token (``fetchReport``, the
-token in the body): once only. The copy never names the reporter; it carries the
-content when the evidence key sealed it, and the message keys only for the server
-holding the room, while this server has them: they go after that server's pickup or
-when the hour is over, and a restart loses them, so the recipient then keeps this
-server's results. After a restart the announcements that did not get through get new
-tokens, with the same end.
+again. Several recipients are told at once, each of them of one report after the other,
+so that a slow one holds up only its own. The recipient fetches the details back with
+the token (``fetchReport``, the token in the body): once only. The copy never names the
+reporter; it carries the content when the evidence key sealed it, and the message keys
+only for the server holding the room, while this server has them: they go after that
+server's pickup or when the hour is over, and a restart loses them, so the recipient then
+keeps this server's results. After a restart the announcements that did not get through
+get new tokens, with the same end.
 
 Inbound (``Inbound``). ``receiveReport`` answers at once and queues the fetch; the task
 ``governance_inbound_reports`` fetches from the named server through Synapse's
@@ -29,6 +30,11 @@ evidence is checked again against this server's copy (``evidence.check_evidence`
 without a reporter: the reporting server checked that), the message keys serve only
 that check, and the report is kept with origin ``inbound``, once, with the files its
 content names as far as they are here (``kept``).
+
+Anyone can send an announcement, in the name of any server, and point it at one that is
+slow on purpose. So what it uses up counts against its caller (``callers``): places in the
+queue, announcements, and how much is kept of the reports. Several reports are fetched at
+once, those of callers with the fewest under way first, and then taken apart one at a time.
 
 Logs carry report IDs, the kinds of recipient and counts: never server names, tokens,
 accounts or content.
@@ -41,13 +47,14 @@ import json
 import logging
 import re
 import secrets
-from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import Awaitable, Callable, Collection, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
 
 from synapse.api.errors import HttpResponseException
 from synapse.module_api.errors import SynapseError
+from twisted.internet.defer import DeferredLock
 
 from usir_synapse.common import constants
 from usir_synapse.common.error_codes import (
@@ -60,6 +67,7 @@ from usir_synapse.common.service import HttpSender
 from usir_synapse.common.signing import b64url
 from usir_synapse.governance import federation as fed
 from usir_synapse.governance.admin import check_version, invalid
+from usir_synapse.governance.callers import Budget, Caller, Callers
 from usir_synapse.governance.communities import valid_room_id
 from usir_synapse.governance.evidence import (
     CONTENT_MAX,
@@ -78,6 +86,7 @@ from usir_synapse.governance.evidence import (
     check_evidence,
     compact,
 )
+from usir_synapse.governance.lanes import Lanes
 from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
     REASON_RE,
@@ -94,6 +103,7 @@ from usir_synapse.governance.reports import (
 from usir_synapse.governance.seen import SeenRooms
 from usir_synapse.governance.servers import valid_server_name
 from usir_synapse.governance.texts import is_text
+from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -114,9 +124,15 @@ FIRST_RETRY_MS = 30_000
 MAX_RETRY_MS = 10 * 60 * 1000
 TASK = "governance_handover"
 TASK_INTERVAL_MS = 30_000
+#: Recipients told at once.
+ANNOUNCES = 8
 INBOUND_TASK = "governance_inbound_reports"
-#: Announcements waiting for their fetch; more are answered 429.
-INBOUND_QUEUE_MAX = 100
+#: Reports fetched at once.
+INBOUND_FETCHES = 8
+#: Announcements whose report waits for its fetch or is being fetched, in all and of one
+#: caller; more are answered 429.
+INBOUND_WAITING_MAX = 1000
+INBOUND_WAITING_PER_CALLER = 10
 INBOUND_RETRY_MS = 60_000
 ANNOUNCE_TIMEOUT_MS = 10_000
 FETCH_TIMEOUT_MS = 20_000
@@ -126,7 +142,6 @@ FETCH_MAX_BYTES = 6 * 1024 * 1024
 ANNOUNCE_MAX_BYTES = fed.SMALL_ANSWER_BYTES
 #: Reports whose tokens and message keys are in memory; past this the oldest go.
 MAX_PENDING = 10_000
-DUE_BATCH = 100
 #: Recipients that hold the reported room: they get the message keys.
 HOLDERS = frozenset({"community_server", "peer_server"})
 REQUEST_MAX = 4096
@@ -146,9 +161,18 @@ RESULT_KEYS = (
     "from",
     "ts",
 )
-PICKUP_LIMIT = Limit(per_second=1.0, burst=30)
 INBOUND_LIMIT = Limit(per_second=1.0, burst=30)
-INBOUND_SERVER_LIMIT = Limit(per_second=100 / 3600, burst=100)
+#: Announcements of a new report from one caller, and in the name of one server from all
+#: of them together.
+INBOUND_CALLER_LIMIT = Limit(per_second=100 / 3600, burst=100)
+INBOUND_SERVER_LIMIT = Limit(per_second=2000 / 3600, burst=2000)
+#: Of the reports kept from one caller.
+INBOUND_BYTES = Budget(64 * 1024 * 1024, 24 * 60 * 60 * 1000)
+#: Pickups from one address. More than a recipient ever asks for in the name of one server
+#: (INBOUND_SERVER_LIMIT, and the directory's ``per_server_per_hour``): whoever announces
+#: reports in this server's name makes the recipient ask here, with tokens that are wrong,
+#: and must not use up what it needs for the real ones.
+PICKUP_LIMIT = Limit(per_second=1.0, burst=3000)
 
 
 def new_token() -> str:
@@ -201,9 +225,9 @@ class PeerError(Exception):
 
 
 class Federation(Protocol):
-    async def post_json(
+    async def post(
         self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
-    ) -> Any: ...
+    ) -> bytes: ...
 
 
 class SynapseFederation:
@@ -215,9 +239,10 @@ class SynapseFederation:
     def __init__(self, api: Any) -> None:
         self._api = api
 
-    async def post_json(
+    async def post(
         self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
-    ) -> Any:
+    ) -> bytes:
+        """The body of the other server's answer, which says that it is JSON."""
         try:
             return await fed.post(
                 self._api, destination, path, body, timeout_ms=timeout_ms, max_bytes=max_bytes
@@ -317,10 +342,11 @@ class HandoverStore:
             "usir_governance_handovers_of_report", _of_report_txn, report_id
         )
 
-    async def due(self, now_ms: int, limit: int) -> list[Handover]:
-        """Announcements to make now: not picked up, not expired, due."""
+    async def next_due(self, now_ms: int, without: Collection[str]) -> Handover | None:
+        """The announcement to make now, the one that is due the longest: not picked up,
+        not expired, and not to one of the servers ``without``."""
         return await self._db.run_db_interaction(
-            "usir_governance_handovers_due", _due_txn, now_ms, limit
+            "usir_governance_handovers_due", _next_due_txn, now_ms, tuple(without)
         )
 
     async def announced(self, report_id: str, kind: str, now_ms: int) -> None:
@@ -371,13 +397,15 @@ def _of_report_txn(txn: Any, report_id: str) -> list[Handover]:
     return [_handover(values) for values in txn.fetchall()]
 
 
-def _due_txn(txn: Any, now_ms: int, limit: int) -> list[Handover]:
+def _next_due_txn(txn: Any, now_ms: int, without: tuple[str, ...]) -> Handover | None:
+    others = f" AND server_name NOT IN ({', '.join('?' * len(without))})" if without else ""
     txn.execute(
         _SELECT + " WHERE next_try_ts IS NOT NULL AND next_try_ts <= ?"
-        " AND picked_up_ts IS NULL AND expires_ts > ? ORDER BY next_try_ts LIMIT ?",
-        (now_ms, now_ms, limit),
+        " AND picked_up_ts IS NULL AND expires_ts > ?" + others + " ORDER BY next_try_ts LIMIT 1",
+        (now_ms, now_ms, *without),
     )
-    return [_handover(values) for values in txn.fetchall()]
+    values = txn.fetchone()
+    return None if values is None else _handover(values)
 
 
 def _pick_up_txn(txn: Any, report_id: str, hashed: str, now_ms: int) -> str | None:
@@ -435,29 +463,6 @@ class _Pending:
     keys: list[MessageKey | None] = field(default_factory=list)
 
 
-class _Once:
-    """Runs a task, never twice at once: a call while it runs makes it run again."""
-
-    def __init__(self, task: Callable[[], Awaitable[None]]) -> None:
-        self._task = task
-        self._running = False
-        self._again = False
-
-    async def __call__(self) -> None:
-        if self._running:
-            self._again = True
-            return
-        self._running = True
-        try:
-            while True:
-                self._again = False
-                await self._task()
-                if not self._again:
-                    break
-        finally:
-            self._running = False
-
-
 class Handovers:
     """This server's reports to their recipients: ``plan``, the announcing task and
     ``fetchReport``."""
@@ -482,10 +487,12 @@ class Handovers:
         self.directory = directory
         self._allowed = allowed
         self._limiter = limiter
-        self._tasks = tasks
         self._clock_ms = clock_ms
         self._pending: OrderedDict[str, _Pending] = OrderedDict()
-        self.run = _Once(self._run)
+        self._lanes = Lanes(tasks, TASK, ANNOUNCES, self._announce_due)
+        self._choosing = DeferredLock()
+        #: The recipients being told now.
+        self._busy: set[str] = set()
 
     # -- a new report --------------------------------------------------------------------
 
@@ -517,7 +524,7 @@ class Handovers:
         return rows
 
     def kick(self) -> None:
-        self._tasks.later(TASK, 0, self.run)
+        self._lanes.kick()
 
     def _remember(self, report_id: str, pending: _Pending) -> _Pending:
         self._pending[report_id] = pending
@@ -532,16 +539,33 @@ class Handovers:
 
     # -- announcing ----------------------------------------------------------------------
 
-    async def _run(self) -> None:
+    async def run(self) -> None:
+        """The periodic task: what ends with the hour, and the announcements due again."""
         now = self._clock_ms()
         for report_id in [r for r, p in self._pending.items() if p.expires_ms <= now]:
             del self._pending[report_id]
         for report_id, kind in await self.store.expire(now):
             logger.info("report %s: the %s did not pick it up within the hour", report_id, kind)
-        for handover in await self.store.due(now, DUE_BATCH):
-            await self._announce(handover, now)
+        self.kick()
 
-    async def _announce(self, h: Handover, now: int) -> None:
+    async def _announce_due(self) -> None:
+        while (handover := await self._next_due()) is not None:
+            self.kick()  # there may be more, for others
+            try:
+                await self._announce(handover)
+            finally:
+                self._busy.discard(handover.server_name)
+
+    async def _next_due(self) -> Handover | None:
+        """An announcement to make now, its recipient marked as busy."""
+        async with turn(self._choosing):
+            handover = await self.store.next_due(self._clock_ms(), self._busy)
+            if handover is not None:
+                self._busy.add(handover.server_name)
+            return handover
+
+    async def _announce(self, h: Handover) -> None:
+        now = self._clock_ms()
         pending = self._pending.get(h.report_id) or self._remember(
             h.report_id, _Pending(h.expires_ts)
         )
@@ -597,7 +621,7 @@ class Handovers:
         federation, server = self.federation, h.server_name
 
         async def send(body: dict[str, Any]) -> Any:
-            return await federation.post_json(
+            return await federation.post(
                 server, ANNOUNCE_PATH, body, ANNOUNCE_TIMEOUT_MS, ANNOUNCE_MAX_BYTES
             )
 
@@ -811,9 +835,16 @@ def kept(item: Mapping[str, Any], from_server: str) -> Checked:
 
 
 class ServerPolicy(Protocol):
-    def allowed(self, server_name: str) -> bool: ...
+    def refuses(self, server_name: str) -> bool: ...
 
-    async def allowed_now(self, server_name: str) -> bool: ...
+
+@dataclass
+class _Waiting:
+    """An announcement whose report waits for its fetch."""
+
+    #: The latest one announced for it.
+    token: str
+    caller: Caller
 
 
 class Inbound:
@@ -831,6 +862,7 @@ class Inbound:
         *,
         is_mine: Callable[[str], bool],
         limiter: Limiter,
+        callers: Callers,
         tasks: Tasks,
         clock_ms: Callable[[], int],
     ) -> None:
@@ -843,11 +875,14 @@ class Inbound:
         self._events = events
         self._is_mine = is_mine
         self._limiter = limiter
-        self._tasks = tasks
+        self._callers = callers
         self._clock_ms = clock_ms
-        #: (from_server, report ID) -> the latest pickup token announced for it.
-        self._queue: OrderedDict[tuple[str, str], str] = OrderedDict()
-        self.drain = _Once(self._drain)
+        #: By (from_server, report ID), oldest first.
+        self._waiting: dict[tuple[str, str], _Waiting] = {}
+        #: The caller of each report being fetched now.
+        self._fetching: list[Caller] = []
+        self._keeping = DeferredLock()
+        self._lanes = Lanes(tasks, INBOUND_TASK, INBOUND_FETCHES, self._fetch_waiting)
 
     async def receive(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("governance.report_inbound", call.client_address, INBOUND_LIMIT)
@@ -862,37 +897,70 @@ class Inbound:
         token = body.get("pickup_token")
         if not isinstance(token, str) or TOKEN_RE.fullmatch(token) is None:
             raise invalid("pickup_token")
-        if not self._servers.allowed(from_server):
+        if self._servers.refuses(from_server):
             raise UsirError(USIR_GOVERNANCE_SERVER_BLOCKED)
+        key = (from_server, report_id)
+        if key in self._waiting:
+            # A newer announcement of a waiting one brings the token that works now.
+            self._waiting[key].token = token
+        elif not await self._reports.store.has_source(from_server, report_id):
+            caller = self._callers.of(call.client_address)
+            await self._check_share(caller, from_server)
+            self._waiting[key] = _Waiting(token, caller)
+            self._lanes.kick()
+        return 200, {"v": 1}
+
+    async def _check_share(self, caller: Caller, from_server: str) -> None:
+        """429 when there is no place left for one more, or the caller had its share. Only
+        what gets a place counts: a server that has to ask again loses nothing by it."""
+        held = [*self._fetching, *(waiting.caller for waiting in self._waiting.values())]
+        if len(held) >= INBOUND_WAITING_MAX or any(
+            sum(key in (other.host, other.site) for other in held)
+            >= INBOUND_WAITING_PER_CALLER * shares
+            for key, shares in caller.shares
+        ):
+            raise RateLimitedError(INBOUND_RETRY_MS, "Too many reports waiting to be fetched")
+        await self._callers.check_left("governance.report_inbound_bytes", caller, INBOUND_BYTES)
+        await self._callers.take("governance.report_inbound", caller, INBOUND_CALLER_LIMIT)
         await self._limiter.check(
             "governance.report_inbound_server", from_server, INBOUND_SERVER_LIMIT
         )
-        key = (from_server, report_id)
-        if key not in self._queue:
-            if await self._reports.store.has_source(from_server, report_id):
-                return 200, {"v": 1}
-            if len(self._queue) >= INBOUND_QUEUE_MAX:
-                raise RateLimitedError(INBOUND_RETRY_MS, "Too many reports waiting to be fetched")
-        # A newer announcement of a waiting one brings the token that works now.
-        self._queue[key] = token
-        self._tasks.later(INBOUND_TASK, 0, self.drain)
-        return 200, {"v": 1}
 
-    async def _drain(self) -> None:
-        while self._queue:
-            (from_server, report_id), token = self._queue.popitem(last=False)
+    async def _fetch_waiting(self) -> None:
+        while (found := self._next()) is not None:
+            (from_server, report_id), waiting = found
+            self._fetching.append(waiting.caller)
             try:
-                await self.take(from_server, report_id, token)
+                await self.take(from_server, report_id, waiting.token, waiting.caller)
             except Exception:
                 logger.exception("taking a handed-over report failed")
+            finally:
+                self._fetching.remove(waiting.caller)
 
-    async def take(self, from_server: str, report_id: str, token: str) -> Report | None:
+    def _next(self) -> tuple[tuple[str, str], _Waiting] | None:
+        """The oldest one of those whose callers have the fewest fetches under way: slow
+        answers of one caller's servers keep the others waiting for one of them at most."""
+        if not self._waiting:
+            return None
+        under_way = Counter(caller.site or caller.host for caller in self._fetching)
+
+        def busy(key: tuple[str, str]) -> int:
+            caller = self._waiting[key].caller
+            return under_way[caller.site or caller.host]
+
+        key = min(self._waiting, key=busy)
+        return key, self._waiting.pop(key)
+
+    async def take(
+        self, from_server: str, report_id: str, token: str, caller: Caller
+    ) -> Report | None:
         """Fetches, checks and keeps one announced report; None when it is dropped."""
-        if not await self._servers.allowed_now(from_server):
+        # Not asked whether it runs the module: handing the report over shows that.
+        if self._servers.refuses(from_server):
             logger.info("a report announcement was dropped: its server is out of reach")
             return None
         try:
-            answer = await self.federation.post_json(
+            answer = await self.federation.post(
                 from_server,
                 pickup_path(report_id),
                 {"v": 1, "pickup_token": token},
@@ -904,10 +972,24 @@ class Inbound:
                 "a report announcement was dropped: its server did not hand it over (%s)", e
             )
             return None
+        # One at a time: a report made for it takes many times its size once it is parsed.
+        async with turn(self._keeping):
+            report = await self._keep(answer, from_server, report_id)
+        if report is not None:
+            await self._callers.spend(
+                "governance.report_inbound_bytes", caller, len(answer), INBOUND_BYTES
+            )
+        return report
+
+    async def _keep(self, answer: bytes, from_server: str, report_id: str) -> Report | None:
+        """Checks and keeps a report as its server handed it over."""
         try:
-            copy = parse_copy(answer, report_id=report_id, from_server=from_server)
+            copy = parse_copy(fed.parse(answer), report_id=report_id, from_server=from_server)
         except CopyInvalid as e:
             logger.info("a handed-over report was dropped: its details are not valid (%s)", e)
+            return None
+        except ValueError:
+            logger.info("a handed-over report was dropped: its details are not valid (not JSON)")
             return None
         if not await self._concerns_this_server(copy.target):
             logger.info("a handed-over report was dropped: it does not concern this server")

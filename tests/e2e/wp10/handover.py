@@ -18,7 +18,9 @@ a message and a picture: hs2's backend gets that report too. carol then deletes 
 picture's message, and hs2 gives the picture to nobody any more; both operators still see
 it, as each server kept what it held with its own report. Not forwarded, hs2 gets
 neither report. A forged
-announcement in hs1's name is dropped: hs1 knows no such report. bob's second community
+announcement in hs1's name is dropped: hs1 knows no such report. Announcements that name a
+server which never answers do not keep alice's next report away: hs2 lets one caller have
+ten of them waiting, and the next free fetch is for somebody else. bob's second community
 is listed: alice's reports of it go into the directory's queue too, forwarded or not,
 fetched back from hs1, and a forged announcement to the directory is dropped as well.
 One of them cites messages that bob sent with a changed client, so that a server could
@@ -78,6 +80,9 @@ from devenv import (
 
 LISTING = "org.usir.community.listing"
 ONE, TWO = "hs1.usir.test", "hs2.usir.test"
+#: A server that takes the connection and then never says a word: hs1's plain HTTP port,
+#: which waits for the end of a line while hs2 waits for the TLS handshake.
+SILENT = "hs1:8008"
 
 results = Results()
 check = results.check
@@ -718,22 +723,46 @@ check(
     closed_copy.get("evidence"),
 )
 
-# A forged announcement: hs1 never made this report, so hs2 drops it.
-forged = "r_" + secrets.token_urlsafe(16)[:22]
-st, res = req(
-    HS2,
-    "POST",
-    "/_usir/public/v1/reports/inbound",
-    {
+
+def announce_to_hs2(from_server):
+    """An announcement of a report that was never made: its ID, and hs2's answer."""
+    report_id = "r_" + secrets.token_urlsafe(16)[:22]
+    body = {
         "v": 1,
-        "report_id": forged,
-        "from_server": ONE,
+        "report_id": report_id,
+        "from_server": from_server,
         "pickup_token": secrets.token_urlsafe(32)[:43],
-    },
-)
+    }
+    return report_id, *req(HS2, "POST", "/_usir/public/v1/reports/inbound", body)
+
+
+# A forged announcement: hs1 never made this report, so hs2 drops it.
+forged, st, res = announce_to_hs2(ONE)
 check("hs2 answers the forged announcement at once", (st, res) == (200, {"v": 1}), got(st, res))
 time.sleep(5)
 check("hs2 keeps nothing of it", handed_to_hs2(forged, tries=1) is None, "")
+
+# Many of them, of a server that never answers. hs2 waits 20 seconds for each: one after
+# the other, alice's next report would have to wait for minutes, and longer the more there
+# are.
+answers = [announce_to_hs2(SILENT)[1] for _ in range(11)]
+check("one caller has ten reports waiting at most", answers == [200] * 10 + [429], answers)
+since = time.monotonic()
+st, res = report(
+    {
+        "v": 1,
+        "target": listed_target,
+        "reason": "scam",
+        "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
+    },
+    alice,
+)
+behind = handed_to_hs2(res.get("report_id", "")) if st == 200 else None
+check(
+    "alice's next report gets to hs2 all the same",
+    behind is not None,
+    got(st, res) if st != 200 else f"not after {time.monotonic() - since:.0f} s",
+)
 
 # What hs2 keeps and logs.
 rows = psql("hs2-db", "synapse", "synapse", "SELECT r::text FROM usir_governance_reports r")
