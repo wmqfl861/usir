@@ -15,7 +15,7 @@ import 'security.dart';
 import 'task.dart';
 part 'auth.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `no_key_identities_yet`, `not_yet`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AuthApi>>
@@ -82,8 +82,9 @@ abstract class AuthApi implements RustOpaqueInterface {
 
   /// Drops the key identity that waits on this phone, or one that cannot
   /// be read. The app asks first: the words the user wrote down are
-  /// worthless when the account was never registered. Does nothing when
-  /// there is none. Fails with `USIR_SECURITY_KEY_IDENTITY_NEWER` for the
+  /// worthless when the account was never registered, and they are all
+  /// that is left of it when it was ([`NewKey::registered`]). Does nothing
+  /// when there is none. Fails with `USIR_SECURITY_KEY_IDENTITY_NEWER` for the
   /// key of a newer version of the app, and with
   /// `USIR_SECURITY_KEY_IDENTITY_IN_USE` (`Conflict`) for the one of the
   /// account that is logged in.
@@ -146,7 +147,8 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
   /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
   /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
-  /// while a key identity that is not registered waits on this phone.
+  /// while one that is not registered, or another one, waits on this phone
+  /// ([`Self::unregistered_key_identity`]).
   Future<void> logInWithMnemonic({
     required String server,
     required String mnemonic,
@@ -230,7 +232,9 @@ abstract class AuthApi implements RustOpaqueInterface {
   });
 
   /// Registers the key identity that waits on this phone and logs in to
-  /// it. `invite_code` for a server that asks for one (`server_info`).
+  /// it; only logs in when the server has the account already
+  /// ([`NewKey::registered`]), which takes neither a puzzle nor an invite
+  /// code. `invite_code` for a server that asks for one (`server_info`).
   /// Takes seconds, as the core library first solves the server's puzzle
   /// against mass registration; `prepare_human_check` can do that ahead of
   /// time.
@@ -299,9 +303,13 @@ abstract class AuthApi implements RustOpaqueInterface {
     required LoginService service,
   });
 
-  /// The key identity that this phone made and has not registered, after
-  /// the app was closed; `None` when there is none. The app asks on its
-  /// first page whether the user wants to go on with it.
+  /// The key identity that waits on this phone, after the app was closed;
+  /// `None` when there is none, or an account is here. As a rule this
+  /// phone made it and has not registered it. It can also be one whose
+  /// account the server has ([`NewKey::registered`]): the login was cut
+  /// off, or the account stayed on the user's other phone
+  /// (`SessionReason::TakeoverEnded`). The app asks on its first page
+  /// whether the user wants to go on with it.
   ///
   /// Fails with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when the phone's
   /// secure storage holds a key that cannot be read. Nobody can use that

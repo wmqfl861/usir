@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! [`Account::enter`]: logging in.
+//! [`Account::enter`] and [`Account::enter_with_key`]: logging in.
 //!
 //! [`Account::enter`]: super::Account::enter
+//! [`Account::enter_with_key`]: super::Account::enter_with_key
 
 use std::sync::Arc;
 
+use usir_security::stored_key::{self, StoredKey};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as error_codes;
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{Archive, ErrorKind, Result, UserId, UsirError};
 
-use super::file::{AccountFile, DeviceEntry, Entry, PendingTakeover};
+use super::file::{AccountFile, DeviceEntry, Entry, KeyToForget, PendingTakeover};
 use super::places::{Kind, Place};
 use super::{Inner, Known, LOGIN_IDENTITY, Login, LoginIdentity, Phase, Reason, State};
 use crate::login::codes;
@@ -28,7 +30,7 @@ impl State {
     /// See [`super::Account::may_enter`].
     pub(super) fn may_enter(
         &self,
-        server: &ServerAddress,
+        server_name: &str,
         user_id: Option<&UserId>,
         identity: &LoginIdentity,
     ) -> Result<()> {
@@ -39,7 +41,7 @@ impl State {
             _ => return Err(UsirError::invalid_input("there is an account on this phone")),
         }
         let is_other = |known: &Known| {
-            known.server.name != server.name || user_id.is_some_and(|user_id| *user_id != known.user_id)
+            known.server.name != server_name || user_id.is_some_and(|user_id| *user_id != known.user_id)
         };
         match self.account.as_ref().is_some_and(is_other) {
             true => Err(UsirError::new(
@@ -53,30 +55,50 @@ impl State {
 }
 
 impl Inner {
-    /// See [`super::Account::enter`].
+    /// See [`super::Account::enter`] and [`super::Account::enter_with_key`],
+    /// whose key is `key`.
     pub(super) async fn enter(
         self: Arc<Self>,
         server: ServerAddress,
         granted: LoginResult,
         identity: LoginIdentity,
+        key: Option<StoredKey>,
     ) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        now.may_enter(&server, Some(&granted.user_id), &identity)?;
+        now.may_enter(&server.name, Some(&granted.user_id), &identity)?;
+        let brings_key = match &key {
+            Some(key) => {
+                // What an earlier logout has left to delete must not be the
+                // one that comes now.
+                self.forget_key(&mut held).await?;
+                !key.is_here(&*self.secrets).await?
+            }
+            None => false,
+        };
 
         // Should the app be stopped before the login is complete, the server
-        // has a device that is nobody else's. A file that cannot be read
-        // stays as it is until then.
+        // has a device that is nobody else's, and this phone a key that has
+        // to go. A file that cannot be read stays as it is until then.
         let mut file = held.clone().unwrap_or_default();
         file.remember(&granted.device_id);
-        // The key that is here now is that of this login.
-        file.forget_key.take_if(|_| identity == LoginIdentity::Key);
+        if brings_key {
+            let user_id = Some(granted.user_id.clone());
+            file.forget_key = Some(KeyToForget { user_id });
+        }
         if held.is_some() {
             self.commit(&mut held, file.clone()).await?;
         }
 
         let mut made = Vec::new();
-        let entered = match self.log_in(&mut made, &file, now, server, &granted, &identity).await {
+        let entered = async {
+            if let Some(mut key) = key {
+                key.set_registered();
+                key.store(&*self.secrets).await?;
+            }
+            self.log_in(&mut made, &file, now, server, &granted, &identity).await
+        };
+        let entered = match entered.await {
             Ok(Entered {
                 entry,
                 state,
@@ -84,6 +106,8 @@ impl Inner {
             }) => {
                 file.account = Some(entry);
                 file.ended = None;
+                // The key that is here now is that of this login.
+                file.forget_key.take_if(|_| identity == LoginIdentity::Key);
                 let login = state.login.clone();
                 match self.commit(&mut held, file).await {
                     Ok(()) => {
@@ -102,6 +126,11 @@ impl Inner {
             for place in made {
                 // What stays goes with the next sweep.
                 let _ = self.places.remove(&place).await;
+            }
+            if brings_key {
+                // The file says so as well, unless nobody can read it.
+                let _ = stored_key::delete(&*self.secrets, Some(&granted.user_id)).await;
+                let _ = self.forget_key(&mut held).await;
             }
         }
         drop(held);

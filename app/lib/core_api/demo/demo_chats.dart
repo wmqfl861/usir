@@ -242,6 +242,7 @@ MockConversation _conversation(ChatSummary chat) {
   final started = messages.firstOrNull?.sentAtMs;
   final conversation = DemoConversation(
     chat.chatId,
+    place: ForwardTarget.chat(chatId: chat.chatId),
     items: [
       if (started != null && start is HistoryStart_Beginning)
         TimelineItem.note(

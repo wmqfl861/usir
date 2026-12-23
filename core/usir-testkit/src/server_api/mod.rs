@@ -412,7 +412,13 @@ impl FakeServer {
     /// Test control: the server does what the next of these requests asks
     /// for, and its answer is lost.
     pub fn lose_next_answer(&self) {
-        self.matrix.lose_next_answer();
+        self.lose_answer_after(0);
+    }
+
+    /// Test control: the same for the request that comes after `answered`
+    /// others.
+    pub fn lose_answer_after(&self, answered: u32) {
+        self.matrix.lose_answer_after(answered);
     }
 
     /// Test control: while it is `slow`, a takeover that is completed is over

@@ -264,7 +264,7 @@ abstract class CommunitiesLocalizations {
   /// Added to the error when the server did not answer while a community was being created.
   ///
   /// In zh, this message translates to:
-  /// **'社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。'**
+  /// **'社群也可能已经建好了。什么都不改，再试一次，不会多建一个。'**
   String get communitiesCreateUnsure;
 
   /// What screen readers say for the sign of a community whose notifications are off.

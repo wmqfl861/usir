@@ -19,3 +19,12 @@ AttachmentState stateHere(MessageView message, AttachmentInfo file) =>
     isLeaving(message) && file.state is! AttachmentState_Gone
     ? const AttachmentState.local()
     : file.state;
+
+/// The file of [content]; `null` for a text, and for one that this phone
+/// cannot tell anything about.
+AttachmentInfo? attachmentOf(MessageContent content) => switch (content) {
+  MessageContent_File(:final file) ||
+  MessageContent_Image(:final file) ||
+  MessageContent_Voice(:final file) => file,
+  _ => null,
+};

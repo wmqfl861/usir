@@ -5,10 +5,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
 
 /// What the user can do with a message.
-enum MessageChoice { copy, quote, sendNow, allowServer, recall, delete }
+enum MessageChoice {
+  copy,
+  quote,
+  forward,
+  sendNow,
+  allowServer,
+  recall,
+  delete,
+}
 
 /// Something that the user can do with a message only where it is, such as
 /// pinning an announcement: the page around the conversation adds it to the
@@ -32,10 +41,11 @@ class MessageCommand {
 
 /// Lets the user choose what to do with [message]: a [MessageChoice], or one
 /// of the [more] commands. `null` when they choose nothing, and when there is
-/// nothing to choose.
+/// nothing to choose. [forwards] says whether there is a way to forward it.
 Future<Object?> chooseForMessage(
   BuildContext context,
   MessageView message, {
+  bool forwards = false,
   List<MessageCommand> more = const [],
 }) async {
   final texts = ConversationLocalizations.of(context);
@@ -52,6 +62,12 @@ Future<Object?> chooseForMessage(
         value: MessageChoice.quote,
         label: texts.conversationQuote,
         icon: Icons.format_quote,
+      ),
+    if (forwards && mayForward(message))
+      Choice(
+        value: MessageChoice.forward,
+        label: texts.conversationForward,
+        icon: Icons.shortcut,
       ),
     for (final command in more)
       Choice(value: command, label: command.label, icon: command.icon),
@@ -86,6 +102,18 @@ Future<Object?> chooseForMessage(
   if (choices.isEmpty) return null;
   return choose(context, choices: choices);
 }
+
+/// Whether the user can send the content of [message] on. This phone has to
+/// know what it is, and a file has to be somewhere.
+bool mayForward(MessageView message) =>
+    message.actions.contains(MessageAction.forward) &&
+    switch (message.content) {
+      MessageContent_Text() => true,
+      final content => switch (attachmentOf(content)) {
+        null => false,
+        final file => file.state is! AttachmentState_Gone,
+      },
+    };
 
 /// Asks whether to take [message] back. One that never left the phone goes
 /// without a question: nobody has it.

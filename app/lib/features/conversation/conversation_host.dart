@@ -12,6 +12,15 @@ abstract interface class ShownMessages implements Listenable {
   MessageView? message(String messageId);
 }
 
+/// Lets the user choose where the content of [message] goes on to, and sends
+/// it. It is one of [messages], and its file is with [host].
+typedef Forward = void Function(
+  BuildContext context, {
+  required MessageView message,
+  required ShownMessages messages,
+  required FileHost host,
+});
+
 /// What the files and images of messages ask of the page around them.
 abstract interface class FileHost {
   /// The conversation. It is there for as long as the messages are.
@@ -28,6 +37,10 @@ abstract interface class FileHost {
 
   /// Stops fetching it.
   void cancelDownload(MessageView message);
+
+  /// Lets the user send the content of a message on, from the page around the
+  /// context; `null` where they cannot.
+  void Function(BuildContext context, MessageView message)? get onForward;
 }
 
 /// What the messages of a conversation ask of the page around them.

@@ -125,7 +125,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesCreateUnsure =>
-      'It may have been created all the same. Look on the Communities page before you try again.';
+      'It may have been created all the same. If you change nothing and try again, there will not be a second one.';
 
   @override
   String get communitiesMuted => 'Muted';

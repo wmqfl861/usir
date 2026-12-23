@@ -1431,6 +1431,96 @@ abstract class MessagesLocalizations {
   /// **'收到你消息的，可能不是给你链接的那个人。'**
   String get messagesPersonAnywayText;
 
+  /// Hint of the field on the page where the user chooses where to forward a message: it finds private chats and communities.
+  ///
+  /// In zh, this message translates to:
+  /// **'按名字或账号 ID 找'**
+  String get messagesForwardFind;
+
+  /// Heading of the private chats on the page where the user chooses where to forward a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊'**
+  String get messagesForwardChats;
+
+  /// Row that shows all of the private chats where only the latest ones are in the list. Count is more than 6.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部 {count} 个私聊'**
+  String messagesForwardAllChats(int count);
+
+  /// In place of the list when nothing fits what the user typed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有找到这样的私聊或社群'**
+  String get messagesForwardNotFound;
+
+  /// In place of the list for a user without a private chat and without a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有可以转发的地方'**
+  String get messagesForwardNowhere;
+
+  /// What to do about messagesForwardNowhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'先发起一段私聊，或者加入一个社群。'**
+  String get messagesForwardNowhereText;
+
+  /// Title of the page that shows the place and the content before the message goes. The place is right below it.
+  ///
+  /// In zh, this message translates to:
+  /// **'转发给'**
+  String get messagesForwardTo;
+
+  /// Below the name of a community: the channel of it that a message is forwarded to.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道“{name}”'**
+  String messagesForwardChannel(String name);
+
+  /// Below the content of a message that the user forwards.
+  ///
+  /// In zh, this message translates to:
+  /// **'只发内容，不带原来是谁写的、从哪里来的。'**
+  String get messagesForwardNote;
+
+  /// Below the content of a message that the user forwards, when that is a file, a picture or a voice message that has to come first.
+  ///
+  /// In zh, this message translates to:
+  /// **'它还不在这台手机上，会先下载，再转发。'**
+  String get messagesForwardDownload;
+
+  /// Below a voice message that the user forwards to a private chat, when it cannot go right away.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在连不上对方的手机，语音等连上以后再发。'**
+  String get messagesForwardVoiceWaits;
+
+  /// Below the progress of the download after the user has pressed the button to forward a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载完就转发。离开这一页，就不转发了。'**
+  String get messagesForwardWaiting;
+
+  /// At the bottom of the screen after a message was forwarded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转发'**
+  String get messagesForwarded;
+
+  /// On the page that forwards a message, when it was recalled or deleted meanwhile.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息已经不在了'**
+  String get messagesForwardGone;
+
+  /// Explains messagesForwardGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'它被撤回或者删除了，不能再转发。'**
+  String get messagesForwardGoneText;
+
   /// Title of the page with the accounts that the user blocked.
   ///
   /// In zh, this message translates to:
