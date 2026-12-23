@@ -22,7 +22,7 @@ import 'security.dart';
 import 'settings.dart';
 part 'app.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<UsirApp>>
 abstract class UsirApp implements RustOpaqueInterface {
@@ -57,8 +57,24 @@ abstract class UsirApp implements RustOpaqueInterface {
     required HostServices host,
   }) => RustLib.instance.api.crateApiAppUsirAppOpen(config: config, host: host);
 
-  /// Where a link or QR code points to; the single entry for both.
-  Future<LinkTarget> openLink({required String link});
+  /// Where a link or QR code points to; the single entry for both. The app
+  /// passes the text as it is, white space around it included, and never
+  /// takes it apart itself.
+  ///
+  /// Asks no server, except on two pages. With
+  /// [`LinkEntry::InPersonScan`] it compares what the code names with what
+  /// the servers show, and marks the contact as verified in person when
+  /// both agree; `USIR_SECURITY_IN_PERSON_MISMATCH` when they do not, and
+  /// the app warns. With [`LinkEntry::MigrationScan`] it asks this
+  /// account's server which phone is taking the account over;
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE` when it is not that one.
+  ///
+  /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
+  /// that is not complete or not right, and with
+  /// `USIR_LINK_NEWER_VERSION` (`Unsupported`) for the QR code of a new
+  /// phone whose app is newer or older: the app asks the user to update
+  /// both.
+  Future<LinkTarget> openLink({required String link, required LinkEntry entry});
 
   /// Push registration.
   PushApi push();
@@ -144,21 +160,121 @@ class HostServices {
           network == other.network;
 }
 
+/// Where a link or QR code came into the app. The same one may do different
+/// things (C7 `links.md`, "入口"): only a code that the user scanned from
+/// the contact's own phone, on the page for that, says who the contact is,
+/// because a server that lies can send a link too.
+enum LinkEntry {
+  /// Scanned on the page for verifying a contact in person.
+  inPersonScan,
+
+  /// Scanned on the old phone's page for moving to a new one.
+  migrationScan,
+
+  /// Scanned anywhere else.
+  scan,
+
+  /// Opened: a link that the system handed to the app, the answer of a
+  /// login service among them, or one the user tapped in a chat or a
+  /// profile.
+  opened,
+
+  /// Pasted into a field.
+  paste,
+}
+
+/// The kinds of links and QR codes.
+enum LinkKind {
+  /// A user.
+  user,
+
+  /// A community.
+  community,
+
+  /// The new phone's QR code for moving to it.
+  migration,
+
+  /// The answer of a login service.
+  loginCallback,
+
+  /// None of ours.
+  other,
+}
+
 @freezed
 sealed class LinkTarget with _$LinkTarget {
   const LinkTarget._();
 
-  /// A user's link or QR code: the app opens the profile.
+  /// A user's link or QR code: the app opens the profile. It passes the
+  /// link along to `SecurityApi::contact_identity`, which compares what it
+  /// names.
   const factory LinkTarget.user({
     /// The account; opaque.
     required String userId,
+
+    /// The server it is on, to show.
+    required String serverName,
+
+    /// The server is not the user's own. Asking it for the profile tells
+    /// it that someone opened this very link and on which server they
+    /// are, so the app first shows `server_name` and the account and
+    /// asks.
+    required bool askFirst,
   }) = LinkTarget_User;
 
   /// A community's link: the app shows its preview.
   const factory LinkTarget.community({
     /// The community; opaque.
     required String communityId,
+
+    /// The server it is on, to show.
+    required String serverName,
+
+    /// As with [`Self::User`]: the app asks before it fetches the
+    /// preview.
+    required bool askFirst,
   }) = LinkTarget_Community;
+
+  /// [`LinkEntry::InPersonScan`] only: the user has verified this contact
+  /// in person. The app says whom, by the name the user knows them by.
+  const factory LinkTarget.verifiedInPerson({
+    /// The account; opaque.
+    required String userId,
+  }) = LinkTarget_VerifiedInPerson;
+
+  /// [`LinkEntry::MigrationScan`] only: the new phone that is taking this
+  /// account over. The app shows the phone, says what goes to it, asks,
+  /// and passes the link to `BackupApi::send_to_new_phone`.
+  const factory LinkTarget.migration({
+    /// The identifier that the new phone shows as well.
+    required String deviceId,
+  }) = LinkTarget_Migration;
+
+  /// [`LinkEntry::Opened`] only: the answer of the login service that the
+  /// user is logging in with right now. The core library has it; the app
+  /// returns to the login page, which goes on with it.
+  const factory LinkTarget.loginCallback() = LinkTarget_LoginCallback;
+
+  /// The address of a page that is not ours, `http` or `https`. The app
+  /// shows the whole of it, with `host` standing out, and opens it in the
+  /// browser when the user says so.
+  const factory LinkTarget.web({
+    /// The address.
+    required String url,
+
+    /// The host in it.
+    required String host,
+  }) = LinkTarget_Web;
+
+  /// It does nothing here; the app never opens it. For a
+  /// [`LinkKind::Migration`] it says to scan the code on the old phone's
+  /// page for moving, and where something else was to be scanned, what
+  /// belongs there. A [`LinkKind::LoginCallback`] that no login waits for
+  /// the app ignores.
+  const factory LinkTarget.notHere({
+    /// What it is.
+    required LinkKind kind,
+  }) = LinkTarget_NotHere;
 }
 
 /// The kind of network the device uses.

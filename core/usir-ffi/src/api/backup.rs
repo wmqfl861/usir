@@ -4,22 +4,563 @@
 //!
 //! Defined and implemented by WP4, which adds the functions with their
 //! mock in `app/lib/core_api/mock/`.
+//!
+//! # Moving to a new phone
+//!
+//! The user logs in on the new phone. The old one stays logged in until the
+//! new one has taken the account over (`SessionPhase::TakeoverPending`), and
+//! in between the messages come over in one of three ways:
+//!
+//! - from phone to phone: the new phone shows a QR code
+//!   ([`BackupApi::receive_from_old_phone`]), which the old one scans on its
+//!   own page (`UsirApp::open_link` with `LinkEntry::MigrationScan`,
+//!   [`BackupApi::send_to_new_phone`]). Everything comes along;
+//! - with a backup file: exported on the old phone
+//!   ([`BackupApi::export_backup`]) and imported on the new one
+//!   ([`BackupApi::open_backup`]). Everything up to the export comes along;
+//! - from the server ([`BackupApi::restore_from_server`]): what the servers
+//!   still keep of communities and of private messages that went through
+//!   them. Messages that went from phone to phone were never there, which
+//!   the app says before the user chooses.
+//!
+//! The core library keeps the takeover from timing out while one of these
+//! runs.
+//!
+//! # Files
+//!
+//! A `path` names a file that the core library can open itself: the app
+//! copies what the user picked in the system's file dialog into its cache
+//! directory first, and hands on from there what it exported. It deletes
+//! those copies when it is done with them, as well as what is left of them
+//! at the next start.
+//!
+//! # Error codes
+//!
+//! Besides those of every module (`USIR_CLIENT_*`) and those in
+//! [`crate::api::security`]:
+//!
+//! - `USIR_BACKUP_NOT_A_BACKUP` (`InvalidInput`): this is no backup file of
+//!   this app.
+//! - `USIR_BACKUP_WRONG_PASSWORD` (`InvalidInput`): the password is wrong.
+//!   A file whose first bytes were changed looks the same.
+//! - `USIR_BACKUP_DAMAGED` (`InvalidInput`): the file is not complete or was
+//!   changed.
+//! - `USIR_BACKUP_MALFORMED` (`InvalidInput`): the password fits, and the
+//!   file holds something that no version of this app writes.
+//! - `USIR_BACKUP_NEWER_FORMAT` (`Unsupported`): a newer version of the app
+//!   wrote it. The app asks the user to update.
+//! - `USIR_BACKUP_NOT_OWN` (`Forbidden`): the file cannot be imported here,
+//!   only read ([`BackupOrigin::Unknown`]).
+//! - `USIR_BACKUP_NO_KEY` (`NotFound`): the file holds no key of a key
+//!   identity.
+//! - `USIR_BACKUP_MIGRATION_OTHER_PHONE` (`Conflict`): the QR code is not
+//!   of the phone that is taking this account over right now. The app shows
+//!   which account and phone it is, and nothing is sent.
+//! - `USIR_BACKUP_MIGRATION_NOT_NEARBY` (`Network`): the two phones do not
+//!   reach each other. The app asks the user to connect both to the same
+//!   Wi-Fi.
+//! - `USIR_BACKUP_MIGRATION_REFUSED` (`Conflict`): the phone on the other
+//!   end is not this account's old phone, or the user said that the numbers
+//!   differ. Nothing was taken over.
+//!
+//! Restoring from the server passes on what opening the copy of the keys
+//! gives:
+//!
+//! - `USIR_MATRIX_RECOVERY_DISABLED` (`Conflict`): the account has set up
+//!   neither a recovery key nor a recovery password.
+//! - `USIR_MATRIX_RECOVERY_PARAMS_REJECTED` (`Conflict`): the server
+//!   describes the copy in a way that this app never writes, and it does
+//!   not try to open it. For the user it is as if there were none.
+//! - `USIR_MATRIX_RECOVERY_KEY_MALFORMED` (`InvalidInput`): the account has
+//!   a recovery key, and the text is none: a character is wrong or missing.
+//! - `USIR_MATRIX_RECOVERY_SECRET_WRONG` (`InvalidInput`): it is not the
+//!   account's present recovery key or password.
+//! - `USIR_MATRIX_RECOVERY_INCOMPLETE` (`Conflict`): it opens the copy, and
+//!   the encryption identity is not in it. The old phone or a backup file
+//!   can still help, else `SecurityApi::reset_identity`.
+//! - `USIR_MATRIX_CROSS_SIGNING_MISMATCH` (`Conflict`): the copy holds
+//!   another encryption identity than the server shows for the account. The
+//!   app warns as for `SecurityAlert::IdentityReplaced`.
+//!
+//! The functions with a stream never fail.
 
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use flutter_rust_bridge::frb;
+use usir_types::UsirError;
 
+use crate::api::conversation::Conversation;
+use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
+use crate::frb_generated::StreamSink;
+
+/// What a backup file is, once the password has opened it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupInfo {
+    /// The account it is of. The app shows it before anything else happens
+    /// with the file.
+    pub user_id: String,
+    /// When it was exported, milliseconds since the Unix epoch.
+    pub created_at_ms: i64,
+    /// It is a key file: it holds the key of a key identity and no
+    /// messages.
+    pub key_file: bool,
+    /// Who wrote it, and so what can be imported from it here and now;
+    /// after [`BackupFile::log_in`] it is another one.
+    pub origin: BackupOrigin,
+    /// Whether [`BackupFile::log_in`] can log in with it: it holds the key
+    /// of a key identity, and no account is logged in.
+    pub can_log_in: bool,
+}
+
+/// Who wrote a backup file, as far as this phone can tell. Neither the
+/// password nor the account it names proves that: whoever writes a file
+/// chooses both. Only the keys in it do, which nobody else has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupOrigin {
+    /// The user: it holds the keys of the account that is logged in.
+    /// Everything can be imported.
+    Own,
+    /// It holds a key that this key identity has replaced. The user may have
+    /// written it, or somebody who got hold of that key. Only messages can
+    /// be imported, and they stay marked as unproven.
+    BeforeKeyReplacement,
+    /// Nobody can tell: it is of another account, no account is logged in,
+    /// or it does not hold the keys of this one, as after the encryption
+    /// identity was reset. It can only be read.
+    Unknown,
+}
+
+/// What came over, or went out, in a [`TransferTask`] or a [`Migration`].
+/// The app shows it when it is done, and says so where something is
+/// missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferReport {
+    /// The chats and channels with messages in it.
+    pub conversations: u32,
+    /// The messages. When restoring from the server they come later, as the
+    /// app opens the conversations; this is 0 then.
+    pub messages: u32,
+    /// The keys that open earlier messages on the server.
+    pub message_keys: u32,
+    /// Entries that could not be read, or on exporting could not be
+    /// written. Everything else is there.
+    pub left_out: u32,
+    /// It held things that this version of the app does not know. The app
+    /// asks the user to update it and to import the file once more.
+    pub needs_update: bool,
+    /// Messages of private chats that were still waiting to be sent when the
+    /// file was written. They wait in their chats until the user sends or
+    /// deletes them there: they may be out of date, or have gone out from
+    /// the old phone since.
+    pub unsent: u32,
+    /// Only when restoring from the server: it has no backup of the message
+    /// keys that this phone can open, so earlier encrypted messages stay
+    /// unreadable.
+    pub no_message_keys: bool,
+}
+
+/// An export, an import or a restore, a task of `crate::api::task` with a
+/// result.
+#[frb(opaque)]
+pub struct TransferTask {
+    task: TaskHandle,
+    report: Arc<Mutex<Option<TransferReport>>>,
+}
+
+impl TransferTask {
+    /// How far it is: the latest progress first, then every update until
+    /// the task ends, when the stream closes. `done` and `total` count
+    /// bytes of the file, and when restoring from the server message keys.
+    /// `stage` is
+    ///
+    /// - `check`: reading the file through once, before anything of it is
+    ///   imported;
+    /// - `keys`: the encryption identity and the keys of the messages;
+    /// - `messages`: the messages and everything else.
+    pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
+        self.task.progress(sink)
+    }
+
+    /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. A file
+    /// half written is removed. What was imported stays, and importing the
+    /// same file again takes only what is missing.
+    pub async fn cancel(&self) -> Result<(), UsirError> {
+        self.task.cancel().await
+    }
+
+    /// Waits until it ends and gives what came over.
+    pub async fn wait(&self) -> Result<TransferReport, UsirError> {
+        self.task.wait().await?;
+        self.report
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or_else(|| UsirError::internal("the task ended without a report"))
+    }
+}
+
+/// A backup file that its password has opened. The password is not needed
+/// again while the app keeps this object; the file has to stay where it is.
+#[frb(opaque)]
+pub struct BackupFile {
+    #[allow(dead_code, reason = "used once WP4 implements it")]
+    core: Arc<Core>,
+    info: Arc<Mutex<BackupInfo>>,
+}
+
+impl BackupFile {
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("backup files are not implemented yet")
+    }
+
+    /// What the file is, as things stand now.
+    #[frb(sync)]
+    pub fn info(&self) -> BackupInfo {
+        self.info
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Logs in to the key identity in the file ([`BackupInfo::can_log_in`]),
+    /// as `AuthApi::log_in_with_mnemonic` does, on the server the account
+    /// is on. The app first shows the account and warns: whoever gave the
+    /// user this file can read everything they write in that account. After
+    /// it, the app offers to import the rest of the file, if there is more
+    /// in it.
+    ///
+    /// Fails like `AuthApi::log_in_with_mnemonic`, and with
+    /// `USIR_BACKUP_NO_KEY` when there is no key in it.
+    pub async fn log_in(&self) -> Result<(), UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// Imports the file into the account that is logged in. What this phone
+    /// has already stays as it is; the file adds what is missing.
+    ///
+    /// The app first shows the account and the date, says what
+    /// [`BackupInfo::origin`] lets in, and asks. It adds that only files the
+    /// user exported themselves belong here, and that one whose password
+    /// somebody told them can only be read. Fails with
+    /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`].
+    ///
+    /// The task reads the file through before it imports anything. When it
+    /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
+    /// whether to import what is still good, and calls this again with
+    /// `accept_damaged`.
+    pub async fn import_into_account(&self, accept_damaged: bool) -> Result<TransferTask, UsirError> {
+        let _ = accept_damaged;
+        Err(self.not_yet())
+    }
+
+    /// Opens the file as an archive that can only be read, whosever it is
+    /// and with or without an account on this phone. Nothing in it reaches
+    /// the account, and nothing goes to the network. Large files take a
+    /// while; the task gives the archive.
+    pub async fn open_read_only(&self) -> Result<ReadOnlyTask, UsirError> {
+        Err(self.not_yet())
+    }
+}
+
+/// Opening a backup file to read it, a task of `crate::api::task` with a
+/// result.
+#[frb(opaque)]
+pub struct ReadOnlyTask {
+    task: TaskHandle,
+    archive: Arc<Mutex<Option<ReadOnlyArchive>>>,
+}
+
+impl ReadOnlyTask {
+    /// How far it is, as with [`TransferTask::progress`]; `stage` is
+    /// `messages`.
+    pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
+        self.task.progress(sink)
+    }
+
+    /// Asks it to stop; it then ends with `ErrorKind::Cancelled`.
+    pub async fn cancel(&self) -> Result<(), UsirError> {
+        self.task.cancel().await
+    }
+
+    /// Waits until it ends and gives the archive, once:
+    /// `USIR_CLIENT_NOT_FOUND` after that.
+    pub async fn wait(&self) -> Result<ReadOnlyArchive, UsirError> {
+        self.task.wait().await?;
+        self.archive
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+            .ok_or_else(|| UsirError::not_found("the archive was handed out already"))
+    }
+}
+
+/// A chat or a channel in a [`ReadOnlyArchive`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedConversation {
+    /// Opaque, for [`ReadOnlyArchive::open_conversation`].
+    pub conversation_id: String,
+    /// What it was.
+    pub kind: ArchivedKind,
+    /// The name it had, the peer's or the channel's.
+    pub name: Option<String>,
+    /// The community of a channel, by name.
+    pub community_name: Option<String>,
+    /// The latest message, milliseconds since the Unix epoch.
+    pub last_activity_at_ms: Option<i64>,
+}
+
+/// What an [`ArchivedConversation`] was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchivedKind {
+    /// A private chat.
+    Chat,
+    /// A channel of a community.
+    Channel,
+}
+
+/// A backup file opened to be read, apart from the account on this phone.
+/// It is gone when the app drops this object, and what it took on this
+/// phone's storage is freed.
+#[frb(opaque)]
+pub struct ReadOnlyArchive {
+    #[allow(dead_code, reason = "used once WP4 implements it")]
+    core: Arc<Core>,
+    info: BackupInfo,
+}
+
+impl ReadOnlyArchive {
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("read-only archives are not implemented yet")
+    }
+
+    /// What file it is from. The app shows on every page that this is an
+    /// archive, whose account and from when: what it says proves nothing
+    /// about who wrote a message.
+    #[frb(sync)]
+    pub fn info(&self) -> BackupInfo {
+        self.info.clone()
+    }
+
+    /// Everything in it, the one with the latest activity first; empty for
+    /// a key file.
+    pub async fn conversations(&self) -> Result<Vec<ArchivedConversation>, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// A conversation in it. It shows messages like any other, fetches
+    /// nothing, and everything that sends or changes something fails with
+    /// `USIR_CLIENT_UNSUPPORTED`.
+    pub async fn open_conversation(&self, conversation_id: String) -> Result<Conversation, UsirError> {
+        let _ = conversation_id;
+        Err(self.not_yet())
+    }
+
+    /// Writes the messages to the new backup file `path` with a password of
+    /// its own, for example because the first one was forgotten somewhere.
+    /// The app says that the new file, too, can only be read, and that the
+    /// user must not delete the original: only that one can be imported.
+    /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
+    pub async fn export_again(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
+        let _ = (path, password);
+        Err(self.not_yet())
+    }
+}
+
+/// The QR code that the new phone shows ([`MigrationState::ShowQrCode`]).
+/// `content` holds a secret, so the page cannot be captured, and the app
+/// writes it nowhere, not to a log either.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MigrationQrCode {
+    /// The content of the QR code.
+    pub content: String,
+    /// This phone's identifier, which the old phone shows as well, for the
+    /// user to compare.
+    pub device_id: String,
+    /// When a new one takes its place, milliseconds since the Unix epoch.
+    pub expires_at_ms: i64,
+}
+
+// By hand, so that no log shows the secret.
+impl fmt::Debug for MigrationQrCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MigrationQrCode")
+            .field("device_id", &self.device_id)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where moving from phone to phone stands, on either of the two.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MigrationState {
+    /// The new phone shows this QR code for the old one to scan. A new one
+    /// comes before this one expires, and after an attempt that failed.
+    ShowQrCode {
+        /// The QR code.
+        code: MigrationQrCode,
+    },
+    /// The two phones are connecting.
+    Connecting,
+    /// Both phones show the same six digits; only with a regular account.
+    CompareNumbers {
+        /// The digits.
+        digits: String,
+        /// This phone asks the user whether they are the same, and waits for
+        /// [`Migration::confirm_numbers`]; the other one only shows them.
+        ask: bool,
+    },
+    /// The data is on its way.
+    Transferring {
+        /// How far it is, as with [`TransferTask::progress`].
+        progress: TaskProgress,
+    },
+    /// Done. The new phone can now take the account over, which logs the
+    /// old one out.
+    Done {
+        /// What came over.
+        report: TransferReport,
+    },
+    /// Ended without a result. What came over so far stays on the new
+    /// phone, and moving again takes only what is missing.
+    Failed {
+        /// Why; `ErrorKind::Cancelled` when the user stopped it on either
+        /// phone.
+        error: UsirError,
+    },
+}
+
+/// Moving everything from the old phone to the new one, side by side in the
+/// same network. The app keeps both phones awake and in the foreground
+/// while it runs. When the app drops this object before the end, it is
+/// cancelled.
+#[frb(opaque)]
+pub struct Migration {
+    #[allow(dead_code, reason = "used once WP4 implements it")]
+    core: Arc<Core>,
+}
+
+impl Migration {
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("moving from phone to phone is not implemented yet")
+    }
+
+    /// Where it stands: the current state first, then every change. Ends
+    /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
+    pub fn states(&self, sink: StreamSink<MigrationState>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// The user compared the digits on the two phones: `same` or not. When
+    /// they differ, somebody is in between, and nothing is taken over
+    /// (`USIR_BACKUP_MIGRATION_REFUSED`). Fails with
+    /// `USIR_CLIENT_INVALID_INPUT` when nothing is asked
+    /// ([`MigrationState::CompareNumbers`]).
+    pub async fn confirm_numbers(&self, same: bool) -> Result<(), UsirError> {
+        let _ = same;
+        Err(self.not_yet())
+    }
+
+    /// Stops it on both phones. Does nothing once it has ended.
+    pub async fn cancel(&self) -> Result<(), UsirError> {
+        Err(self.not_yet())
+    }
+}
+
+/// What [`BackupApi::export_contacts`] wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactsReport {
+    /// Contacts in the file.
+    pub contacts: u32,
+    /// Communities in the file.
+    pub communities: u32,
+}
 
 /// See the module documentation. Obtained from [`crate::api::app::UsirApp`].
 #[frb(opaque)]
 pub struct BackupApi {
-    #[allow(dead_code, reason = "used once the defining work package adds functions")]
     core: Arc<Core>,
 }
 
 impl BackupApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
+    }
+
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("the backup functions are not implemented yet")
+    }
+
+    /// Writes everything of this account to the new backup file `path`,
+    /// encrypted with `password`: messages, chats, settings and keys. The
+    /// app says that whoever has the file and the password can log in as the
+    /// user, that both are for nobody else, and, while this phone does not
+    /// hold the encryption identity (`EncryptionState::NotHeld`), that the
+    /// file can later only be read. It does not put the account ID into the
+    /// file's name.
+    ///
+    /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
+    /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
+    pub async fn export_backup(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
+        let _ = (path, password);
+        Err(self.not_yet())
+    }
+
+    /// Opens the backup file or key file `path`, with or without an account
+    /// on this phone. Nothing is taken from it yet. Takes about a second.
+    /// Fails with `USIR_BACKUP_NOT_A_BACKUP`, `USIR_BACKUP_WRONG_PASSWORD`,
+    /// `USIR_BACKUP_DAMAGED`, `USIR_BACKUP_MALFORMED` and
+    /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
+    /// there is no such file.
+    pub async fn open_backup(&self, path: String, password: String) -> Result<BackupFile, UsirError> {
+        let _ = (path, password);
+        Err(self.not_yet())
+    }
+
+    /// On the new phone: waits for the old one, which scans the QR code this
+    /// gives ([`MigrationState::ShowQrCode`]). Fails with
+    /// `USIR_CLIENT_INVALID_INPUT` when the account is not being taken over
+    /// by this phone (`SessionPhase::TakeoverPending`).
+    pub async fn receive_from_old_phone(&self) -> Result<Migration, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// On the old phone: sends everything to the new one, whose QR code
+    /// `link` the user scanned (`LinkTarget::Migration`). The app first says
+    /// what goes, which is all messages and keys, and the identity itself,
+    /// and shows the phone it goes to, which must be in the user's own
+    /// hands; then it asks. Fails with `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+    pub async fn send_to_new_phone(&self, link: String) -> Result<Migration, UsirError> {
+        let _ = link;
+        Err(self.not_yet())
+    }
+
+    /// Restores what the servers still have, on a phone that has just
+    /// logged in. `secret` is the recovery key or the recovery password of a
+    /// regular account as the user typed it; the core library tells them
+    /// apart. `None` for a key identity, whose key is on this phone
+    /// already, and once the old phone has verified this one
+    /// (`SecurityApi::start_verification`).
+    ///
+    /// Fails with the `USIR_MATRIX_*` codes of the module documentation, and
+    /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
+    /// phone does not hold the encryption identity.
+    pub async fn restore_from_server(&self, secret: Option<String>) -> Result<TransferTask, UsirError> {
+        let _ = secret;
+        Err(self.not_yet())
+    }
+
+    /// Writes the user's contacts and communities to the new file `path` as
+    /// text that anyone can read, with a link for each. The file is not
+    /// encrypted, which the app says first.
+    pub async fn export_contacts(&self, path: String) -> Result<ContactsReport, UsirError> {
+        let _ = path;
+        Err(self.not_yet())
     }
 }
