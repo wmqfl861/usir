@@ -16,29 +16,52 @@
 //! keep the derivation short, checked before anything is derived: the
 //! server could otherwise stall a recovery with a huge iteration count.
 //!
-//! A key rotation (C7 `identity.md`, "更换密钥的做法") changes the secret in
-//! steps that can each be run again: [`CryptoGateway::add_recovery_key`]
-//! (step 2), [`CryptoGateway::set_default_recovery_key`] (step 4), then in
-//! step 5 a reset of cross-signing with a second verification
-//! ([`CryptoGateway::start_cross_signing_reset`],
-//! [`CryptoGateway::finish_cross_signing_reset`]), the room keys moved to a
-//! new key backup version ([`CryptoGateway::restore_room_keys_from_backup`],
-//! [`CryptoGateway::reset_key_backup`] and
-//! [`CryptoGateway::delete_other_key_backups`], in this order) and
-//! [`CryptoGateway::remove_other_recovery_keys`], and in step 6
-//! [`CryptoGateway::discard_outbound_room_keys`].
+//! A key rotation (C7 `identity.md`, "更换密钥的做法") is for a seed that may
+//! have leaked. It replaces everything the old secret protects, and no value
+//! from before it is ever written under the key of the new secret, except in
+//! one transition secret. Each step can be run again:
+//!
+//! 1. WP4 makes the new seed and signs the rotation statement.
+//! 2. [`CryptoGateway::prepare_key_rotation`]: the key of the new secret,
+//!    with nothing under it but the transition secret, which holds the new
+//!    chain and the keys of the old key backups.
+//! 3. [`CryptoGateway::pause_for_key_rotation`], then WP4 submits the
+//!    rotation (C3 `rotateKey`). When the server refuses it or the user gives
+//!    up, [`CryptoGateway::abandon_key_rotation`] instead of the rest.
+//! 4. [`CryptoGateway::set_default_recovery_key`].
+//! 5. In this order:
+//!    1. new cross-signing keys: [`CryptoGateway::start_cross_signing_reset`],
+//!       [`CryptoGateway::submit_cross_signing_reset`],
+//!       [`CryptoGateway::finish_cross_signing_reset`] and
+//!       [`CryptoGateway::store_cross_signing_keys`];
+//!    2. [`CryptoGateway::discard_outbound_room_keys`];
+//!    3. [`CryptoGateway::reset_key_backup`];
+//!    4. WP4 stores the chain ([`CryptoGateway::set_secret`]) and publishes
+//!       the identity declaration; then
+//!       [`CryptoGateway::resume_after_key_rotation`];
+//!    5. WP4 makes a new record key ([`CryptoGateway::set_secret`]);
+//!    6. [`CryptoGateway::finish_key_rotation`], which is 5.6 and 5.7 of
+//!       `identity.md`: the room keys of the old key backups move to the new
+//!       one, then the old backups, the old key and the transition secret go.
+//!
+//! A phone restored with the new mnemonic while this stopped half-way reads
+//! the chain with [`CryptoGateway::key_rotation_chain`] and does the rest from
+//! step 4, with [`CryptoGateway::create_default_recovery_key`] when nothing
+//! opens with the new secret.
 //!
 //! Still to add by WP3 for WP4: verification states of devices and
-//! identities, room key import and export, and events when an identity
-//! changes.
+//! identities (verifying refuses while a rotation pauses the device), room
+//! key import and export, and events when an identity changes.
 
 use std::fmt;
 
 use async_trait::async_trait;
 use zeroize::Zeroizing;
 
+use crate::canonical_json;
 use crate::error::ErrorKind;
 use crate::ids::string_id;
+use crate::key_rotation::KEY_ROTATION_SECRET;
 use crate::matrix::codes;
 use crate::{EventId, Result, RoomId, SecretBytes, UserId, UsirError};
 
@@ -211,12 +234,13 @@ impl fmt::Debug for ReauthCredential {
     }
 }
 
-/// How far [`CryptoGateway::start_cross_signing_reset`] got.
+/// How far [`CryptoGateway::submit_cross_signing_reset`] got.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrossSigningReset {
     /// The new keys are the account's and this device signed itself with
     /// them: the server asked for no second verification, as for an account
-    /// without cross-signing.
+    /// without cross-signing, and as when it already has these very keys
+    /// because only the answer of an earlier upload was lost.
     Done,
     /// The server asks for a second verification first, the Matrix UIA
     /// stage `org.usir.reauth`: start it with this session (C3
@@ -228,13 +252,69 @@ pub enum CrossSigningReset {
     },
 }
 
+/// What [`CryptoGateway::prepare_key_rotation`] could not take along. The
+/// messages that only these key backups can decrypt are lost after the
+/// rotation: tell the user before it goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyRotationPrepared {
+    /// Versions of old key backups, newest first, for which the transition
+    /// secret had no room: it holds eight.
+    pub dropped_backups: Vec<String>,
+    /// The server's current key backup version, when neither this device nor
+    /// secret storage has the key that reads it.
+    pub unreadable_backup: Option<String>,
+}
+
+/// What [`CryptoGateway::key_rotation_chain`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyRotationChain {
+    /// No transition secret under a key that the secret opens.
+    Missing,
+    /// It cannot be decrypted or is not one: as good as none.
+    Malformed,
+    /// A newer app wrote it, and this one cannot read it. It is neither
+    /// rewritten nor deleted under this key: ask the user to update the app.
+    Newer,
+    /// The rotation chain, a canonical JSON array of at least one statement,
+    /// oldest first. The statements are not checked (C7 `identity.md`,
+    /// "自己的链从哪里读、怎么核对", from step 4 on).
+    Chain(canonical_json::Value),
+}
+
+/// What became of the key backups from before a key rotation
+/// ([`CryptoGateway::finish_key_rotation`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OldKeyBackups {
+    /// The transition secret was read. The versions in it that the server
+    /// still had are restored and deleted, except those in `left`.
+    Restored {
+        /// How many room keys this device took from them.
+        room_keys: u64,
+        /// The versions left on the server, because the key in the
+        /// transition secret is not theirs: what they hold is not restored.
+        left: Vec<String>,
+    },
+    /// There is no transition secret: an earlier run finished, or the server
+    /// does not show it. Older versions stay on the server, not restored.
+    Missing,
+    /// The transition secret could not be read, and is deleted. Older
+    /// versions stay on the server, not restored.
+    Malformed,
+    /// A newer app wrote the transition secret: it stays, with the versions
+    /// it lists, for an updated app to restore.
+    Newer,
+}
+
 /// The cross-signing state of another account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerCrossSigning {
     /// The account's current master key; `None` if it has no
     /// cross-signing identity.
     pub master_key: Option<MasterKey>,
-    /// The logged-in account has verified this identity.
+    /// The logged-in account has verified this identity. Always false while
+    /// a key rotation pauses this device
+    /// ([`CryptoGateway::pause_for_key_rotation`]): whoever has the old seed
+    /// has the key that signed it as well.
     pub verified: bool,
 }
 
@@ -279,8 +359,19 @@ pub trait CryptoGateway: Send + Sync {
     /// step after login, never part of it.
     async fn bootstrap_cross_signing(&self) -> Result<()>;
 
-    /// The cross-signing state of the logged-in account.
+    /// The cross-signing state of the logged-in account, asked of the server.
+    /// The whole answer is about one identity of the account.
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning>;
+
+    /// The master key of the account's identity while this device holds its
+    /// three private keys, and `None` otherwise.
+    ///
+    /// Makes no request, so it is about the identity that this device last
+    /// saw. Once the server has shown it another one, the private keys here
+    /// belong to it no more and the answer is `None`.
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        Err(UsirError::unsupported("held_master_key"))
+    }
 
     /// The cross-signing identity of `user`. For an account that shares an
     /// encrypted room with this device, the one it last saw, which the
@@ -314,8 +405,8 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("fetch_peer_cross_signing"))
     }
 
-    /// A new random recovery key, for [`Self::enable_recovery`],
-    /// [`Self::change_recovery_secret`] or [`Self::add_recovery_key`].
+    /// A new random recovery key, for [`Self::enable_recovery`] or
+    /// [`Self::change_recovery_secret`].
     /// Makes no request and stores nothing: show it to the user once, and
     /// keep it until the call that sets it up has succeeded, so that a
     /// failed call can be run again with the same key.
@@ -326,6 +417,14 @@ pub trait CryptoGateway: Send + Sync {
     /// The state of the account's secret storage, asked of the server.
     async fn recovery_state(&self) -> Result<RecoveryState> {
         Err(UsirError::unsupported("recovery_state"))
+    }
+
+    /// The ID of the account's default secret storage key, asked of the
+    /// server; `None` when there is none. It changes with every new default
+    /// key, so it tells whether what this device keeps is from the current
+    /// one. It says nothing about whether the key can be opened.
+    async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        Err(UsirError::unsupported("default_recovery_key_id"))
     }
 
     /// Sets up secret storage with a new default key made from `secret`, and
@@ -343,9 +442,13 @@ pub trait CryptoGateway: Send + Sync {
     /// secret is known, [`Self::change_recovery_secret`] keeps everything.
     /// Can be run again after a failure: a key that `secret` opens (the
     /// default, or one that secrets have copies under) is used again instead
-    /// of a new one. So after [`Self::finish_cross_signing_reset`], the
-    /// secret of the default key stores the new private keys under that key
-    /// and leaves the app's own secrets there as they are.
+    /// of a new one. So after a reset of cross-signing outside a key
+    /// rotation, the secret of the default key stores the new private keys
+    /// under that key and leaves the app's own secrets there as they are.
+    ///
+    /// Fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] while a key
+    /// rotation pauses this device: it would store what the old secret
+    /// opened. [`Self::store_cross_signing_keys`] stores the new keys.
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
         let _ = secret;
         Err(UsirError::unsupported("enable_recovery"))
@@ -357,10 +460,19 @@ pub trait CryptoGateway: Send + Sync {
     /// holds it.
     ///
     /// The keys come from the default key or, when `secret` does not open
-    /// it, from another key that the cross-signing keys have copies under:
-    /// a change of the secret in steps (a key rotation of C7
-    /// `identity.md`) that stopped before its new key became the default
-    /// left copies under the new key, which the new secret opens.
+    /// it, from another key that a secret has a copy under: a change of the
+    /// secret that stopped before its new key became the default left copies
+    /// there, which the new secret opens. In a key rotation that is the
+    /// transition secret alone until step 5, so the new secret then answers
+    /// [`codes::RECOVERY_INCOMPLETE`].
+    ///
+    /// Right before and right after it takes the private keys, also when it
+    /// holds them already, this device forgets which of the account's other
+    /// devices were trusted on this device alone, and it drops the backup
+    /// keys that other devices sent it (C7 `identity.md`,
+    /// "换私钥时清掉以前的信任"): the server may give a new phone the ID of an
+    /// old one, whose store it then goes on using. Devices that were verified
+    /// under the current keys stay verified, as those keys signed them.
     ///
     /// Fails with `Conflict` [`codes::RECOVERY_DISABLED`] without usable
     /// secret storage; `Conflict` [`codes::RECOVERY_PARAMS_REJECTED`] when
@@ -377,8 +489,8 @@ pub trait CryptoGateway: Send + Sync {
     ///
     /// When the key backup version it restores is another than the one
     /// this device backed up to, every room key of this device counts as
-    /// not backed up there, so that [`Self::delete_other_key_backups`] waits
-    /// for them; an upload round under way ends first, as its answer would
+    /// not backed up there, so that [`Self::finish_key_rotation`] waits for
+    /// them; an upload round under way ends first, as its answer would
     /// count room keys as backed up again. A device that was uploading to
     /// an earlier version stops once the server refuses that version. When
     /// that happens in this call (it had room keys to upload), it uploads to
@@ -399,10 +511,9 @@ pub trait CryptoGateway: Send + Sync {
     /// current ones, otherwise from secret storage. `current` opens the
     /// default key; errors as [`Self::recover`].
     ///
-    /// The three steps [`Self::add_recovery_key`],
-    /// [`Self::set_default_recovery_key`] and
-    /// [`Self::remove_other_recovery_keys`] in one call; a key rotation
-    /// calls them one by one, with other steps between them.
+    /// Not for a key rotation: this keeps the account's keys, and whoever
+    /// had the old secret keeps them too. Fails with `Unavailable`
+    /// [`codes::KEY_ROTATION_UNDER_WAY`] while one pauses this device.
     ///
     /// Can be run again with the same arguments after a failure at any
     /// step: a key that `new` opens (the default, or one that secrets have
@@ -418,12 +529,10 @@ pub trait CryptoGateway: Send + Sync {
     /// it does not have, or has only from a later message index, of every
     /// room this device knows from its syncs (rooms it is in or was invited
     /// to, and rooms it saw the account leave) except those it knows to be
-    /// unencrypted. Answers how many it imported, 0 when it had them all. The other rooms keep their
-    /// sessions in the backup only: those the account left before this
-    /// device logged in, and those the account joined since this device's
-    /// last sync. So sync right before; in step 5 of a key rotation, a sync
-    /// that completed after step 3, once the account's other devices are
-    /// logged out and join no more rooms.
+    /// unencrypted. Answers how many it imported, 0 when it had them all. The
+    /// other rooms keep their sessions in the backup only: those the account
+    /// left before this device logged in, and those the account joined since
+    /// this device's last sync. So sync right before.
     ///
     /// Needs on this device the key of a version that the server still
     /// has: the current one, which [`Self::recover`] restores
@@ -443,16 +552,15 @@ pub trait CryptoGateway: Send + Sync {
     /// device has not completed a sync: it knows no rooms yet, and 0 would
     /// read as "it had them all". Nothing is imported then.
     ///
-    /// An earlier version counts so that step 5 of a key rotation can be
-    /// run again in its order after a [`Self::reset_key_backup`] whose
-    /// answer was lost: the server then has a newer version whose key no
-    /// device holds and which holds nothing, and the restore takes the room
-    /// keys of the version before it, which this device holds. Once the
+    /// An earlier version counts because of a [`Self::reset_key_backup`]
+    /// whose answer was lost: the server then has a newer version whose key
+    /// no device holds and which holds nothing, and the restore takes the
+    /// room keys of the version before it, which this device holds. Once the
     /// current version holds room keys, as after another device started it
     /// and uploaded to it, only its key will do: a restore from the earlier
-    /// version would leave them unread, and the rest of step 5 deletes
-    /// them. So a restore that succeeds has read the current version, or an
-    /// earlier one while the current one held nothing.
+    /// version would leave them unread. So a restore that succeeds has read
+    /// the current version, or an earlier one while the current one held
+    /// nothing.
     ///
     /// The imported sessions count as backed up in that version, and not
     /// as seen used: a history invite
@@ -464,12 +572,8 @@ pub trait CryptoGateway: Send + Sync {
     /// and the sessions imported until then stay. Can be run again; what
     /// this device has is not imported twice.
     ///
-    /// In step 5 of a key rotation (C7 `identity.md`) this comes first,
-    /// then [`Self::reset_key_backup`], whose new version this device
-    /// uploads all its room keys to, these included, and last
-    /// [`Self::delete_other_key_backups`], which waits for that upload.
-    /// Run after the reset, it restores from the new version, and the
-    /// sessions that only the old one held are deleted with it.
+    /// The old key backups of a key rotation are restored by
+    /// [`Self::finish_key_rotation`] instead.
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
         Err(UsirError::unsupported("restore_room_keys_from_backup"))
     }
@@ -479,11 +583,11 @@ pub trait CryptoGateway: Send + Sync {
     /// secret storage under the current default key, opened with
     /// `recovery` (errors as [`Self::recover`]), replacing the old backup
     /// key there. The upload runs in the background, starting with the next
-    /// sync, and goes on after a restart; [`Self::delete_other_key_backups`]
-    /// waits for it. Earlier versions stay on the server until then; their
-    /// room keys reach the new version only through this device, so a key
-    /// rotation first restores them
-    /// ([`Self::restore_room_keys_from_backup`]).
+    /// sync, and goes on after a restart. Earlier versions stay on the
+    /// server; what only they hold reaches the new version only through a
+    /// device that restored it first
+    /// ([`Self::restore_room_keys_from_backup`], or in a key rotation
+    /// [`Self::finish_key_rotation`]).
     ///
     /// First lets the upload to the earlier version catch up: a request of
     /// it that reached the server after the new version would stop this
@@ -492,65 +596,36 @@ pub trait CryptoGateway: Send + Sync {
     /// there yet, which takes as long as their upload: little right after a
     /// sync, all of them when this runs again after a run that started a
     /// version and then failed. That leaves only a sync that ends just
-    /// then.
+    /// then. Then drops the backup keys that other devices sent to this one:
+    /// matrix-sdk would switch to such a key once the server shows its
+    /// version as the current one.
+    ///
+    /// While a key rotation pauses this device (step 5.3) nothing waits to
+    /// be uploaded to the earlier version, and the new one is the only one
+    /// this device uploads to until [`Self::resume_after_key_rotation`]. It
+    /// then fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`], and
+    /// starts nothing, until this device has reset cross-signing: until the
+    /// account's master key is the one of the last
+    /// [`Self::start_cross_signing_reset`] since the pause began and this
+    /// device holds all three private keys. Before that, matrix-sdk would
+    /// hand the new key to devices that whoever has the old seed signed. It
+    /// is not enough that the server shows another master key than before,
+    /// as it can show one of its own, nor that this device holds the private
+    /// keys of that, as an old phone may have handed them over.
     ///
     /// Can be run again after a failure; each run starts another version.
-    /// After a run that succeeded, also when the app restarted since, a key
-    /// rotation goes on with [`Self::delete_other_key_backups`] instead:
-    /// another run would start yet another version and upload everything
-    /// again.
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let _ = recovery;
         Err(UsirError::unsupported("reset_key_backup"))
     }
 
-    /// Deletes from the server every key backup version but the current
-    /// one, with the room keys they hold: in step 5 of a key rotation, after
-    /// [`Self::reset_key_backup`], the versions whose keys secret storage
-    /// held under the old secret. Never deletes the version that is current
-    /// when the call starts.
-    ///
-    /// Needs the key of the current version on this device, so that the
-    /// version that stays is one this device backs up to: fails with
-    /// `NotFound` (`M_NOT_FOUND`) when the account has no key backup, and
-    /// with `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has no
-    /// key or one of another version; nothing is deleted then.
-    ///
-    /// First waits until this device has uploaded every room key it has to
-    /// the current version (the upload that [`Self::reset_key_backup`]
-    /// starts), those restored before the reset included, so that they are
-    /// in the version that stays before the others go. That can take as
-    /// long as the upload, about 100 room keys a request and 100 ms between
-    /// requests. What was uploaded stays; nothing is deleted when the wait
-    /// fails: with `Network` (`USIR_CLIENT_NETWORK`) when an upload fails
-    /// (the SDK gives no cause, so also when the server refused it or the
-    /// store failed), with `Conflict` [`codes::BACKUP_UPLOAD_STOPPED`] when
-    /// this device holds the current key but does not upload to it
-    /// ([`Self::recover`] again or opening the client again resumes the
-    /// upload), and with `Internal` when the upload has not caught up after
-    /// three rounds.
-    ///
-    /// The Matrix API lists no versions. U社's server (Synapse) numbers each
-    /// account's versions 1, 2, 3 and so on and never gives a number twice,
-    /// so this asks for each lower number in turn and deletes the versions
-    /// the server still has. Fails with `Unsupported` after the wait, so
-    /// with the upload done, deleting nothing, when the current version is
-    /// not such a number of at most 1000: the versions of another kind of
-    /// server, or so many that a call would take too long.
-    ///
-    /// No request is retried: one that fails ends the call with its error,
-    /// and what was deleted until then stays deleted. Can be run again, also
-    /// when no other version is left.
-    async fn delete_other_key_backups(&self) -> Result<()> {
-        Err(UsirError::unsupported("delete_other_key_backups"))
-    }
-
     /// The app's secret `name`, decrypted with the first key that
-    /// `recovery` opens of the default and the keys the secret has copies
-    /// under, as in [`Self::recover`] (and with its errors); `None` when it
-    /// is not stored under that key. Names are `org.usir.` and up to 64
-    /// lower-case letters, digits, `.` and `_`, for example
-    /// `org.usir.record_key` (C7 `sealed-record.md`); other names fail with
+    /// `recovery` opens of those the secret has copies under, the default
+    /// first, and `None` when it opens only the default key and there is no
+    /// copy under it; errors as [`Self::recover`]. Names are `org.usir.` and
+    /// up to 64 lower-case letters, digits, `.` and `_`, for example
+    /// `org.usir.record_key` (C7 `sealed-record.md`); other names, and
+    /// `org.usir.key_rotation` ([`Self::key_rotation_chain`]), fail with
     /// `InvalidInput`.
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         let _ = (recovery, name);
@@ -563,33 +638,23 @@ pub trait CryptoGateway: Send + Sync {
     /// text of at most 64 KiB, as Matrix secrets are text: other values
     /// fail with `InvalidInput`. The name is also listed in the account
     /// data `org.usir.secret_names` (`{"names": [...]}`), so that
-    /// [`Self::change_recovery_secret`] on any device re-encrypts it.
+    /// [`Self::change_recovery_secret`] on any device re-encrypts it, and
+    /// [`Self::finish_key_rotation`] removes what is left under an old key.
+    ///
+    /// While a key rotation pauses this device, fails with `Unavailable`
+    /// [`codes::KEY_ROTATION_UNDER_WAY`] until cross-signing is reset, as
+    /// [`Self::reset_key_backup`] does.
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
         let _ = (recovery, name, value);
         Err(UsirError::unsupported("set_secret"))
     }
 
-    /// Like [`Self::set_secret`], but under the key that `recovery` opens
-    /// of the default and the keys that secrets have copies under, as in
-    /// [`Self::secret`]: the only copy of the secret is then under that
-    /// key. For the steps of a key rotation between
-    /// [`Self::add_recovery_key`] and [`Self::set_default_recovery_key`],
-    /// when a secret must not go under the old default key (C7
-    /// `identity.md`, `org.usir.identity_chain`); [`Self::set_secret`] takes
-    /// the default key only, so that a secret never goes back under an old
-    /// key once the new one is the default.
-    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
-        let _ = (recovery, name, value);
-        Err(UsirError::unsupported("set_secret_under"))
-    }
-
     /// The account's private master cross-signing key from secret storage,
     /// for signing the identity declaration (C7 `identity.md`): the value of
     /// `m.cross_signing.master`, the 32-byte seed of the key in unpadded
-    /// standard base64, decrypted with the first key that `recovery` opens
-    /// of the default and the keys the secret has copies under, as in
-    /// [`Self::secret`] (and with its errors). `None` when it is not stored
-    /// under that key. Fails with `Conflict`
+    /// standard base64, decrypted as in [`Self::secret`] (and with its
+    /// errors). `None` when it is not stored under a key that `recovery`
+    /// opens. Fails with `Conflict`
     /// [`codes::CROSS_SIGNING_MISMATCH`] when it is not the account's
     /// current master key on the server. Wipe it after use; never log it.
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
@@ -597,102 +662,282 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("cross_signing_master_secret"))
     }
 
-    /// Step 2 of a key rotation (C7 `identity.md`): adds a key made from
-    /// `new` to secret storage, or takes the one `new` already opens, and
-    /// stores under it a copy of every secret (the private cross-signing
-    /// keys, the backup key and the app's own secrets) next to the copies
-    /// they have. The values come from this device when it holds the
-    /// current ones, otherwise from secret storage opened with `current`
-    /// (errors as [`Self::recover`]). The default key and the other copies
-    /// stay as they are, so `current` still opens everything, and so does
-    /// `new` from now on ([`Self::recover`] and [`Self::secret`] find the key
-    /// that the copies name).
+    /// Step 2 of a key rotation (C7 `identity.md`): makes a key from `new`
+    /// and writes a single secret under it, the transition secret
+    /// `org.usir.key_rotation`. It holds `chain`, the rotation statements from
+    /// the root key to the new key, and the private keys of the key backups
+    /// from before the rotation. Nothing changes under the current keys, and
+    /// the default key stays, so `current` still opens everything.
     ///
-    /// Can be run again with the same arguments after a failure, also after
-    /// later steps: `current` may then open an earlier key that a secret
-    /// still uses, or none when the key of `new` already holds everything.
-    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
-        let _ = (current, new);
-        Err(UsirError::unsupported("add_recovery_key"))
+    /// The backup keys come from this device and from what `current` opens:
+    /// the key of the server's current version, a key this device still has
+    /// of another version, and those in the transition secret of an earlier
+    /// rotation that did not get to its end. When `current` opens nothing,
+    /// what it would have opened counts as not found.
+    /// [`KeyRotationPrepared`] says what could not be taken along.
+    ///
+    /// Reads back the description of a new key and the secret, and writes
+    /// the secret once more when the server shows something else.
+    ///
+    /// Fails with `InvalidInput` when `chain` is not a canonical JSON array
+    /// of at least one statement (the statements are not checked), and when
+    /// `new` opens the default key; with `Unsupported`
+    /// [`codes::KEY_ROTATION_NEWER`] when the key that `new` opens holds the
+    /// transition secret of a newer app; and with `Unavailable`
+    /// [`codes::SECRET_NOT_KEPT`] when the server does not show what was
+    /// written. Can be run again with the same arguments: it then takes the
+    /// key that `new` opens and keeps the backup keys in its transition
+    /// secret.
+    async fn prepare_key_rotation(
+        &self,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+        chain: &canonical_json::Value,
+    ) -> Result<KeyRotationPrepared> {
+        let _ = (current, new, chain);
+        Err(UsirError::unsupported("prepare_key_rotation"))
     }
 
-    /// Step 4 of a key rotation: makes the key that `new` opens the default.
-    /// The copies under other keys stay; [`Self::remove_other_recovery_keys`]
-    /// removes them.
+    /// The rotation chain in the transition secret, read with a key that
+    /// `recovery` opens: for a phone restored with the new mnemonic, which has
+    /// no chain of its own yet, and for a look at what a rotation left before
+    /// another one starts. Never hands out the backup keys there. Errors as
+    /// [`Self::secret`].
+    async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        let _ = recovery;
+        Err(UsirError::unsupported("key_rotation_chain"))
+    }
+
+    /// Step 3 of a key rotation, before it is submitted: holds back what
+    /// would give whoever has the old seed more than they have already, until
+    /// [`Self::resume_after_key_rotation`].
+    ///
+    /// - Room keys go to no key backup but the one that
+    ///   [`Self::reset_key_backup`] starts during the pause.
+    /// - Messages in encrypted rooms are not sent and fail with `Unavailable`
+    ///   [`codes::KEY_ROTATION_UNDER_WAY`]: the room keys would also go to
+    ///   devices that the old self-signing key signed.
+    /// - [`PeerCrossSigning::verified`] is false.
+    /// - Other devices of the account that ask for a room key get none.
+    /// - Backup keys that other devices of the account send are not taken.
+    /// - [`Self::enable_recovery`] and [`Self::change_recovery_secret`] fail.
+    ///   So do [`Self::reset_key_backup`] and [`Self::set_secret`] until the
+    ///   account has the master key of the last
+    ///   [`Self::start_cross_signing_reset`] on this device since the pause
+    ///   began and this device holds its private keys: any other identity
+    ///   may be the server's doing.
+    ///
+    /// Then waits for the upload to the old key backup that is under way, if
+    /// there is one: until it ends, whether or not it succeeds, but at most
+    /// 10 seconds. Its room keys are from before the pause, and a server that
+    /// never answers must not hold up the rotation. Asks the server nothing
+    /// itself.
+    ///
+    /// The pause outlives restarts: a rotation whose answer was lost may have
+    /// succeeded. The client keeps it and heeds it before anything else when
+    /// the session is restored. An app that starts and has no rotation under
+    /// way resumes. Can be run again during the pause; what was reset and
+    /// started since stays noted. A phone restored with the new mnemonic
+    /// halfway through a rotation has nothing old to hold back and needs no
+    /// pause.
+    async fn pause_for_key_rotation(&self) -> Result<()> {
+        Err(UsirError::unsupported("pause_for_key_rotation"))
+    }
+
+    /// Ends the pause of [`Self::pause_for_key_rotation`]: in step 5.4, once
+    /// the new identity declaration is published, and when the server refused
+    /// the rotation. Does nothing without a pause.
+    async fn resume_after_key_rotation(&self) -> Result<()> {
+        Err(UsirError::unsupported("resume_after_key_rotation"))
+    }
+
+    /// Whether a key rotation pauses this device, also since before a
+    /// restart.
+    fn paused_for_key_rotation(&self) -> Result<bool> {
+        Err(UsirError::unsupported("paused_for_key_rotation"))
+    }
+
+    /// Gives up a key rotation before the server took it: ends the pause
+    /// ([`Self::resume_after_key_rotation`]), deletes the transition secret
+    /// under the key that `new` opens and empties the description of that
+    /// key. The rest was never touched.
+    ///
+    /// Fails with `InvalidInput`, and changes nothing, when `new` opens the
+    /// default key: the rotation is past step 4 then. When `new` opens no
+    /// key, only the pause ends. Can be run again.
+    async fn abandon_key_rotation(&self, new: &RecoverySecret) -> Result<()> {
+        let _ = new;
+        Err(UsirError::unsupported("abandon_key_rotation"))
+    }
+
+    /// Step 4 of a key rotation: makes the key that `new` opens the default,
+    /// although nothing is under it yet but the transition secret. What is
+    /// under other keys stays there until [`Self::finish_key_rotation`].
     ///
     /// Fails with `InvalidInput` [`codes::RECOVERY_SECRET_WRONG`] when `new`
-    /// opens none of the keys that the secrets have copies under (and
-    /// [`codes::RECOVERY_KEY_MALFORMED`], [`codes::RECOVERY_PARAMS_REJECTED`]
-    /// as in [`Self::recover`]), and with `Conflict`
-    /// [`codes::RECOVERY_INCOMPLETE`] when a secret that the current default
-    /// key holds has no copy under the key of `new` that `new` decrypts:
-    /// nothing changes then. Can be run again.
+    /// opens none of the keys that a secret has a copy under, and otherwise as
+    /// [`Self::recover`] does for want of a key: nothing changes then. Can be
+    /// run again.
     async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
         let _ = new;
         Err(UsirError::unsupported("set_default_recovery_key"))
     }
 
-    /// The last change of a key rotation: every secret that has a copy under
-    /// the default key that `recovery` decrypts loses its copies under other
-    /// keys, and the keys that no secret has a copy under any more get their
-    /// description emptied (`{}`). A secret without a copy under the default
-    /// key keeps its copies, and their keys their descriptions: nothing is
-    /// lost.
-    ///
-    /// `recovery` has to open the default key itself, not an earlier one
-    /// (`InvalidInput` [`codes::RECOVERY_SECRET_WRONG`] otherwise; other
-    /// errors as [`Self::recover`]). Can be run again.
-    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
-        let _ = recovery;
-        Err(UsirError::unsupported("remove_other_recovery_keys"))
+    /// Makes the key that `secret` opens the default, or when it opens none, a
+    /// new key made from it: for a phone that logged in with the account's
+    /// current mnemonic, while [`Self::recover`] finds no key that it opens
+    /// (C7 `identity.md`, "恢复"), as there never was one or the server does
+    /// not show it. A new key holds nothing: step 5 of a key rotation comes
+    /// next, from the reset of cross-signing on. Can be run again.
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+        let _ = secret;
+        Err(UsirError::unsupported("create_default_recovery_key"))
     }
 
-    /// Makes new cross-signing keys for the account, with a new master key,
-    /// and uploads them: the account's identity changes, which its contacts
-    /// see. Needs none of the current private keys, so it also helps a
-    /// device that cannot recover them.
+    /// Makes new cross-signing keys for the account in this client's memory
+    /// and answers their master key. Nothing else changes yet: not the
+    /// server, and not the private keys this device holds. Needs none of the
+    /// current private keys, so it also helps a device that cannot recover
+    /// them.
     ///
-    /// Answers [`CrossSigningReset::Done`] when the server took the keys
-    /// without a second verification (an account without cross-signing),
-    /// and [`CrossSigningReset::NeedsReauth`] when it asks for one; the new
-    /// keys then wait in this client's memory for
-    /// [`Self::finish_cross_signing_reset`]. They are lost when the app
-    /// stops, and replaced by another call, which starts over with other
-    /// keys and another UIA session. Fails with `Unsupported` when the
-    /// server asks for a verification other than the single stage
-    /// `org.usir.reauth` (a server that is not a U社 one).
+    /// Store the master key before going on. After a restart half-way, the
+    /// reset is done when that is the account's master key and this device
+    /// holds its private keys ([`Self::own_cross_signing`]); go on with
+    /// [`Self::store_cross_signing_keys`] then, and start over in every other
+    /// case. Nothing less will do: a server can show any master key, and
+    /// another device can send the private keys of the old one.
     ///
-    /// Once the new keys are uploaded, the other devices of the account
-    /// hold keys that are no longer the account's and lose their
-    /// signature ([`OwnCrossSigning::has_private_keys`] and
-    /// [`OwnCrossSigning::device_signed`] are false there), and secret
-    /// storage still holds the old private keys: [`Self::enable_recovery`]
-    /// stores the new ones, under the default key when its secret opens it.
-    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+    /// The keys wait for [`Self::submit_cross_signing_reset`]. They are lost
+    /// when the app stops, and another call replaces them.
+    async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         Err(UsirError::unsupported("start_cross_signing_reset"))
     }
 
-    /// Uploads the keys of the last [`Self::start_cross_signing_reset`] with
-    /// the credential of a second verification for its UIA session, then
-    /// signs this device with them.
+    /// Uploads the keys of the last [`Self::start_cross_signing_reset`]: the
+    /// account's identity changes, which its contacts see.
+    ///
+    /// Answers [`CrossSigningReset::Done`] when the server took the keys, and
+    /// [`CrossSigningReset::NeedsReauth`] when it asks for a second
+    /// verification first; the keys then go on waiting, for
+    /// [`Self::finish_cross_signing_reset`] or for another call of this,
+    /// which starts another UIA session. When the answer to an upload was
+    /// lost, this uploads the same keys again. Fails with `Conflict`
+    /// [`codes::CROSS_SIGNING_RESET_NOT_STARTED`] when no keys wait, and with
+    /// `Unsupported` when the server asks for a verification other than the
+    /// single stage `org.usir.reauth` (a server that is not a U社 one).
+    ///
+    /// Once the server has taken the keys, this device takes them as its own
+    /// and signs itself. Right before that, and once more right after, it
+    /// forgets which of the account's other devices were trusted on this
+    /// device alone, and it drops the backup keys that other devices sent it
+    /// (C7 `identity.md`, "换私钥时清掉以前的信任"); otherwise matrix-sdk would
+    /// hand the new private keys to an old phone that was verified once. A
+    /// reset that the server refuses changes none of that. The other devices
+    /// of the account now hold keys that are no longer the account's, and
+    /// lose their signature ([`OwnCrossSigning::has_private_keys`] and
+    /// [`OwnCrossSigning::device_signed`] are false there). Secret storage
+    /// still has the old private keys until
+    /// [`Self::store_cross_signing_keys`].
+    async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        Err(UsirError::unsupported("submit_cross_signing_reset"))
+    }
+
+    /// Uploads the keys as [`Self::submit_cross_signing_reset`] does, with the
+    /// credential of the second verification for its UIA session.
     ///
     /// Fails with `Conflict` [`codes::CROSS_SIGNING_RESET_NOT_STARTED`]
-    /// when no reset waits (none started, finished already, or started
-    /// before the app stopped), and with `Forbidden`
+    /// when no keys wait for a second verification (none submitted, finished
+    /// already, or started before the app stopped), and with `Forbidden`
     /// [`codes::REAUTH_REFUSED`] when the server refuses the credential
     /// (expired, used, or of another account or session): the new keys keep
     /// waiting, and another second verification for the same UIA session
-    /// gives a credential to try again with.
+    /// gives a credential to try again with. When the answer is lost, submit
+    /// again.
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
         let _ = credential;
         Err(UsirError::unsupported("finish_cross_signing_reset"))
     }
 
-    /// Step 6 of a key rotation: drops this device's outbound Megolm
-    /// session of every room, so that its next message in a room starts a
-    /// new session, which only the room's current key rule hands out.
+    /// Stores the three private cross-signing keys this device holds under
+    /// the default key, opened with `recovery` (errors as [`Self::recover`]).
+    /// Nothing else is stored, above all not the key of the key backup, which
+    /// is still the old one at this point of a key rotation. Copies under
+    /// other keys stay, so that [`Self::finish_key_rotation`] finds the old
+    /// key by them. Also signs this device when a stop right after the
+    /// upload left it unsigned.
+    ///
+    /// `master_key` is what [`Self::start_cross_signing_reset`] answered:
+    /// fails with `Conflict` [`codes::CROSS_SIGNING_MISMATCH`] when the
+    /// server shows another master key for the account, and with
+    /// [`codes::CROSS_SIGNING_KEYS_MISSING`] when this device does not hold
+    /// its private keys, and stores nothing then. Can be run again.
+    async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        let _ = (recovery, master_key);
+        Err(UsirError::unsupported("store_cross_signing_keys"))
+    }
+
+    /// Drops this device's outbound Megolm session of every room, so that its
+    /// next message in a room starts a new session, which only the room's
+    /// current key rule hands out. In step 5.2 of a key rotation, because
+    /// the sessions until then also went to devices that the old
+    /// self-signing key signed, and into the old key backup.
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         Err(UsirError::unsupported("discard_outbound_room_keys"))
+    }
+
+    /// The end of a key rotation (5.6 and 5.7 of C7 `identity.md`), once all
+    /// that is new is in place:
+    ///
+    /// 1. restores the room keys of the key backups that the transition
+    ///    secret lists, of the rooms that
+    ///    [`Self::restore_room_keys_from_backup`] restores;
+    /// 2. waits until this device has uploaded every room key it has to the
+    ///    current version of the key backup, and reads the restored ones
+    ///    back from there: each starts at the same message or earlier;
+    /// 3. deletes from the server the versions it restored, and no other;
+    /// 4. removes the copies that secrets have under other keys than the
+    ///    default, also when they have none under the default, and empties
+    ///    the descriptions of those keys;
+    /// 5. deletes the transition secret.
+    ///
+    /// Answers what became of the old key backups. Their keys only download:
+    /// nothing is uploaded to the old versions, and this device does not keep
+    /// the keys. A transition secret that a newer app wrote stays with the
+    /// versions it lists, and the rest is done all the same. When the
+    /// transition secret is missing or damaged, the older versions stay.
+    ///
+    /// Checks first, and changes nothing unless all of this holds:
+    /// - `recovery` opens the default key itself, not only an earlier one
+    ///   (`InvalidInput` [`codes::RECOVERY_SECRET_WRONG`]; other errors as
+    ///   [`Self::recover`]);
+    /// - this device holds the account's current private cross-signing keys
+    ///   (`Conflict` [`codes::CROSS_SIGNING_KEYS_MISSING`]) and the key of
+    ///   the current key backup version, and that version is not one of the
+    ///   old ones ([`codes::BACKUP_KEY_MISSING`], or `NotFound`
+    ///   (`M_NOT_FOUND`) without a key backup):
+    ///   [`Self::reset_key_backup`] first;
+    /// - the default key holds the same (`Conflict`
+    ///   [`codes::RECOVERY_INCOMPLETE`]): the old copies are about to go;
+    /// - when there is something to restore, this device has completed a sync
+    ///   (`Conflict` [`codes::NOT_SYNCED`]).
+    ///
+    /// The upload can take a while, about 100 room keys a request and 100 ms
+    /// between requests. What was uploaded and restored stays when it fails,
+    /// and nothing is deleted: with `Network` (`USIR_CLIENT_NETWORK`) when
+    /// an upload fails (the SDK gives no cause, so also when the server
+    /// refused it or the store failed), with `Conflict`
+    /// [`codes::BACKUP_UPLOAD_STOPPED`] when this device holds the current
+    /// key but does not upload to it ([`Self::recover`] again or opening the
+    /// client again resumes the upload), with `Internal` when the upload has
+    /// not caught up after three rounds, and with `Unavailable`
+    /// [`codes::SECRET_NOT_KEPT`] when the server took the restored room keys
+    /// twice and still does not show them all.
+    ///
+    /// No request is retried: one that fails ends the call with its error.
+    /// Can be run again, also after it succeeded.
+    async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
+        let _ = recovery;
+        Err(UsirError::unsupported("finish_key_rotation"))
     }
 }
 
@@ -703,7 +948,8 @@ pub const SECRET_NAMES_EVENT_TYPE: &str = "org.usir.secret_names";
 /// The prefix of the app's own secret names.
 pub const SECRET_NAME_PREFIX: &str = "org.usir.";
 
-/// Whether `name` is a valid name for one of the app's own secrets.
+/// Whether `name` is a valid name for one of the app's own secrets. The
+/// transition secret of a key rotation is not one of them.
 pub fn is_secret_name(name: &str) -> bool {
     name.strip_prefix(SECRET_NAME_PREFIX).is_some_and(|rest| {
         !rest.is_empty()
@@ -711,7 +957,7 @@ pub fn is_secret_name(name: &str) -> bool {
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_')
-    }) && name != SECRET_NAMES_EVENT_TYPE
+    }) && ![SECRET_NAMES_EVENT_TYPE, KEY_ROTATION_SECRET].contains(&name)
 }
 
 #[cfg(test)]
@@ -755,6 +1001,7 @@ mod tests {
             "org.usir.Record",
             "org.usir.record-key",
             "org.usir.secret_names",
+            "org.usir.key_rotation",
             &format!("org.usir.{}", "a".repeat(65)),
         ] {
             assert!(!is_secret_name(name), "{name}");
