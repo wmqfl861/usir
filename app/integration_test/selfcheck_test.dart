@@ -51,6 +51,7 @@ void main() {
       await core.sessionState().first,
       const SessionState(phase: SessionPhase.signedOut),
     );
-    core.dispose();
+    // Stays open, as in the app: from now on it hears of every change of the
+    // network.
   });
 }
