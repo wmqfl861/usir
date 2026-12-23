@@ -8,8 +8,8 @@ app declares it before uploading and the module counts the declarations.
   operator's list of a community's files, ``/_usir/admin/v1/communities/{id}/media``.
 - ``uploads``: Synapse's upload callbacks: declared sizes, the system category.
 - ``deletions``: a file goes when the message it was sent with is deleted.
-- ``expiry``: unconfirmed claims, files that go with their messages, system files, and
-  the claims of communities this server no longer holds.
+- ``expiry``: unconfirmed claims, files that go with their messages, system files, the
+  pictures of deleted accounts, and the claims of communities this server no longer holds.
 - ``store``: the tables (``migrations/``, prefix ``usir_media_``).
 
 ``setup`` returns the ``Media``; ``UsirModule`` calls its ``start``.
@@ -203,7 +203,11 @@ class Media:
         ctx.api.register_spam_checker_callbacks(
             check_media_file_for_spam=self.uploads.check_media_file_for_spam
         )
-        ctx.api.register_third_party_rules_callbacks(on_new_event=self.deletions.on_new_event)
+        ctx.api.register_third_party_rules_callbacks(
+            on_new_event=self.deletions.on_new_event,
+            on_user_deactivation_status_changed=self.on_user_deactivation_status_changed,
+        )
+        ctx.hooks.account_deactivated.register(OWNER, self.account_deactivated)
         ctx.hooks.community_dissolved.register(OWNER, self.community_dissolved)
         ctx.hooks.media_deleted.register(OWNER, self.media_deleted)
 
@@ -234,6 +238,22 @@ class Media:
                 stats.deleted,
             )
         return stats
+
+    async def on_user_deactivation_status_changed(
+        self, user_id: str, deactivated: bool, by_admin: bool
+    ) -> None:
+        """Synapse's callback, when the owner deletes the account and when the operator does."""
+        if deactivated:
+            await self.account_deactivated(user_id)
+
+    async def account_deactivated(self, user_id: str) -> None:
+        """An account is gone: its pictures count as not confirmed from then on, so that the
+        next runs delete them like an upload that was given up, within a day. The files it
+        sent stay with their messages. ``auth`` says so once more for a deletion that a stop
+        interrupted."""
+        pictures = await self.store.unconfirm_pictures(user_id)
+        if pictures:
+            logger.info("the %d pictures of a deleted account go within a day", pictures)
 
     async def media_deleted(self, server_name: str, media_id: str) -> None:
         """Governance deleted a file of this server: its claim goes and the quota is free."""

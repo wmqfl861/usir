@@ -7,11 +7,14 @@
   upload are purged here: upload time plus the channel's retention on this server (the
   days its ``m.room.retention`` states, tightened to ``community.retention_max_days``,
   the same rule as ``retention.policy``), or when the channel is deleted here with all
-  its messages. A DM file goes after ``retention.dm_days``. Files of group files,
-  announcements, community pictures and profiles do not expire.
+  its messages. A DM file goes after ``retention.dm_days``. Group files, the files of
+  announcements and pictures (of a community, of a member there, of a profile) do not
+  expire.
 - A system-category file goes ``media.system_days`` after its upload.
 - A file goes when the message it was sent with is deleted, at once or, when that went
   unnoticed, with one of the next runs (``deletions``).
+- The pictures of a deleted account, in its profile and in single communities, count as
+  not confirmed from then on, and go like those of the first point.
 - Every claim of a community that was dissolved is released as soon as this server knows
   (the ``community_dissolved`` hook: ``community`` for one of this server, ``retention``
   for another server's), and so is every claim of one that this server no longer holds:

@@ -7,7 +7,7 @@ is asked for uploads to a reserved address, a refused file is answered with 400 
 can be uploaded again, a file deleted through the admin API is gone, and the
 confirmation reads the event (an unknown one, one of another room, a deleted one) and
 the profile the way Synapse shows them. A redaction reaches ``on_new_event`` once Synapse
-shows its message as deleted.
+shows its message as deleted, and the module is told when an account is deactivated.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from wp2_synapse import wait_for as wait
 
 pytestmark = pytest.mark.integration
 
+#: What ``declare`` changes for the picture of the account's profile.
+PROFILE = {"kind": "profile", "community": None, "channel_key": None}
 TUNABLES = {
     "media.claim_ttl_s": 5,
     "media.expiry_interval_s": 5,
@@ -35,7 +37,10 @@ TUNABLES = {
 @pytest.fixture(scope="module")
 def synapse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Synapse]:
     with running(
-        tmp_path_factory.mktemp("synapse-media"), tunables=TUNABLES, resources=("client", "media")
+        tmp_path_factory.mktemp("synapse-media"),
+        tunables=TUNABLES,
+        resources=("client", "media"),
+        probes=("deactivations.Deactivations",),
     ) as srv:
         yield srv
 
@@ -183,17 +188,20 @@ def test_a_deleted_message_takes_its_file_with_it(synapse: Synapse) -> None:
     wait("the quota to come back", lambda: True if used(poster, space_id) == (0, 0) else None)
 
 
-def test_pictures_are_confirmed_by_the_spaces_avatar_and_the_profile(synapse: Synapse) -> None:
+def test_pictures_are_confirmed_by_the_event_that_shows_them_and_the_profile(
+    synapse: Synapse,
+) -> None:
     owner = login(synapse, "painter")
     space_id, _ = create(owner)
-    picture, portrait = reserve(owner), reserve(owner)
+    picture, portrait, own = reserve(owner), reserve(owner), reserve(owner)
     status, community = declare(owner, space_id, picture, 3, channel_key=None)
     assert status == 200, community
-    body = {"v": 1, "mxc_uri": portrait, "kind": "profile", "size": 3}
-    status, profile = owner.call("POST", "/_usir/client/v1/media/declare", body)
+    status, member = declare(owner, space_id, own, 3, kind="member", channel_key=None)
+    assert status == 200, member
+    status, profile = declare(owner, space_id, portrait, 3, **PROFILE)
     assert status == 200, profile
-    assert upload(owner, picture, b"abc") == 200
-    assert upload(owner, portrait, b"xyz") == 200
+    for mxc, data in ((picture, b"abc"), (own, b"own"), (portrait, b"xyz")):
+        assert upload(owner, mxc, data) == 200
 
     status, renamed = owner.put_state(space_id, "m.room.name", "", {"name": "画室"})
     assert status == 200, renamed
@@ -204,12 +212,50 @@ def test_pictures_are_confirmed_by_the_spaces_avatar_and_the_profile(synapse: Sy
     status, body = confirm(owner, community["claim_id"], room_id=space_id, **avatar)
     assert status == 200, body
 
+    # How the owner is shown in this community only, until their profile changes: then
+    # Synapse writes the picture of the profile into every room.
+    shown = {"membership": "join", "displayname": "画家", "avatar_url": own}
+    status, sent = owner.put_state(space_id, "m.room.member", owner.user_id, shown)
+    assert status == 200, sent
     status, body = confirm(owner, profile["claim_id"])
     assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
     path = f"/_matrix/client/v3/profile/{q(owner.user_id)}/avatar_url"
     assert owner.call("PUT", path, {"avatar_url": portrait})[0] == 200
     status, body = confirm(owner, profile["claim_id"])
     assert status == 200, body
+
+    def in_the_space() -> Any:
+        return owner.state(space_id)["m.room.member", owner.user_id]["content"].get("avatar_url")
+
+    wait("the profile's picture in the space", lambda: in_the_space() == portrait or None)
+    status, body = confirm(owner, member["claim_id"], room_id=space_id, **avatar)
+    assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
+    status, body = confirm(owner, member["claim_id"], room_id=space_id, **sent)
+    assert status == 200, body
+
+
+def test_the_pictures_of_a_deleted_account_go_with_it(synapse: Synapse) -> None:
+    owner, user = login(synapse, "keeper"), login(synapse, "leaver")
+    space_id, _ = create(owner)
+    assert user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+    portrait, own = reserve(user), reserve(user)
+    claims = [
+        declare(user, space_id, portrait, 3, **PROFILE)[1]["claim_id"],
+        declare(user, space_id, own, 3, kind="member", channel_key=None)[1]["claim_id"],
+    ]
+    assert upload(user, portrait, b"xyz") == upload(user, own, b"own") == 200
+    path = f"/_matrix/client/v3/profile/{q(user.user_id)}/avatar_url"
+    assert user.call("PUT", path, {"avatar_url": portrait})[0] == 200
+    shown = {"membership": "join", "avatar_url": own}
+    status, sent = user.put_state(space_id, "m.room.member", user.user_id, shown)
+    assert status == 200, sent
+    assert confirm(user, claims[0])[0] == 200
+    assert confirm(user, claims[1], room_id=space_id, **sent)[0] == 200
+    assert used(user, space_id) == (6, 3)
+    assert synapse.request("POST", "/_test/deactivate", {"user_id": user.user_id})[0] == 200
+    for mxc in (portrait, own):
+        wait("a picture to go", lambda m=mxc: True if download(owner, m) == 404 else None)
+    wait("the quota to come back", lambda: True if used(owner, space_id)[1] == 0 else None)
 
 
 def test_someone_elses_address_cannot_be_declared(synapse: Synapse) -> None:

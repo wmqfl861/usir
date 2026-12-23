@@ -5,6 +5,7 @@
 /// are in `features/common/`.
 library;
 
+export 'app_mark.dart';
 export 'avatar.dart';
 export 'badge.dart';
 export 'buttons.dart';

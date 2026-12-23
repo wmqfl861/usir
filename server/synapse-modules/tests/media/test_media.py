@@ -31,6 +31,7 @@ from usir_synapse.common.usage import refuse
 from usir_synapse.community import events as ev
 from usir_synapse.media import Media
 from usir_synapse.media.claims import _UserLocks
+from usir_synapse.media.expiry import ExpiryStats
 from usir_synapse.media.store import Usage
 
 DAY = 1000
@@ -91,8 +92,9 @@ class Community:
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"v": 1, "mxc_uri": f"mxc://{HS1}/{media_id}", "kind": kind}
         body["size"] = size
-        if kind == "community":
+        if kind in ("community", "member"):
             body["community"] = {"space_id": self.space}
+        if kind == "community":
             if "channel_key" not in fields:
                 fields["channel_key"] = "general"
             if fields["channel_key"] is None:
@@ -130,6 +132,31 @@ class Community:
         return self.post(
             "/media/confirm", user_id, claim_id=claim_id, room_id=room_id, event_id=event_id
         )
+
+    def show(self, user_id: str, room_id: str, url: str | None) -> str:
+        """The app writes the name and picture of the member in one room; the event's ID."""
+        content = {"displayname": "书虫", **({"avatar_url": url} if url is not None else {})}
+        api = self.server.api
+        sent = resolve(api.update_room_membership(user_id, user_id, room_id, "join", content))
+        return str(sent.event_id)
+
+    def own_picture(self, user_id: str, tmp_path: Path) -> File:
+        """A picture of 100 bytes that the member shows in this community only."""
+        media_id = self.reserve(user_id)
+        claim_id = self.declare(user_id, media_id, 100, kind="member")["claim_id"]
+        assert upload(self.server, user_id, media_id, 100, tmp_path) is NOT_SPAM
+        event_id = self.show(user_id, self.space, f"mxc://{HS1}/{media_id}")
+        self.confirm(user_id, claim_id, self.space, event_id)
+        return File(media_id, claim_id, self.space, event_id)
+
+    def profile_picture(self, user_id: str, tmp_path: Path) -> str:
+        """A picture of 100 bytes in the account's profile; its media ID."""
+        media_id = self.reserve(user_id)
+        claim_id = self.declare(user_id, media_id, 100, kind="profile")["claim_id"]
+        assert upload(self.server, user_id, media_id, 100, tmp_path) is NOT_SPAM
+        self.server.api.profiles[user_id] = {"avatar_url": f"mxc://{HS1}/{media_id}"}
+        self.post("/media/confirm", user_id, claim_id=claim_id)
+        return media_id
 
     def post_file(self, user_id: str, tmp_path: Path, *, channel_key: str = "files") -> File:
         """A file of 100 bytes declared, uploaded, sent and confirmed."""
@@ -292,6 +319,36 @@ def test_a_community_picture_is_confirmed_by_the_spaces_avatar(
     assert claim_of(c.server, media_id).state == "confirmed"
 
 
+def test_a_members_picture_is_confirmed_by_their_member_event_in_the_space(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    picture, other = c.reserve(ANN), c.reserve(ANN)
+    claim = c.declare(ANN, picture, 100, kind="member")["claim_id"]
+    upload(c.server, ANN, picture, 100, tmp_path)
+    url = f"mxc://{HS1}/{picture}"
+    named = {"type": "m.room.name", "room_id": c.space, "sender": ANN, "state_key": ""}
+    content = {"name": "读书会", "membership": "join", "avatar_url": url}
+    api = c.server.api
+    renamed = resolve(api.create_and_send_event_into_room({**named, "content": content})).event_id
+    general = c.rooms["general"]
+    for room_id, event_id in (
+        (c.space, renamed),  # not a member event
+        (c.space, c.show(BOB, c.space, url)),  # somebody else's
+        (c.space, c.show(ANN, c.space, None)),  # without a picture
+        (c.space, c.show(ANN, c.space, f"mxc://{HS1}/{other}")),  # with another one
+        (general, c.show(ANN, general, url)),  # in a channel
+    ):
+        with pytest.raises(SynapseError) as raised:
+            c.confirm(ANN, claim, room_id, event_id)
+        assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    shown = c.show(ANN, c.space, url)
+    c.show(ANN, c.space, None)  # the profile changed: Synapse writes it over the picture
+    c.confirm(ANN, claim, c.space, shown)
+    confirmed = claim_of(c.server, picture)
+    assert (confirmed.state, confirmed.event_id) == ("confirmed", shown)
+
+
 def test_a_profile_picture_is_confirmed_by_the_profile(
     community: Community, tmp_path: Path
 ) -> None:
@@ -331,6 +388,7 @@ def test_the_address_must_be_this_accounts_reservation_without_a_file(
     c.declare(BOB, mine, 10)
     assert c.refused(BOB, mine, 11).errcode == "USIR_MEDIA_ADDRESS_INVALID"
     assert c.refused(BOB, mine, 10, channel_key="files").errcode == "USIR_MEDIA_ADDRESS_INVALID"
+    assert c.refused(BOB, mine, 10, kind="member").errcode == "USIR_MEDIA_ADDRESS_INVALID"
 
 
 @pytest.mark.parametrize(
@@ -344,6 +402,7 @@ def test_the_address_must_be_this_accounts_reservation_without_a_file(
         {"media_type": "x" * 256},
         {"kind": "system"},
         {"kind": "dm", "community": {"space_id": "!s"}},
+        {"kind": "member"},  # with a channel_key
         {"community": None},
         {"community": {"space_id": "!s\n"}},
         {"channel_key": "General"},
@@ -364,6 +423,23 @@ def test_malformed_declarations_get_400(community: Community, fields: dict[str, 
     with pytest.raises(SynapseError) as raised:
         post("/media/declare", {**body, **fields}, community.tokens[ANN])
     assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+
+
+def test_a_declaration_names_the_community_if_its_kind_has_one(community: Community) -> None:
+    c = community
+    body = {"v": 1, "mxc_uri": f"mxc://{HS1}/{c.reserve(BOB)}", "size": 100}
+    where = {"community": {"space_id": c.space}}
+    for fields in (
+        {"kind": "community"},
+        {"kind": "member"},
+        {"kind": "dm", **where},
+        {"kind": "profile", **where},
+        {"kind": "profile", "channel_key": "general"},
+    ):
+        with pytest.raises(SynapseError) as raised:
+            c.server.post("/media/declare", {**body, **fields}, c.tokens[BOB])
+        assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    assert claim_of(c.server, "m1") is None
 
 
 def test_the_usage_check_is_asked_before_a_file_is_declared(community: Community) -> None:
@@ -427,6 +503,27 @@ def test_only_who_may_post_there_declares(community: Community) -> None:
     c.tokens[f"@dan:{HS1}"] = c.server.api.login("dan")
     refused = c.refused(f"@dan:{HS1}", c.reserve(f"@dan:{HS1}"), 10)
     assert refused.errcode == "USIR_MEDIA_NOT_ALLOWED"  # not a member
+
+
+def test_whoever_is_in_the_community_may_have_a_picture_there(community: Community) -> None:
+    c = community
+    c.declare(ANN, c.reserve(ANN), 10, kind="member")
+    api = c.server.api
+    mute = {"type": ev.MUTE, "sender": ANN, "state_key": ev.mute_state_key(BOB)}
+    until = {"v": 1, "until_ts": api.clock.now_ms + 3_600_000}
+    resolve(api.create_and_send_event_into_room({**mute, "room_id": c.space, "content": until}))
+    c.server.settle()
+    assert c.refused(BOB, c.reserve(BOB), 10).errcode == "USIR_MEDIA_NOT_ALLOWED"
+    c.declare(BOB, c.reserve(BOB), 10, kind="member")
+    assert usage(c, BOB) == (10, 20)
+    dan = f"@dan:{HS1}"
+    c.tokens[dan] = api.login("dan")
+    assert c.refused(dan, c.reserve(dan), 10, kind="member").errcode == "USIR_MEDIA_NOT_ALLOWED"
+    channel = {"space_id": c.rooms["general"]}
+    refused = c.refused(BOB, c.reserve(BOB), 10, kind="member", community=channel)
+    assert refused.errcode == "USIR_MEDIA_NOT_ALLOWED"  # in it, but not a community
+    resolve(api.update_room_membership(BOB, BOB, c.space, "leave"))
+    assert c.refused(BOB, c.reserve(BOB), 10, kind="member").errcode == "USIR_MEDIA_NOT_ALLOWED"
 
 
 def test_declarations_that_waited_go_on_in_their_own_log_context() -> None:
@@ -540,13 +637,14 @@ def test_nobody_deletes_the_files_of_others_from_a_frozen_community(
             c.post("/media/release", someone, claim_id=posted.claim_id)
         assert (raised.value.code, raised.value.errcode) == (403, "M_FORBIDDEN")
         assert len(c.call("GET", "/media/list", someone, space_id=c.space)["files"]) == 2
-    assert c.refused(BOB, c.reserve(BOB), 100, channel_key="files").errcode == (
-        "USIR_MEDIA_NOT_ALLOWED"
-    )
+    for fields in ({"channel_key": "files"}, {"kind": "member"}):
+        refused = c.refused(BOB, c.reserve(BOB), 100, **fields)
+        assert refused.errcode == "USIR_MEDIA_NOT_ALLOWED"
     c.post("/media/release", BOB, claim_id=own.claim_id)  # it was theirs
     assert (HS1, posted.media_id) in c.server.api.media
     resolve(hooks.unfreeze_community(c.space))
     c.server.settle()
+    c.declare(BOB, c.reserve(BOB), 100, kind="member")
     c.post("/media/release", admin, claim_id=posted.claim_id)
     assert (HS1, posted.media_id) not in c.server.api.media
 
@@ -588,7 +686,7 @@ def test_an_admin_lists_and_releases_files_like_the_owner(
 ) -> None:
     c = community
     admin, other = c.member("eve", admin=True), c.member("fay")
-    posted = c.post_file(BOB, tmp_path)
+    posted, picture = c.post_file(BOB, tmp_path), c.own_picture(BOB, tmp_path)
     c.declare(ANN, c.reserve(ANN), 50, channel_key=None)  # the community's picture
     answer = c.call("GET", "/media/list", admin, space_id=c.space)
     assert answer == c.call("GET", "/media/list", ANN, space_id=c.space)
@@ -596,16 +694,19 @@ def test_an_admin_lists_and_releases_files_like_the_owner(
     assert files[posted.claim_id] == {
         "claim_id": posted.claim_id,
         "mxc_uri": f"mxc://{HS1}/{posted.media_id}",
+        "kind": "community",
         "size": 100,
         "user_id": BOB,
         "ts": claim_of(c.server, posted.media_id).declared_ts,
         "event_id": posted.event_id,
         "channel_key": "files",
     }
-    assert [f["user_id"] for f in answer["files"] if "channel_key" not in f] == [ANN]
+    pictures = {(f["kind"], f["user_id"]) for f in answer["files"] if "channel_key" not in f}
+    assert pictures == {("community", ANN), ("member", BOB)}
+    assert files[picture.claim_id]["event_id"] == picture.event_id
     assert answer["members"] == [
         {"user_id": ANN, "used_bytes": 50},
-        {"user_id": BOB, "used_bytes": 100},
+        {"user_id": BOB, "used_bytes": 200},
     ]
     # Another member can do neither.
     with pytest.raises(SynapseError) as raised:
@@ -614,8 +715,9 @@ def test_an_admin_lists_and_releases_files_like_the_owner(
     with pytest.raises(SynapseError) as raised:
         c.post("/media/release", other, claim_id=posted.claim_id)
     assert raised.value.errcode == "USIR_MEDIA_CLAIM_NOT_FOUND"
-    c.post("/media/release", admin, claim_id=posted.claim_id)
-    assert (HS1, posted.media_id) not in c.server.api.media
+    for file in (posted, picture):
+        c.post("/media/release", admin, claim_id=file.claim_id)
+        assert (HS1, file.media_id) not in c.server.api.media
     assert usage(c, BOB) == (0, 50)
 
 
@@ -767,6 +869,7 @@ def test_a_deletion_that_went_unnoticed_is_found_within_a_day(
     c = community
     api = c.server.api
     deleted, kept, purged = (c.post_file(BOB, tmp_path) for _ in range(3))
+    picture = c.own_picture(ANN, tmp_path)  # nobody can delete its event
     # Fetched later, with the history of a time in which this server was offline.
     api.events[deleted.event_id]["unsigned"]["redacted_because"] = {"type": "m.room.redaction"}
     del api.events[purged.event_id]
@@ -775,8 +878,8 @@ def test_a_deletion_that_went_unnoticed_is_found_within_a_day(
     asked = len(c.server.admin.calls)
     assert run(c.server).deleted == 1
     assert claim_of(c.server, deleted.media_id) is None
-    assert {m for _, m in api.media} == {kept.media_id, purged.media_id}
-    assert usage(c, BOB) == (200, 200)
+    assert {m for _, m in api.media} == {kept.media_id, purged.media_id, picture.media_id}
+    assert usage(c, BOB) == (200, 300)
     looked = [call for call in c.server.admin.calls[asked:] if "/context/" in call.path]
     assert len(looked) == 3
     assert run(c.server).deleted == 0
@@ -842,6 +945,48 @@ def test_chat_and_dm_files_expire_with_their_messages(community: Community, tmp_
     assert run(c.server).expired == 1  # the chat file, with the channel's 90 days
     gone = {name for name, m in files.items() if (HS1, m) not in c.server.api.media}
     assert gone == {"chat", "dm"}
+
+
+def test_a_members_picture_waits_for_them_when_they_leave(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    api = c.server.api
+    own = c.own_picture(BOB, tmp_path)
+    later = c.reserve(BOB)
+    claim = c.declare(BOB, later, 100, kind="member")["claim_id"]
+    upload(c.server, BOB, later, 100, tmp_path)
+    url = {"avatar_url": f"mxc://{HS1}/{later}"}
+    left = resolve(api.update_room_membership(BOB, BOB, c.space, "leave", url)).event_id
+    with pytest.raises(SynapseError) as raised:  # nobody shows a picture while not in it
+        c.confirm(BOB, claim, c.space, left)
+    assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    api.clock.advance(400 * DAY)
+    assert run(c.server) == ExpiryStats(unconfirmed=1)
+    assert {m for _, m in api.media} == {own.media_id}
+    resolve(c.server.module.ctx.hooks.community_dissolved(c.space))
+    assert not api.media
+
+
+@pytest.mark.parametrize("told_by", ["Synapse", "auth"])
+def test_the_pictures_of_a_deleted_account_go_within_a_day(
+    community: Community, tmp_path: Path, told_by: str
+) -> None:
+    c = community
+    api = c.server.api
+    pictures = {c.own_picture(BOB, tmp_path).media_id, c.profile_picture(BOB, tmp_path)}
+    others = {c.own_picture(ANN, tmp_path).media_id, c.profile_picture(ANN, tmp_path)}
+    others.add(c.post_file(BOB, tmp_path).media_id)  # a group file, the community's
+    resolve(api.reactivate_account(ANN))  # nothing goes when the operator brings one back
+    if told_by == "Synapse":  # whether its owner deletes it or the operator deactivates it
+        resolve(api.deactivate_account(BOB, by_admin=True))
+    else:  # finishes the deletion that a stop interrupted
+        resolve(c.server.module.ctx.hooks.account_deactivated(BOB))
+    assert {m for _, m in api.media} == pictures | others
+    api.clock.advance(60_000)
+    assert run(c.server).unconfirmed == 2
+    assert {m for _, m in api.media} == others
+    assert resolve(media(c.server).store.usage(BOB, c.space)) == Usage(100, 100, 200)
 
 
 def test_the_files_of_a_channel_go_when_the_channel_is_deleted(
@@ -964,6 +1109,23 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(copy_on_h
         hs2.api.rooms.pop(room_id)
     assert run(hs2).released == 1
     assert (HS2, "c1") not in hs2.api.media
+
+
+def test_a_member_has_a_picture_in_another_servers_community_too(
+    copy_on_hs2: Copy, tmp_path: Path
+) -> None:
+    hs2, space = copy_on_hs2.server, copy_on_hs2.space
+    token = hs2.api.login("cat")
+    hs2.api.add_media("p1", user_id=CAT, media_length=None)
+    body = {"v": 1, "mxc_uri": f"mxc://{HS2}/p1", "kind": "member", "size": 100}
+    status, claim = hs2.post("/media/declare", {**body, "community": {"space_id": space}}, token)
+    assert status == 200, claim
+    upload(hs2, CAT, "p1", 100, tmp_path)
+    url = {"avatar_url": f"mxc://{HS2}/p1"}
+    shown = resolve(hs2.api.update_room_membership(CAT, CAT, space, "join", url)).event_id
+    confirm = {"v": 1, "claim_id": claim["claim_id"], "room_id": space, "event_id": shown}
+    assert hs2.post("/media/confirm", confirm, token)[0] == 200
+    assert resolve(media(hs2).store.usage(CAT, space)) == Usage(200, 200, 200)
 
 
 def test_files_in_another_servers_community_go_once_it_is_known_to_be_dissolved(

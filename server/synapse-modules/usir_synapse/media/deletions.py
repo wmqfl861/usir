@@ -14,7 +14,8 @@ A deletion can go unnoticed: Synapse does not report the events it fetches later
 time in which this server was offline, and a stop right after the event loses what was
 to follow. So ``sweep``, a part of every expiry run, looks at the event of each confirmed
 claim about once a day. DM files are left out: their room is not stored, and they go
-after ``retention.dm_days`` anyway.
+after ``retention.dm_days`` anyway. So are the pictures of members in a community: there
+can be thousands, and nobody can delete the events of its space.
 """
 
 from __future__ import annotations
