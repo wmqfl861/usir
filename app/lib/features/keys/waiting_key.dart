@@ -10,14 +10,14 @@ import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/user_action.dart';
-import '../common/common.dart';
 import 'key_texts.dart';
 import 'l10n/keys_localizations.dart';
 
-/// The key identity that was made on this phone and has not been registered,
-/// after the user left before the end; or one that nobody can use here.
-/// While there is one, neither can another be made nor the user log in with
-/// one.
+/// The key identity that waits on this phone after the user left before the
+/// end: one that was made here and has not been registered, one whose account
+/// the server has already ([NewKey.registered]), or one that nobody can use
+/// here. While there is one, neither can another be made nor the user log in
+/// with one.
 class WaitingKey extends ChangeNotifier {
   WaitingKey(this._auth) {
     unawaited(look());
@@ -28,7 +28,7 @@ class WaitingKey extends ChangeNotifier {
   NewKey? _key;
   String? _problem;
 
-  /// The key that waits to be registered.
+  /// The key that waits to be registered, or to log in with.
   NewKey? get key => _key;
 
   /// Why the key cannot be used: [KeyErrorCodes.unreadable] or
@@ -121,25 +121,40 @@ class _WaitingKeyCardState extends State<WaitingKeyCard> {
         if (key == null && widget.waiting.problem == KeyErrorCodes.newer) {
           return NoticeCard(text: texts.keysNewer);
         }
+        final (title, text, goOn, dropText) = switch (key) {
+          null => (
+            texts.keysUnreadableTitle,
+            texts.keysUnreadableText,
+            null,
+            texts.keysUnreadableDropText,
+          ),
+          final key when key.registered() => (
+            texts.keysHereTitle,
+            texts.keysHereText(key.serverName()),
+            texts.keysHereLogIn,
+            texts.keysHereDropText,
+          ),
+          final key => (
+            texts.keysWaitingTitle,
+            texts.keysWaitingText(key.serverName()),
+            texts.keysWaitingGo,
+            texts.keysDropText,
+          ),
+        };
         final busy = _continue.running || _drop.running;
         final error = _continue.error ?? _drop.error;
-        final server = key?.serverName();
         return NoticeCard(
           tone: key == null || error != null ? Tone.warning : Tone.info,
-          title: key == null
-              ? texts.keysUnreadableTitle
-              : texts.keysWaitingTitle,
+          title: title,
           text: [
-            server == null
-                ? texts.keysUnreadableText
-                : texts.keysWaitingText(server),
-            if (error != null) errorText(context, error),
+            text,
+            if (error != null) storedKeyErrorText(context, error),
           ].join('\n\n'),
           actions: [
-            if (key != null)
+            if (key != null && goOn != null)
               UsirButton(
                 key: const Key('waitingKey.go'),
-                label: texts.keysWaitingGo,
+                label: goOn,
                 rank: ButtonRank.plain,
                 expand: false,
                 busy: _continue.running,
@@ -154,13 +169,7 @@ class _WaitingKeyCardState extends State<WaitingKeyCard> {
               danger: true,
               expand: false,
               busy: _drop.running,
-              onPressed: busy
-                  ? null
-                  : () => _onDrop(
-                      key == null
-                          ? texts.keysUnreadableDropText
-                          : texts.keysDropText,
-                    ),
+              onPressed: busy ? null : () => _onDrop(dropText),
             ),
           ],
         );

@@ -26,6 +26,10 @@ abstract final class CoreErrorCodes {
 
   /// Another process kept the archive locked; nothing was written.
   static const archiveBusy = 'USIR_ARCHIVE_BUSY';
+
+  /// Not of the core library but of the phone, which could not write a file
+  /// (`SystemErrorCodes`).
+  static const fileNotWritten = 'USIR_APP_FILE_NOT_WRITTEN';
 }
 
 /// What to tell the user about [error], from its code where that means the
@@ -58,6 +62,8 @@ String errorText(BuildContext context, UsirError error) {
       return texts.commonErrorStorageFull;
     case CoreErrorCodes.archiveBusy:
       return texts.commonErrorArchiveBusy;
+    case CoreErrorCodes.fileNotWritten:
+      return texts.commonErrorFileNotWritten;
   }
   final wait = retryAfter(error);
   return switch (error.kind) {
