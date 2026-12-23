@@ -34,6 +34,10 @@
   "@meReadOnly": {
     "description": "Session state: the account can be read but not used to send, for example after a login on another device."
   },
+  "meArchiveUnavailable": "这台手机上的聊天记录打不开",
+  "@meArchiveUnavailable": {
+    "description": "Session state: the messages stored on this device cannot be opened."
+  },
   "meCoreVersion": "核心库 {version}",
   "@meCoreVersion": {
     "description": "The version of the core library, at the bottom of the Me page.",

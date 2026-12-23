@@ -35,6 +35,9 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meReadOnly => '只读：这台设备不能再发送';
 
   @override
+  String get meArchiveUnavailable => '这台手机上的聊天记录打不开';
+
+  @override
   String meCoreVersion(String version) {
     return '核心库 $version';
   }

@@ -355,6 +355,18 @@ def test_a_concurrent_registration_of_the_same_address_logs_in(server: Server) -
     ]
 
 
+def test_a_registration_that_is_finished_and_fails_keeps_the_claim(server: Server) -> None:
+    """The account may be there by now: letting go of the address would lock its owner out."""
+    digest = IdentityKey.parse(IDENTITY_KEY).digest("email", ALICE)
+    user_id = server.api.get_qualified_user_id("uaaaaaaaaaaaaaaaa")
+    resolve(server.auth.identities.claim("email", digest, user_id))
+    server.api.register_user_error = SynapseError(500, "database went away")
+    started = server.email_start(ALICE)
+    body = {"v": 1, "session_id": started["session_id"], "code": server.mailer.code(ALICE)}
+    assert refused(server, "/auth/email/verify", body)[0] == 500
+    assert resolve(server.auth.identities.owner("email", digest)) == user_id
+
+
 def test_logs_carry_no_address_or_code(server: Server, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 

@@ -89,4 +89,18 @@ abstract final class MockErrors {
     code: 'USIR_CLIENT_NETWORK',
     message: 'the server cannot be reached (mock core)',
   );
+
+  /// Another process holds the archive. `UsirApp.open` can fail with it.
+  static const archiveBusy = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_ARCHIVE_BUSY',
+    message: 'the archive is locked (mock core)',
+  );
+
+  /// The phone has no space left. `UsirApp.open` can fail with it.
+  static const storageFull = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_ARCHIVE_STORAGE_FULL',
+    message: 'no space left on this phone (mock core)',
+  );
 }

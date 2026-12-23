@@ -196,9 +196,8 @@ class NewCommunity {
   final JoinMode joinMode;
 
   /// How many days the server keeps chat channel messages, within the
-  /// range the account's server allows (`retention` of its `ServerInfo`,
-  /// which C1 does not hand the app yet); `None` takes the server's
-  /// default.
+  /// range the account's server allows (`ServerInfo::retention`, from
+  /// `SettingsApi::server`); `None` takes the server's default.
   final int? retentionDays;
 
   const NewCommunity({

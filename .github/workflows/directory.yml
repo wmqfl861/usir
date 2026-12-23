@@ -42,7 +42,7 @@ jobs:
         # from Google's mirror of Docker Hub. The runner pulls service images before
         # any step runs, with its own Docker Hub credentials, which Docker Hub
         # rejects at times (tools/dev/ci-docker-mirror.sh); the mirror needs none.
-        image: mirror.gcr.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+        image: mirror.gcr.io/library/postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
         env:
           POSTGRES_USER: directory
           POSTGRES_HOST_AUTH_METHOD: trust

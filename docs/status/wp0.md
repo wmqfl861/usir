@@ -66,7 +66,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 装测试用的浏览器不再等 Ubuntu 的软件源（#528）：2026-12-22 主干的一次运行（51091735158）里，`web / site` 等 `playwright install --with-deps` 下载 22.7 MB 的包，软件源只有每秒十几 KB，到 20 分钟的时限就被取消。运行器的镜像自带 Chrome，Chromium 要的库本来就齐，`--with-deps` 多装的只有字体，检查用不到。现在 web 流水线和每晚的两个任务都只装 Chromium 本身；`tools/tests/test_ci_workflow.py` 查流水线里没有不先看镜像里有没有就去装系统包的步骤。
 - 约定检查的测试只算一次样例（#568）：`tools/tests/test_contracts.py` 有三十多个用例各自改坏一处约定再跑整个检查，每次都把全部测试向量重新算一遍。WP4 的备份文件（#552）的样例要跑 Argon2id，`tools/tests/` 整套在本机因此从约 50 秒变成 2 分多钟。现在样例在这个文件里只算一次，核对仓库本身的那一条照旧从头算。
 - 依赖里没有第三方的统计和崩溃上报（#568，需求 R15-14）：`tools/tests/test_no_tracking.py` 查仓库里的每个锁文件，还查 App 的原生库名单（`app/licenses/`）里没有宽到会放它们进来的写法，例如 `com.google.firebase:*`。改了 App、核心库、目录和网页的依赖就会跑。
-- 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。Python 和 npm 的依赖还没有这样的检查。
+- 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。
+- 每天查服务器组件的安全更新（#641，WP1 提的）：Synapse 1.167.1 在 2026-12-17 修了五个严重的漏洞，WP1 过了六天才偶然看到，因为 `advisories.yml` 只看 Rust 依赖。现在它每天另跑 `tools/ci/upstreams.py`，拿镜像里钉的版本去看各自的作者公布了什么：仓库里的安全公告盖不盖住我们的版本，之后的版本在说明里有没有提到安全修正，PostgreSQL 有没有更新的小版本。公共的漏洞库靠不住：修正发布六天以后，OSV 和 GitHub 的公告库里都没有这五条，也没有 7 月 1.157.2 修的十一条，5 月的才有。两个来源都要看，因为 coturn 的公告比版本晚好几天甚至没有，Valkey 有几条公告的版本范围写得不对。用 2026-12-23 能看到的公告回放过：1.167.0 的六条和 1.167.1 都报得出来，别的组件钉的都已经是最新的修正。镜像的标签因此要写到具体的版本，PostgreSQL 从 `18-alpine` 改成 `18.7-alpine`，摘要不变；新加的镜像要登记问谁，没有登记 CI 不通过。
 
 0B 第一步（核心库底座）已合并的部分：
 
@@ -208,6 +209,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
+- 每天的安全检查还缺三处：镜像里的系统包（例如 coturn 用的 OpenSSL），网页的 npm 包，App 的 Dart 包。镜像的作者会用同一个标签重做镜像来更新系统包，我们按摘要固定，所以发布之前要把摘要换成当时最新的。
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”）。mobile-build 会自己再排一次，还排不上时建 issue；等不及就在主干上手动触发，平台选 ios。
 - flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。

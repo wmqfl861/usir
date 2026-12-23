@@ -150,3 +150,6 @@ pipelines:
     - server/directory/Cargo.lock
     - web/admin/package-lock.json
     - web/site/package-lock.json
+    # ... and that every pinned image has somebody to ask for security updates.
+    - "**/*compose*.yaml"
+    - "**/*Dockerfile*"
