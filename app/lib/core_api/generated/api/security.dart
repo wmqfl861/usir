@@ -498,13 +498,15 @@ sealed class ContactIdentityState with _$ContactIdentityState {
   const factory ContactIdentityState.updating() = ContactIdentityState_Updating;
 
   /// A key identity whose app has not published yet that the identity is
-  /// its own, so only its server vouches for it. There is nothing to
-  /// confirm: its app publishes that when it is online, or the user
-  /// verifies the contact in person.
+  /// its own, so only the servers vouch for it: the contact's, and this
+  /// account's own, which the phone asks. There is nothing to confirm: its
+  /// app publishes that when it is online, or the user verifies the
+  /// contact in person.
   const factory ContactIdentityState.unproven() = ContactIdentityState_Unproven;
 
   /// The identity fails its check: somebody may be posing as the contact.
-  /// There is nothing to confirm; only verifying in person ends it.
+  /// There is nothing to confirm; only verifying in person ends it, where
+  /// `reason` does not ask for something else first.
   const factory ContactIdentityState.warning({
     /// Why, where the app has something of its own to say about it.
     required WarningReason reason,
@@ -576,8 +578,10 @@ sealed class IdentityChange with _$IdentityChange {
 
   /// The contact has another encryption identity. They made a new one, for
   /// example after losing a phone without a backup; or, unless it is a key
-  /// identity ([`AccountKind::KeyIdentity`]), its server put one of its
-  /// own there. The two look the same, and the app says both.
+  /// identity ([`AccountKind::KeyIdentity`]), a server put one of its own
+  /// there: the contact's, or this account's own, which the phone asks.
+  /// The two look the same, and the app says both, without naming one of
+  /// the servers.
   const factory IdentityChange.reset() = IdentityChange_Reset;
 
   /// A key identity has another key, and the one before says so: the
@@ -908,7 +912,9 @@ enum WarningReason {
   /// What the servers show is in a format that this version of the app
   /// does not know. The contact may use a newer version, or somebody
   /// tampered with it: the app says both and asks the user to update it.
-  /// When there is no newer version, it is as with [`Self::NotRight`].
+  /// Before that, verifying in person fails as well, with
+  /// `USIR_LINK_NEWER_VERSION`. When there is no newer version, it is as
+  /// with [`Self::NotRight`].
   updateNeeded,
 
   /// One of the keys that this key identity had replaced itself with two
@@ -917,6 +923,9 @@ enum WarningReason {
   keyLeaked,
 
   /// Anything else: what the servers show of the identity is missing, is
-  /// not signed as it should be, or is an earlier one.
+  /// not signed as it should be, or is an earlier one. Verifying in person
+  /// ends it once the contact's app has published it again, which it does
+  /// when it is online: the app asks for the contact's phone to be online
+  /// while the user scans the code.
   notRight,
 }

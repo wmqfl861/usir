@@ -1126,7 +1126,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_mnemonic_check,
-          decodeErrorData: sse_decode_usir_error,
+          decodeErrorData: null,
         ),
         constMeta: kCrateApiAuthAuthApiCheckMnemonicConstMeta,
         argValues: [that, text],
@@ -1159,7 +1159,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_String,
-          decodeErrorData: sse_decode_usir_error,
+          decodeErrorData: null,
         ),
         constMeta: kCrateApiAuthAuthApiCompleteMnemonicWordConstMeta,
         argValues: [that, prefix],
@@ -5963,7 +5963,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_new_password_check,
-          decodeErrorData: sse_decode_usir_error,
+          decodeErrorData: null,
         ),
         constMeta: kCrateApiSecuritySecurityApiCheckNewPasswordConstMeta,
         argValues: [that, password],
@@ -6223,7 +6223,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_usir_error,
+          decodeErrorData: null,
         ),
         constMeta: kCrateApiSecuritySecurityApiGeneratePasswordConstMeta,
         argValues: [that],
@@ -6258,7 +6258,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_usir_error,
+          decodeErrorData: null,
         ),
         constMeta: kCrateApiSecuritySecurityApiGenerateRecoveryKeyConstMeta,
         argValues: [that],
@@ -24032,11 +24032,15 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
   /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
   /// (`Unsupported`) for the QR code of a new phone whose app is newer or
-  /// older: the app asks the user to update both; with
-  /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
-  /// from is gone; and with `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`)
-  /// when the login service that the user is logging in with right now
-  /// sent them back without an answer.
+  /// older: the app asks the user to update both. The same code comes with
+  /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
+  /// is in a format that this app does not know
+  /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
+  /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+  /// member that the user came from is gone, and with
+  /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
+  /// that the user is logging in with right now sent them back without an
+  /// answer.
   Future<LinkTarget> openLink({
     required String link,
     required LinkEntry entry,

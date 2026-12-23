@@ -94,6 +94,14 @@ def backup_password() -> dict[str, Any]:
         ("eleven", "password-12", "Too short for an export; a reader does not look at the length."),
         ("twelve", "password-123", None),
         ("eleven-and-spaces", " password-12 ", "Counted after trimming."),
+        ("digits-only", "202612230930", "Digits only are too simple for an export, however many."),
+        ("full-width-digits", "２０２６１２２３０９３０", "Digits as well, once normalized."),
+        ("digits-and-a-letter", "202612230930a", None),
+        ("digits-and-a-space", "20261223 0930", "Not digits only: the rule goes by the characters."),
+        ("one-character", "aaaaaaaaaaaaaaaa", None),
+        ("two-characters", "abababababab", None),
+        ("two-chinese-characters", "学习学习学习学习学习学习", None),
+        ("three-characters", "abababababac", None),
         ("only-space", " \u3000\n", None),
     ]:
         text = bref.normalize_password(password)
@@ -105,7 +113,7 @@ def backup_password() -> dict[str, Any]:
                 normalized=text,
                 utf8_hex=text.encode("utf-8").hex(),
                 chars=len(text),
-                enough_for_export=len(text) >= bref.MIN_PASSWORD_CHARS,
+                for_export=bref.password_for_export(text),
             )
         )
     derive = []
@@ -139,9 +147,10 @@ def backup_password() -> dict[str, Any]:
         "backup/password",
         SPEC,
         "The password of a backup file. normalize: NFKC and trimming, the UTF-8 bytes that Argon2id gets, the "
-        "length in Unicode scalar values and whether it is enough for a new file. derive: Argon2id v0x13 with one "
-        "lane and 32 bytes of output, the key of the body and the check value that HKDF-SHA256 makes from it, and "
-        "the first 39 bytes of the header.",
+        "length in Unicode scalar values and what an export says to it: fine, too_short, or too_simple for digits "
+        "only and for one or two different characters. derive: Argon2id v0x13 with one lane and 32 bytes of output, "
+        "the key of the body and the check value that HKDF-SHA256 makes from it, and the first 39 bytes of the "
+        "header.",
         normalize=normalize,
         derive=derive,
     )

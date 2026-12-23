@@ -586,8 +586,10 @@ fn key_from_recovery_key(recovery_key: &str) -> Result<SecretStorageKey> {
     SecretStorageKey::from_account_data(recovery_key, content).map_err(|e| decode_error(&e, true))
 }
 
-/// A new random recovery key.
-pub(crate) fn generate_recovery_key() -> Zeroizing<String> {
+/// A new random recovery key, as Matrix shows it to people: base58 in groups
+/// of four characters. What the client's own function gives, without a
+/// client: the app shows a key to the user before anything is set up with it.
+pub fn generate_recovery_key() -> Zeroizing<String> {
     Zeroizing::new(SecretStorageKey::new().to_base58())
 }
 

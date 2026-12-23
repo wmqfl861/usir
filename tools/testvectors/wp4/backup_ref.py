@@ -66,6 +66,13 @@ class BackupError(ValueError):
 # The password and the keys
 
 
+def password_for_export(text: str) -> str:
+    """What an export says to a normalized password: `fine`, `too_short` or `too_simple`."""
+    if len(text) < MIN_PASSWORD_CHARS:
+        return "too_short"
+    return "too_simple" if text.strip("0123456789") == "" or len(set(text)) <= 2 else "fine"
+
+
 def normalize_password(text: str) -> str:
     """NFKC, then without white space at both ends. NFKC first: it turns the wide space of
     an input method into an ordinary one."""

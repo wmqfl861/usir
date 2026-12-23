@@ -14,7 +14,7 @@ use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Ent
 use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError};
 use usir_security::backup::{BackupError, tar};
 use usir_security::declaration::DeclarationError;
-use usir_security::password::{KdfParams, Password};
+use usir_security::password::{KdfParams, Password, Weakness};
 use usir_types::time::Timestamp;
 use usir_types::{Rng, UserId};
 use zeroize::Zeroizing;
@@ -65,7 +65,12 @@ fn passwords() {
     for case in cases(&data, "normalize") {
         let password = Password::new(text(case, "password"));
         assert_eq!(to_hex(password.expose()), text(case, "utf8_hex"), "{}", id(case));
-        assert_eq!(password.is_long_enough(), case["enough_for_export"], "{}", id(case));
+        let as_new = match password.weakness() {
+            None => "fine",
+            Some(Weakness::TooShort) => "too_short",
+            Some(Weakness::TooSimple) => "too_simple",
+        };
+        assert_eq!(as_new, text(case, "for_export"), "{}", id(case));
     }
     for case in cases(&data, "derive") {
         let password = Password::new(text(case, "password"));
@@ -493,11 +498,16 @@ fn many_lines_go_into_several_items() {
 }
 
 #[test]
-fn a_new_file_needs_a_long_password_and_gets_a_new_salt() {
+fn a_new_file_needs_a_good_password_and_gets_a_new_salt() {
     let least = KdfParams::new(19_456, 2).unwrap();
     let salts = [Salt([1; 16]), Salt([2; 16])];
-    let short = BackupWriter::to_file(&front(USER), &Password::new("elevenchars"), least, &salts[0]);
-    assert_eq!(short.unwrap_err(), NewFileError::PasswordTooShort);
+    for (password, weakness) in [
+        ("elevenchars", Weakness::TooShort),
+        ("202612230930", Weakness::TooSimple),
+    ] {
+        let weak = BackupWriter::to_file(&front(USER), &Password::new(password), least, &salts[0]);
+        assert_eq!(weak.unwrap_err(), NewFileError::WeakPassword(weakness), "{password}");
+    }
     let [one, other] = salts.map(|salt| {
         let writer = BackupWriter::to_file(&front(USER), &Password::new(PASSWORD), least, &salt).unwrap();
         writer.finish()

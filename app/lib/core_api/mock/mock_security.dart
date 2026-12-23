@@ -129,6 +129,14 @@ abstract final class MockSecurityErrors {
     message: 'the QR code does not fit what the servers show (mock core)',
   );
 
+  /// The user scans the code of a contact whose identity this version of the
+  /// app does not know how to check ([WarningReason.updateNeeded]).
+  static const inPersonNewerVersion = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_LINK_NEWER_VERSION',
+    message: 'the identity is in a newer format (mock core)',
+  );
+
   /// Not while the key is being replaced.
   static const keyRotationUnderWay = UsirError(
     kind: ErrorKind.unavailable,
@@ -222,9 +230,14 @@ abstract final class MockMnemonics {
   /// What [text] amounts to, as `AuthApi.checkMnemonic` answers.
   static MnemonicCheck check(String text) {
     final read = MockMnemonics.read(text);
-    final list = read.isEmpty || _ascii.hasMatch(read.first)
-        ? english
-        : chineseSimplified;
+    // The list of most of the words; that of the first word when there is
+    // no telling.
+    final inEnglish = read.where(english.contains).length;
+    final inChinese = read.where(chineseSimplified.contains).length;
+    final isEnglish = inEnglish == inChinese
+        ? read.isEmpty || _ascii.hasMatch(read.first)
+        : inEnglish > inChinese;
+    final list = isEnglish ? english : chineseSimplified;
     final MnemonicProblem? problem;
     if (read.length != length) {
       problem = MnemonicProblem.wordCount;
@@ -1029,6 +1042,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   void verifyInPerson(String userId) {
     phone.throwServerError();
     if (impostors.contains(userId)) throw MockSecurityErrors.inPersonMismatch;
+    const newer = ContactIdentityState.warning(
+      reason: WarningReason.updateNeeded,
+    );
+    if (contacts.entries.any(
+      (known) =>
+          userId == (accounts[known.key] ?? known.value.userId) &&
+          known.value.state == newer,
+    )) {
+      throw MockSecurityErrors.inPersonNewerVersion;
+    }
     contacts[ContactRef.user(userId: userId)] ??= ContactIdentity(
       userId: userId,
       kind: AccountKind.regular,
