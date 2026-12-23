@@ -37,8 +37,6 @@ jobs:
     permissions:
       contents: write # the page and its tag
       issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,8 +48,12 @@ jobs:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
       - run: python3 tools/release/server_release.py publish
+        env:
+          GH_TOKEN: ${{ github.token }}
       - if: github.event_name == 'schedule'
         run: python3 tools/release/server_release.py remind
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   report:
     name: report
