@@ -49,6 +49,9 @@ class FakeSystem implements SystemServices {
   /// Whether the app is without its content in the list of recent apps now.
   bool hiddenInRecentApps = false;
 
+  /// Whether the phone is kept from falling asleep now.
+  bool screenStaysOn = false;
+
   /// How the user answers when the app asks whether this phone is theirs;
   /// by default they unlock it.
   OwnerCheck owner = OwnerCheck.confirmed;
@@ -138,6 +141,9 @@ class FakeSystem implements SystemServices {
   @override
   Future<void> hideInRecentApps({required bool hide}) async =>
       hiddenInRecentApps = hide;
+
+  @override
+  Future<void> keepScreenOn({required bool on}) async => screenStaysOn = on;
 
   @override
   Future<OwnerCheck> confirmOwner({required String reason}) async {

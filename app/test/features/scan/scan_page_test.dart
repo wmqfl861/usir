@@ -133,7 +133,7 @@ void main() {
   testWidgets('says why a code leads nowhere, and goes on', (tester) async {
     final (_, system) = await _open(tester);
     for (final (code, title, text) in [
-      (_migration, '这是换手机用的二维码', '请在旧手机的迁移页面里扫码。'),
+      (_migration, '这是换手机用的二维码', '换手机的话，要用旧手机来扫：打开“我的”里的“聊天记录和换手机”，点“传到新手机”。'),
       ('usir://u#broken', '这个二维码不完整', '重新打开二维码'),
       ('javascript:alert(1)', '这不是 U社 的二维码', '别人和社群的二维码'),
     ]) {

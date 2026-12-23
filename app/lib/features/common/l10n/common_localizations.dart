@@ -299,6 +299,18 @@ abstract class CommonLocalizations {
   /// In zh, this message translates to:
   /// **'手机上没有能打开网页的 App，请用别的设备打开这个地址'**
   String get commonNoBrowser;
+
+  /// Button that opens the app's page in the settings of the phone, where the user gives it a permission
+  ///
+  /// In zh, this message translates to:
+  /// **'打开手机的设置'**
+  String get commonOpenSettings;
+
+  /// After commonOpenSettings, when the settings did not open
+  ///
+  /// In zh, this message translates to:
+  /// **'打不开手机的设置，请自己到设置里找到 U社。'**
+  String get commonNoSettings;
 }
 
 class _CommonLocalizationsDelegate

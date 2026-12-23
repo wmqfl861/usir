@@ -62,6 +62,11 @@ abstract interface class SystemServices {
   /// are possible. Never fails.
   Future<void> hideInRecentApps({required bool hide});
 
+  /// Keeps the phone from falling asleep while the app is in front, or no
+  /// longer does. Never fails. Pages use [KeepScreenOn] for this, which keeps
+  /// count of them.
+  Future<void> keepScreenOn({required bool on});
+
   /// Has the user show that this phone is theirs, in the dialog of the
   /// system: with a fingerprint or their face, or with what they type to
   /// unlock the phone, which always is one of the ways. [reason] says what
@@ -205,6 +210,9 @@ class NoSystemServices implements SystemServices {
   Future<void> hideInRecentApps({required bool hide}) async {}
 
   @override
+  Future<void> keepScreenOn({required bool on}) async {}
+
+  @override
   Future<OwnerCheck> confirmOwner({required String reason}) async =>
       OwnerCheck.noScreenLock;
 
@@ -303,4 +311,41 @@ class _SecretScreenState extends State<SecretScreen> {
   @override
   Widget build(BuildContext context) =>
       _hidden ? widget.child : const Scaffold();
+}
+
+/// A page where something goes on that a sleeping phone breaks off, such as
+/// moving the messages to another phone: the screen stays on for as long as
+/// the page is there ([SystemServices.keepScreenOn]).
+class KeepScreenOn extends StatefulWidget {
+  const KeepScreenOn({super.key, required this.child});
+
+  /// The page.
+  final Widget child;
+
+  @override
+  State<KeepScreenOn> createState() => _KeepScreenOnState();
+}
+
+class _KeepScreenOnState extends State<KeepScreenOn> {
+  /// How many there are, as one can take the place of another.
+  static int _open = 0;
+
+  SystemServices? _system;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_system != null) return;
+    final system = _system = SystemScope.of(context);
+    if (_open++ == 0) system.keepScreenOn(on: true);
+  }
+
+  @override
+  void dispose() {
+    if (--_open == 0) _system!.keepScreenOn(on: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

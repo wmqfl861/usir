@@ -14,12 +14,14 @@ import '../backup/opened_backup.dart';
 import '../common/common.dart';
 import '../recovery/reset_identity_page.dart';
 import 'l10n/moving_localizations.dart';
+import 'migration_page.dart';
 import 'restore_page.dart';
 
 /// How the messages of the account, and the encryption keys without which
 /// this phone reads and sends nothing encrypted, come to a phone where the
-/// user has just logged in: with a backup file, from the server, or not at
-/// all. One way can add what another one lacks.
+/// user has just logged in: straight from the old phone as long as that is
+/// logged in, with a backup file, from the server, or not at all. One way can
+/// add what another one lacks.
 class BringOverPage extends StatefulWidget {
   /// For later: a page above the others.
   const BringOverPage({super.key})
@@ -59,7 +61,7 @@ class BringOverPage extends StatefulWidget {
 enum _Occasion { takeover, back, later }
 
 /// The ways.
-enum _Way { fileHere, file, server, startOver }
+enum _Way { phone, fileHere, file, server, startOver }
 
 class _BringOverPageState extends State<BringOverPage> {
   final _complete = UserAction();
@@ -168,6 +170,19 @@ class _BringOverPageState extends State<BringOverPage> {
               title: texts.movingWays,
               footer: isTakeover ? texts.movingTakeoverStay : null,
               children: [
+                if (isTakeover)
+                  _way(
+                    context,
+                    _Way.phone,
+                    key: const Key('moving.phone'),
+                    icon: Icons.phonelink_ring_outlined,
+                    title: texts.movingPhone,
+                    subtitle: texts.movingPhoneText,
+                    page: MigrationPage(
+                      isNewPhone: true,
+                      start: CoreScope.of(context).backup().receiveFromOldPhone,
+                    ),
+                  ),
                 if (widget.backup case final backup?)
                   _way(
                     context,

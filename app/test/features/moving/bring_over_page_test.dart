@@ -89,6 +89,20 @@ void main() {
       expect(core.session.value.phase, SessionPhase.signedIn);
     });
 
+    testWidgets('has everything straight from the old phone', (tester) async {
+      final core = await open(tester);
+      await tapOn(tester, key('moving.phone'));
+      core.backupApi.migrations.single
+        ..connect()
+        ..finish();
+      await settle(tester);
+      await tapOn(tester, key('migration.done'));
+      expect(find.textContaining('带过来了'), findsOneWidget);
+      expect(key('moving.startOver'), findsNothing);
+      await tapOn(tester, find.text('开始使用'));
+      expect(core.session.value.phase, SessionPhase.signedIn);
+    });
+
     testWidgets('takes more than one way', (tester) async {
       await open(tester);
       systemOf(tester).kept['backup.usir'] = backupOf(
@@ -213,6 +227,8 @@ void main() {
       await pumpPage(tester, core, const BringOverPage());
       expect(find.textContaining('没有账号的加密密钥'), findsOneWidget);
       expect(key('moving.startOver'), findsOneWidget);
+      // The old phone is logged out by now.
+      expect(key('moving.phone'), findsNothing);
       expect(key('moving.done'), findsNothing);
       await _restore(tester);
       expect(find.textContaining('没有账号的加密密钥'), findsNothing);

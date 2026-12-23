@@ -162,10 +162,10 @@ class _BackupFilePageState extends State<BackupFilePage> {
         builder: (context, _) {
           final texts = BackupLocalizations.of(context);
           if (_import.running) {
-            return TransferPage(heading: texts.backupImporting, task: _import);
+            return TransferPage.ofTask(_import, heading: texts.backupImporting);
           }
           if (_read.running) {
-            return TransferPage(heading: texts.backupReading, task: _read);
+            return TransferPage.ofTask(_read, heading: texts.backupReading);
           }
           final info = widget.backup.file.info();
           final hasGap =
