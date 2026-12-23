@@ -61,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-build-android7-${{ github.ref }}
+  group: mobile-build-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -78,128 +78,9 @@ env:
   IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 
 jobs:
-  android7:
-    name: Android 7, ${{ matrix.name }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: "copy 1" }
-          - { name: "copy 2" }
-          - { name: "copy 3" }
-    steps:
-      - uses: actions/checkout@v6
-      - run: tools/ci/runner-info.sh
-      - name: toolchains
-        run: |
-          (cd core && rustup toolchain install && rustc -vV)
-          tools/ci/install-flutter.sh
-          java -version
-      - id: cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-android-
-      - name: dependencies
-        working-directory: app
-        run: flutter pub get
-      - id: gradle
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
-      - id: boot
-        name: start the emulator
-        timeout-minutes: 15
-        run: |
-          sdk="$ANDROID_HOME" bin="$ANDROID_HOME/cmdline-tools/latest/bin" build=7425822
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
-            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libpulse0 libnss3 libxkbfile1 libx11-xcb1 libxcb-cursor0 >/dev/null
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          yes | "$bin/sdkmanager" --licenses >/dev/null || true
-          image="system-images;android-24;default;x86_64"
-          "$bin/sdkmanager" --install emulator platform-tools "$image" >/dev/null
-          echo no | "$bin/avdmanager" create avd --force --name usir --package "$image" --device "Nexus 5" >/dev/null
-          curl -fsSL -o "$RUNNER_TEMP/emulator.zip" "https://dl.google.com/android/repository/emulator-linux_x64-$build.zip"
-          rm -rf "$sdk/emulator"
-          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
-          "$sdk/platform-tools/adb" start-server
-          nohup "$sdk/emulator/emulator" -avd usir -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 2048 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          for i in $(seq 48); do
-            state="$(timeout 10 "$sdk/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>&1 | tr -d '\r' || true)"
-            if [ "$state" = 1 ]; then echo "booted after about $((i * 5)) s"; exit 0; fi
-            sleep 5
-          done
-          tail -n 40 "$RUNNER_TEMP/emulator.log"
-          exit 1
-      - name: the kernel's pool
-        timeout-minutes: 10
-        run: |
-          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
-          ndk="$(ls -d "$ANDROID_HOME"/ndk/27.* | tail -1)/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$ndk/x86_64-linux-android24-clang" -O1 -o "$RUNNER_TEMP/entropy" experiment/entropy.c
-          $adb root; sleep 3; $adb wait-for-device
-          $adb push "$RUNNER_TEMP/entropy" /data/local/tmp/entropy
-          $adb shell 'uname -r; cat /proc/sys/kernel/random/poolsize /proc/sys/kernel/random/read_wakeup_threshold; ls -Z /dev/hw_random; /data/local/tmp/entropy ask'
-          for i in 1 2 3; do $adb shell /data/local/tmp/entropy wait; done
-      - name: self-check
-        timeout-minutes: 25
-        working-directory: app
-        run: |
-          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
-          $adb shell 'getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.hardware.keystore; ls /system/lib64/hw | grep keystore'
-          ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log" ||
-            { grep -a -v 'gradle\|Gradle\|mutations\|SKIPPED' "$RUNNER_TEMP/selfcheck.log" | tail -n 120; exit 1; }
-          grep -a -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log"
-          grep -a -E '^[0-9][0-9]:[0-9][0-9] [+]' "$RUNNER_TEMP/selfcheck.log" | tail -n 3
-      - name: HTTPS test, again and again
-        timeout-minutes: 40
-        run: |
-          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
-          entropy() { $adb shell cat /proc/sys/kernel/random/entropy_avail | tr -d '\r'; }
-          failed=0
-          for round in 1 2 3 4 5 6 7 8; do
-            log="$RUNNER_TEMP/https-$round.log"; : >"$log"; drain=
-            $adb logcat -c || true
-            if [ "$round" -ge 6 ]; then
-              nohup $adb shell /data/local/tmp/entropy drain >/dev/null 2>&1 & drain=$!
-            fi
-            begin=$(date +%s)
-            if timeout 600 tests/e2e/wp9/android_https.sh emulator-5554 "$log" >"$RUNNER_TEMP/script-$round.log" 2>&1; then
-              echo "== round $round ${drain:+, while another program keeps reading /dev/urandom,} passed after $(( $(date +%s) - begin )) s, entropy now $(entropy)"
-            else
-              echo "== round $round ${drain:+, while another program keeps reading /dev/urandom,} FAILED after $(( $(date +%s) - begin )) s, entropy now $(entropy)"
-              failed=1
-              echo "-- the script"; tail -n 5 "$RUNNER_TEMP/script-$round.log" | cut -c1-300
-              echo "-- the tool"
-              grep -a -v 'radle\|mutations\|SKIPPED\|Task :' "$log" | cut -c1-300 | tail -n 90
-              echo "-- the device"
-              $adb shell uptime || true
-              $adb logcat -d -v time '*:W' | grep -a -i 'usir\|ActivityManager\|am_\|crash\|fatal' | cut -c1-260 | tail -n 50 || true
-            fi
-            [ -z "$drain" ] || { kill $drain 2>/dev/null || true; $adb shell 'kill $(pidof entropy)' || true; }
-            sleep 2
-          done
-          exit $failed
-
   android:
     name: android
-    if: false
+    if: github.event_name == 'push' || inputs.platform != 'ios'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -337,7 +218,7 @@ jobs:
 
   ios:
     name: ios
-    if: false
+    if: github.event_name == 'push' || inputs.platform != 'android'
     runs-on: macos-15
     timeout-minutes: 120
     steps: &ios_steps
@@ -464,7 +345,7 @@ jobs:
     needs: ios
     # What a job that never got a machine is here; GitHub's documentation does
     # not list it (seen in run 51056809203).
-    if: false
+    if: always() && needs.ios.result == 'abandoned'
     runs-on: macos-15
     timeout-minutes: 120
     steps: *ios_steps
