@@ -3,8 +3,8 @@
 //! State shared by [`crate::api::app::UsirApp`] and the interface objects it
 //! hands out. Not part of the bindings.
 
+use std::future::ready;
 use std::path::{Path, PathBuf};
-use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::{Stream, StreamExt};
@@ -182,12 +182,8 @@ impl Core {
 /// Gives `listener` what `shown` brings, until nobody listens any more, which
 /// `listener` answers.
 async fn forward<T>(shown: impl Stream<Item = T>, listener: impl Fn(T) -> bool) {
-    let mut shown = pin!(shown);
-    while let Some(now) = shown.next().await {
-        if !listener(now) {
-            return;
-        }
-    }
+    // `all` stops at the first one that nobody listens to.
+    shown.map(listener).all(ready).await;
 }
 
 fn lifecycle(foreground: bool) -> LifecycleState {
