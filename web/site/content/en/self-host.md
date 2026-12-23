@@ -50,6 +50,20 @@ On a fresh server all of it takes about 2 minutes, depending on the network.
 
 After the first installation the script ends by printing a sign-in link for the console and 5 invite codes, only this once. The link works once within 15 minutes: open it in a browser right away and you are signed in to [the web console](#console). Each invite code is good for 1 sign-up within 30 days, so write them down.
 
+::: server-release
+### Checking the script first {#verify}
+
+By default the script installs only what the U社 project has signed, and checks the server's code itself. The script comes from GitHub, though. To be sure of it as well, compare it with the SHA-256 given here before you run it: this website is not on GitHub, so whoever can change things there cannot change them here. The official server now has release {release} ({date}). This downloads the script of that release and runs it only if it is the right one:
+
+```sh
+curl -fsSLO https://github.com/wmqfl861/usir/releases/download/server-v{release}/install.sh
+echo "{install_sha256}  install.sh" | sha256sum --check &&
+  sudo bash install.sh --domain chat.example.org
+```
+
+Only the first installation needs this. When you upgrade later, the release that you have checks the new one.
+:::
+
 ### Options {#options}
 
 | Option | What it does |
@@ -148,6 +162,34 @@ Afterwards whoever receives the codes can sign in to the account, so first make 
 - If you cannot make sure, do not remove it.
 
 Afterwards the owner should sign in at once and set a new passphrase.
+
+### Handling reports and suspending accounts {#reports}
+
+When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page of reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: you see which server that is, but not who reported. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
+
+Every piece of evidence shows what checking it found:
+
+- Confirmed: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
+- The check failed: the reason follows, for example that the message had been deleted before the report. Or it is not on the server: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
+- Not verified: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
+
+This is what you can do:
+
+| About | On the page | What |
+| --- | --- | --- |
+| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, and nothing else, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
+| A community created on your server | Communities | Close it: its channels are deleted with their messages and files. This cannot be undone |
+| A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
+| A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
+| A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
+
+Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
+
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`.
+
+The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
+
+What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 

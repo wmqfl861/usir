@@ -267,6 +267,30 @@ describe("a build with the app in it", () => {
     },
   });
 
+  it("tells who hosts their own server what the script of a signed release has to be", async () => {
+    const other = await mkdtemp(join(tmpdir(), "usir-site-"));
+    try {
+      const release = { release: 7, date: "2027-01-10", installSha256: "ab".repeat(32) };
+      const built = await buildSite(other, NO_APP_YET, {
+        ...DEFAULT_CONFIG,
+        serverRelease: release,
+      });
+      expect(built).toEqual(files);
+      const changed = [];
+      for (const file of files) {
+        if ((await readFile(join(other, file), "utf8")) !== pages.get(file)) {
+          changed.push(file);
+        }
+      }
+      expect(changed).toEqual(["en/self-host.html", "self-host.html"]);
+      for (const file of changed) {
+        expect(await readFile(join(other, file), "utf8")).toContain(release.installSha256);
+      }
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("publishes the list as it was signed, and the package beside it", async () => {
     const other = await mkdtemp(join(tmpdir(), "usir-site-"));
     const out = join(other, "dist");

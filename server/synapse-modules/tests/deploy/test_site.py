@@ -361,12 +361,26 @@ def test_the_build_gets_nothing_but_what_it_needs(website: Website) -> None:
     }
 
 
+def test_the_build_gets_the_signed_release_that_is_installed(website: Website) -> None:
+    """For what the guide for other servers says about install.sh."""
+    signed = website.home / "signed-release.json"
+    signed.write_text("{}\n")
+    website.published()
+    assert f"-v {signed}:/release.json:ro" in website.build()
+    assert website.environment()["USIR_SITE_SERVER_RELEASE"] == "/release.json"
+    # What is installed next may have come without a signature.
+    signed.unlink()
+    website.published()
+    assert website.mounts() == {}
+    assert "USIR_SITE_SERVER_RELEASE" not in website.environment()
+
+
 def test_the_build_knows_what_it_is_told() -> None:
     script = (DEPLOY / "publish-site.sh").read_text(encoding="utf-8")
     told = set(re.findall(r'-e "?(USIR_SITE_[A-Z_]+)=', script))
     config = (ROOT / "web/site/tools/config.ts").read_text(encoding="utf-8")
     known = set(re.findall(r"\bUSIR_SITE_[A-Z_]+", config))
-    assert len(told) == 7 and told <= known
+    assert len(told) == 8 and told <= known
 
 
 def test_what_is_given_stays_until_it_is_taken_away(website: Website, tmp_path: Path) -> None:

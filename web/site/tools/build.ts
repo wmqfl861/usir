@@ -2,8 +2,8 @@
 // npm run build: the website into dist/. Each page is a single HTML file with the
 // stylesheet and its script inline (tools/pages.ts); the scripts of src/entries/ are
 // bundled with Vite first. What the build is for (the server of the deletion page,
-// Google's and Apple's client IDs, and what the download page offers) comes from the
-// environment: tools/config.ts. Node runs this file as it is.
+// Google's and Apple's client IDs, what the download page offers and the release of the
+// server) comes from the environment: tools/config.ts. Node runs this file as it is.
 //
 //   node tools/build.ts [out-dir]
 
@@ -18,11 +18,13 @@ import {
   configFromEnv,
   DEFAULT_CONFIG,
   type SiteConfig,
+  serverReleaseFromEnv,
 } from "./config.ts";
 import { MarkdownError } from "./markdown.ts";
 import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
 import { ReleaseError } from "./release.ts";
 import { LIST_FILE } from "./rules.ts";
+import { ServerReleaseError } from "./server-release.ts";
 import { SignedError } from "./signed.ts";
 import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
 
@@ -30,8 +32,8 @@ export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 const SCRIPTS: readonly ScriptName[] = ["landing", "oidc", "delete-account"];
 
-/** What a build says about the values, the version list and the texts it was given. */
-const GIVEN = [ConfigError, ReleaseError, SignedError, MarkdownError];
+/** What a build says about the values, the signed lists and the texts it was given. */
+const GIVEN = [ConfigError, ReleaseError, ServerReleaseError, SignedError, MarkdownError];
 
 /** One script of src/entries/, bundled and minified into a single function. */
 export async function bundleScript(name: ScriptName): Promise<string> {
@@ -105,10 +107,14 @@ export async function buildSite(
 async function main(): Promise<void> {
   const outDir = resolve(process.argv[2] ?? join(SITE_DIR, "dist"));
   const config = configFromEnv(process.env);
-  const releaseKey = (constants as Readonly<Record<string, unknown>>).ANDROID_RELEASE_KEY;
-  const android = await androidFromEnv(process.env, releaseKey);
+  const keys = constants as Readonly<Record<string, unknown>>;
+  const android = await androidFromEnv(process.env, keys.ANDROID_RELEASE_KEY);
   if (android !== null) {
     config.downloads = { ...config.downloads, android };
+  }
+  const serverRelease = await serverReleaseFromEnv(process.env, keys.SERVER_RELEASE_KEYS);
+  if (serverRelease !== null) {
+    config.serverRelease = serverRelease;
   }
   const files = await buildSite(outDir, associationFromConstants(constants), config);
   console.log(`built ${files.length} files into ${outDir}: ${files.join(", ")}`);
