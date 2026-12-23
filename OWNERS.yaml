@@ -17,9 +17,9 @@ version: 1
 
 # Work packages that have not started yet. Their files are looked after by the
 # caretaker, which may change them without the cross-wp label. The integration
-# on-call removes a line when the coordinator opens that work package.
-caretakers:
-  wp8: wp0
+# on-call removes a line when the coordinator opens that work package. All of
+# them have started.
+caretakers: {}
 
 paths:
   # Everything not listed below: repository basics (README, LICENSE, CONTRIBUTING,
