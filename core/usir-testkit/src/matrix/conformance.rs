@@ -310,6 +310,7 @@ macro_rules! matrix_conformance_tests {
             unfinished_rotations_pass_their_key_backups_on,
             rotations_end_only_with_everything_new_in_place,
             rotations_end_only_once_this_devices_room_keys_are_backed_up,
+            later_copies_replace_no_restored_room_keys,
             rotations_delete_only_restored_key_backups,
             transition_secrets_of_newer_apps_stay,
             an_old_default_key_put_back_gets_nothing_new,
@@ -3450,6 +3451,24 @@ async fn recovered_device(harness: &dyn MatrixHarness, account: &TestAccount, se
     device
 }
 
+/// Syncs `account` until it sees `device`, a new one of the same account,
+/// cross-signed: its next message, also one in a session that it has used
+/// before, then gives that device the room key from there on.
+async fn sees_signed(harness: &dyn MatrixHarness, account: &TestAccount, device: &TestAccount) {
+    let device_id = device.device_id();
+    for _ in 0..harness.max_syncs() {
+        account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        let devices = account.matrix.devices(&account.user_id).await.expect("devices");
+        if devices
+            .iter()
+            .any(|d| d.device_id == device_id && d.signed_by.is_some())
+        {
+            return;
+        }
+    }
+    panic!("the new device does not get cross-signed");
+}
+
 /// `reader` fetches `event` of `room` and reads it, with `body`.
 async fn fetches(reader: &TestAccount, room: &RoomId, event: &EventId, body: &str) {
     let got = reader.matrix.event(room, event).await.expect("fetch the message");
@@ -3709,22 +3728,7 @@ pub async fn restores_take_earlier_message_indexes(harness: &dyn MatrixHarness) 
         second.crypto.recover(&key).await.expect("recover"),
         RecoveryOutcome::Complete
     );
-    // Once the first device sees the second one cross-signed, its next
-    // message in the same session gives the second one the key from there.
-    let second_device = second.device_id();
-    let mut signed = false;
-    for _ in 0..harness.max_syncs() {
-        alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
-        let devices = alice.matrix.devices(&alice.user_id).await.expect("devices");
-        if devices
-            .iter()
-            .any(|d| d.device_id == second_device && d.signed_by.is_some())
-        {
-            signed = true;
-            break;
-        }
-    }
-    assert!(signed, "the first device sees the second one cross-signed");
+    sees_signed(harness, &alice, &second).await;
     let later = send_text(&alice, &room, "after the second device").await;
     assert_eq!(
         session_count(&alice, &room, &[&first, &later]).await,

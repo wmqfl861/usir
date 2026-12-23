@@ -892,7 +892,8 @@ pub trait CryptoGateway: Send + Sync {
     ///    secret lists, of the rooms that
     ///    [`Self::restore_room_keys_from_backup`] restores;
     /// 2. waits until this device has uploaded every room key it has to the
-    ///    current version of the key backup;
+    ///    current version of the key backup, and reads the restored ones
+    ///    back from there: each starts at the same message or earlier;
     /// 3. deletes from the server the versions it restored, and no other;
     /// 4. removes the copies that secrets have under other keys than the
     ///    default, also when they have none under the default, and empties
@@ -927,8 +928,10 @@ pub trait CryptoGateway: Send + Sync {
     /// refused it or the store failed), with `Conflict`
     /// [`codes::BACKUP_UPLOAD_STOPPED`] when this device holds the current
     /// key but does not upload to it ([`Self::recover`] again or opening the
-    /// client again resumes the upload), and with `Internal` when the upload
-    /// has not caught up after three rounds.
+    /// client again resumes the upload), with `Internal` when the upload has
+    /// not caught up after three rounds, and with `Unavailable`
+    /// [`codes::SECRET_NOT_KEPT`] when the server took the restored room keys
+    /// twice and still does not show them all.
     ///
     /// No request is retried: one that fails ends the call with its error.
     /// Can be run again, also after it succeeded.

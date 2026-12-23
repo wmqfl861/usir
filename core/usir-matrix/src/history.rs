@@ -528,7 +528,7 @@ mod tests {
         let inner = MemoryStore::new().into_crypto_store();
         let rules = Arc::new(KeyRules::default());
         let history = Arc::new(History::new(None));
-        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, history, Arc::default());
+        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, history, Arc::default(), Arc::default());
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;
         let erins = show_new_identity(&inner, &erin).await;
