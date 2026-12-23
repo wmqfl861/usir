@@ -121,7 +121,20 @@ impl UserId {
     }
 }
 
+impl ConversationId {
+    /// The channel of a community whose room is `room`.
+    pub fn of_channel(room: &RoomId) -> Self {
+        Self(format!("channel/{room}"))
+    }
+}
+
 impl MessageId {
+    /// The message of a channel that the server has as `event`: every device
+    /// has it under the ID of the event.
+    pub fn of_event(event: &EventId) -> Self {
+        Self(event.as_str().to_owned())
+    }
+
     /// A new UUID version 7 for a message sent at `now`.
     ///
     /// The time keeps IDs of one sender roughly in sending order; the random

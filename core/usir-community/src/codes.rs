@@ -44,3 +44,12 @@ pub const IDENTITY_WARNING: &str = "USIR_COMMUNITY_IDENTITY_WARNING";
 /// ([`MAX_PINNED`](crate::engine::MAX_PINNED)), so one of them has to go
 /// first (`Conflict`).
 pub const TOO_MANY_PINNED: &str = "USIR_COMMUNITY_TOO_MANY_PINNED";
+
+/// Nobody would get the report: only the reported member, or only the user,
+/// runs the community (`Conflict`). The operators of servers take reports,
+/// too.
+pub const REPORT_NO_RECIPIENT: &str = "USIR_COMMUNITY_REPORT_NO_RECIPIENT";
+
+/// The account sent as many reports in the community as it can within a day
+/// ([`REPORTS_PER_DAY`](crate::engine::REPORTS_PER_DAY); `RateLimited`).
+pub const TOO_MANY_REPORTS: &str = "USIR_COMMUNITY_TOO_MANY_REPORTS";
