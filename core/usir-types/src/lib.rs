@@ -15,7 +15,7 @@
 //!
 //! | Interface | File | Defined by |
 //! | --- | --- | --- |
-//! | [`MatrixGateway`] | `matrix.rs` | WP3 (minimal version by 0B) |
+//! | [`MatrixGateway`], [`Devices`] | `matrix.rs` | WP3 (minimal version by 0B) |
 //! | [`CryptoGateway`] | `crypto.rs` | WP3 |
 //! | [`ServerApi`] | `server_api.rs` | WP3 |
 //! | [`Archive`] | `archive.rs` | WP3 |
@@ -69,7 +69,7 @@ pub use error::{ErrorKind, ErrorParams, Result, UsirError};
 pub use identity::IdentityProvider;
 pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
-pub use matrix::MatrixGateway;
+pub use matrix::{Devices, MatrixGateway};
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
 pub use secret_store::{SecretBytes, SecretStore};

@@ -100,10 +100,16 @@
 //! gap), key bundles that arrive after joining, push. The first sync of a new
 //! device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
+//!
+//! [`FakeDevices`] makes the devices for whoever opens them by the address of
+//! their server and a directory.
 
 pub mod conformance;
+mod devices;
 mod logins;
 mod secrets;
+
+pub use devices::FakeDevices;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,10 +130,10 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
-    ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type, rooms_left,
-    target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
+    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
+    rooms_left, target_account,
 };
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
@@ -236,8 +242,9 @@ struct Server {
     next: u64,
     accounts: BTreeMap<UserId, Account>,
     login_tokens: HashMap<String, logins::Grant>,
-    access_tokens: HashMap<String, (UserId, DeviceId)>,
+    access_tokens: HashMap<String, logins::Login>,
     takeovers: BTreeMap<UserId, logins::PendingTakeover>,
+    network: logins::Network,
     rooms: BTreeMap<RoomId, Room>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
@@ -1092,8 +1099,12 @@ impl Server {
         let n = self.next();
         let public_key = fake_public_key(n);
         let access_token = format!("fake_access_{n}");
-        self.access_tokens
-            .insert(access_token.clone(), (user.clone(), device_id.clone()));
+        let login = logins::Login {
+            user: user.clone(),
+            device: device_id.clone(),
+            expired: false,
+        };
+        self.access_tokens.insert(access_token.clone(), login);
         let waiting = self.rooms.iter().filter_map(|(room_id, room)| {
             let room_id = room_id.clone();
             match room.members.get(user)? {
@@ -1782,6 +1793,7 @@ impl FakeMatrix {
                 login_tokens: HashMap::new(),
                 access_tokens: HashMap::new(),
                 takeovers: BTreeMap::new(),
+                network: logins::Network::default(),
                 rooms: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
@@ -2232,12 +2244,7 @@ impl FakeMatrixClient {
     /// The logged-in account and device, checked against the server.
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
-        match server.access_tokens.get(&session.access_token) {
-            Some((user, device)) if *user == session.user_id && *device == session.device_id => {
-                Ok((user.clone(), device.clone()))
-            }
-            _ => Err(unknown_token()),
-        }
+        server.device_of(&session.access_token)
     }
 }
 
@@ -2251,7 +2258,7 @@ impl MatrixGateway for FakeMatrixClient {
                 "already logged in",
             ));
         }
-        let session = {
+        let session = self.server.over_network(|| {
             let mut server = self.server.lock();
             let grant = server
                 .login_tokens
@@ -2265,23 +2272,16 @@ impl MatrixGateway for FakeMatrixClient {
                 ));
             }
             server.begin_takeover(&grant);
-            server.new_device(&grant.user, grant.device)
-        };
+            Ok(server.new_device(&grant.user, grant.device))
+        })?;
         self.lock().session = Some(session.clone());
         Ok(session)
     }
 
     async fn restore_session(&self, session: Session) -> Result<()> {
-        let valid = {
-            let server = self.server.lock();
-            server.access_tokens.get(&session.access_token)
-                == Some(&(session.user_id.clone(), session.device_id.clone()))
-        };
-        if !valid {
-            return Err(unknown_token());
-        }
         // As the real client when it starts: the upload goes to the version
-        // whose key the device holds.
+        // whose key the device holds. Whether the login still counts, only
+        // the next request shows.
         self.server
             .lock()
             .resume_key_uploads(&session.user_id, &session.device_id);
@@ -2291,6 +2291,31 @@ impl MatrixGateway for FakeMatrixClient {
 
     fn session(&self) -> Option<Session> {
         self.lock().session.clone()
+    }
+
+    async fn log_out(&self) -> Result<()> {
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        // A token that has ended is still good for this. A takeover that the
+        // device was at stays until its time is over, as on the server.
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            server.log_out(&session.user_id, |device| *device == session.device_id);
+            Ok(())
+        })
+    }
+
+    async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        self.server.over_network(|| {
+            let server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            let devices = server.account(&user)?.devices.keys();
+            let listed = devices.map(|device_id| LoggedInDevice {
+                device_id: device_id.clone(),
+                display_name: None,
+                last_seen: None,
+            });
+            Ok(listed.collect())
+        })
     }
 
     async fn sync_once(&self, _timeout: Duration) -> Result<Vec<SyncItem>> {

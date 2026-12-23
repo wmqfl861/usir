@@ -28,31 +28,38 @@ impl Engine {
         enum Target {
             /// The space the member applied to: the approval.
             AppliedSpace,
-            /// A room a followed space lists as a channel.
-            Channel(RoomId),
+            /// A room that these followed spaces list as a channel. It is
+            /// one of one of them at most.
+            Channel(Vec<RoomId>),
             Other,
         }
         let (before, target) = {
             let mut inner = self.lock();
             let before = inner.invitations.insert(room.clone(), inviter.cloned());
-            let target = match (inner.followed.get(room), inner.channel_of.get(room)) {
-                (Some(f), _) => {
+            let listed = inner.followed.iter().filter(|(_, f)| f.space.lists(room));
+            let listed: Vec<RoomId> = listed.map(|(space, _)| space.clone()).collect();
+            let target = match inner.followed.get(room) {
+                Some(f) => {
                     let knocked = f.space.membership_of(&self.me) == Some(Membership::Knock);
                     match invites::space_invite_decision(knocked) {
                         InviteDecision::Accept => Target::AppliedSpace,
                         InviteDecision::Ask => Target::Other,
                     }
                 }
-                (None, Some(space)) => Target::Channel(space.clone()),
-                (None, None) => Target::Other,
+                None if listed.is_empty() => Target::Other,
+                None => Target::Channel(listed),
             };
             (before, target)
         };
         match target {
             Target::AppliedSpace => self.accept_space(room).await,
-            Target::Channel(space) => {
-                self.persist(&space).await?;
-                self.follow_up(&space).await
+            Target::Channel(of) => {
+                let mut updates = Vec::new();
+                for space in of {
+                    self.persist(&space).await?;
+                    updates.extend(self.follow_up(&space).await?);
+                }
+                Ok(updates)
             }
             Target::Other if self.unwanted(inviter).await => {
                 let mut inner = self.lock();

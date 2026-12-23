@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Owned by wp0 until 0B is done, then by WP3 (OWNERS.yaml). The platform
-# switches of the whole build live here: Cargo features add up, so turning a
-# feature on in this crate turns it on for every crate that uses the
-# dependency.
+# Owned by WP3 (OWNERS.yaml). The platform switches of the whole build live
+# here: Cargo features add up, so turning a feature on in this crate turns it
+# on for every crate that uses the dependency.
 
 [package]
 name = "usir-ffi"
@@ -34,7 +33,7 @@ usir-p2p.workspace = true
 usir-community.workspace = true
 usir-security.workspace = true
 zeroize.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
 flutter_rust_bridge.workspace = true
 futures.workspace = true
 

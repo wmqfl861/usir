@@ -19,12 +19,12 @@ use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_UNKNOWN_TOKEN, NO_SESSION};
 use usir_types::error_codes::*;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
-use usir_types::matrix::Session;
+use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, KeyLogin, LoginMethod, LoginResult, LoginService, ReauthProof,
     ReauthScope, ReauthSigner, ServiceLogin, Takeover,
 };
-use usir_types::{CryptoGateway, DeviceId, ErrorKind, MatrixGateway, Result, ServerApi, UserId};
+use usir_types::{DeviceId, ErrorKind, Result, ServerApi, UserId};
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
@@ -42,7 +42,7 @@ pub trait ServerHarness: Send + Sync {
     fn with_login(&self, session: &Session) -> Arc<dyn ServerApi>;
 
     /// A new device on that server, not logged in yet.
-    async fn device(&self) -> NewDevice;
+    async fn device(&self) -> Device;
 
     /// What solves `challenge`.
     async fn solve(&self, challenge: &Challenge) -> ChallengeAnswer;
@@ -74,24 +74,6 @@ pub enum TokenNonce<'a> {
     Login(&'a [u8; 32]),
     /// The `reauth_id` of a second verification.
     Reauth(&'a [u8; 32]),
-}
-
-/// Both interfaces of a device.
-pub struct NewDevice {
-    /// Its Matrix side.
-    pub matrix: Arc<dyn MatrixGateway>,
-    /// Its encryption.
-    pub crypto: Arc<dyn CryptoGateway>,
-}
-
-impl NewDevice {
-    /// The device that `client` is.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
-        Self {
-            matrix: client.clone(),
-            crypto: client,
-        }
-    }
 }
 
 /// A key of a key identity, which signs as the app does.
@@ -178,7 +160,7 @@ async fn send_code(h: &dyn ServerHarness, address: &CodeAddress) -> (CodeSent, S
 }
 
 /// Logs a new device in.
-async fn log_in(h: &dyn ServerHarness, result: &LoginResult) -> (NewDevice, Arc<dyn ServerApi>) {
+async fn log_in(h: &dyn ServerHarness, result: &LoginResult) -> (Device, Arc<dyn ServerApi>) {
     let device = h.device().await;
     let session = device.matrix.login_with_token(&result.login_token, &result.device_id);
     let session = session.await.expect("the login token counts");
@@ -214,7 +196,7 @@ async fn key_login(h: &dyn ServerHarness, key: &dyn TestKey) -> KeyLogin {
 }
 
 /// Makes the account of `key`.
-async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = KeyLogin {
         answer: Some(solved(h, LoginMethod::Key).await),
         ..key_login(h, key).await
@@ -225,7 +207,7 @@ async fn sign_up_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResu
 }
 
 /// Another login to the account of `key`.
-async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
+pub async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResult {
     let login = key_login(h, key).await;
     let result = h.server().verify_key(&login).await.expect("an account");
     assert!(!result.new_account);
@@ -234,7 +216,7 @@ async fn log_in_with_key(h: &dyn ServerHarness, key: &dyn TestKey) -> LoginResul
 
 /// The device behind `server` is logged out, for the server modules and for
 /// Matrix.
-async fn assert_logged_out(device: &NewDevice, server: &dyn ServerApi) {
+async fn assert_logged_out(device: &Device, server: &dyn ServerApi) {
     let over = server.takeover().await.expect_err("logged out");
     assert_eq!(
         (over.kind, over.code.as_str()),

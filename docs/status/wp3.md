@@ -5,6 +5,15 @@
 
 ## 做到哪一步
 
+手机上的账号和登录（PR #780）：App 用邮箱或手机号注册、登录、换手机、退出，走的是真实的核心库。
+
+- `usir_core::Account`（`core/usir-core/src/account/`）：手机上是哪个账号，处在哪种状态（C1 `SessionPhase`），登录、完成接管、退出、登录失效。数据目录里的 `account.json` 说了算；每个存档、每台设备各有一个目录和一个秘密，写全了才换过去，停在哪一步都不会留下半个登录。服务器说的话只让登录结束，不删消息；用户退出时，密钥身份的钥匙一定离开手机（WP4 的 `usir_security::stored_key`）。做法和理由见 [ADR 0026](../adr/0026-account-on-the-phone.md)。
+- `usir_core::Logins`（`core/usir-core/src/login/`）：找服务器，提前解难题，发验证码，用验证码登录。地址和号码容得下空格、横线和全角的数字；同一个地址要过几次验证码，还有效的都能用；登录口令要过以后，同一个验证码接着用；手机这一边出错或者服务器的回答丢了，用原来的验证码再试一次就接着往下走，最多再要一个新的。
+- 换手机：等待接管时每 150 秒告诉服务器一次还在，App 关掉重开接着等；服务器说没有这回事时，凭设备名单分清是已经完成还是没有成。
+- C2 多了退出登录、已登录设备的名单、打开一台设备（`Devices`），错误里能分清登录失效的两种。C1 的 `AuthApi` 对应的函数接上了，签名不变（`core/usir-ffi/src/{core,session}.rs`）。电脑上没有系统的安全存储，秘密放在数据目录里只有本人读得到的文件，手机上的版本不编译它。
+- 通知要用的登录信息由 `usir_core::account::kept_login` 读出来，不打开 App 的数据库（WP9 用）。
+- 测试：`core/usir-core/src/account/tests.rs`（登录和退出的每一步断一次电，回答丢了，写不进，各种损坏）、`core/usir-core/src/login/tests.rs`、`core/usir-ffi/src/session.rs` 经 C1 走一遍；对着本地的开发服务器，注册、重启、换手机、放弃接管（`core/usir-core/tests/devserver/account.rs`）。
+
 登录用的服务器接口（PR #724，`ServerApi`，WP4、WP5、WP6 要用）。
 
 - 接口（C2，`core/usir-types/src/server_api.rs`）：`Servers` 按名字找到一台服务器，`ServerApi` 调这台服务器的 `/_usir/client/v1` 接口。这次是 `contracts/http/client-auth.yaml` 的全部：服务器的介绍，登录难题，邮箱和短信的验证码，Google 和 Apple，密钥身份的登录和更换，换手机的接管，二次验证，注销，登录保护口令，中继的凭证。社群、目录的接口由后面的 PR 往里加。
@@ -12,7 +21,7 @@
 - 验证码、难题的到期时间都换算成“从现在起还有多久”（按回答里的 `Date`）：手机的钟可以差几个小时。`server_time` 给出服务器的钟，用来提醒用户。
 - 登录难题（`core/usir-core/src/puzzle.rs`）：最多 4 个线程，合起来最多 64 MiB 内存；界面不要了就停。
 - 假服务器（`core/usir-testkit/src/server_api/`）用 `FakeMatrix` 的账号和设备：登录完成后真的有一台设备，接管完成后旧手机真的被退出。测试可以改服务器的介绍，加邀请码，让验证码送不出去，丢掉请求或者回答。
-- 测试：一致性测试 17 组（`core/usir-testkit/src/server_api/conformance.rs`），假服务器和本地的开发服务器都跑；后者是真的客户端、难题和签名，验证码从 Mailpit 和短信替身里读（`core/usir-core/tests/devserver.rs`）。服务器不守约定时客户端怎样做，另有 16 个单元测试（`core/usir-core/src/server/tests.rs`）。
+- 测试：一致性测试 17 组（`core/usir-testkit/src/server_api/conformance.rs`），假服务器和本地的开发服务器都跑；后者是真的客户端、难题和签名，验证码从 Mailpit 和短信替身里读（`core/usir-core/tests/devserver/main.rs`）。服务器不守约定时客户端怎样做，另有 16 个单元测试（`core/usir-core/src/server/tests.rs`）。
 - 开发服务器放宽了每个地址能要的验证码条数（WP1 的 `common.yaml`），不然这些测试一小时只能跑一遍。
 
 社群的消息只给社群的成员，建房信息由房间 ID 证明（PR #693，WP6 和安全评审提出）。
@@ -176,12 +185,12 @@ matrix-sdk 升到 0.20.1（安全修复）。
 ## 下一步
 
 1. `ServerApi`、登录和 `usir-core` 的组装，提到存档的其余部分前面：WP4、WP5、WP6、WP7 都在等（分工 2026-12-23 和 WP4 商定）。
-   - 先是骨架。服务器接口那一半做好了（PR #724）；剩下 `usir-core` 里登录的状态、会话存在哪里、登录成功以后交给谁，是下一个 PR。
-   - 在它上面，WP4 写密钥身份的几步，WP3 写邮箱、手机、第三方登录（随机数对照 C7 的测试向量）和接管（签名是 WP7 的 #632）。
+   - 服务器接口（PR #724）和登录的状态、邮箱和手机号登录、接管、退出（PR #780）做好了。WP4 在它上面写密钥身份的几步。
+   - WP3 接着写 Google 和 Apple 登录（随机数对照 C7 的测试向量），二次验证，登录口令，注销账号。
    - 然后是同步循环和各引擎的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史），`SettingsApi`，WP6 要的社群接口（建立、预览、服务器可达性、目录），`ServerInfo` 里的保留期范围。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
-2. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）；Linux 的 SecretStore。
+2. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）。
 3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，显示名和头像，忽略名单，推送，媒体。
 5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
@@ -191,6 +200,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 没有解决的问题
 
+- 安全存储答“读不出来”时，分不清是一时的还是永远的。存档的密钥要是永远读不出来，App 每次启动都打不开，用户只能重装。Android 上分得清，WP9 会加一个单独的错误码，加好以后当成“密钥没有了”处理（ADR 0026 的“剩下的缺口”）。
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。

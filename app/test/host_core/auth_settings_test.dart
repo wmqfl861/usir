@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // AuthApi, SettingsApi and what they need of UsirApp, against the core
-// library built for this machine (`cargo build -p usir-ffi` in core/ first).
-// A function with a stream never fails: an error it returned would reach no
-// listener and surface as an error nobody can catch. The other functions
-// are not implemented yet and say so. Key identities are in
+// library built for this machine (`cargo build -p usir-ffi` in core/ first),
+// without a server: logging in to one has its tests in core/usir-ffi/ and
+// core/usir-core/. A function with a stream never fails: an error it
+// returned would reach no listener and surface as an error nobody can catch.
+// The functions that are not implemented yet say so. Key identities are in
 // security_test.dart.
 @Tags(['host-core'])
 library;
@@ -24,6 +25,9 @@ import '../support/core_harness.dart';
 const _wait = Duration(seconds: 10);
 const _server = 'usir.test';
 
+/// No name below `.invalid` is ever found (RFC 6761).
+const _nobody = 'nobody.invalid';
+
 /// Runs [body] and gives the errors that nobody caught while it ran or
 /// shortly after, its own included.
 Future<List<Object>> _uncaughtErrors(Future<void> Function() body) {
@@ -42,8 +46,10 @@ Future<List<Object>> _uncaughtErrors(Future<void> Function() body) {
   return finished.future;
 }
 
-final _throwsUnsupported = throwsA(
-  isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
+Matcher _fails(ErrorKind kind, [String? code]) => throwsA(
+  isA<UsirError>()
+      .having((e) => e.kind, 'kind', kind)
+      .having((e) => e.code, 'code', code ?? anything),
 );
 
 void main() {
@@ -87,24 +93,69 @@ void main() {
     expect(server, isNull);
   });
 
+  test('without an account there is nothing to end', () async {
+    final auth = core.auth();
+    expect(await auth.loginIdentity(), isNull);
+    await expectLater(
+      auth.completeTakeover(),
+      _fails(ErrorKind.notFound, 'USIR_AUTH_TAKEOVER_NOT_FOUND'),
+    );
+    await auth.logOut(keepMessages: true);
+    await auth.logOut(keepMessages: false);
+    expect(
+      await core.sessionState().first.timeout(_wait),
+      const SessionState(phase: SessionPhase.signedOut),
+    );
+  });
+
+  test('a login that cannot be is refused before a server is asked', () async {
+    final auth = core.auth();
+    for (final server in ['', 'https://$_server/', 'a b']) {
+      await expectLater(
+        auth.serverInfo(server: server),
+        _fails(ErrorKind.invalidInput, 'USIR_CLIENT_INVALID_INPUT'),
+      );
+    }
+    for (final to in const [
+      CodeAddress.email(address: 'me'),
+      CodeAddress.phone(number: '13800138000'),
+    ]) {
+      await expectLater(
+        auth.sendLoginCode(server: _server, to: to),
+        _fails(ErrorKind.invalidInput, 'USIR_LOGIN_ADDRESS_INVALID'),
+      );
+    }
+    await expectLater(
+      auth.logInWithCode(code: '000000'),
+      _fails(ErrorKind.invalidInput, 'USIR_CLIENT_INVALID_INPUT'),
+    );
+  });
+
+  test('a server that nobody finds is no server', () async {
+    final auth = core.auth();
+    for (final call in <Future<Object?> Function()>[
+      () => auth.serverInfo(server: _nobody),
+      () => auth.prepareHumanCheck(server: _nobody, method: LoginMethod.email),
+      () => auth.sendLoginCode(
+        server: _nobody,
+        to: const CodeAddress.email(address: 'me@example.org'),
+      ),
+    ]) {
+      await expectLater(
+        call().timeout(_wait),
+        _fails(ErrorKind.network, 'USIR_CLIENT_NETWORK'),
+      );
+    }
+  });
+
   test('the other functions fail as the caller can catch', () async {
     final auth = core.auth();
     final settings = core.settings();
     for (final call in <Future<Object?> Function()>[
       () => core.picture(uri: 'mxc://$_server/a', size: 64),
-      () => auth.serverInfo(server: _server),
-      () => auth.prepareHumanCheck(server: _server, method: LoginMethod.email),
-      () => auth.sendLoginCode(
-        server: _server,
-        to: const CodeAddress.email(address: 'me@example.org'),
-      ),
-      () => auth.logInWithCode(code: '000000'),
       () =>
           auth.startServiceLogin(server: _server, service: LoginService.google),
       () => auth.logInWithService(idToken: 'token'),
-      auth.loginIdentity,
-      () async => auth.completeTakeover(),
-      () async => auth.logOut(keepMessages: false),
       () => auth.deleteAccount(keepMessages: false),
       auth.loginGuard,
       () => auth.setLoginGuard(passphrase: 'correct horse'),
@@ -130,7 +181,7 @@ void main() {
       ),
       () async => settings.clearCache(),
     ]) {
-      await expectLater(call(), _throwsUnsupported);
+      await expectLater(call(), _fails(ErrorKind.unsupported));
     }
   });
 }

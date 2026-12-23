@@ -33,12 +33,14 @@
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
 //! - push registration and push rules;
-//! - transaction IDs for sending exactly once, logout;
+//! - transaction IDs for sending exactly once;
 //! - the display name and avatar of the account, which the server also
 //!   writes into the member event of every room.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -47,7 +49,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::string_id;
-use crate::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomCreation, RoomId, Timestamp, UserId, UsirError};
+use crate::{
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Result, RoomCreation, RoomId, Timestamp, UserId, UsirError,
+};
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
 /// fake alike. Client codes, never sent by a server.
@@ -966,6 +970,17 @@ pub struct DeviceInfo {
     pub signed_by: Option<MasterKey>,
 }
 
+/// A device that is logged in to the account, as the server lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoggedInDevice {
+    /// The device.
+    pub device_id: DeviceId,
+    /// The name it gave itself, if any. It proves nothing.
+    pub display_name: Option<String>,
+    /// When the server last heard from it, if it says so.
+    pub last_seen: Option<Timestamp>,
+}
+
 /// The outcome of sending a to-device message.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToDeviceReport {
@@ -973,6 +988,41 @@ pub struct ToDeviceReport {
     /// those the expected identity did not sign. The message went to all
     /// other targets.
     pub failed: Vec<DeviceTarget>,
+}
+
+/// Makes the devices that this phone is on Matrix homeservers.
+#[async_trait]
+pub trait Devices: Send + Sync {
+    /// The device whose stores are in `store_dir`: the one that logged in
+    /// there before, or a new one when the directory is empty. `store_key`
+    /// is what the stores are encrypted with, 32 random bytes that a new
+    /// device gets from the caller, who keeps them in the
+    /// [`crate::SecretStore`]. `homeserver_url` is
+    /// [`crate::server_api::ServerAddress::url`].
+    ///
+    /// Asks nobody. Not logged in yet: [`MatrixGateway::login_with_token`] or
+    /// [`MatrixGateway::restore_session`] comes next. One device per
+    /// directory and one at a time.
+    async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device>;
+}
+
+/// A device: both of its interfaces.
+#[derive(Clone)]
+pub struct Device {
+    /// Its rooms and messages.
+    pub matrix: Arc<dyn MatrixGateway>,
+    /// Its encryption.
+    pub crypto: Arc<dyn CryptoGateway>,
+}
+
+impl Device {
+    /// The device that `client` is.
+    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
+        Self {
+            matrix: client.clone(),
+            crypto: client,
+        }
+    }
 }
 
 /// One logged-in device on a Matrix homeserver.
@@ -1004,6 +1054,21 @@ pub trait MatrixGateway: Send + Sync {
 
     /// The current session; `None` before login.
     fn session(&self) -> Option<Session>;
+
+    /// Logs this device out: the server deletes the device, and its access
+    /// token counts no longer. Nothing changes on this side, what is in its
+    /// stores included. When the server does not know the device any more,
+    /// nothing is left to do, and this succeeds.
+    async fn log_out(&self) -> Result<()> {
+        Err(UsirError::unsupported("log_out"))
+    }
+
+    /// The devices that are logged in to the account now, this one included.
+    /// Unlike [`Self::devices`] this has those as well that show no
+    /// encryption keys, and says nothing about whose they are.
+    async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        Err(UsirError::unsupported("logged_in_devices"))
+    }
 
     /// Runs one sync: waits at most `timeout` for news, processes the
     /// response and returns its items. Every subscriber gets the same items.
