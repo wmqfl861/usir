@@ -368,6 +368,19 @@ fn a_message_that_the_server_refuses_goes_when_the_user_says_so() {
 }
 
 #[test]
+fn a_message_on_its_way_does_not_go_twice() {
+    let (mut world, alice, _, chat) = talking();
+    let gate = alice.network.hold(Call::SendMessage);
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert_eq!(world.progress(&alice, &chat), [LEAVING]);
+    world.send_now(&alice, &chat, &id).unwrap();
+    gate.open();
+    world.run();
+    assert_eq!(world.progress(&alice, &chat), [SENT]);
+    assert_eq!(alice.network.take_posts().len(), 1);
+}
+
+#[test]
 fn a_message_waits_until_the_identity_of_the_peer_is_certain() {
     let (mut world, alice, bob, chat) = talking();
     let mut followed = world.follow(&alice, &chat);
@@ -640,8 +653,8 @@ fn nothing_but_the_server_is_left_when_there_is_no_relay() {
         ([true, true], BOTH_CHOICES),
     ];
     for (never, progress) in cases {
-        for lacks_alice in [true, false] {
-            let (mut world, alice, bob, chat) = without_relay(false, lacks_alice, never);
+        for (hides_alice, lacks_alice) in [(false, true), (false, false), (true, true), (true, false)] {
+            let (mut world, alice, bob, chat) = without_relay(hides_alice, lacks_alice, never);
             let id = world.send(&alice, &chat, "Hello").unwrap();
             world.sync_all(&[&alice, &bob]);
             assert_eq!(world.progress(&alice, &chat), from_ref(&progress), "{lacks_alice}");
@@ -657,11 +670,12 @@ fn nothing_but_the_server_is_left_when_there_is_no_relay() {
                 assert_eq!(world.outgoing(&alice, &chat, &id), status);
                 continue;
             }
-            // Bob shows the address after all.
-            world.set_hide_ip(&bob, &chat, None).unwrap();
+            // Who hid the address shows it after all.
+            let hides = if hides_alice { &alice } else { &bob };
+            world.set_hide_ip(hides, &chat, None).unwrap();
             world.sync_all(&[&alice, &bob]);
             let status = over(Path::Direct, OutgoingState::Delivered);
-            assert_eq!(world.outgoing(&alice, &chat, &id), status, "at once");
+            assert_eq!(world.outgoing(&alice, &chat, &id), status, "at once: {hides_alice} {lacks_alice}");
             assert_eq!(alice.network.take_posts(), []);
         }
     }

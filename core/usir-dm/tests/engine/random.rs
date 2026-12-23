@@ -878,10 +878,9 @@ impl Run {
         }
     }
 
-    /// The app heard of every change of the messages that it follows. It does
-    /// so once the phone can keep the change.
+    /// The app heard of every change of the messages that it follows.
     fn check_followed(&mut self, i: usize) {
-        let Some((id, followed)) = self.followed[i].as_mut().filter(|_| !self.was_full[i]) else {
+        let Some((id, followed)) = self.followed[i].as_mut() else {
             return;
         };
         let mut now = self.world.follow(&self.phones[i], id);

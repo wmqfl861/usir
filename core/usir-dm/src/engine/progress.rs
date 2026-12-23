@@ -88,19 +88,17 @@ pub(super) struct Follower {
 
 impl Core {
     /// Tells `to` how far the messages of a chat are, now and after every
-    /// change. Lets go of it when there is no such chat.
+    /// change.
     pub fn follow(&mut self, chat: ConversationId, to: mpsc::UnboundedSender<Vec<MessageProgress>>) {
         let last = self.progress(&chat);
-        if self.chats.contains_key(&chat) && to.unbounded_send(last.clone()).is_ok() {
+        if to.unbounded_send(last.clone()).is_ok() {
             self.followers.push(Follower { chat, to, last });
         }
     }
 
-    /// Tells what changed, once the archive has everything.
+    /// Tells what changed, and lets go of who follows a chat that is not
+    /// there.
     pub fn show_progress(&mut self) {
-        if !self.is_saved() {
-            return;
-        }
         let mut followers = std::mem::take(&mut self.followers);
         followers.retain_mut(|follower| {
             if follower.to.is_closed() || !self.chats.contains_key(&follower.chat) {
