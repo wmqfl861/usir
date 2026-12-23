@@ -23,6 +23,7 @@ from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest
 from usir_synapse.directory import Directory, DirectorySettings
 from usir_synapse.directory.listing import (
     DISSOLVED,
+    FROZEN,
     LISTING,
     NAME,
     SETTINGS,
@@ -254,6 +255,11 @@ class Server:
 
     def dissolve(self, room_id: str) -> None:
         self.set_state(room_id, DISSOLVED, {"v": 1, "dissolved_ts": self.api.clock.now_ms})
+
+    def freeze(self, room_id: str, frozen: bool = True) -> None:
+        """The operator starts to close a community, or takes that back."""
+        ends = {"dissolves_ts": self.api.clock.now_ms + 7 * 86_400_000} if frozen else {}
+        self.set_state(room_id, FROZEN, {"v": 1, "frozen": frozen, **ends})
 
     # -- requests -------------------------------------------------------------
 

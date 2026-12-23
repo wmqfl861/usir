@@ -8,8 +8,8 @@
 //   node governance.mjs
 //
 // Two new accounts on hs1 for this run (the dev login): one is suspended, restored and
-// then deactivated, the other owns a community that is closed and uploads a file that
-// is quarantined, released and deleted. A third one, registered by email
+// then deactivated, the other owns a community that is closed, given back and closed again,
+// and uploads a file that is quarantined, released and deleted. A third one, registered by email
 // (accounts.mjs), has a login passphrase, which the operator removes as for an owner
 // who forgot it, and posts three files in the community, which its owner reports: two
 // encrypted pictures, and a web page that says it is a picture. It then deletes the
@@ -17,14 +17,16 @@
 // with a one-time link and works only in the pages; beside them the accounts' own calls
 // show what each step did: the suspended account's message is refused and the restored
 // one's goes through, the deactivated account's token no longer works, the third account
-// has no passphrase any more, the closed community's owner is removed, the quarantined
-// file is not served, the released one is and the deleted one is gone. The page decrypts
+// has no passphrase any more, the closed community's owner can write in it only once it is
+// given back, the quarantined file is not served, the released one is and the deleted one is
+// gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
 // saves, under a name that nothing opens. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The community is listed before it is closed: the page shows that the
 // directory took it, and no longer shows it once the directory knows that it is closed. The
+// first page names it as long as it can be given back; at the end its owner dissolves it. The
 // appeal period lasts a week at least, so before the deactivation the run ends it in hs1's
 // database. The page of the governance log then shows what the operator did.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
@@ -247,6 +249,7 @@ const notes = {
   evidence: uniqueWord(),
   resolution: uniqueWord(),
   quarantine: uniqueWord(),
+  close: uniqueWord(),
   block: uniqueWord(),
 };
 const domain = `*.${uniqueWord()}.example`;
@@ -559,7 +562,7 @@ try {
   await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
   check("the report is resolved in the page, with a note", await quiet(page));
 
-  // -- the community: listed, closed; a community of nowhere blocked ahead of time -----
+  // -- the community: listed, closed, given back; one of nowhere blocked ahead of time --
   const listing = { v: 1, listed: true, category: "other", tags: ["检查"], lang: "zh-Hans" };
   need(
     "list the community",
@@ -600,26 +603,64 @@ try {
     await page.getByRole("button", { name: "确定", exact: true }).click();
   };
   const panel = page.locator("main > section > section").nth(0).locator("article.entry");
-  check(
-    "the owner is in the community before it is closed",
-    (await joined(owner, space)) === "joined",
-  );
+  /** What hs1 answers the community's owner to a message, once it is ``want``. */
+  const ownerWrites = (want) =>
+    eventually(async () => (await message(owner, channel)).status, want);
+  check("the owner can write in the community before it is closed", (await ownerWrites(200)) === 200);
   await pick(space);
-  await panel.getByRole("button", { name: "关闭社群", exact: true }).click();
   const close = panel.getByRole("button", { name: "关闭社群", exact: true });
+  await close.click();
   check("closing waits for the space ID typed again", await close.isDisabled());
   await panel.locator("input.confirm-input").fill(space);
+  await panel.locator("textarea").fill(notes.close);
   await close.click();
   await panel.getByText("已经关闭").waitFor({ timeout: WAIT_MS });
-  // hs1 removes the members and deletes the rooms: the owner is no longer in the space.
-  const left = await eventually(() => joined(owner, space), "not joined");
+  // hs1 freezes it: its members stay, and none of them can write.
+  let answered = await ownerWrites(403);
   check(
-    `closed in the communities page, its owner is removed (${left})`,
-    left === "not joined" && (await quiet(page)),
+    `closed in the communities page, its owner stays in it and cannot write (http ${answered})`,
+    answered === 403 && (await joined(owner, space)) === "joined",
+  );
+  const closing = page.locator("main section.closing article.entry", { hasText: space });
+  await closing.waitFor({ timeout: WAIT_MS });
+  const entry = await closing.innerText();
+  check(
+    "it is among those being closed, with its name, the note and when it will be dissolved",
+    ["治理后台检查", `备注：${notes.close}`, "解散"].every((text) => entry.includes(text)) &&
+      (await quiet(page)),
   );
   check(
-    "and it is off the list once the directory knows",
+    "and it is off the list of the directory once that knows",
     (await eventually(async () => (await inDirectory()) === "", true)) && (await quiet(page)),
+  );
+  await closing.getByRole("button", { name: "撤销关闭", exact: true }).click();
+  await closing.locator(".confirm").waitFor({ timeout: WAIT_MS });
+  await closing.getByRole("button", { name: "撤销关闭", exact: true }).click();
+  await closing.waitFor({ state: "detached", timeout: WAIT_MS });
+  answered = await ownerWrites(200);
+  check(
+    `given back in the page after a confirmation, its owner can write again (http ${answered})`,
+    answered === 200 && (await quiet(page)),
+  );
+  // Closed again, it is named on the first page, which every operator sees first.
+  await pick(space);
+  await close.click();
+  await panel.locator("input.confirm-input").fill(space);
+  await close.click();
+  await closing.waitFor({ timeout: WAIT_MS });
+  await open(page, "概况");
+  const named = page.locator("main section.closing-notice li", { hasText: "治理后台检查" });
+  await named.first().waitFor({ timeout: WAIT_MS });
+  check("the first page names it while it is being closed", await quiet(page));
+  await page.locator("main section.closing-notice a").click();
+  await closing.waitFor({ timeout: WAIT_MS });
+  // Its owner need not wait for the days to pass, which also cleans up.
+  need(
+    "dissolve the community",
+    await call("PUT", `/_matrix/client/v3/rooms/${q(space)}/state/org.usir.community.dissolved`, {
+      body: { v: 1, dissolved_ts: Date.now() },
+      token: owner.token,
+    }),
   );
 
   await pick(aheadSpace);
@@ -712,6 +753,18 @@ try {
   check(
     "and the removed login passphrase, with its account and the operator's note",
     removed.includes(forgetful.userId) && removed.includes(notes.guard),
+  );
+
+  await page.locator("main .filters select").selectOption("community");
+  await logEntries.first().getByText("解除屏蔽社群").waitFor({ timeout: WAIT_MS });
+  const onCommunity = (await logEntries.allInnerTexts()).filter((s) => s.includes(space));
+  check(
+    "filtered by communities, it has that this one was closed, given back and closed again",
+    onCommunity.length === 3 &&
+      ["关闭社群", "撤销关闭社群", "关闭社群"].every((title, i) =>
+        onCommunity[i].startsWith(title),
+      ) &&
+      onCommunity[2].includes(notes.close),
   );
 
   await page.locator("main .filters select").selectOption("media");

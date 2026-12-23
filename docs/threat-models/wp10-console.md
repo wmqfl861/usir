@@ -9,7 +9,7 @@
 
 | 编号 | 资产 | 为什么要紧 |
 | --- | --- | --- |
-| C1 | 运营者的权限 | 能停用账号、关闭社群、屏蔽服务器、改可调数值，官方服务器的还能管目录。停用和关闭不能撤销 |
+| C1 | 运营者的权限 | 能停用账号、关闭社群、屏蔽服务器、改可调数值，官方服务器的还能管目录。停用不能撤销，关闭了的社群过了几天也收不回来 |
 | C2 | 举报的内容和文件，还有举报人是谁 | 内容是别人私聊和社群里的话；举报人暴露了，会遭到报复 |
 | C3 | 治理日志 | 几个运营者共用一个后台，靠它查得出谁做了什么、看过什么 |
 | C4 | 登录链接和后台会话 | 拿到一个，在它到期以前就是运营者 |
@@ -52,7 +52,7 @@
 | T4 | 名字、消息、说明里的文字被浏览器当成网页或脚本 | R | 一律按文本显示，不渲染消息里的 HTML；内容安全策略不许内联脚本，再加 Trusted Types，浏览器自己拒绝把文字当网页写进去 | `report-pages.test.tsx`“render what reporters and senders wrote as text”、`announcement-pages.test.tsx`“shows titles and bodies as text, never as markup”；`governance/test_console.py::test_no_script_of_the_page_can_turn_text_into_markup`；真浏览器“the browser refuses to turn text into markup in the console” |
 | T5 | 后台所在的地址上，别的网页有漏洞：Synapse 自带的网页、别人发来的文件、官网 | W、R | 同一个地址上的网页是同源的，能以运营者的名义做事。入口代理只放行用到的几组地址，Synapse 自带的网页从外面打不开；除了 `/admin/`，放行的都关进沙盒，客户端接口里剩下的几页和别人发来的文件当网页打开时，脚本不运行，也不算同源。官网和后台同名时，每一页只放行构建时写进去的那份脚本（[0025](../adr/0025-official-website.md)） | `deploy/test_deploy_files.py::test_nothing_else_of_synapse_is_passed_on`、`test_no_page_but_the_back_end_runs_a_script`；`tests/e2e/wp10/media.py` 经入口代理取一个真的文件；冒烟的入口一项；`tests/e2e/wp1/two_servers.sh` 从外面换着写法去要 |
 | T6 | 名字里夹着看不见的字符、改变方向的字符，或者长得像的字母，让运营者认错人 | R | 夹在页面自己的话中间的外来文字各在自己的元素里，这些字符写成编号；账号和地址里不是 ASCII 的也写成编号 | `foreign.test.tsx`、`evidence.test.tsx`“cannot turn, hide or imitate anything” |
-| T7 | 骗运营者停用、关闭错了对象，或者他自己点错 | R，失误 | 不能撤销的操作先写明后果。停用账号、关闭社群要把 ID 再输入一遍，停用还要等申诉期过了；删除文件、屏蔽服务器要再点一次 | `account-pages.test.tsx`“needs the account ID typed again, and cannot be undone”、`community-pages.test.tsx`“closes a community of this server only once the space ID is typed again”；`governance/test_accounts.py::test_deactivation_must_repeat_the_account_id`、`test_deactivation_waits_for_the_end_of_the_appeal_period` |
+| T7 | 骗运营者停用、关闭错了对象，或者他自己点错 | R，失误 | 不能撤销的、影响很大的操作先写明后果。停用账号、关闭社群要把 ID 再输入一遍。停用还要等申诉期过了；关闭的社群先冻结几天，这几天里点一下就能撤销，成员、消息和设置都还在，概况页一直列着正在关闭的是哪几个、什么时候解散。删除文件、屏蔽服务器要再点一次 | `account-pages.test.tsx`“needs the account ID typed again, and cannot be undone”、`community-pages.test.tsx`“closes a community of this server only once the space ID is typed again”、`closing-communities.test.tsx`“are given back once the operator confirms it”、`overview-page.test.tsx`“names the communities that are being closed, while they can still be given back”；`governance/test_accounts.py::test_deactivation_must_repeat_the_account_id`、`test_deactivation_waits_for_the_end_of_the_appeal_period`；`governance/test_communities.py::test_the_community_is_given_back` |
 | T8 | 被举报的文件一打开就害人：网页、脚本、程序，或者冒充成图片 | R | 模块给出的只是字节，写明是附件、不许当网页打开。网页按字节认类型，只在内存里显示认得的图片、声音和视频；别的只能保存，名字固定以 `.bin` 结尾，双击不会运行 | `governance/test_media.py::test_the_operator_gets_the_bytes_and_nothing_that_says_what_they_are`；`governance/test_console.py::test_a_reported_file_can_be_shown_from_memory_and_never_run`；`file-entry.test.tsx`“of no kind the page knows can only be saved, under a name that runs nothing” |
 | T9 | 让被举报的人知道有人在查他：运营者一看，他的服务器就收到请求 | R | 本服务器没有的文件不自动去取，先说明对方会知道，再点一次才取。消息里的网址不是链接，网页的内容安全策略也只许连本站，所以运营者的浏览器哪里都不去 | `governance/test_media.py::test_another_server_is_asked_only_when_the_operator_says_so`；`file-entry.test.tsx`“is asked for there only when the operator says so”；`evidence.test.tsx`“are no link when the address is another's: the operator's browser goes nowhere” |
 | T10 | 给运营者看的和当初发的不是同一个：换掉文件，编造证据 | R | 证据的核对结果如实写出，没有核对的写明只是线索（[0003](../adr/0003-report-evidence-decryption.md)）。收到举报时在本服务器上的文件当时就留下一份；加密的文件由网页核对 SHA-256，对不上的不显示；没有加密、又不是留下的，写明核对不了 | `file-entry.test.tsx`“is said to be another one when it is not what the message was sent with”；`governance/test_kept.py::test_the_file_kept_for_the_report_comes_first`；`report-pages.test.tsx`“say in words why a check failed” |
@@ -75,7 +75,7 @@
 ## 接受的剩余风险
 
 - R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
-- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，改短保存期要等 7 天（T24）。马上生效、又撤不掉的有关闭社群和删除文件；关闭社群没有停用那样的一段时间可以反悔，准备加上，见“后续工作”。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
+- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，关闭社群最少 3 天以后才解散、在那以前能撤销（T7），改短保存期要等 7 天（T24）。马上生效、又撤不掉的有删除文件，还有关掉一个账号的登录保护口令；屏蔽一台服务器移出的人，解除以后要自己回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
 - R3 登录链接谁先打开谁登录。被别人先用掉的，运营者自己打不开，看得出来，部署说明写了这时怎么办。
 - R4 模块先做改动，再写治理日志。中间数据库正好出错，就会有一次改动没有记录，后台会报错。看内容和文件的顺序相反：先记，再给。目录在同一个事务里做这两件事。
 - R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
@@ -89,6 +89,4 @@
 ## 后续工作
 
 - WP1：只结束后台会话的命令和接口（`usir-admin logout-operators`），概况页加一个按钮。做好以后改 T13 和 R2。
-- 关闭社群改成先冻结：马上停下来，几天以后才解散，这几天里能撤销。做好以后改 T7 和 R2。
-- 签名的升级命令（[0022](../adr/0022-signed-server-releases.md)）合并以后，后台里提示的升级命令跟着换。
 - 登录和退出现在只在 Synapse 的日志里，不在治理日志里。几个人共用时可以加一个“正在登录的”列表，等有人需要再做。

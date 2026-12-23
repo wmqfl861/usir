@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.8.0
+  version: 0.9.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -16,10 +16,11 @@ info:
     exposed to the internet; the backend calls nothing else and the browser never holds a
     Matrix access token. Accounts, communities and files can only be acted on where they
     live: another server's accounts and communities are dealt with by blocking them here
-    and by reporting them to that server. Paged lists come newest first, in pages of
-    the server's choosing; next_cursor is absent on the last page. Values that operators
-    tune (appeal period, how long reports are kept, the usage limits and whether this
-    server interoperates with all Matrix servers) are tunables of the governance
+    and by reporting them to that server. Paged lists come newest first unless an
+    operation says otherwise, in pages of the server's choosing; next_cursor is absent on
+    the last page. Values that operators tune (appeal period, how long a community can be
+    given back after it was closed, how long reports are kept, the usage limits and whether
+    this server interoperates with all Matrix servers) are tunables of the governance
     sub-package, read and changed with GET and PATCH /_usir/admin/v1/config (WP1).
 servers:
   - url: /
@@ -252,7 +253,8 @@ paths:
         the account ID (M_INVALID_PARAM otherwise), so that the backend has to ask for it.
         The account is then deactivated as when its owner deletes it (auth): the
         before_deactivate hook runs first, so an account that still owns communities is
-        refused with USIR_AUTH_OWNS_COMMUNITIES until they are closed. The account ID
+        refused with USIR_AUTH_OWNS_COMMUNITIES until they are dissolved, which is days
+        after closeCommunity: close them while the appeal period runs. The account ID
         can never be registered again, and the module keeps the account's identities,
         so its address cannot register a new one. Deactivating an account this API
         deactivated already answers with the account again; one deactivated otherwise,
@@ -287,31 +289,99 @@ paths:
   /_usir/admin/v1/communities/{space_id}/closure:
     post:
       operationId: closeCommunity
-      summary: Close a community created on this server
+      summary: Close a community created on this server; it can be given back for some days
       description: >
-        Fires the close_community hook of the shared part and answers once the community
-        is marked dissolved. The rest follows in the background, in a big community for
-        minutes: WP2's reconciler has the directory delist it, leaves nobody able to write
-        in its channels, removes the members from its space and stops rebuilding it. The
-        channels go with their messages and files at least 10 minutes later, the space
-        after community.dissolved_days (a tunable, 7 by default), so that a phone that was
-        off meanwhile still learns of it; until then the community can still be reported.
-        Reports received before keep their evidence. Irreversible. A community created on
-        another server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
-        A room that is not a community's space, such as a channel, and a community whose
-        members are all out already answer USIR_COMMUNITY_NOT_FOUND; until they are,
-        closing it again answers 200, to no further effect.
+        In two steps, so that neither a slip nor somebody who got hold of a backend session
+        takes a community from its members on the spot. First the community is frozen, at
+        once: nobody can write, invite, remove anyone or change anything in it, and the
+        directory delists it; its members read on and can leave, and its owner can still
+        dissolve it (org.usir.community.frozen in contracts/events/community/ has all of
+        it). It stays so for governance.closure_days (a tunable, 7 by default and at least
+        3), counted from this call; until then reopenCommunity gives it back as it was.
+        After that, at dissolves_ts or a few minutes later, it is dissolved as by its owner,
+        which is irreversible: the service account marks it so, WP2's reconciler leaves
+        nobody able to write in its channels, removes the members from its space and stops
+        rebuilding it. The channels go with their messages and files at least 10 minutes
+        later, the space after community.dissolved_days (a tunable, 7 by default), so that a
+        phone that was off meanwhile still learns of it. Until then the community can be
+        reported, and reports received before keep their evidence.
+
+
+        Should freezing or dissolving it fail, the server tries again every minute. A
+        community that is being closed already keeps its times: closing it again only
+        changes the note. One that is dissolved answers USIR_COMMUNITY_DISSOLVED, and
+        USIR_COMMUNITY_NOT_FOUND once its members are out, like a room that is not a
+        community's space, such as a channel. A community created on another server cannot
+        be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
       requestBody: {$ref: '#/components/requestBodies/Note'}
+      responses:
+        '200':
+          description: The entry of the list of communities that are being closed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, community]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  community: {$ref: '#/components/schemas/ClosingCommunity'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Dissolved'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors:
+        - USIR_ADMIN_SESSION_REQUIRED
+        - USIR_ADMIN_SESSION_INVALID
+        - USIR_COMMUNITY_NOT_FOUND
+        - USIR_COMMUNITY_DISSOLVED
+        - USIR_GOVERNANCE_NOT_LOCAL
+    delete:
+      operationId: reopenCommunity
+      summary: Give a community back that is being closed
+      description: >
+        Everything in it is as it was, with the same members, messages and settings, and
+        if its owner lists it, the directory shows it again. 404 (M_NOT_FOUND) for a
+        community that is not being closed and for one whose dissolves_ts is over;
+        USIR_COMMUNITY_DISSOLVED when its owner dissolved it meanwhile.
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
-        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
-        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_NOT_FOUND, USIR_GOVERNANCE_NOT_LOCAL]
+        '410': {$ref: '#/components/responses/Dissolved'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_DISSOLVED]
+  /_usir/admin/v1/closing_communities:
+    get:
+      operationId: listClosingCommunities
+      summary: List the communities that are being closed and can still be given back
+      description: >
+        The next to be dissolved first, 50 to a page. A community leaves the list when it is
+        given back, when its time has come, and within a minute after its owner dissolved it.
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of communities.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ClosingCommunity'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/communities/{space_id}/media:
     get:
       operationId: listCommunityMediaByOperator
@@ -1102,6 +1172,20 @@ components:
         next_ts:
           description: When this server next tells the directory about the community.
           $ref: 'common.yaml#/components/schemas/TsMs'
+    ClosingCommunity:
+      type: object
+      required: [space_id, closed_ts, dissolves_ts]
+      properties:
+        space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        name:
+          type: string
+          maxLength: 64
+          description: The community's name when it was closed, if it had one; U+FFFD stands for U+0000.
+        note: {$ref: '#/components/schemas/Note'}
+        closed_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        dissolves_ts:
+          description: Until when it can be given back. It is dissolved then, or a few minutes later.
+          $ref: 'common.yaml#/components/schemas/TsMs'
     BlockedCommunity:
       type: object
       required: [space_id, blocked_ts]
@@ -1164,6 +1248,7 @@ components:
             - account.deactivate
             - account.remove_login_guard
             - community.close
+            - community.reopen
             - community.block
             - community.note
             - community.unblock
@@ -1255,6 +1340,11 @@ components:
       content:
         application/json:
           schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+    Dissolved:
+      description: The community is dissolved.
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/components/schemas/Error'}
     Announcement:
       description: The announcement as it now is.
       content:

@@ -14,6 +14,7 @@ from usir_synapse.common.testing import resolve
 from usir_synapse.directory.listing import (
     AVATAR,
     DISSOLVED,
+    FROZEN,
     LISTING,
     MEMBER_COUNT_TTL_MS,
     NAME,
@@ -34,6 +35,7 @@ def state(**events: dict[str, Any]) -> dict[tuple[str, str], SpaceEvent]:
         "settings": SETTINGS,
         "listing": LISTING,
         "dissolved": DISSOLVED,
+        "frozen": FROZEN,
     }
     return {
         (types[k], ""): SpaceEvent(types[k], content, ts)
@@ -138,6 +140,7 @@ def test_the_longest_category_key_is_listed() -> None:
         {"settings": {"v": 1, "join_mode": "invite"}},
         {"settings": {"v": 1}},
         {"dissolved": {"v": 1, "dissolved_ts": 5}},
+        {"frozen": {"v": 1, "frozen": True, "dissolves_ts": 5}},
         {"listing": {**listing(True), "lang": "chinese simplified"}},
         {"listing": {**listing(True), "lang": "zh-Hans\n"}},
         {"listing": {**listing(True), "tags": []}},
@@ -152,6 +155,13 @@ def test_not_listed(overrides: dict[str, Any]) -> None:
     s = listed_state(**overrides)
     assert not is_listed(s)
     assert build_card(SERVER, space_id(1), s, member_count=1) is None
+
+
+def test_a_community_that_is_no_longer_being_closed_is_listed_like_any_other() -> None:
+    s = listed_state()
+    released = {**s, **state(frozen={"v": 1, "frozen": False})}
+    assert is_listed(released)
+    assert build_card(SERVER, space_id(1), released, 1) == build_card(SERVER, space_id(1), s, 1)
 
 
 def test_listing_endpoint_serves_card_and_create_event() -> None:
@@ -174,12 +184,14 @@ def test_listing_endpoint_answers_404_for_everything_else() -> None:
     invite_only = server.community(3, join_mode="invite")
     dissolved = server.community(4)
     server.dissolve(dissolved)
+    frozen = server.community(7)
+    server.freeze(frozen)
     listed = server.community(6)
     remote = space_id(5)
     server.spaces.add(remote)  # a listed space this server knows but did not create
     server.spaces.spaces[remote].state = server.spaces.spaces[listed].state.copy()
     odd = (f"{unlisted}%0A", "!short", "!x:hs1.usir.test")
-    for sid in (unlisted, invite_only, dissolved, remote, *odd):
+    for sid in (unlisted, invite_only, dissolved, frozen, remote, *odd):
         status, body = server.get(Group.PUBLIC, f"/listing/{sid}")
         assert (status, body["errcode"]) == (404, "USIR_DIRECTORY_NOT_LISTED"), sid
 

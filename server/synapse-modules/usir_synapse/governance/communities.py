@@ -1,79 +1,389 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Closing a community created on this server (admin-governance.yaml, ``closeCommunity``).
 
-``POST /communities/{space_id}/closure`` fires ``hooks.close_community`` and answers once
-the community is marked dissolved. WP2's reconciler does the rest in the background: has
-the directory delist it, takes the right to write in its channels from everyone, removes
-the members and stops rebuilding it; the channels are deleted minutes later, the space
-some days later. It cannot be undone. Which rooms are this server's communities comes from
-``ctx.rooms`` (WP2's classifier answers for the spaces its reconciler keeps, so for a
-closed one until everybody is out). A space this server knows that was created by an
-account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can only be blocked
-here. Anything else, a channel, a private chat or a room this server does not know, is
-``USIR_COMMUNITY_NOT_FOUND``. The closure goes to the governance log.
+The end of a community cannot be undone and takes it from everybody in it. So that an
+operator's slip, or somebody who got hold of their session, cannot do that on the spot,
+it comes in two steps:
+
+- ``POST /communities/{space_id}/closure`` freezes the community at once
+  (``hooks.freeze_community``): nobody can write, join or change anything in it any more,
+  and the directory delists it. It stays like that for ``governance.closure_days``;
+  ``GET /closing_communities`` lists those that do, and ``DELETE`` of the closure takes it
+  back (``hooks.unfreeze_community``), with every member, message and setting in place.
+- When the days are over it is dissolved like by its owner (``hooks.close_community``):
+  WP2's reconciler removes the members and stops rebuilding it, the channels are deleted
+  minutes later, the space some days later.
+
+What is to become of a community is written to ``usir_governance_closures`` first and then
+done. ``run`` sees to it every minute: it keeps those communities frozen, ends the ones
+whose time has come, and makes up for what an error or a restart cut short. A row goes
+only once the community's space shows that it is done.
+
+Which rooms are this server's communities comes from ``ctx.rooms`` (WP2's classifier
+answers for the spaces its reconciler keeps). A space this server knows that was created
+by an account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can only be
+blocked here. Anything else, a channel, a private chat or a room this server does not
+know, is ``USIR_COMMUNITY_NOT_FOUND``. Closing a community and taking it back go to the
+governance log. Our log carries no community here.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from usir_synapse.common.error_codes import USIR_COMMUNITY_NOT_FOUND, USIR_GOVERNANCE_NOT_LOCAL
+from synapse.module_api.errors import Codes, SynapseError
+from twisted.internet.defer import DeferredLock
+
+from usir_synapse.common.constants import NAMESPACE
+from usir_synapse.common.error_codes import (
+    USIR_COMMUNITY_DISSOLVED,
+    USIR_COMMUNITY_NOT_FOUND,
+    USIR_GOVERNANCE_NOT_LOCAL,
+)
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER, actor, invalid, note_of
 from usir_synapse.governance.guard import CREATE, server_of
+from usir_synapse.governance.texts import to_store
+from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
 
     from usir_synapse.common.hooks import Hooks
+    from usir_synapse.common.migrations import DatabaseRunner
     from usir_synapse.common.rooms import RoomKinds
     from usir_synapse.common.router import Router
+    from usir_synapse.common.tunables import Tunables
     from usir_synapse.governance.actions import ActionLog
+
+logger = logging.getLogger(__name__)
 
 #: ``RoomId`` of contracts/http/common.yaml.
 ROOM_ID_RE = re.compile(r"![A-Za-z0-9._~+/=:-]+")
 SPACE_TYPE = "m.space"
+NAME = "m.room.name"
+#: ``name`` of a community in admin-governance.yaml.
+NAME_MAX = 64
+#: WP2's markers in a space, contracts/events/community/.
+FROZEN = f"{NAMESPACE}.community.frozen"
+DISSOLVED = f"{NAMESPACE}.community.dissolved"
+
+CLOSURE_DAYS = "governance.closure_days"
+CLOSURE_MIN_DAYS = 3
+DAY_MS = 86_400_000
+TASK = "governance_closures"
+TASK_INTERVAL_MS = 60_000
+PAGE_SIZE = 50
+CURSOR_MAX = 400
+
+CLOSING = "closing"
+REOPENING = "reopening"
+DISSOLVING = "dissolving"
+
+
+def define_tunables(tunables: Tunables) -> None:
+    tunables.define(
+        CLOSURE_DAYS,
+        7,
+        doc=(
+            "运营者关闭社群以后，过多少天才真的解散，单位为天。这几天里谁也不能在里面做什么，"
+            "但是可以撤销关闭；在关闭时定下，之后修改只影响新关闭的"
+        ),
+        minimum=CLOSURE_MIN_DAYS,
+        maximum=90,
+    )
 
 
 def valid_room_id(room_id: str) -> bool:
     return len(room_id) <= 255 and ROOM_ID_RE.fullmatch(room_id) is not None
 
 
+def name_of(event: Any) -> str | None:
+    """The name in an ``m.room.name`` event, as the database can keep it."""
+    content = getattr(event, "content", None)
+    name = content.get("name") if isinstance(content, Mapping) else None
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return to_store(name[:NAME_MAX])
+
+
+def encode_cursor(ts: int, space_id: str) -> str:
+    """The place of a community in a list that is ordered by a time."""
+    raw = f"{ts}|{space_id}".encode()
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[int, str]:
+    if len(cursor) > CURSOR_MAX:
+        raise invalid("cursor")
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8")
+    except (binascii.Error, ValueError):
+        raise invalid("cursor") from None
+    ts, _, space_id = raw.partition("|")
+    if not ts.isdigit() or not ts.isascii() or not valid_room_id(space_id):
+        raise invalid("cursor")
+    return int(ts), space_id
+
+
+@dataclass(frozen=True)
+class Closure:
+    """A row of ``usir_governance_closures``; the body is ``ClosingCommunity`` in
+    admin-governance.yaml."""
+
+    space_id: str
+    state: str
+    name: str | None
+    note: str | None
+    closed_ts: int
+    dissolves_ts: int
+
+    def body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "space_id": self.space_id,
+            "closed_ts": self.closed_ts,
+            "dissolves_ts": self.dissolves_ts,
+        }
+        for key in ("name", "note"):
+            value = getattr(self, key)
+            if value is not None:
+                body[key] = value
+        return body
+
+
+class Closures:
+    def __init__(self, db: DatabaseRunner) -> None:
+        self._db = db
+
+    async def close(self, closure: Closure) -> tuple[Closure, bool]:
+        """What is on the list now, and whether that is new: a community that is being closed
+        already keeps its times and only gets the new note."""
+        return await self._db.run_db_interaction("usir_governance_close", _close_txn, closure)
+
+    async def reopen(self, space_id: str, now: int) -> Closure | None:
+        """None when it is not being closed, or its time has come."""
+        return await self._db.run_db_interaction(
+            "usir_governance_reopen", _reopen_txn, space_id, now
+        )
+
+    async def due(self, space_id: str, now: int) -> Closure | None:
+        """The row, which says from now on that the community is being dissolved if its time
+        has come: nobody takes that back any more."""
+        return await self._db.run_db_interaction(
+            "usir_governance_closure_due", _due_txn, space_id, now
+        )
+
+    async def done(self, closure: Closure) -> None:
+        """Forget it, unless it has become another one meanwhile."""
+        await self._db.run_db_interaction("usir_governance_closure_done", _done_txn, closure)
+
+    async def space_ids(self) -> list[str]:
+        return await self._db.run_db_interaction("usir_governance_closure_ids", _ids_txn)
+
+    async def page(self, after: tuple[int, str] | None, limit: int) -> list[Closure]:
+        """Those that can be taken back, the next to be dissolved first."""
+        return await self._db.run_db_interaction(
+            "usir_governance_closure_page", _page_txn, after, limit
+        )
+
+
+_SELECT = (
+    "SELECT space_id, state, name, note, closed_ts, dissolves_ts FROM usir_governance_closures"
+)
+
+
+def _row(values: Any) -> Closure:
+    space_id, state, name, note, closed_ts, dissolves_ts = values
+    return Closure(space_id, state, name, note, int(closed_ts), int(dissolves_ts))
+
+
+def _get(txn: Any, space_id: str) -> Closure | None:
+    txn.execute(_SELECT + " WHERE space_id = ?", (space_id,))
+    values = txn.fetchone()
+    return None if values is None else _row(values)
+
+
+def _close_txn(txn: Any, new: Closure) -> tuple[Closure, bool]:
+    # ON CONFLICT: as in ``servers``.
+    txn.execute(
+        "INSERT INTO usir_governance_closures"
+        " (space_id, state, name, note, closed_ts, dissolves_ts) VALUES (?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (space_id) DO UPDATE SET state = excluded.state, name = excluded.name,"
+        " note = excluded.note, closed_ts = excluded.closed_ts,"
+        " dissolves_ts = excluded.dissolves_ts"
+        " WHERE usir_governance_closures.state = ?",
+        (new.space_id, new.state, new.name, new.note, new.closed_ts, new.dissolves_ts, REOPENING),
+    )
+    if txn.rowcount == 1:
+        return new, True
+    txn.execute(
+        "UPDATE usir_governance_closures SET note = ? WHERE space_id = ?", (new.note, new.space_id)
+    )
+    row = _get(txn, new.space_id)
+    assert row is not None  # noqa: S101 - it was in the way of the new one
+    return row, False
+
+
+def _reopen_txn(txn: Any, space_id: str, now: int) -> Closure | None:
+    txn.execute(
+        "UPDATE usir_governance_closures SET state = ?"
+        " WHERE space_id = ? AND state <> ? AND dissolves_ts > ?",
+        (REOPENING, space_id, DISSOLVING, now),
+    )
+    return _get(txn, space_id) if txn.rowcount == 1 else None
+
+
+def _due_txn(txn: Any, space_id: str, now: int) -> Closure | None:
+    txn.execute(
+        "UPDATE usir_governance_closures SET state = ?"
+        " WHERE space_id = ? AND state = ? AND dissolves_ts <= ?",
+        (DISSOLVING, space_id, CLOSING, now),
+    )
+    return _get(txn, space_id)
+
+
+def _done_txn(txn: Any, closure: Closure) -> None:
+    txn.execute(
+        "DELETE FROM usir_governance_closures WHERE space_id = ? AND state = ? AND closed_ts = ?",
+        (closure.space_id, closure.state, closure.closed_ts),
+    )
+
+
+def _ids_txn(txn: Any) -> list[str]:
+    txn.execute("SELECT space_id FROM usir_governance_closures ORDER BY dissolves_ts, space_id")
+    return [space_id for (space_id,) in txn.fetchall()]
+
+
+def _page_txn(txn: Any, after: tuple[int, str] | None, limit: int) -> list[Closure]:
+    sql, values = _SELECT + " WHERE state = ?", [CLOSING]
+    if after is not None:
+        dissolves_ts, space_id = after
+        sql += " AND (dissolves_ts > ? OR (dissolves_ts = ? AND space_id > ?))"
+        values += [dissolves_ts, dissolves_ts, space_id]
+    txn.execute(sql + " ORDER BY dissolves_ts, space_id LIMIT ?", (*values, limit))
+    return [_row(row) for row in txn.fetchall()]
+
+
 class CommunitiesAdmin:
-    def __init__(self, api: ModuleApi, rooms: RoomKinds, hooks: Hooks, log: ActionLog) -> None:
+    def __init__(
+        self,
+        api: ModuleApi,
+        rooms: RoomKinds,
+        hooks: Hooks,
+        tunables: Tunables,
+        log: ActionLog,
+        clock_ms: Callable[[], int],
+    ) -> None:
         self._api = api
         self._rooms = rooms
         self._hooks = hooks
+        self._tunables = tunables
         self._log = log
+        self._clock_ms = clock_ms
+        self.closures = Closures(api)
+        #: A community is not frozen again by a round that read of its closure before an
+        #: operator took it back.
+        self._lock = DeferredLock()
 
     def register(self, router: Router) -> None:
-        router.add(
-            Group.ADMIN,
-            "POST",
-            "/communities/{space_id}/closure",
-            self.close,
-            access=Access.ADMIN,
-            owner=OWNER,
-        )
+        closure = "/communities/{space_id}/closure"
+        for method, path, handler in (
+            ("POST", closure, self.close),
+            ("DELETE", closure, self.reopen),
+            ("GET", "/closing_communities", self.list),
+        ):
+            router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
 
-    async def close(self, call: Call) -> tuple[int, dict[str, Any]]:
-        who = actor(call)
+    @staticmethod
+    def _space_id(call: Call) -> str:
         space_id = call.params["space_id"]
         if not valid_room_id(space_id):
             raise invalid("space_id")
+        return space_id
+
+    async def close(self, call: Call) -> tuple[int, dict[str, Any]]:
+        who = actor(call)
+        space_id = self._space_id(call)
         note = note_of(call)
         kind = await self._rooms.classify(space_id)
         if kind.kind is not RoomKind.SPACE:
             if await self._space_of_another_server(space_id):
                 raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
             raise UsirError(USIR_COMMUNITY_NOT_FOUND)
-        await self._hooks.close_community(space_id)
-        await self._log.record(who, "community.close", space_id, note)
+        name = (await self._api.get_room_state(space_id, [(NAME, "")])).get((NAME, ""))
+        async with turn(self._lock):
+            now = self._clock_ms()
+            days = int(self._tunables.get(CLOSURE_DAYS))
+            closure, new = await self.closures.close(
+                Closure(space_id, CLOSING, name_of(name), note, now, now + days * DAY_MS)
+            )
+            if not await self._see_to(closure):
+                raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
+        await self._log.record(who, "community.close" if new else "community.note", space_id, note)
+        return 200, {"v": 1, "community": closure.body()}
+
+    async def reopen(self, call: Call) -> tuple[int, dict[str, Any]]:
+        who = actor(call)
+        space_id = self._space_id(call)
+        async with turn(self._lock):
+            closure = await self.closures.reopen(space_id, self._clock_ms())
+            if closure is None:
+                raise SynapseError(404, "not being closed", Codes.NOT_FOUND)
+            if not await self._see_to(closure):
+                raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
+        await self._log.record(who, "community.reopen", space_id, None)
         return 200, {"v": 1}
+
+    async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
+        cursor = call.query("cursor")
+        after = None if cursor is None else decode_cursor(cursor)
+        rows = await self.closures.page(after, PAGE_SIZE + 1)
+        answer: dict[str, Any] = {"v": 1, "items": [row.body() for row in rows[:PAGE_SIZE]]}
+        if len(rows) > PAGE_SIZE:
+            last = rows[PAGE_SIZE - 1]
+            answer["next_cursor"] = encode_cursor(last.dissolves_ts, last.space_id)
+        return 200, answer
+
+    async def run(self) -> None:
+        """Every ``TASK_INTERVAL_MS``."""
+        for space_id in await self.closures.space_ids():
+            async with turn(self._lock):
+                closure = await self.closures.due(space_id, self._clock_ms())
+                if closure is not None:
+                    await self._see_to(closure)
+
+    async def _see_to(self, closure: Closure) -> bool:
+        """Have the community be as its closure says, and forget the closure once there is
+        nothing left to do about it. False if the community is dissolved, by its owner or
+        because of this. What does not work now is up to the next round."""
+        space_id = closure.space_id
+        try:
+            if closure.state == CLOSING:
+                await self._hooks.freeze_community(space_id, closure.dissolves_ts)
+            elif closure.state == REOPENING:
+                await self._hooks.unfreeze_community(space_id)
+            else:
+                await self._hooks.close_community(space_id)
+            # The hooks do nothing about a community that WP2 does not know, which is every
+            # one of them if its part did not start: only what the space says counts.
+            keys = [(CREATE, ""), (DISSOLVED, ""), (FROZEN, "")]
+            state = await self._api.get_room_state(space_id, keys)
+        except Exception as e:
+            logger.warning("%s a community did not work: %s", closure.state, type(e).__name__)
+            return True
+        over = (CREATE, "") not in state or (DISSOLVED, "") in state
+        frozen = getattr(state.get((FROZEN, "")), "content", {}).get("frozen") is True
+        if over or (closure.state == REOPENING and not frozen):
+            await self.closures.done(closure)
+        return not over
 
     async def _space_of_another_server(self, room_id: str) -> bool:
         """A space this server has, created by an account of another server."""

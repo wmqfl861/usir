@@ -242,11 +242,16 @@ check(
     [got(st, res) for st, res in answers],
 )
 
-out = logs("hs1", started)
+# The sweep goes through all rooms of hs1, which takes longer the more earlier runs left.
+for _ in range(60):
+    out = logs("hs1", started)
+    sweeps = re.findall(r"block sweep: left (\d+) rooms.*", out)
+    if sweeps:
+        break
+    time.sleep(0.5)
 check("hs1's log has the block", f"community.block {space_a}" in out)
 check("hs1's log has the lifted block", f"community.unblock {space_a}" in out)
 check("hs1's log never has the operator's note", note not in out)
-sweeps = re.findall(r"block sweep: left (\d+) rooms.*", out)
 check(
     "the sweep logged counts only",
     bool(sweeps) and max(int(n) for n in sweeps) >= 2 and not re.search(r"block sweep:.*[!@]", out),
