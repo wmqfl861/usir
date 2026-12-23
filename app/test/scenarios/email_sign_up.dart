@@ -25,8 +25,7 @@ Future<void> emailSignUp(
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
   await firstStart(tester, core);
-  await pumpUntilFound(tester, find.byKey(const Key('welcome.email')));
-  await tester.tap(find.byKey(const Key('welcome.email')));
+  await tap('welcome.email');
   await pumpUntilFound(tester, find.byKey(const Key('address.field')));
 
   // The page is there before it has come to its place.
