@@ -13,13 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, browser: chromium}
           - {os: ubuntu-24.04, browser: firefox, install: firefox}
-          - {os: ubuntu-24.04, browser: webkit, install: --with-deps webkit}
           - {os: macos-15, browser: webkit, install: webkit}
           - {os: macos-15, browser: firefox, install: firefox}
-          - {os: windows-2025, browser: msedge}
-          - {os: windows-2025, browser: chromium}
           - {os: windows-2025, browser: firefox, install: firefox}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

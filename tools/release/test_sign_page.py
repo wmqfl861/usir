@@ -70,14 +70,8 @@ def check_code(value: dict[str, Any]) -> str:
     return hashlib.sha256(canonical(unsigned).encode()).hexdigest()
 
 
-def sealing(passphrase: str, rest: dict[str, Any]) -> AESGCM:
-    """What seals the private key in a key file, from the rest of the file."""
-    kdf = PBKDF2HMAC(hashes.SHA256(), 32, b64url(rest["salt"]), rest["rounds"])
-    return AESGCM(kdf.derive(unicodedata.normalize("NFC", passphrase.strip()).encode()))
-
-
 def key_file(key: dict[str, str], purpose: str, passphrase: str) -> str:
-    """The file of a key of the test vectors, as README.md describes it."""
+    """The file of a key of the test vectors, made as README.md describes it."""
     rest = {
         "format": "usir-signing-key-v1",
         "purpose": purpose,
@@ -90,7 +84,9 @@ def key_file(key: dict[str, str], purpose: str, passphrase: str) -> str:
         "cipher": "AES-256-GCM",
         "nonce": "AAECAwQFBgcICQoL",
     }
-    sealed = sealing(passphrase, rest).encrypt(b64url(rest["nonce"]), PKCS8 + b64url(key["seed"]), canonical(rest).encode())
+    secret = PBKDF2HMAC(hashes.SHA256(), 32, b64url(rest["salt"]), rest["rounds"]).derive(passphrase.encode())
+    pkcs8 = PKCS8 + b64url(key["seed"])
+    sealed = AESGCM(secret).encrypt(b64url(rest["nonce"]), pkcs8, canonical(rest).encode())
     return json.dumps({**rest, "private_key": base64.urlsafe_b64encode(sealed).decode().rstrip("=")})
 
 
@@ -128,8 +124,8 @@ def page(browser: Browser) -> Iterator[Page]:
     page.on("console", lambda message: wrong.append(message.text))
     page.goto(SIGN_PAGE.as_uri())
     yield page
-    # Saving a key file is a blob: of the page itself.
-    assert [url for url in asked if not url.startswith("blob:")] == [SIGN_PAGE.as_uri()]
+    # A key file is saved from a blob: of the page. Firefox does not report files.
+    assert {url for url in asked if not url.startswith("blob:")} <= {SIGN_PAGE.as_uri()}
     assert wrong == []
     page.close()
 
@@ -269,20 +265,24 @@ def test_from_a_new_key_to_a_signature(owner: Owner) -> None:
 
 
 def test_a_key_file_opens_without_the_page(owner: Owner) -> None:
-    """The way that README.md describes, in case that no browser runs the page any more."""
+    """With the code in README.md, in case that no browser runs the page any more."""
+    (code,) = re.findall(r"```python\n(.*?)```", (HERE / "README.md").read_text(encoding="utf-8"), re.DOTALL)
+    readme: dict[str, Any] = {}
+    exec(code, readme)
     file, passphrase = owner.create("server", "yes")
     data = json.loads(file.read_text(encoding="utf-8"))
-    sealed = b64url(data.pop("private_key"))
-    assert (data["format"], data["kdf"], data["cipher"]) == ("usir-signing-key-v1", "PBKDF2-HMAC-SHA256", "AES-256-GCM")
-    assert (data["purpose"], data["spare"], data["rounds"]) == ("server", True, 2_000_000)
+    assert (data["format"], data["purpose"], data["spare"]) == ("usir-signing-key-v1", "server", True)
+    assert (data["kdf"], data["rounds"], data["cipher"]) == ("PBKDF2-HMAC-SHA256", 2_000_000, "AES-256-GCM")
 
-    key = serialization.load_der_private_key(sealing(passphrase, data).decrypt(b64url(data["nonce"]), sealed, canonical(data).encode()), None)
-    raw = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    public_key = readme["open_key"](file, f" {passphrase}\n").public_key()
+    raw = public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     assert raw == b64url(data["public_key"])
     with pytest.raises(InvalidTag):
-        sealing(passphrase + "x", data).decrypt(b64url(data["nonce"]), sealed, canonical(data).encode())
-    with pytest.raises(InvalidTag):
-        sealing(passphrase, data).decrypt(b64url(data["nonce"]), sealed, canonical({**data, "purpose": "android"}).encode())
+        readme["open_key"](file, passphrase + "x")
+    for change in ({"purpose": "android"}, {"spare": False}, {"public_key": "A" * 43}, {"rounds": 1}):
+        file.write_text(json.dumps({**data, **change}), encoding="utf-8")
+        with pytest.raises(InvalidTag):
+            readme["open_key"](file, passphrase)
 
 
 def test_the_vectors_of_server_releases(owner: Owner) -> None:
@@ -457,13 +457,20 @@ def test_it_cannot_send_anything(browser: Browser, server: tuple[str, list[str]]
     page.goto(SIGN_PAGE.as_uri())
     page.evaluate(
         """async (address) => {
-          await fetch(`${address}/fetch`, {mode: "no-cors"}).catch(() => {});
-          try { navigator.sendBeacon(`${address}/beacon`, "x"); } catch {}
-          document.body.append(Object.assign(new Image(), {src: `${address}/image`}));
-          document.body.append(Object.assign(document.createElement("iframe"), {src: `${address}/frame`}));
-          const form = Object.assign(document.createElement("form"), {action: `${address}/form`, method: "post"});
-          document.body.append(form);
-          form.submit();
+          const add = (tag, properties) => {
+            const node = Object.assign(document.createElement(tag), properties);
+            document.body.append(node);
+            return node;
+          };
+          for (const attempt of [
+            () => fetch(`${address}/fetch`, {mode: "no-cors"}),
+            () => navigator.sendBeacon(`${address}/beacon`, "x"),
+            () => add("img", {src: `${address}/image`}),
+            () => add("iframe", {src: `${address}/frame`}),
+            () => add("form", {action: `${address}/form`, method: "post"}).submit(),
+          ]) {
+            try { await attempt(); } catch { /* refused at once */ }
+          }
         }""",
         address,
     )
