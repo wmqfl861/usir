@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:intl/intl.dart' as intl;
+
+import 'common_localizations_en.dart';
+import 'common_localizations_zh.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of CommonLocalizations
+/// returned by `CommonLocalizations.of(context)`.
+///
+/// Applications need to include `CommonLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/common_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: CommonLocalizations.localizationsDelegates,
+///   supportedLocales: CommonLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the CommonLocalizations.supportedLocales
+/// property.
+abstract class CommonLocalizations {
+  CommonLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static CommonLocalizations of(BuildContext context) {
+    return Localizations.of<CommonLocalizations>(context, CommonLocalizations)!;
+  }
+
+  static const LocalizationsDelegate<CommonLocalizations> delegate =
+      _CommonLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegates.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// The app's name, as the system shows it in the list of recent apps.
+  ///
+  /// In zh, this message translates to:
+  /// **'U社'**
+  String get commonAppName;
+
+  /// What screen readers say while a page waits for its content.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载'**
+  String get commonLoading;
+
+  /// Button that tries again what failed.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get commonRetry;
+
+  /// Button that goes on to the next step.
+  ///
+  /// In zh, this message translates to:
+  /// **'下一步'**
+  String get commonNext;
+
+  /// Button that ends a series of steps.
+  ///
+  /// In zh, this message translates to:
+  /// **'完成'**
+  String get commonDone;
+
+  /// Shown for a moment after something was copied to the clipboard.
+  ///
+  /// In zh, this message translates to:
+  /// **'已复制'**
+  String get commonCopied;
+
+  /// Button in a password field: shows what was typed.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示'**
+  String get commonShowSecret;
+
+  /// Button in a password field: hides what was typed.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏'**
+  String get commonHideSecret;
+
+  /// What screen readers say for the dots that show the progress through a series of steps.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {step} 步，共 {count} 步'**
+  String commonStep(int step, int count);
+
+  /// When something happened, in a list.
+  ///
+  /// In zh, this message translates to:
+  /// **'昨天'**
+  String get commonYesterday;
+
+  /// How long to wait; goes into the texts about waiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 秒'**
+  String commonWaitSeconds(int count);
+
+  /// How long to wait; goes into the texts about waiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 分钟'**
+  String commonWaitMinutes(int count);
+
+  /// How long to wait; goes into the texts about waiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 小时'**
+  String commonWaitHours(int count);
+
+  /// How long to wait; goes into the texts about waiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 天'**
+  String commonWaitDays(int count);
+
+  /// Error: no network, or the server did not answer.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上服务器。请检查网络，再试一次。'**
+  String get commonErrorNetwork;
+
+  /// Error: the server answered that it cannot serve now.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器暂时不能处理，请稍后再试。'**
+  String get commonErrorUnavailable;
+
+  /// Error: the server answered that it cannot serve now. The placeholder is one of the commonWait texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器暂时不能处理，请 {wait}后再试。'**
+  String commonErrorUnavailableWait(String wait);
+
+  /// Error: the server limits how often this may be done.
+  ///
+  /// In zh, this message translates to:
+  /// **'操作太频繁了，请稍后再试。'**
+  String get commonErrorRateLimited;
+
+  /// Error: the server limits how often this may be done. The placeholder is one of the commonWait texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'操作太频繁了，请 {wait}后再试。'**
+  String commonErrorRateLimitedWait(String wait);
+
+  /// Error: the session ended.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录已经失效，请重新登录。'**
+  String get commonErrorUnauthorized;
+
+  /// Error: the account has no right to do this.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号不能这样做。'**
+  String get commonErrorForbidden;
+
+  /// Error: the thing asked for does not exist (any more).
+  ///
+  /// In zh, this message translates to:
+  /// **'没有找到，可能已经被删除。'**
+  String get commonErrorNotFound;
+
+  /// Error: the request does not fit the current state.
+  ///
+  /// In zh, this message translates to:
+  /// **'情况有变化，没有成功。请看过现在的状态再试。'**
+  String get commonErrorConflict;
+
+  /// Error: the input is invalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'填写的内容不符合要求，请检查后再试。'**
+  String get commonErrorInvalidInput;
+
+  /// Error: this version of the app or its core library cannot do this.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个版本的 App 还不支持，请更新后再试。'**
+  String get commonErrorUnsupported;
+
+  /// Shown where an operation the user cancelled ends as an error.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消。'**
+  String get commonErrorCancelled;
+
+  /// Error: the operation did not finish in time.
+  ///
+  /// In zh, this message translates to:
+  /// **'等了太久没有结果。请再试一次。'**
+  String get commonErrorTimeout;
+
+  /// Error: a bug. The placeholder is the error code, for a report to the developers.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 出错了，请再试一次。错误代码：{code}'**
+  String commonErrorInternal(String code);
+
+  /// Error: no space left on the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的存储空间不够了，这次什么也没有保存。请先清理出一些空间。'**
+  String get commonErrorStorageFull;
+
+  /// Error: the local archive cannot be opened because its key is missing.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上有聊天记录，但是打开它的密钥不在了，常见的原因是记录从另一部手机复制过来。记录没有改动，也没有删除。可以用备份文件或恢复密钥找回。'**
+  String get commonErrorArchiveKeyMissing;
+
+  /// Error: the local archive, or a part of it, is damaged.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的聊天记录有一部分读不出来，文件可能损坏了。其余的记录没有改动。'**
+  String get commonErrorArchiveUnreadable;
+
+  /// Error: a newer version of the app wrote the local archive.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的聊天记录是更新版本的 App 写的，这个版本打不开。请更新 App，记录没有改动。'**
+  String get commonErrorArchiveTooNew;
+
+  /// Error: another process kept the local archive locked.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录正在被占用，这次没有保存。请再试一次。'**
+  String get commonErrorArchiveBusy;
+}
+
+class _CommonLocalizationsDelegate
+    extends LocalizationsDelegate<CommonLocalizations> {
+  const _CommonLocalizationsDelegate();
+
+  @override
+  Future<CommonLocalizations> load(Locale locale) {
+    return SynchronousFuture<CommonLocalizations>(
+      lookupCommonLocalizations(locale),
+    );
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_CommonLocalizationsDelegate old) => false;
+}
+
+CommonLocalizations lookupCommonLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return CommonLocalizationsEn();
+    case 'zh':
+      return CommonLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'CommonLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}
