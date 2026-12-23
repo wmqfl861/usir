@@ -306,11 +306,27 @@ paths:
     owner: wp8
   - pattern: app/lib/features/communities/
     owner: wp8
+  - pattern: app/lib/features/community_admin/
+    owner: wp8
+  - pattern: app/lib/features/conversation/
+    owner: wp8
+  - pattern: app/lib/features/directory/
+    owner: wp8
+  - pattern: app/lib/features/reports/
+    owner: wp8
   - pattern: app/lib/features/me/
     owner: wp7
   - pattern: app/test/features/messages/
     owner: wp8
   - pattern: app/test/features/communities/
+    owner: wp8
+  - pattern: app/test/features/community_admin/
+    owner: wp8
+  - pattern: app/test/features/conversation/
+    owner: wp8
+  - pattern: app/test/features/directory/
+    owner: wp8
+  - pattern: app/test/features/reports/
     owner: wp8
   # The demo data that the mock core shows (app/lib/core_api/demo/) is WP7's,
   # apart from what the pages of WP8 show.

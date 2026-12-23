@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/features/conversation/timeline.dart';
+
+const _ada = MessageSender(memberId: 'ada', name: 'Ada');
+const _ben = MessageSender(memberId: 'ben', name: 'Ben');
+
+final _now = DateTime(2026, 7, 1, 14, 30);
+
+TimelineItem _message(
+  String id,
+  DateTime sentAt, {
+  MessageSender? sender = _ada,
+  bool outgoing = false,
+  MessageContent content = const MessageContent.text(text: '好', mentions: []),
+  SendState? sending,
+  UnprovenReason? unproven,
+}) => TimelineItem.message(
+  message: MessageView(
+    messageId: id,
+    sender: sender,
+    outgoing: outgoing,
+    sentAtMs: sentAt.millisecondsSinceEpoch,
+    content: content,
+    mentionsMe: false,
+    sending: sending,
+    unproven: unproven,
+    actions: const [],
+  ),
+);
+
+TimelineItem _own(String id, SendState sending) => _message(
+  id,
+  _now,
+  sender: const MessageSender(memberId: 'me'),
+  outgoing: true,
+  sending: sending,
+);
+
+TimelineItem _handedOver(String id, DateTime sentAt) =>
+    _message(id, sentAt, unproven: UnprovenReason.handedOver);
+
+List<TimelineRow> _rows(
+  List<TimelineItem> items, {
+  String? firstUnread,
+  bool complete = true,
+}) => timelineRows(
+  items,
+  firstUnread: firstUnread,
+  complete: complete,
+  now: _now,
+);
+
+/// What [part] says of each row.
+List<T> _each<T>(List<TimelineRow> rows, T Function(TimelineRow row) part) => [
+  for (final row in rows) part(row),
+];
+
+void main() {
+  test('a day begins with its first message', () {
+    final rows = _rows([
+      _message('1', DateTime(2026, 6, 29, 9)),
+      _message('2', DateTime(2026, 6, 29, 23, 59)),
+      TimelineItem.note(
+        id: '1',
+        atMs: DateTime(2026, 6, 30).millisecondsSinceEpoch,
+        note: const TimelineNote.chatStarted(),
+      ),
+      _message('3', DateTime(2026, 6, 30, 8)),
+      const TimelineItem.gap(id: '1', state: GapState.open()),
+      _message('4', DateTime(2026, 7, 1, 8)),
+    ]);
+
+    expect(_each(rows, (row) => row.day), [
+      DateTime(2026, 6, 29),
+      null,
+      DateTime(2026, 6, 30),
+      null,
+      null,
+      DateTime(2026, 7, 1),
+    ]);
+    expect(_each(rows, (row) => row.dated), everyElement(isFalse));
+  });
+
+  test('times that go back do not begin a day once more', () {
+    final rows = _rows([
+      _message('1', DateTime(2026, 6, 30, 9)),
+      _message('2', DateTime(2026, 6, 28, 9)),
+      _message('3', DateTime(2026, 6, 30, 9)),
+    ]);
+
+    expect(_each(rows, (row) => row.day), [DateTime(2026, 6, 30), null, null]);
+    expect(_each(rows, (row) => row.dated), [false, true, false]);
+  });
+
+  test('a clock that is ahead takes no day that is still to come', () {
+    final rows = _rows([
+      _message('1', DateTime(2026, 7, 1, 9)),
+      _message('2', DateTime(2027, 1, 1)),
+      _message('3', DateTime(2026, 7, 1, 10)),
+    ]);
+
+    expect(_each(rows, (row) => row.day), [DateTime(2026, 7, 1), null, null]);
+    expect(_each(rows, (row) => row.dated), [false, true, false]);
+  });
+
+  test('only the first of what a member says in one breath leads', () {
+    DateTime at(int minute) => DateTime(2026, 7, 1, 9, minute);
+    final rows = _rows([
+      _message('1', at(0)),
+      _message('2', at(4)),
+      _message('3', at(9)),
+      _message('4', at(10), sender: _ben),
+      _message('5', at(10), sender: _ben),
+      _message('6', at(11)),
+    ]);
+
+    expect(_each(rows, (row) => row.leads), [
+      true,
+      false,
+      // Five minutes later.
+      true,
+      // Somebody else.
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  test('a line between two messages parts them', () {
+    DateTime at(int minute) => DateTime(2026, 6, 30, 23, minute);
+    const recalled = MessageContent.recalled(by: RecalledBy.sender);
+    const unvouched = MessageContent.unvouched(
+      reason: UnvouchedReason.notEncrypted,
+    );
+    final rows = _rows([
+      _message('1', at(50)),
+      _message('2', at(51), content: recalled),
+      _message('3', at(52)),
+      _message('4', at(53), content: unvouched, sender: null),
+      _message('5', at(54)),
+      TimelineItem.note(
+        id: '1',
+        atMs: at(55).millisecondsSinceEpoch,
+        note: const TimelineNote.encrypted(),
+      ),
+      _message('6', at(56)),
+      _message('7', at(57)),
+      _message('8', at(58)),
+      _message('9', DateTime(2026, 7, 1)),
+    ], firstUnread: '8');
+
+    final leading = [
+      for (final row in rows)
+        if (row.leads) row.id,
+    ];
+    expect(
+      leading,
+      containsAll([
+        for (final id in [1, 3, 5, 6, 8, 9]) messageRowId('$id'),
+      ]),
+    );
+    expect(leading, isNot(contains(messageRowId('7'))));
+    expect(rows.singleWhere((row) => row.beginsNew).id, messageRowId('8'));
+  });
+
+  test('of messages that wait for the same the last one says it', () {
+    const offline = SendState.waiting(reason: WaitReason.network);
+    const never = SendState.waiting(reason: WaitReason.peerChoice);
+    const full = SendState.failed(
+      error: UsirError(
+        kind: ErrorKind.internal,
+        code: 'USIR_ARCHIVE_STORAGE_FULL',
+        message: '',
+      ),
+    );
+    final rows = _rows([
+      _own('1', offline),
+      _own('2', offline),
+      _own('3', never),
+      _own('4', full),
+      _own('5', full),
+      _own('6', const SendState.notReceived()),
+      _own('7', const SendState.notReceived()),
+      _own('8', const SendState.asksForServer()),
+      _own('9', const SendState.asksForServer()),
+    ]);
+
+    expect(_each(rows, (row) => row.explains), [
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      // Each has a question of its own.
+      true,
+      true,
+    ]);
+  });
+
+  test('what was handed over ends with the last of it', () {
+    final before = DateTime(2026, 7, 1, 9);
+    final items = [
+      _handedOver('1', before),
+      _handedOver('2', before),
+      TimelineItem.note(
+        id: '1',
+        atMs: before.millisecondsSinceEpoch,
+        note: const TimelineNote.member(
+          name: 'Ada',
+          change: MemberChange.joined,
+          byOperator: false,
+        ),
+      ),
+    ];
+
+    Iterable<String> ends(List<TimelineItem> items, {required bool complete}) =>
+        _rows(
+          items,
+          complete: complete,
+        ).where((row) => row.endsHandedOver).map((row) => row.id);
+
+    expect(ends([...items, _message('3', before)], complete: true), [
+      messageRowId('2'),
+    ]);
+    // Nothing came since.
+    expect(ends(items, complete: true), [messageRowId('2')]);
+    // What comes next is not loaded yet.
+    expect(ends(items, complete: false), isEmpty);
+  });
+
+  test('messages, notes and gaps are named apart', () {
+    final rows = _rows([
+      _message('1', _now),
+      TimelineItem.note(
+        id: '1',
+        atMs: _now.millisecondsSinceEpoch,
+        note: const TimelineNote.encrypted(),
+      ),
+      const TimelineItem.gap(id: '1', state: GapState.open()),
+    ]);
+
+    expect({for (final row in rows) row.id}, hasLength(3));
+  });
+
+  test('a row is the same as long as nothing about it changes', () {
+    final items = [
+      _message('1', DateTime(2026, 6, 30, 9)),
+      _message('2', DateTime(2026, 7, 1, 9)),
+    ];
+    final rows = _rows(items);
+
+    expect(_rows(items), rows);
+    expect(_rows(items).first.hashCode, rows.first.hashCode);
+    expect(_rows(items, firstUnread: '2').last, isNot(rows.last));
+    // The day begins with the message that is the first now.
+    expect(_rows(items.sublist(1)).single, rows.last);
+  });
+}
