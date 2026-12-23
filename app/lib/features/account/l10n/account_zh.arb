@@ -625,5 +625,18 @@
   "accountLinkWaits": "登录或注册以后，会接着打开你刚才点的链接。",
   "@accountLinkWaits": {
     "description": "On the first page: the user opened a link to a person or a community before logging in."
+  },
+  "accountReauthCode": "会发一个 6 位数字的验证码到这里，确认是你本人。",
+  "@accountReauthCode": {
+    "description": "Below the address, before the user does something that cannot be taken back: a code goes there first."
+  },
+  "accountErrorCodeInvalidLeft": "验证码不对，还能再试 {count} 次",
+  "@accountErrorCodeInvalidLeft": {
+    "description": "The code is wrong, and this is how often the user can still try.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

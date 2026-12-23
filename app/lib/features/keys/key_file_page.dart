@@ -17,7 +17,8 @@ import 'key_file_job.dart';
 import 'l10n/keys_localizations.dart';
 
 /// Writes a key file with a password of the user, and hands it to wherever
-/// they want to keep it. From here they go to [KeyFileCheckPage].
+/// they want to keep it. From here they go to [KeyFileCheckPage], and when
+/// that closes with true, this page does so, too.
 class KeyFilePage extends StatefulWidget {
   const KeyFilePage({super.key, required this.job});
 
@@ -73,7 +74,13 @@ class _KeyFilePageState extends State<KeyFilePage> {
     setState(() => _notKept = true);
   }
 
-  void _check() => openPage<void>(context, KeyFileCheckPage(job: widget.job));
+  Future<void> _check() async {
+    final isDone = await openPage<bool>(
+      context,
+      KeyFileCheckPage(job: widget.job, isNew: true),
+    );
+    if (isDone == true && mounted) closePage(context, true);
+  }
 
   @override
   Widget build(BuildContext context) {

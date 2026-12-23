@@ -2,6 +2,7 @@
 
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
+import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import '../mock/mock_security.dart';
 import '../mock/mock_server.dart';
@@ -14,6 +15,14 @@ import 'demo_people.dart';
 /// [demoServers]: the code in every message is `246810`.
 MockPhone demoPhone() => MockPhone(
   session: SessionState(phase: SessionPhase.signedIn, userId: DemoPerson.me.id),
+  security: const SecurityState(
+    keyIdentity: false,
+    encryption: EncryptionState.ready,
+    recovery: RecoveryState.key,
+    keyReplacement: KeyReplacement.none,
+    alerts: [],
+  ),
+  recoverySecret: demoRecoveryKey,
   loginIdentity: demoIdentity,
   profile: OwnProfile(userId: DemoPerson.me.id, name: DemoPerson.me.nickname),
   servers: demoServers(),
@@ -22,10 +31,23 @@ MockPhone demoPhone() => MockPhone(
 /// How [DemoPerson.me] logs in.
 const demoIdentity = LoginIdentity.email(address: 'xiaoman@example.org');
 
+/// What stands for the recovery key of [DemoPerson.me].
+const demoRecoveryKey = 'demo recovery key';
+
 /// The official server, with two announcements, and one that somebody else
 /// runs: it asks new accounts for an invite code, `demo`, and has no relay.
 List<MockServer> demoServers() => [
-  MockServer(name: 'usir.example', announcements: demoAnnouncements()),
+  MockServer(
+    name: 'usir.example',
+    accounts: {
+      demoIdentity: MockAccount(
+        DemoPerson.me.id,
+        recovery: RecoveryState.key,
+        recoverySecret: demoRecoveryKey,
+      ),
+    },
+    announcements: demoAnnouncements(),
+  ),
   MockServer(
     name: 'community.example',
     loginMethods: const [LoginMethod.email, LoginMethod.key],

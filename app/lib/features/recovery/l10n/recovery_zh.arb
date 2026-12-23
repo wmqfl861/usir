@@ -67,5 +67,33 @@
   "recoveryPasswordSet": "恢复密码设好了",
   "@recoveryPasswordSet": {
     "description": "For a moment at the bottom of the screen"
+  },
+  "recoveryHaveKey": "恢复密钥已经设好",
+  "@recoveryHaveKey": {
+    "description": "Heading of the page about the recovery key that the account has."
+  },
+  "recoveryHavePassword": "恢复密码已经设好",
+  "@recoveryHavePassword": {
+    "description": "Heading of the page about the recovery password that the account has."
+  },
+  "recoveryHaveIntro": "换了手机，或者手机丢了，在新手机上输入它，就能接着用这个账号，找回服务器上还留着的消息。",
+  "@recoveryHaveIntro": {
+    "description": "What the recovery key or password of the account is good for."
+  },
+  "recoveryReplace": "找不到了，或者可能被别人看到过，就换一个新的。不用输入原来的；换好以后，原来的什么也打不开了。",
+  "@recoveryReplace": {
+    "description": "When to replace the recovery key or password."
+  },
+  "recoveryAnotherKey": "换一把恢复密钥",
+  "@recoveryAnotherKey": {
+    "description": "Button: makes another recovery key in place of the one that the account has. The dialog of the system says it, too."
+  },
+  "recoveryAnotherPassword": "换一个恢复密码",
+  "@recoveryAnotherPassword": {
+    "description": "Button: sets another recovery password in place of the one that the account has. The dialog of the system says it, too."
+  },
+  "recoveryToKey": "改用恢复密钥",
+  "@recoveryToKey": {
+    "description": "Button: makes a recovery key in place of the recovery password that the account has."
   }
 }

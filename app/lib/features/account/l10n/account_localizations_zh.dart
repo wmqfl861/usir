@@ -456,4 +456,12 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountLinkWaits => '登录或注册以后，会接着打开你刚才点的链接。';
+
+  @override
+  String get accountReauthCode => '会发一个 6 位数字的验证码到这里，确认是你本人。';
+
+  @override
+  String accountErrorCodeInvalidLeft(int count) {
+    return '验证码不对，还能再试 $count 次';
+  }
 }

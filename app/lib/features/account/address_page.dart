@@ -81,17 +81,19 @@ class _AddressPageState extends State<AddressPage> {
     );
     late CodeSent sent;
     if (!await _send.run(() async => sent = await send()) || !mounted) return;
+    final texts = AccountLocalizations.of(context);
     await openPage<void>(
       context,
       CodePage(
         method: widget.method,
         address: address,
-        serverName: draft.server.serverName,
         sent: sent,
         send: send,
-        logIn: (code, loginGuard) async => draft.onLoggedIn(
+        action: texts.accountLogIn,
+        submit: (code, loginGuard) async => draft.onLoggedIn(
           await core.auth().logInWithCode(code: code, loginGuard: loginGuard),
         ),
+        guardForgotten: texts.accountGuardForgotText(draft.server.serverName),
       ),
     );
   }
