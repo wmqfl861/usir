@@ -395,6 +395,10 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
       'Their messages and requests no longer reach you, and neither does what they write in communities. They are not told.';
 
   @override
+  String get messagesBlockRequestText =>
+      'If you want to report them, do so first: once they are blocked, this request no longer shows.';
+
+  @override
   String get messagesBlockConfirm => 'Block';
 
   @override

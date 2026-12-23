@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
+import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -318,6 +319,7 @@ MockUsirApp signedIn(
   MockServer? server,
   MockChatsApi? chats,
   MockDirectoryApi? directory,
+  MockReportsApi? reports,
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
 }) => MockUsirApp(
@@ -328,6 +330,7 @@ MockUsirApp signedIn(
   communities: communities,
   chats: chats,
   directory: directory,
+  reports: reports,
   links: links,
   security: security,
 );

@@ -44,8 +44,26 @@ abstract interface class FileHost {
   void Function(BuildContext context, MessageView message)? get onForward;
 }
 
+/// Which messages the user picks in a conversation where they do that, and
+/// nothing else: a tap on a message picks it, or takes it out again. It
+/// tells its listeners when that changes.
+abstract interface class MessageChoosing implements Listenable {
+  /// Whether [message] is one that can be picked.
+  bool offers(MessageView message);
+
+  /// Whether [message] is picked.
+  bool has(MessageView message);
+
+  /// Picks [message], which it [offers], or takes it out again.
+  void toggle(MessageView message);
+}
+
 /// What the messages of a conversation ask of the page around them.
 abstract interface class ConversationHost implements FileHost {
+  /// How the user picks messages; `null` where they do everything else with
+  /// them.
+  MessageChoosing? get choosing;
+
   /// Whether each message says who sent it, as in a channel.
   bool get showsSenders;
 

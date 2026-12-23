@@ -370,7 +370,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesBlockInviter => '拉黑邀请人';
 
   @override
-  String get communitiesBlockInviterText => '对方也不能再邀请你。这个邀请会一起拒绝。';
+  String get communitiesBlockInviterText => '对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。';
 
   @override
   String get communitiesAppliedText =>

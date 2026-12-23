@@ -18,6 +18,9 @@ import '../communities/community_value.dart';
 import '../conversation/message_texts.dart';
 import '../conversation/quote_block.dart';
 import 'l10n/reports_localizations.dart';
+import 'operator_report_page.dart';
+import 'operator_subject.dart';
+import 'report_parts.dart';
 import 'report_texts.dart';
 import 'sent_report_page.dart';
 
@@ -115,6 +118,10 @@ class _Reasons extends StatefulWidget {
 }
 
 class _ReasonsState extends State<_Reasons> {
+  /// What the user adds. It stays when they go back to choose another
+  /// reason.
+  final _comment = TextEditingController();
+
   /// Who gets the report; `null` until that is known.
   List<ReportPerson>? _recipients;
   UsirError? _error;
@@ -123,6 +130,12 @@ class _ReasonsState extends State<_Reasons> {
   void initState() {
     super.initState();
     unawaited(_ask());
+  }
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    super.dispose();
   }
 
   Future<void> _ask() async {
@@ -149,6 +162,7 @@ class _ReasonsState extends State<_Reasons> {
         communityId: id,
         subject: widget.subject,
         reason: reason,
+        comment: _comment,
         recipients: _recipients!,
       ),
     );
@@ -160,6 +174,19 @@ class _ReasonsState extends State<_Reasons> {
       ),
     );
   }
+
+  /// Reports the community to the operators, with the message that the user
+  /// wanted to report.
+  void _onInstead() => replacePage<void>(
+    context,
+    OperatorReportPage(
+      subject: ReportedCommunity.of(widget.community),
+      messages: [
+        if (widget.subject case ReportedMessage(:final channel, :final message))
+          (channel: channel.key, messageId: message.messageId),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -190,19 +217,22 @@ class _ReasonsState extends State<_Reasons> {
           NoticeCard(
             key: const Key('report.nobody'),
             title: texts.reportsNobody,
-            text: owns ? texts.reportsNobodyOwner : texts.reportsNobodyText,
-          )
-        else
-          Section(
-            children: [
-              for (final reason in ReportReason.values)
-                SectionRow(
-                  key: Key('report.reason.${reason.name}'),
-                  title: reason.label(context),
-                  onTap: () => _onReason(reason),
+            text: owns
+                ? texts.reportsNobodyOwner
+                : '${texts.reportsNobodyText}\n${texts.reportsInstead}',
+            actions: [
+              if (!owns)
+                UsirButton(
+                  key: const Key('report.instead'),
+                  label: texts.reportsCommunityRow,
+                  rank: ButtonRank.plain,
+                  expand: false,
+                  onPressed: _onInstead,
                 ),
             ],
-          ),
+          )
+        else
+          ReasonsSection(onChosen: _onReason),
       ],
     );
   }
@@ -233,12 +263,14 @@ class _SendPage extends StatefulWidget {
     required this.communityId,
     required this.subject,
     required this.reason,
+    required this.comment,
     required this.recipients,
   });
 
   final String communityId;
   final ReportSubject subject;
   final ReportReason reason;
+  final TextEditingController comment;
   final List<ReportPerson> recipients;
 
   @override
@@ -246,19 +278,17 @@ class _SendPage extends StatefulWidget {
 }
 
 class _SendPageState extends State<_SendPage> {
-  final _comment = TextEditingController();
   final _send = UserAction();
 
   @override
   void dispose() {
-    _comment.dispose();
     _send.dispose();
     super.dispose();
   }
 
   Future<void> _onSend() async {
     final core = CoreScope.of(context);
-    final comment = _comment.text.trim();
+    final comment = widget.comment.text.trim();
     String? id;
     final sent = await _send.run(() async {
       final report = await withCommunity(
@@ -277,7 +307,7 @@ class _SendPageState extends State<_SendPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_comment, _send]),
+    listenable: Listenable.merge([widget.comment, _send]),
     builder: (context, _) => _page(context),
   );
 
@@ -291,7 +321,7 @@ class _SendPageState extends State<_SendPage> {
           key: const Key('report.send'),
           label: texts.reportsSend,
           busy: _send.running,
-          onPressed: isTooLong(_comment.text, maxReportComment)
+          onPressed: isTooLong(widget.comment.text, maxReportComment)
               ? null
               : _onSend,
         ),
@@ -319,23 +349,7 @@ class _SendPageState extends State<_SendPage> {
             ),
           ],
         ),
-        LabeledField(
-          label: texts.reportsComment,
-          field: (label) => TextField(
-            key: const Key('report.comment'),
-            controller: _comment,
-            enabled: !_send.running,
-            minLines: 3,
-            maxLines: 8,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              label: label,
-              alignLabelWithHint: true,
-              errorText: tooLongText(context, _comment.text, maxReportComment),
-            ),
-            onChanged: (_) => _send.clear(),
-          ),
-        ),
+        ReportCommentField(comment: widget.comment, send: _send),
         if (_send.error case final error?)
           ErrorNotice(error: error, text: reportErrorText(context, error)),
       ],

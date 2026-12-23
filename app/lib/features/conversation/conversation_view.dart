@@ -58,6 +58,7 @@ class ConversationView extends StatelessWidget {
     this.panel,
     this.writes = true,
     this.hint,
+    this.choosing,
   });
 
   /// Names the conversation among all of them.
@@ -128,6 +129,10 @@ class ConversationView extends StatelessWidget {
   /// What the field for writing says while it is empty, where what the user
   /// writes is more than a message.
   final String? hint;
+
+  /// How the user picks messages here, which is then all that they can do
+  /// with them; `null` where they do everything else.
+  final MessageChoosing? choosing;
 
   @override
   Widget build(BuildContext context) => OpenedConversation(
@@ -215,6 +220,9 @@ class _OpenedState extends State<_Opened>
 
   @override
   bool get showsSenders => widget.view.showsSenders;
+
+  @override
+  MessageChoosing? get choosing => widget.view.choosing;
 
   @override
   ValueChanged<MessageSender>? get onSender => switch (widget.view.onSender) {

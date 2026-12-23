@@ -273,6 +273,360 @@ abstract class ReportsLocalizations {
   /// **'找不到被举报的人或消息了，可能刚刚离开或者撤回。'**
   String get reportsNotFound;
 
+  /// Heading of the page on which the user chooses why they report a whole community to the operators of the servers.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报社群“{name}”'**
+  String reportsCommunity(String name);
+
+  /// Row on the pages about a community, and button on the page about a report that nobody answered. Opens the page that reports the community to the operators of the servers.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报这个社群'**
+  String get reportsCommunityRow;
+
+  /// Explains reportsCommunityRow.
+  ///
+  /// In zh, this message translates to:
+  /// **'交给服务器的运营者'**
+  String get reportsCommunityRowText;
+
+  /// Below the reasons on the page on which a member reports the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里举报的是整个社群。只想举报某个人或者某条消息，就打开那个人的资料，或者长按那条消息。'**
+  String get reportsWhole;
+
+  /// Goes after reportsNobodyText and reportsUnansweredText, above a button with reportsCommunityRow.
+  ///
+  /// In zh, this message translates to:
+  /// **'你也可以改向服务器的运营者举报这个社群。'**
+  String get reportsInstead;
+
+  /// Heading of the page on which the user sends a report to the operators of the servers.
+  ///
+  /// In zh, this message translates to:
+  /// **'交给服务器的运营者'**
+  String get reportsToOperators;
+
+  /// Title above the row with which the user picks messages that go with the report.
+  ///
+  /// In zh, this message translates to:
+  /// **'附上的消息（可以不选）'**
+  String get reportsMessages;
+
+  /// Row that opens the page on which the user picks messages that go with a report, and title of that page.
+  ///
+  /// In zh, this message translates to:
+  /// **'选消息'**
+  String get reportsChooseMessages;
+
+  /// At reportsChooseMessages: the user has not picked any.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有选'**
+  String get reportsNoneChosen;
+
+  /// At reportsChooseMessages: how many messages the user has picked.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条'**
+  String reportsChosen(int count);
+
+  /// Below reportsChooseMessages where the messages are end-to-end encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者会看到你选的这几条，和其中的图片、语音、文件。别的消息他们看不到，前后紧挨着的也看不到。'**
+  String get reportsReadChosen;
+
+  /// Below reportsChooseMessages in a community where nothing is encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群的内容不加密，服务器的运营者本来就看得到。选出几条，他们就知道你说的是哪些。'**
+  String get reportsReadOpen;
+
+  /// Switch on the page that sends a report about a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'附上对方的附言'**
+  String get reportsNote;
+
+  /// Below reportsNote: the start of what the other person wrote.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方写的是：“{note}”'**
+  String reportsNoteText(String note);
+
+  /// Below reportsNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者会看到这段附言。服务器上没有留着它，所以没有人能证明是对方写的，运营者也知道这一点。'**
+  String get reportsReadNote;
+
+  /// Somebody who gets a report: the operator of the server that the user's account is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器的运营者'**
+  String get reportsOwnOperator;
+
+  /// Below reportsOwnOperator.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server}。知道是你举报的。'**
+  String reportsOwnOperatorText(String server);
+
+  /// Somebody who gets a report: the operator of the server that the reported community is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群所在服务器的运营者'**
+  String get reportsCommunityOperator;
+
+  /// Somebody who gets a report: the operator of the server that the other account in the private chat is on.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方服务器的运营者'**
+  String get reportsPeerOperator;
+
+  /// Below reportsPeerOperator.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server}。看得出是你举报的，因为这段私聊里只有你们两个人。'**
+  String reportsPeerOperatorText(String server);
+
+  /// Somebody who gets a report: those who run the public directory of communities.
+  ///
+  /// In zh, this message translates to:
+  /// **'U社 的项目方'**
+  String get reportsProject;
+
+  /// Below reportsCommunityOperator: that operator does not learn who reported.
+  ///
+  /// In zh, this message translates to:
+  /// **'{server}。只看得到举报来自 {own}。'**
+  String reportsSeesServer(String server, String own);
+
+  /// Below reportsProject.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。'**
+  String reportsProjectText(String own);
+
+  /// Switch on the page that reports a community: whether the operator of its server gets the report, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'也交给社群所在的服务器'**
+  String get reportsForwardCommunity;
+
+  /// Explains reportsForwardCommunity.
+  ///
+  /// In zh, this message translates to:
+  /// **'那里的运营者往往就是群主本人。不想让他们看到，就关掉。'**
+  String get reportsForwardCommunityText;
+
+  /// After reportsForwardCommunityText, when the community is in the public directory.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉以后，项目方照样会收到。'**
+  String get reportsForwardListed;
+
+  /// Switch on the page that reports a private chat: whether the operator of the other account's server gets the report, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'也交给对方的服务器'**
+  String get reportsForwardPeer;
+
+  /// Explains reportsForwardPeer.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有那里的运营者能暂停对方的账号。不想让他们看到，就关掉。'**
+  String get reportsForwardPeerText;
+
+  /// Below the field for what the user adds to a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者会看到原文。别写名字、号码和邮箱。'**
+  String get reportsAdvice;
+
+  /// Error on the page that sends a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不接受这份举报：它找不到你要举报的社群或者私聊。'**
+  String get reportsTargetInvalid;
+
+  /// Error after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一条消息和服务器上的对不上，或者这台手机没有它的密钥，所以举报没有提交。去掉那一条再试。'**
+  String get reportsMessageDiffers;
+
+  /// Button below reportsMessageDiffers: goes to the message.
+  ///
+  /// In zh, this message translates to:
+  /// **'看是哪一条'**
+  String get reportsWhichOne;
+
+  /// Button below reportsMessageDiffers: the message no longer goes with the report.
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉它'**
+  String get reportsTakeOut;
+
+  /// Error after the user sent a report about a request for a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这个请求或者里面的附言了，可能刚刚撤回。可以不附上附言再试一次。'**
+  String get reportsRequestGone;
+
+  /// Error after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'你选的消息有一条已经找不到了。换几条再试。'**
+  String get reportsMessageGone;
+
+  /// Error after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。'**
+  String get reportsTooManyMessages;
+
+  /// Error after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'你今天举报了太多次。明天再试。'**
+  String get reportsTooManyToday;
+
+  /// Error on the page that sends a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的账号被服务器的运营者暂停了，现在不能举报。'**
+  String get reportsSuspended;
+
+  /// Error after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器没有回答，不知道举报交上去了没有。再提交一次也没有关系。'**
+  String get reportsNobodyKnows;
+
+  /// Below the messages on the page of reportsChooseMessages, before the user has picked any.
+  ///
+  /// In zh, this message translates to:
+  /// **'点一条消息就选上，最多 20 条。自己发的不能选。'**
+  String get reportsChooseHint;
+
+  /// Below the messages on the page of reportsChooseMessages.
+  ///
+  /// In zh, this message translates to:
+  /// **'选了 {count} 条，最多 20 条'**
+  String reportsChosenOf(int count);
+
+  /// Shown for a moment when the user picks one more message than a report can have.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多选 20 条'**
+  String get reportsChosenMost;
+
+  /// On the page of reportsChooseMessages.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有这个社群的消息'**
+  String get reportsNothingToChoose;
+
+  /// Heading of the page after the user sent a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报已经提交'**
+  String get reportsSubmitted;
+
+  /// Below reportsSubmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。'**
+  String get reportsSubmittedText;
+
+  /// Name of the row with the number of a report to the operators. A tap copies it.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报编号'**
+  String get reportsNumber;
+
+  /// Below reportsNumber.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 不保存这个编号。以后可能要用的话，现在就复制下来。'**
+  String get reportsNumberText;
+
+  /// Title above those who got a report to the operators.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经交给'**
+  String get reportsWentTo;
+
+  /// Title above what the server found of the messages in a report.
+  ///
+  /// In zh, this message translates to:
+  /// **'附上的消息'**
+  String get reportsIncluded;
+
+  /// On the page after a report: how many messages match what the server has.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条核对过了'**
+  String reportsVerified(int count);
+
+  /// Below reportsVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'和服务器上的一样，运营者看得到内容。'**
+  String get reportsVerifiedText;
+
+  /// On the page after a report: how many messages went from phone to phone, so that no server has them.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条没有办法核对'**
+  String reportsUnverified(int count);
+
+  /// Below reportsUnverified.
+  ///
+  /// In zh, this message translates to:
+  /// **'在手机之间直接传送的，没有经过服务器。运营者看得到内容，也知道没有人能证明。'**
+  String get reportsUnverifiedText;
+
+  /// On the page after a report: how many messages did not match, or were taken back.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条没有通过核对'**
+  String reportsFailed(int count);
+
+  /// Below reportsFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能已经撤回了。运营者只知道你指的是哪条，看不到内容。'**
+  String get reportsFailedText;
+
+  /// On the page after a report: how many messages the server does not have any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条在服务器上已经没有了'**
+  String reportsNotHeld(int count);
+
+  /// Below reportsNotHeld.
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者只知道你指的是哪条，看不到内容。'**
+  String get reportsNotHeldText;
+
+  /// On the page after the user reported a private chat, above a button that blocks the other person.
+  ///
+  /// In zh, this message translates to:
+  /// **'举报不会让对方停下来'**
+  String get reportsStillThere;
+
+  /// Below reportsStillThere.
+  ///
+  /// In zh, this message translates to:
+  /// **'不想再收到对方的消息，就拉黑对方。'**
+  String get reportsStillThereText;
+
   /// Row on the page about a community, and title of the page that it opens: the reports that the user sent to the owner and admins.
   ///
   /// In zh, this message translates to:
