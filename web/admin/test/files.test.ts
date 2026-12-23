@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Which files a message names, opening an encrypted one, and telling what a file is.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   attachmentsOf,
@@ -40,7 +42,33 @@ function keysOf(file: unknown): FileKeys {
   return keys;
 }
 
+/** Messages, each with the files that the module keeps when it is reported. */
+const REPORTED = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../contracts/testvectors/report/attachments.json"),
+    "utf8",
+  ),
+) as {
+  messages: {
+    id: string;
+    content: Record<string, unknown>;
+    files: { server_name: string; media_id: string }[];
+  }[];
+};
+
 describe("the files of a message", () => {
+  it("are those the module keeps when it is reported", () => {
+    expect(REPORTED.messages.length).toBeGreaterThan(30);
+    for (const { id, content, files } of REPORTED.messages) {
+      const listed = attachmentsOf(content).flatMap(({ target }) =>
+        target === null ? [] : [`${target.serverName}/${target.mediaId}`],
+      );
+      expect([...new Set(listed)], id).toEqual(
+        files.map((file) => `${file.server_name}/${file.media_id}`),
+      );
+    }
+  });
+
   it.each([
     ["no content", undefined],
     ["a text", { msgtype: "m.text", body: "你好" }],

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The bytes of the files Synapse keeps, for the operator to look at (``viewMedia``).
+"""The bytes of the files Synapse keeps, for the operator to look at (``viewMedia``) and
+for the reports to keep (``kept``).
 
 Synapse's client API refuses quarantined files and its admin API only says what a file
 is, so the bytes come from its media repository: a file uploaded here, or this server's
@@ -16,11 +17,15 @@ Not part of the module API: pinned together with Synapse (requirements-dev.txt).
 
 from __future__ import annotations
 
+import contextlib
+import os
+import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from synapse.http.server import finish_request
 from synapse.media._base import ConsumerRequestedStopError, FileInfo
+from synapse.media.media_storage import FileResponder
 from synapse.module_api.errors import Codes, SynapseError
 
 if TYPE_CHECKING:
@@ -35,6 +40,10 @@ FETCH_TIMEOUT_MS = 20_000
 #: (``remote_media_download_per_second``). The operators share one allowance instead.
 FETCHER = "usir_governance"
 
+#: Ends the name of a copy that is still being written.
+PART = ".part"
+#: Of a file that was kept for a report: which report.
+KEPT_FOR = b"Usir-Kept-For-Report"
 HEADERS = {
     b"Content-Type": b"application/octet-stream",
     b"Content-Disposition": b"attachment",
@@ -60,24 +69,58 @@ class Files:
     def _repository(self) -> MediaRepository:
         return self._api._hs.get_media_repository()
 
-    async def open(self, server_name: str, media_id: str) -> StoredFile | None:
-        """The file as this server keeps it, quarantined or not; None when it keeps none,
-        or only the address of an upload that never arrived."""
-        repository = self._repository
+    @property
+    def base_path(self) -> str:
+        """The directory of Synapse's media store (``media_store_path``)."""
+        return self._repository.primary_base_path
+
+    async def _find(self, server_name: str, media_id: str) -> tuple[FileInfo, int] | None:
+        """Where the media store has the file, and its length; None when this server
+        keeps none, or only the address of an upload that never arrived."""
+        store = self._repository.store
         if server_name == self._api.server_name:
-            own = await repository.store.get_local_media(media_id)
+            own = await store.get_local_media(media_id)
             if own is None or own.media_length is None:
                 return None
-            length = own.media_length
-            info = FileInfo(None, media_id, url_cache=bool(own.url_cache))
-        else:
-            copy = await repository.store.get_cached_remote_media(server_name, media_id)
-            if copy is None:
-                return None
-            length = copy.media_length
-            info = FileInfo(server_name, copy.filesystem_id)
-        responder = await repository.media_storage.fetch_media(info)
+            return FileInfo(None, media_id, url_cache=bool(own.url_cache)), own.media_length
+        copy = await store.get_cached_remote_media(server_name, media_id)
+        if copy is None:
+            return None
+        return FileInfo(server_name, copy.filesystem_id), copy.media_length
+
+    async def length(self, server_name: str, media_id: str) -> int | None:
+        """The length of the file as this server keeps it; None when it keeps none."""
+        found = await self._find(server_name, media_id)
+        return None if found is None else found[1]
+
+    async def open(self, server_name: str, media_id: str) -> StoredFile | None:
+        """The file as this server keeps it, quarantined or not; None when it keeps none."""
+        found = await self._find(server_name, media_id)
+        if found is None:
+            return None
+        info, length = found
+        responder = await self._repository.media_storage.fetch_media(info)
         return None if responder is None else StoredFile(responder, length)
+
+    def open_at(self, path: str) -> StoredFile | None:
+        """A file that lies elsewhere on the disk (``kept``); None when there is none."""
+        try:
+            file = open(path, "rb")  # noqa: SIM115 - the responder closes it
+        except FileNotFoundError:
+            return None
+        return StoredFile(FileResponder(self._api._hs, file), os.fstat(file.fileno()).st_size)
+
+    async def put_at(self, server_name: str, media_id: str, path: str) -> None:
+        """Have the file at ``path`` too: as a second name of the same file (a hard link),
+        or as a copy where the file system has none. Synapse writes a file once and
+        deletes it by its name, so the one at ``path`` stays as it is. OSError or
+        SynapseError when it cannot be done; then nothing is at ``path``."""
+        found = await self._find(server_name, media_id)
+        if found is None:
+            raise FileNotFoundError("the file is gone")
+        storage = self._repository.media_storage
+        async with storage.ensure_media_is_in_local_cache(found[0]) as source:
+            await self._api.defer_to_thread(_link_or_copy, source, path)
 
     async def fetch(self, server_name: str, media_id: str) -> None:
         """Get a copy from the file's server; raises when there is none to be had. What
@@ -104,13 +147,33 @@ class Files:
             raise SynapseError(502, message, code) from None
 
 
-async def send(request: SynapseRequest, file: StoredFile) -> None:
-    """Answer the request with the file, to the end."""
+def _link_or_copy(source: str, path: str) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    try:
+        os.link(source, path)
+    except FileNotFoundError:  # deleted meanwhile
+        raise
+    except OSError:  # another file system, or one without links
+        part = path + PART
+        try:
+            shutil.copyfile(source, part)
+            os.replace(part, path)
+        except OSError:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(part)
+            raise
+
+
+async def send(request: SynapseRequest, file: StoredFile, kept_for: str | None = None) -> None:
+    """Answer the request with the file, to the end; ``kept_for`` is the report it was
+    kept for, if it was."""
     if request._disconnected:  # while another server was asked for the file
         return
     request.setResponseCode(200)
     for name, value in HEADERS.items():
         request.setHeader(name, value)
+    if kept_for is not None:
+        request.setHeader(KEPT_FOR, kept_for.encode("ascii"))
     request.setHeader(b"Content-Length", b"%d" % file.length)
     try:
         await file.responder.write_to_consumer(request)

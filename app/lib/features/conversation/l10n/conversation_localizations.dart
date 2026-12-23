@@ -1,0 +1,821 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:intl/intl.dart' as intl;
+
+import 'conversation_localizations_en.dart';
+import 'conversation_localizations_zh.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of ConversationLocalizations
+/// returned by `ConversationLocalizations.of(context)`.
+///
+/// Applications need to include `ConversationLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/conversation_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: ConversationLocalizations.localizationsDelegates,
+///   supportedLocales: ConversationLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the ConversationLocalizations.supportedLocales
+/// property.
+abstract class ConversationLocalizations {
+  ConversationLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static ConversationLocalizations of(BuildContext context) {
+    return Localizations.of<ConversationLocalizations>(
+      context,
+      ConversationLocalizations,
+    )!;
+  }
+
+  static const LocalizationsDelegate<ConversationLocalizations> delegate =
+      _ConversationLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegates.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// The line above the first message of today.
+  ///
+  /// In zh, this message translates to:
+  /// **'今天'**
+  String get conversationToday;
+
+  /// The line above the first message the user has not read.
+  ///
+  /// In zh, this message translates to:
+  /// **'以下是新消息'**
+  String get conversationNewMessages;
+
+  /// A line below the history that somebody else handed over, or whose keys came from a backup.
+  ///
+  /// In zh, this message translates to:
+  /// **'以上是这部手机来到这里之前的消息，App 核实不了是谁写的。'**
+  String get conversationHandedOver;
+
+  /// Above the first message of a conversation.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话从这里开始'**
+  String get conversationBeginning;
+
+  /// Above the oldest message that is left.
+  ///
+  /// In zh, this message translates to:
+  /// **'更早的消息过了保留期，服务器上已经没有了'**
+  String get conversationHistoryDeleted;
+
+  /// Above the first message that a new member of a channel sees.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主没有开放加入之前的消息'**
+  String get conversationHistoryOff;
+
+  /// Above the first message that a new member of a channel sees.
+  ///
+  /// In zh, this message translates to:
+  /// **'你加入时没有拿到更早消息的密钥，只能看到加入之后的'**
+  String get conversationHistoryWithoutKeys;
+
+  /// Above the first message of a conversation in a backup file.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里没有更早的消息了'**
+  String get conversationArchiveStart;
+
+  /// Above the oldest message that is loaded; a tap tries again.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有取到更早的消息，点这里再试'**
+  String get conversationOlderFailed;
+
+  /// Below the newest message that is loaded; a tap tries again.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有取到后面的消息，点这里再试'**
+  String get conversationNewerFailed;
+
+  /// A line where messages are missing that came while the phone was offline.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里还有一段消息没有取来'**
+  String get conversationGap;
+
+  /// A line where messages are missing after fetching them failed; a tap tries again.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里有一段消息没有取到，点这里再试'**
+  String get conversationGapFailed;
+
+  /// A line in a private chat: the request was accepted.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊已经建立，可以互相发消息了'**
+  String get conversationChatStarted;
+
+  /// A line in a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方退出了这段私聊'**
+  String get conversationPeerLeft;
+
+  /// A line in a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'你确认了对方的新身份，之后的消息都发给新的身份'**
+  String get conversationPeerConfirmed;
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 加入了社群'**
+  String conversationMemberJoined(String name);
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 退出了社群'**
+  String conversationMemberLeft(String name);
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 被移出社群'**
+  String conversationMemberRemoved(String name);
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 被移出社群并拉黑'**
+  String conversationMemberBanned(String name);
+
+  /// Added to a change of the members that neither the owner, an admin nor the member caused.
+  ///
+  /// In zh, this message translates to:
+  /// **'{what}，由服务器运营者执行'**
+  String conversationByOperator(String what);
+
+  /// Stands for the name of a member that this phone does not know, at the start of a sentence.
+  ///
+  /// In zh, this message translates to:
+  /// **'一名成员'**
+  String get conversationSomebody;
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'频道改名为“{name}”'**
+  String conversationChannelRenamed(String name);
+
+  /// A line in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，消息端到端加密'**
+  String get conversationEncrypted;
+
+  /// A line in place of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'你撤回了一条消息'**
+  String get conversationRecalledOwn;
+
+  /// A line in place of a message, in a private chat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方撤回了一条消息'**
+  String get conversationRecalledPeer;
+
+  /// A line in place of a message, in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 撤回了一条消息'**
+  String conversationRecalledBy(String name);
+
+  /// A line in place of a message, in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理员删除了一条消息'**
+  String get conversationDeletedByAdmin;
+
+  /// A line in place of a message, in a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理员删除了你的一条消息'**
+  String get conversationDeletedOwn;
+
+  /// A line in place of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器运营者删除了一条消息'**
+  String get conversationDeletedByOperator;
+
+  /// In place of a message that this phone cannot read yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息的密钥还没有到，到了会自动显示'**
+  String get conversationKeyMissing;
+
+  /// In place of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息损坏了，读不出来'**
+  String get conversationDamaged;
+
+  /// In place of a message of a kind that this version of the app does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'这种消息要更新 App 之后才能看'**
+  String get conversationUnknown;
+
+  /// A line in place of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一条没有加密的消息，不能确定是谁写的'**
+  String get conversationNotEncrypted;
+
+  /// A line in place of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一条消息来自没有经过核实的设备，不能确定是谁写的'**
+  String get conversationUnknownDevice;
+
+  /// Button that shows the text of a message although nobody can say who wrote it.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示内容'**
+  String get conversationShowAnyway;
+
+  /// Above the text of a message of which nobody can say who wrote it.
+  ///
+  /// In zh, this message translates to:
+  /// **'内容可能是伪造的，不要当真'**
+  String get conversationMaybeMadeUp;
+
+  /// Below a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自更换密钥之前的备份，核实不了是谁写的'**
+  String get conversationOldBackup;
+
+  /// Stands for the name of the sender of a message that has none.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的成员'**
+  String get conversationNameless;
+
+  /// Beside the name of the owner of the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主'**
+  String get conversationOwner;
+
+  /// Beside the name of an admin of the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理员'**
+  String get conversationAdmin;
+
+  /// Button below the beginning of a very long message.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看全文'**
+  String get conversationWholeText;
+
+  /// Title of the page with the whole text of a very long message.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息全文'**
+  String get conversationWholeTextTitle;
+
+  /// A message that is an image, on one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'[图片]'**
+  String get conversationImage;
+
+  /// A message that is a voice message, on one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'[语音]'**
+  String get conversationVoice;
+
+  /// A message that is a video, on one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'[视频]'**
+  String get conversationVideo;
+
+  /// A message that is a file, on one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'[文件] {name}'**
+  String conversationFile(String name);
+
+  /// A message of a kind that this version of the app does not know, on one line.
+  ///
+  /// In zh, this message translates to:
+  /// **'[更新 App 之后才能看]'**
+  String get conversationUnknownKind;
+
+  /// A quoted message that was recalled or deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'[已撤回]'**
+  String get conversationRecalled;
+
+  /// In an answer, in place of the message that it quotes.
+  ///
+  /// In zh, this message translates to:
+  /// **'看不到原来的消息'**
+  String get conversationQuoteMissing;
+
+  /// How a message travelled: straight from phone to phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连'**
+  String get conversationDirect;
+
+  /// How a message travelled: through relays that keep nothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'经中继'**
+  String get conversationRelayed;
+
+  /// How a message travelled: through the servers, which keep it encrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'经服务器'**
+  String get conversationViaServer;
+
+  /// How far a message is: it waits on this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'待发送'**
+  String get conversationWaiting;
+
+  /// How far a message is.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送中'**
+  String get conversationSending;
+
+  /// How far a message is: it left this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已发出'**
+  String get conversationSent;
+
+  /// How far a message is: the other phone has it.
+  ///
+  /// In zh, this message translates to:
+  /// **'已送达'**
+  String get conversationDelivered;
+
+  /// How far a message is: the app asks whether it may go through the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你确认'**
+  String get conversationAsks;
+
+  /// How far a message is: the server deleted it before the other phone fetched it.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方未收到'**
+  String get conversationNotReceived;
+
+  /// How far a message is.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送失败'**
+  String get conversationFailed;
+
+  /// Below a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上服务器，连上以后自动发出。'**
+  String get conversationWaitsForNetwork;
+
+  /// Below a message that waits: the user said no to the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，这一条留在手机上等。对方打开 App 以后自动发出。'**
+  String get conversationWaitsByMyChoice;
+
+  /// Below a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，而且选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。'**
+  String get conversationWaitsByPeerChoice;
+
+  /// Below a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，你们都选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。'**
+  String get conversationWaitsByBothChoices;
+
+  /// Below a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上，还不知道对方是不是选了“绝不使用服务器”。这一条留在手机上等，对方打开 App 以后自动发出。'**
+  String get conversationWaitsForPeerChoice;
+
+  /// Below a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的身份还没有确认。确认以后自动发出。'**
+  String get conversationWaitsForIdentity;
+
+  /// Below a message that waits for the user, with a button that sends it.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息是从备份里来的，当时还没有发出。'**
+  String get conversationWaitsFromBackup;
+
+  /// Below a message: the question whether it may go through the server although the user chose never to use it.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在连不上。允许这一条经服务器转交吗？服务器只存密文，看不到内容。'**
+  String get conversationAsksText;
+
+  /// Button that lets one message go through the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许这一条'**
+  String get conversationAllow;
+
+  /// Button that keeps one message on the phone until the other phone can be reached.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续等'**
+  String get conversationKeepWaiting;
+
+  /// Button that sends a message that waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get conversationSendNow;
+
+  /// Below a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的保留期过了，对方还没有来取，服务器已经把它删掉。对方打开 App 以后会自动再发一次。'**
+  String get conversationNotReceivedText;
+
+  /// What screen readers say for an image.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片'**
+  String get conversationImageLabel;
+
+  /// In place of an image.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有取到图片，点这里再试'**
+  String get conversationImageFailed;
+
+  /// In place of an image that nobody has any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片已经不在了'**
+  String get conversationImageGone;
+
+  /// What screen readers say for a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音，{length}'**
+  String conversationVoiceLabel(String length);
+
+  /// Stands for the name of a file that has none.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的文件'**
+  String get conversationFileNameless;
+
+  /// Button that fetches a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载'**
+  String get conversationDownload;
+
+  /// Button that stops fetching a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'停止下载'**
+  String get conversationStopDownload;
+
+  /// A file that the user sends is stored and made smaller.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理'**
+  String get conversationPreparing;
+
+  /// How much of a file has come or gone.
+  ///
+  /// In zh, this message translates to:
+  /// **'{done}，共 {total}'**
+  String conversationProgress(String done, String total);
+
+  /// Below the name of a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停，对方打开 App 以后自动继续'**
+  String get conversationPaused;
+
+  /// Below the name of a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有下载成功'**
+  String get conversationDownloadFailed;
+
+  /// Below the name of a file that nobody has any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件已经不在了'**
+  String get conversationFileGone;
+
+  /// Hint in the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'发消息'**
+  String get conversationField;
+
+  /// Button that sends what the user wrote.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get conversationSend;
+
+  /// Button that shows the emoji instead of the keyboard.
+  ///
+  /// In zh, this message translates to:
+  /// **'表情'**
+  String get conversationEmoji;
+
+  /// Button that shows the keyboard instead of the emoji.
+  ///
+  /// In zh, this message translates to:
+  /// **'键盘'**
+  String get conversationKeyboard;
+
+  /// Button that deletes the character before the cursor.
+  ///
+  /// In zh, this message translates to:
+  /// **'退格'**
+  String get conversationBackspace;
+
+  /// Above the field for writing, when the text is too long to send.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多 {max} 个字，现在多了 {over} 个。'**
+  String conversationTooLong(int max, int over);
+
+  /// Above the field for writing: whose message the user answers.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复 {name}'**
+  String conversationReplyTo(String name);
+
+  /// Above the field for writing, in a private chat: the user answers a message of the other one.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复对方'**
+  String get conversationReplyToPeer;
+
+  /// Above the field for writing: the user answers an own message.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复自己'**
+  String get conversationReplyToSelf;
+
+  /// Button that stops answering a message; what the user wrote stays.
+  ///
+  /// In zh, this message translates to:
+  /// **'不引用'**
+  String get conversationReplyCancel;
+
+  /// In place of the user’s own name, above a quoted message.
+  ///
+  /// In zh, this message translates to:
+  /// **'我'**
+  String get conversationMe;
+
+  /// In place of the name of the other one in a private chat, above a quoted message.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方'**
+  String get conversationPeer;
+
+  /// Entry of the menu of a message.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制'**
+  String get conversationCopy;
+
+  /// Entry of the menu of a message: answer it.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用'**
+  String get conversationQuote;
+
+  /// Entry of the menu of an own message, and the button that confirms it.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回'**
+  String get conversationRecall;
+
+  /// Asks for confirmation.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回这条消息？'**
+  String get conversationRecallTitle;
+
+  /// Below conversationRecallTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方 App 会把它从大家的手机上去掉。看过的人可能已经记住或者保存了。'**
+  String get conversationRecallText;
+
+  /// Entry of the menu of a message for the owner and admins, and the button that confirms it.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get conversationDelete;
+
+  /// Asks for confirmation.
+  ///
+  /// In zh, this message translates to:
+  /// **'为所有人删除这条消息？'**
+  String get conversationDeleteTitle;
+
+  /// What screen readers say that a long press on a message shows.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息的操作'**
+  String get conversationMenu;
+
+  /// Button at the end of the list.
+  ///
+  /// In zh, this message translates to:
+  /// **'回到最新消息'**
+  String get conversationToEnd;
+
+  /// What screen readers say for the button at the end of the list, which counts what the user has not read.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条未读，回到最新消息'**
+  String conversationToEndUnread(int count);
+
+  /// Button beside the list, while somebody mentioned the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'去看提到你的消息'**
+  String get conversationToMention;
+
+  /// Shown for a moment after a tap on a quote.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这条消息了'**
+  String get conversationMessageGone;
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员能在这个频道发言'**
+  String get conversationAdminsOnly;
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经全员禁言，只有群主和管理员能发言'**
+  String get conversationMutedAll;
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被禁言了，{time} 之后可以发言'**
+  String conversationMuted(String time);
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'你不在这个频道里，不能发言'**
+  String get conversationNotInChannel;
+
+  /// In place of the field for writing while the account can only be read on this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机现在只能查看，不能发送。'**
+  String get conversationReadOnly;
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是备份文件里的会话，只能查看。'**
+  String get conversationArchive;
+
+  /// In place of the field for writing.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在不能在这里发消息。'**
+  String get conversationClosed;
+}
+
+class _ConversationLocalizationsDelegate
+    extends LocalizationsDelegate<ConversationLocalizations> {
+  const _ConversationLocalizationsDelegate();
+
+  @override
+  Future<ConversationLocalizations> load(Locale locale) {
+    return SynchronousFuture<ConversationLocalizations>(
+      lookupConversationLocalizations(locale),
+    );
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_ConversationLocalizationsDelegate old) => false;
+}
+
+ConversationLocalizations lookupConversationLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return ConversationLocalizationsEn();
+    case 'zh':
+      return ConversationLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'ConversationLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

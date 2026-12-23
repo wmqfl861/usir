@@ -52,7 +52,12 @@
       "minimum": 1
     },
     "notes": {
+      "description": "What is new: plain text, one item to a line. The app shows English to a reader whose language is not there.",
       "type": "object",
+      "required": [
+        "zh-Hans",
+        "en"
+      ],
       "propertyNames": {
         "$ref": "../events/defs.schema.json#/$defs/lang"
       },
@@ -64,32 +69,38 @@
     "ts": {
       "$ref": "../events/defs.schema.json#/$defs/ts_ms"
     },
-    "next_key": {
-      "type": "object",
-      "required": [
-        "v",
-        "ctx",
-        "public_key",
-        "ts",
-        "sig"
-      ],
-      "properties": {
-        "v": {
-          "$ref": "../events/defs.schema.json#/$defs/v"
-        },
-        "ctx": {
-          "const": "usir:release-key-rotation:v1"
-        },
-        "public_key": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
-        },
-        "ts": {
-          "$ref": "../events/defs.schema.json#/$defs/ts_ms"
-        },
-        "sig": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    "next_keys": {
+      "description": "Every change of the release key, in order, each signed by the key before it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": [
+          "v",
+          "ctx",
+          "public_key",
+          "ts",
+          "sig"
+        ],
+        "properties": {
+          "v": {
+            "$ref": "../events/defs.schema.json#/$defs/v"
+          },
+          "ctx": {
+            "const": "usir:release-key-rotation:v1"
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+          },
+          "ts": {
+            "$ref": "../events/defs.schema.json#/$defs/ts_ms"
+          },
+          "sig": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+          }
         }
       }
     },
@@ -104,7 +115,7 @@
       "ctx": "usir:android-release:v1",
       "version_code": 1,
       "version_name": "0.1.0",
-      "url": "https://usir.example/download/usir-0.1.0.apk",
+      "url": "https://usir.example/android/usir-0.1.0.apk",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "size": 52428800,
       "min_version_code": 1,
@@ -113,7 +124,7 @@
         "en": "First release"
       },
       "ts": 1797465600000,
-      "sig": "_wB1szJeYKmRygfAUDvHZ4WJuOKcydkrwO8ylV0k-YhSnrw4rnv7buJKX8q01O9-axUTHw187FCghPNxEeKyAw"
+      "sig": "JAVLXMdU6du_FZa5jWPFJt88TDjoI7X0GXkdRwnDYSbEyVNIXS9715xu92XafyjadjSCGsk1-1pqQVucOBRKDg"
     }
   ]
 }

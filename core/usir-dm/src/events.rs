@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The Matrix events of direct chats besides the messages (C4,
-//! `contracts/events/dm/`): the marker of the room, the request, the peer
-//! record.
+//! The Matrix events of direct chats besides the messages and their receipts
+//! (C4, `contracts/events/dm/`): the marker of the room, the request, the
+//! delivery settings, the peer record.
 //!
 //! Reading is strict about what a field means and lenient about what is new:
 //! fields of a later version are ignored, a field with another type makes the
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usir_types::identity::ChainEnd;
 use usir_types::matrix::{CreateRoom, StateEvent};
-use usir_types::{Result, RoomId, UserId, UsirError};
+use usir_types::{Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::chat::Registration;
 
@@ -20,6 +20,11 @@ use crate::chat::Registration;
 pub const MARKER: &str = "org.usir.dm";
 /// The request for a direct chat, an encrypted to-device message.
 pub const REQUEST: &str = "org.usir.dm.request";
+/// The delivery settings of one side, an encrypted to-device message.
+pub const POLICY: &str = "org.usir.dm.policy";
+/// The receipt for messages that came through the server, an encrypted
+/// to-device message.
+pub const RECEIPT: &str = "org.usir.dm.ack";
 /// The peer record, sealed, in the account data of the room.
 pub const PEER_RECORD: &str = "org.usir.dm.peer";
 /// The purpose that seals a peer record (`sealed-record.md`).
@@ -62,6 +67,9 @@ pub struct Request {
     /// The community in whose member list the requester says it found the
     /// account.
     pub source: Option<CommunityRef>,
+    /// The requester's delivery settings: once the account accepted, it can
+    /// write through the server while the requester is offline.
+    pub policy: Option<Policy>,
 }
 
 impl Request {
@@ -73,6 +81,9 @@ impl Request {
         }
         if let Some(source) = &self.source {
             content["source"] = json!(source);
+        }
+        if let Some(policy) = &self.policy {
+            content["policy"] = json!(policy);
         }
         content
     }
@@ -88,17 +99,21 @@ impl Request {
             note: Option<String>,
             #[serde(default)]
             source: Option<CommunityRef>,
+            #[serde(default)]
+            policy: Option<Policy>,
         }
         let malformed = || UsirError::invalid_input("malformed org.usir.dm.request");
         let wire = Wire::deserialize(content).map_err(|_| malformed())?;
         let note_fits = wire.note.as_deref().is_none_or(note_fits);
-        if wire.v < VERSION || !wire.room_id.as_str().starts_with('!') || !note_fits {
+        let policy_fits = wire.policy.as_ref().is_none_or(|policy| is_clock(policy.clock));
+        if wire.v < VERSION || !wire.room_id.as_str().starts_with('!') || !note_fits || !policy_fits {
             return Err(malformed());
         }
         Ok(Self {
             room_id: wire.room_id,
             note: wire.note.filter(|note| !note.trim().is_empty()),
             source: wire.source,
+            policy: wire.policy,
         })
     }
 }
@@ -106,6 +121,86 @@ impl Request {
 /// Whether `note` is short enough for a request.
 pub fn note_fits(note: &str) -> bool {
     note.chars().count() <= MAX_NOTE_CHARS
+}
+
+/// The delivery settings of one side of a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Policy {
+    /// No message of the chat goes through the server.
+    pub never_server: bool,
+    /// The network address of this side stays hidden from the other.
+    pub hide_ip: bool,
+    /// Names this version of the settings: later than every earlier one, and
+    /// no earlier than the time of the change.
+    pub clock: Timestamp,
+}
+
+/// Integers in JSON stay below 2^53.
+const MAX_CLOCK: i64 = (1 << 53) - 1;
+
+fn is_clock(clock: Timestamp) -> bool {
+    (0..=MAX_CLOCK).contains(&clock.as_millis())
+}
+
+/// The clock of settings that change at `now` and come after a version with
+/// the clock `before`.
+pub(crate) fn clock_after(before: Timestamp, now: Timestamp) -> Timestamp {
+    let next = before.as_millis().saturating_add(1).max(now.as_millis());
+    Timestamp::from_millis(next.min(MAX_CLOCK))
+}
+
+/// What a settings message says ([`POLICY`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyMessage {
+    /// The room of the chat.
+    pub room_id: RoomId,
+    /// The sender's settings.
+    pub policy: Policy,
+    /// The clock of the receiver's settings as the sender has them; `None`
+    /// when it has none. The receiver sends its settings again when this is
+    /// not their clock.
+    pub have: Option<Timestamp>,
+}
+
+impl PolicyMessage {
+    /// The content of the event.
+    pub fn to_content(&self) -> Value {
+        let mut content = json!({
+            "v": VERSION,
+            "room_id": self.room_id,
+            "never_server": self.policy.never_server,
+            "hide_ip": self.policy.hide_ip,
+            "clock": self.policy.clock,
+        });
+        if let Some(have) = self.have {
+            content["have"] = json!(have);
+        }
+        content
+    }
+
+    /// Reads the content of the event. Fails with
+    /// `USIR_CLIENT_INVALID_INPUT` for a malformed one.
+    pub fn from_content(content: &Value) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Wire {
+            v: u64,
+            room_id: RoomId,
+            #[serde(flatten)]
+            policy: Policy,
+            #[serde(default)]
+            have: Option<Timestamp>,
+        }
+        let malformed = || UsirError::invalid_input("malformed org.usir.dm.policy");
+        let wire = Wire::deserialize(content).map_err(|_| malformed())?;
+        if wire.v < VERSION || !is_clock(wire.policy.clock) || !wire.have.is_none_or(is_clock) {
+            return Err(malformed());
+        }
+        Ok(Self {
+            room_id: wire.room_id,
+            policy: wire.policy,
+            have: wire.have,
+        })
+    }
 }
 
 /// The `source` of every peer record: the user confirmed the peer, by starting
@@ -150,5 +245,69 @@ impl PeerRecord {
     /// The JSON to seal.
     pub fn to_value(&self) -> Value {
         serde_json::to_value(self).expect("the record serializes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The examples of the C4 schemas read and write back unchanged, so this
+    /// code and the schemas say the same.
+    #[test]
+    fn contract_examples_round_trip() {
+        for event_type in [REQUEST, POLICY] {
+            let again = |content| match event_type {
+                REQUEST => Request::from_content(content).map(|request| request.to_content()),
+                _ => PolicyMessage::from_content(content).map(|message| message.to_content()),
+            };
+            let path = format!(
+                "{}/../../contracts/events/dm/{event_type}.schema.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let examples = schema["examples"].as_array().unwrap();
+            assert_eq!(examples.len(), 2, "{event_type}");
+            for example in examples {
+                assert_eq!(again(example).as_ref(), Ok(example), "{event_type}");
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_that_the_schemas_exclude_are_refused() {
+        let policy = json!({ "never_server": true, "hide_ip": false, "clock": MAX_CLOCK });
+        let request = json!({ "v": 1, "room_id": "!1:s", "policy": policy });
+        assert!(Request::from_content(&request).is_ok());
+        let mut message = policy;
+        for (key, value) in [("v", json!(1)), ("room_id", json!("!1:s")), ("have", json!(MAX_CLOCK))] {
+            message[key] = value;
+        }
+        assert!(PolicyMessage::from_content(&message).is_ok());
+
+        for clock in [-1, MAX_CLOCK + 1] {
+            let mut other = request.clone();
+            other["policy"]["clock"] = json!(clock);
+            assert!(
+                Request::from_content(&other).is_err(),
+                "a request with the clock {clock}"
+            );
+            for key in ["clock", "have"] {
+                let mut other = message.clone();
+                other[key] = json!(clock);
+                assert!(PolicyMessage::from_content(&other).is_err(), "{key}: {clock}");
+            }
+        }
+        message["v"] = json!(0);
+        assert!(PolicyMessage::from_content(&message).is_err());
+    }
+
+    #[test]
+    fn a_change_is_later_than_every_earlier_one() {
+        let at = Timestamp::from_millis;
+        assert_eq!(clock_after(at(5), at(9)), at(9));
+        assert_eq!(clock_after(at(5), at(5)), at(6));
+        assert_eq!(clock_after(at(5), at(3)), at(6));
+        assert_eq!(clock_after(at(MAX_CLOCK), at(9)), at(MAX_CLOCK), "as far as JSON goes");
     }
 }

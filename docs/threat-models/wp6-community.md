@@ -6,7 +6,7 @@
   - `docs/adr/0002-community-space-is-the-source-of-truth.md`（社群的空间是唯一依据）、`docs/adr/0008-key-recipient-rules.md`（密钥的收件人）、`docs/adr/0009-history-key-bundles.md`（历史密钥包）
   - `docs/verification/05-encrypted-history-sharing.md`（加密社群的历史共享），隐私说明的要点 `docs/privacy/points.md` 第二节和第六节
   - C2 的 `KeyRule`（`core/usir-types/src/matrix.rs`）、C4 的 `org.usir.origin`（建房事件里的出处）、社群引擎 `core/usir-community/src/engine.rs`
-- 日期：2026-12-22。标着“计划”的还没有实现，做完一条改一条。
+- 日期：2026-12-23。标着“计划”的还没有实现，做完一条改一条。
 
 ## 要保护的资产
 
@@ -59,8 +59,8 @@
 | T7 | 拉进来的账号再骗到加入前的历史 | A | 历史只在批准、邀请和补交时交出。App 只自动接着发本机批准或邀请过的人；对账器的等待名单是服务器给的，别的设备批准的人要管理员在界面上确认后才补交（项目方 2026-12-19 的决定） | `admins_complete_what_another_device_started_only_when_asked`、`an_admin_who_is_no_longer_one_stops_going_on` |
 | T8 | 批准的那一刻，服务器把申请人换成它自己的一套身份和设备，拿走交给申请人的历史。申请人自己的服务器做得到，批准的人自己的服务器也做得到：手机查别人的设备，问的是自己的服务器，申请人在哪台服务器上都一样。不用拉人，成员列表里看到的就是那个真的申请人 | A | 批准、邀请和补交之前先按 WP4 的规则核对对方（`check_contact`、`action`）。密钥身份的账号 ID 就是公钥：声明对不上的、没有声明的，什么都不发，只有当面核对能放行；刚换过密钥的，头一分钟说“正在更新”。现在用的主公钥和下面哪一把不同，都先问用户：用户确认过或者当面核对过的（WP4 记着，它的 T32）；私聊登记过的（问 WP5 的引擎，删掉的私聊和还没回答的请求也算，问不到时谁也不放进来）；这次邀请用过的（密钥身份不比这一把，看声明）。私聊登记的就是现在这一把，盖不住和这次邀请用过的不同：冒充的人自己就能发来一条私聊请求。要用户确认过或者当面核对过现在这一把才算。核对完再看一眼他还在不在社群里，核对期间被移出或拉黑的什么都不发。手机自己接着发之前也再核对一次，用户这期间可能见过他。核对给出的主公钥不分账号种类都交给 WP3 的 `invite_with_history`，历史只发给它签过的设备，哪台服务器换都挡得住；发到一半换掉也会停下，这台手机不再自己接着发。从来没有核对过的常规账号没有东西可以核对（R4） | `a_server_posing_as_a_key_identity_gets_nothing`、`a_key_identity_without_a_declaration_is_approved_only_after_meeting`、`an_applicant_met_before_whose_keys_changed_is_confirmed_first`、`a_contact_whose_keys_changed_is_invited_only_after_confirming`、`a_contact_whose_registration_is_lost_is_confirmed_first`、`nobody_is_let_in_while_the_direct_chats_do_not_answer`、`invitations_stop_when_the_keys_change_midway`、`a_chat_with_the_new_keys_does_not_hide_the_change`、`a_key_identity_with_new_keys_midway_is_confirmed_once`、`invitations_stop_for_what_a_direct_chat_registered_since`、`a_member_who_is_out_once_the_check_is_done_gets_nothing`；真服务器上，服务器拿别人的声明顶替：`a_key_identity_gets_the_history_only_with_its_own_declaration`；一致性测试 `history_invites_go_only_to_the_expected_identity` |
 | T9 | 只把账号放进某个频道，不放进空间：能解开之后的消息，却不在成员列表里 | A | 现在挡不住（R3）。计划（和 WP3 定了做法）：密钥只给在空间里已加入或被邀请的频道成员，名单和界面显示的是同一份数据，多出来的账号告警 | 计划 |
-| T10 | 伪造频道或空间的邀请，让 App 自动进去 | C、D | 只自动接受两种：已加入的空间列出、而且是它的建房者建的频道，申请过的那个空间。别的都由用户决定 | `invitations_to_rooms_the_space_does_not_list_are_left_to_the_user`、`channel_invitations_need_the_space`、`an_invitation_to_a_channel_waits_until_its_creator_is_known` |
-| T11 | 伪造“申请被拒绝”“社群已解散”的通知，让用户放弃申请 | A、C、D | 通知只认空间的建房者，而且它在社群的服务器上；只对当前这次申请，每个事件一次。这种通知不加密，发送人由申请人自己的服务器写，它编一条拦不住；影响只是让他以为申请结束了，它本来也可以不转交他的申请 | `notices_that_cannot_be_checked_change_nothing`、`a_notice_about_an_earlier_application_is_ignored`、`the_space_creator_counts_only_on_the_community_server` |
+| T10 | 伪造频道或空间的邀请，让 App 自动进去 | C、D | 只自动接受两种：已加入的空间列出、而且是它的建房者建的频道，申请过的那个空间（在哪台手机上申请的都算；申请过没有是自己的服务器说的，它本来就能替账号加入，多说一句没有用处）。别的都由用户决定 | `invitations_to_rooms_the_space_does_not_list_are_left_to_the_user`、`channel_invitations_need_the_space`、`an_invitation_to_a_channel_waits_until_its_creator_is_known` |
+| T11 | 伪造“申请被拒绝”“社群已解散”的通知，让用户放弃申请 | A、C、D | 通知只认空间的建房者，而且它在社群的服务器上；只对当前这次申请，每个事件一次。这种通知不加密，发送人由申请人自己的服务器写，它编一条拦不住；影响只是让他以为申请结束了，App 也就在自己的服务器上把申请撤回，它本来也可以不转交他的申请 | `notices_that_cannot_be_checked_change_nothing`、`a_notice_about_an_earlier_application_is_ignored`、`the_space_creator_counts_only_on_the_community_server` |
 | T12 | 不是管理员的人批准申请或交出历史 | A、C | 引擎只让群主和管理员批准、邀请和补交，申请不在了就不批准；服务器和对账器各自再查一遍权限（WP2）。服务器把一个普通成员说成管理员时拦不住：他的 App 会列出申请，但要他自己点批准，手里的历史才会交出去（R5） | `only_reviewers_approve_and_only_applications`、`an_application_gone_while_its_approval_waits_is_not_approved` |
 | T13 | 交出保留期之外的历史，或者群主已经关掉历史还在交 | A、C | 聊天频道只交保留期内用过的会话，关掉历史时不交；群公告和群文件始终交（R06-13）。保留期和开关在空间的状态里，服务器可以改大、改成打开，多交的仍然只给批准了的那个人（R5） | `chat_channels_hand_over_only_the_retention_period`、`with_history_off_chat_channels_hand_over_nothing`；一致性测试 `history_invites_leave_out_older_messages` |
 | T14 | 被移出的人继续解开之后的消息 | E | 对账器把他移出每个频道；有人离开后，SDK 的下一条消息换新的房间密钥。发到一半的批准遇到对方已经不在时停下，历史不再交 | `an_approval_stops_for_a_member_who_is_gone`；WP2 的 `test_bans_follow_the_space_and_so_does_the_unban`；计划：移出之后的消息解不开，对着真实的服务器测（R06-14） |
@@ -68,6 +68,7 @@
 | T16 | 交历史的人和服务器合起来，编出加入之前的消息，写成别人说的 | A、C | 历史密钥包里的会话只查得到是谁转交的，查不到原来是谁的设备（R6）。计划：界面统一标明加入之前的消息是由谁交来的 | 计划 |
 | T17 | 普通成员从 App 里拿到别人的账号 ID | C | 成员列表给不透明的句柄，账号 ID 只给群主和管理员。只约束官方 App，协议里看得到（R7） | `view.rs` 的 `ordinary_members_get_no_account_ids` |
 | T18 | 账号 ID、社群和频道的名称、入群问题的答案进了日志 | A、E | 引擎不写日志，它自己的错误说明是固定的文字，不带这些内容 | `errors_name_no_account_and_no_room` |
+| T19 | 编一个社群的样子邀请人：名称、头像、加入方式写成别的社群的，或者让 App 把它当成不加密的；发很多邀请，把用户的列表塞满 | A、D | 没加入之前，App 看到的只有随邀请或申请带来的几条状态，谁也没有签名，只拿来显示：不设密钥规则，也不进任何频道；界面在用户决定要不要接受的地方说明这些是对方说的（C1 的 `CommunityView`）。加入以后，带来的设置马上作废，读到空间自己的状态之前按还不知道算；社群在哪台服务器以空间的建房者为准。从来没有加入过的社群，邀请一结束就从列表和存档里删掉，拒绝了就什么也不留下 | `made_up_settings_do_not_count_once_the_user_is_in`、`a_declined_invitation_leaves_nothing_behind`、`an_invitation_that_ends_elsewhere_leaves_nothing_behind`、`invitations_to_other_rooms_list_no_community` |
 
 ## 三件必须写明的事
 

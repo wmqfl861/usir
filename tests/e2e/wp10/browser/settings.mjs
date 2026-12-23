@@ -72,6 +72,7 @@ const STORAGE_KEYS = [
   "media.system_max_file_bytes",
   "media.system_daily_bytes",
   "relay.max_file_mib",
+  "governance.report_files_bytes",
 ];
 const METHODS = {
   email: "邮箱",
@@ -296,7 +297,7 @@ try {
   await open(page, "存储额度");
   await rows.first().waitFor({ timeout: WAIT_MS });
   check(
-    "the storage page shows the seven limits in its order",
+    "the storage page shows the eight limits in its order",
     JSON.stringify(await rows.evaluateAll((li) => li.map((r) => r.dataset.key))) ===
       JSON.stringify(STORAGE_KEYS),
   );

@@ -33,7 +33,15 @@ MATRIX_PREFIXES = ("matrix-sdk", "ruma")
 MATRIX_NAMES = {"vodozemac"}
 # Modules: they may use only usir-types from the workspace (dev-dependencies
 # such as usir-testkit are fine).
-MODULE_CRATES = {"usir-matrix", "usir-store", "usir-security", "usir-p2p", "usir-dm", "usir-community"}
+MODULE_CRATES = {
+    "usir-matrix",
+    "usir-store",
+    "usir-security",
+    "usir-p2p",
+    "usir-dm",
+    "usir-community",
+    "usir-platform",
+}
 MODULE_ALLOWED = {"usir-types"}
 WEBRTC_VERSION = "0.21.4"
 

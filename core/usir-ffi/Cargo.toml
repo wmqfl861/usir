@@ -25,6 +25,7 @@ usir-types.workspace = true
 usir-core.workspace = true
 usir-store.workspace = true
 usir-matrix.workspace = true
+usir-platform.workspace = true
 usir-p2p.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net"] }
 flutter_rust_bridge.workspace = true

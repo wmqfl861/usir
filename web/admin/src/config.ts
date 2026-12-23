@@ -146,6 +146,7 @@ export const STORAGE_KEYS = [
   "media.system_max_file_bytes",
   "media.system_daily_bytes",
   "relay.max_file_mib",
+  "governance.report_files_bytes",
 ] as const;
 
 export const INVITE_REQUIRED = "auth.invite_code_required";

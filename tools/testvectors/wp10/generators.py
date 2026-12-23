@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WP10's test vector file: contracts/testvectors/report/.
+"""WP10's test vector files: contracts/testvectors/report/.
 
 generate.py picks up GENERATORS from here. The keys and messages come from
-megolm_ref.py; the cases and what the server says of them are listed below. Every
-key, account and text is a public test value, never to be used for anything real.
+megolm_ref.py; the cases, what the server says of them, and the files that messages name
+are listed below. Every key, account and text is a public test value, never to be used
+for anything real.
 """
 
 from __future__ import annotations
@@ -423,6 +424,161 @@ def report_megolm_evidence() -> dict[str, Any]:
     )
 
 
+def mxc(media_id: str, server_name: str = "hs1.usir.test") -> str:
+    return f"mxc://{server_name}/{media_id}"
+
+
+def encrypted_file(media_id: str) -> dict[str, Any]:
+    """The `file` of a message (EncryptedFile in Matrix); the key opens nothing."""
+    return {
+        "v": "v2",
+        "url": mxc(media_id),
+        "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": True,
+            "k": ref.b64url(test_bytes(f"key of {media_id}")),
+            "key_ops": ["encrypt", "decrypt"],
+        },
+        "iv": ref.b64(test_bytes(f"counter of {media_id}", 8) + bytes(8)),
+        "hashes": {"sha256": ref.b64(test_bytes(f"hash of {media_id}"))},
+    }
+
+
+def _names(case_id: str, content: dict[str, Any], *files: tuple[str, str]) -> dict[str, Any]:
+    listed = [{"server_name": server_name, "media_id": media_id} for server_name, media_id in files]
+    return {"id": case_id, "content": content, "files": listed}
+
+
+def attachments() -> list[dict[str, Any]]:
+    here = "hs1.usir.test"
+    longest = "a." * 124 + "example"
+    text = {"msgtype": "m.text", "body": "测试消息"}
+    return [
+        _names("text", text),
+        _names("empty", {}),
+        _names(
+            "picture",
+            {
+                "msgtype": "m.image",
+                "body": "cat.jpg",
+                "url": mxc("Picture"),
+                "info": {"mimetype": "image/jpeg", "size": 9, "thumbnail_url": mxc("Small")},
+            },
+            (here, "Picture"),
+            (here, "Small"),
+        ),
+        _names(
+            "encrypted-picture",
+            {
+                "msgtype": "m.image",
+                "body": "cat.jpg",
+                "file": encrypted_file("Picture"),
+                "info": {"thumbnail_file": encrypted_file("Small")},
+            },
+            (here, "Picture"),
+            (here, "Small"),
+        ),
+        _names(
+            "encrypted-and-not",
+            {
+                "msgtype": "m.file",
+                "body": "a",
+                "url": mxc("Plain"),
+                "file": encrypted_file("Encrypted"),
+                "info": {
+                    "thumbnail_url": mxc("PlainSmall"),
+                    "thumbnail_file": encrypted_file("EncryptedSmall"),
+                },
+            },
+            (here, "Encrypted"),
+            (here, "Plain"),
+            (here, "EncryptedSmall"),
+            (here, "PlainSmall"),
+        ),
+        _names(
+            "edit",
+            {
+                "msgtype": "m.image",
+                "body": "* b",
+                "file": encrypted_file("Old"),
+                "info": {"thumbnail_file": encrypted_file("Small")},
+                "m.new_content": {
+                    "msgtype": "m.image",
+                    "body": "b",
+                    "file": encrypted_file("New"),
+                    "info": {"thumbnail_file": encrypted_file("Small")},
+                },
+                "m.relates_to": {"rel_type": "m.replace", "event_id": event_id("a picture")},
+            },
+            (here, "Old"),
+            (here, "Small"),
+            (here, "New"),
+        ),
+        _names("edit-of-an-edit", {"m.new_content": {"m.new_content": {"url": mxc("Deep")}}}),
+        _names("picture-of-a-room", {"url": mxc("Room")}, (here, "Room")),
+        _names(
+            "picture-of-a-member",
+            {"membership": "join", "displayname": "a", "avatar_url": mxc("Face")},
+            (here, "Face"),
+        ),
+        _names("key-missing", {"file": {"url": mxc("NoKey")}}, (here, "NoKey")),
+        _names("address-in-place-of-an-object", {"file": mxc("Address")}, (here, "Address")),
+        _names("object-in-place-of-an-address", {"url": {"url": mxc("Object")}}, (here, "Object")),
+        _names(
+            "nothing-of-the-kind",
+            {
+                "url": 5,
+                "file": {"url": [mxc("InList")]},
+                "avatar_url": True,
+                "info": [{"thumbnail_url": mxc("InList")}],
+                "m.new_content": [{"url": mxc("InList")}],
+            },
+        ),
+        _names("null", {"url": None, "file": None, "info": None, "m.new_content": None}),
+        _names("in-other-places", {"body": mxc("Body"), "external_url": mxc("Elsewhere")}),
+        _names("server-with-a-port", {"url": mxc("a", "hs1.usir.test:8448")}, ("hs1.usir.test:8448", "a")),
+        _names("server-by-address", {"url": mxc("a", "[2001:db8::1]")}, ("[2001:db8::1]", "a")),
+        _names("server-in-capitals", {"url": mxc("a", "Spam.Example")}, ("Spam.Example", "a")),
+        _names("longest", {"url": mxc("b" * 255, longest)}, (longest, "b" * 255)),
+        *(
+            _names(f"no-address-{name}", {"url": uri})
+            for name, uri in {
+                "web": "https://hs1.usir.test/a.png",
+                "capitals": "MXC://hs1.usir.test/a",
+                "no-server": "mxc:///a",
+                "no-file": "mxc://hs1.usir.test/",
+                "server-only": "mxc://hs1.usir.test",
+                "path": "mxc://hs1.usir.test/a/b",
+                "up": "mxc://hs1.usir.test/..",
+                "query": "mxc://hs1.usir.test/a?b",
+                "fragment": "mxc://hs1.usir.test/a#auto",
+                "escape": "mxc://hs1.usir.test/a%2Fb",
+                "space-before": " mxc://hs1.usir.test/a",
+                "line-end": "mxc://hs1.usir.test/a\n",
+                "no-server-name": "mxc://hs1_usir/a",
+                "other-letters": "mxc://hs1.usir.test/ä",
+                "server-too-long": mxc("a", longest + "s" * (256 - len(longest))),
+                "file-too-long": mxc("b" * 256),
+            }.items()
+        ),
+    ]
+
+
+def report_attachments() -> dict[str, Any]:
+    return vector_file(
+        "report/attachments",
+        "contracts/http/admin-governance.yaml",
+        "The files that a reported message names (viewMedia): the backend's page lists them for "
+        "the operator, and the server keeps them with the report. content is what the sender "
+        "wrote: file, url and avatar_url, and thumbnail_file and thumbnail_url in info, each "
+        "also in m.new_content; an address, or an object with the address in url. files has "
+        "each file once, in that order.",
+        messages=attachments(),
+    )
+
+
 GENERATORS = {
     "report/megolm-evidence.json": report_megolm_evidence,
+    "report/attachments.json": report_attachments,
 }

@@ -2,7 +2,7 @@
 //
 // Android side of the plugin: cargokit compiles core/usir-ffi for the ABIs
 // Flutter asks for (arm64-v8a, x86_64) with the NDK of the app and adds
-// libusir_ffi.so to the APK.
+// libusir_ffi.so to the APK. The Kotlin code in src/main/kotlin/ loads it.
 
 group = "org.usir.rust_builder"
 version = "1.0"
@@ -15,6 +15,7 @@ buildscript {
 
     dependencies {
         classpath("com.android.tools.build:gradle:9.3.1")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20")
     }
 }
 
@@ -26,6 +27,7 @@ rootProject.allprojects {
 }
 
 apply plugin: "com.android.library"
+apply plugin: "org.jetbrains.kotlin.android"
 
 android {
     namespace = "org.usir.rust_builder"
@@ -42,6 +44,13 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

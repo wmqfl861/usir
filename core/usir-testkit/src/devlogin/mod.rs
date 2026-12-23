@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use usir_types::{Clock, DeviceId, ErrorKind, Result, Timestamp, UserId, UsirError};
+use usir_types::{Clock, DeviceId, ErrorKind, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// The client API of the local development server.
 pub const DEFAULT_HOMESERVER: &str = "http://127.0.0.1:8008";
@@ -129,6 +129,16 @@ impl DevServer {
     /// only for another device of one of them.
     pub async fn login_as(&self, localpart: &str) -> Result<DevLogin> {
         self.dev_login(json!({ "v": 1, "localpart": localpart })).await
+    }
+
+    /// Deletes `room` with everyone in it, as the server does with the
+    /// channels of a dissolved community: no sync tells anyone. Asked with
+    /// the access token of any device.
+    pub async fn delete_room(&self, room: &RoomId, access_token: &str) -> Result<()> {
+        let body = json!({ "v": 1, "room_id": room });
+        self.post_json("/_usir/client/v1/auth/dev/delete_room", access_token, &body)
+            .await?;
+        Ok(())
     }
 
     /// `GET` of a client API path such as `/_matrix/client/v3/sync`, with

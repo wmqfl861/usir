@@ -64,6 +64,11 @@ pub struct RecordKind {
     pub prefix: &'static str,
     /// Whether a backup file takes them along. It does not for what this
     /// phone is in the middle of, and for what it can get again.
+    ///
+    /// That alone brings none of them back. Some say whom this phone trusts
+    /// or sends messages to, and [`Archive::import`] checks nothing of that:
+    /// the module that owns the records decides how those of a file go
+    /// together with what it has (C7 `backup.md`, "导入的顺序").
     pub carried: bool,
 }
 
@@ -124,11 +129,6 @@ pub const SETTING_KINDS: &[SettingKind] = &[
     SettingKind {
         prefix: "device.",
         carried: false,
-    },
-    // The defaults of the direct chats (WP5).
-    SettingKind {
-        prefix: "dm.",
-        carried: true,
     },
     SettingKind {
         prefix: "privacy.",
