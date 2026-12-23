@@ -361,6 +361,7 @@ def test_server_info_carries_the_community_limits_and_retention() -> None:
         **{
             "community.max_owned": 3,
             "community.max_members": 100,
+            "community.max_muted": 50,
             "community.retention_max_days": 180,
         },
     )
@@ -370,6 +371,7 @@ def test_server_info_carries_the_community_limits_and_retention() -> None:
         "joined_communities": 200,
         "members": 100,
         "channels": 30,
+        "muted_members": 50,
     }
     assert info["retention"] == {
         "community_days_default": 90,

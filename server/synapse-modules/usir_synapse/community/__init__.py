@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from usir_synapse.common.devices import recheck_devices
 from usir_synapse.common.error_codes import USIR_AUTH_OWNS_COMMUNITIES
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
@@ -81,8 +83,10 @@ OWNER = "wp2"
 #: The periodic full pass checks every this often whether one is due.
 FULL_PASS_TICK_MS = 60_000
 #: How long the rooms of channels stay once they are over, for the phones that are
-#: syncing, and how often rooms to delete are looked for.
+#: syncing. The servers of the members delete theirs at about the same time (``retention``).
 ENDED_CHANNEL_MS = 600_000
+#: How often rooms to delete are looked for.
+ENDED_TICK_MS = 60_000
 
 _KINDS = {"chat": RoomKind.CHAT, "announcement": RoomKind.ANNOUNCEMENT, "files": RoomKind.FILES}
 
@@ -126,6 +130,17 @@ class Community:
             doc="Channels of a community, announcements and group files included.",
             minimum=3,
             maximum=100,
+        )
+        t.define(
+            "community.max_muted",
+            200,
+            doc=(
+                "Members of a community who may be muted at the same time. Every channel lists"
+                " them in one event, which every phone gets again at each change; an event of"
+                " 64 KiB, the most there can be, has room for about 900."
+            ),
+            minimum=1,
+            maximum=1000,
         )
         t.define(
             "community.retention_default_days",
@@ -231,6 +246,8 @@ class Community:
             limits=self.limits,
             clock_ms=ctx.clock_ms,
             creating=creating,
+            classify=self.remote.classify,
+            recheck_devices=partial(recheck_devices, ctx.api),
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
             joined=self.under_way.end,
         )
@@ -275,6 +292,7 @@ class Community:
         _, shortest, longest = self.retention_days()
         return Limits(
             max_channels=int(self.ctx.tunables.get("community.max_channels")),
+            max_muted=int(self.ctx.tunables.get("community.max_muted")),
             min_retention_days=shortest,
             max_retention_days=longest,
         )
@@ -298,6 +316,7 @@ class Community:
             "joined_communities": int(t.get("community.max_joined")),
             "members": self.max_members(),
             "channels": int(t.get("community.max_channels")),
+            "muted_members": int(t.get("community.max_muted")),
         }
 
     def server_retention(self) -> dict[str, int]:
@@ -368,7 +387,7 @@ class Community:
             self.ctx.tasks.every("community_full_pass", FULL_PASS_TICK_MS, self.full_pass_tick)
             self.ctx.tasks.every(
                 "community_ended_rooms",
-                min(ENDED_CHANNEL_MS, self._day_ms()),
+                min(ENDED_TICK_MS, self._day_ms()),
                 self.delete_ended,
             )
             # Right after start-up, outside it: the gate opens without waiting for it.

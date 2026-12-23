@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.mute",
-  "description": "Mute of one member. The state key is the muted user's ID without the leading @. Only ordinary members can be muted: the module and the reconciler treat a mute whose target is the owner or an admin as invalid, including a member who becomes an admin later. Writing an empty content lifts the mute.",
+  "description": "Mute of one member. The state key is the muted user's ID without the leading @. Only ordinary members can be muted: the module and the reconciler treat a mute whose target is the owner or an admin as invalid, including a member who becomes an admin later. The community's server also limits how many are muted at the same time (muted_members of server_info): one more is refused with USIR_COMMUNITY_LIMIT_EXCEEDED, or undone if it comes from another server; whoever is muted already can be muted for longer. Writing an empty content lifts the mute.",
   "x-usir": {
     "owner": "wp2",
     "kind": "state",

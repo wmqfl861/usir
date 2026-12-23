@@ -31,7 +31,9 @@ from harness import (
     User,
     WriteLock,
     compose,
+    devices,
     invitations,
+    new_device,
     now_ms,
     q,
     sql,
@@ -421,6 +423,56 @@ def test_approval_encrypts_and_leaves_the_channel_invitations_to_the_app(
         lambda: waiting() == {"general", "files"},
         SETTLE_S,
     )
+
+
+def test_whoever_comes_from_the_other_server_has_their_devices_asked_for_anew(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """hs1 tells hs2 of the new phones of its users only while it sees them in a room together
+    with somebody there. The rooms of a dissolved community do not go from both at the same
+    moment, so hs2 can miss a phone and still take its list for current. In an encrypted
+    community nobody there would write for that phone."""
+    owner, first, _ = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    people = {}
+    for name in ("tom", "uma"):
+        phones = [hs1.login(f"{name}{stamp}") for _ in range(2)]
+        people[name] = (phones[0], [new_device(phone) for phone in phones])
+        assert phones[0].join(first)[0] == 200
+    assert rita.join(first, hs1.name)[0] == 200
+
+    def here(space_id: str) -> set[str]:
+        return set(
+            rita.ok("GET", f"/_matrix/client/v3/rooms/{q(space_id)}/joined_members")["joined"]
+        )
+
+    met = {user.user_id for user, _ in people.values()}
+    wait_for("hs2 to know who is in the first community", lambda: met <= here(first))
+    for user, (old, new) in people.values():
+        # What hs2 is told now it has only in its database, until it is asked again.
+        assert devices(rita, user) == {old, new}
+        known = f"user_id = '{user.user_id}' AND device_id = '{new}'"
+        sql(hs2, f"DELETE FROM device_lists_remote_cache WHERE {known}")
+        assert devices(rita, user) == {old}
+
+    def comes(name: str, host: User, space_id: str) -> None:
+        user, phones = people[name]
+        assert host.act(space_id, "invite", user.user_id)[0] == 200
+        wait_for(f"{name}'s invitation", lambda: space_id in invitations(user))
+        assert devices(rita, user) == {phones[0]}
+        assert user.join(space_id, host.server.name)[0] == 200
+        wait_for(f"hs2 to know that {name} came", lambda: user.user_id in here(space_id))
+        wait_for(
+            f"rita to see every phone of {name}", lambda: devices(rita, user) == set(phones), 10
+        )
+
+    comes("tom", rita, rita.create_community(join_mode="invite"))
+    # And into one of another server that somebody of hs2 is in.
+    theirs = owner.create_community(join_mode="invite")
+    assert owner.act(theirs, "invite", rita.user_id)[0] == 200
+    wait_for("rita's invitation", lambda: theirs in invitations(rita))
+    assert rita.join(theirs, hs1.name)[0] == 200
+    comes("uma", owner, theirs)
 
 
 def test_an_admin_of_the_other_server_takes_an_application_from_there(
