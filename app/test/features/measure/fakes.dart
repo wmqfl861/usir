@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the tests of the measuring pages share.
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/diagnostics.dart';
+import 'package:usir_app/features/measure/measure_kit.dart';
+import 'package:usir_app/features/measure/measurement_log.dart';
+import 'package:usir_app/platform/phone.dart';
+
+import '../../support/page_goldens.dart';
+
+/// A phone that does what it is told, for the tests to look at.
+class FakePhone implements Phone {
+  /// Whether the screen stays on.
+  bool screenOn = false;
+
+  /// What the user got to hand over: the names of the files, and what was in
+  /// them.
+  final shared = <String, String>{};
+
+  @override
+  Future<PhoneModel> model() async => const PhoneModel(
+    model: 'Example One',
+    system: 'Android 14 (UKQ1.230917.001)',
+    kernel: '5.15.123-android13',
+  );
+
+  @override
+  Future<Duration?> sinceStart() async => const Duration(milliseconds: 640);
+
+  @override
+  Future<void> keepScreenOn({required bool on}) async => screenOn = on;
+
+  @override
+  Future<void> share(String path) async {
+    final file = File(path);
+    shared[file.uri.pathSegments.last] = file.readAsStringSync();
+  }
+}
+
+/// The measuring pages' things, in directories that are gone after the test.
+MeasureKit newKit({FakePhone? phone}) {
+  final root = Directory.systemTemp.createTempSync('usir-measure-');
+  addTearDown(() => root.deleteSync(recursive: true));
+  return MeasureKit(
+    directory: Directory('${root.path}/measurements'),
+    cache: Directory('${root.path}/cache'),
+    phone: phone ?? FakePhone(),
+  );
+}
+
+/// One result, at the time of the pictures.
+Measurement measured(
+  String step,
+  double ms, {
+  int round = 1,
+  String? family,
+  String? error,
+}) => Measurement(
+  round: round,
+  step: step,
+  ms: ms,
+  endedAtMs: pictureTime.millisecondsSinceEpoch,
+  family: family,
+  error: error,
+);
+
+/// Round [round] of a network where the relay does not always answer.
+List<Measurement> connectionRound(int round) => [
+  measured('dns', 11.0 + round, round: round),
+  for (final (family, more) in [('ipv4', 0), ('ipv6', 9)]) ...[
+    measured('tcp', 38.0 + round + more, round: round, family: family),
+    measured('tls', 91.0 + 2 * round + more, round: round, family: family),
+    measured('versions', 47.0 + round + more, round: round, family: family),
+    measured('server_info', 52.0 + round + more, round: round, family: family),
+  ],
+  round.isEven
+      ? measured('stun_udp', 5000, round: round, error: 'timeout')
+      : measured('stun_udp', 44.0 + round, round: round),
+  measured(
+    'stun_tcp',
+    45.0 + round,
+    round: round,
+    error: round % 5 == 0
+        ? 'reset'
+        : round == 7
+        ? 'refused'
+        : null,
+  ),
+];
+
+/// The results of the first half of an archive.
+List<Measurement> filledArchive() => [
+  measured('archive_fill', 412000),
+  measured('archive_fill_slowest', 912.4),
+  for (var n = 0; n < 500; n++) measured('archive_receive', 1.2 + n % 7),
+];
+
+/// And of the second one. One step takes too long.
+List<Measurement> lookedAtArchive() => [
+  measured('archive_open', 88),
+  measured('archive_list', 143),
+  measured('archive_other_previews', 611),
+  measured('archive_first_chat', 9.4),
+  measured('archive_first_page', 131),
+  for (var n = 0; n < 500; n++) measured('archive_chat', 2.1 + n % 5),
+  for (var n = 0; n < 2949; n++) measured('archive_page', 1.8 + n % 4),
+  for (var n = 0; n < 500; n++) measured('archive_jump', 0.6),
+  measured('archive_export', 48210),
+  measured('archive_delete_chat', 7930),
+];
+
+/// Writes [results] under [label] as if it were the time of the pictures.
+ResultFile written(MeasureKit kit, String label, List<Measurement> results) {
+  const phone = PhoneModel(model: 'Example One', system: '14', kernel: '5.15');
+  kit.log.add(label, results, phone: phone);
+  File(kit.log.file(label)!.path).setLastModifiedSync(pictureTime);
+  return kit.log.file(label)!;
+}

@@ -1,0 +1,465 @@
+{
+  "@@locale": "zh",
+  "measureTitle": "测量",
+  "@measureTitle": {
+    "description": "Title of the first page of the measuring app."
+  },
+  "measureAbout": "这个 App 只用来测量，不能聊天。结果只留在这部手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。",
+  "@measureAbout": {
+    "description": "Explains the measuring app to a tester, at the top of its first page."
+  },
+  "measureTests": "测什么",
+  "@measureTests": {
+    "description": "Heading above the measurements."
+  },
+  "measureConnection": "连接测试服务器",
+  "@measureConnection": {
+    "description": "A measurement: the way from the phone to the server. Also the title of its page."
+  },
+  "measureConnectionAbout": "在你的网络上能不能连上、要多久。约 5 分钟",
+  "@measureConnectionAbout": {
+    "description": "What the measurement of the connection is for."
+  },
+  "measureArchive": "手机上的聊天记录",
+  "@measureArchive": {
+    "description": "A measurement: the archive of messages on the phone. Also the title of its page."
+  },
+  "measureArchiveAbout": "存有一百万条消息时，这部手机打开和翻看有多快。约 15 分钟",
+  "@measureArchiveAbout": {
+    "description": "What the measurement of the archive is for."
+  },
+  "measureScrolling": "滚动很长的聊天",
+  "@measureScrolling": {
+    "description": "A measurement: how smoothly a conversation of ten thousand messages scrolls."
+  },
+  "measureScrollingAbout": "翻一万条消息时画面流不流畅。约 4 分钟，结果在测完的那一页上复制",
+  "@measureScrollingAbout": {
+    "description": "What the measurement of scrolling is for. Its result is not kept here: the tester copies it on its page."
+  },
+  "measureResults": "结果",
+  "@measureResults": {
+    "description": "Heading above the files with results, and above the results of one measurement."
+  },
+  "measureNoResults": "还没有结果",
+  "@measureNoResults": {
+    "description": "Shown where the files with results would be."
+  },
+  "measureResultCount": "{count} 条",
+  "@measureResultCount": {
+    "description": "How many results are in a file.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "measurePhone": "这部手机",
+  "@measurePhone": {
+    "description": "Heading above the model and the system of the phone."
+  },
+  "measureModel": "型号",
+  "@measureModel": {
+    "description": "Name of the row with the model of the phone."
+  },
+  "measureSystem": "系统",
+  "@measureSystem": {
+    "description": "Name of the row with the system of the phone and its version."
+  },
+  "measureKernel": "内核",
+  "@measureKernel": {
+    "description": "Name of the row with the version of the system kernel."
+  },
+  "measureServer": "服务器地址",
+  "@measureServer": {
+    "description": "Label of the field for the address of the server to measure."
+  },
+  "measureServerHelper": "以 https:// 开头",
+  "@measureServerHelper": {
+    "description": "What the address of the server looks like."
+  },
+  "measureNetwork": "网络",
+  "@measureNetwork": {
+    "description": "Label of the field in which testers describe their network."
+  },
+  "measureNetworkHelper": "运营商、网络和城市，例如 移动-5G-广州。换了网络就改一下",
+  "@measureNetworkHelper": {
+    "description": "What to type into the field for the network."
+  },
+  "measureConnectionHow": "一共测 10 轮，每轮隔 30 秒，约 5 分钟。测的时候不要离开这个 App，也不要开 VPN。",
+  "@measureConnectionHow": {
+    "description": "How to measure the connection."
+  },
+  "measureStart": "开始测量",
+  "@measureStart": {
+    "description": "Button that starts a measurement."
+  },
+  "measureStop": "停止",
+  "@measureStop": {
+    "description": "Button that stops a measurement."
+  },
+  "measureRunning": "正在测量",
+  "@measureRunning": {
+    "description": "Name of the progress bar while something is measured."
+  },
+  "measureRounds": "{done} / {total} 轮",
+  "@measureRounds": {
+    "description": "How many rounds of a measurement are done.",
+    "placeholders": {
+      "done": {
+        "type": "int",
+        "example": "3"
+      },
+      "total": {
+        "type": "int",
+        "example": "10"
+      }
+    }
+  },
+  "measureLeave": "停止测量并离开？",
+  "@measureLeave": {
+    "description": "Question when the user leaves the page while something is measured."
+  },
+  "measureLeaveConnection": "已经测到的结果会留下。",
+  "@measureLeaveConnection": {
+    "description": "What happens when the user stops measuring a connection."
+  },
+  "measureLeaveArchive": "写了一半的消息会删掉，下次从头开始。",
+  "@measureLeaveArchive": {
+    "description": "What happens when the user stops filling an archive."
+  },
+  "measureSaved": "结果存好了。请分享给我们。",
+  "@measureSaved": {
+    "description": "Shown when a measurement has ended."
+  },
+  "measureShare": "分享",
+  "@measureShare": {
+    "description": "Button that hands a file with results to another app."
+  },
+  "measureDelete": "删除",
+  "@measureDelete": {
+    "description": "Button that deletes a file with results."
+  },
+  "measureDeleteAsk": "删除这份结果？",
+  "@measureDeleteAsk": {
+    "description": "Question before a file with results is deleted."
+  },
+  "measureDeleteText": "没有分享出去的话，就找不回来了。",
+  "@measureDeleteText": {
+    "description": "What deleting a file with results means."
+  },
+  "measureArchiveHow": "先写入编造的消息，再像平常那样打开和翻看。中间要把 App 关掉、再打开一次。不会读到也不会改动你自己的聊天记录。",
+  "@measureArchiveHow": {
+    "description": "How to measure the archive."
+  },
+  "measureArchiveSize": "写入多少条消息",
+  "@measureArchiveSize": {
+    "description": "Heading above the choices for the size of the archive."
+  },
+  "measureArchiveMillion": "一百万条",
+  "@measureArchiveMillion": {
+    "description": "The size of the archive that the requirement is about."
+  },
+  "measureArchiveMillionAbout": "需要 1.4 GB 空间，写入约 5 到 10 分钟",
+  "@measureArchiveMillionAbout": {
+    "description": "What an archive with a million messages needs."
+  },
+  "measureArchiveTenth": "十万条",
+  "@measureArchiveTenth": {
+    "description": "The smaller size of the archive."
+  },
+  "measureArchiveTenthAbout": "手机空间不够时用，需要 320 MB",
+  "@measureArchiveTenthAbout": {
+    "description": "When to take the smaller archive, and what it needs."
+  },
+  "measureFilling": "正在写入消息",
+  "@measureFilling": {
+    "description": "Name of the progress bar while the archive is filled."
+  },
+  "measureFilled": "{done} / {total} 条",
+  "@measureFilled": {
+    "description": "How many messages are written.",
+    "placeholders": {
+      "done": {
+        "type": "String",
+        "example": "320,000"
+      },
+      "total": {
+        "type": "String",
+        "example": "1,000,000"
+      }
+    }
+  },
+  "measureRestart": "消息写好了。请重启手机，再打开这个 App，回到这一页接着测。",
+  "@measureRestart": {
+    "description": "What to do after the first half of measuring the archive. After a new start of the phone nothing of the archive is in memory any more, as for an app that was not used for long."
+  },
+  "measureReady": "可以接着测了，约 1 分钟。请不要离开这个 App。",
+  "@measureReady": {
+    "description": "Shown when the app has started again after the first half of measuring the archive."
+  },
+  "measureContinue": "接着测",
+  "@measureContinue": {
+    "description": "Button that starts the second half of measuring the archive."
+  },
+  "measureDiscard": "不测了，删掉这些消息",
+  "@measureDiscard": {
+    "description": "Button that deletes the filled archive."
+  },
+  "measurePlug": "请先接上充电器，测的时候不要离开这个 App。",
+  "@measurePlug": {
+    "description": "Advice before measuring the archive."
+  },
+  "measureMilliseconds": "{ms} 毫秒",
+  "@measureMilliseconds": {
+    "description": "A short time.",
+    "placeholders": {
+      "ms": {
+        "type": "String",
+        "example": "42"
+      }
+    }
+  },
+  "measureSeconds": "{s} 秒",
+  "@measureSeconds": {
+    "description": "A longer time.",
+    "placeholders": {
+      "s": {
+        "type": "String",
+        "example": "1.25"
+      }
+    }
+  },
+  "measureSpread": "{count} 次，九成在 {time}以内",
+  "@measureSpread": {
+    "description": "How often a step ran, and how long it took nine times out of ten. The time comes from measureMilliseconds or measureSeconds.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "10"
+      },
+      "time": {
+        "type": "String",
+        "example": "80 毫秒"
+      }
+    }
+  },
+  "measureFailed": "{count} 次失败：{reasons}",
+  "@measureFailed": {
+    "description": "How often a step failed, and why.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "reasons": {
+        "type": "String",
+        "example": "超时"
+      }
+    }
+  },
+  "measureNever": "没有成功过",
+  "@measureNever": {
+    "description": "Instead of a time when a step failed every time."
+  },
+  "measureLimitMet": "达标，要求 {limit}以内",
+  "@measureLimitMet": {
+    "description": "A step was as fast as required.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "2 秒"
+      }
+    }
+  },
+  "measureLimitMissed": "没有达标，要求 {limit}以内",
+  "@measureLimitMissed": {
+    "description": "A step was slower than required.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "2 秒"
+      }
+    }
+  },
+  "measureFamilyStep": "{step}，{family}",
+  "@measureFamilyStep": {
+    "description": "A step that runs once for each kind of address.",
+    "placeholders": {
+      "step": {
+        "type": "String",
+        "example": "建立连接"
+      },
+      "family": {
+        "type": "String",
+        "example": "IPv4"
+      }
+    }
+  },
+  "measureReasonTimes": "{reason} {count} 次",
+  "@measureReasonTimes": {
+    "description": "One of several reasons why a step failed, and how often.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "超时"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "measureReasonComma": "，",
+  "@measureReasonComma": {
+    "description": "Between several reasons."
+  },
+  "measureStepDns": "查询域名",
+  "@measureStepDns": {
+    "description": "Name of the step `dns` (core/usir-measure)."
+  },
+  "measureStepTcp": "建立连接",
+  "@measureStepTcp": {
+    "description": "Name of the step `tcp` (core/usir-measure)."
+  },
+  "measureStepTls": "加密握手",
+  "@measureStepTls": {
+    "description": "Name of the step `tls` (core/usir-measure)."
+  },
+  "measureStepVersions": "读取版本",
+  "@measureStepVersions": {
+    "description": "Name of the step `versions` (core/usir-measure)."
+  },
+  "measureStepServerInfo": "读取服务器信息",
+  "@measureStepServerInfo": {
+    "description": "Name of the step `server_info` (core/usir-measure)."
+  },
+  "measureStepStunUdp": "中继，UDP",
+  "@measureStepStunUdp": {
+    "description": "Name of the step `stun_udp` (core/usir-measure)."
+  },
+  "measureStepStunTcp": "中继，TCP",
+  "@measureStepStunTcp": {
+    "description": "Name of the step `stun_tcp` (core/usir-measure)."
+  },
+  "measureStepAppStart": "启动 App",
+  "@measureStepAppStart": {
+    "description": "Name of the step `app_start` (core/usir-measure)."
+  },
+  "measureStepArchiveFill": "写入全部消息",
+  "@measureStepArchiveFill": {
+    "description": "Name of the step `archive_fill` (core/usir-measure)."
+  },
+  "measureStepArchiveFillSlowest": "最慢的一次写入，200 条",
+  "@measureStepArchiveFillSlowest": {
+    "description": "Name of the step `archive_fill_slowest` (core/usir-measure)."
+  },
+  "measureStepArchiveReceive": "收到一条消息",
+  "@measureStepArchiveReceive": {
+    "description": "Name of the step `archive_receive` (core/usir-measure)."
+  },
+  "measureStepArchiveOpen": "打开聊天记录",
+  "@measureStepArchiveOpen": {
+    "description": "Name of the step `archive_open` (core/usir-measure)."
+  },
+  "measureStepArchiveList": "从打开到看见会话列表",
+  "@measureStepArchiveList": {
+    "description": "Name of the step `archive_list` (core/usir-measure)."
+  },
+  "measureStepArchiveOtherPreviews": "读出其余会话的最新一条",
+  "@measureStepArchiveOtherPreviews": {
+    "description": "Name of the step `archive_other_previews` (core/usir-measure)."
+  },
+  "measureStepArchiveFirstChat": "第一次打开会话",
+  "@measureStepArchiveFirstChat": {
+    "description": "Name of the step `archive_first_chat` (core/usir-measure)."
+  },
+  "measureStepArchiveFirstPage": "第一次向上翻一页",
+  "@measureStepArchiveFirstPage": {
+    "description": "Name of the step `archive_first_page` (core/usir-measure)."
+  },
+  "measureStepArchiveChat": "打开一个会话",
+  "@measureStepArchiveChat": {
+    "description": "Name of the step `archive_chat` (core/usir-measure)."
+  },
+  "measureStepArchivePage": "向上翻一页",
+  "@measureStepArchivePage": {
+    "description": "Name of the step `archive_page` (core/usir-measure)."
+  },
+  "measureStepArchiveJump": "跳到一条旧消息",
+  "@measureStepArchiveJump": {
+    "description": "Name of the step `archive_jump` (core/usir-measure)."
+  },
+  "measureStepArchiveExport": "全部读出，用于备份",
+  "@measureStepArchiveExport": {
+    "description": "Name of the step `archive_export` (core/usir-measure)."
+  },
+  "measureStepArchiveDeleteChat": "删掉最大的会话",
+  "@measureStepArchiveDeleteChat": {
+    "description": "Name of the step `archive_delete_chat` (core/usir-measure)."
+  },
+  "measureErrorDns": "查不到域名",
+  "@measureErrorDns": {
+    "description": "Why a step failed: `dns` (core/usir-measure)."
+  },
+  "measureErrorTimeout": "超时",
+  "@measureErrorTimeout": {
+    "description": "Why a step failed: `timeout` (core/usir-measure)."
+  },
+  "measureErrorRefused": "被拒绝",
+  "@measureErrorRefused": {
+    "description": "Why a step failed: `refused` (core/usir-measure)."
+  },
+  "measureErrorReset": "被中断",
+  "@measureErrorReset": {
+    "description": "Why a step failed: `reset` (core/usir-measure)."
+  },
+  "measureErrorClosed": "被关闭",
+  "@measureErrorClosed": {
+    "description": "Why a step failed: `closed` (core/usir-measure)."
+  },
+  "measureErrorTls": "加密握手失败",
+  "@measureErrorTls": {
+    "description": "Why a step failed: `tls` (core/usir-measure)."
+  },
+  "measureErrorCertificate": "证书不对",
+  "@measureErrorCertificate": {
+    "description": "Why a step failed: `certificate` (core/usir-measure)."
+  },
+  "measureErrorUnreachable": "网络不通",
+  "@measureErrorUnreachable": {
+    "description": "Why a step failed: `unreachable` (core/usir-measure)."
+  },
+  "measureErrorAnswer": "答复的不是服务器",
+  "@measureErrorAnswer": {
+    "description": "Why a step failed: `answer` (core/usir-measure)."
+  },
+  "measureErrorHttp": "服务器答 {status}",
+  "@measureErrorHttp": {
+    "description": "Why a step failed: the server answered with this HTTP status.",
+    "placeholders": {
+      "status": {
+        "type": "String",
+        "example": "502"
+      }
+    }
+  },
+  "measureErrorOther": "其他：{code}",
+  "@measureErrorOther": {
+    "description": "Why a step failed, with the word or code that the result holds.",
+    "placeholders": {
+      "code": {
+        "type": "String",
+        "example": "other"
+      }
+    }
+  },
+  "measureBusy": "另一项测量还没有结束，请等一会儿。",
+  "@measureBusy": {
+    "description": "Error: only one measurement runs at a time."
+  },
+  "measureServerInvalid": "地址不对。要以 https:// 开头，后面是服务器的名称。",
+  "@measureServerInvalid": {
+    "description": "Error: the address of the server is not one."
+  }
+}

@@ -4943,6 +4943,7 @@ dependencies = [
  "tokio",
  "usir-core",
  "usir-matrix",
+ "usir-measure",
  "usir-p2p",
  "usir-platform",
  "usir-store",
@@ -4968,6 +4969,29 @@ dependencies = [
  "usir-testkit",
  "usir-types",
  "zeroize",
+]
+
+[[package]]
+name = "usir-measure"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "usir-testkit",
+ "usir-types",
 ]
 
 [[package]]

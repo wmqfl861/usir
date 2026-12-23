@@ -50,7 +50,6 @@ pub struct TaskHandle {
 impl TaskHandle {
     /// A new task: the handle for the app and the reporter for the
     /// operation.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the interface objects that start tasks"))]
     pub(crate) fn start() -> (TaskHandle, TaskReporter) {
         let shared = Arc::new(TaskShared::new());
         (TaskHandle { shared: shared.clone() }, TaskReporter::new(shared))

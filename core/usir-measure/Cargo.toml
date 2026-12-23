@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "usir-measure"
+description = "What the measuring app of U社 measures on real phones (WP9)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+usir-types.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustix.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt"] }
+tokio-rustls.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+futures.workspace = true
+rcgen.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+usir-testkit.workspace = true
+
+[lints]
+workspace = true

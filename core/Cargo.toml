@@ -33,6 +33,7 @@ usir-community = { path = "usir-community" }
 usir-core = { path = "usir-core" }
 usir-notify = { path = "usir-notify" }
 usir-platform = { path = "usir-platform" }
+usir-measure = { path = "usir-measure" }
 usir-testkit = { path = "usir-testkit" }
 
 # Matrix. Only usir-matrix may depend on these (tools/ci/core_deps.py).
@@ -78,6 +79,15 @@ rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # The keychain, for usir-platform on iOS. Already in the lock file through
 # rustls-platform-verifier.
 security-framework = { version = "3.7.0", default-features = false }
+
+# WP9 (usir-measure): the steps of an HTTPS request one by one, for the
+# measuring app. All of them are in the lock file through reqwest, with these
+# features; rustix is there through tempfile, which the SDK's stores use.
+http-body-util = { version = "0.1.5", default-features = false }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 
 # The Dart bindings of usir-ffi, pinned exactly: the Dart package in
 # app/pubspec.yaml and the code generator must have the same version.
@@ -132,6 +142,9 @@ argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
 
 # Tests only.
 tempfile = "3.27.0"
+# Certificates for the test servers of usir-measure. In the lock file through
+# webrtc, with this feature.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 # Without fork and timeout: no tempfile or subprocess runner in the tests.
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 

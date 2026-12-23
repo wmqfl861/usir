@@ -1,8 +1,162 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import '../generated/api/diagnostics.dart';
-import 'mock_support.dart';
+import 'dart:async';
 
-/// The mock of [DiagnosticsApi], on fake data in memory. WP3 adds a fake here
-/// for every function it gives the Rust object.
-class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {}
+import '../generated/api/diagnostics.dart';
+import '../generated/api/error.dart';
+import '../generated/api/task.dart';
+import 'mock_support.dart';
+import 'mock_task.dart';
+
+/// The errors of the measurements that the mocks throw besides those of
+/// every module ([MockErrors]): the codes of
+/// `core/usir-ffi/src/api/diagnostics.rs`.
+abstract final class MockDiagnosticsErrors {
+  /// Another measurement is running.
+  static const busy = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_DIAGNOSTICS_BUSY',
+    message: 'another measurement is running (mock core)',
+  );
+
+  /// The app has to start once more first.
+  static const restartNeeded = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_DIAGNOSTICS_RESTART_NEEDED',
+    message: 'the app has not started again yet (mock core)',
+  );
+}
+
+/// The mock of [DiagnosticsApi]. A measurement goes on until the test ends
+/// it: [running] is the last one.
+class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
+  /// The measurement that was started last, null before the first one.
+  MockMeasurementTask? running;
+
+  /// Where the measurement of the archive stands.
+  ArchiveMeasurement archive = ArchiveMeasurement.none;
+
+  MockMeasurementTask _start(
+    String what, {
+    void Function({required bool succeeded})? onEnd,
+  }) {
+    if (running case final task? when !task.ended) {
+      throw MockDiagnosticsErrors.busy;
+    }
+    return running = MockMeasurementTask(what, onEnd: onEnd);
+  }
+
+  @override
+  Future<MeasurementTask> measureConnection({
+    required String server,
+    required int rounds,
+    required int gapS,
+  }) async {
+    final address = Uri.tryParse(server);
+    if (address == null || address.scheme != 'https' || address.host.isEmpty) {
+      throw MockErrors.invalidInput;
+    }
+    return _start('$server, $rounds rounds, every $gapS s');
+  }
+
+  @override
+  Future<ArchiveMeasurement> archiveMeasurement() async => archive;
+
+  @override
+  Future<MeasurementTask> fillArchive({required int messages}) async {
+    final task = _start(
+      '$messages messages',
+      onEnd: ({required succeeded}) => archive = succeeded
+          ? ArchiveMeasurement.restartNeeded
+          : ArchiveMeasurement.none,
+    );
+    archive = ArchiveMeasurement.none;
+    return task;
+  }
+
+  @override
+  Future<MeasurementTask> measureArchive() async => switch (archive) {
+    ArchiveMeasurement.none => throw MockErrors.notFound,
+    ArchiveMeasurement.restartNeeded =>
+      throw MockDiagnosticsErrors.restartNeeded,
+    ArchiveMeasurement.ready => _start(
+      'the archive',
+      onEnd: ({required succeeded}) => archive = ArchiveMeasurement.none,
+    ),
+  };
+
+  @override
+  Future<void> discardArchive() async {
+    if (running case final task? when !task.ended) {
+      throw MockDiagnosticsErrors.busy;
+    }
+    archive = ArchiveMeasurement.none;
+  }
+}
+
+/// The mock of [MeasurementTask]: a measurement that the test drives with
+/// [measured], [report] and [finish].
+class MockMeasurementTask with MockOpaque implements MeasurementTask {
+  MockMeasurementTask(this.what, {this.onEnd}) {
+    _task.wait().then<void>(
+      (_) => _ended(succeeded: true),
+      onError: (Object _) => _ended(succeeded: false),
+    );
+  }
+
+  /// What was asked for, for the test to look at.
+  final String what;
+
+  /// Hears how it ended.
+  final void Function({required bool succeeded})? onEnd;
+
+  final _task = MockTaskHandle();
+  final _soFar = <Measurement>[];
+  final _new = StreamController<Measurement>.broadcast(sync: true);
+
+  /// Whether the app asked it to stop.
+  bool get cancelRequested => _task.cancelRequested;
+
+  /// Whether it has ended.
+  bool get ended => _task.ended;
+
+  /// Gives a result.
+  void measured(Measurement result) {
+    if (ended) return;
+    _soFar.add(result);
+    _new.add(result);
+  }
+
+  /// Sends a progress update to the listeners.
+  void report(TaskProgress progress) => _task.report(progress);
+
+  /// Ends it: successfully, or with [error].
+  void finish([UsirError? error]) => _task.finish(error);
+
+  void _ended({required bool succeeded}) {
+    _new.close();
+    onEnd?.call(succeeded: succeeded);
+  }
+
+  @override
+  Stream<Measurement> results() => Stream<Measurement>.multi((listener) {
+    _soFar.forEach(listener.add);
+    if (_new.isClosed) {
+      listener.close();
+      return;
+    }
+    final more = _new.stream.listen(listener.add, onDone: listener.close);
+    // Without handing on the future of `cancel`: the stream would only end
+    // once that completes, which it does not on the clock of widget tests.
+    listener.onCancel = () => unawaited(more.cancel());
+  });
+
+  @override
+  Stream<TaskProgress> progress() => _task.progress();
+
+  @override
+  Future<void> cancel() => _task.cancel();
+
+  @override
+  Future<void> wait() => _task.wait();
+}
