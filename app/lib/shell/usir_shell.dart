@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core_api/generated/api/app.dart';
 import '../design/design.dart';
 import '../features/account/l10n/account_localizations.dart';
+import '../features/backup/l10n/backup_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
@@ -106,6 +107,7 @@ class UsirFrame extends StatelessWidget {
     CommonLocalizations.delegate,
     AccountLocalizations.delegate,
     KeysLocalizations.delegate,
+    BackupLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
     ConversationLocalizations.delegate,

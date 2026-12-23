@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
+import 'key_file_job.dart';
 
 /// A new key while the user makes a backup of it, shared by the pages for
 /// that: for a new account, or in place of the present key of one.
@@ -19,6 +20,13 @@ class KeySetup {
 
   /// Goes on once a backup of the key has been checked.
   final void Function(BuildContext context) onBackedUp;
+
+  /// A key file of the key.
+  KeyFileJob get file => KeyFileJob(
+    save: key.saveKeyFile,
+    check: key.checkKeyFile,
+    onChecked: onBackedUp,
+  );
 
   /// The key.
   NewKey get key => _key;

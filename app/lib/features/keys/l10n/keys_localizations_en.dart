@@ -55,14 +55,14 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysBackupIntro =>
-      'You can start once you have made a backup and checked it.';
+      'You can start once you have made a backup and checked it. Choose one of two ways.';
 
   @override
   String get keysBackupRiskTitle => 'Whoever gets the backup is you';
 
   @override
   String get keysBackupRisk =>
-      'They can take this account over, and replacing the key later does not bring it back. They can also register the same identity on another server, where contacts who haven’t seen a newer key of yours can’t tell the difference.';
+      'They can take this account over, and once they have, replacing the key does not bring it back. They can also register the same identity on another server, where contacts who haven’t seen a newer key of yours can’t tell the difference.';
 
   @override
   String get keysBackupWords => 'Write down 12 words';
@@ -244,7 +244,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysArchiveStartOver =>
-      'This deletes the key on this phone, too. Without the 12 words or the key file, the account is lost.';
+      'This deletes the key on this phone, too. Without the 12 words, the key file or a backup file, the account is lost.';
 
   @override
   String get keysErrorStoredSuperseded =>
@@ -252,5 +252,87 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysErrorStoredUnreadable =>
-      'The key on this phone is damaged, too. Log in with your 12 words or your key file.';
+      'The key on this phone is damaged, too. Log in with your 12 words, your key file or a backup file.';
+
+  @override
+  String get keysBackupFile => 'Save a key file';
+
+  @override
+  String get keysFileHeading => 'Save a key file';
+
+  @override
+  String get keysFileIntro =>
+      'The file holds the key of your account, locked with a password that you choose. The file and the password together let you log in later.';
+
+  @override
+  String get keysFileApartTitle => 'Keep the file and the password apart';
+
+  @override
+  String get keysFileApart =>
+      'Put the file where you can reach it without this phone, such as a computer or a cloud drive, and the password somewhere else. Whoever has both can log in to your account, so give them to nobody. If you forget the password, nobody can open the file.';
+
+  @override
+  String get keysFileSave => 'Save the file';
+
+  @override
+  String get keysFileSaved => 'I have saved it, check it';
+
+  @override
+  String get keysFileNotKept => 'The file isn’t saved yet.';
+
+  @override
+  String keysFileName(String date) {
+    return 'U社 key file $date.usir';
+  }
+
+  @override
+  String get keysFileCheckHeading => 'Check the key file';
+
+  @override
+  String get keysFileCheckIntro =>
+      'Choose the file from where you have put it, and type the password again. The backup is good once it opens. If it doesn’t, go back and save another one.';
+
+  @override
+  String get keysFileOther =>
+      'This file opens, but it holds another key. Choose the one that you have just saved.';
+
+  @override
+  String get keysFileInstead => 'Use a key file instead';
+
+  @override
+  String get keysFileLogInHeading => 'Log in with a key file';
+
+  @override
+  String get keysFileLogInIntro =>
+      'Choose the key file that you saved and enter its password. A backup file of a key identity works, too.';
+
+  @override
+  String get keysFileOpen => 'Open';
+
+  @override
+  String get keysFileAccountHeading => 'Log in to this account?';
+
+  @override
+  String get keysFileAccount => 'Account';
+
+  @override
+  String get keysFileTime => 'File written';
+
+  @override
+  String get keysFileForeignTitle =>
+      'Only log in with a file you saved yourself';
+
+  @override
+  String get keysFileForeign =>
+      'If somebody gave you this file, you get into their account, and they can read everything you write there.';
+
+  @override
+  String get keysFileNoKeyHeading => 'You can’t log in with this file';
+
+  @override
+  String get keysFileNoKey =>
+      'It’s a backup of messages without the key of a key identity. Log in the way you did before, and import it after that.';
+
+  @override
+  String get keysFileServer => 'Server';
 }

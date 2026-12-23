@@ -48,14 +48,14 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysBackupHeading => '备份密钥';
 
   @override
-  String get keysBackupIntro => '备份好并且核对过，才能开始使用。';
+  String get keysBackupIntro => '备份好并且核对过，才能开始使用。两种办法选一种。';
 
   @override
   String get keysBackupRiskTitle => '谁拿到备份，谁就是你';
 
   @override
   String get keysBackupRisk =>
-      '拿到备份的人能接管这个账号，以后再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。';
+      '拿到备份的人能接管这个账号；被接管以后，你再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。';
 
   @override
   String get keysBackupWords => '抄下 12 个助记词';
@@ -221,12 +221,89 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysArchiveStartOver =>
-      '手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件的话，这个账号就找不回来了。';
+      '手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件或者备份文件的话，这个账号就找不回来了。';
 
   @override
   String get keysErrorStoredSuperseded =>
       '这个账号换过密钥，手机上的这一把已经作废，要用换密钥时做的新备份登录。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。';
 
   @override
-  String get keysErrorStoredUnreadable => '手机上的密钥也坏了，用不了。请用 12 个词或者密钥文件登录。';
+  String get keysErrorStoredUnreadable =>
+      '手机上的密钥也坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。';
+
+  @override
+  String get keysBackupFile => '存成密钥文件';
+
+  @override
+  String get keysFileHeading => '存一份密钥文件';
+
+  @override
+  String get keysFileIntro => '文件里是这个账号的密钥，用你设的密码锁着。以后有文件和密码，就能登录。';
+
+  @override
+  String get keysFileApartTitle => '文件和密码分开放';
+
+  @override
+  String get keysFileApart =>
+      '文件存到没有这台手机也拿得到的地方，例如电脑或者网盘，密码记在别处。两样都拿到的人能登录你的账号，所以都不要给别人。忘了密码，文件就打不开了，谁也没有办法。';
+
+  @override
+  String get keysFileSave => '存文件';
+
+  @override
+  String get keysFileSaved => '已经存过了，去核对';
+
+  @override
+  String get keysFileNotKept => '文件还没有存下来。';
+
+  @override
+  String keysFileName(String date) {
+    return 'U社密钥文件 $date.usir';
+  }
+
+  @override
+  String get keysFileCheckHeading => '核对密钥文件';
+
+  @override
+  String get keysFileCheckIntro =>
+      '从你存的地方选出那个文件，再输一遍密码。打得开，才算备份好了；打不开，就回上一页重新存一份。';
+
+  @override
+  String get keysFileOther => '这个文件打得开，但是里面是另一把密钥。请选刚才存的那个。';
+
+  @override
+  String get keysFileInstead => '用密钥文件登录';
+
+  @override
+  String get keysFileLogInHeading => '用密钥文件登录';
+
+  @override
+  String get keysFileLogInIntro => '选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。';
+
+  @override
+  String get keysFileOpen => '打开';
+
+  @override
+  String get keysFileAccountHeading => '登录这个账号？';
+
+  @override
+  String get keysFileAccount => '账号';
+
+  @override
+  String get keysFileTime => '存文件的时间';
+
+  @override
+  String get keysFileForeignTitle => '只用自己存的文件登录';
+
+  @override
+  String get keysFileForeign => '文件要是别人给你的，登进去就是他的账号，你在里面写的话他都看得到。';
+
+  @override
+  String get keysFileNoKeyHeading => '这个文件不能用来登录';
+
+  @override
+  String get keysFileNoKey => '它是一份聊天记录的备份，里面没有密钥身份的密钥。请先用原来的方式登录，再导入它。';
+
+  @override
+  String get keysFileServer => '服务器';
 }
