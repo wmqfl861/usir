@@ -48,6 +48,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
   - 自己排的一块里，文字和按钮穿插着的，外面套一层 `ReadInOrder`，不然全部文字连成一段，念在按钮前面。几行字说的是同一样东西的，反过来用 `MergeSemantics` 合成一段。
   - 要用户对照或者抄写的编号和密钥，一个一个字符念：`SectionRow` 加上 `isCode: true`，别处用 `TextSpan(spellOut: true)`。
 - **别人起的名字**：设备、账号和社群的名字没有人核实过，可以带换行、改变文字方向的字符和看不见的字符，冒充页面上的另一行字。显示之前过一遍 `nameLine`（`lib/features/common/names.dart`），它只留一行看得见的字，太长的截短。
+- **App 的图标**：画在 `lib/design/app_mark.dart` 里，页面上用 `AppMark(size: …)`。两个平台工程里的图片由 `flutter test --update-goldens test/design/app_icon_test.dart` 画出来，不手改；安卓的几个矢量图和两边启动画面的底色是手写的，同一个测试核对它们和图标、`UsirColors.page` 一致。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。
 - **措辞**：先写出了什么事、有什么后果，再写怎么办。整个 App 里同一件事只有一种说法：
   - 中文写“这台手机”“另一台手机”，不写“部”；写“12 个词”，“助记词”只在第一次介绍它和说到钱包时出现；写“名字”，不写“昵称”。“恢复密钥”“恢复密码”“密钥文件”“备份文件”“登录保护口令”“更换密钥”“重新设置加密”是各不相同的东西，每次都写全。

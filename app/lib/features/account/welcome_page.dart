@@ -249,7 +249,7 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-/// The name of the app, and what it is.
+/// The icon and the name of the app, and what it is.
 class _Name extends StatelessWidget {
   const _Name();
 
@@ -259,14 +259,22 @@ class _Name extends StatelessWidget {
     return Column(
       spacing: Gaps.s,
       children: [
-        Semantics(
-          header: true,
-          namesRoute: true,
-          child: Text(
-            CommonLocalizations.of(context).commonAppName,
-            style: texts.displaySmall,
-            textAlign: TextAlign.center,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: Gaps.m,
+          children: [
+            const AppMark(size: 44),
+            Flexible(
+              child: Semantics(
+                header: true,
+                namesRoute: true,
+                child: Text(
+                  CommonLocalizations.of(context).commonAppName,
+                  style: texts.displaySmall,
+                ),
+              ),
+            ),
+          ],
         ),
         WholeText(
           AccountLocalizations.of(context).accountSlogan,

@@ -29,6 +29,10 @@ class AboutPage extends StatelessWidget {
                 context: context,
                 applicationName: CommonLocalizations.of(context).commonAppName,
                 applicationVersion: version,
+                applicationIcon: const Padding(
+                  padding: EdgeInsets.all(Gaps.s),
+                  child: AppMark(size: 48),
+                ),
               ),
             ),
           ],
