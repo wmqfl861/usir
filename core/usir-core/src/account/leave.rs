@@ -73,7 +73,11 @@ impl Inner {
             return self.end_takeover(&mut held, now).await;
         }
         let stays_listed = refusal.params.is_some_and(|params| params.soft_logout == Some(true));
-        let reason = if stays_listed { Reason::LogInAgain } else { Reason::DeviceGone };
+        let reason = if stays_listed {
+            Reason::LogInAgain
+        } else {
+            Reason::DeviceGone
+        };
         if let Some(mut file) = held.clone() {
             file.ended = Some(reason);
             if !stays_listed {

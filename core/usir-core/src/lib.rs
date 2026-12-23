@@ -19,6 +19,8 @@ pub mod login;
 mod platform;
 pub mod puzzle;
 mod server;
+#[cfg(test)]
+mod test_phone;
 
 pub use account::Account;
 pub use devices::MatrixDevices;

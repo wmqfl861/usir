@@ -38,7 +38,6 @@ use usir_types::{Archive, Clock, DeviceId, Result, Rng, SecretStore, ServerApi, 
 
 use self::file::AccountFile;
 use self::places::{Kind, Place, Places};
-pub(crate) use self::places::{blocking, replace};
 
 /// The setting that has the [`LoginIdentity`]. It stays on this phone.
 const LOGIN_IDENTITY: &str = "device.login_identity";
@@ -297,6 +296,13 @@ impl Account {
         self.inner.awake.notify_waiters();
     }
 
+    /// Tells whether all that was at work for this account has ended.
+    #[cfg(test)]
+    pub(crate) fn when_ended(&self) -> impl Fn() -> bool + use<> {
+        let inner = Arc::downgrade(&self.inner);
+        move || inner.strong_count() == 0
+    }
+
     /// How the account logs in; `None` when there is none, and when its
     /// archive cannot be opened.
     pub async fn login_identity(&self) -> Result<Option<LoginIdentity>> {
@@ -304,6 +310,14 @@ impl Account {
         let Some(archive) = archive else { return Ok(None) };
         let written = archive.setting(LOGIN_IDENTITY).await?;
         Ok(written.and_then(|written| serde_json::from_value(written).ok()))
+    }
+
+    /// Whether [`Self::enter`] is open to an account on `server` with
+    /// `identity`, as far as that can be told before the login; fails as it
+    /// does. To be asked before something that counts only once is used, such
+    /// as a code.
+    pub fn may_enter(&self, server: &ServerAddress, identity: &LoginIdentity) -> Result<()> {
+        self.inner.state.borrow().may_enter(server, identity)
     }
 
     /// Logs this phone in with what `server` gave for it, and makes the
@@ -325,12 +339,7 @@ impl Account {
     ///
     /// An error changes nothing on this phone. After one of the network it is
     /// not known whether the server took the login token.
-    pub async fn enter(
-        &self,
-        server: &ServerAddress,
-        granted: &LoginResult,
-        identity: &LoginIdentity,
-    ) -> Result<()> {
+    pub async fn enter(&self, server: &ServerAddress, granted: &LoginResult, identity: &LoginIdentity) -> Result<()> {
         let inner = Arc::clone(&self.inner);
         self.run(inner.enter(server.clone(), granted.clone(), identity.clone()))
             .await?

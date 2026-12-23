@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! For tests: a server that phones can log in to, and phones that are closed
+//! and opened again, lose their data, and fail or stop at any step.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use usir_testkit::clock::ManualClock;
+use usir_testkit::matrix::{FakeDevices, FakeMatrix};
+use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_testkit::server_api::{FakeServer, FakeServers, solve};
+use usir_types::archive::Mutation;
+use usir_types::matrix::{Device, Devices};
+use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
+use usir_types::{Archive, Clock, DeviceId, Result, SecretBytes, SecretStore, ServerApi, Servers, UsirError};
+
+use crate::SystemClock;
+use crate::account::{Account, Login, LoginIdentity, Parts, Phase, Reason};
+
+pub(crate) const NAME: &str = "fake.usir.test";
+pub(crate) const ALICE: &str = "alice@mail.test";
+pub(crate) const BOB: &str = "bob@mail.test";
+
+/// A server that phones can log in to.
+#[derive(Clone)]
+pub(crate) struct World {
+    pub(crate) clock: ManualClock,
+    pub(crate) server: FakeServer,
+    pub(crate) servers: FakeServers,
+    pub(crate) devices: FakeDevices,
+}
+
+impl World {
+    pub(crate) fn new() -> Self {
+        let clock = ManualClock::default();
+        let matrix = FakeMatrix::with_clock(NAME, Arc::new(clock.clone()));
+        let world = Self {
+            clock,
+            server: FakeServer::new(&matrix),
+            servers: FakeServers::new(),
+            devices: FakeDevices::new(),
+        };
+        world.servers.add(&world.server);
+        world.devices.add(&matrix);
+        world
+    }
+
+    pub(crate) fn address(&self) -> ServerAddress {
+        ServerAddress {
+            name: NAME.to_owned(),
+            url: format!("https://{NAME}"),
+        }
+    }
+
+    /// The server lets the owner of `email` in, who has not used that yet.
+    pub(crate) async fn grant(&self, email: &str) -> LoginResult {
+        // One code a minute.
+        self.clock.advance(Duration::from_secs(60));
+        let api = self.server.api(None);
+        let to = CodeAddress::Email(email.to_owned());
+        let challenge = api.challenge(LoginMethod::Email).await.unwrap();
+        let sent = api.send_code(&to, &solve(&challenge), None).await.unwrap();
+        let code = self.server.last_code(&to).unwrap();
+        api.verify_code(&sent.session, &code, None).await.unwrap()
+    }
+
+    /// Logs the phone of `account` in as the owner of `email`.
+    pub(crate) async fn log_in(&self, account: &Account, email: &str) -> Result<()> {
+        let granted = self.grant(email).await;
+        account.enter(&self.address(), &granted, &by_mail(email)).await
+    }
+}
+
+pub(crate) fn by_mail(email: &str) -> LoginIdentity {
+    LoginIdentity::Email {
+        address: email.to_owned(),
+    }
+}
+
+/// What a test makes of a step that the phone takes: before and after each
+/// one it can look at the phone and change something.
+type Hook = Box<dyn FnMut(&str) -> Then + Send>;
+
+pub(crate) enum Then {
+    GoOn,
+    Fail,
+    /// The power is cut: nothing comes after this.
+    Stop,
+}
+
+/// The secure storage, the devices and the servers of a phone.
+pub(crate) struct Edge {
+    world: World,
+    pub(crate) secrets: MemorySecretStore,
+    hook: Mutex<Option<Hook>>,
+}
+
+impl Edge {
+    fn look(&self, step: &str) -> Then {
+        match &mut *self.hook.lock().unwrap() {
+            Some(hook) => hook(step),
+            None => Then::GoOn,
+        }
+    }
+
+    async fn step(&self, step: &str) -> Result<()> {
+        match self.look(step) {
+            Then::GoOn => Ok(()),
+            Then::Fail => Err(UsirError::internal("it does not work")),
+            Then::Stop => std::future::pending().await,
+        }
+    }
+}
+
+#[async_trait]
+impl SecretStore for Edge {
+    async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
+        self.secrets.get(name).await
+    }
+
+    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+        self.step(&format!("put {name}")).await?;
+        self.secrets.put(name, secret).await?;
+        self.step(&format!("have put {name}")).await
+    }
+
+    async fn delete(&self, name: &str) -> Result<()> {
+        self.step(&format!("delete {name}")).await?;
+        self.secrets.delete(name).await?;
+        self.step(&format!("have deleted {name}")).await
+    }
+}
+
+#[async_trait]
+impl Devices for Edge {
+    async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device> {
+        self.step("open the stores").await?;
+        let device = self.world.devices.open(homeserver_url, store_dir, store_key).await?;
+        self.step("have opened the stores").await?;
+        Ok(device)
+    }
+}
+
+#[async_trait]
+impl Servers for Edge {
+    async fn find(&self, name: &str) -> Result<FoundServer> {
+        self.world.servers.find(name).await
+    }
+
+    /// The first thing after the device has logged in.
+    fn open(&self, address: &ServerAddress, access_token: Option<&str>) -> Arc<dyn ServerApi> {
+        self.look("have logged in");
+        self.world.servers.open(address, access_token)
+    }
+}
+
+pub(crate) struct Phone {
+    pub(crate) dir: TempDir,
+    pub(crate) edge: Arc<Edge>,
+}
+
+impl Phone {
+    pub(crate) fn new(world: &World) -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            edge: Arc::new(Edge {
+                world: world.clone(),
+                secrets: MemorySecretStore::new(),
+                hook: Mutex::default(),
+            }),
+        }
+    }
+
+    pub(crate) async fn try_open(&self) -> Result<Account> {
+        // Not the same numbers after a restart.
+        let seed = self.edge.world.clock.now().as_millis() as u64 ^ self.dir.path().as_os_str().len() as u64;
+        let parts = Parts {
+            data_dir: self.dir.path().to_owned(),
+            servers: self.edge.clone(),
+            devices: self.edge.clone(),
+            secrets: self.edge.clone(),
+            clock: Arc::new(self.edge.world.clock.clone()),
+            rng: Arc::new(SeededRng::new(seed)),
+        };
+        Account::open(parts).await
+    }
+
+    /// The app starts.
+    pub(crate) async fn open(&self) -> Account {
+        self.edge.world.clock.advance(Duration::from_millis(1));
+        self.try_open().await.unwrap()
+    }
+
+    /// The app is closed, at a moment when it does nothing.
+    pub(crate) async fn close(&self, account: Account) {
+        let ended = account.when_ended();
+        drop(account);
+        eventually(ended).await;
+    }
+
+    pub(crate) fn set_hook(&self, hook: impl FnMut(&str) -> Then + Send + 'static) {
+        *self.edge.hook.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    /// Steps whose name begins with `step` fail from now on.
+    pub(crate) fn fail_at(&self, step: &'static str) {
+        self.set_hook(move |now| match now.starts_with(step) {
+            true => Then::Fail,
+            false => Then::GoOn,
+        });
+    }
+
+    pub(crate) fn drop_hook(&self) {
+        *self.edge.hook.lock().unwrap() = None;
+    }
+
+    /// The archives, the devices and the secrets on this phone.
+    pub(crate) fn places(&self) -> (usize, usize, usize) {
+        let count = |kind: &str| list(&self.dir.path().join(kind)).len();
+        (count("archive"), count("matrix"), self.edge.secrets.names().len())
+    }
+
+    pub(crate) fn file(&self) -> PathBuf {
+        self.dir.path().join("account.json")
+    }
+
+    pub(crate) fn written(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
+    }
+
+    /// The one place of `kind`, and the name of its secret.
+    pub(crate) fn place(&self, kind: &str) -> (PathBuf, String) {
+        let places = list(&self.dir.path().join(kind));
+        assert_eq!(places.len(), 1, "{places:?}");
+        let slot = places[0].file_name().unwrap().to_str().unwrap().to_owned();
+        (places[0].clone(), format!("{kind}.{slot}"))
+    }
+
+    /// A phone with everything that is on this one.
+    pub(crate) async fn copy(&self) -> Self {
+        let copy = Self::new(&self.edge.world);
+        copy_dir(self.dir.path(), copy.dir.path());
+        for name in self.edge.secrets.names() {
+            let secret = self.edge.secrets.get(&name).await.unwrap().unwrap();
+            copy.edge.secrets.put(&name, secret).await.unwrap();
+        }
+        copy
+    }
+
+    /// Does `change`, and cuts the power at its step number `n`: which one
+    /// that is, and the phone when it has power again. `None` when `change`
+    /// ends before that.
+    pub(crate) async fn cut_off(
+        &self,
+        n: usize,
+        change: impl Future<Output = Result<()>> + Send + 'static,
+    ) -> Option<(String, Self)> {
+        let stopped = Arc::new(Mutex::new(None));
+        let (mut left, at) = (n, Arc::clone(&stopped));
+        self.set_hook(move |step| {
+            if left > 0 {
+                left -= 1;
+                return Then::GoOn;
+            }
+            at.lock().unwrap().get_or_insert_with(|| step.to_owned());
+            Then::Stop
+        });
+        let change = tokio::spawn(change);
+        eventually(|| change.is_finished() || stopped.lock().unwrap().is_some()).await;
+        self.drop_hook();
+        let step = stopped.lock().unwrap().take()?;
+        Some((step, self.copy().await))
+    }
+}
+
+pub(crate) fn list(dir: &Path) -> Vec<PathBuf> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.map(|entry| entry.unwrap().path()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    for path in list(from) {
+        let copy = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            fs::create_dir(&copy).unwrap();
+            copy_dir(&path, &copy);
+        } else {
+            fs::copy(&path, &copy).unwrap();
+        }
+    }
+}
+
+/// Waits for something that happens in the background.
+#[track_caller]
+pub(crate) fn eventually(so: impl Fn() -> bool) -> impl Future<Output = ()> {
+    let caller = std::panic::Location::caller();
+    async move {
+        for _ in 0..2000 {
+            if so() {
+                return;
+            }
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+        panic!("line {} waits for something that does not happen", caller.line());
+    }
+}
+
+pub(crate) fn stands(account: &Account) -> (Phase, Option<Reason>) {
+    let state = account.state();
+    assert_eq!(
+        state.login.is_some(),
+        matches!(state.phase, Phase::SignedIn | Phase::TakeoverPending)
+    );
+    assert_eq!(
+        state.archive.is_some(),
+        state.login.is_some() || state.phase == Phase::ReadOnly
+    );
+    (state.phase, state.reason)
+}
+
+/// Stands for the messages of the account.
+pub(crate) const NOTE: &str = "privacy.note";
+
+pub(crate) async fn take_note(account: &Account) {
+    let note = Mutation::SetSetting {
+        key: NOTE.to_owned(),
+        value: Some(json!("hello")),
+    };
+    account.state().archive.unwrap().commit(vec![note]).await.unwrap();
+}
+
+pub(crate) async fn has_note(account: &Account) -> bool {
+    let archive = account.state().archive.unwrap();
+    archive.setting(NOTE).await.unwrap() == Some(json!("hello"))
+}
+
+/// The devices that the server has for the account of `login`.
+pub(crate) async fn devices_of(login: &Login) -> Vec<DeviceId> {
+    let devices = login.device.matrix.logged_in_devices().await.unwrap();
+    devices.into_iter().map(|device| device.device_id).collect()
+}

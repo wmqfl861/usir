@@ -59,9 +59,9 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport,
-    check_encryptable, codes as matrix_codes, rooms_left, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
+    Membership, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
+    ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
 use usir_types::room_creation;
 use usir_types::{

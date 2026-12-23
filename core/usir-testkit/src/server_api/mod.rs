@@ -39,7 +39,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM};
+use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_USER_DEACTIVATED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
@@ -267,7 +267,7 @@ fn invalid_param() -> UsirError {
 }
 
 fn deactivated() -> UsirError {
-    answer(403, "M_USER_DEACTIVATED", json!({}))
+    answer(403, M_USER_DEACTIVATED, json!({}))
 }
 
 /// `N` bytes made up from `n`, which no other number gives.

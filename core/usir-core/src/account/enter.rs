@@ -24,6 +24,31 @@ struct Entered {
     knows_others: bool,
 }
 
+impl State {
+    /// Whether somebody can log in to an account on `server` here, as
+    /// `identity`: see [`super::Account::enter`].
+    pub(super) fn may_enter(&self, server: &ServerAddress, identity: &LoginIdentity) -> Result<()> {
+        match (self.phase, self.reason) {
+            (Phase::SignedOut | Phase::ReadOnly, _) => {}
+            (Phase::ArchiveUnavailable, Some(Reason::ArchiveKeyMissing | Reason::ArchiveDamaged))
+                if *identity == LoginIdentity::Key => {}
+            _ => return Err(UsirError::invalid_input("there is an account on this phone")),
+        }
+        match &self.account {
+            Some(known) if known.server.name != server.name => Err(other_account()),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn other_account() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::OTHER_ACCOUNT,
+        "the login is for another account than the one on this phone",
+    )
+}
+
 impl Inner {
     /// See [`super::Account::enter`].
     pub(super) async fn enter(
@@ -34,18 +59,13 @@ impl Inner {
     ) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        match (now.phase, now.reason) {
-            (Phase::SignedOut | Phase::ReadOnly, _) => {}
-            (Phase::ArchiveUnavailable, Some(Reason::ArchiveKeyMissing | Reason::ArchiveDamaged))
-                if identity == LoginIdentity::Key => {}
-            _ => return Err(UsirError::invalid_input("there is an account on this phone")),
-        }
-        if now.account.as_ref().is_some_and(|known| known.user_id != granted.user_id) {
-            return Err(UsirError::new(
-                ErrorKind::Conflict,
-                codes::OTHER_ACCOUNT,
-                "the login is for another account than the one on this phone",
-            ));
+        now.may_enter(&server, &identity)?;
+        if now
+            .account
+            .as_ref()
+            .is_some_and(|known| known.user_id != granted.user_id)
+        {
+            return Err(other_account());
         }
 
         // Should the app be stopped before the login is complete, the server
@@ -59,7 +79,11 @@ impl Inner {
 
         let mut made = Vec::new();
         let entered = match self.log_in(&mut made, &file, now, server, &granted, &identity).await {
-            Ok(Entered { entry, state, knows_others }) => {
+            Ok(Entered {
+                entry,
+                state,
+                knows_others,
+            }) => {
                 file.account = Some(entry);
                 file.ended = None;
                 let login = state.login.clone();
@@ -115,7 +139,10 @@ impl Inner {
             }
         };
 
-        let session = device.matrix.login_with_token(&granted.login_token, &granted.device_id).await?;
+        let session = device
+            .matrix
+            .login_with_token(&granted.login_token, &granted.device_id)
+            .await?;
         let login = Login {
             device_id: session.device_id.clone(),
             device,
@@ -126,7 +153,7 @@ impl Inner {
             if !as_granted {
                 return Err(UsirError::new(
                     ErrorKind::Unavailable,
-                    error_codes::UNAVAILABLE,
+                    error_codes::M_UNKNOWN,
                     "the server logged in another account or device than it had said",
                 ));
             }
@@ -163,7 +190,11 @@ impl Inner {
             }),
         };
         let state = State {
-            phase: if pending { Phase::TakeoverPending } else { Phase::SignedIn },
+            phase: if pending {
+                Phase::TakeoverPending
+            } else {
+                Phase::SignedIn
+            },
             reason: None,
             account: Some(Known {
                 server,
@@ -172,6 +203,10 @@ impl Inner {
             archive: Some(archive),
             login: Some(login),
         };
-        Ok(Entered { entry, state, knows_others })
+        Ok(Entered {
+            entry,
+            state,
+            knows_others,
+        })
     }
 }

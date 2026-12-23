@@ -157,10 +157,10 @@ async fn receive(stream: &mut TcpStream) -> Option<Received> {
 fn written(reply: &Reply) -> String {
     let mut head = format!("HTTP/1.1 {} Test\r\nconnection: close\r\n", reply.status);
     if let Some(date) = reply.date {
-        head += &format!("date: {date}\r\n");
+        head.push_str(&format!("date: {date}\r\n"));
     }
     if let Some(location) = &reply.location {
-        head += &format!("location: {location}\r\n");
+        head.push_str(&format!("location: {location}\r\n"));
     }
     format!("{head}content-length: {}\r\n\r\n{}", reply.body.len(), reply.body)
 }
@@ -283,7 +283,7 @@ async fn the_address_can_be_written_down_at_the_name() {
 async fn an_address_that_is_none_does_not_count() {
     let written_down = |base_url: &str| json!({ "m.homeserver": { "base_url": base_url } }).to_string();
     let mut long = written_down("http://127.0.0.1:1");
-    long += &" ".repeat(super::http::MAX_ANSWER_BYTES);
+    long.push_str(&" ".repeat(super::http::MAX_ANSWER_BYTES));
     for body in [
         String::new(),
         "<html></html>".to_owned(),

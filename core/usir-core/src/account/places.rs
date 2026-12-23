@@ -151,14 +151,14 @@ impl Places {
         Ok(place)
     }
 
-    /// Whether anything is in the directory of `place`. What belongs there
-    /// must not be made anew by whoever opens it.
+    /// Whether anything is in the directory of `place`, which the file names:
+    /// opening an empty one would make something new there. A directory that
+    /// is missing is put back, or nothing would lead to its secret any more.
     pub(super) async fn is_filled(&self, place: &Place) -> Result<bool> {
         let dir = self.dir(place);
-        blocking("look into a directory", move || match fs::read_dir(dir) {
-            Ok(mut entries) => Ok(entries.next().is_some()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
+        blocking("look into a directory", move || {
+            fs::create_dir_all(&dir)?;
+            Ok(fs::read_dir(dir)?.next().is_some())
         })
         .await
     }

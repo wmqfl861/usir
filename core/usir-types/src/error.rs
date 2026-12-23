@@ -119,6 +119,8 @@ pub mod codes {
     pub const M_KEY_TOO_LARGE: &str = "M_KEY_TOO_LARGE";
     /// See [`M_FORBIDDEN`]. A profile of more than 64 KiB as JSON.
     pub const M_PROFILE_TOO_LARGE: &str = "M_PROFILE_TOO_LARGE";
+    /// See [`M_FORBIDDEN`]. Somebody logs in to an account that was deleted.
+    pub const M_USER_DEACTIVATED: &str = "M_USER_DEACTIVATED";
 }
 
 /// What some codes of the server come with, for the text that the app shows.

@@ -180,7 +180,10 @@ mod tests {
         assert_eq!(changed(|value| value["later"] = json!(1)), Ok(file()));
         assert_eq!(changed(|value| value["v"] = json!(2)), Err(Reason::ArchiveTooNew));
         assert_eq!(changed(|value| value["v"] = json!("1")), Err(Reason::ArchiveDamaged));
-        assert_eq!(changed(|value| value["ended"] = json!("?")), Err(Reason::ArchiveDamaged));
+        assert_eq!(
+            changed(|value| value["ended"] = json!("?")),
+            Err(Reason::ArchiveDamaged)
+        );
         // Nothing outside the directories for it is ever opened or removed.
         assert_eq!(
             changed(|value| value["account"]["archive"] = json!("../../secrets")),
