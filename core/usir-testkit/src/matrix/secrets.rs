@@ -24,12 +24,18 @@
 //! started, or that of the key it restored when it uploaded nowhere; a copy
 //! from an earlier message index replaces the one there. The server takes
 //! uploads only for the current version; for another the device stops, as
-//! the real client does, until it restores the key again. Deleting the
-//! other versions uploads first, as the real client waits for its upload.
-//! A restore gives a device the sessions of the rooms it knows from its
-//! syncs, from the version whose key it holds while the server has it,
-//! counting them as backed up but not as seen used (the history invites go
-//! by that).
+//! the real client does, until it restores the key again. A restore gives a
+//! device the sessions of the rooms it knows from its syncs, from the version
+//! whose key it holds while the server has it, counting them as backed up
+//! but not as seen used (the history invites go by that).
+//!
+//! A key rotation (C7 `identity.md`) goes in the steps of the real client
+//! (`src/rotation.rs`), with the same transition secret. While it pauses a
+//! device ([`RotationPause`], kept with the device as the real client keeps
+//! it in its store), that device uploads only to the version it started
+//! during the pause. Its end restores the versions that the transition secret
+//! lists as if from a file, so that their sessions go to the current version
+//! before the old ones are deleted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -37,15 +43,20 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde_json::{Map, Value, json};
+use usir_types::canonical_json;
 use usir_types::crypto::{
-    RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    KeyRotationChain, KeyRotationPrepared, OldKeyBackups, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    SECRET_NAMES_EVENT_TYPE, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
+use usir_types::key_rotation::{
+    KEY_ROTATION_SECRET, RotatedBackup, StoredTransition, TransitionSecret, newest_backups,
+};
 use usir_types::matrix::codes;
 use usir_types::{DeviceId, ErrorKind, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
 
 use super::conformance::KeyBackupVersion;
-use super::{Server, unknown_token};
+use super::{Device, Server, unknown_token};
 
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
 const PBKDF2: &str = "m.pbkdf2";
@@ -69,11 +80,6 @@ const MAX_SECRET_BYTES: usize = 64 * 1024;
 /// The first two bytes of a recovery key (Matrix spec, "Key representation").
 const RECOVERY_KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
 const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-/// The highest current version below which the real client asks for every
-/// version to delete it: higher ones it does not delete
-/// (`usir-matrix/src/recovery.rs`).
-const MAX_BACKUP_VERSION: u64 = 1000;
 
 /// The key backup of an account.
 #[derive(Default)]
@@ -105,6 +111,25 @@ pub(super) struct KeyBackup {
 pub(super) struct BackupKey {
     version: u64,
     private_key: String,
+}
+
+/// The pause of a key rotation on a device, with what the real client
+/// remembers of it (`src/pause.rs`).
+#[derive(Default)]
+pub(super) struct RotationPause {
+    /// The master key that the last reset of cross-signing started during the
+    /// pause made.
+    reset: Option<MasterKey>,
+    /// The key backup version that the device started during the pause: the
+    /// only one it uploads to.
+    backup: Option<u64>,
+}
+
+impl Device {
+    /// Whether room keys may go to key backup version `version`.
+    fn takes_uploads(&self, version: u64) -> bool {
+        self.pause.as_ref().is_none_or(|pause| pause.backup == Some(version))
+    }
 }
 
 fn wrong() -> UsirError {
@@ -171,6 +196,14 @@ fn no_backup() -> UsirError {
     )
 }
 
+fn no_such_backup() -> UsirError {
+    UsirError::new(
+        ErrorKind::NotFound,
+        client_codes::M_NOT_FOUND,
+        "no key backup version of that number",
+    )
+}
+
 fn backup_key_missing() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
@@ -207,6 +240,35 @@ fn not_synced() -> UsirError {
     )
 }
 
+/// What a pause holds back.
+pub(super) fn under_way() -> UsirError {
+    UsirError::new(
+        ErrorKind::Unavailable,
+        codes::KEY_ROTATION_UNDER_WAY,
+        "a key rotation pauses this device",
+    )
+}
+
+fn newer() -> UsirError {
+    UsirError::new(
+        ErrorKind::Unsupported,
+        codes::KEY_ROTATION_NEWER,
+        "a newer app started a key rotation to this secret",
+    )
+}
+
+fn not_kept(what: &str) -> UsirError {
+    UsirError::new(
+        ErrorKind::Unavailable,
+        codes::SECRET_NOT_KEPT,
+        format!("the server does not show {what} just written to secret storage"),
+    )
+}
+
+fn is_default() -> UsirError {
+    UsirError::invalid_input("the new secret opens the default secret storage key already")
+}
+
 fn upload_stopped() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
@@ -225,6 +287,8 @@ pub(super) enum Upload {
     /// The device uploads nowhere: it never did, or the server refused its
     /// version, which is not the current one.
     Stopped,
+    /// The pause of a key rotation holds the room keys back.
+    HeldBack,
 }
 
 /// Whether to try the next key after `error`: the secret does not open the
@@ -255,6 +319,24 @@ fn check_secret_name(name: &str) -> Result<()> {
             client_codes::INVALID_INPUT,
             "not a name of the app's secrets",
         ))
+    }
+}
+
+/// The transition secret in `copies` under the key of `vault`; `None` when
+/// there is none. One that cannot be decrypted is as good as malformed.
+fn transition(vault: &Vault, copies: &Map<String, Value>) -> Option<StoredTransition> {
+    match vault.decrypt(KEY_ROTATION_SECRET, copies) {
+        Ok(None) => None,
+        Ok(Some(text)) => Some(StoredTransition::read(&text)),
+        Err(_) => Some(StoredTransition::Malformed),
+    }
+}
+
+/// The key backups that a readable transition secret lists.
+fn backups_of(transition: Option<StoredTransition>) -> Vec<RotatedBackup> {
+    match transition {
+        Some(StoredTransition::Read(secret)) => secret.into_backups(),
+        _ => Vec::new(),
     }
 }
 
@@ -497,11 +579,21 @@ impl Server {
         };
     }
 
+    /// A device of `user` writes `event_type`; lost when a test said so
+    /// ([`FakeMatrix::lose_account_data_writes`](super::FakeMatrix::lose_account_data_writes)).
     fn put(&mut self, user: &UserId, event_type: &str, content: Value) {
-        self.set_global_account_data(user, event_type, Some(content));
+        let lost = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.lost_writes.get_mut(event_type))
+            .filter(|left| **left > 0);
+        match lost {
+            Some(left) => *left -= 1,
+            None => self.set_global_account_data(user, event_type, Some(content)),
+        }
     }
 
-    fn default_key_id(&self, user: &UserId) -> Option<String> {
+    pub(super) fn default_key_id(&self, user: &UserId) -> Option<String> {
         self.global_account_data(user, DEFAULT_KEY)?["key"]
             .as_str()
             .map(str::to_owned)
@@ -551,6 +643,45 @@ impl Server {
         names.push(BACKUP.to_owned());
         names.extend(self.app_secret_names(user));
         names
+    }
+
+    /// The default key, then every key that a secret has a copy under, the
+    /// transition secret of a key rotation among them.
+    fn all_keys(&self, user: &UserId) -> Vec<String> {
+        let mut names = self.all_secret_names(user);
+        names.push(KEY_ROTATION_SECRET.to_owned());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        self.candidates(user, &names)
+    }
+
+    /// The copies of secret `name`, with the keys to try on them, as the
+    /// real client does: those that they are under, the default key first,
+    /// and the default key last when none is under it.
+    fn readers(&self, user: &UserId, name: &str) -> (Vec<String>, Map<String, Value>) {
+        let copies = self.copies(user, name);
+        let mut keys: Vec<String> = copies.keys().cloned().collect();
+        if let Some(default) = self.default_key_id(user) {
+            match keys.iter().position(|key_id| *key_id == default) {
+                Some(position) => keys[..=position].rotate_right(1),
+                None => keys.push(default),
+            }
+        }
+        (keys, copies)
+    }
+
+    /// The device that does the operation.
+    fn own_device(&self, user: &UserId, device: &DeviceId) -> Result<&Device> {
+        self.accounts
+            .get(user)
+            .and_then(|account| account.devices.get(device))
+            .ok_or_else(unknown_token)
+    }
+
+    fn own_device_mut(&mut self, user: &UserId, device: &DeviceId) -> Result<&mut Device> {
+        self.accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device))
+            .ok_or_else(unknown_token)
     }
 
     fn random_bytes(&mut self) -> [u8; 32] {
@@ -659,6 +790,31 @@ impl Server {
         })
     }
 
+    /// The three private cross-signing keys under `vault`, whoever they
+    /// belong to.
+    fn stored_cross_signing_keys(&self, user: &UserId, vault: &Vault) -> Result<Vec<String>> {
+        CROSS_SIGNING
+            .iter()
+            .map(|name| {
+                let value = vault
+                    .decrypt(name, &self.copies(user, name))?
+                    .ok_or_else(|| incomplete(name))?;
+                String::from_utf8(value).map_err(|_| incomplete(name))
+            })
+            .collect()
+    }
+
+    /// Whether `keys` (master, self-signing, user-signing) are the account's
+    /// current ones.
+    fn are_current(&self, user: &UserId, keys: &[String]) -> bool {
+        self.master_key(user).is_some_and(|master_key| {
+            CROSS_SIGNING
+                .iter()
+                .zip(keys)
+                .all(|(name, key)| private_key(&master_key, name) == *key)
+        })
+    }
+
     /// The backup key `device` holds, if it is the key of the current
     /// version.
     fn held_backup_key(&self, user: &UserId, device: &DeviceId) -> Option<String> {
@@ -720,7 +876,8 @@ impl Server {
     /// real client's order.
     fn trim(&mut self, user: &UserId, vault: &Vault, names: &BTreeSet<String>, mut stale: BTreeSet<String>) {
         let mut trimmed = Vec::new();
-        let mut kept = BTreeSet::new();
+        // What a key rotation has not finished with keeps its key.
+        let mut kept: BTreeSet<String> = self.copies(user, KEY_ROTATION_SECRET).keys().cloned().collect();
         for name in self.all_secret_names(user) {
             let copies = self.copies(user, &name);
             if names.contains(&name) {
@@ -775,6 +932,7 @@ impl Server {
     }
 
     pub(super) fn enable_recovery(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
+        self.check_not_paused(user, device)?;
         let held = self.held_cross_signing_keys(user, device).ok_or_else(keys_missing)?;
         let mut values: Vec<(String, Vec<u8>)> = CROSS_SIGNING
             .iter()
@@ -803,23 +961,14 @@ impl Server {
         secret: &RecoverySecret,
     ) -> Result<RecoveryOutcome> {
         // Not only the default key, as in the real client.
-        let candidates = self.candidates(user, &CROSS_SIGNING);
+        let mut names = CROSS_SIGNING.to_vec();
+        names.push(KEY_ROTATION_SECRET);
+        let candidates = self.candidates(user, &names);
         let vault = self.open_first(user, &candidates, secret)?;
-        let mut keys = Vec::with_capacity(3);
-        for name in CROSS_SIGNING {
-            let value = vault
-                .decrypt(name, &self.copies(user, name))?
-                .ok_or_else(|| incomplete(name))?;
-            keys.push(String::from_utf8(value).map_err(|_| incomplete(name))?);
-        }
+        let keys = self.stored_cross_signing_keys(user, &vault)?;
         let master_key = self
             .master_key(user)
-            .filter(|master_key| {
-                CROSS_SIGNING
-                    .iter()
-                    .zip(&keys)
-                    .all(|(name, key)| private_key(master_key, name) == *key)
-            })
+            .filter(|_| self.are_current(user, &keys))
             .ok_or_else(mismatch)?;
         // An unreadable backup key leaves only the key backup out.
         let stored_backup = vault.decrypt(BACKUP, &self.copies(user, BACKUP)).unwrap_or(None);
@@ -922,52 +1071,6 @@ impl Server {
         Ok((target, values))
     }
 
-    pub(super) fn add_recovery_key(
-        &mut self,
-        user: &UserId,
-        device: &DeviceId,
-        current: &RecoverySecret,
-        new: &RecoverySecret,
-    ) -> Result<()> {
-        let (target, values) = self.gather(user, device, current, new)?;
-        let target = match target {
-            Some(vault) => vault,
-            None => self.create_key(user, new)?,
-        };
-        self.add_copies(user, &target, &values);
-        Ok(())
-    }
-
-    pub(super) fn set_default_recovery_key(&mut self, user: &UserId, new: &RecoverySecret) -> Result<()> {
-        let names = self.all_secret_names(user);
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let candidates = self.candidates(user, &refs);
-        let target = self.open_first(user, &candidates, new)?;
-        if let Some(default) = self.default_key_id(user)
-            && default != target.id
-        {
-            for name in &names {
-                let copies = self.copies(user, name);
-                if copies.contains_key(&default) && !matches!(target.decrypt(name, &copies), Ok(Some(_))) {
-                    return Err(incomplete(name));
-                }
-            }
-        }
-        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
-        Ok(())
-    }
-
-    pub(super) fn remove_other_recovery_keys(&mut self, user: &UserId, recovery: &RecoverySecret) -> Result<()> {
-        let vault = self.open_default(user, recovery)?;
-        let readable: BTreeSet<String> = self
-            .all_secret_names(user)
-            .into_iter()
-            .filter(|name| matches!(vault.decrypt(name, &self.copies(user, name)), Ok(Some(_))))
-            .collect();
-        self.trim(user, &vault, &readable, BTreeSet::new());
-        Ok(())
-    }
-
     pub(super) fn change_recovery_secret(
         &mut self,
         user: &UserId,
@@ -975,15 +1078,380 @@ impl Server {
         current: &RecoverySecret,
         new: &RecoverySecret,
     ) -> Result<()> {
-        self.add_recovery_key(user, device, current, new)?;
-        self.set_default_recovery_key(user, new)?;
-        self.remove_other_recovery_keys(user, new)
+        self.check_not_paused(user, device)?;
+        let (target, values) = self.gather(user, device, current, new)?;
+        let target = match target {
+            Some(vault) => vault,
+            None => self.create_key(user, new)?,
+        };
+        self.add_copies(user, &target, &values);
+        self.check_complete(user, &target)?;
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        let readable: BTreeSet<String> = self
+            .all_secret_names(user)
+            .into_iter()
+            .filter(|name| matches!(target.decrypt(name, &self.copies(user, name)), Ok(Some(_))))
+            .collect();
+        self.trim(user, &target, &readable, BTreeSet::new());
+        Ok(())
+    }
+
+    /// Fails unless `target` holds a copy, which it decrypts, of every
+    /// secret that the default key holds.
+    fn check_complete(&self, user: &UserId, target: &Vault) -> Result<()> {
+        let Some(default) = self.default_key_id(user).filter(|id| *id != target.id) else {
+            return Ok(());
+        };
+        for name in self.all_secret_names(user) {
+            let copies = self.copies(user, &name);
+            if copies.contains_key(&default) && !matches!(target.decrypt(&name, &copies), Ok(Some(_))) {
+                return Err(incomplete(&name));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_default_recovery_key(&mut self, user: &UserId, new: &RecoverySecret) -> Result<()> {
+        let target = self.open_first(user, &self.all_keys(user), new)?;
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        Ok(())
+    }
+
+    pub(super) fn create_default_recovery_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<()> {
+        let target = match self.opened_by(user, &self.all_keys(user), secret)? {
+            Some(vault) => vault,
+            None => self.create_key(user, secret)?,
+        };
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        Ok(())
+    }
+
+    // -- a key rotation ---------------------------------------------------------------
+
+    /// Whether a key rotation pauses `device`.
+    pub(super) fn is_paused(&self, user: &UserId, device: &DeviceId) -> bool {
+        self.own_device(user, device).is_ok_and(|device| device.pause.is_some())
+    }
+
+    fn check_not_paused(&self, user: &UserId, device: &DeviceId) -> Result<()> {
+        if self.is_paused(user, device) {
+            return Err(under_way());
+        }
+        Ok(())
+    }
+
+    /// While a key rotation pauses `device`, fails until it holds the private
+    /// keys of the account's identity and made them itself, in the last reset
+    /// of cross-signing that it started since the pause began.
+    fn check_reset_since_pause(&self, user: &UserId, device: &DeviceId) -> Result<()> {
+        let Some(pause) = &self.own_device(user, device)?.pause else {
+            return Ok(());
+        };
+        let from_the_reset = pause.reset.is_some() && self.master_key(user) == pause.reset;
+        if from_the_reset && self.held_cross_signing_keys(user, device).is_some() {
+            return Ok(());
+        }
+        Err(under_way())
+    }
+
+    /// Begins the pause, or keeps the one under way.
+    pub(super) fn pause_for_key_rotation(&mut self, user: &UserId, device: &DeviceId) -> Result<()> {
+        self.own_device_mut(user, device)?.pause.get_or_insert_default();
+        Ok(())
+    }
+
+    /// Notes the master key that a reset of cross-signing has just made when a
+    /// key rotation pauses `device`.
+    pub(super) fn note_reset(&mut self, user: &UserId, device: &DeviceId, master_key: &MasterKey) -> Result<()> {
+        if let Some(pause) = &mut self.own_device_mut(user, device)?.pause {
+            pause.reset = Some(master_key.clone());
+        }
+        Ok(())
+    }
+
+    pub(super) fn resume_after_key_rotation(&mut self, user: &UserId, device: &DeviceId) -> Result<()> {
+        self.own_device_mut(user, device)?.pause = None;
+        Ok(())
+    }
+
+    /// Writes the transition secret under the key that `new` opens or makes,
+    /// with the real client's checks and in its order.
+    pub(super) fn prepare_key_rotation(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+        chain: &canonical_json::Value,
+    ) -> Result<KeyRotationPrepared> {
+        TransitionSecret::new(chain, Vec::new())?;
+        let default = self.default_key_id(user);
+        let keys = self.all_keys(user);
+        let target = self.opened_by(user, &keys, new)?;
+        if target.as_ref().is_some_and(|vault| Some(&vault.id) == default.as_ref()) {
+            return Err(is_default());
+        }
+        let transitions = self.copies(user, KEY_ROTATION_SECRET);
+        let prepared = target.as_ref().and_then(|vault| transition(vault, &transitions));
+        if matches!(prepared, Some(StoredTransition::Newer)) {
+            return Err(newer());
+        }
+
+        let stored = self.copies(user, BACKUP);
+        let mut sources = Vec::new();
+        for key_id in &keys {
+            let is_target = target.as_ref().is_some_and(|vault| vault.id == *key_id);
+            if !is_target && (stored.contains_key(key_id) || transitions.contains_key(key_id)) {
+                sources.extend(self.opened_by(user, std::slice::from_ref(key_id), current)?);
+            }
+        }
+        let mut earlier = backups_of(prepared);
+        for vault in &sources {
+            earlier.extend(backups_of(transition(vault, &transitions)));
+        }
+        let (backups, unreadable_backup) = self.old_backups(user, device, &sources, &stored, earlier)?;
+        let (backups, dropped_backups) = newest_backups(backups);
+
+        let text = TransitionSecret::new(chain, backups)?.to_text();
+        let target = match target {
+            Some(vault) => vault,
+            None => {
+                let vault = self.create_key(user, new)?;
+                if self.description(user, &vault.id)?.is_none() {
+                    return Err(not_kept("the new key"));
+                }
+                vault
+            }
+        };
+        for _ in 0..2 {
+            let mut kept = self.copies(user, KEY_ROTATION_SECRET);
+            kept.insert(target.id.clone(), target.encrypt(KEY_ROTATION_SECRET, text.as_bytes()));
+            self.put_copies(user, KEY_ROTATION_SECRET, kept);
+            let shown = target.decrypt(KEY_ROTATION_SECRET, &self.copies(user, KEY_ROTATION_SECRET));
+            if matches!(shown, Ok(Some(shown)) if shown == text.as_bytes()) {
+                return Ok(KeyRotationPrepared {
+                    dropped_backups,
+                    unreadable_backup,
+                });
+            }
+        }
+        Err(not_kept("the transition secret"))
+    }
+
+    /// The key backups with the keys that read them, newest first, and the
+    /// current version when none of the keys is its own.
+    fn old_backups(
+        &self,
+        user: &UserId,
+        device: &DeviceId,
+        sources: &[Vault],
+        stored: &Map<String, Value>,
+        earlier: Vec<RotatedBackup>,
+    ) -> Result<(Vec<RotatedBackup>, Option<String>)> {
+        let held = self.own_device(user, device)?.backup_key.as_ref();
+        let current = self
+            .accounts
+            .get(user)
+            .and_then(|account| account.key_backups.current());
+        let rotated = |version: u64, key: &str| RotatedBackup {
+            version: version.to_string(),
+            key: key.to_owned().into(),
+        };
+        let mut found = Vec::new();
+        let mut unreadable = None;
+        if let Some((version, backup)) = current {
+            let from_storage = sources
+                .iter()
+                .filter_map(|vault| String::from_utf8(vault.decrypt(BACKUP, stored).ok().flatten()?).ok());
+            let from_earlier = earlier
+                .iter()
+                .filter(|earlier| earlier.version == version.to_string())
+                .map(|earlier| earlier.key.to_string());
+            let key = held
+                .map(|held| held.private_key.clone())
+                .into_iter()
+                .chain(from_storage)
+                .chain(from_earlier)
+                .find(|key| backup_public_key(key) == backup.public_key);
+            match key {
+                Some(key) => found.push(rotated(version, &key)),
+                None => unreadable = Some(version.to_string()),
+            }
+        }
+        if let Some(held) = held.filter(|held| current.is_none_or(|(version, _)| version != held.version)) {
+            found.push(rotated(held.version, &held.private_key));
+        }
+        found.extend(earlier);
+        Ok((found, unreadable))
+    }
+
+    pub(super) fn key_rotation_chain(&self, user: &UserId, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        let (keys, transitions) = self.readers(user, KEY_ROTATION_SECRET);
+        let vault = self.open_first(user, &keys, recovery)?;
+        Ok(match transition(&vault, &transitions) {
+            None => KeyRotationChain::Missing,
+            Some(StoredTransition::Malformed) => KeyRotationChain::Malformed,
+            Some(StoredTransition::Newer) => KeyRotationChain::Newer,
+            Some(StoredTransition::Read(secret)) => KeyRotationChain::Chain(secret.chain().clone()),
+        })
+    }
+
+    pub(super) fn abandon_key_rotation(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        new: &RecoverySecret,
+    ) -> Result<()> {
+        let target = self.opened_by(user, &self.all_keys(user), new)?;
+        let default = self.default_key_id(user);
+        if target.as_ref().is_some_and(|vault| Some(&vault.id) == default.as_ref()) {
+            return Err(is_default());
+        }
+        self.resume_after_key_rotation(user, device)?;
+        if let Some(vault) = target {
+            self.put(user, &format!("{KEY_PREFIX}{}", vault.id), json!({}));
+            let mut transitions = self.copies(user, KEY_ROTATION_SECRET);
+            if transitions.remove(&vault.id).is_some() {
+                self.put_copies(user, KEY_ROTATION_SECRET, transitions);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_cross_signing_keys(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        recovery: &RecoverySecret,
+        master_key: &MasterKey,
+    ) -> Result<()> {
+        let vault = self.open_default(user, recovery)?;
+        if self.master_key(user).as_ref() != Some(master_key) {
+            return Err(mismatch());
+        }
+        let held = self.held_cross_signing_keys(user, device).ok_or_else(keys_missing)?;
+        // Left undone when the app stopped right after the upload.
+        self.own_device_mut(user, device)?.signed = true;
+        let values: Vec<(String, Vec<u8>)> = CROSS_SIGNING
+            .iter()
+            .zip(held)
+            .map(|(name, key)| ((*name).to_owned(), key.into_bytes()))
+            .collect();
+        self.add_copies(user, &vault, &values);
+        Ok(())
+    }
+
+    /// The end of a key rotation, with the real client's checks and in its
+    /// order.
+    pub(super) fn finish_key_rotation(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        recovery: &RecoverySecret,
+    ) -> Result<OldKeyBackups> {
+        let vault = self.open_default(user, recovery)?;
+        let transition = transition(&vault, &self.copies(user, KEY_ROTATION_SECRET));
+        let is_newer = matches!(transition, Some(StoredTransition::Newer));
+        if self.held_cross_signing_keys(user, device).is_none() {
+            return Err(keys_missing());
+        }
+        let current = self.held_backup(user, device)?;
+        let listed = match &transition {
+            Some(StoredTransition::Read(secret)) => secret.backups(),
+            _ => &[],
+        };
+        let is_old = listed.iter().any(|backup| backup.version == current.to_string());
+        if is_old || !self.own_device(user, device)?.takes_uploads(current) {
+            return Err(backup_key_missing());
+        }
+        let stored = self.stored_cross_signing_keys(user, &vault)?;
+        if !self.are_current(user, &stored) {
+            return Err(incomplete("current cross-signing key"));
+        }
+        let stored = vault.decrypt(BACKUP, &self.copies(user, BACKUP))?;
+        if stored != self.held_backup_key(user, device).map(String::into_bytes) {
+            return Err(incomplete(BACKUP));
+        }
+
+        let versions = &self.accounts.get(user).ok_or_else(unknown_token)?.key_backups.versions;
+        let mut to_restore = Vec::new();
+        let mut left = Vec::new();
+        for backup in listed {
+            let number: Option<u64> = backup.version.parse().ok();
+            let Some((number, there)) = number.and_then(|number| Some((number, versions.get(&number)?))) else {
+                continue;
+            };
+            if backup_public_key(&backup.key) == there.public_key {
+                to_restore.push(number);
+            } else {
+                left.push(backup.version.clone());
+            }
+        }
+        if !to_restore.is_empty() && !self.own_device(user, device)?.synced {
+            return Err(not_synced());
+        }
+        let mut room_keys = 0;
+        for version in &to_restore {
+            // As if from a file: not backed up yet.
+            let taken = self.take_room_keys(user, device, *version)?.len();
+            room_keys += u64::try_from(taken).unwrap_or(u64::MAX);
+        }
+        match self.upload_room_keys(user, device) {
+            Upload::Done => {}
+            Upload::Failed => {
+                return Err(UsirError::network(
+                    "upload the room keys to the key backup: an upload failed",
+                ));
+            }
+            Upload::Stopped => return Err(upload_stopped()),
+            Upload::HeldBack => return Err(UsirError::internal("the room keys did not all reach the key backup")),
+        }
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        for version in &to_restore {
+            account.key_backups.versions.remove(version);
+        }
+
+        self.forget_other_keys(user, &vault);
+        if !is_newer && self.copies(user, KEY_ROTATION_SECRET).contains_key(&vault.id) {
+            self.put_copies(user, KEY_ROTATION_SECRET, Map::new());
+        }
+        Ok(match transition {
+            None => OldKeyBackups::Missing,
+            Some(StoredTransition::Malformed) => OldKeyBackups::Malformed,
+            Some(StoredTransition::Newer) => OldKeyBackups::Newer,
+            Some(StoredTransition::Read(_)) => OldKeyBackups::Restored { room_keys, left },
+        })
+    }
+
+    /// Leaves every secret with its copy under the key of `vault` alone, or
+    /// with none, after emptying the descriptions of the other keys.
+    fn forget_other_keys(&mut self, user: &UserId, vault: &Vault) {
+        let mut names = self.all_secret_names(user);
+        names.push(KEY_ROTATION_SECRET.to_owned());
+        let mut found = Vec::new();
+        let mut others = BTreeSet::new();
+        for name in names {
+            let copies = self.copies(user, &name);
+            let before = others.len();
+            others.extend(copies.keys().filter(|id| **id != vault.id).cloned());
+            if others.len() > before || copies.keys().any(|id| *id != vault.id) {
+                found.push((name, copies));
+            }
+        }
+        for key_id in &others {
+            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}));
+        }
+        for (name, mut copies) in found {
+            copies.retain(|key_id, _| *key_id == vault.id);
+            self.put_copies(user, &name, copies);
+        }
     }
 
     /// A new version numbered after every earlier one, as Synapse does; the
     /// device uploads its sessions there from its next sync on. Like the
     /// real client, first lets an upload to the version before run.
     pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
+        self.check_reset_since_pause(user, device)?;
         let vault = self.open_default(user, secret)?;
         let _ = self.upload_room_keys(user, device);
         let n = self.next();
@@ -1005,7 +1473,41 @@ impl Server {
         });
         resetting.uploading = Some(version);
         resetting.backed_up.clear();
+        if let Some(pause) = &mut resetting.pause {
+            pause.backup = Some(version);
+        }
         self.store(user, &vault, BACKUP, private_key.as_bytes());
+        Ok(())
+    }
+
+    /// Test control: another app of the account writes `text` as secret
+    /// `name` under the key `key_id`, next to its copies under other keys.
+    pub(super) fn write_secret(
+        &mut self,
+        user: &UserId,
+        key_id: &str,
+        recovery: &RecoverySecret,
+        name: &str,
+        text: &str,
+    ) -> Result<()> {
+        let description = self.description(user, key_id)?.ok_or_else(disabled)?;
+        let vault = open_key(key_id, &description, recovery)?;
+        let mut copies = self.copies(user, name);
+        copies.insert(vault.id.clone(), vault.encrypt(name, text.as_bytes()));
+        self.set_global_account_data(user, name, Some(json!({ "encrypted": copies })));
+        Ok(())
+    }
+
+    /// Test control: the server shows key backup version `version` with
+    /// another public key.
+    pub(super) fn swap_backup_key(&mut self, user: &UserId, version: &str) -> Result<()> {
+        let n = self.next();
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        let number: Option<u64> = version.parse().ok();
+        let backup = number
+            .and_then(|number| account.key_backups.versions.get_mut(&number))
+            .ok_or_else(no_such_backup)?;
+        backup.public_key = backup_public_key(&b64(&digest(&[b"swapped backup key", &n.to_le_bytes()])));
         Ok(())
     }
 
@@ -1027,12 +1529,26 @@ impl Server {
         Ok(version.to_string())
     }
 
+    /// The client of `device` starts: it uploads to the key backup version
+    /// whose key it holds from now on, also when another one took over from
+    /// the version it uploaded to before.
+    pub(super) fn resume_key_uploads(&mut self, user: &UserId, device: &DeviceId) {
+        let device = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device));
+        if let Some(device) = device {
+            device.uploading = device.backup_key.as_ref().map(|held| held.version);
+        }
+    }
+
     /// `device` uploads the sessions it holds and does not count as backed
     /// up, as the real client does after each sync, to the version it
     /// uploads to. A copy from an earlier message index replaces the one
     /// there. The server takes uploads only for the current version: for
     /// another the device stops uploading and counts nothing as backed up,
-    /// as the real client does.
+    /// as the real client does. While a key rotation pauses the device, only
+    /// the version it started since takes any.
     pub(super) fn upload_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Upload {
         let holder = (user.clone(), device.clone());
         let Some(uploader) = self.accounts.get(user).and_then(|account| account.devices.get(device)) else {
@@ -1062,6 +1578,9 @@ impl Server {
         let Some(version) = uploader.uploading else {
             return Upload::Stopped;
         };
+        if !uploader.takes_uploads(version) {
+            return Upload::HeldBack;
+        }
         if std::mem::take(&mut uploader.fail_next_upload) {
             return Upload::Failed;
         }
@@ -1118,12 +1637,27 @@ impl Server {
     /// checks.
     pub(super) fn restore_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Result<u64> {
         let version = self.restorable_backup(user, device)?;
-        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
-        let restoring = account.devices.get(device).ok_or_else(unknown_token)?;
-        if !restoring.synced {
+        if !self.own_device(user, device)?.synced {
             return Err(not_synced());
         }
-        let known = &restoring.known_rooms;
+        let restored = self.take_room_keys(user, device, version)?;
+        let count = u64::try_from(restored.len()).unwrap_or(u64::MAX);
+        self.own_device_mut(user, device)?.backed_up.extend(restored);
+        Ok(count)
+    }
+
+    /// Gives `device` the sessions of key backup version `version` that it
+    /// lacks or has only from a later message index, in the rooms it knows
+    /// from its syncs. They do not count as seen used. Answers them, with
+    /// the first message index of each.
+    fn take_room_keys(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        version: u64,
+    ) -> Result<Vec<((RoomId, usize), u32)>> {
+        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
+        let known = &account.devices.get(device).ok_or_else(unknown_token)?.known_rooms;
         let copies: Vec<((RoomId, usize), u32)> = account.key_backups.versions[&version]
             .room_keys
             .iter()
@@ -1131,7 +1665,7 @@ impl Server {
             .map(|(session, first)| (session.clone(), *first))
             .collect();
         let holder = (user.clone(), device.clone());
-        let mut restored = Vec::new();
+        let mut taken = Vec::new();
         for ((room, position), first) in copies {
             let Some(session) = self
                 .rooms
@@ -1144,42 +1678,11 @@ impl Server {
                 Some(held) if *held <= first => {}
                 _ => {
                     session.holders.insert(holder.clone(), first);
-                    restored.push(((room, position), first));
+                    taken.push(((room, position), first));
                 }
             }
         }
-        let count = u64::try_from(restored.len()).unwrap_or(u64::MAX);
-        let restoring = self
-            .accounts
-            .get_mut(user)
-            .and_then(|account| account.devices.get_mut(device))
-            .ok_or_else(unknown_token)?;
-        restoring.backed_up.extend(restored);
-        Ok(count)
-    }
-
-    /// Deletes every key backup version but the current one, whose key
-    /// `device` must hold, once its upload is done, with the real client's
-    /// limit.
-    pub(super) fn delete_other_key_backups(&mut self, user: &UserId, device: &DeviceId) -> Result<()> {
-        let current = self.held_backup(user, device)?;
-        match self.upload_room_keys(user, device) {
-            Upload::Done => {}
-            Upload::Failed => {
-                return Err(UsirError::network(
-                    "upload the room keys to the key backup: an upload failed",
-                ));
-            }
-            Upload::Stopped => return Err(upload_stopped()),
-        }
-        if current > MAX_BACKUP_VERSION {
-            return Err(UsirError::unsupported(
-                "the key backup versions cannot be listed: the current one is not a number from 1 to 1000",
-            ));
-        }
-        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
-        account.key_backups.versions.retain(|version, _| *version == current);
-        Ok(())
+        Ok(taken)
     }
 
     /// Deletes key backup version `version` of `user` with its room keys, as
@@ -1192,13 +1695,7 @@ impl Server {
             .ok()
             .and_then(|number| account.key_backups.versions.remove(&number))
             .map(|_| ())
-            .ok_or_else(|| {
-                UsirError::new(
-                    ErrorKind::NotFound,
-                    client_codes::M_NOT_FOUND,
-                    "no key backup version of that number",
-                )
-            })
+            .ok_or_else(no_such_backup)
     }
 
     /// Key backup version `version` of `user`, or the current one, as the
@@ -1221,54 +1718,36 @@ impl Server {
     pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         check_secret_name(name)?;
         // As in a recovery, not only the default key.
-        let candidates = self.candidates(user, &[name]);
-        let vault = self.open_first(user, &candidates, secret)?;
-        Ok(vault.decrypt(name, &self.copies(user, name))?.map(SecretBytes::new))
+        let (keys, copies) = self.readers(user, name);
+        let vault = self.open_first(user, &keys, secret)?;
+        Ok(vault.decrypt(name, &copies)?.map(SecretBytes::new))
     }
 
     pub(super) fn set_app_secret(
         &mut self,
         user: &UserId,
+        device: &DeviceId,
         secret: &RecoverySecret,
         name: &str,
         value: &SecretBytes,
     ) -> Result<()> {
         check_app_secret(name, value)?;
+        self.check_reset_since_pause(user, device)?;
         let vault = self.open_default(user, secret)?;
-        self.store_app_secret(user, &vault, name, value);
-        Ok(())
-    }
-
-    pub(super) fn set_app_secret_under(
-        &mut self,
-        user: &UserId,
-        secret: &RecoverySecret,
-        name: &str,
-        value: &SecretBytes,
-    ) -> Result<()> {
-        check_app_secret(name, value)?;
-        let names = self.all_secret_names(user);
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let candidates = self.candidates(user, &refs);
-        let vault = self.open_first(user, &candidates, secret)?;
-        self.store_app_secret(user, &vault, name, value);
-        Ok(())
-    }
-
-    fn store_app_secret(&mut self, user: &UserId, vault: &Vault, name: &str, value: &SecretBytes) {
         let mut names = self.app_secret_names(user);
         if !names.iter().any(|listed| listed == name) {
             names.push(name.to_owned());
             names.sort();
             self.put(user, SECRET_NAMES_EVENT_TYPE, json!({ "names": names }));
         }
-        self.store(user, vault, name, value.expose());
+        self.store(user, &vault, name, value.expose());
+        Ok(())
     }
 
     pub(super) fn master_secret(&self, user: &UserId, secret: &RecoverySecret) -> Result<Option<SecretBytes>> {
-        let candidates = self.candidates(user, &[MASTER]);
-        let vault = self.open_first(user, &candidates, secret)?;
-        let Some(value) = vault.decrypt(MASTER, &self.copies(user, MASTER))? else {
+        let (keys, copies) = self.readers(user, MASTER);
+        let vault = self.open_first(user, &keys, secret)?;
+        let Some(value) = vault.decrypt(MASTER, &copies)? else {
             return Ok(None);
         };
         let current = self.master_key(user).map(|master_key| private_key(&master_key, MASTER));

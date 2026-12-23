@@ -14,9 +14,9 @@ use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
@@ -24,6 +24,7 @@ use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Window};
+use usir_types::identity::IdentityEvent;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
     StateEvent, ToDeviceReport,
@@ -370,9 +371,68 @@ impl Community {
 struct Member {
     client: Arc<dyn MatrixGateway>,
     identity: Arc<FakeIdentity>,
+    contacts: Arc<Contacts>,
     archive: Arc<MemoryArchive>,
     engine: Engine,
     id: UserId,
+}
+
+/// What the direct chats of a device know people by, as the engine of WP5
+/// answers.
+struct Contacts {
+    registered: std::sync::Mutex<BTreeMap<UserId, Registered>>,
+    /// What the user confirms comes to them so.
+    events: std::sync::Mutex<BoxStream<'static, IdentityEvent>>,
+    /// They cannot be asked.
+    broken: AtomicBool,
+    /// Their answer does not come while set.
+    stuck: AtomicBool,
+}
+
+impl Contacts {
+    fn new(identity: &FakeIdentity) -> Arc<Self> {
+        Arc::new(Self {
+            registered: std::sync::Mutex::default(),
+            events: std::sync::Mutex::new(identity.subscribe()),
+            broken: AtomicBool::new(false),
+            stuck: AtomicBool::new(false),
+        })
+    }
+
+    /// From now on they know `user` so, until the user confirms another
+    /// master key.
+    fn say(&self, user: &UserId, registered: Registered) {
+        self.take_in();
+        self.registered.lock().unwrap().insert(user.clone(), registered);
+    }
+
+    fn take_in(&self) {
+        let mut events = self.events.lock().unwrap();
+        while let Some(Some(event)) = events.next().now_or_never() {
+            if let IdentityEvent::ContactConfirmed {
+                user_id, master_key, ..
+            } = event
+            {
+                let mut registered = self.registered.lock().unwrap();
+                registered.insert(user_id, Registered::Key(master_key));
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl DirectContacts for Contacts {
+    async fn registered(&self, user: &UserId) -> usir_types::Result<Registered> {
+        while self.stuck.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(UsirError::closed("the direct chats have ended"));
+        }
+        self.take_in();
+        let registered = self.registered.lock().unwrap();
+        Ok(registered.get(user).cloned().unwrap_or(Registered::Nothing))
+    }
 }
 
 /// A device of the fake server, with what it checks identities with: the
@@ -401,14 +461,16 @@ impl Member {
             community.clock.clone(),
             Arc::new(SeededRng::new(8)),
         );
-        Self::knowing(community, device, Arc::new(identity), archive, id)
+        let contacts = Contacts::new(&identity);
+        Self::knowing(community, device, Arc::new(identity), contacts, archive, id)
     }
 
-    /// The same with what the device knows of others' identities.
+    /// The same with what the device knows of others.
     fn knowing(
         community: &Community,
         device: impl Device,
         identity: Arc<FakeIdentity>,
+        contacts: Arc<Contacts>,
         archive: Arc<MemoryArchive>,
         id: UserId,
     ) -> Self {
@@ -416,6 +478,7 @@ impl Member {
         let engine = Engine::new(
             client.clone(),
             identity.clone(),
+            contacts.clone(),
             archive.clone(),
             community.clock.clone(),
             Arc::new(SeededRng::new(7)),
@@ -424,6 +487,7 @@ impl Member {
         Self {
             client,
             identity,
+            contacts,
             archive,
             engine,
             id,
@@ -464,6 +528,7 @@ impl Member {
             community,
             client,
             self.identity.clone(),
+            self.contacts.clone(),
             self.archive.clone(),
             self.id.clone(),
         )
@@ -531,6 +596,9 @@ struct Knobs {
     /// Invitations without history that the server answers with a rate
     /// limit of [`LIMIT`], counting down.
     invites_limited: Arc<AtomicU32>,
+    /// The server's answer to an invitation without history does not come
+    /// while set, although the invitation went out.
+    invites_unanswered: Arc<AtomicBool>,
     /// Invitations without history that the server refuses because the
     /// community is full, counting down.
     invites_over_limit: Arc<AtomicU32>,
@@ -575,6 +643,7 @@ impl Default for Knobs {
             behind: Arc::new(AtomicBool::new(false)),
             joins_tried: Arc::new(AtomicU32::new(0)),
             invites_limited: Arc::new(AtomicU32::new(0)),
+            invites_unanswered: Arc::default(),
             invites_over_limit: Arc::new(AtomicU32::new(0)),
             bundles_to_fail: Arc::new(AtomicU32::new(0)),
             limited: Arc::new(AtomicU32::new(0)),
@@ -710,7 +779,11 @@ impl MatrixGateway for Flaky {
     async fn invite(&self, room: &RoomId, user: &UserId) -> usir_types::Result<()> {
         Self::limit(&self.knobs.invites_limited)?;
         Self::over_limit(&self.knobs.invites_over_limit)?;
-        self.inner.invite(room, user).await
+        self.inner.invite(room, user).await?;
+        while self.knobs.invites_unanswered.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        Ok(())
     }
     async fn invite_with_history(
         &self,
@@ -1649,13 +1722,10 @@ async fn a_direct_chat_new_in_the_archive_is_no_channel_either() {
     }
 }
 
-/// [`MemoryArchive`] whose conversations cannot be read while `broken`, and
-/// do not come while `stuck`.
-#[derive(Default)]
+/// [`MemoryArchive`] whose conversations cannot be read while `broken`.
 struct Unreadable {
     inner: Arc<MemoryArchive>,
     broken: Arc<AtomicBool>,
-    stuck: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -1669,9 +1739,6 @@ impl Archive for Unreadable {
     async fn conversations(&self) -> usir_types::Result<Vec<ConversationRecord>> {
         if self.broken.load(Ordering::SeqCst) {
             return Err(UsirError::internal("the archive cannot be read"));
-        }
-        if self.stuck.load(Ordering::SeqCst) {
-            futures::future::pending::<()>().await;
         }
         self.inner.conversations().await
     }
@@ -1726,12 +1793,12 @@ async fn no_key_rule_is_set_while_the_archive_cannot_be_read() {
         let archive = Unreadable {
             inner: bob.archive.clone(),
             broken: broken.clone(),
-            ..Unreadable::default()
         };
         let rng = Arc::new(SeededRng::new(7));
         let engine = Engine::new(
             bob.client.clone(),
             bob.identity.clone(),
+            bob.contacts.clone(),
             Arc::new(archive),
             c.clock.clone(),
             rng,

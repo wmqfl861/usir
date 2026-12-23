@@ -49,7 +49,6 @@
 pub mod account_id;
 pub mod b64;
 pub mod backup;
-pub mod canonical_json;
 mod contacts;
 pub mod declaration;
 pub mod key_login;
@@ -66,3 +65,7 @@ pub mod sealed;
 pub mod seed;
 mod signed;
 pub mod signing;
+
+/// Canonical JSON. It is in `usir-types`, because `usir-matrix` reads the
+/// transition secret of a key rotation with it too.
+pub use usir_types::canonical_json;

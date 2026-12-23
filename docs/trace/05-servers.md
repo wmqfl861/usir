@@ -4,8 +4,8 @@
 
 | 编号 | 需求 | 范围 | 负责 | 测试或验收记录 |
 | --- | --- | --- | --- | --- |
-| R05-01 | 账号建在哪台服务器上由用户自己选择，默认是官方服务器。社群跟随群主的账号：群主的账号在哪台服务器，社群就建在哪台服务器上。 | 首版 | wp7, wp1, wp6 |  |
-| R05-02 | 对象：账号和私聊；可选的服务器：官方服务器（默认），自己部署的服务器，或群主发了邀请码的服务器；由谁决定：用户本人；什么时候选：注册账号时 | 首版 | wp7, wp1 |  |
+| R05-01 | 账号建在哪台服务器上由用户自己选择，默认是官方服务器。社群跟随群主的账号：群主的账号在哪台服务器，社群就建在哪台服务器上。 | 首版 | wp7, wp1, wp6 | 计划：注册流程的交互测试，默认是官方服务器，可以改成别的服务器的地址；社群建在群主账号的服务器上，由 WP6 的建立社群一项测 |
+| R05-02 | 对象：账号和私聊；可选的服务器：官方服务器（默认），自己部署的服务器，或群主发了邀请码的服务器；由谁决定：用户本人；什么时候选：注册账号时 | 首版 | wp7, wp1 | 计划：注册流程的交互测试，除 R05-01 外，服务器要求邀请码时出输入框，码不对时说明原因 |
 | R05-03 | 对象：社群；可选的服务器：群主账号所在的服务器；由谁决定：群主；什么时候选：群主注册账号时 | 首版 | wp6 | 建立社群的接口只在群主账号所在的服务器上建立，答复给出社群的服务器：`server/synapse-modules/tests/community/test_http_hooks.py::test_the_answer_names_the_space_and_its_server`；计划：App 向群主自己的服务器发起建立、不提供选择服务器，由 WP6 的核心库测试覆盖 |
 | R05-04 | 私聊在双方同时在线时直连，对方不在线时经过各自账号所在的服务器。每台服务器可以设置消息保存多久，官方服务器上私聊消息的保留期由项目方设置，默认 3 天。群主自建的服务器可以开放给全部或指定的群成员注册账号，这些成员的端到端加密消息，群主同样看不到内容。首版的做法是群主发邀请码，成员注册时把账号建在这台服务器上，这一安排已经确认。已有账号的用户想在群主的服务器上再开一个账号，需要多账号切换，放到后续版本。 | 首版 | wp2, wp1, wp5 | `server/synapse-modules/tests/retention/test_retention.py::test_dm_rooms_keep_their_own_days_once_they_are_classified_as_such`（私聊按运营者设的 `retention.dm_days`，默认 3 天）；`server/synapse-modules/tests/retention/test_retention.py::test_server_info_names_this_servers_dm_retention`；`server/synapse-modules/tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`（私聊的文件 3 天后删除）；真实 Synapse 上 WP1 的 dm 子包认出的私聊按默认的 3 天清除（其他房间设成 60 天作对照）：`server/synapse-modules/tests/retention/test_synapse_retention.py::test_dms_are_purged_by_the_dm_days`；直连和经服务器的送达由 WP5 测，邀请码由 WP1 测（`server/synapse-modules/tests/auth/test_admin.py::test_issuing_listing_and_revoking_invite_codes`） |
 | R05-05 | 社群的内容不只存在群主的服务器上。按 Matrix 的设计，每台有成员的服务器都保存一份社群的完整副本。所以自建服务器能保护多少，取决于成员的账号在哪里。这是补充的说明。 | 说明 | - |  |

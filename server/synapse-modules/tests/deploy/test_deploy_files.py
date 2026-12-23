@@ -167,6 +167,13 @@ def test_the_database_wants_the_password_over_tcp() -> None:
     assert 'install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"' in install
 
 
+def test_the_database_plans_for_ssds_and_short_recursions() -> None:
+    """In the development environment as well: nobody would measure the other one."""
+    dev = load("dev/compose.yaml")["services"]
+    for db in (load("compose.yaml")["services"]["db"], dev["hs1-db"], dev["hs2-db"]):
+        assert {"random_page_cost=1.1", "recursive_worktable_factor=1"} <= set(db["command"])
+
+
 def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     """The streams of after-restore.sql against Synapse's code: one that a new version adds
     is moved too, or belongs with those below, which no device has a position in."""

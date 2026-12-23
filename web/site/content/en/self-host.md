@@ -2,11 +2,11 @@
 
 Anyone can run U社 on their own server. The server an account is created on is the one that keeps the account; a community lives on the server of its owner's account. A self-hosted server is run by whoever sets it up: sign-ups, invite codes, retention, storage limits, reports and suspensions.
 
-The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy, the relay and its traffic counts, and checks the result. This is its first version; what is still missing is under [Not there yet](#not-yet).
+The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy, the relay and its traffic counts, and checks the result. What is still missing is under [Not there yet](#not-yet).
 
 ## What you need {#requirements}
 
-- A server running Debian 12 or 13, or Ubuntu 22.04 or 24.04, on x86_64, with a fixed public IPv4 address. Early measurements say 1 CPU core, 2 GB of memory and 20 GB of disk are enough to join communities of 5000 people; add disk for files, as much as the limits you set. The official minimum will be published later.
+- A server running Debian 12 or 13, or Ubuntu 22.04 or 24.04, on x86_64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
 - A domain name as the server name, such as `chat.example.org`. It is part of every account ID on the server and cannot be changed after installing.
 - DNS: an A record pointing the domain at the server's public IPv4 address. Add an AAAA record only if the server has IPv6; otherwise phones on IPv6 cannot connect.
 - These ports open in the firewall or the cloud provider's security group:
@@ -19,7 +19,20 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
 
   The other ports are only on the server itself (127.0.0.1) and need no opening, but no other program may use them: TCP 2080 (the ingress proxy's health check), 5432 (PostgreSQL), 8008 (Synapse), 6390 (the relay's traffic counts) and 5766 (the relay's command line).
 
-- On a server in mainland China, set up a Docker registry mirror first; otherwise the images cannot be pulled from Docker Hub.
+- The server has to reach Docker's own repository (`download.docker.com`), Docker Hub, GitHub and the npm registry. On a server in mainland China, set up a Docker registry mirror first, see [When the installation stops](#trouble).
+
+### The minimum {#minimum}
+
+**1 CPU core, 2 GB of memory and 20 GB of disk.** People on such a server can join communities of up to 5000 people and 30 channels, which is also the limit for one community. To create communities of several thousand people on the server itself, 2 cores are better.
+
+Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for data. Add more for what you expect:
+
+| What | How much disk |
+| --- | --- |
+| A full community (5000 people, 30 channels), on whichever server it was created, as long as someone on yours is in it | About 2.5 GB |
+| A channel of 5000 people on your server with 1000 messages a day | About 4 GB |
+| Files that people upload | No more than the storage limits you set |
+| The backups made before upgrades | The newest 2 are kept, each with the database and all files, so on a server with many files plan for three times their size |
 
 ## Installing {#install}
 
@@ -32,7 +45,9 @@ sudo bash install.sh --domain chat.example.org
 
 The script checks the system, memory, disk, time sync, DNS and ports; installs Docker from Docker's own repository if it is missing; creates the keys; builds the images on the server; writes the configuration, starts the services and finally checks them. The ingress proxy gets and renews the certificate from Let's Encrypt by itself, usually in less than a minute the first time.
 
-The first installation issues 5 invite codes, each good for 1 sign-up within 30 days. They are printed only this once, so write them down.
+On a fresh server all of it takes about 2 minutes, depending on the network.
+
+After the first installation the script ends by printing a sign-in link for the console and 5 invite codes, only this once. The link works once within 15 minutes: open it in a browser right away and you are signed in to [the web console](#console). Each invite code is good for 1 sign-up within 30 days, so write them down.
 
 ### Options {#options}
 
@@ -58,11 +73,42 @@ Later runs do not need these options again: the script keeps the settings of the
 
 The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option.
 
+### When the installation stops {#trouble}
+
+When the script stops, its last line says why. Once that is fixed, run the same command again: what is already done is not lost, and the keys stay the same.
+
+| What you see | What to do |
+| --- | --- |
+| The domain has no A record yet | Add it where you manage the domain and wait a few minutes. Run the script again once `getent ahostsv4 <domain>` shows the address |
+| Let's Encrypt issued no certificate | Usually the domain's A record is not this server's public address, or the firewall or the cloud provider's security group does not let TCP 80 and 443 in. The script waits a minute and asks once more by itself; if it is fixed by then, the installation goes on |
+| The answer of Let's Encrypt says too many | It was asked too often; run the script again at the time it gives. This happens after 5 failures in an hour or 5 certificates in a week for the same domain, so fix the cause first, and do not keep deleting the installation directory to start over: the certificate is in it |
+| Another program uses a port | The program is named in brackets, usually a web site or a database that is already installed. Stop it, or use another machine |
+| Another program is installing software | A server that has just started is updating itself. The script waits, for up to 15 minutes |
+| An image could not be downloaded or built | See the reason above it. Too Many Requests: Docker Hub limits downloads without an account; run the script again in a few hours, or run `docker login` first. timeout: it cannot be reached, which is common in mainland China, see below. If this happens during an upgrade, the server keeps running as before |
+| A container did not start | In `/opt/usir`, run `docker compose ps` to see which one, then `docker compose logs <name>` to see why |
+| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the installer again |
+
+In mainland China, Docker Hub and Docker's own repository often cannot be reached:
+
+- A registry mirror: put the address that your cloud provider or a mirror site gives you into `/etc/docker/daemon.json`. Create the file if it is not there; you can also write it before Docker is installed. If Docker is already installed, run `systemctl restart docker` afterwards.
+
+  ```
+  {"registry-mirrors": ["https://<address of the mirror>"]}
+  ```
+
+- Installing Docker yourself: install Docker with its compose and buildx plugins from your cloud provider's mirror, then run the script; it no longer needs Docker's own repository.
+
+Every image is fixed by the digest of its content, so Docker refuses it if a mirror hands out something else.
+
+If you ask someone for help, you can show them what the script printed: there are no keys in it. Only the sign-in link and the invite codes at the end of the first installation are not for others.
+
 ## After installing {#after}
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. Run `usir-admin link --name <your name>` on the server to get a sign-in link that works once within 15 minutes, and open it in a browser. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+
+If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. Run `sudo /opt/usir/bin/logout-all`, which ends their session too, then issue a new link. The command makes every device sign in again, which affects nobody right after installing, while there are no users yet.
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
 
@@ -143,9 +189,9 @@ It also runs at the end of every installation. It checks the certificate, the cl
 
 ## Upgrading {#upgrade}
 
-Run a newer installer again, without options. It rebuilds the images, rewrites the configuration and restarts the services; data and keys stay. To install a given version, add `--ref <tag or commit>`.
+Run a newer installer again, without options. It rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute. To install a given version, add `--ref <tag or commit>`.
 
-When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
 
 ## Backups {#backup}
 
@@ -194,7 +240,7 @@ If someone got into the server itself, do not use that machine any more, because
 cd /opt/usir && docker compose down
 ```
 
-Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
+Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
 
 ## No IP addresses kept {#ip}
 
@@ -205,3 +251,4 @@ By default the server software writes no address of anyone connecting into recor
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
 - The relay uses port 3478 only; it cannot yet be reached on port 443 or over TLS.
+- Nobody has tried it on a server in mainland China or on an arm64 server yet.

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 shared HTTP components
-  version: 0.1.0
+  version: 0.1.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -15,6 +15,13 @@ info:
     Errors use the Matrix error structure; U社 codes start with USIR_ and are registered
     in contracts/errors/. Timestamps are UTC milliseconds, binary fields are base64url
     without padding, every payload carries an integer field v starting at 1.
+
+
+    Every endpoint refuses the same requests before it looks at their fields. A body
+    that is missing, is no strict JSON (a repeated key, NaN) or is not one object: 400
+    M_NOT_JSON or M_BAD_JSON. A body over 64 KiB, unless the operation allows more: 413
+    M_TOO_LARGE. A path or query parameter that is not UTF-8 or holds U+0000: 400
+    M_INVALID_PARAM.
 servers:
   - url: /
 paths: {}

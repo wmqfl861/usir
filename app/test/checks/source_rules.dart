@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Rules for the source code of the app that the compiler does not know:
+// every text comes from the ARB files, and only the core library uses the
+// network. source_rules_test.dart applies them to lib/.
+
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/syntactic_entity.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+
+/// The violations in one file, each with its line: `path:12: ...`.
+typedef Rule = List<String> Function(String path, String source);
+
+/// Finds texts for the user that are written into the code instead of the
+/// ARB files of the feature (`l10n/`):
+///
+/// - Chinese in any string;
+/// - letters in a string that is handed to something that shows it: to
+///   [_showing], or as one of the arguments [_shown] of any call.
+///
+/// Names in the texts, such as "Google", belong into the ARB files too: a
+/// text is there as a whole. Comments, keys and codes are not texts.
+List<String> hardCodedTexts(String path, String source) {
+  final found = <String>[];
+  _parse(path, source, (unit, lineOf) {
+    unit.accept(
+      _Strings((node, text) {
+        if (_chinese.hasMatch(text)) {
+          found.add('$path:${lineOf(node)}: Chinese in the code: "$text"');
+        } else if (_letter.hasMatch(text) && _isShown(node)) {
+          found.add('$path:${lineOf(node)}: a text in the code: "$text"');
+        }
+      }),
+    );
+  });
+  return found;
+}
+
+/// Finds uses of the network. Only the core library talks to servers; it
+/// has the certificates, the proxies and the rules about what may go where.
+/// Pictures come from it as files or bytes.
+List<String> networkUses(String path, String source) {
+  final found = <String>[];
+  _parse(path, source, (unit, lineOf) {
+    for (Token? at = unit.beginToken; at != null && !at.isEof; at = at.next) {
+      final name = at.lexeme;
+      final loads =
+          _network.contains(name) ||
+          _loaders.contains(name) && at.next?.lexeme == '(' ||
+          _loaders.contains(name) &&
+              at.previous?.lexeme == '.' &&
+              _loadable.contains(at.previous?.previous?.lexeme);
+      if (loads) found.add('$path:${lineOf(at)}: $name uses the network');
+    }
+    for (final directive in unit.directives.whereType<ImportDirective>()) {
+      final uri = directive.uri.stringValue ?? '';
+      if (_networkLibraries.any(uri.startsWith)) {
+        found.add('$path:${lineOf(directive)}: $uri uses the network');
+      }
+    }
+  });
+  return found;
+}
+
+/// Finds imports of [path] that start with one of [forbidden], both given
+/// relative to `lib/`.
+List<String> importsOf(
+  String path,
+  String source, {
+  required List<String> forbidden,
+}) {
+  final found = <String>[];
+  _parse(path, source, (unit, lineOf) {
+    for (final directive in unit.directives.whereType<ImportDirective>()) {
+      final uri = directive.uri.stringValue ?? '';
+      final target = uri.startsWith('package:usir_app/')
+          ? uri.substring('package:usir_app/'.length)
+          : uri.contains(':')
+          ? null
+          : Uri.parse(path).resolve(uri).path;
+      if (target != null && forbidden.any(target.startsWith)) {
+        found.add('$path:${lineOf(directive)}: imports $target');
+      }
+    }
+  });
+  return found;
+}
+
+final _chinese = RegExp(r'\p{Script=Han}', unicode: true);
+final _letter = RegExp(r'\p{L}', unicode: true);
+
+/// Calls whose texts all go to the screen, or to a screen reader.
+const _showing = {
+  'Text',
+  'SelectableText',
+  'TextSpan',
+  'Tooltip',
+  'SectionRow',
+  'CopyRow',
+  'NoticeCard',
+  'StatusBanner',
+  'toast',
+  'tell',
+  'confirm',
+};
+
+/// Arguments that take a text to show, whatever they are given to.
+const _shown = {
+  'cancelLabel',
+  'confirmLabel',
+  'counterText',
+  'detail',
+  'errorText',
+  'footer',
+  'heading',
+  'helper',
+  'helperText',
+  'hint',
+  'hintText',
+  'intro',
+  'label',
+  'labelText',
+  'okLabel',
+  'prefixText',
+  'semanticLabel',
+  'semanticsLabel',
+  'subtitle',
+  'suffixText',
+  'text',
+  'title',
+  'tooltip',
+};
+
+/// The classes of `dart:io` and the widgets of Flutter that load something
+/// from the network.
+const _network = {
+  'HttpClient',
+  'HttpServer',
+  'InternetAddress',
+  'NetworkAssetBundle',
+  'NetworkImage',
+  'NetworkInterface',
+  'RawDatagramSocket',
+  'RawSecureServerSocket',
+  'RawSecureSocket',
+  'RawServerSocket',
+  'RawSocket',
+  'RawSynchronousSocket',
+  'SecureServerSocket',
+  'SecureSocket',
+  'ServerSocket',
+  'Socket',
+  'WebSocket',
+  'WebSocketTransformer',
+};
+
+/// Constructors of [_loadable] that load a picture from the network. The
+/// first is a common word, so it counts only where it is called, or stands
+/// behind one of those classes.
+const _loaders = {'network', 'assetNetwork', 'memoryNetwork'};
+const _loadable = {'FadeInImage', 'Image'};
+
+const _networkLibraries = [
+  'dart:html',
+  'dart:js_interop',
+  'package:dio/',
+  'package:grpc/',
+  'package:http/',
+  'package:web/',
+  'package:web_socket',
+];
+
+void _parse(
+  String path,
+  String source,
+  void Function(CompilationUnit unit, int Function(SyntacticEntity at) lineOf)
+  use,
+) {
+  final result = parseString(content: source, path: path);
+  use(result.unit, (at) => result.lineInfo.getLocation(at.offset).lineNumber);
+}
+
+/// Whether the string [node] goes to the screen: it is an argument of a
+/// call in [_showing], or one named in [_shown], perhaps as one side of a
+/// condition.
+bool _isShown(AstNode node) {
+  AstNode child = node;
+  AstNode? parent = node.parent;
+  while (parent is ConditionalExpression ||
+      parent is ParenthesizedExpression ||
+      parent is AdjacentStrings ||
+      parent is SwitchExpressionCase ||
+      parent is SwitchExpression ||
+      (parent is BinaryExpression &&
+          (parent.operator.lexeme == '??' || parent.operator.lexeme == '+'))) {
+    // The condition itself is not shown.
+    if (parent is ConditionalExpression && parent.condition == child) {
+      return false;
+    }
+    child = parent!;
+    parent = parent.parent;
+  }
+  if (parent is NamedArgument) {
+    if (_shown.contains(parent.name.lexeme)) return true;
+    parent = parent.parent;
+  }
+  if (parent is! ArgumentList) return false;
+  final call = parent.parent!.toSource();
+  final name = call
+      .substring(0, call.indexOf('('))
+      .replaceFirst(RegExp(r'^(const|new) '), '')
+      .replaceFirst(RegExp(r'<.*$'), '');
+  return _showing.contains(name);
+}
+
+/// Visits every string, a string in several pieces once per piece, without
+/// the values that go into it.
+class _Strings extends RecursiveAstVisitor<void> {
+  _Strings(this.found);
+
+  final void Function(AstNode node, String text) found;
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    if (node.parent is Directive) return;
+    found(node, node.value);
+  }
+
+  @override
+  void visitStringInterpolation(StringInterpolation node) {
+    found(
+      node,
+      node.elements.whereType<InterpolationString>().map((e) => e.value).join(),
+    );
+    super.visitStringInterpolation(node);
+  }
+}

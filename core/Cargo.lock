@@ -5063,6 +5063,7 @@ name = "usir-types"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "serde",
  "serde_json",

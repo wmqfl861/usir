@@ -2,26 +2,45 @@
 
 U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-version`（3.50.3，Dart 3.14.3），核心库 `core/usir-ffi` 经 flutter_rust_bridge 2.13.0 接入，打包时由 `rust_builder/` 里的 cargokit 从源码编译进安装包，做法见 `docs/adr/0006-three-target-build.md`。
 
-现在是一个空壳：消息、社群、我的三个底部页面，“我的”页显示核心库报告的登录状态。
+现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对。为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)。
 
 | 目录 | 内容 |
 | --- | --- |
-| `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`，交给外壳 |
-| `lib/shell/` | 外壳和三个底部页面的切换；`CoreScope` 把核心库交给下面的界面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心 |
+| `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
+| `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
+| `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心 |
+| `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
-| `test/` | 对着 Mock 核心的组件测试和截图比对（`mock_core/goldens/`，字体在 `fonts/`）；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`） |
+| `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
+| `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`checks/` 检查源码 |
 | `integration_test/` | 手机上的核心库自检和接 Mock 核心的冒烟测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
+
+## 写一个页面
+
+先看 `test/design/goldens/` 里的图，那是现有组件的样子，代码在 `test/design/components_test.dart`。
+
+- **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
+- **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
+- **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
+- **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`。
+- **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
+- **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。
+- **时间**：现在几点用 `clock.now()`，不用 `DateTime.now()`，测试才能让它停住。
+- **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、对比度和小屏幕大字体。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。
 
 ## 常用命令
 
 ```sh
 flutter pub get
+flutter run -t lib/main_mock.dart        # 在模拟器上看界面，数据是编造的
 ../tools/gen_ffi.sh                      # 改了 core/usir-ffi/src/api/ 之后重新生成绑定，一起提交
 ../tools/gen_l10n.sh                     # 改了 ARB 文件之后重新生成文案类，一起提交
 flutter test --exclude-tags host-core    # 对着 Mock 核心
+flutter test --update-goldens test/features/<功能>   # 重新画截图，只在 Linux 上，逐张看过再提交
 (cd ../core && cargo build -p usir-ffi) && flutter test --tags host-core   # 对着本机版的核心库
 flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
 flutter build ios --release --no-codesign
