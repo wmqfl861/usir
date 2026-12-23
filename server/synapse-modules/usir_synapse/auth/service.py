@@ -347,6 +347,7 @@ class AuthService:
         self.updates.setup(router, ctx.tasks)
         self.logins.register_callbacks()
         ctx.api.register_account_validity_callbacks(on_user_login=self.on_user_login)
+        ctx.api.register_password_auth_provider_callbacks(on_logged_out=self.on_logged_out)
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
@@ -438,6 +439,13 @@ class AuthService:
         await self.logouts.catch_up(user_id)
         await self.rotations.catch_up(user_id)
 
+    async def on_logged_out(self, user_id: str, device_id: str | None, access_token: str) -> None:
+        """Synapse's ``on_logged_out``: a device of the account logged out. End a pending
+        takeover whose new device it was (``takeover.py``), so the old device stops showing
+        it without waiting for the deadline. The access token is not kept."""
+        if device_id is not None:
+            await self.takeovers.device_logged_out(user_id, device_id)
+
     async def sweep(self) -> None:
         """Every part by itself: one that keeps failing must not stop the others."""
         parts: list[tuple[str, Callable[[], Awaitable[Any]]]] = [
@@ -504,31 +512,36 @@ class AuthService:
 
     # -- registration ---------------------------------------------------------------
 
-    async def check_registration(self, method: str, body: dict[str, Any]) -> str | None:
-        """Cheap checks before anything is used up; returns the invite code to take."""
+    async def admit_registration(
+        self,
+        call: Call,
+        method: str,
+        invite_given: Any,
+        challenge: Any,
+        *,
+        needs_challenge: bool = True,
+    ) -> str | None:
+        """Every rule about a new account, or its refusal; returns the invite code to take.
+
+        The proof of who registers is used up only after this, so that it can be sent again
+        with what was missing or wrong. The solved puzzle is used up here, as the last thing.
+        """
         if not self.registration_open(method):
             raise UsirError(USIR_AUTH_METHOD_DISABLED, method=method)
-        code = None
-        given = body.get("invite_code")
-        if given is not None:
-            code = await self.invites.check(given)
+        invite = None
+        if invite_given is not None:
+            invite = await self.invites.check(invite_given)
         elif self._tunable(INVITE_REQUIRED):
             raise UsirError(USIR_AUTH_INVITE_CODE_REQUIRED)
-        if body.get("challenge") is None:
+        if needs_challenge and challenge is None:
             raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
-        return code
-
-    async def admit_registration(
-        self, call: Call, method: str, body: dict[str, Any], invite: str | None
-    ) -> None:
-        """Rate limit, proof of work, invite code: what a registration spends."""
         per_hour = int(self._tunable(REGISTRATIONS_PER_HOUR))
         await self.ctx.limiter.check(
             "auth.register", call.client_address, Limit(per_second=per_hour / 3600, burst=per_hour)
         )
-        await self.pow.verify(body.get("challenge"), method, self.pow_params(method))
-        if invite is not None:
-            await self.invites.take(invite)
+        if needs_challenge:
+            await self.pow.verify(challenge, method, self.pow_params(method))
+        return invite
 
     # -- proof of work ----------------------------------------------------------------
 
@@ -769,21 +782,9 @@ class AuthService:
                 return await self.logins.issue(owner, kind=kind, new_account=False)
             # Bound, but the account was never created: an interrupted registration,
             # finished below under the same ID.
-        if not self.registration_open(kind):
-            raise UsirError(USIR_AUTH_METHOD_DISABLED, method=kind)
-        invite = None
-        if invite_given is not None:
-            invite = await self.invites.check(invite_given)
-        elif self._tunable(INVITE_REQUIRED):
-            raise UsirError(USIR_AUTH_INVITE_CODE_REQUIRED)
-        if needs_challenge and challenge is None:
-            raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
-        per_hour = int(self._tunable(REGISTRATIONS_PER_HOUR))
-        await self.ctx.limiter.check(
-            "auth.register", call.client_address, Limit(per_second=per_hour / 3600, burst=per_hour)
+        invite = await self.admit_registration(
+            call, kind, invite_given, challenge, needs_challenge=needs_challenge
         )
-        if needs_challenge:
-            await self.pow.verify(challenge, kind, self.pow_params(kind))
         await consume()
         if invite is not None:
             await self.invites.take(invite)
@@ -966,11 +967,19 @@ class AuthService:
             info = await api.get_userinfo_by_id(user_id)
             if info is not None and info.is_deactivated:
                 raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
-        invite = await self.check_registration("key", body) if registering else None
+        invite = None
+        if registering:
+            # Before the puzzle is spent on a signature that no longer counts.
+            if not await self.nonces.is_valid(keys.CHALLENGE_PURPOSE, login.challenge):
+                keys.refuse("wrong_challenge")
+            invite = await self.admit_registration(
+                call, "key", body.get("invite_code"), body.get("challenge")
+            )
         if not await self.nonces.consume(keys.CHALLENGE_PURPOSE, login.challenge):
             keys.refuse("wrong_challenge")  # unknown, used or expired
         if registering:
-            await self.admit_registration(call, "key", body, invite)
+            if invite is not None:
+                await self.invites.take(invite)
             try:
                 user_id = await api.register_user(key_localpart(public_key))
                 logger.info("registered a key identity")

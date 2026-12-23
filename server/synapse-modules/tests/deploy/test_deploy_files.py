@@ -17,15 +17,19 @@ import os
 import re
 import shutil
 import subprocess
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from synapse.api import urls
 from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, YAML_CONSTANTS, constants, functions
+from usir_synapse.common.router import Group
 from usir_synapse.community.rules import Limits
+from usir_synapse.governance.console import PATH as CONSOLE
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
@@ -217,6 +221,24 @@ def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     assert len(StreamKeyType) - 1 == len(moved)
 
 
+def test_a_restore_has_the_devices_of_others_asked_for_anew() -> None:
+    """The tables that after-restore.sql goes by, against Synapse's code: the device lists it
+    keeps, and those of them it asks for anew."""
+    from synapse.storage.databases.main import devices
+
+    sql = (DEPLOY / "postgres" / "after-restore.sql").read_text(encoding="utf-8")
+    marks = re.search(r"^INSERT INTO (\w+) \((\w+), (\w+)\)\nSELECT .*\nFROM (\w+)$", sql, re.M)
+    assert marks is not None
+    stale, user, since, kept = marks.groups()
+    store = Path(devices.__file__).read_text(encoding="utf-8")
+    assert re.search(
+        rf'table="{stale}",\s+keyvalues={{"{user}": user_id}},\s+values={{}},'
+        rf'\s+insertion_values={{"{since}": self.clock.time_msec\(\)}},',
+        store,
+    )
+    assert re.search(rf'table="{kept}",\s+column="{user}",', store)
+
+
 def baseline_config(tmp_path: Path) -> HomeServerConfig:
     """The baseline as Synapse itself reads it."""
     settings = load("dev/synapse/baseline.yaml") | {
@@ -295,6 +317,14 @@ def test_synapse_logs_no_values_of_a_database_error() -> None:
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
 CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip().startswith("#")]
+#: The rest of the server's site: nothing, or, with the website under the same name, that.
+CATCH_ALL = "import rest_{$USIR_SITE_HERE:no}"
+
+
+def addresses(name: str) -> list[str]:
+    """The patterns of a named matcher that looks at the path only."""
+    (line,) = [line for line in CADDY_LINES if line.startswith(f"@{name} path ")]
+    return line.split()[2:]
 
 
 @pytest.mark.parametrize(
@@ -308,6 +338,11 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
         "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
         "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
+        # Among what is passed on there are pages, for a login in a browser: they run no
+        # script and are of another origin than the back end.
+        "@matrix path /_matrix/*",
+        "header @matrix >Content-Security-Policy"
+        " \"sandbox; default-src 'none'; frame-ancestors 'none'\"",
         "header_up X-Usir-Client-Address {remote_host}",
         "header_up -X-Usir-Client-Address",
         "header_up -X-Forwarded-For",
@@ -317,6 +352,24 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
 )
 def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
     assert line in CADDY_LINES
+
+
+def test_no_path_gets_past_the_rules_with_dots() -> None:
+    # Caddy resolves a path before it compares it, and passes it on as it was sent.
+    rule = "@dots vars_regexp {path} "
+    dots = re.compile(next(line for line in CADDY_LINES if line.startswith(rule))[len(rule) :])
+    for path in ("/_matrix/federation/v1/send/../../../../x", "/a/..", "/..", "/../a"):
+        assert dots.search(path), path
+    for path in ("/x/a..b", "/x/@..:usir.test", "/x/...", "/x/..y", "/x/y..", "/x/./y"):
+        assert not dots.search(path), path
+    # The first of the handles of the server's site, of which only one is taken.
+    first = CADDY_LINES.index("{$USIR_DOMAIN} {")
+    while not CADDY_LINES[first].startswith("handle "):
+        first += 1
+    assert CADDY_LINES[first] == "handle @dots {"
+    refused = CADDY_LINES[first + 1 : CADDY_LINES.index("}", first)]
+    start = CADDY_LINES.index("handle @internal {")
+    assert refused == CADDY_LINES[start + 1 : CADDY_LINES.index("}", start)]
 
 
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
@@ -333,7 +386,7 @@ def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
     # tries the ways to spell a path.
     start = CADDY_LINES.index("handle @federation {")
     asks = CADDY_LINES.index("forward_auth 127.0.0.1:8008 {")
-    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {")
+    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {", start)
     assert start < asks < passes_on
     question = CADDY_LINES[asks + 1 : CADDY_LINES.index("}", asks)]
     assert question == [
@@ -343,18 +396,52 @@ def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
         "header_up -X-Forwarded-Uri",
         "import no_forwarding_headers",
     ]
-    # Before the catch-all handle, which would pass it on without asking.
-    assert passes_on < CADDY_LINES.index("handle {")
+    # Before the rest is passed on, without asking.
+    assert passes_on < CADDY_LINES.index("handle @served {")
 
 
-def test_both_ingress_proxies_have_the_same_rules_for_federation() -> None:
+def test_nothing_else_of_synapse_is_passed_on() -> None:
+    # Its web pages would have the same origin as the back end (/admin/).
+    passed_on = [*addresses("federation"), *addresses("client_address"), *addresses("served")]
+
+    def answers(path: str) -> bool:
+        return any(fnmatch(path, pattern) for pattern in passed_on)
+
+    of_synapse = {
+        value for name, value in vars(urls).items() if re.fullmatch(r"[A-Z0-9_]+_PREFIX", name)
+    }
+    unasked = {urls.STATIC_PREFIX, urls.SYNAPSE_CLIENT_API_PREFIX}
+    assert unasked < of_synapse
+    assert {prefix for prefix in of_synapse if answers(f"{prefix}/x")} == of_synapse - unasked
+    modules = [*(f"{group.value}/x" for group in Group), CONSOLE, f"{CONSOLE}/assets/index.js"]
+    for path in (*modules, "/.well-known/matrix/client", "/.well-known/matrix/server"):
+        assert answers(path), path
+    for path in ("/", "/health", "/_synapse/admin/v1/users", "/_synapse/mas/x", "/_matrix/x"):
+        assert not answers(path), path
+    # Nothing comes after it but what the website has, or no website.
+    assert CADDY_LINES.index("handle @served {") < CADDY_LINES.index(CATCH_ALL)
+    start = CADDY_LINES.index("(rest_no) {")
+    refused = CADDY_LINES.index("handle @internal {")
+    assert CADDY_LINES[start + 1] == "handle {"
+    assert CADDY_LINES[start + 2 : start + 4] == CADDY_LINES[refused + 1 : refused + 3]
+
+
+def test_both_ingress_proxies_have_the_same_rules() -> None:
     dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
     dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
 
-    def rules(text: str) -> str:
-        return text[text.index("\t@internal path ") : text.index("\t@client_address path ")]
+    def rules(text: str, start: str, end: str) -> str:
+        return text[text.index(start) : text.index(end)]
 
-    assert rules(dev) == rules(CADDYFILE)
+    for part in (
+        ("\t# Every rule below ", "\t# Federation goes to port 443."),
+        ("\t@internal path ", "\t@client_address path "),
+        ("\t# Synapse has web pages of its own. ", "\thandle @served {"),
+    ):
+        assert rules(dev, *part) == rules(CADDYFILE, *part)
+    # Here without a website.
+    nothing = CADDYFILE[CADDYFILE.index("(rest_no) {\n") :].split("\n")[1:5]
+    assert dev.endswith("\n".join(["", *nothing, "}", ""]))
 
 
 def test_the_proxy_answers_the_server_well_known_itself() -> None:
@@ -366,8 +453,8 @@ def test_the_proxy_answers_the_server_well_known_itself() -> None:
         "header Content-Type application/json",
         'respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200',
     ]
-    # Before the catch-all handle that passes everything else on.
-    assert start < CADDY_LINES.index("handle {")
+    # Before the rest of /.well-known/matrix/ is passed on.
+    assert start < CADDY_LINES.index("handle @served {")
 
 
 TURN = {

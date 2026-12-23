@@ -3,18 +3,19 @@
 
 A server tells another one about the new devices of its users only while they share a room
 with someone there, and every server deletes rooms in its own time: the channels of a
-dissolved community go from the community's server within minutes, from the others within
-an hour. Someone who gets a new phone in between is not reported to a server that still
-has the room and takes its list of their devices for current. When the room goes there as
-well, Synapse throws such a list away, but not while the two share another room: with a
-DM started in that hour the old list stays, and nothing sent to the new phone can be read
-on it.
+dissolved community go ten to twenty minutes after the server learned of the end, which
+one that was off may do days later. Someone who gets a new phone in between is not
+reported to a server that still has the room and takes its list of their devices for
+current. When the room goes there as well, Synapse throws such a list away, but not while
+the two share another room: with a DM started in that time, or a community that both came
+into, the old list stays, and nothing sent to the new phone can be read on it.
 
-So the rules of DMs have the list asked for anew when two people meet (dm/rules.py). The
-channels of a community do not: a join would have this server ask for up to thousands of
-members one by one. Whoever got the new phone in that hour and joined a new community with
-the same people in it cannot read what they write in its channels until they write
-something themselves: Synapse asks anew when a message comes from a device it does not know.
+So the list is asked for anew when two people meet: in a DM (dm/rules.py), and when somebody
+of another server comes into the space of a community (community/callbacks.py). It is not for
+those who are in the community already when the first user of this server comes: that would
+be up to thousands of questions, one by one. Whoever of them got the new phone in that time
+cannot read what this server's users write in the channels until they write something
+themselves: Synapse asks anew when a message comes from a device it does not know.
 """
 
 from __future__ import annotations

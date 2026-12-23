@@ -10,16 +10,14 @@ import '../support/fake_system.dart';
 
 /// The app showing [pages], each on a secret screen on top of the one
 /// before.
-Widget _app(FakeSystem system, List<String> pages) => SystemScope(
+Widget _app(FakeSystem system, List<String> pages) => _show(system, [
+  for (final page in pages)
+    SecretScreen(key: ValueKey(page), child: Text(page)),
+]);
+
+Widget _show(FakeSystem system, List<Widget> pages) => SystemScope(
   system: system,
-  child: MaterialApp(
-    home: Stack(
-      children: [
-        for (final page in pages)
-          SecretScreen(key: ValueKey(page), child: Text(page)),
-      ],
-    ),
-  ),
+  child: MaterialApp(home: Stack(children: pages)),
 );
 
 void main() {
@@ -52,5 +50,26 @@ void main() {
     await tester.pumpWidget(_app(system, []));
     await tester.pump();
     expect(system.screenHidden, isFalse);
+  });
+
+  testWidgets('the screen stays on until the last long task is over', (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    Future<void> show(List<String> tasks) => tester.pumpWidget(
+      _show(system, [
+        for (final task in tasks)
+          KeepScreenOn(key: ValueKey(task), child: Text(task)),
+      ]),
+    );
+    expect(system.screenStaysOn, isFalse);
+    await show(['export']);
+    expect(find.text('export'), findsOneWidget);
+    expect(system.screenStaysOn, isTrue);
+    await show(['export', 'move']);
+    await show(['move']);
+    expect(system.screenStaysOn, isTrue);
+    await show([]);
+    expect(system.screenStaysOn, isFalse);
   });
 }

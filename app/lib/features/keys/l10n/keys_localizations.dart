@@ -582,12 +582,6 @@ abstract class KeysLocalizations {
   /// **'选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。'**
   String get keysFileLogInIntro;
 
-  /// Button: opens the file with the password
-  ///
-  /// In zh, this message translates to:
-  /// **'打开'**
-  String get keysFileOpen;
-
   /// Heading of the page that shows whose account a file is of
   ///
   /// In zh, this message translates to:
@@ -675,19 +669,19 @@ abstract class KeysLocalizations {
   /// The user’s backup is of a key that the account has replaced.
   ///
   /// In zh, this message translates to:
-  /// **'这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。'**
+  /// **'这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份。'**
   String get keysBackupEarlier;
 
   /// The 12 words are right and belong to another account.
   ///
   /// In zh, this message translates to:
-  /// **'这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。'**
+  /// **'这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。'**
   String get keysBackupOtherWords;
 
   /// The key file opens and belongs to another account.
   ///
   /// In zh, this message translates to:
-  /// **'这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。'**
+  /// **'这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。'**
   String get keysBackupOtherFile;
 
   /// Warning on the page where the user enters their 12 words to check them
@@ -1049,6 +1043,12 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'换到一半'**
   String get keysReplaceRowHalf;
+
+  /// After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key.
+  ///
+  /// In zh, this message translates to:
+  /// **'对的那一份找不到了，就在这台手机上再存一份密钥文件。'**
+  String get keysBackupSaveAnother;
 }
 
 class _KeysLocalizationsDelegate

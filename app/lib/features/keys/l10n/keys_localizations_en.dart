@@ -307,9 +307,6 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'Choose the key file that you saved and enter its password. A backup file of a key identity works, too.';
 
   @override
-  String get keysFileOpen => 'Open';
-
-  @override
   String get keysFileAccountHeading => 'Log in to this account?';
 
   @override
@@ -359,15 +356,15 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysBackupEarlier =>
-      'This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key, or save another key file on this phone.';
+      'This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key.';
 
   @override
   String get keysBackupOtherWords =>
-      'These 12 words belong to another key identity and don’t open this account. Check them once more. If you can’t find the right ones, save another key file on this phone.';
+      'These 12 words belong to another key identity and don’t open this account. Check them once more.';
 
   @override
   String get keysBackupOtherFile =>
-      'This file holds the key of another key identity and doesn’t open this account. Choose another file. If you can’t find the right one, save another one on this phone.';
+      'This file holds the key of another key identity and doesn’t open this account. Choose another file.';
 
   @override
   String get keysCheckWallet =>
@@ -572,4 +569,8 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplaceRowHalf => 'Half done';
+
+  @override
+  String get keysBackupSaveAnother =>
+      'If you can’t find the right one, save another key file on this phone.';
 }

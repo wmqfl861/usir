@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::matrix::RoomEvent;
-use usir_types::{EventId, RoomId, Timestamp, UserId};
+use usir_types::{EventId, RoomCreation, RoomId, Timestamp, UserId};
 
 use crate::events::{
     self, Blocked, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinMode, JoinUndone, Listing, Mute,
@@ -141,9 +141,9 @@ pub struct SpaceState {
     pub join_question: Option<String>,
     /// `m.room.member`, by user.
     pub members: BTreeMap<UserId, SpaceMember>,
-    /// The service account: the creator of the community's rooms. `None`
-    /// until this device has read the space, which it can once the account
-    /// is in.
+    /// The service account: the creator of the community's rooms, as the ID
+    /// of the space proves it ([`Self::created`]). `None` until this device
+    /// has read the space, which it can once the account is in.
     pub service: Option<UserId>,
     /// The name, the picture, the description and the settings are what came
     /// with an invitation or an application ([`Self::show`]), not what the
@@ -151,22 +151,10 @@ pub struct SpaceState {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
     /// This device saw the community ask for approval or an invitation: in
-    /// its settings, or by a knock on its space. See [`Self::encrypted`].
+    /// its settings, or by a knock on its space; or one of its rooms was
+    /// created when it did. See [`Self::encrypted`].
     #[serde(default)]
     pub seen_encrypted: bool,
-    /// Rooms the status listed as channels before; it may list some of them
-    /// again now. See [`Self::had_channel`].
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub past_channels: BTreeSet<RoomId>,
-    /// Channels that this device once knew the service account to have
-    /// created. Who created a room never changes: that a server says
-    /// otherwise later is no reason to [`Self::disown`] one of them.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub confirmed: BTreeSet<RoomId>,
-    /// Rooms that are not the community's although its status lists them;
-    /// see [`Self::disown`]. Not kept: this device finds out again.
-    #[serde(skip)]
-    pub foreign: BTreeSet<RoomId>,
 }
 
 fn membership(content: &Value) -> Option<Membership> {
@@ -201,14 +189,9 @@ impl StateEntry {
 
 impl SpaceState {
     /// Reads the space from its state events; events that do not parse are
-    /// left out. `service`: the community server's service account, which
-    /// creates every room of the community; without it, the sender of
-    /// `m.room.create`.
-    pub fn from_entries(entries: impl IntoIterator<Item = StateEntry>, service: Option<UserId>) -> Self {
-        let mut space = Self {
-            service,
-            ..Self::default()
-        };
+    /// left out, and so is who created it ([`Self::created`]).
+    pub fn from_entries(entries: impl IntoIterator<Item = StateEntry>) -> Self {
+        let mut space = Self::default();
         for entry in entries {
             space.apply(&entry);
         }
@@ -221,11 +204,6 @@ impl SpaceState {
     pub fn apply(&mut self, entry: &StateEntry) {
         let c = &entry.content;
         match entry.event_type.as_str() {
-            "m.room.create" => {
-                if self.service.is_none() {
-                    self.service = Some(entry.sender.clone());
-                }
-            }
             "m.room.name" => self.name = c.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
             "m.room.avatar" => self.avatar = c.get("url").and_then(Value::as_str).map(ToOwned::to_owned),
             // Matrix has no way to take a topic away but an empty one.
@@ -276,12 +254,7 @@ impl SpaceState {
             }
             events::ROLES => self.admins = events::parse_roles(c).unwrap_or_default(),
             events::CHANNELS => self.channels = events::parse_channels(c).unwrap_or_default(),
-            events::STATUS => {
-                let before = std::mem::replace(&mut self.status, events::parse_status(c));
-                self.past_channels
-                    .extend(before.into_iter().flat_map(|s| s.channels.into_values()));
-                self.strike_foreign();
-            }
+            events::STATUS => self.status = events::parse_status(c),
             events::MUTE => {
                 let target = events::mute_target(&entry.state_key);
                 match events::parse_mute(c) {
@@ -340,7 +313,7 @@ impl SpaceState {
     /// may have made it up, so it is only to show until the account is in
     /// ([`Self::enter`]).
     pub fn show(&mut self, came_along: impl IntoIterator<Item = StateEntry>) {
-        let shown = Self::from_entries(came_along, None);
+        let shown = Self::from_entries(came_along);
         self.name = shown.name;
         self.avatar = shown.avatar;
         self.description = shown.description;
@@ -356,12 +329,19 @@ impl SpaceState {
         }
     }
 
+    /// The space was created as `creation` says, which its ID proves: by the
+    /// service account, and for good encrypted if it was by then.
+    pub fn created(&mut self, creation: &RoomCreation) {
+        self.service = Some(creation.creator.clone());
+        let origin = events::parse_origin(&creation.content);
+        self.seen_encrypted |= origin.is_some_and(|origin| origin.encrypted);
+    }
+
     /// Takes the state read anew in place of this one. What this device
-    /// saw of the encryption stays, whatever the server shows now: that the
-    /// community is encrypted, and which rooms were its channels. So does
-    /// which rooms are certainly its own, and which are not, and since when
-    /// the members are in: the state has only the last event of each, which
-    /// may be about another name.
+    /// knows for good stays, whatever the server shows now: who created the
+    /// space, and that the community is encrypted. So does since when the
+    /// members are in: the state has only the last event of each, which may
+    /// be about another name.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
         for (user, member) in &mut self.members {
@@ -371,35 +351,23 @@ impl SpaceState {
             });
             member.since = earlier(member.since, was_in.and_then(|old| old.since));
         }
+        self.service = self.service.take().or(old.service.clone());
         self.seen_encrypted |= old.encrypted();
-        self.past_channels.extend(old.past_channels);
-        self.past_channels
-            .extend(old.status.into_iter().flat_map(|s| s.channels.into_values()));
-        self.confirmed.extend(old.confirmed);
-        self.foreign.extend(old.foreign);
-        self.strike_foreign();
     }
 
-    /// `room` is not the community's, whatever its status says now or
-    /// later: another account created it than the space. It no longer
-    /// counts as a channel, nor as one the community had.
-    pub fn disown(&mut self, room: &RoomId) {
-        self.foreign.insert(room.clone());
-        self.strike_foreign();
-    }
-
-    fn strike_foreign(&mut self) {
-        if let Some(status) = &mut self.status {
-            status.channels.retain(|_, room| !self.foreign.contains(room));
-        }
-        self.past_channels.retain(|room| !self.foreign.contains(room));
-    }
-
-    /// Whether the status lists `room` as a channel, or did since this
-    /// device follows the community.
-    pub fn had_channel(&self, room: &RoomId) -> bool {
+    /// Whether the status lists `room` as a channel.
+    pub fn lists(&self, room: &RoomId) -> bool {
         let mut listed = self.status.iter().flat_map(|s| s.channels.values());
-        self.past_channels.contains(room) || listed.any(|r| r == room)
+        listed.any(|r| r == room)
+    }
+
+    /// The room of the first channel of this kind: of the announcements and
+    /// the group files there is one each. `None` while the community's server
+    /// has not created it.
+    pub fn channel_of_kind(&self, kind: ChannelKind) -> Option<&RoomId> {
+        let rooms = &self.status.as_ref()?.channels;
+        let channel = self.channels.iter().find(|c| c.kind == kind)?;
+        rooms.get(&channel.key)
     }
 
     /// The membership of `user` in the space, if it has one.
@@ -426,9 +394,9 @@ impl SpaceState {
     }
 
     /// Whether the channels are end-to-end encrypted: the community asks for
-    /// approval or an invitation, or did when this device looked before. It
-    /// cannot go back to open joining (R09-11), so a server that says it did
-    /// is not believed.
+    /// approval or an invitation, or did when this device looked before or
+    /// when one of its rooms was created. It cannot go back to open joining
+    /// (R09-11), so a server that says it did is not believed.
     pub fn encrypted(&self) -> bool {
         self.seen_encrypted || self.settings.as_ref().is_some_and(|s| s.join_mode.encrypted())
     }
@@ -715,7 +683,8 @@ pub struct CommunityView {
     pub unread: u32,
     /// What the user may do now.
     pub actions: Vec<Action>,
-    /// Admins: applications waiting for review.
+    /// Admins: applications waiting for review, as many as [`applications`]
+    /// lists.
     pub applications: u32,
     /// Hints.
     pub hints: Vec<Hint>,
@@ -927,15 +896,8 @@ pub fn compute(
     if let Some(until) = muted_until {
         hints.push(Hint::Muted { until });
     }
-    let applications = if is_member && role.is_admin() {
-        u32::try_from(
-            space
-                .members
-                .values()
-                .filter(|m| m.membership == Membership::Knock)
-                .count(),
-        )
-        .unwrap_or(u32::MAX)
+    let applications = if actions.contains(&Action::ReviewApplications) {
+        u32::try_from(applicants(space).count()).unwrap_or(u32::MAX)
     } else {
         0
     };
@@ -1014,6 +976,32 @@ pub struct MemberEntry {
     /// What the viewer may do to this member; to one who is invited, only
     /// take the invitation back ([`MemberAction::Remove`]) or ban.
     pub actions: Vec<MemberAction>,
+}
+
+/// Who sent a message in a channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sender {
+    /// An opaque handle of the account, as in [`MemberEntry::handle`].
+    pub handle: String,
+    /// The nickname in this community. For somebody who is out, the one they
+    /// left with, if this device knows it.
+    pub display_name: Option<String>,
+    /// The picture in this community.
+    pub avatar: Option<String>,
+    /// The role; `None` for somebody who is not in the community (any more).
+    pub role: Option<Role>,
+}
+
+/// `user` as the sender of a message, whom `handle` stands for.
+pub fn sender(space: &SpaceState, user: &UserId, handle: String) -> Sender {
+    let known = space.members.get(user);
+    let is_in = known.is_some_and(|m| m.membership == Membership::Join);
+    Sender {
+        handle,
+        display_name: known.and_then(|m| m.display_name.clone()),
+        avatar: known.and_then(|m| m.avatar.clone()),
+        role: is_in.then(|| space.role_of(user)),
+    }
 }
 
 /// The members of the community as `viewer` may see them, the owner first,
@@ -1139,6 +1127,14 @@ pub struct Application {
     pub since: Option<Timestamp>,
 }
 
+/// Whoever knocked and has no answer yet. They stay there when the owner
+/// changes how people join, and nobody can approve them until the community
+/// asks for approval again.
+fn applicants(space: &SpaceState) -> impl Iterator<Item = (&UserId, &SpaceMember)> {
+    let members = space.members.iter();
+    members.filter(|(_, m)| m.membership == Membership::Knock)
+}
+
 /// The applications `viewer` may review, the oldest first: for the owner
 /// and admins of a community that asks for approval, while it is not
 /// dissolved.
@@ -1155,10 +1151,7 @@ pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
     if !reviewer {
         return Vec::new();
     }
-    let mut out: Vec<Application> = space
-        .members
-        .iter()
-        .filter(|(_, m)| m.membership == Membership::Knock)
+    let mut out: Vec<Application> = applicants(space)
         .map(|(user, m)| Application {
             user_id: user.clone(),
             display_name: m.display_name.clone(),
@@ -1322,7 +1315,10 @@ mod tests {
     }
 
     fn space_of(w: &World) -> SpaceState {
-        SpaceState::from_entries(w.entries.clone(), Some(w.service.clone()))
+        SpaceState {
+            service: Some(w.service.clone()),
+            ..SpaceState::from_entries(w.entries.clone())
+        }
     }
 
     fn reference() -> CommunityRef {
@@ -1418,7 +1414,7 @@ mod tests {
             (at(90, "join"), 90),
             (at(95, "join"), 90),
         ] {
-            space.replace(SpaceState::from_entries([event], None));
+            space.replace(SpaceState::from_entries([event]));
             assert_eq!(since(&space), Some(expected));
         }
         let unknown = StateEntry {
@@ -1429,65 +1425,44 @@ mod tests {
         assert_eq!(since(&space), Some(90));
     }
 
+    /// Whatever the server shows of the space later, and when it is read anew.
     #[test]
-    fn a_channel_no_longer_listed_is_not_forgotten() {
-        let service = user("usir-service");
-        let status = |channels: serde_json::Value| {
-            entry(
-                events::STATUS,
-                "",
-                &service,
-                json!({ "v": 1, "processed_event_id": "$p", "channels": channels, "rejected": [],
-                        "pending_invites": [], "pending_total": 0 }),
-            )
+    fn what_the_space_was_created_as_holds_for_good() {
+        let w = world("open", true);
+        let creation = |origin: serde_json::Value| RoomCreation {
+            creator: w.service.clone(),
+            content: json!({ "room_version": "12", events::ORIGIN_FIELD: origin }),
         };
-        let had = |space: &SpaceState| ["!a", "!b", "!c"].map(|room| space.had_channel(&RoomId::new(room)));
+        for (origin, encrypted) in [
+            (json!({ "v": 1, "encrypted": true }), true),
+            (json!({ "v": 1, "encrypted": false }), false),
+            (json!({ "v": 1 }), false),
+        ] {
+            let mut space = SpaceState::from_entries(w.entries.clone());
+            assert_eq!(space.service, None);
+            space.created(&creation(origin));
+            for _ in 0..2 {
+                assert_eq!(space.service, Some(w.service.clone()));
+                assert_eq!((space.encrypted(), space.unencrypted()), (encrypted, !encrypted));
+                space.replace(SpaceState::from_entries(w.entries.clone()));
+            }
+        }
 
-        let mut space = SpaceState::default();
-        assert_eq!(had(&space), [false; 3]);
-        space.apply(&status(json!({ "a": "!a" })));
-        assert_eq!(had(&space), [true, false, false]);
-        space.apply(&status(json!({ "b": "!b" })));
-        assert_eq!(had(&space), [true, true, false]);
-
-        // Nor when the space is read anew, or its status cannot be read.
-        space.replace(SpaceState::from_entries([status(json!({ "c": "!c" }))], None));
-        assert_eq!(had(&space), [true; 3]);
-        space.apply(&entry(events::STATUS, "", &service, json!({})));
-        assert_eq!(space.status, None);
-        assert_eq!(had(&space), [true; 3]);
-        space.replace(SpaceState::default());
-        assert_eq!(had(&space), [true; 3]);
+        // It may have become encrypted since: only then can anyone knock.
+        let mut entries = w.entries.clone();
+        let knock = json!({ "membership": "knock" });
+        entries.push(entry("m.room.member", w.bob.as_str(), &w.bob, knock));
+        let mut space = SpaceState::from_entries(entries);
+        space.created(&creation(json!({ "v": 1, "encrypted": false })));
+        assert!(space.encrypted());
     }
 
-    /// Whatever the status says afterwards, and when the space is read anew.
     #[test]
-    fn a_disowned_room_is_no_channel_again() {
-        let service = user("usir-service");
-        let status = |channels: serde_json::Value| {
-            entry(
-                events::STATUS,
-                "",
-                &service,
-                json!({ "v": 1, "processed_event_id": "$p", "channels": channels, "rejected": [],
-                        "pending_invites": [], "pending_total": 0 }),
-            )
-        };
-        let (own, other) = (RoomId::new("!own"), RoomId::new("!other"));
-        let both = || status(json!({ "a": own, "b": other }));
-        let mut space = SpaceState::from_entries([both(), both()], None);
-        assert!(space.had_channel(&own) && space.had_channel(&other));
-        space.disown(&other);
-        for _ in 0..2 {
-            assert!(space.had_channel(&own) && !space.had_channel(&other));
-            assert_eq!(space.status.as_ref().unwrap().rooms(), BTreeSet::from([&own]));
-            space.apply(&both());
-        }
-        space.replace(SpaceState::from_entries([both()], None));
-        assert!(space.had_channel(&own) && !space.had_channel(&other));
-        // The archive does not keep it: after a restart the device asks again.
-        let kept: SpaceState = serde_json::from_value(serde_json::to_value(&space).unwrap()).unwrap();
-        assert!(kept.foreign.is_empty() && !kept.had_channel(&other));
+    fn the_status_lists_the_channels() {
+        let mut space = space_of(&world("open", true));
+        assert!(space.lists(&RoomId::new("!g")) && !space.lists(&RoomId::new("!x")));
+        space.status = None;
+        assert!(!space.lists(&RoomId::new("!g")));
     }
 
     #[test]
@@ -1565,6 +1540,27 @@ mod tests {
         assert_eq!(admin_view.applications, 1);
         assert!(admin_view.actions.contains(&Action::CompleteInvites));
         assert!(admin_view.actions.contains(&Action::ReviewApplications));
+    }
+
+    /// The owner stops taking applications while one is open: it is counted
+    /// where it can be reviewed, as the list has it.
+    #[test]
+    fn applications_count_only_where_they_can_be_reviewed() {
+        for (join_mode, waiting) in [("approval", 1), ("invite", 0), ("open", 0)] {
+            let mut w = world(join_mode, true);
+            w.entries.push(member(&w.bob, &w.bob, "knock"));
+            let mut space = space_of(&w);
+            let count = |space: &SpaceState, viewer: &UserId| {
+                let view = compute(&reference(), space, viewer, &BTreeMap::new(), &context());
+                assert_eq!(view.applications as usize, applications(space, viewer).len());
+                view.applications
+            };
+            assert_eq!(count(&space, &w.owner), waiting, "{join_mode}");
+            assert_eq!(count(&space, &w.admin), waiting, "{join_mode}");
+            assert_eq!(count(&space, &w.alice), 0, "{join_mode}");
+            space.dissolved = Some(Timestamp::from_millis(9_000));
+            assert_eq!(count(&space, &w.owner), 0, "{join_mode}, dissolved");
+        }
     }
 
     #[test]
@@ -1975,7 +1971,7 @@ mod tests {
         // A lifted mute (empty content) is gone.
         w.entries
             .push(entry(events::MUTE, events::mute_state_key(&alice), &admin, json!({})));
-        assert_eq!(SpaceState::from_entries(w.entries.clone(), None).mutes.len(), 1);
+        assert_eq!(SpaceState::from_entries(w.entries.clone()).mutes.len(), 1);
     }
 
     #[test]

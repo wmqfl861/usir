@@ -2516,11 +2516,11 @@ return file(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String text,  List<Mention> mentions)?  text,TResult Function( String path,  bool original)?  image,TResult Function( String path,  int durationMs,  Uint8List waveform)?  voice,TResult Function( String path,  String name)?  file,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String text,  List<Mention> mentions)?  text,TResult Function( String path,  bool original,  String? name)?  image,TResult Function( String path,  int durationMs,  Uint8List waveform)?  voice,TResult Function( String path,  String name)?  file,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case NewContent_Text() when text != null:
 return text(_that.text,_that.mentions);case NewContent_Image() when image != null:
-return image(_that.path,_that.original);case NewContent_Voice() when voice != null:
+return image(_that.path,_that.original,_that.name);case NewContent_Voice() when voice != null:
 return voice(_that.path,_that.durationMs,_that.waveform);case NewContent_File() when file != null:
 return file(_that.path,_that.name);case _:
   return orElse();
@@ -2540,11 +2540,11 @@ return file(_that.path,_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String text,  List<Mention> mentions)  text,required TResult Function( String path,  bool original)  image,required TResult Function( String path,  int durationMs,  Uint8List waveform)  voice,required TResult Function( String path,  String name)  file,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String text,  List<Mention> mentions)  text,required TResult Function( String path,  bool original,  String? name)  image,required TResult Function( String path,  int durationMs,  Uint8List waveform)  voice,required TResult Function( String path,  String name)  file,}) {final _that = this;
 switch (_that) {
 case NewContent_Text():
 return text(_that.text,_that.mentions);case NewContent_Image():
-return image(_that.path,_that.original);case NewContent_Voice():
+return image(_that.path,_that.original,_that.name);case NewContent_Voice():
 return voice(_that.path,_that.durationMs,_that.waveform);case NewContent_File():
 return file(_that.path,_that.name);}
 }
@@ -2560,11 +2560,11 @@ return file(_that.path,_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String text,  List<Mention> mentions)?  text,TResult? Function( String path,  bool original)?  image,TResult? Function( String path,  int durationMs,  Uint8List waveform)?  voice,TResult? Function( String path,  String name)?  file,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String text,  List<Mention> mentions)?  text,TResult? Function( String path,  bool original,  String? name)?  image,TResult? Function( String path,  int durationMs,  Uint8List waveform)?  voice,TResult? Function( String path,  String name)?  file,}) {final _that = this;
 switch (_that) {
 case NewContent_Text() when text != null:
 return text(_that.text,_that.mentions);case NewContent_Image() when image != null:
-return image(_that.path,_that.original);case NewContent_Voice() when voice != null:
+return image(_that.path,_that.original,_that.name);case NewContent_Voice() when voice != null:
 return voice(_that.path,_that.durationMs,_that.waveform);case NewContent_File() when file != null:
 return file(_that.path,_that.name);case _:
   return null;
@@ -2660,7 +2660,7 @@ as List<Mention>,
 
 
 class NewContent_Image extends NewContent {
-  const NewContent_Image({required this.path, required this.original}): super._();
+  const NewContent_Image({required this.path, required this.original, this.name}): super._();
   
 
 /// The copy: a JPEG, PNG, WebP or GIF file. The core library cannot
@@ -2670,6 +2670,13 @@ class NewContent_Image extends NewContent {
 /// Send the original instead of a smaller version. Where the picture
 /// was taken and with what is taken out either way.
  final  bool original;
+/// The name that the other side sees, as in [`NewContent::File`]:
+/// for a picture that people look for by its name, such as one among
+/// the group files. With `original` it stays as it is; a smaller
+/// version can be in another format, and the name then ends in that
+/// one's. `None` in a chat for a picture from the photo library:
+/// the name there often says when it was taken.
+ final  String? name;
 
 /// Create a copy of NewContent
 /// with the given fields replaced by the non-null parameter values.
@@ -2681,18 +2688,18 @@ $NewContent_ImageCopyWith<NewContent_Image> get copyWith => _$NewContent_ImageCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NewContent_Image&&(identical(other.path, path) || other.path == path)&&(identical(other.original, original) || other.original == original));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NewContent_Image&&(identical(other.path, path) || other.path == path)&&(identical(other.original, original) || other.original == original)&&(identical(other.name, name) || other.name == name));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,path,original);
+    return Object.hash(runtimeType,path,original,name);
 }
 
 @override
 String toString() {
-    return 'NewContent.image(path: $path, original: $original)';
+    return 'NewContent.image(path: $path, original: $original, name: $name)';
 }
 
 
@@ -2703,7 +2710,7 @@ abstract mixin class $NewContent_ImageCopyWith<$Res> implements $NewContentCopyW
   factory $NewContent_ImageCopyWith(NewContent_Image value, $Res Function(NewContent_Image) _then) = _$NewContent_ImageCopyWithImpl;
 @useResult
 $Res call({
- String path, bool original
+ String path, bool original, String? name
 });
 
 
@@ -2720,11 +2727,12 @@ class _$NewContent_ImageCopyWithImpl<$Res>
 
 /// Create a copy of NewContent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? original = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? original = null,Object? name = freezed,}) {
   return _then(NewContent_Image(
 path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
 as String,original: null == original ? _self.original : original // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -2816,7 +2824,7 @@ class NewContent_File extends NewContent {
 
 /// The copy.
  final  String path;
-/// The name that the other side sees.
+/// The name that the other side sees ([`AttachmentInfo::name`]).
  final  String name;
 
 /// Create a copy of NewContent

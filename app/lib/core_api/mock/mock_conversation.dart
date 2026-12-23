@@ -77,6 +77,10 @@ class MockConversation with MockOpaque implements Conversation {
   /// the user sends once more, and one that may go through the server.
   void Function(String messageId)? onSend;
 
+  /// Called after every change of [items], for what a community lists of its
+  /// channels.
+  void Function()? onChanged;
+
   /// What [send] fails with, for example because the phone has no space
   /// left; `null` to take messages in.
   UsirError? refusal;
@@ -562,6 +566,7 @@ class MockConversation with MockOpaque implements Conversation {
     for (final window in [..._windows]) {
       window._flush();
     }
+    onChanged?.call();
   }
 
   void _insert(int index, TimelineItem item) {
@@ -683,8 +688,8 @@ class MockConversation with MockOpaque implements Conversation {
     const leaving = AttachmentState.transferring();
     return switch (content) {
       NewContent_Text(:final text, :final mentions) => _textOf(text, mentions),
-      NewContent_Image(:final path) => MessageContent.image(
-        file: AttachmentInfo(name: _nameIn(path), state: leaving),
+      NewContent_Image(:final name) => MessageContent.image(
+        file: AttachmentInfo(name: name, state: leaving),
       ),
       NewContent_Voice(:final path, :final durationMs, :final waveform) =>
         MessageContent.voice(

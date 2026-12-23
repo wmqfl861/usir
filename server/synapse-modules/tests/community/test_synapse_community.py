@@ -14,6 +14,7 @@ import hashlib
 import time
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -35,6 +36,9 @@ from wp2_synapse import (
     status_of,
     wait_for,
 )
+
+from usir_synapse.community import events as ev
+from usir_synapse.community import plan, rules
 
 pytestmark = pytest.mark.integration
 
@@ -76,6 +80,29 @@ def test_a_new_community_has_its_space_and_three_channels(synapse: Synapse) -> N
     general = owner.state(channels["general"])
     assert general[("m.room.retention", "")]["content"] == {"max_lifetime": 90 * 86_400_000}
     assert ("m.room.retention", "") not in owner.state(channels["announcements"])
+
+
+def test_a_creation_that_is_sent_again_makes_one_community(synapse: Synapse) -> None:
+    """The connection breaks before the answer comes, and the app sends the request again,
+    here while the first one may still be under way."""
+    owner = login(synapse, "impatient")
+    body = {"v": 1, "name": "断线", "join_mode": "approval", "request_id": "3f6c0e8a-1"}
+
+    def send() -> tuple[int, Any]:
+        return owner.call("POST", "/_usir/client/v1/communities", body)
+
+    with ThreadPoolExecutor(4) as pool:
+        answers = [sent.result() for sent in [pool.submit(send) for _ in range(4)]]
+    for status, answer in answers:
+        assert status == 200 or (status, answer["retry_after_ms"]) == (429, 2000), answer
+    status, last = send()
+    assert status == 200, last
+    assert {answer["space_id"] for status, answer in answers if status == 200} == {last["space_id"]}
+    rooms = wait_for(
+        "the space and its three channels",
+        lambda: rooms if len(rooms := owner.joined_rooms()) >= 4 else None,
+    )
+    assert len(rooms) == 4 and last["space_id"] in rooms
 
 
 def room_id_from(create: dict[str, Any]) -> str:
@@ -279,6 +306,7 @@ def test_server_info_names_the_community_limits(synapse: Synapse) -> None:
         "joined_communities": 200,
         "members": 5000,
         "channels": 30,
+        "muted_members": 200,
     }
     assert info["retention"] == {
         "community_days_default": 90,
@@ -317,6 +345,33 @@ def test_what_a_limit_on_joining_refuses_fails_with_its_code(
         created = reader.call("POST", "/_usir/client/v1/communities", body)
         assert refused(created) == ("joined_communities", 2)
         assert module_errors(srv) == []
+
+
+def test_synapse_takes_the_levels_of_a_channel_with_as_many_muted_as_fit(
+    synapse: Synapse,
+) -> None:
+    """Every channel lists who is muted in one event, and Matrix allows an event 64 KiB:
+    ``rules.LEVELS_BYTES`` leaves enough of them for the rest of it."""
+    creator = login(synapse, "chair")
+    status, body = creator.call("POST", "/_matrix/client/v3/createRoom", {"room_version": "12"})
+    assert status == 200, body
+    room_id = body["room_id"]
+    now = int(time.time() * 1000)
+    longest = [f"@{n:0{254 - len(SERVER_NAME) - 1}d}:{SERVER_NAME}" for n in range(300)]
+    desired = rules.Desired(
+        # Not the room's creator, whom power levels must not list.
+        settings=ev.Settings(longest[0], "open", 90, True, "all"),
+        mutes={user: ev.Mute(now + 3_600_000) for user in longest[1:]},
+    )
+    levels = plan.channel_power_levels(desired, "announcement", now)
+    listed = len(levels["users"])
+    assert 200 < listed < 300
+    status, body = creator.put_state(room_id, "m.room.power_levels", "", levels)
+    assert status == 200, body
+    # Not much more would fit.
+    levels["users"].update(dict.fromkeys(longest[: listed + 20], -1))
+    status, body = creator.put_state(room_id, "m.room.power_levels", "", levels)
+    assert (status, body["errcode"]) == (413, "M_TOO_LARGE")
 
 
 def test_joins_and_messages_read_few_members(tmp_path_factory: pytest.TempPathFactory) -> None:

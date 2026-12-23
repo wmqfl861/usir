@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,8 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/shell/core_picture.dart';
 import 'package:usir_app/shell/usir_shell.dart';
+
+import '../support/pictures.dart';
 
 const _uri = 'mxc://usir.test/picture';
 
@@ -27,16 +28,11 @@ class _Core extends MockUsirApp {
 }
 
 /// A picture file, [width] by [height] pixels in one colour.
-Future<Uint8List> _file(int width, int height) async {
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawPaint(Paint()..color = const Color(0xff00ff00));
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width, height);
-  picture.dispose();
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  return bytes!.buffer.asUint8List();
-}
+Future<Uint8List> _file(int width, int height) => pictureFile(
+  width,
+  height,
+  (canvas) => canvas.drawColor(const Color(0xff00ff00), BlendMode.src),
+);
 
 /// Shows the picture of an account and waits until it is there or has
 /// failed. Gives its pixels, wide and high, if there is one.

@@ -12,6 +12,8 @@ import '../../shell/navigation.dart';
 import '../../shell/opened_links.dart';
 import '../../shell/user_action.dart';
 import '../../shell/website.dart';
+import '../backup/backup_file_page.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import '../keys/key_backup_page.dart';
 import '../keys/key_page.dart';
@@ -36,7 +38,7 @@ class WelcomePage extends StatefulWidget {
   final SessionReason? reason;
 
   /// Takes what a login ended with.
-  final ValueChanged<LoginOutcome> onLoggedIn;
+  final ValueChanged<LoggedIn> onLoggedIn;
 
   @override
   State<WelcomePage> createState() => _WelcomePageState();
@@ -206,6 +208,18 @@ class _WelcomePageState extends State<WelcomePage> {
                                 withKey: !(_waitingKey?.isThere ?? false),
                                 onChosen: _continueWith,
                               ),
+                            // Also where the server is gone for good.
+                            UsirButton(
+                              key: const Key('welcome.backup'),
+                              label: BackupLocalizations.of(context)
+                                  .backupOpenWelcome,
+                              rank: ButtonRank.plain,
+                              expand: false,
+                              onPressed: () => openPage<void>(
+                                context,
+                                OpenBackupPage(onLoggedIn: widget.onLoggedIn),
+                              ),
+                            ),
                           ],
                         ),
                       ),

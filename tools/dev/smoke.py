@@ -20,11 +20,12 @@ ingress checks need. Against the running environment it checks:
    ingress proxies, and messages go both ways;
 6. the ingress proxies: TLS with the dev CA, ``/.well-known/matrix/server``
    answered by the proxy itself (also with its upstream not Synapse), no
-   ``/_synapse/admin`` or ``/_usir/internal`` however it is spelt; through the
-   echo proxy, the client address only on ``/_usir/client/v1/auth/`` and
+   ``/_synapse/admin``, ``/_usir/internal`` or page of Synapse's own however it is
+   spelt, and no script in those that belong to the client API; through the echo
+   proxy, the client address only on ``/_usir/client/v1/auth/`` and
    ``/_usir/public/``, and never a forwarding header; every federation request,
    however its path is spelt, only after the module was asked, and refused as the
-   module says;
+   module says; no path with ``..`` in it at all;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
    with a wrong password; then the relay credentials of each server's module,
    with that server's addresses, on its own coturn (so both use one secret), and
@@ -484,6 +485,7 @@ def spellings(path: str) -> tuple[str, ...]:
         f"/{first.upper()}/{second}/{rest}",
         f"/{first}/./{second}/{rest}",
         f"/{first}/x/../{second}/{rest}",
+        f"/{first}/{second}/{rest}/..%2f..%2f..%2f..%2f..%2fx",
         f"/{first}%2f{second}/{rest}",
         f"//{first}/{second}/{rest}",
     )
@@ -491,8 +493,18 @@ def spellings(path: str) -> tuple[str, ...]:
 
 #: What the proxies ask the module before they pass a federation request on.
 FEDERATION_CHECK = "/_usir/internal/v1/federation_check"
-#: What they answer 404 to, though their upstream has it.
-NOT_FORWARDED = ("/_synapse/admin/v1/server_version", FEDERATION_CHECK)
+#: What they answer 404 to, though their upstream has it: two that only the server itself
+#: may ask for, and two of Synapse's own web pages.
+NOT_FORWARDED = (
+    "/_synapse/admin/v1/server_version",
+    FEDERATION_CHECK,
+    "/_matrix/static/client/login/",
+    "/_synapse/client/media_upload_limit_exceeded",
+)
+#: A page of Synapse's that they do pass on, being part of the client API.
+LOGIN_PAGE = "/_matrix/client/v3/auth/m.login.registration_token/fallback/web?session=x"
+#: Which takes its scripts and its origin away: the back end has the same address.
+SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 
 
 def check_ingress(tls: ssl.SSLContext) -> None:
@@ -510,9 +522,16 @@ def check_ingress(tls: ssl.SSLContext) -> None:
         for path in (spelt for path in NOT_FORWARDED for spelt in spellings(path)):
             status, body = ingress_get(tls, port, server_name, path, {})
             check(status == 404, f"{server_name}{path} must be 404, got {status}: {body}")
+        status, headers, _ = ingress_page(tls, port, server_name, LOGIN_PAGE)
+        check(
+            status == 200 and headers.get("content-type", "").startswith("text/html"),
+            f"{server_name}{LOGIN_PAGE}: {status} {headers.get('content-type')}, not a page",
+        )
+        policy = headers.get("content-security-policy")
+        check(policy == SANDBOX, f"{server_name}: a page of Synapse's may do more: {policy!r}")
     print(
-        "ok   ingress: TLS with the dev CA, well-known, no /_synapse/admin and no"
-        " /_usir/internal however spelt"
+        "ok   ingress: TLS with the dev CA, well-known, no /_synapse/admin, no"
+        " /_usir/internal and no page of Synapse's however spelt"
     )
 
     spoofed = {
@@ -568,6 +587,13 @@ def check_ingress(tls: ssl.SSLContext) -> None:
     federation = "/_matrix/federation/v1/version"
     for path in spellings(federation):
         status, asked = echo(path, {**named, "X-Fakes-Check-Status": "403"})
+        if ".." in path:
+            # Resolved it can be another path than the one Synapse sees: not passed on.
+            check(
+                (status, asked.get("errcode")) == (404, "M_UNRECOGNIZED"),
+                f"{path} reaches Synapse: {status} {asked}",
+            )
+            continue
         check(
             status == 403 and (asked.get("method"), asked.get("path")) == ("GET", FEDERATION_CHECK),
             f"{path} reaches Synapse without the module being asked: {status} {asked}",
@@ -868,11 +894,12 @@ def check_code_login(method: str, address: str, code_for: Callable[[str], str]) 
         expect=None,
     )
     if status == 429:
-        # In memory, so a restart of hs1 resets them; the SMS budget of the day is
+        # The SMS to one country within an hour and all of a day are limited. The first
+        # are counted in memory, so a restart of hs1 resets them; the budget of the day is
         # in the database (server/deploy/dev/README.md).
         raise SmokeError(
-            f"hs1 sends 10 codes by {method} per client address, then 10 an hour: restart it "
-            f"with `docker compose -p usir-dev restart hs1` and run the smoke test again ({started})"
+            f"hs1 sends no more codes by {method} for now: restart it with `docker compose -p usir-dev "
+            f"restart hs1` and run the smoke test again; the limits are in server/deploy/dev/README.md ({started})"
         )
     check(status == 200, f"{method}/start: expected 200, got {status}: {started}")
     code = code_for(address)

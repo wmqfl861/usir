@@ -4,4 +4,12 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- For tests/e2e/wp9/android_notice.sh. Of the apps on a phone only
+             the shell that adb runs has this permission. -->
+        <receiver
+            android:name=".PushStandIn"
+            android:exported="true"
+            android:permission="android.permission.DUMP"/>
+    </application>
 </manifest>

@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
+import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
+import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'l10n/recovery_localizations.dart';
 import 'set_recovery_page.dart';
@@ -68,26 +70,51 @@ class RecoveryPage extends StatelessWidget {
 /// The same for an account that is in use: says what it has, and puts
 /// another recovery key or password in the place of that. The user shows
 /// first that the phone is theirs. Closes once it is done.
-class ChangeRecoveryPage extends StatelessWidget {
-  const ChangeRecoveryPage({super.key, required this.has});
+class ChangeRecoveryPage extends StatefulWidget {
+  const ChangeRecoveryPage({
+    super.key,
+    required this.has,
+    this.isReminder = false,
+  });
 
   /// What the account has now.
   final RecoveryState has;
 
-  Future<void> _replace(
-    BuildContext context,
-    _Secret secret,
-    String label,
-  ) async {
-    if (!await confirmOwner(context, reason: label) || !context.mounted) return;
-    if (await _open(context, secret) && context.mounted) closePage(context);
+  /// Whether the app brings it up ([SecurityAlert.recoveryMissing]), and the
+  /// user can put it off once more.
+  final bool isReminder;
+
+  @override
+  State<ChangeRecoveryPage> createState() => _ChangeRecoveryPageState();
+}
+
+class _ChangeRecoveryPageState extends State<ChangeRecoveryPage> {
+  final _later = UserAction();
+
+  @override
+  void dispose() {
+    _later.dispose();
+    super.dispose();
+  }
+
+  Future<void> _replace(_Secret secret, String label) async {
+    if (!await confirmOwner(context, reason: label) || !mounted) return;
+    if (await _open(context, secret) && mounted) closePage(context);
+  }
+
+  Future<void> _onLater() async {
+    final security = CoreScope.of(context).security();
+    final isGone = await _later.run(
+      () => security.dismissAlert(alert: SecurityAlert.recoveryMissing),
+    );
+    if (isGone && mounted) closePage(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final texts = RecoveryLocalizations.of(context);
     // What it has comes first, then the other one.
-    final (heading, first, second) = switch (has) {
+    final (heading, first, second) = switch (widget.has) {
       RecoveryState.key => (
         texts.recoveryHaveKey,
         (_Secret.key, texts.recoveryAnotherKey),
@@ -112,23 +139,35 @@ class ChangeRecoveryPage extends StatelessWidget {
         key: secret.buttonKey,
         label: label,
         rank: rank,
-        onPressed: () => _replace(context, secret, label),
+        onPressed: () => _replace(secret, label),
       );
     }
 
-    return StepPage(
-      heading: heading ?? texts.recoveryHeading,
-      intro: heading == null ? texts.recoveryIntro : texts.recoveryHaveIntro,
-      actions: [
-        button(first, ButtonRank.primary),
-        button(second, ButtonRank.secondary),
-      ],
-      children: [
-        if (heading == null)
-          const _Warning()
-        else
-          NoticeCard(text: texts.recoveryReplace),
-      ],
+    return ListenableBuilder(
+      listenable: _later,
+      builder: (context, _) => StepPage(
+        heading: heading ?? texts.recoveryHeading,
+        intro: heading == null ? texts.recoveryIntro : texts.recoveryHaveIntro,
+        actions: [
+          button(first, ButtonRank.primary),
+          button(second, ButtonRank.secondary),
+          if (widget.isReminder)
+            UsirButton(
+              key: const Key('recovery.later'),
+              label: texts.recoveryLater,
+              rank: ButtonRank.plain,
+              busy: _later.running,
+              onPressed: _onLater,
+            ),
+        ],
+        children: [
+          if (heading == null)
+            const _Warning()
+          else
+            NoticeCard(text: texts.recoveryReplace),
+          if (_later.error case final error?) ErrorNotice(error: error),
+        ],
+      ),
     );
   }
 }

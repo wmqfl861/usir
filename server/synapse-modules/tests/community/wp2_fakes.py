@@ -25,8 +25,9 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from synapse.api.constants import MAX_DEPTH, Direction
-from synapse.api.errors import NotFoundError
+from canonicaljson import encode_canonical_json
+from synapse.api.constants import MAX_DEPTH, MAX_PDU_SIZE, Direction
+from synapse.api.errors import EventSizeError, NotFoundError
 from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
@@ -34,14 +35,17 @@ from synapse.util.clock import Clock
 from twisted.internet import task
 from twisted.web.iweb import UNKNOWN_LENGTH
 
+from tests import contracts
 from usir_synapse import UsirModule
-from usir_synapse.common.router import Group
+from usir_synapse.common.router import Group, Router
 from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.community import Community
 
 INFINITE = 10**9
 MEMBER = "m.room.member"
+#: What the servers add to an event: hashes, signatures and the events it builds on.
+ENVELOPE = 2_000
 
 
 def assert_read_in_part(parser: Any) -> None:
@@ -320,6 +324,8 @@ class FakeStore:
         self._server = server
         #: People of other servers whose devices this server stopped following.
         self.unsubscribed: set[str] = set()
+        #: Those of whose devices it has a list that it takes for current.
+        self.devices_known: set[str] = set()
 
     async def get_number_joined_users_in_room(self, room_id: str) -> int:
         return len(self._server.rooms[room_id].members())
@@ -344,6 +350,12 @@ class FakeStore:
     async def handle_potentially_left_users(self, user_ids: set[str]) -> None:
         shared = {user for room in self._server.rooms.values() for user in room.members()}
         self.unsubscribed |= user_ids - shared
+
+    async def get_users_whose_devices_are_cached(self, user_ids: Iterable[str]) -> set[str]:
+        return self.devices_known & set(user_ids)
+
+    async def mark_remote_users_device_caches_as_stale(self, user_ids: Iterable[str]) -> None:
+        self.devices_known -= set(user_ids)
 
     async def get_event(
         self,
@@ -645,7 +657,10 @@ class RoomServer(FakeModuleApi):
         as everything Synapse receives over federation does (old messages of the tests
         stand for history received earlier, so they do not). When no user of this
         server is joined any more afterwards, the room's current state is dropped, as
-        Synapse does once it is no longer in a room (the creator stays known)."""
+        Synapse does once it is no longer in a room (the creator stays known). An event that
+        Matrix does not allow for its size is refused."""
+        if len(encode_canonical_json(client_event(event))) > MAX_PDU_SIZE - ENVELOPE:
+            raise EventSizeError("event too large", unpersistable=True)
         before = dict(room.state)
         if local:
             context = FakeEventContext(before)
@@ -740,6 +755,13 @@ class RoomServer(FakeModuleApi):
             del self.rooms[room.room_id]  # Synapse persists the batch or nothing
             raise
         return room.room_id, None
+
+    def leave_unfinished(self, room_id: str) -> None:
+        """What is there of a room when Synapse stops while it creates it: it stores the first
+        two events one by one, and all others together."""
+        room = self.rooms[room_id]
+        del room.timeline[2:]
+        room.state = {(event.type, event.state_key or ""): event for event in room.timeline}
 
     async def create_and_send_event_into_room(self, event_dict: dict[str, Any]) -> FakeEvent:
         room = self.rooms[event_dict["room_id"]]
@@ -1164,6 +1186,24 @@ def start_server(
     return _start(RoomServer(server_name), tunables, tuple(subpackages))
 
 
+def _hold_to_the_contracts(router: Router) -> None:
+    """Whatever a test makes the module answer, the contract has to say too."""
+    dispatch = router.dispatch
+
+    async def checked(group: Group, request: Any) -> tuple[int, dict[str, Any]] | None:
+        method, path = request.method.decode(), request.path.decode()
+        try:
+            answer = await dispatch(group, request)
+        except SynapseError as e:
+            contracts.check(method, path, e.code, e.error_dict(None))
+            raise
+        if answer is not None:
+            contracts.check(method, path, *answer)
+        return answer
+
+    router.dispatch = checked  # type: ignore[method-assign]
+
+
 def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ...]) -> Server:
     admin = RoomAdminApi(api)
     config = {"subpackages": list(subpackages), "tunables": tunables}
@@ -1173,6 +1213,7 @@ def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ..
         http=admin,
     )
     assert resolve(module.started)
+    _hold_to_the_contracts(module.ctx.router)
     server = Server(api, module, admin, subpackages, dict(tunables))
     server.settle()  # the start-up full pass
     return server

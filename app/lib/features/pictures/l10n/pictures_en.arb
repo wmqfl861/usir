@@ -1,0 +1,12 @@
+{
+  "@@locale": "en",
+  "picturesCut": "Choose what shows",
+  "picturesCutText": "{kind, select, person{Move the picture or zoom in until the circle has what you want.} other{Move the picture or zoom in until the square has what you want.}}",
+  "picturesChosen": "The picture you chose",
+  "picturesZoom": "Zoom",
+  "picturesUse": "Use this picture",
+  "picturesUnreadable": "This picture does not open",
+  "picturesUnreadableText": "Try another one, such as a photo taken with this phone.",
+  "picturesTooLarge": "This picture is too large",
+  "picturesTooLargeText": "Choose a smaller one."
+}

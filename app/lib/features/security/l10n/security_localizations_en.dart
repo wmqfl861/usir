@@ -446,7 +446,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityNewPhoneYouText =>
-      'Then go on with it there. There is nothing to do here.';
+      'Then go on with it there. It tells you if there is anything to do here.';
 
   @override
   String get securityNewPhoneNotYou => 'Is it not you?';
@@ -496,8 +496,168 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'google': 'Change the password of your Google account now if you have not done so: somebody can get into it.',
       'apple': 'Change the password of your Apple account now if you have not done so: somebody can get into it.',
       'key': 'Replace the key: they have your 12 words or your key file and can log in again at any time.',
-      'other': 'Look at Devices for any that you do not know.',
+      'other': 'Look through “Logged-in devices” for any that you do not know.',
     });
     return '$_temp0';
   }
+
+  @override
+  String get securityRemovedText => 'The chats and keys on it are still there.';
+
+  @override
+  String get securityRemovedLost => 'Was it lost or taken?';
+
+  @override
+  String securityRemovedLostText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'Whoever has it can log in again with the key on it. Replace the key, and they no longer can.',
+      'other': 'Whoever has it may have got the encryption keys of the account, and could pose as you or read later messages with them. Set up encryption anew, and what they have is worth nothing.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityRemovedStranger => 'You don’t know it?';
+
+  @override
+  String get securityRemovedStrangerText =>
+      'Then somebody has your 12 words or a key file and can log in again at any time. Replace the key, and they no longer can.';
+
+  @override
+  String get securityRemovedFine => 'No need, I have the device';
+
+  @override
+  String get securityAlerts => 'Security notices';
+
+  @override
+  String get securityAlertKeyLeaked =>
+      'Somebody replaced the key of this account';
+
+  @override
+  String get securityAlertKeyLeakedText =>
+      'Somebody else has your 12 words or a key file. Replace the key now: afterwards, what they have no longer logs in.';
+
+  @override
+  String get securityAlertKeyLeakedYou => 'Did you do it on another phone?';
+
+  @override
+  String get securityAlertKeyLeakedYouText =>
+      'Then log out on this phone, and log in again with the new backup.';
+
+  @override
+  String get securityAlertReplaced => 'Encryption was set up anew elsewhere';
+
+  @override
+  String get securityAlertReplacedText =>
+      'You may have done that on another phone, or somebody has got into your account. Until you know, do not let another phone verify this one.';
+
+  @override
+  String get securityAlertReplacedNotMe => 'It was not me';
+
+  @override
+  String get securityAlertReplacedMe => 'It was me';
+
+  @override
+  String get securityAlertRebuilt => 'The app set up encryption anew';
+
+  @override
+  String get securityAlertRebuiltText =>
+      'The key of this account was replaced before, and the server did not give back what belongs to the new one, so the app made it anew. Contacts have to confirm you again, and whoever has checked your code in person has to do that again. Old messages that are only on the server may not open any more.';
+
+  @override
+  String get securityAlertOldKey => 'Somebody used your old key';
+
+  @override
+  String get securityAlertOldKeyText =>
+      'They posed as you with it, and the server showed that to others. Contacts who saw it get a warning, which goes away only once they have checked your code in person. The app has put it right already, and replacing the key again does not help.';
+
+  @override
+  String get securityAlertMessagesLost =>
+      'A new phone will not get some old messages';
+
+  @override
+  String get securityAlertMessagesLostText =>
+      'When the key was replaced, the server did not give back all of their keys. You can still read them on this phone. When you change phones, transfer them from this one or use a backup file.';
+
+  @override
+  String get securityAlertHistory => 'Contacts can’t check your identity';
+
+  @override
+  String get securityAlertHistoryText =>
+      'The key of this account was replaced before, but this phone can’t find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.';
+
+  @override
+  String get securityAlertUnreadable =>
+      'This phone can’t read the key of the account';
+
+  @override
+  String get securityAlertUnreadableText =>
+      'Log in again with your backup to put it right. First check that the backup you have is good, and only then log out.';
+
+  @override
+  String get securityAlertUnreadableGood =>
+      'The backup is good. Now log out, and log in again with it.';
+
+  @override
+  String get securityAlertUnreadableNone => 'Without a backup, do not log out';
+
+  @override
+  String get securityAlertUnreadableNoneText =>
+      'Nobody could get into this account again, not even you. While you stay logged in, you can read the chats on this phone.';
+
+  @override
+  String get securityAlertUpdate => 'Please update the app';
+
+  @override
+  String get securityAlertUpdateText =>
+      'This account has been used with a newer version of the app, and this version can’t read some of what it left. An update puts that right.';
+
+  @override
+  String get securityIntruder => 'Somebody got into your account';
+
+  @override
+  String get securityIntruderText =>
+      'Do these things one after the other. If another phone asks to be verified, always decline.';
+
+  @override
+  String get securityIntruderDevices => 'Remove devices you don’t know';
+
+  @override
+  String get securityIntruderDevicesText => 'Look through “Logged-in devices”.';
+
+  @override
+  String securityIntruderLogin(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'google': 'Change the password of your Google account',
+      'apple': 'Change the password of your Apple account',
+      'guard': 'Change the login passphrase',
+      'other': 'Set a login passphrase',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String securityIntruderLoginText(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'google': 'They can log in with your Google account.',
+      'apple': 'They can log in with your Apple account.',
+      'email':
+          'They can see the codes in your mailbox. Change its password, too.',
+      'phone': 'They get your text messages. Also ask your carrier whether somebody has got a new SIM card for your number.',
+      'other': 'Or they will log in again.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityIntruderResetText =>
+      'Then the encryption keys that they put there are worth nothing.';
+
+  @override
+  String get securityIntruderKeyText =>
+      'They have your 12 words or a key file, and only a new key keeps them out.';
+
+  @override
+  String get securityAlertRecovery =>
+      'No recovery key: if this phone is lost, so are your messages';
 }

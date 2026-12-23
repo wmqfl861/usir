@@ -637,6 +637,38 @@ impl Device {
         );
     }
 
+    /// Deletes a message. The gateway cannot yet (WP3's channel
+    /// conversations), so this is the plain client API as well.
+    async fn delete(&self, room: &RoomId, message: &EventId) {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let url = format!(
+            "{}/_matrix/client/v3/rooms/{}/redact/{}/delete-{}",
+            self.server.homeserver_url(),
+            encode(room.as_str()),
+            encode(message.as_str()),
+            encode(message.as_str())
+        );
+        let request = self.http.put(url).bearer_auth(token);
+        let request = request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body("{}");
+        let response = request.send().await.expect("delete a message");
+        assert!(
+            response.status().is_success(),
+            "deleting a message: HTTP {}",
+            response.status()
+        );
+    }
+
+    /// Waits until these announcements are pinned, the first one last.
+    async fn until_pinned(&self, space: &RoomId, announcements: &[&EventId]) {
+        self.until_true("the pinned announcements", async || {
+            let pinned = self.engine.pinned(space).await.expect("read what is pinned");
+            pinned.iter().eq(announcements.iter().copied())
+        })
+        .await;
+    }
+
     fn view(&self, space: &RoomId) -> CommunityView {
         self.engine.view(space).expect("the engine follows the community")
     }
@@ -1282,6 +1314,25 @@ fn the_owner_and_the_admins_manage_a_community() {
         })
         .await;
 
+        // The owner and the admins pin announcements for everyone, on
+        // either server.
+        let board = owner.engine.fixed_channel(&space, ChannelKind::Announcement);
+        let board = board.expect("the announcements channel");
+        let saturday = owner.say(&board, "周六见").await;
+        let sunday = owner.say(&board, "周日见").await;
+        owner.engine.pin(&space, &sunday).await.expect("pin as the owner");
+        far.until_pinned(&space, &[&sunday]).await;
+        far.engine.pin(&space, &saturday).await.expect("pin as an admin");
+        for device in [&far, &owner, &near] {
+            device.until_pinned(&space, &[&saturday, &sunday]).await;
+        }
+        owner.engine.unpin(&space, &saturday).await.expect("unpin");
+        near.until_pinned(&space, &[&sunday]).await;
+        // What the engine knows a deleted one by, once ten are pinned.
+        owner.delete(&board, &sunday).await;
+        let deleted = owner.matrix.event(&board, &sunday).await;
+        assert_eq!(deleted.expect("the event stays").content, json!({}));
+
         // The directory, and the question applicants answer.
         owner
             .changes(
@@ -1319,6 +1370,12 @@ fn the_owner_and_the_admins_manage_a_community() {
         owner.until(&space, "the community", |v| v.role == Role::Owner).await;
         let view = near.until(&space, "the new owner", |v| v.role != Role::Owner).await;
         assert_eq!((view.role, view.actions), (Role::Member, ordinary.to_vec()));
+        // Nor does the server take what the app does not offer them.
+        let refused = near.engine.pin(&space, &saturday).await;
+        assert_eq!(refused.expect_err("not a member's").code, codes::M_FORBIDDEN);
+        let pinned = StateEvent::new("m.room.pinned_events", json!({ "pinned": [saturday] }));
+        let past_the_app = near.matrix.send_state(&board, pinned).await;
+        assert_eq!(past_the_app.expect_err("not a member's").kind, ErrorKind::Forbidden);
 
         // Out goes the other admin, who is none any more; a ban keeps them
         // out until it is lifted.

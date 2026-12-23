@@ -14,12 +14,14 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
     relay has: UDP, TCP, and TCP on the port of the web server. Neither relay forwards
     to addresses inside. The community directory on the first server finds what either of
     the two lists, for the people of both; the backend of the first takes a community of
-    the second out of it and puts it back, and that of the second may not. From outside
+    the second out of it and puts it back, and that of the second may not. The website,
+    under a name of its own, answers with its pages and nothing else. From outside
     there is nothing but the web server and the relay: no other TCP port is open, and no
     way of writing the path gets to Synapse's admin API or to what the module answers the
     ingress proxy only. At the end it asks each server and the directory for more than
     one address may, and claims to be another one;
 ``other``  a phone on another address, right after that, is not held up;
+``published``  the website shows what its operator put on it (publish in two_servers.sh);
 ``away``   the second server is gone, and Alice writes to Bob;
 ``moved``  the second server is back on another machine and address, from its backup:
     Bob's device is still logged in, he gets what Alice wrote meanwhile, and they go on
@@ -27,9 +29,12 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
 ``listed``  the first server is back from its backup, or has its directory again: the
     directory knows what it knew, what the backend noted included;
 ``unlisted``  the first server has no directory any more: its name answers nothing, and
-    nobody finds a community.
+    nobody finds a community;
+``here``   the website has the first server's name, and the server is as reachable, and as
+    closed, as before; the name that the website had answers nothing;
+``siteless``  the first server has no website any more.
 
-Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY <state
+Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY WEBSITE <state
 >next-state``; the state holds access tokens. What passed goes to standard error, without
 tokens, codes or addresses.
 """
@@ -99,7 +104,11 @@ SPELLINGS = (
     "/%5F{2}/{1}",
     "/{0};x/{1}",
     "/{0}/{1}?x=/_matrix/client/versions",
+    "/{0}/{1}/..%2f..%2f..%2f..%2fx",
 )
+#: One of Synapse's own pages that belong to the client API, and what it may still do.
+LOGIN_PAGE = "/_matrix/client/v3/auth/m.login.registration_token/fallback/web?session=x"
+SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 #: Addresses behind the relay: this machine, Docker's network, private and cloud ones.
 INSIDE = ("127.0.0.1", "172.17.0.1", "10.0.0.1", "192.168.0.1", "169.254.169.254")
 # TURN (RFC 8656): what two allocations need to exchange something.
@@ -109,6 +118,16 @@ XOR_PEER_ADDRESS, DATA = 0x0012, 0x0013
 WAYS = ("turn:{}:3478?transport=udp", "turn:{}:3478?transport=tcp", "turn:{}:443?transport=tcp")
 #: What the operator writes to a community in the directory.
 NOTE = "下架过一次，已经恢复"
+#: Pages of the website, those for the app at the addresses that it registers.
+PAGES = ("/", "/en", "/u", "/u?x=1", "/c", "/oidc", "/download", "/privacy", "/delete-account")
+#: And addresses that are none: near those, by a file's name, and with a way out of it.
+NO_PAGES = ("/u/", "/%75", "/index.html", "/en/u", "/nothing", "/x/../u", "/..%2f..%2fetc%2fpasswd")
+#: What its operator puts on it (publish in two_servers.sh).
+PUBLISHED = {
+    "/announcements": "两台服务器的公告",
+    "/en/announcements": "两台服务器的公告",
+    "/download": 'href="https://apps.apple.com/app/id1234567890"',
+}
 
 
 @dataclass(frozen=True)
@@ -253,6 +272,8 @@ class Phone:
 SERVERS: dict[str, Server] = {}
 #: The community directory on the first server, under a name of its own.
 DIRECTORY: list[Server] = []
+#: And the website, likewise; for a while it has the name of the server.
+SITE: list[Server] = []
 
 
 def secret_text(text: str) -> dict[str, Any]:
@@ -456,6 +477,41 @@ def directory(alice: Phone, bob: Phone, spaces: tuple[str, str], cookies: list[s
     check(other.status == 404, f"另一台服务器的后台也管理目录：{other.status}")
 
 
+# -- the website ------------------------------------------------------------------------
+
+
+def website(site: Server, server: str) -> None:
+    """Its pages at their addresses, as a browser and the phones' systems want them, and a
+    page that says so at every other."""
+    for path in PAGES:
+        page = site.ask("GET", path)
+        kind = page.headers.get("Content-Type")
+        check(
+            (page.status, kind) == (200, "text/html; charset=utf-8"),
+            f"官网的 {path} 打不开：{page.status}，{kind}",
+        )
+        policy = page.headers.get("Content-Security-Policy", "")
+        check("frame-ancestors 'none'" in policy, f"别的网站能把官网的 {path} 放进自己的页面里")
+    # It is this server that it asks to delete an account.
+    page = site.ask("GET", "/delete-account")
+    told = f'data-server="{server}" data-api="https://{server}"'
+    check(told.encode() in page.body, "官网的注销页管的不是这台服务器的账号")
+    check(page.headers.get("Cache-Control") == "no-store", "官网的注销页会留在浏览器的缓存里")
+    for path in NO_PAGES:
+        page = site.ask("GET", path)
+        check(page.status == 404, f"官网上不该有的 {path} 有应答：{page.status}")
+    check(site.ask("POST", "/", {}).status == 405, "官网收下了 POST 请求")
+
+
+def gone(server: Server) -> bool:
+    """Whether a name that led to a site answers nothing: there is no certificate for it."""
+    try:
+        server.ask("GET", "/")
+    except OSError:
+        return True
+    return False
+
+
 # -- from outside -----------------------------------------------------------------------
 
 
@@ -506,22 +562,39 @@ def open_ports(host: str) -> set[int]:
 
 
 def closed(server: Server, *more: tuple[str, str]) -> None:
-    # Synapse itself answers both with 200, without a login; the second also with "//"
-    # and "%5F" in front.
+    # Synapse itself answers them all with 200, without a login; the second also with "//"
+    # and "%5F" in front, and with anything behind it. The last two are web pages.
     for prefix, rest in (
         ("_synapse", "admin/v1/server_version"),
         ("_usir", "internal/v1/federation_check"),
+        ("_synapse", "client/media_upload_limit_exceeded"),
+        ("_matrix", "static/client/login/"),
         *more,
     ):
         for spelling in SPELLINGS:
             path = spelling.format(prefix, rest, prefix.removeprefix("_"))
             status = server.ask("GET", path).status
             check(status == 404, f"{server.name} 从外面访问得到 {path}：{status}")
+    # Synapse takes the dots for a name: 401. The proxy would take them for a way out of
+    # what it does not pass on, or asks the module about first.
+    for path in ("/_synapse/admin/v1/rooms/", "/_matrix/federation/v1/event/"):
+        status = server.ask("GET", path + "..%2f..%2f..%2f..%2fx").status
+        check(status == 404, f"{server.name} 的 {path} 用 .. 绕得过入口代理的规则：{status}")
     plain = server.ask("GET", f"http://{server.name}/_synapse/admin/v1/server_version")
     check(
         plain.status == 308 and plain.headers["Location"].startswith(f"https://{server.name}/"),
         f"{server.name} 的 80 端口答的不是转到 HTTPS：{plain.status}",
     )
+
+
+def harmless(server: Server) -> None:
+    """A page of Synapse's that belongs to the client API cannot act as the back end, which
+    has the same address: no script of it runs, and it has no origin."""
+    page = server.ask("GET", LOGIN_PAGE)
+    kind = page.headers.get("Content-Type", "")
+    check(page.status == 200 and kind.startswith("text/html"), f"{LOGIN_PAGE} 不是网页：{kind}")
+    policy = page.headers.get("Content-Security-Policy")
+    check(policy == SANDBOX, f"{server.name} 上 Synapse 自带的网页没有关进沙盒：{policy}")
 
 
 # -- the steps -------------------------------------------------------------------------
@@ -602,6 +675,9 @@ def step_first(state: dict[str, Any]) -> None:
         "下架、恢复另一台的社群，另一台的后台管不了目录"
     )
 
+    website(SITE[0], hs1.name)
+    passed("官网的页面都打得开，App 登记的地址不跳转；别的地址说找不到，别的网站嵌不进它")
+
     for way in range(len(WAYS)):
         relays(alice, bob, (way, (way + 1) % len(WAYS)))
     passed(
@@ -611,12 +687,15 @@ def step_first(state: dict[str, Any]) -> None:
 
     for server in (hs1, hs2):
         closed(server)
+        harmless(server)
         found = open_ports(server.name)
         check(found == OPEN_TCP_PORTS, f"{server.name} 从外面连得到的 TCP 端口是 {sorted(found)}")
     # On the directory's name neither its own health check nor what the server there has.
     closed(DIRECTORY[0], ("v1/..", "health"), ("_matrix", "client/versions"))
+    closed(SITE[0], ("_matrix", "client/versions"), ("_usir", "client/v1/server_info"))
     passed(
-        "从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin，目录的域名上只有目录"
+        "从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin 和 Synapse 自带的"
+        "网页，目录的域名上只有目录，官网的域名上只有官网"
     )
     for server in (hs1, hs2):
         used_up(server, CHALLENGE)
@@ -687,12 +766,49 @@ def step_unlisted(state: dict[str, Any]) -> None:
         bearer, path = f"Bearer {phone.token}", "/_usir/client/v1/directory/search"
         status = SERVERS[phone.server].ask("POST", path, {"v": 1}, Authorization=bearer).status
         check(status == 503, f"没有目录以后，{phone.server} 上搜索的应答是 {status}")
-    try:
-        status = DIRECTORY[0].ask(CATEGORIES.method, CATEGORIES.path).status
-    except OSError:  # no certificate for this name: no such site
-        passed("去掉目录以后它的域名没有应答，两台服务器上都搜索不了社群")
-        return
-    check(False, f"去掉目录以后它的域名还有应答：{status}")
+    check(gone(DIRECTORY[0]), "去掉目录以后它的域名还有应答")
+    passed("去掉目录以后它的域名没有应答，两台服务器上都搜索不了社群")
+
+
+def published(site: Server) -> None:
+    for path, words in PUBLISHED.items():
+        page = site.ask("GET", path)
+        check(words.encode() in page.body, f"官网的 {path} 上没有运营者放上去的内容")
+
+
+def step_published(_: dict[str, Any]) -> None:
+    published(SITE[0])
+    passed("官网上有运营者放上去的公告和 App 在 App Store 里的链接")
+
+
+def step_here(state: dict[str, Any]) -> None:
+    alice, bob = Phone(**state["alice"]), Phone(**state["bob"])
+    server = SERVERS[alice.server]
+    website(server, server.name)
+    published(server)
+    # The phones, the other server and the operator's browser find what they did before.
+    exchange(alice, bob, state["channel"], "社群", "here")
+    state.update(alice=asdict(alice), bob=asdict(bob))
+    page = server.ask("GET", "/admin/")
+    check(
+        page.status == 200 and b"/delete-account" not in page.body,
+        f"官网和服务器同一个域名以后，后台打不开：{page.status}",
+    )
+    closed(server)
+    harmless(server)
+    check(gone(SITE[0]), "官网换了域名以后，原来的域名还有应答")
+    passed(
+        "官网换到服务器的域名以后，页面和服务器的接口、后台都在，该关的还关着；原来的域名没有应答"
+    )
+
+
+def step_siteless(state: dict[str, Any]) -> None:
+    server = SERVERS[Phone(**state["alice"]).server]
+    for path in PAGES:
+        status = server.ask("GET", path).status
+        check(status == 404, f"去掉官网以后，它的 {path} 还在：{status}")
+    check(gone(SITE[0]), "去掉官网以后，它原来的域名有应答")
+    passed("去掉官网以后，服务器的域名上只有服务器")
 
 
 def main() -> None:
@@ -701,17 +817,22 @@ def main() -> None:
         "other": step_other,
         "away": step_away,
         "moved": step_moved,
+        "published": step_published,
         "listed": step_listed,
         "unlisted": step_unlisted,
+        "here": step_here,
+        "siteless": step_siteless,
     }
     parser = argparse.ArgumentParser(description="the outside of two_servers.sh")
     parser.add_argument("step", choices=steps)
     parser.add_argument("--ca", type=Path, required=True)
     parser.add_argument("servers", nargs=2)
     parser.add_argument("directory")
+    parser.add_argument("website")
     args = parser.parse_args()
     SERVERS.update({name: Server(name, args.ca) for name in args.servers})
     DIRECTORY.append(Server(args.directory, args.ca))
+    SITE.append(Server(args.website, args.ca))
     state = json.loads(sys.stdin.read() or "{}")
     steps[args.step](state)
     print(json.dumps(state))

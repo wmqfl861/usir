@@ -180,7 +180,7 @@ abstract class BackupLocalizations {
   /// **'自己想一个'**
   String get backupOwnPassword;
 
-  /// Label of a field: the user types the end of the password that the app has made up, to show that they have kept it
+  /// Label of the field where the user types the end of a password or key that the app has made up, to show that they have it
   ///
   /// In zh, this message translates to:
   /// **'输入最后 {count} 个字符，确认已经记下'**
@@ -227,6 +227,654 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'这个文件读不出来。它要是在网盘里，先下载到手机上再选。'**
   String get backupErrorUnreadable;
+
+  /// The new recovery password is the one that the account has now
+  ///
+  /// In zh, this message translates to:
+  /// **'这是现在用着的恢复密码，要换一个新的。'**
+  String get backupErrorSecretReused;
+
+  /// Title of the page with backup files and the ways to a new phone, and the row that opens it. There is a page “Account and backup” beside it, which is about the keys
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录和换手机'**
+  String get backupTitle;
+
+  /// Heading above exporting and opening a backup file
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件'**
+  String get backupFiles;
+
+  /// Below the rows under backupFiles
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件里是这台手机上的全部聊天记录，用密码锁着。换手机时可以导入到新手机上；账号以后不在了，也能打开来看。'**
+  String get backupFilesText;
+
+  /// Button and heading: writes everything on this phone to a file
+  ///
+  /// In zh, this message translates to:
+  /// **'导出备份文件'**
+  String get backupExport;
+
+  /// Button and heading: opens a backup file that the user has
+  ///
+  /// In zh, this message translates to:
+  /// **'打开备份文件'**
+  String get backupOpen;
+
+  /// Below backupOpen in a list, for a phone with an account
+  ///
+  /// In zh, this message translates to:
+  /// **'导入到这个账号，或者只打开来看'**
+  String get backupOpenRowText;
+
+  /// Below backupOpen where nobody is logged in
+  ///
+  /// In zh, this message translates to:
+  /// **'不用登录也能看'**
+  String get backupOpenReadText;
+
+  /// Heading above exporting the contacts and communities
+  ///
+  /// In zh, this message translates to:
+  /// **'名单'**
+  String get backupLists;
+
+  /// Button and heading: writes the contacts and communities to a text file
+  ///
+  /// In zh, this message translates to:
+  /// **'导出联系人和社群'**
+  String get backupContacts;
+
+  /// Below backupContacts in a list
+  ///
+  /// In zh, this message translates to:
+  /// **'一份谁都打得开的文本，不加密'**
+  String get backupContactsRowText;
+
+  /// Below backupExport on its page
+  ///
+  /// In zh, this message translates to:
+  /// **'把这台手机上的聊天记录、设置和密钥都写进一个文件，用你设的密码锁着。'**
+  String get backupExportIntro;
+
+  /// Below backupExport on its page, when the file will have no keys in it
+  ///
+  /// In zh, this message translates to:
+  /// **'把这台手机上的聊天记录都写进一个文件，用你设的密码锁着。'**
+  String get backupExportReadOnlyIntro;
+
+  /// Above why the file that is exported now can never be imported
+  ///
+  /// In zh, this message translates to:
+  /// **'这份文件以后只能看，不能导入'**
+  String get backupOnlyRead;
+
+  /// Below backupOnlyRead: a new phone that does not have the encryption keys of the account yet
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。'**
+  String get backupOnlyReadNotHeld;
+
+  /// Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上没有账号的密钥，或者读不出来，写不进文件里。'**
+  String get backupOnlyReadNoKey;
+
+  /// Above backupSecretText
+  ///
+  /// In zh, this message translates to:
+  /// **'文件和密码都不要给别人'**
+  String get backupSecret;
+
+  /// On exporting a backup file. key: the account is a key identity; other: a regular account; read: there are no keys in the file
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{两样都拿到的人什么都看得到，还能登录你的账号。} read{两样都拿到的人什么都看得到。} other{两样都拿到的人什么都看得到，还有办法冒充你。}}忘了密码，文件就打不开了，谁也没有办法。'**
+  String backupSecretText(String kind);
+
+  /// After backupSecretText: what helps when somebody else learns the password later. key: the account is a key identity; other: a regular account
+  ///
+  /// In zh, this message translates to:
+  /// **'以后要是密码被人知道了，换个密码重新导出没有用，原来的文件照样打得开：{kind, select, key{要更换密钥} other{要重新设置加密}}，再把原来的文件删掉。'**
+  String backupLeakedText(String kind);
+
+  /// Button that starts writing the file
+  ///
+  /// In zh, this message translates to:
+  /// **'导出'**
+  String get backupExportGo;
+
+  /// Heading while the file is written
+  ///
+  /// In zh, this message translates to:
+  /// **'正在导出'**
+  String get backupExporting;
+
+  /// Below the heading while something takes a while that stops when the app is closed
+  ///
+  /// In zh, this message translates to:
+  /// **'做完以前，不要离开这一页，也不要锁屏。'**
+  String get backupStay;
+
+  /// What is going on: the file is read once before anything is taken from it
+  ///
+  /// In zh, this message translates to:
+  /// **'正在检查文件'**
+  String get backupStageCheck;
+
+  /// What is going on: the keys are written or read
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理密钥'**
+  String get backupStageKeys;
+
+  /// What is going on: the messages are written or read
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理聊天记录'**
+  String get backupStageMessages;
+
+  /// How much of the file is done, such as "12 MB of 80 MB"
+  ///
+  /// In zh, this message translates to:
+  /// **'{done}，共 {total}'**
+  String backupProgress(String done, String total);
+
+  /// Button that stops writing or reading a file
+  ///
+  /// In zh, this message translates to:
+  /// **'停下'**
+  String get backupStop;
+
+  /// Heading: the file is written, and the user has to put it somewhere
+  ///
+  /// In zh, this message translates to:
+  /// **'还差一步：把文件存下来'**
+  String get backupKeepHeading;
+
+  /// Below backupKeepHeading
+  ///
+  /// In zh, this message translates to:
+  /// **'文件写好了，但是还在 App 里，离开这一页就没有了。存到没有这台手机也拿得到的地方，例如电脑或者网盘。'**
+  String get backupKeepText;
+
+  /// Button that opens the dialog of the system for choosing where a file goes
+  ///
+  /// In zh, this message translates to:
+  /// **'选地方存'**
+  String get backupKeep;
+
+  /// Suggested name of a backup file
+  ///
+  /// In zh, this message translates to:
+  /// **'U社备份 {date}.usir'**
+  String backupFileName(String date);
+
+  /// The user closed the dialog of the system without saving the file
+  ///
+  /// In zh, this message translates to:
+  /// **'文件还没有存下来。'**
+  String get backupNotKept;
+
+  /// Question when the user leaves without having saved the file
+  ///
+  /// In zh, this message translates to:
+  /// **'不存了？'**
+  String get backupDropTitle;
+
+  /// Below backupDropTitle
+  ///
+  /// In zh, this message translates to:
+  /// **'文件还没有存下来，离开就没有了。'**
+  String get backupDropText;
+
+  /// Button that leaves without saving the file
+  ///
+  /// In zh, this message translates to:
+  /// **'离开'**
+  String get backupDrop;
+
+  /// Heading: the backup file is where the user wants it
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件存好了'**
+  String get backupSaved;
+
+  /// Below backupSaved: what is in the file
+  ///
+  /// In zh, this message translates to:
+  /// **'里面有 {messages} 条消息，来自 {conversations} 个聊天和频道。'**
+  String backupSavedCount(int messages, int conversations);
+
+  /// Notice: some messages could not be written to the file
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条读不出来，没有写进去。别的都在。'**
+  String backupSavedLeftOut(int count);
+
+  /// Advice after saving a backup file, above backupSavedElsewhereText
+  ///
+  /// In zh, this message translates to:
+  /// **'别只存在这台手机里'**
+  String get backupSavedElsewhere;
+
+  /// Below backupSavedElsewhere
+  ///
+  /// In zh, this message translates to:
+  /// **'手机丢了，它也就没了。再复制一份到电脑或者网盘。'**
+  String get backupSavedElsewhereText;
+
+  /// Advice after saving a backup file, above backupSavedAgainText
+  ///
+  /// In zh, this message translates to:
+  /// **'隔一段时间再导出一份'**
+  String get backupSavedAgain;
+
+  /// Below backupSavedAgain
+  ///
+  /// In zh, this message translates to:
+  /// **'以后的消息不会自己加进去。'**
+  String get backupSavedAgainText;
+
+  /// Below backupOpen on its page
+  ///
+  /// In zh, this message translates to:
+  /// **'选出文件，输入它的密码。先看看是谁的，再决定怎么用。'**
+  String get backupOpenIntro;
+
+  /// Button that opens the chosen file
+  ///
+  /// In zh, this message translates to:
+  /// **'打开'**
+  String get backupOpenGo;
+
+  /// Heading of the page about a backup file that is open
+  ///
+  /// In zh, this message translates to:
+  /// **'备份文件打开了'**
+  String get backupOf;
+
+  /// Heading of the page about a key file that is open
+  ///
+  /// In zh, this message translates to:
+  /// **'这是一个密钥文件'**
+  String get backupOfKey;
+
+  /// Below backupOfKey
+  ///
+  /// In zh, this message translates to:
+  /// **'里面只有身份，没有聊天记录。'**
+  String get backupOfKeyText;
+
+  /// Whose backup file it is, above an account ID
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get backupAccount;
+
+  /// Above when a backup file was written
+  ///
+  /// In zh, this message translates to:
+  /// **'导出的时间'**
+  String get backupTime;
+
+  /// Button that takes the messages of the file into the account on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'导入到这个账号'**
+  String get backupImport;
+
+  /// What importing a file does to the messages that are on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'导入时，这台手机上已有的都不变，只补上缺的。'**
+  String get backupImportText;
+
+  /// Warning before importing a file, above backupImportOwnText
+  ///
+  /// In zh, this message translates to:
+  /// **'只导入自己导出的文件'**
+  String get backupImportOwn;
+
+  /// Below backupImportOwn
+  ///
+  /// In zh, this message translates to:
+  /// **'密码是别人告诉你的，就不要导入，只打开来看：里面写的可能都是假的。'**
+  String get backupImportOwnText;
+
+  /// Notice about a file that was exported before the key of the account was replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'这是更换密钥以前导出的'**
+  String get backupBefore;
+
+  /// Below backupBefore
+  ///
+  /// In zh, this message translates to:
+  /// **'只能导入里面的聊天记录。拿到旧密钥的人也写得出这样的文件，所以导入的消息都会标明：不能证明是谁发的。'**
+  String get backupBeforeText;
+
+  /// Button that opens the file to read it, apart from the account
+  ///
+  /// In zh, this message translates to:
+  /// **'只打开来看'**
+  String get backupRead;
+
+  /// Notice: this file cannot be imported here
+  ///
+  /// In zh, this message translates to:
+  /// **'这份文件只能打开来看'**
+  String get backupUnknown;
+
+  /// Below backupUnknown: nobody is logged in on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'想导入聊天记录，先登录这个账号。'**
+  String get backupUnknownSignedOut;
+
+  /// Below backupUnknown: another account is on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上是另一个账号。'**
+  String get backupUnknownOther;
+
+  /// Below backupUnknown: the account of the file is on this phone, but has to log in again
+  ///
+  /// In zh, this message translates to:
+  /// **'想导入聊天记录，先重新登录。'**
+  String get backupUnknownLoggedOut;
+
+  /// Below backupUnknown: the file is of the account on this phone, but its keys are not those of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'里面的密钥不是这个账号现在用的，例如后来重新设置过加密。'**
+  String get backupUnknownKeys;
+
+  /// Heading while a file is imported
+  ///
+  /// In zh, this message translates to:
+  /// **'正在导入'**
+  String get backupImporting;
+
+  /// Question when a file turns out to be damaged while it is checked
+  ///
+  /// In zh, this message translates to:
+  /// **'文件坏了，或者不完整'**
+  String get backupDamagedTitle;
+
+  /// Below backupDamagedTitle
+  ///
+  /// In zh, this message translates to:
+  /// **'坏掉的地方往后都读不出来，前面好的部分还能导入。'**
+  String get backupDamagedText;
+
+  /// Button that imports what is good of a damaged file
+  ///
+  /// In zh, this message translates to:
+  /// **'导入好的部分'**
+  String get backupDamagedGo;
+
+  /// Heading: the file is imported
+  ///
+  /// In zh, this message translates to:
+  /// **'导入好了'**
+  String get backupImported;
+
+  /// Below backupImported: the messages of the file that are on this phone now
+  ///
+  /// In zh, this message translates to:
+  /// **'文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道。'**
+  String backupImportedCount(int messages, int conversations);
+
+  /// Notice: some of the file could not be read
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条读不出来，没有导入。别的都在。'**
+  String backupImportedLeftOut(int count);
+
+  /// Notice: the file has something in it that only a newer version of the app reads, above backupImportedUpdateText
+  ///
+  /// In zh, this message translates to:
+  /// **'还有这一版 App 读不了的内容'**
+  String get backupImportedUpdate;
+
+  /// Below backupImportedUpdate
+  ///
+  /// In zh, this message translates to:
+  /// **'更新 App 以后，把这个文件再导入一次。'**
+  String get backupImportedUpdateText;
+
+  /// Notice: there were messages in the file that had not been sent, above backupImportedUnsentText
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条消息还没发出去'**
+  String backupImportedUnsent(int count);
+
+  /// Below backupImportedUnsent
+  ///
+  /// In zh, this message translates to:
+  /// **'它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。'**
+  String get backupImportedUnsentText;
+
+  /// Heading while a file is opened to read it
+  ///
+  /// In zh, this message translates to:
+  /// **'正在打开'**
+  String get backupReading;
+
+  /// Title of the list of chats in a backup file that is opened to read it
+  ///
+  /// In zh, this message translates to:
+  /// **'存档'**
+  String get backupArchive;
+
+  /// Above everything in an archive: whose it is and from when
+  ///
+  /// In zh, this message translates to:
+  /// **'存档：{date} 导出，账号 {account}'**
+  String backupArchiveOf(String date, String account);
+
+  /// What an archive is, for a tap on backupArchiveOf
+  ///
+  /// In zh, this message translates to:
+  /// **'这里的内容是从备份文件里读出来的，和你的账号分开，也不联网，只能看。\n\n写文件的人可以随便写，所以它证明不了消息真的是谁发的。'**
+  String get backupArchiveText;
+
+  /// In place of the list when a backup file has no messages in it
+  ///
+  /// In zh, this message translates to:
+  /// **'里面没有聊天记录'**
+  String get backupArchiveEmpty;
+
+  /// Button and heading: writes the messages of an archive to another file
+  ///
+  /// In zh, this message translates to:
+  /// **'再导出一份'**
+  String get backupAgain;
+
+  /// Below backupAgain on its page
+  ///
+  /// In zh, this message translates to:
+  /// **'把这份存档里的聊天记录另写一份，用新的密码锁着。'**
+  String get backupAgainIntro;
+
+  /// Above backupAgainKeepText
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的文件不要删'**
+  String get backupAgainKeep;
+
+  /// On exporting an archive again
+  ///
+  /// In zh, this message translates to:
+  /// **'新的这一份也只能打开来看。想把聊天记录导入到账号里，只能用原来的。'**
+  String get backupAgainKeepText;
+
+  /// Below backupContacts on its page
+  ///
+  /// In zh, this message translates to:
+  /// **'把联系人和加入的社群写成一份文本，每个都带链接。以后账号或者服务器不在了，还能凭它找回来。'**
+  String get backupContactsIntro;
+
+  /// Above backupContactsOpenText
+  ///
+  /// In zh, this message translates to:
+  /// **'这份文本不加密'**
+  String get backupContactsOpen;
+
+  /// On exporting the contacts and communities
+  ///
+  /// In zh, this message translates to:
+  /// **'谁打开都看得到你和谁联系、在哪些社群里。存到只有你打得开的地方。'**
+  String get backupContactsOpenText;
+
+  /// Suggested name of the text file with the contacts and communities
+  ///
+  /// In zh, this message translates to:
+  /// **'U社联系人和社群 {date}.txt'**
+  String backupContactsName(String date);
+
+  /// After the text file is saved
+  ///
+  /// In zh, this message translates to:
+  /// **'存好了：{contacts} 个联系人，{communities} 个社群'**
+  String backupContactsSaved(int contacts, int communities);
+
+  /// This phone does not have enough memory right now to open or write a file
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的内存不够用。关掉别的 App，再试一次。'**
+  String get backupErrorNoMemory;
+
+  /// This file cannot be imported into the account on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件不能导入，只能打开来看。'**
+  String get backupErrorNotOwn;
+
+  /// Nothing can be exported while the key of the account is only half replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'更换密钥做到一半了。先把它做完，再导出。'**
+  String get backupErrorHalfReplaced;
+
+  /// Button on the page about a file that is open: logs in to the key identity in it
+  ///
+  /// In zh, this message translates to:
+  /// **'用它登录'**
+  String get backupLogIn;
+
+  /// Notice about a key file that belongs to the account on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'它是这个账号的密钥文件，打得开，也是对的。以后换手机或者重新登录时用它。'**
+  String get backupKeyFileGood;
+
+  /// Below backupImported, after a file has brought the record of how the key of the account was replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'更换密钥的记录补上了。'**
+  String get backupImportedHistory;
+
+  /// Notice: the file does not have the record of how the key of the account was replaced last
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。'**
+  String get backupImportedHistoryOld;
+
+  /// Notice after the user has stopped importing a file
+  ///
+  /// In zh, this message translates to:
+  /// **'停下了。已经导入的会留着，再导入一次就接着补上缺的。'**
+  String get backupStopped;
+
+  /// Button that goes back to choose another file
+  ///
+  /// In zh, this message translates to:
+  /// **'换一个文件'**
+  String get backupAnotherFile;
+
+  /// File name of an archive that is exported again; it differs from backupFileName, so that it does not take the place of the original
+  ///
+  /// In zh, this message translates to:
+  /// **'U社存档 {date}.usir'**
+  String backupArchiveFileName(String date);
+
+  /// In the list of an archive, below the name of the other person: a private chat
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊'**
+  String get backupArchiveChat;
+
+  /// Name of a chat or a channel in an archive that has none
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字'**
+  String get backupArchiveNameless;
+
+  /// Row on the pages that log out or delete something: leads to exporting a backup file
+  ///
+  /// In zh, this message translates to:
+  /// **'先导出一份备份文件'**
+  String get backupFirst;
+
+  /// Below backupFirst, before logging out
+  ///
+  /// In zh, this message translates to:
+  /// **'有些聊天记录只在这台手机上。有了文件，以后换手机也找得回来。'**
+  String get backupFirstLogOut;
+
+  /// Below backupFirst, before logging out of a key identity
+  ///
+  /// In zh, this message translates to:
+  /// **'有些聊天记录只在这台手机上。退出以后再导出的文件只能看，不能导入。'**
+  String get backupFirstLogOutKey;
+
+  /// Below backupFirst, before the account or its messages are deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'账号没有了，这个文件也打得开，聊天记录还能看。'**
+  String get backupFirstDelete;
+
+  /// Button on the page about an account that can only be read: leads to the page that exports messages and contacts
+  ///
+  /// In zh, this message translates to:
+  /// **'导出聊天记录和联系人'**
+  String get backupReadOnly;
+
+  /// Small button on the first page of the app, for whoever has no account on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'打开备份文件（不用登录）'**
+  String get backupOpenWelcome;
+
+  /// Notice about a key file of the account on this phone, which misses the record of how its key was replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。'**
+  String get backupKeyFileHistory;
+
+  /// Notice after the good part of a damaged file was imported
+  ///
+  /// In zh, this message translates to:
+  /// **'文件坏了：坏掉的地方往后的都没有导入。'**
+  String get backupImportedPart;
+
+  /// Below backupUnknown: the account of the file is on this phone, and has been deleted on its server
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号已经注销了，聊天记录没有地方可以导入。'**
+  String get backupUnknownDeleted;
+
+  /// Subtitle of the row that leads to the page about bringing messages over: the ways that are there.
+  ///
+  /// In zh, this message translates to:
+  /// **'用备份文件，或者从服务器恢复'**
+  String get backupBringOver;
 }
 
 class _BackupLocalizationsDelegate

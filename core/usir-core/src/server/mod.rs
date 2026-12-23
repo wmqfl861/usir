@@ -28,15 +28,17 @@ use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, FoundServer, KeyChallenge, KeyLogin, LoginGuard,
-    LoginMethod, LoginResult, LoginService, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
-    RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
+    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
+    LoginResult, LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner,
+    ReauthStarted, Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    codes,
 };
-use usir_types::{Clock, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{Clock, CommunityRef, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
-use self::http::{Answer, Http, Request};
-use self::wire::Wire;
+use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
+use self::wire::{Wire, communities};
 
 /// How often a server may say that its address is written down elsewhere.
 const MAX_REDIRECTS: usize = 3;
@@ -166,15 +168,26 @@ impl HttpServer {
         access_token: Option<&str>,
         body: Option<Value>,
     ) -> Result<Answer> {
-        let url = parse_url(&format!("{}/_usir/client/v1/{path}", self.address.url))
-            .ok_or_else(|| UsirError::internal("the server has no address"))?;
         let request = Request {
             method,
-            url,
+            url: self.url(path)?,
             access_token,
             body,
+            max_answer_bytes: MAX_ANSWER_BYTES,
         };
-        let answer = self.http.send(path, request).await?;
+        self.ask(path, request).await
+    }
+
+    /// The URL of `path`, below `/_usir/client/v1/`.
+    fn url(&self, path: &str) -> Result<Url> {
+        parse_url(&format!("{}/_usir/client/v1/{path}", self.address.url))
+            .ok_or_else(|| UsirError::internal("the server has no address"))
+    }
+
+    /// Sends `request`, called `step` in errors, and notes what time it is on
+    /// the server.
+    async fn ask(&self, step: &'static str, request: Request<'_>) -> Result<Answer> {
+        let answer = self.http.send(step, request).await?;
         if answer.date.is_some() {
             *self.time.lock().unwrap_or_else(PoisonError::into_inner) = answer.date;
         }
@@ -193,7 +206,31 @@ impl HttpServer {
         let answer = self.send(method, path, Some(token), body).await?;
         wire::read::<W, T>(&answer, &self.address)
     }
+
+    /// Asks what is at `url` as the account that is logged in here, where
+    /// the URL has more than a path. `step` names it in errors, which must
+    /// not say what is in the URL.
+    async fn look_up<W: Wire<T>, T>(&self, step: &'static str, url: Url, max_answer_bytes: usize) -> Result<T> {
+        let token = self.access_token.as_ref().ok_or_else(UsirError::no_session)?;
+        let request = Request {
+            access_token: Some(token),
+            max_answer_bytes,
+            ..Request::get(url)
+        };
+        wire::read::<W, T>(&self.ask(step, request).await?, &self.address)
+    }
 }
+
+/// Adds a community to what a URL asks.
+fn about(url: &mut Url, community: &CommunityRef) {
+    url.query_pairs_mut()
+        .append_pair("server_name", &community.server_name)
+        .append_pair("space_id", community.space_id.as_str());
+}
+
+/// The most bytes of a page of a community's files: on every page, how much
+/// the files of each account take, and a community has thousands of members.
+const MAX_MEDIA_BYTES: usize = 2 * 1024 * 1024;
 
 /// The body of a request: those of `fields` that are there, and the version
 /// of C3.
@@ -419,6 +456,77 @@ impl ServerApi for HttpServer {
 
     async fn relay_credentials(&self) -> Result<RelayCredentials> {
         self.as_account::<wire::RelayAccess, _>(Method::GET, "relay/credentials", None)
+            .await
+    }
+
+    async fn preview_community(&self, community: &CommunityRef) -> Result<CommunityPreview> {
+        let step = "communities/preview";
+        let mut url = self.url(step)?;
+        about(&mut url, community);
+        self.look_up::<communities::Preview, _>(step, url, MAX_ANSWER_BYTES)
+            .await
+    }
+
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> Result<CommunityRef> {
+        let body = body([
+            ("name", text(&new.name)),
+            ("description", new.description.as_deref().and_then(text)),
+            ("avatar", new.avatar.as_deref().and_then(text)),
+            ("join_mode", text(new.join_mode.as_str())),
+            ("retention_days", new.retention_days.map(Value::from)),
+            ("request_id", text(request_id)),
+        ]);
+        self.as_account::<communities::Created, _>(Method::POST, "communities", Some(body))
+            .await
+    }
+
+    async fn directory_categories(&self) -> Result<Vec<DirectoryCategory>> {
+        self.as_account::<communities::Categories, _>(Method::GET, "directory/categories", None)
+            .await
+    }
+
+    async fn search_directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage> {
+        let body = body([
+            ("q", query.text.as_deref().and_then(text)),
+            ("category", query.category.as_deref().and_then(text)),
+            ("tag", query.tag.as_deref().and_then(text)),
+            ("lang", query.language.as_deref().and_then(text)),
+            ("cursor", query.cursor.as_deref().and_then(text)),
+        ]);
+        self.as_account::<communities::Found, _>(Method::POST, "directory/search", Some(body))
+            .await
+    }
+
+    async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
+        let step = "media/usage";
+        let mut url = self.url(step)?;
+        if let Some(community) = community {
+            about(&mut url, community);
+        }
+        self.look_up::<communities::Usages, _>(step, url, MAX_ANSWER_BYTES)
+            .await
+    }
+
+    async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
+        let step = "media/list";
+        let mut url = self.url(step)?;
+        about(&mut url, community);
+        if let Some(cursor) = cursor {
+            url.query_pairs_mut().append_pair("cursor", cursor);
+        }
+        self.look_up::<communities::Media, _>(step, url, MAX_MEDIA_BYTES).await
+    }
+
+    async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
+        // A URL loses `.` and `..`, which are the name of no host either.
+        if !is_server_name(server_name) || [".", ".."].contains(&server_name) {
+            return Err(UsirError::invalid_input("not the name of a server"));
+        }
+        let mut url = self.url("servers")?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(server_name).push("reachability");
+        }
+        self.look_up::<communities::Reached, _>("servers/reachability", url, MAX_ANSWER_BYTES)
             .await
     }
 }

@@ -95,5 +95,89 @@
   "recoveryToKey": "改用恢复密钥",
   "@recoveryToKey": {
     "description": "Button: makes a recovery key in place of the recovery password that the account has."
+  },
+  "recoveryReset": "重新设置加密",
+  "@recoveryReset": {
+    "description": "Title of the page on which the encryption of the account is set up anew, with new keys, and of the buttons that lead there"
+  },
+  "recoveryResetText": "账号的加密密钥全部换成新的。只有两种情况要这样做：原来的带不过来了，或者可能在别人手里。做了就不能撤回。",
+  "@recoveryResetText": {
+    "description": "Below recoveryReset: when to do it"
+  },
+  "recoveryResetAfter": "设置好以后",
+  "@recoveryResetAfter": {
+    "description": "Heading above what recoveryReset does"
+  },
+  "recoveryResetMessages": "服务器上的旧消息打不开了",
+  "@recoveryResetMessages": {
+    "description": "Under recoveryResetAfter"
+  },
+  "recoveryResetMessagesText": "已经在这台手机上的照常能看。",
+  "@recoveryResetMessagesText": {
+    "description": "Below recoveryResetMessages"
+  },
+  "recoveryResetContacts": "联系人要重新确认是你",
+  "@recoveryResetContacts": {
+    "description": "Under recoveryResetAfter"
+  },
+  "recoveryResetContactsText": "App 会提醒他们。当面核对过的，要再见面核对一次。",
+  "@recoveryResetContactsText": {
+    "description": "Below recoveryResetContacts"
+  },
+  "recoveryResetSecret": "原来的恢复密钥作废",
+  "@recoveryResetSecret": {
+    "description": "Under recoveryResetAfter: the recovery key or password that the account has"
+  },
+  "recoveryResetSecretText": "恢复密码也一样。下一步先设一个新的，再开始。",
+  "@recoveryResetSecretText": {
+    "description": "Below recoveryResetSecret"
+  },
+  "recoveryResetKeyTitle": "密钥可能在别人手里？",
+  "@recoveryResetKeyTitle": {
+    "description": "For a key identity, above recoveryResetKeyText"
+  },
+  "recoveryResetKeyText": "那就更换密钥，这里挡不住他：新的加密，他用你的密钥照样打得开。",
+  "@recoveryResetKeyText": {
+    "description": "For a key identity: setting up encryption anew does not keep out whoever has its key"
+  },
+  "recoveryResetGo": "重新设置",
+  "@recoveryResetGo": {
+    "description": "Button that does it, at once and for good"
+  },
+  "recoveryResetSure": "真的要重新设置吗？",
+  "@recoveryResetSure": {
+    "description": "Question before recoveryResetGo"
+  },
+  "recoveryResetSureText": "服务器上的旧消息以后都打不开了，不能撤回。",
+  "@recoveryResetSureText": {
+    "description": "Below recoveryResetSure"
+  },
+  "recoveryResetVerify": "验证通过，加密密钥就马上换成新的，不能撤回。",
+  "@recoveryResetVerify": {
+    "description": "Before the user confirms once more that the account is theirs"
+  },
+  "recoveryResetDone": "加密重新设置好了",
+  "@recoveryResetDone": {
+    "description": "Heading: the encryption was set up anew"
+  },
+  "recoveryResetDoneText": "新的恢复密钥或者恢复密码收好：从现在起的消息靠它找回。原来的可以扔了。",
+  "@recoveryResetDoneText": {
+    "description": "Below recoveryResetDone, for an account with a recovery key or password"
+  },
+  "recoveryResetDoneKeyText": "12 个词和密钥文件还是原来的，照常用。",
+  "@recoveryResetDoneKeyText": {
+    "description": "Below recoveryResetDone, for a key identity"
+  },
+  "recoveryResetTell": "告诉重要的联系人",
+  "@recoveryResetTell": {
+    "description": "Above recoveryResetTellText"
+  },
+  "recoveryResetTellText": "他们会看到你的身份变了，分不清是你换的还是别人冒充。当面说一声，顺便互相扫一扫二维码。",
+  "@recoveryResetTellText": {
+    "description": "After encryption was set up anew: contacts see that and cannot tell why"
+  },
+  "recoveryResetRowText": "加密密钥可能在别人手里，就换成新的",
+  "@recoveryResetRowText": {
+    "description": "Below recoveryReset, in the list of what the account has"
   }
 }

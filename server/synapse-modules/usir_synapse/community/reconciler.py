@@ -339,11 +339,11 @@ class Reconciler:
             return
         now = self._clock_ms()
         space_state = await self._rooms.state(space_id, _SPACE_FILTER)
+        if row.state == CREATING and (ev.SETTINGS, "") not in space_state:
+            if now - row.created_ts > 60_000:
+                await self.give_up(space_id)
+            return
         if ("m.room.create", "") not in space_state:
-            if row.state == CREATING and now - row.created_ts > 60_000:
-                # The space was never created (a crash during the request).
-                await self._store.forget_space(space_id)
-                self.spaces.discard(space_id)
             return
         servers = {server_of(user) for user in scope.members}
         if scope.everything:
@@ -378,6 +378,14 @@ class Reconciler:
                 await self._sync_members(space_id, desired, new_rooms, None, state, partial=True)
         await self._write_status(space_id, desired, listed, space_state, state)
         self._schedule_mute_expiry(space_id, desired, now)
+
+    async def give_up(self, space_id: str) -> None:
+        """Forget a community whose space was never finished: the server stopped, or Synapse
+        failed, while it was being created. Synapse stores the first two events of a new room
+        one by one and all others, the settings among them, together. If it got as far as the
+        first two, a room stays that has nothing in it, and nobody but the service account."""
+        await self._store.forget_space(space_id)
+        self.spaces.discard(space_id)
 
     async def _wake(self, servers: set[str]) -> None:
         """Before the first changes since this server started go out to other servers,
@@ -478,6 +486,7 @@ class Reconciler:
                     service_user_id=self.service,
                     limits=limits,
                     membership=membership,
+                    now_ms=now,
                 )
             except Rejection as rejection:
                 logger.info("rejected %s %s: %s", event.type, event.event_id, rejection.reason)

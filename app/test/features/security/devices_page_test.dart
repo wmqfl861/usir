@@ -17,8 +17,12 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/code_reauth_page.dart';
 import 'package:usir_app/features/account/service_reauth_page.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
+import 'package:usir_app/features/recovery/reset_identity_page.dart';
 import 'package:usir_app/features/security/device_page.dart';
+import 'package:usir_app/features/security/device_removed.dart';
 import 'package:usir_app/features/security/devices_page.dart';
+import 'package:usir_app/features/security/set_login_guard_page.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/fake_system.dart';
@@ -64,6 +68,8 @@ const _unknown = AccountDevice(
   verified: false,
 );
 
+const _passphrase = 'four unrelated words';
+
 /// The phone of a regular account that logs in with [login], or of a key
 /// identity, with [others] logged in besides it.
 MockUsirApp _core({
@@ -96,7 +102,18 @@ Future<void> _start(WidgetTester tester, MockUsirApp core) =>
       await settle(tester);
     });
 
+DevicePage _page(AccountDevice device) =>
+    DevicePage(device: device, onRemoved: () {});
+
 Finder _row(AccountDevice device) => key('device.${device.deviceId}');
+
+final _removed = find.text('设备已经移除');
+
+/// Gives the right code on the page that asks for one.
+Future<void> _giveCode(WidgetTester tester) async {
+  await tapOn(tester, key('reauth.send'));
+  await typeInto(tester, key('code.field'), MockCodeCheck.code);
+}
 
 /// Opens [device] and begins to remove it.
 Future<void> _remove(WidgetTester tester, AccountDevice device) async {
@@ -115,30 +132,35 @@ void main() {
 
   pageGolden('devices_only_this', core: _core, page: () => const DevicesPage());
 
-  pageGolden(
-    'device',
-    core: _core,
-    page: () => DevicePage(device: _old),
-  );
+  pageGolden('device', core: _core, page: () => _page(_old));
 
-  pageGolden(
-    'device_new',
-    core: _core,
-    page: () => DevicePage(device: _new),
-  );
+  pageGolden('device_new', core: _core, page: () => _page(_new));
 
   pageGolden(
     'device_unknown_key',
     core: () => _core(isKeyIdentity: true),
-    page: () => const DevicePage(device: _unknown),
+    page: () => _page(_unknown),
   );
 
   pageGolden(
     'device_remove_key',
     core: () => _core(isKeyIdentity: true),
-    page: () => DevicePage(device: _old),
+    page: () => _page(_old),
     act: (tester) => tapOn(tester, key('device.remove')),
   );
+
+  for (final (name, device, isKeyIdentity) in [
+    ('device_removed', _old, false),
+    ('device_removed_unknown', _unknown, false),
+    ('device_removed_key', _old, true),
+    ('device_removed_unknown_key', _unknown, true),
+  ]) {
+    pageGolden(
+      name,
+      core: () => _core(isKeyIdentity: isKeyIdentity),
+      page: () => DeviceRemoved(device: device, isKeyIdentity: isKeyIdentity),
+    );
+  }
 
   testWidgets('lists this phone first, and says what the others are', (
     tester,
@@ -174,12 +196,12 @@ void main() {
     expect(find.textContaining('照样看得到'), findsOneWidget);
     expect(_left(core), ['HERE', 'NEW', 'OLD']);
 
-    await tapOn(tester, key('reauth.send'));
-    await typeInto(tester, key('code.field'), MockCodeCheck.code);
+    await _giveCode(tester);
     expect(_left(core), ['HERE', 'NEW']);
+    expect(_removed, findsOneWidget);
+    await tapOn(tester, key('removed.fine'));
     expect(find.byType(DevicesPage), findsOneWidget);
     expect(find.byType(DevicePage), findsNothing);
-    expect(find.text('设备已经移除'), findsOneWidget);
     expect(_row(_old), findsNothing);
     expect(_row(_new), findsOneWidget);
   });
@@ -194,6 +216,7 @@ void main() {
     expect(find.byType(ServiceReauthPage), findsOneWidget);
     await tapOn(tester, key('service.go'));
     expect(_left(core), ['HERE']);
+    await goBack(tester);
     expect(find.byType(DevicesPage), findsOneWidget);
     expect(find.text('没有别的设备登录着这个账号。'), findsOneWidget);
   });
@@ -207,7 +230,6 @@ void main() {
     await goBack(tester);
     expect(_left(core), ['HERE', 'OLD']);
     expect(_row(_old), findsOneWidget);
-    expect(find.text('设备已经移除'), findsNothing);
   });
 
   testWidgets('a key identity is asked once more, and that is it', (
@@ -225,8 +247,96 @@ void main() {
     await tapOn(tester, key('device.remove'));
     await tapOn(tester, agree);
     expect(_left(core), ['HERE']);
-    expect(find.byType(DevicesPage), findsOneWidget);
-    expect(find.text('设备已经移除'), findsOneWidget);
+    expect(_removed, findsOneWidget);
+  });
+
+  group('what is left to do about one that was removed', () {
+    testWidgets('new encryption keys, if it had them and is not here', (
+      tester,
+    ) async {
+      final core = _core(others: [_old]);
+      await _start(tester, core);
+      await _remove(tester, _old);
+      await _giveCode(tester);
+      expect(find.text('它丢了，或者被人拿走了？'), findsOneWidget);
+      expect(find.textContaining('用它冒充你'), findsOneWidget);
+      await tapOn(tester, key('removed.go'));
+      expect(find.byType(ResetIdentityPage), findsOneWidget);
+      await goBack(tester);
+      expect(find.byType(DevicesPage), findsOneWidget);
+      expect(_row(_old), findsNothing);
+    });
+
+    testWidgets('a login passphrase, if a stranger got into the account', (
+      tester,
+    ) async {
+      final core = _core(others: [_unknown]);
+      await _start(tester, core);
+      await _remove(tester, _unknown);
+      await _giveCode(tester);
+      expect(find.text('你不认识它？'), findsOneWidget);
+      expect(find.textContaining('还没有换邮箱密码的，现在就换'), findsOneWidget);
+      // It never had the keys.
+      expect(find.textContaining('还留在它那里'), findsNothing);
+
+      await tapOn(tester, key('removed.go'));
+      expect(find.byType(SetLoginGuardPage), findsOneWidget);
+      expect(find.text('设一个登录保护口令'), findsOneWidget);
+      await goBack(tester);
+      expect(_removed, findsOneWidget);
+      await tapOn(tester, key('removed.go'));
+      await typeInto(tester, key('guard.typed'), _passphrase);
+      await typeInto(tester, key('guard.again'), _passphrase);
+      await tapOn(tester, key('guard.go'));
+      expect(core.phone.account!.loginGuard, _passphrase);
+      expect(find.byType(DevicesPage), findsOneWidget);
+      expect(find.text('登录保护口令设好了'), findsOneWidget);
+    });
+
+    testWidgets('another one, if the stranger knew the one before', (
+      tester,
+    ) async {
+      final core = _core(others: [_unknown]);
+      core.phone.account!.loginGuard = _passphrase;
+      await _start(tester, core);
+      await _remove(tester, _unknown);
+      await _giveCode(tester);
+      await tapOn(tester, key('removed.go'));
+      expect(find.text('更改登录保护口令'), findsOneWidget);
+    });
+
+    testWidgets('nothing that the app can do about a Google account', (
+      tester,
+    ) async {
+      final core = _core(
+        others: [_unknown],
+        login: const LoginIdentity.google(email: 'me@example.org'),
+      );
+      await _start(tester, core);
+      await _remove(tester, _unknown);
+      await tapOn(tester, key('service.go'));
+      expect(find.textContaining('还没有换 Google 账号密码的'), findsOneWidget);
+      expect(key('removed.go'), findsNothing);
+      await tapOn(tester, find.text('完成'));
+      expect(find.byType(DevicesPage), findsOneWidget);
+    });
+
+    for (final (device, text) in [
+      (_old, '拿着它的人能用里面的密钥再登录'),
+      (_unknown, '有人拿到了你的 12 个词或者密钥文件'),
+    ]) {
+      testWidgets('another key for a key identity: $text', (tester) async {
+        final core = _core(others: [device], isKeyIdentity: true);
+        await _start(tester, core);
+        await _remove(tester, device);
+        await tapOn(tester, agree);
+        expect(find.textContaining(text), findsOneWidget);
+        await tapOn(tester, key('removed.go'));
+        expect(find.byType(ReplaceKeyPage), findsOneWidget);
+        await goBack(tester);
+        expect(find.byType(DevicesPage), findsOneWidget);
+      });
+    }
   });
 
   testWidgets('one that is gone already', (tester) async {

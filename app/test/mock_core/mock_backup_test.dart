@@ -158,6 +158,23 @@ void main() {
     expect(phone.security.value.alerts, [SecurityAlert.keyHistoryMissing]);
   });
 
+  test('only a login tells whose file it is', () async {
+    for (final (reason, origin) in const [
+      (SessionReason.loggedOut, BackupOrigin.unknown),
+      (SessionReason.logInAgain, BackupOrigin.unknown),
+      (SessionReason.deviceGone, BackupOrigin.unknown),
+      (SessionReason.accountDeleted, BackupOrigin.unknown),
+      // Still logged in, and importing sends nothing.
+      (SessionReason.accountSuspended, BackupOrigin.own),
+    ]) {
+      final phone = await _exported(MockPhone.regular());
+      phone.endSession(reason);
+      expect(phone.session.value.phase, SessionPhase.readOnly);
+      final file = await _open(MockUsirApp(phone: phone));
+      expect(file.info().origin, origin, reason: '$reason');
+    }
+  });
+
   test('a damaged file is imported when the user accepts that', () async {
     final phone = MockPhone.regular();
     phone.files[_path] = MockBackup(
@@ -400,6 +417,16 @@ void main() {
       MigrationState.showNumbers(digits: '042137'),
       MigrationState.failed(error: MockErrors.cancelled),
     ]);
+
+    // The phones can lose each other, and the user tries once more.
+    final broken = await core.backup().sendToNewPhone(link: link);
+    core.backupApi.migrations.last.finish(
+      error: MockBackupErrors.migrationInterrupted,
+    );
+    expect(
+      await broken.states().last,
+      const MigrationState.failed(error: MockBackupErrors.migrationInterrupted),
+    );
   });
 
   test('restores from the server with the recovery secret', () async {

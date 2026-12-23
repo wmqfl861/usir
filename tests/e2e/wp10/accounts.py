@@ -10,10 +10,11 @@ neither is printed. Every account is new (a timestamp in the name). The appeal p
 is set to 0 for the second half and put back however the run ends; carol is restored
 however it ends, dave stays deactivated (that cannot be undone).
 
-carol is suspended and restored; while suspended, Synapse refuses her messages and the
-module her new community, and she can still read and redact her own message. Once she
-owns a community she cannot be deactivated. dave is deactivated after a zero appeal
-period. The operator's note never reaches hs1's log.
+carol is suspended and restored; while suspended, Synapse refuses her messages, the
+module refuses her a new community, removing dave from her room and uploading a file, and
+she can still read and redact her own message. Once she owns a community she cannot be
+deactivated. dave is deactivated after a zero appeal period. The operator's note never
+reaches hs1's log.
 """
 
 import atexit
@@ -90,6 +91,15 @@ def new_community(token):
     return req(HS1, "POST", "/_usir/client/v1/communities", body, token)
 
 
+def remove(token, room, user):
+    body = {"user_id": user}
+    return req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(room)}/kick", body, token)
+
+
+def upload(token):
+    return req(HS1, "POST", "/_matrix/media/v3/upload", {"a file": "of 20 bytes"}, token)
+
+
 def got(st, res):
     return f"http {st} {res.get('errcode')}"
 
@@ -106,10 +116,12 @@ atexit.register(restore, carol)
 note = unique_word()
 
 st, created = req(
-    HS1, "POST", "/_matrix/client/v3/createRoom", {"preset": "private_chat"}, carol_token
+    HS1, "POST", "/_matrix/client/v3/createRoom", {"preset": "public_chat"}, carol_token
 )
 need("create room", st, created)
 room = created["room_id"]
+st, res = req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(room)}/join", {}, dave_token)
+need("dave joins carol's room", st, res)
 first = send(HS1, carol_token, room, "before the suspension")
 
 before = account(carol)
@@ -141,6 +153,18 @@ check(
     (st, res.get("errcode")) == (403, "M_USER_SUSPENDED"),
     got(st, res),
 )
+st, res = remove(carol_token, room, dave)
+check(
+    "nor can carol remove dave from her room: 403 M_USER_SUSPENDED",
+    (st, res.get("errcode")) == (403, "M_USER_SUSPENDED"),
+    got(st, res),
+)
+st, res = upload(carol_token)
+check(
+    "nor upload a file: 403 M_USER_SUSPENDED",
+    (st, res.get("errcode")) == (403, "M_USER_SUSPENDED"),
+    got(st, res),
+)
 path = f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=5"
 st, res = req(HS1, "GET", path, token=carol_token)
 check("carol can still read her room", st == 200, got(st, res))
@@ -165,6 +189,10 @@ check(
 )
 st, res = message(carol_token, room, "after the suspension")
 check("carol can send again", st == 200, got(st, res))
+st, res = upload(carol_token)
+check("carol can upload again", st == 200, got(st, res))
+st, res = remove(carol_token, room, dave)
+check("carol can remove dave again", st == 200, got(st, res))
 st, res = new_community(carol_token)
 check("carol can create a community again", st == 200, got(st, res))
 check("carol is off the list of suspended accounts", carol not in listed("suspended"))

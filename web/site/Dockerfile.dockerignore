@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Build context of Dockerfile, which is built from web/: only the files the build
+# reads, so that node_modules/, dist/ and the tests stay out.
+*
+!site/.nvmrc
+!site/package.json
+!site/package-lock.json
+!site/content
+!site/src
+!site/tools
+!shared/constants.ts
+!shared/error_codes.ts

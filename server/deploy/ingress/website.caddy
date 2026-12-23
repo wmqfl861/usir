@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The website of the official server (docs/adr/0025-official-website.md): the files that
+# bin/publish-site has put into data/site/www/current, by the rules of
+# web/site/tools/rules.ts. install.sh writes this file to config/site.caddy when there is a
+# website (--site-domain), and site.caddy after it when the website has a name of its own;
+# else a file with only a comment. The Caddyfile imports it. No access log here either.
+(website) {
+	route {
+		header {
+			Strict-Transport-Security max-age=31536000
+			Content-Security-Policy "frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+			Cross-Origin-Opener-Policy same-origin
+			Cache-Control no-cache
+		}
+
+		@website_method not method GET HEAD
+		handle @website_method {
+			header Allow "GET, HEAD"
+			respond 405
+		}
+
+		# One address, one file. The address counts as it was sent, not decoded, and there
+		# are no redirects: the app registers /u, /c and /oidc, as they are.
+		map {uri} {website_file} {website_type} {
+			~^/(?:\?|$) index.html "text/html; charset=utf-8"
+			~^/en/?(?:\?|$) en/index.html "text/html; charset=utf-8"
+			~^/(?:en/)?(?:index|404)(?:\?|$) "" ""
+			~^/((?:en/)?[a-z0-9]+(?:-[a-z0-9]+)*)(?:\?|$) ${1}.html "text/html; charset=utf-8"
+			~^/(\.well-known/(?:assetlinks\.json|apple-app-site-association))(?:\?|$) ${1} application/json
+			~^/(android/release\.json)(?:\?|$) ${1} application/json
+			~^/(android/usir-[0-9A-Za-z][0-9A-Za-z.-]*\.apk)(?:\?|$) ${1} application/vnd.android.package-archive
+			default "" ""
+		}
+		root * /srv/site/current
+		encode
+
+		@website_file file /{website_file}
+		route @website_file {
+			# No copy is kept of the pages that hold something of the reader's own.
+			@website_private vars {website_file} oidc.html delete-account.html en/delete-account.html
+			header @website_private Cache-Control no-store
+			@website_oidc vars {website_file} oidc.html
+			header @website_oidc Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			header Content-Type {website_type}
+			rewrite * /{website_file}
+			file_server {
+				disable_canonical_uris
+			}
+		}
+
+		header Content-Type "text/html; charset=utf-8"
+		rewrite * /404.html
+		file_server {
+			status 404
+			disable_canonical_uris
+		}
+	}
+}
+
+# Where the website has the name of the server, it gets what is none of the server's.
+(rest_yes) {
+	handle {
+		import website
+	}
+}

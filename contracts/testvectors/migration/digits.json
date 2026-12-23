@@ -1,0 +1,115 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "migration/digits",
+  "spec": "docs/protocol/wp4-migration.md",
+  "description": "The six digits of a face-to-face migration for an account without a key identity. handshake is the handshake hash of the channel, old and new are the random numbers of the two phones, commit is what the hello of the old phone is bound to. typed: the digits in what the user types, null when they are not six, which does not count as a try.",
+  "cases": [
+    {
+      "id": "hello",
+      "note": "The commit of migration/hello.json.",
+      "handshake": "bPsUGItgwwxEF2tfKVxCtk6jcom8rOArv2XdCChA-Mc",
+      "old": "VfrS8CZHoJd-zKl0nAXreh48hObGAETUn-K_Jpz0qdo",
+      "new": "_Qn3qhjCAfpCi-9C6yDFnQrKarawOeiTVMHHsnHG5TY",
+      "commit": "89Mt1mdLNTVphi53Rn_OlvLdlHFkDYon0_4jLqpN5E4",
+      "digits": "826481"
+    },
+    {
+      "id": "other-channel",
+      "handshake": "1jHMxafTM2kVWFZftWaxapiBLfL18FB_kDdO4DiVk8o",
+      "old": "VfrS8CZHoJd-zKl0nAXreh48hObGAETUn-K_Jpz0qdo",
+      "new": "_Qn3qhjCAfpCi-9C6yDFnQrKarawOeiTVMHHsnHG5TY",
+      "commit": "70K0JcyqxX1WHc4ivhXc5laJExZgFz6dcCTQdh9nsvk",
+      "digits": "266837"
+    },
+    {
+      "id": "other-new",
+      "handshake": "bPsUGItgwwxEF2tfKVxCtk6jcom8rOArv2XdCChA-Mc",
+      "old": "VfrS8CZHoJd-zKl0nAXreh48hObGAETUn-K_Jpz0qdo",
+      "new": "VfrS8CZHoJd-zKl0nAXreh48hObGAETUn-K_Jpz0qdo",
+      "commit": "89Mt1mdLNTVphi53Rn_OlvLdlHFkDYon0_4jLqpN5E4",
+      "digits": "277398"
+    },
+    {
+      "id": "swapped",
+      "note": "The numbers are not interchangeable.",
+      "handshake": "bPsUGItgwwxEF2tfKVxCtk6jcom8rOArv2XdCChA-Mc",
+      "old": "_Qn3qhjCAfpCi-9C6yDFnQrKarawOeiTVMHHsnHG5TY",
+      "new": "VfrS8CZHoJd-zKl0nAXreh48hObGAETUn-K_Jpz0qdo",
+      "commit": "Y4EtkDixCzlQU4PFGUZ5gMvEdqDEBP0VPhCgFC-RCDA",
+      "digits": "163709"
+    },
+    {
+      "id": "zeros",
+      "handshake": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "old": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "new": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "commit": "WYbfDRJx5JP57DJL5UgVs7yzcgybQF6AJ8s6ZHWlxCY",
+      "digits": "800967"
+    },
+    {
+      "id": "leading-zeros",
+      "note": "The digits are six, whatever the number is.",
+      "handshake": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "old": "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio",
+      "new": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "commit": "KRTb4_QzZ-hSd3GoUpQILW5iPrnFi6AJyRYiNgUcxDE",
+      "digits": "001034"
+    }
+  ],
+  "typed": [
+    {
+      "id": "plain",
+      "text": "012345",
+      "digits": "012345"
+    },
+    {
+      "id": "spaced",
+      "text": " 012 345 ",
+      "digits": "012345"
+    },
+    {
+      "id": "dashed",
+      "text": "012-345",
+      "digits": "012345"
+    },
+    {
+      "id": "full-width",
+      "note": "As a Chinese keyboard types them.",
+      "text": "０１２３４５",
+      "digits": "012345"
+    },
+    {
+      "id": "mixed",
+      "text": "０12　345。",
+      "digits": "012345"
+    },
+    {
+      "id": "five",
+      "text": "01234",
+      "digits": null
+    },
+    {
+      "id": "seven",
+      "text": "0123456",
+      "digits": null
+    },
+    {
+      "id": "none",
+      "text": "digits",
+      "digits": null
+    },
+    {
+      "id": "empty",
+      "text": "",
+      "digits": null
+    },
+    {
+      "id": "other-digits",
+      "note": "Digits of other scripts are not read.",
+      "text": "٠١٢٣٤٥",
+      "digits": null
+    }
+  ]
+}

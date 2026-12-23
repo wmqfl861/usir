@@ -33,8 +33,12 @@
 //! - [`backup`] and [`password`]: backup files, `usir-backup-v1`, and who
 //!   wrote one (`backup.md`).
 //!
+//! [`migration`] sends the content of a backup from the old phone to the new
+//! one, face to face (`docs/protocol/wp4-migration.md`).
+//!
 //! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
-//! signed-in device.
+//! signed-in device. [`stored_key`] tells without one whose key is on the
+//! phone, and deletes it.
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,
@@ -54,6 +58,7 @@ pub mod declaration;
 pub mod key_login;
 pub mod key_reauth;
 pub mod links;
+pub mod migration;
 pub mod mnemonic;
 pub mod oidc_nonce;
 mod own;
@@ -66,6 +71,7 @@ pub mod sealed;
 pub mod seed;
 mod signed;
 pub mod signing;
+pub mod stored_key;
 
 /// Canonical JSON. It is in `usir-types`, because `usir-matrix` reads the
 /// transition secret of a key rotation with it too.

@@ -4,13 +4,13 @@ what install.sh writes for it with --directory-domain, how compose.yaml runs it,
 site at the ingress proxy.
 
 The directory itself has its tests in server/directory; tests/e2e/wp1/two_servers.sh
-installs one and uses it from two servers. Its part in the backup is in test_backup.py.
+installs one and uses it from two servers. Its part in the backup is in test_backup.py, its
+image in test_images.py.
 """
 
 from __future__ import annotations
 
 import re
-import shutil
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -195,92 +195,6 @@ keys = {}
     }
     base = (DEPLOY / "directory/directory.toml").read_text(encoding="utf-8")
     assert unknown(tomllib.loads(base + written), known) == []
-
-
-# -- its image ---------------------------------------------------------------------------
-
-
-def sources() -> list[str]:
-    """What the image is built from: what the .dockerignore lets in, and the two files
-    that say how."""
-    dockerfile = "server/directory/Dockerfile"
-    ignore = (ROOT / f"{dockerfile}.dockerignore").read_text(encoding="utf-8").splitlines()
-    return [dockerfile, f"{dockerfile}.dockerignore", *(x[1:] for x in ignore if x[:1] == "!")]
-
-
-def revision(root: Path) -> str:
-    done = bash(
-        "install.sh", ("directory_revision",), "directory_revision", env={"root": str(root)}
-    )
-    assert done.returncode == 0, done.stderr
-    return done.stdout.strip()
-
-
-def test_the_image_is_named_after_all_it_is_built_from(tmp_path: Path) -> None:
-    for name in sources():
-        source, copy = ROOT / name, tmp_path / name
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        if source.is_dir():
-            shutil.copytree(source, copy)
-        else:
-            shutil.copy(source, copy)
-    # The same source has the same name, wherever and whenever it was unpacked.
-    seen = {revision(ROOT)}
-    assert revision(tmp_path) in seen
-    # What the build does not see does not count.
-    (tmp_path / "server/directory/target").mkdir()
-    (tmp_path / "server/directory/target/x").write_text("x")
-    (tmp_path / "server/directory/README.md").write_text("x")
-    assert revision(tmp_path) in seen
-    for name in sources():
-        changed = tmp_path / name
-        if changed.is_dir():
-            changed = changed / "new"
-        with changed.open("a", encoding="utf-8") as file:
-            file.write("\n")
-        now = revision(tmp_path)
-        assert re.fullmatch(r"[0-9a-f]{12}", now) and now not in seen, name
-        seen.add(now)
-
-
-@pytest.mark.parametrize("there", [True, False])
-def test_the_image_is_built_once_for_each_source(there: bool) -> None:
-    done = bash(
-        "install.sh",
-        ("directory_revision", "build_directory_image"),
-        f"""
-{constants("install.sh", "NO_DOWNLOAD")}
-BUILD_PROXY=(--network host)
-docker() {{
-  echo "docker $*" >&2
-  [ "$1" != image ] || {"true" if there else "false"}
-}}
-build_directory_image
-echo "$DIRECTORY_IMAGE"
-""",
-        env={"root": str(ROOT), "DIRECTORY_DOMAIN": DIRECTORY, "DIRECTORY_IMAGE": ""},
-    )
-    assert done.returncode == 0, done.stderr
-    image = done.stdout.splitlines()[-1]
-    built = [line for line in done.stderr.splitlines() if line.startswith("docker build")]
-    assert built == (
-        []
-        if there
-        else [
-            f"docker build --quiet --network host -f {ROOT}/server/directory/Dockerfile"
-            f" -t {image} {ROOT}"
-        ]
-    )
-
-
-def test_no_image_is_built_without_a_directory() -> None:
-    done = bash(
-        "install.sh",
-        ("build_directory_image",),
-        'build_directory_image\necho "image=$DIRECTORY_IMAGE"',
-        env={"DIRECTORY_DOMAIN": "", "DIRECTORY_IMAGE": ""},
-    )
-    assert (done.returncode, done.stdout) == (0, "image=\n"), done.stderr
 
 
 # -- how it runs -------------------------------------------------------------------------

@@ -39,3 +39,8 @@ pub const IDENTITY_UPDATING: &str = "USIR_COMMUNITY_IDENTITY_UPDATING";
 /// A key identity whose declaration does not hold: somebody may be posing
 /// as it (`Conflict`). It passes only after the user verified it in person.
 pub const IDENTITY_WARNING: &str = "USIR_COMMUNITY_IDENTITY_WARNING";
+
+/// As many announcements are pinned as can be
+/// ([`MAX_PINNED`](crate::engine::MAX_PINNED)), so one of them has to go
+/// first (`Conflict`).
+pub const TOO_MANY_PINNED: &str = "USIR_COMMUNITY_TOO_MANY_PINNED";

@@ -3,9 +3,9 @@
 // The text pages and the home page (content/): each is there in Chinese and in English
 // with the same sections, its links stay on the website and in its language, the
 // self-hosting guide says only what the installer, the backup script and usir-admin can
-// do, asks for the server that the deployment's README asks for and upgrades the way the
-// server's own letter says, and it and the page about appeals give the module's own
-// numbers.
+// do, asks for the server that the deployment's README asks for, upgrades the way the
+// server's own letter says and has the script compared with a release that is signed, and
+// it and the page about appeals give the module's own numbers.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -23,6 +23,15 @@ const TEXTS = Object.fromEntries(
     Object.fromEntries(NAMES.map((name) => [name, readText(language, name)])),
   ]),
 ) as Record<"zh" | "en", Record<ContentName, Document>>;
+
+/** The guide in a build that knows a signed release of the server. */
+const RELEASE = { release: 7, date: "2027-01-10", installSha256: "0123456789abcdef".repeat(4) };
+const SIGNED = Object.fromEntries(
+  LANGUAGES.map((language) => [
+    language,
+    readText(language, "self-host", { serverRelease: RELEASE }),
+  ]),
+) as Record<"zh" | "en", Document>;
 
 const ids = (text: Document) => text.headings.map((h) => `${"#".repeat(h.level)} ${h.id}`);
 
@@ -44,9 +53,11 @@ function codeOf(markdown: string): string[] {
   );
 }
 
-describe.each(NAMES.map((name) => [name]))("%s", (name) => {
-  const zh = TEXTS.zh[name];
-  const en = TEXTS.en[name];
+describe.each([
+  ...NAMES.map((name) => [name, { zh: TEXTS.zh[name], en: TEXTS.en[name] }] as const),
+  ["self-host with a signed release", SIGNED] as const,
+])("%s", (_, both) => {
+  const { zh, en } = both;
 
   it("is there in both languages, a draft in both or in neither", () => {
     expect(zh.title).not.toBe("");
@@ -66,7 +77,7 @@ describe.each(NAMES.map((name) => [name]))("%s", (name) => {
 
   it("links only to sections that exist", () => {
     for (const language of LANGUAGES) {
-      const text = TEXTS[language][name];
+      const text = both[language];
       for (const href of text.links) {
         const [path = "", id] = href.split("#");
         const target = path === "" ? text : TEXTS[language][path.split("/").at(-1) as ContentName];
@@ -234,6 +245,36 @@ describe("the self-hosting guide", () => {
     expect(en).toContain(`No more than ${amount} for each account that reports`);
   });
 
+  it("says how to handle reports with the module's numbers and the console's words", () => {
+    const [zh = "", en = ""] = pages.map(
+      (page) => /<h3 id="reports">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0],
+    );
+    const governance = sourceOf("governance");
+    for (const [setting, name, inZh, inEn] of [
+      ["report_retention_days", "REPORT_RETENTION_DAYS", "再留 # 天", "for another # days"],
+      ["appeal_period_days", "APPEAL_PERIOD_DAYS", "默认 # 天", "is # days by default"],
+    ] as const) {
+      const [, days = ""] = new RegExp(`${name},\\n\\s+(\\d+),`).exec(governance) ?? [];
+      expect(days, setting).not.toBe("");
+      expect(zh).toContain(inZh.replace("#", days));
+      expect(en).toContain(inEn.replace("#", days));
+      for (const text of [zh, en]) {
+        expect(text).toContain(`<code>governance.${setting}</code>`);
+      }
+    }
+    // The console is in Chinese only: what the Chinese guide tells to look for is there.
+    const strings = read("web/admin/src/strings.ts");
+    const [, results = ""] = /EVIDENCE_LABELS = \{([^}]+)\}/.exec(strings) ?? [];
+    const labels = [...results.matchAll(/: "([^"]+)"/g)].map((m) => m[1] ?? "");
+    expect(labels).toHaveLength(4);
+    const titles = [...strings.matchAll(/\{ path: "\w+", title: "([^"]+)" \}/g)].map((m) => m[1]);
+    const named = ["举报", "账号", "社群", "文件", "屏蔽的服务器", "公告"];
+    expect(titles).toEqual(expect.arrayContaining(named));
+    for (const label of [...labels, ...named]) {
+      expect(zh, label).toContain(label);
+    }
+  });
+
   it("downloads the installer the way the deployment's README does", () => {
     const fetches = (lines: readonly string[]) =>
       lines.filter((line) => line.startsWith("curl ") && line.includes("install.sh"));
@@ -248,6 +289,28 @@ describe("the self-hosting guide", () => {
         expect.stringMatching(/^sudo bash install\.sh --domain [a-z.]+$/),
       );
     }
+  });
+
+  it("has install.sh of the signed release compared before it runs, when there is one", () => {
+    const script = "https://github.com/wmqfl861/usir/releases/download/server-v7/install.sh";
+    for (const [i, language] of LANGUAGES.entries()) {
+      const page = pages[i] as Document;
+      const signed = SIGNED[language];
+      expect(ids(signed).filter((id) => !ids(page).includes(id))).toEqual(["### verify"]);
+      const lines = code(signed).filter((line) => !code(page).includes(line));
+      expect(lines).toEqual([
+        `curl -fsSLO ${script}`,
+        `echo "${RELEASE.installSha256}  install.sh" | sha256sum --check &&`,
+        "  sudo bash install.sh --domain chat.example.org",
+      ]);
+      expect(signed.body.text).toMatch(/7 (?:版（|\()2027-01-10/);
+      expect(page.body.text).not.toContain("sha256sum");
+    }
+    // Where the project puts the script of a release.
+    const contract = read("contracts/formats/server-release.md");
+    const [, archive = ""] =
+      /`(https:\/\/[^`]+\/)usir-server-<release>\.tar\.gz`/.exec(contract) ?? [];
+    expect(script).toBe(`${archive.replace("<release>", "7")}install.sh`);
   });
 
   it("upgrades the way the server's letter about a security update says", () => {

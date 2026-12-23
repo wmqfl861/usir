@@ -16,6 +16,9 @@ sha2.workspace = true
 async-trait.workspace = true
 # The made-up secret storage of the fake Matrix server (matrix/secrets.rs).
 base64.workspace = true
+# The keys that devices sign with (matrix/mod.rs): whoever checks such a
+# signature checks a real one.
+ed25519-dalek.workspace = true
 futures.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "time", "net"] }
@@ -29,6 +32,7 @@ getrandom = { workspace = true, optional = true }
 devlogin = ["dep:reqwest", "dep:rustls", "dep:getrandom"]
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

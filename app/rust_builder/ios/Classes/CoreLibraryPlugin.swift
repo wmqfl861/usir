@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import Flutter
+import UsirCore
 
 /// Tells Dart where the core library keeps its data
 /// (`app/lib/platform/data_directory.dart`).

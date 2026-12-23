@@ -609,42 +609,6 @@ abstract class AccountLocalizations {
   /// **'这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。'**
   String get accountErrorOtherAccount;
 
-  /// Heading after a login to an account that is in use on another phone.
-  ///
-  /// In zh, this message translates to:
-  /// **'账号还在另一台手机上'**
-  String get accountTakeoverHeading;
-
-  /// Below the heading after a login to an account that is in use on another phone.
-  ///
-  /// In zh, this message translates to:
-  /// **'一个账号同一时间只在一台手机上用。在这台手机上开始使用以后，那台手机会退出登录，它上面的聊天记录就不能再带过来了。'**
-  String get accountTakeoverIntro;
-
-  /// Button: ends the takeover without the messages of the other phone.
-  ///
-  /// In zh, this message translates to:
-  /// **'不带聊天记录，直接开始用'**
-  String get accountTakeoverGo;
-
-  /// Title of the question before the takeover ends without the messages.
-  ///
-  /// In zh, this message translates to:
-  /// **'不带聊天记录？'**
-  String get accountTakeoverGoTitle;
-
-  /// What happens when the takeover ends without the messages.
-  ///
-  /// In zh, this message translates to:
-  /// **'那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。'**
-  String get accountTakeoverGoText;
-
-  /// Button: gives the takeover up.
-  ///
-  /// In zh, this message translates to:
-  /// **'取消登录'**
-  String get accountTakeoverStop;
-
   /// Heading when the message history of the account cannot be opened.
   ///
   /// In zh, this message translates to:
@@ -1118,6 +1082,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'密钥换到一半，发不了加密的消息'**
   String get accountNoticeKeyReplacement;
+
+  /// At the top of the tabs: this phone has not got the encryption keys of the account; a tap leads to the ways to bring them over
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机还读不了加密的消息'**
+  String get accountNoticeNotHeld;
 }
 
 class _AccountLocalizationsDelegate

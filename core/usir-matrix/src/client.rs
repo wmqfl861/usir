@@ -35,8 +35,8 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName,
-    OwnedUserId, RoomId as MatrixRoomId,
+    DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId,
+    OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomId as MatrixRoomId,
 };
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
@@ -59,9 +59,9 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport,
-    check_encryptable, codes as matrix_codes, rooms_left, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
+    Membership, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
+    ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
 use usir_types::room_creation;
 use usir_types::{
@@ -75,7 +75,7 @@ use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::pause::{self, RotationPause};
-use crate::recovery::{self, Recovery};
+use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
 use crate::room_keys;
 use crate::senders::{Timeline, stored_identity};
@@ -1108,6 +1108,28 @@ impl MatrixGateway for MatrixClient {
         })
     }
 
+    async fn log_out(&self) -> Result<()> {
+        self.own_user()?;
+        let answer = self.client.matrix_auth().logout().await;
+        match answer.map_err(|e| http_error("log out", &e)) {
+            Err(e) if !e.is_login_over() => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        self.own_user()?;
+        let answer = self.client.devices().await;
+        let listed = answer.map_err(|e| http_error("list the devices", &e))?.devices;
+        // The addresses that they came from stay out.
+        let devices = listed.into_iter().map(|device| LoggedInDevice {
+            device_id: DeviceId::new(device.device_id.as_str()),
+            display_name: device.display_name,
+            last_seen: device.last_seen_ts.map(|ts| Timestamp::from_millis(ts.0.into())),
+        });
+        Ok(devices.collect())
+    }
+
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
         let mut room_list = self.room_list.lock().await;
@@ -1867,6 +1889,41 @@ impl CryptoGateway for MatrixClient {
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
         self.recovery()?.last_held_master_key().await
+    }
+
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        let user = self.own_user()?;
+        let machine = self.base.olm_machine().await;
+        let machine = machine
+            .as_ref()
+            .ok_or_else(|| UsirError::internal("sign: no crypto machine"))?;
+        // While this device holds the private master key, that one signs as
+        // well, which nobody asked for here.
+        let signatures = machine.sign(message).await.map_err(|e| store_error("sign", e))?;
+        let key_id = DeviceKeyId::from_parts(DeviceKeyAlgorithm::Ed25519, machine.device_id());
+        signatures
+            .get_signature(&user, &key_id)
+            .map(|signature| signature.to_bytes())
+            .ok_or_else(|| UsirError::internal("sign: no signature of this device"))
+    }
+
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        let user = self.own_user()?;
+        let encryption = self.client.encryption();
+        // One query for the identity and all devices of the account; those
+        // the server leaves out are gone from the store after it.
+        encryption
+            .request_user_identity(&user)
+            .await
+            .map_err(|e| sdk("query own devices", e))?;
+        let device: OwnedDeviceId = device.as_str().into();
+        let device = encryption
+            .get_device(&user, &device)
+            .await
+            .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
+        Ok(device
+            .and_then(|device| device.ed25519_key())
+            .map(|key| *key.as_bytes()))
     }
 
     async fn message_keys(

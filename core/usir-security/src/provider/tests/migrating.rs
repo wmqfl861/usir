@@ -1,0 +1,1260 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! An account moves to another phone face to face, as [`OldPhone`] sends it
+//! and [`NewPhone`] takes it; and what either does when it is not the
+//! account's other phone that is at the other end.
+
+use futures::stream::{BoxStream, StreamExt as _};
+use tokio::sync::Semaphore;
+use usir_testkit::transport::{FakeLocalNetwork, LoopbackLink};
+use usir_types::archive::{ArchiveRow, ImportSource, ModuleImport, ModuleImported};
+use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
+use zeroize::Zeroizing;
+
+use super::moving::{
+    ALL, Chats, Old, backup_of, fill, is_of_contacts, lock, message, next_phone, old_phone, private_keys, record,
+    restored, room_keys, rows, send,
+};
+use super::*;
+use crate::backup::import::Imported;
+use crate::links::{Link, MigrationCode, Site};
+use crate::migration::frame::{Frame, MAX_DATA_BYTES, StopReason};
+use crate::migration::hello::{Hello, Role};
+use crate::migration::{Migration, NewPhone, OldPhone, Rest, Stage, State, codes as migration_codes, digits};
+
+type TestSetup<'a> = Setup<'a, RealIdentityHarness>;
+type Outcome = Result<Imported, (ErrorKind, String)>;
+
+/// Everything else on the old phone. It notes what it is told.
+#[derive(Default)]
+struct Others {
+    told: Mutex<Vec<&'static str>>,
+    does_not_stop: bool,
+}
+
+impl Others {
+    fn told(&self) -> Vec<&'static str> {
+        lock(&self.told).clone()
+    }
+}
+
+#[async_trait]
+impl Rest for Others {
+    async fn stop(&self) -> Result<()> {
+        lock(&self.told).push("stop");
+        if self.does_not_stop {
+            return Err(UsirError::internal("it does not stop"));
+        }
+        Ok(())
+    }
+
+    async fn go_on(&self) {
+        lock(&self.told).push("go on");
+    }
+}
+
+/// The direct chats of a new phone that takes in nothing of them until the
+/// test lets it: it stands still in the middle of everything.
+struct Held {
+    chats: Arc<Chats>,
+    reached: Semaphore,
+    free: Semaphore,
+}
+
+impl Held {
+    async fn is_reached(&self) {
+        self.reached.acquire().await.unwrap().forget();
+    }
+
+    fn let_go(&self) {
+        self.free.add_permits(Semaphore::MAX_PERMITS / 2);
+    }
+}
+
+#[async_trait]
+impl ModuleImport for Held {
+    async fn import(&self, rows: Vec<ArchiveRow>, from: ImportSource) -> Result<ModuleImported> {
+        self.reached.add_permits(1);
+        self.free.acquire().await.unwrap().forget();
+        self.chats.import(rows, from).await
+    }
+}
+
+/// Both phones of an account, on one local network.
+struct Nearby {
+    network: FakeLocalNetwork,
+    clock: Arc<ManualClock>,
+    old: Arc<DeviceIdentity>,
+    new: Arc<DeviceIdentity>,
+    others: Arc<Others>,
+}
+
+impl Nearby {
+    fn new(harness: &RealIdentityHarness, old: &DeviceIdentity, new: Arc<DeviceIdentity>) -> Self {
+        let clock = harness.clock.clone();
+        Self {
+            network: FakeLocalNetwork::new(clock.clone(), Arc::new(SeededRng::new(77))),
+            clock,
+            old: Arc::new(restarted(old)),
+            new,
+            others: Arc::default(),
+        }
+    }
+
+    /// The new phone waits for the old one.
+    fn receive(&self) -> Shown {
+        self.receive_into(Chats::new(&self.new.archive))
+    }
+
+    fn receive_into(&self, direct_chats: Arc<dyn ModuleImport>) -> Shown {
+        let new_phone = NewPhone {
+            connector: Arc::new(self.network.connector()),
+            identity: self.new.clone(),
+            direct_chats,
+            site: Site::OFFICIAL,
+        };
+        assert_eq!(format!("{new_phone:?}"), "NewPhone");
+        Shown::of(new_phone.receive())
+    }
+
+    /// The old phone has scanned `code`.
+    fn send(&self, code: MigrationCode) -> Shown {
+        let old_phone = OldPhone {
+            connector: Arc::new(self.network.connector()),
+            identity: self.old.clone(),
+            rest: self.others.clone(),
+        };
+        assert_eq!(format!("{old_phone:?}"), "OldPhone");
+        Shown::of(old_phone.send(code))
+    }
+
+    /// Both, up to where the new phone stands still in the middle.
+    async fn halfway(&self) -> (Shown, Shown, Arc<Held>) {
+        let held = Arc::new(Held {
+            chats: Chats::new(&self.new.archive),
+            reached: Semaphore::new(0),
+            free: Semaphore::new(0),
+        });
+        let mut new = self.receive_into(held.clone());
+        let old = self.send(new.code().await);
+        held.is_reached().await;
+        (old, new, held)
+    }
+
+    /// Somebody else connects with `code`.
+    async fn stranger(&self, code: &MigrationCode) -> Stranger {
+        let (phone, invite) = code.to_invite();
+        let channel = self.network.connector().dial(phone, &invite).await.unwrap();
+        Stranger { channel }
+    }
+
+    /// The old phone has scanned the code of somebody who says that this is
+    /// `device`.
+    async fn send_to(&self, device: &DeviceTarget) -> (Shown, Stranger) {
+        let listening = self.network.connector().listen(device.clone()).await.unwrap();
+        let code = MigrationCode::of_invite(device, &listening.invite()).unwrap();
+        let old = self.send(code);
+        let channel = listening.accepted().await.unwrap();
+        (old, Stranger { channel })
+    }
+
+    /// Moves the clock on by `seconds` once `count` wait for it.
+    async fn pass(&self, count: usize, seconds: u64) {
+        while self.clock.pending_sleeps() < count {
+            tokio::task::yield_now().await;
+        }
+        self.clock.advance(Duration::from_secs(seconds));
+    }
+}
+
+/// A migration, and everything that its page has shown.
+struct Shown {
+    migration: Migration,
+    states: BoxStream<'static, State>,
+    seen: Vec<State>,
+}
+
+impl Shown {
+    fn of(migration: Migration) -> Self {
+        let states = migration.states();
+        Self {
+            migration,
+            states,
+            seen: Vec::new(),
+        }
+    }
+
+    /// The next state that `pick` takes.
+    async fn until<T>(&mut self, pick: impl Fn(&State) -> Option<T>) -> T {
+        loop {
+            let Some(state) = self.states.next().await else {
+                panic!("it ended after {:?}", self.seen);
+            };
+            self.seen.push(state);
+            if let Some(picked) = self.seen.last().and_then(&pick) {
+                return picked;
+            }
+        }
+    }
+
+    /// The next QR code of the new phone.
+    async fn code(&mut self) -> MigrationCode {
+        let link = |state: &State| match state {
+            State::ShowCode { link, device_id, .. } => Some((link.clone(), device_id.clone())),
+            _ => None,
+        };
+        let (link, device_id) = self.until(link).await;
+        let Ok(Link::Migration(code)) = Site::OFFICIAL.parse(&link) else {
+            panic!("not a QR code for moving");
+        };
+        assert_eq!(code.device_id(), device_id.as_str());
+        code
+    }
+
+    /// The digits on the old phone.
+    async fn digits(&mut self) -> String {
+        self.until(|state| match state {
+            State::ShowDigits { digits } => Some(digits.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// Waits until the new phone asks for the digits.
+    async fn asks(&mut self) {
+        self.until(|state| (*state == State::EnterDigits).then_some(())).await;
+    }
+
+    /// How it ends.
+    async fn end(&mut self) -> Outcome {
+        let outcome = self
+            .until(|state| match state {
+                State::Done { imported } => Some(Ok(*imported)),
+                State::Failed { error } => Some(Err(code(error.clone()))),
+                _ => None,
+            })
+            .await;
+        assert_eq!(self.states.next().await, None, "nothing comes after the end");
+        assert_eq!(
+            self.migration.states().collect::<Vec<_>>().await,
+            self.seen[self.seen.len() - 1..]
+        );
+        outcome
+    }
+
+    /// Whether the user had anything to do with digits.
+    fn had_digits(&self) -> bool {
+        let digits = |state: &State| matches!(state, State::ShowDigits { .. } | State::EnterDigits);
+        self.seen.iter().any(digits)
+    }
+}
+
+/// Somebody who sends what the test wants.
+struct Stranger {
+    channel: LocalChannel,
+}
+
+impl Stranger {
+    async fn say(&self, frame: Frame) {
+        self.say_bytes(frame.encode().unwrap()).await;
+    }
+
+    async fn say_bytes(&self, frame: Vec<u8>) {
+        self.channel.transport.send(frame).await.unwrap();
+    }
+
+    /// The next frame that says something, or `None` once it is over.
+    async fn hears(&self) -> Option<Frame> {
+        loop {
+            match Frame::decode(self.channel.transport.recv().await.unwrap()?) {
+                Some(Frame::Alive) => {}
+                frame => return Some(frame.expect("a frame that can be read")),
+            }
+        }
+    }
+
+    async fn hears_hello(&self) -> String {
+        match self.hears().await {
+            Some(Frame::Hello(hello)) => hello,
+            other => panic!("not a hello: {other:?}"),
+        }
+    }
+
+    /// Everything until it is over.
+    async fn hears_all(&self) -> Vec<Frame> {
+        let mut heard = Vec::new();
+        while let Some(frame) = self.hears().await {
+            if matches!(frame, Frame::Stop(_)) {
+                self.channel.transport.close().await;
+            }
+            heard.push(frame);
+        }
+        heard
+    }
+}
+
+fn failed(kind: ErrorKind, code: &str) -> Outcome {
+    Err((kind, code.to_owned()))
+}
+
+fn stopped() -> Outcome {
+    failed(ErrorKind::Cancelled, client_codes::CANCELLED)
+}
+
+fn interrupted() -> Outcome {
+    failed(ErrorKind::Network, migration_codes::INTERRUPTED)
+}
+
+fn refused() -> Outcome {
+    failed(ErrorKind::Conflict, migration_codes::REFUSED)
+}
+
+fn other_phone() -> Outcome {
+    failed(ErrorKind::Conflict, migration_codes::OTHER_PHONE)
+}
+
+fn not_nearby() -> Outcome {
+    failed(ErrorKind::Network, migration_codes::NOT_NEARBY)
+}
+
+/// The two phones of a key identity: the new one is logged in with the seed.
+async fn of_key_identity(harness: &RealIdentityHarness, setup: &TestSetup<'_>, seed: u64) -> Nearby {
+    let (alice, _) = old_phone(setup, seed).await;
+    let new = restored(setup, &backup_of(&alice).await, seed + 10).await;
+    Nearby::new(harness, &alice.identity, new)
+}
+
+/// The two phones of an account that is none: the new one is logged in as
+/// usual.
+async fn of_regular_account(harness: &RealIdentityHarness, setup: &TestSetup<'_>, seed: u64) -> Nearby {
+    let alice = regular_with_everything(setup, "alice", seed).await;
+    let new = next_phone(setup, &alice.user_id(), seed + 10).await;
+    Nearby::new(harness, &alice.identity, new)
+}
+
+async fn regular_with_everything<'a>(setup: &TestSetup<'a>, name: &str, seed: u64) -> Old<'a> {
+    let alice = setup.regular_account(name, seed).await;
+    let recovery = passphrase("correct horse battery staple");
+    alice.client.enable_recovery(&recovery).await.unwrap();
+    alice.identity.set_up_record_key(Some(&recovery)).await.unwrap();
+    fill(&*alice.identity.archive).await;
+    send(&alice).await;
+    alice
+}
+
+/// Whether the new phone has what the old one has.
+async fn is_all_there(nearby: &Nearby) {
+    let (old, new) = (&*nearby.old, &*nearby.new);
+    let of_modules = |mut rows: Vec<ArchiveRow>| {
+        rows.retain(|row| !is_of_contacts(row));
+        rows
+    };
+    let there = of_modules(rows(&*new.archive).await);
+    assert_eq!(there, of_modules(rows(&*old.archive).await));
+    assert_eq!(private_keys(new).await, private_keys(old).await);
+    assert_eq!(room_keys(new).await, room_keys(old).await);
+    assert_eq!(sealed_with(new).await, sealed_with(old).await);
+}
+
+/// Whether the new phone has nothing of it.
+async fn is_nothing_there(nearby: &Nearby) {
+    assert_eq!(rows(&*nearby.new.archive).await, []);
+    assert_eq!(room_keys(&nearby.new).await, Vec::<Json>::new());
+    assert_eq!(private_keys(&nearby.new).await.cross_signing, None);
+}
+
+/// Both phones make their keys from the same seed, and so they know each
+/// other without the user.
+#[test]
+fn a_key_identity_moves_from_phone_to_phone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 700).await;
+        let chats = Chats::new(&nearby.new.archive);
+        let mut new = nearby.receive_into(chats.clone());
+        let mut old = nearby.send(new.code().await);
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+        assert!(!old.had_digits() && !new.had_digits());
+        is_all_there(&nearby).await;
+        assert_eq!(chats.source(), Some(ImportSource::OldPhone));
+        // The new phone goes on from here.
+        assert_eq!(nearby.others.told(), ["stop"]);
+        assert!(!nearby.network.links()[0].is_open());
+    });
+}
+
+/// The server tells the phones which device has which key, and it could tell
+/// the new phone anything: so the user types the digits.
+#[test]
+fn a_regular_account_moves_after_the_digits() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 720).await;
+        let mut new = nearby.receive();
+        let early = new.migration.enter_digits("123456").unwrap_err();
+        assert_eq!(early.kind, ErrorKind::InvalidInput);
+        let mut old = nearby.send(new.code().await);
+        let digits = old.digits().await;
+        new.asks().await;
+        is_nothing_there(&nearby).await;
+        // What is no try, two wrong ones, and the right ones.
+        let enter = |typed: &str| new.migration.enter_digits(typed);
+        for _ in 0..5 {
+            assert_eq!(enter("12 345").unwrap_err().kind, ErrorKind::InvalidInput);
+        }
+        let wrong = if digits == "000000" { "000001" } else { "000000" };
+        assert!(!enter(wrong).unwrap() && !enter(wrong).unwrap());
+        assert!(nearby.others.told().is_empty());
+        let (first, last) = digits.split_at(3);
+        assert!(enter(&format!(" {first} {last} ")).unwrap());
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+        assert_eq!(
+            new.migration.enter_digits(&digits).unwrap_err().kind,
+            ErrorKind::InvalidInput
+        );
+        is_all_there(&nearby).await;
+        assert_eq!(nearby.others.told(), ["stop"]);
+    });
+}
+
+/// An old phone that the user logged in on without the recovery key has none
+/// of the account's private keys. It has the messages all the same.
+#[test]
+fn an_old_phone_without_the_private_keys_hands_over_the_rest() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = regular_with_everything(&setup, "alice", 730).await.user_id();
+        let old = next_phone(&setup, &alice, 731).await;
+        fill(&*old.archive).await;
+        let nearby = Nearby::new(&harness, &old, next_phone(&setup, &alice, 732).await);
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let digits = old.digits().await;
+        new.asks().await;
+        assert!(new.migration.enter_digits(&digits).unwrap());
+        let all = Imported { room_keys: 0, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        assert_eq!(rows(&*nearby.new.archive).await, rows(&*nearby.old.archive).await);
+        assert_eq!(private_keys(&nearby.new).await.cross_signing, None);
+    });
+}
+
+#[test]
+fn three_times_wrong_digits_end_it() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 740).await;
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let digits = old.digits().await;
+        new.asks().await;
+        let wrong = if digits == "000000" { "000001" } else { "000000" };
+        for _ in 0..3 {
+            assert!(!new.migration.enter_digits(wrong).unwrap());
+        }
+        assert!(new.migration.enter_digits(&digits).is_err());
+        assert_eq!((old.end().await, new.end().await), (refused(), refused()));
+        is_nothing_there(&nearby).await;
+        assert!(nearby.others.told().is_empty());
+    });
+}
+
+/// What somebody says first who is not the account's old phone.
+#[derive(Clone, Copy, Debug)]
+enum Says {
+    /// Goes away again.
+    Nothing,
+    /// Stays, and says nothing.
+    Silence,
+    /// What is no frame.
+    Rubbish,
+    /// A frame that is not the first one.
+    AnotherFrame,
+    /// What the new phone said.
+    TheSame,
+    /// That it is the old phone, signed with another key.
+    AnotherKey,
+    /// What the old phone says on another channel.
+    AnotherChannel,
+}
+
+impl Says {
+    const ALL: [Self; 7] = [
+        Self::Nothing,
+        Self::Silence,
+        Self::Rubbish,
+        Self::AnotherFrame,
+        Self::TheSame,
+        Self::AnotherKey,
+        Self::AnotherChannel,
+    ];
+
+    /// Says it as the `role` that the phone of `nearby` at the other end
+    /// waits for.
+    async fn to(self, stranger: &Stranger, nearby: &Nearby, role: Role) {
+        let heard = stranger.hears_hello().await;
+        let real = if role == Role::Old { &nearby.old } else { &nearby.new };
+        let commit = (role == Role::Old && real.needs_digits().unwrap()).then_some([7; 32]);
+        let handshake = stranger.channel.handshake_hash;
+        let hello = match self {
+            Self::Nothing => return stranger.channel.transport.close().await,
+            // The time that the new phone gives, its silence and its own
+            // word that it is there.
+            Self::Silence => return nearby.pass(3, 10).await,
+            Self::Rubbish => return stranger.say_bytes(b"GET / HTTP/1.1".to_vec()).await,
+            Self::AnotherFrame => return stranger.say(Frame::Ready).await,
+            Self::TheSame => heard,
+            Self::AnotherKey => {
+                let this = real.this_device().unwrap();
+                let mut object = Hello {
+                    role,
+                    user_id: this.user_id,
+                    handshake,
+                    device_id: real.needs_digits().unwrap().then_some(this.device_id),
+                    commit,
+                }
+                .to_object();
+                let stranger = IdentitySeed::generate(&SeededRng::new(4711)).identity_key();
+                stranger.sign(&mut object).unwrap();
+                Value::Object(object).to_canonical().unwrap()
+            }
+            Self::AnotherChannel => real.sign_hello(role, &[9; 32], commit).await.unwrap(),
+        };
+        stranger.say(Frame::Hello(hello)).await;
+    }
+}
+
+/// Whoever photographs the QR code is faster than the old phone. The new
+/// phone notices each, and shows another QR code twice.
+#[test]
+fn somebody_else_who_used_the_code_is_not_the_old_phone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let key_identity = of_key_identity(&harness, &setup, 760).await;
+        let regular = of_regular_account(&harness, &setup, 780).await;
+        for nearby in [key_identity, regular] {
+            for says in Says::ALL {
+                let mut new = nearby.receive();
+                let mut spoiled = Vec::new();
+                for _ in 0..3 {
+                    let code = new.code().await;
+                    assert!(!spoiled.contains(&code), "every code is another one");
+                    let stranger = nearby.stranger(&code).await;
+                    says.to(&stranger, &nearby, Role::Old).await;
+                    let heard = stranger.hears_all().await;
+                    let not_own = [Frame::Stop(StopReason::NotOwn)];
+                    let failed = [Frame::Stop(StopReason::Failed)];
+                    let expected: &[Frame] = match says {
+                        Says::Nothing | Says::Silence => &[],
+                        Says::Rubbish | Says::AnotherFrame => &failed,
+                        Says::TheSame | Says::AnotherKey | Says::AnotherChannel => &not_own,
+                    };
+                    assert_eq!(heard, expected, "{says:?}");
+                    spoiled.push(code);
+                }
+                assert_eq!(new.end().await, refused(), "{says:?}");
+                assert!(!new.had_digits());
+            }
+            is_nothing_there(&nearby).await;
+
+            // Two of them, and then the old phone.
+            let mut new = nearby.receive();
+            for says in [Says::TheSame, Says::Nothing] {
+                let stranger = nearby.stranger(&new.code().await).await;
+                says.to(&stranger, &nearby, Role::Old).await;
+                stranger.hears_all().await;
+            }
+            let mut old = nearby.send(new.code().await);
+            if nearby.new.needs_digits().unwrap() {
+                let digits = old.digits().await;
+                new.asks().await;
+                assert!(new.migration.enter_digits(&digits).unwrap());
+            }
+            assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+            is_all_there(&nearby).await;
+        }
+    });
+}
+
+/// The user scans the QR code of a phone that is not the account's new one,
+/// whatever that says it is.
+#[test]
+fn the_old_phone_gives_nothing_to_another_phone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let key_identity = of_key_identity(&harness, &setup, 800).await;
+        let regular = of_regular_account(&harness, &setup, 820).await;
+        for nearby in [key_identity, regular] {
+            for says in Says::ALL {
+                let (mut old, stranger) = nearby.send_to(&nearby.new.this_device().unwrap()).await;
+                says.to(&stranger, &nearby, Role::New).await;
+                let heard = stranger.hears_all().await;
+                let (expected, end) = match says {
+                    Says::Nothing | Says::Silence => (None, interrupted()),
+                    Says::Rubbish | Says::AnotherFrame => (Some(StopReason::Failed), interrupted()),
+                    Says::TheSame | Says::AnotherKey | Says::AnotherChannel => {
+                        (Some(StopReason::NotOwn), other_phone())
+                    }
+                };
+                let expected: Vec<_> = expected.into_iter().map(Frame::Stop).collect();
+                assert_eq!(heard, expected, "{says:?}");
+                assert_eq!(old.end().await, end, "{says:?}");
+                assert!(!old.had_digits());
+            }
+
+            // The code itself says that it is another account, and nobody
+            // hears of this phone.
+            let links = nearby.network.links().len();
+            let other = DeviceTarget {
+                user_id: UserId::new("@ubobaaaaaaaaaaaaaa:hs1.usir.test"),
+                ..nearby.new.this_device().unwrap()
+            };
+            let listening = nearby.network.connector().listen(other.clone()).await.unwrap();
+            let code = MigrationCode::of_invite(&other, &listening.invite()).unwrap();
+            assert_eq!(nearby.send(code).end().await, other_phone());
+            assert_eq!(nearby.network.links().len(), links);
+            assert!(nearby.others.told().is_empty());
+        }
+    });
+}
+
+/// A device that is not the one in the QR code, that the server does not
+/// know, or that is the new phone itself, though it signs with the key that
+/// it has.
+#[test]
+fn a_regular_account_knows_its_devices_from_the_server() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 840).await;
+        let user = nearby.old.this_device().unwrap().user_id;
+        let third = next_phone(&setup, &user, 851).await;
+        let bob = setup.regular_account("bob", 852).await;
+        let gone = DeviceTarget {
+            user_id: user.clone(),
+            ..device(&bob.client)
+        };
+        // Signed by the third phone, and by the phone of somebody else.
+        for (named, signs) in [(nearby.new.this_device().unwrap(), &*third), (gone, &bob.identity)] {
+            let (mut old, stranger) = nearby.send_to(&named).await;
+            let mut object = Hello {
+                role: Role::New,
+                user_id: user.clone(),
+                handshake: stranger.channel.handshake_hash,
+                device_id: Some(named.device_id),
+                commit: None,
+            }
+            .to_object();
+            let message = String::from_utf8(signing::signing_input(&object).unwrap()).unwrap();
+            let signature = signs.crypto.sign_with_device_key(&message).await.unwrap();
+            object.insert(signing::SIG.to_owned(), b64::encode(&signature).into());
+            let hello = Value::Object(object).to_canonical().unwrap();
+            stranger.say(Frame::Hello(hello)).await;
+            stranger.hears_hello().await;
+            assert_eq!(stranger.hears_all().await, [Frame::Stop(StopReason::NotOwn)]);
+            assert_eq!(old.end().await, other_phone());
+        }
+        assert!(nearby.others.told().is_empty());
+
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        let handshake = stranger.channel.handshake_hash;
+        let itself = nearby.new.sign_hello(Role::Old, &handshake, Some([7; 32])).await;
+        stranger.say(Frame::Hello(itself.unwrap())).await;
+        stranger.hears_hello().await;
+        assert_eq!(stranger.hears_all().await, [Frame::Stop(StopReason::NotOwn)]);
+    });
+}
+
+/// Whoever is at the other end with a device of the account, which the
+/// server can make up, still does not know what the user types.
+#[test]
+fn a_device_of_the_account_is_not_enough() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 860).await;
+        let user = nearby.new.this_device().unwrap().user_id;
+        let made_up = next_phone(&setup, &user, 871).await;
+        let connects = async |new: &mut Shown| {
+            let stranger = nearby.stranger(&new.code().await).await;
+            stranger.hears_hello().await;
+            let handshake = stranger.channel.handshake_hash;
+            let commit = digits::commitment(&handshake, &[1; 32]);
+            let hello = made_up.sign_hello(Role::Old, &handshake, Some(commit)).await.unwrap();
+            stranger.say(Frame::Hello(hello)).await;
+            let Some(Frame::Nonce(of_new)) = stranger.hears().await else {
+                panic!("the number of the new phone");
+            };
+            (stranger, of_new)
+        };
+
+        // It would like another number, now that it knows the other one.
+        let mut new = nearby.receive();
+        let (stranger, _) = connects(&mut new).await;
+        stranger.say(Frame::Nonce([2; 32])).await;
+        assert_eq!(stranger.hears_all().await, [Frame::Stop(StopReason::NotOwn)]);
+        assert_eq!(new.end().await, refused());
+        assert!(!new.had_digits());
+
+        // The user types what the old phone shows, or nothing.
+        let mut new = nearby.receive();
+        let (stranger, of_new) = connects(&mut new).await;
+        stranger.say(Frame::Nonce([1; 32])).await;
+        new.asks().await;
+        let shown = digits::digits(&stranger.channel.handshake_hash, &[1; 32], &of_new);
+        let wrong = if shown == "000000" { "000001" } else { "000000" };
+        for _ in 0..3 {
+            assert!(!new.migration.enter_digits(wrong).unwrap());
+        }
+        assert_eq!(stranger.hears_all().await, [Frame::Stop(StopReason::WrongDigits)]);
+        assert_eq!(new.end().await, refused());
+
+        // Only the user can say that it is the old phone.
+        let mut new = nearby.receive();
+        let (stranger, _) = connects(&mut new).await;
+        stranger.say(Frame::Nonce([1; 32])).await;
+        new.asks().await;
+        stranger.say(Frame::Start { about_bytes: 1 }).await;
+        assert_eq!(stranger.hears_all().await, [Frame::Stop(StopReason::Failed)]);
+        assert_eq!(new.end().await, interrupted());
+        is_nothing_there(&nearby).await;
+    });
+}
+
+/// Each phone hears from the other one why that ends it.
+#[test]
+fn the_reason_of_the_other_phone_gets_through() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1090).await;
+        for (reason, on_the_old_phone, on_the_new_phone) in [
+            (StopReason::Cancelled, stopped(), stopped()),
+            (StopReason::NotOwn, other_phone(), refused()),
+            (StopReason::WrongDigits, refused(), refused()),
+            (StopReason::Failed, interrupted(), interrupted()),
+        ] {
+            let mut new = nearby.receive();
+            let as_old = nearby.stranger(&new.code().await).await;
+            let (mut old, as_new) = nearby.send_to(&nearby.new.this_device().unwrap()).await;
+            for (stranger, real, role) in [(as_old, &nearby.old, Role::Old), (as_new, &nearby.new, Role::New)] {
+                let handshake = stranger.channel.handshake_hash;
+                let hello = real.sign_hello(role, &handshake, None).await.unwrap();
+                stranger.hears_hello().await;
+                stranger.say(Frame::Hello(hello)).await;
+                if role == Role::Old {
+                    assert_eq!(stranger.hears().await, Some(Frame::Ready));
+                }
+                stranger.say(Frame::Stop(reason)).await;
+            }
+            assert_eq!(old.end().await, on_the_old_phone, "{reason:?}");
+            assert_eq!(new.end().await, on_the_new_phone, "{reason:?}");
+        }
+        is_nothing_there(&nearby).await;
+        assert!(nearby.others.told().is_empty());
+    });
+}
+
+/// A phone that is logged in to another account than its key identity's has
+/// nothing to sign with.
+#[test]
+fn a_key_identity_does_not_speak_for_another_account() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let bob = setup.key_account(1100).await;
+        let phone = setup.phone(1101);
+        let own = phone.identity.create_key_identity(SERVER, MnemonicLanguage::English);
+        own.await.unwrap();
+        phone.log_in(&setup.server, &bob.user_id()).await;
+        for role in [Role::Old, Role::New] {
+            let error = phone.identity.sign_hello(role, &[9; 32], None).await.unwrap_err();
+            assert_eq!(code(error), (ErrorKind::Conflict, codes::OTHER_ACCOUNT.into()));
+        }
+    });
+}
+
+/// The old phone is bound to its number from the start, and tells it only
+/// when it has the other one: nobody can choose a number for which the digits
+/// come out right.
+#[test]
+fn the_old_phone_tells_its_number_last() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    // On one thread the phone gets its turn whenever the test waits.
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    runtime.unwrap().block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 870).await;
+        let (mut old, stranger) = nearby.send_to(&nearby.new.this_device().unwrap()).await;
+        let handshake = stranger.channel.handshake_hash;
+        let hello: Json = serde_json::from_str(&stranger.hears_hello().await).unwrap();
+        let of_new = nearby.new.sign_hello(Role::New, &handshake, None).await.unwrap();
+        harness.network.slow_down("own_device_signing_key");
+        stranger.say(Frame::Hello(of_new)).await;
+        harness.network.slow_request().await;
+        // Now that it knows the other one, it waits: for the number, for any
+        // sign of life, and to give one itself.
+        while nearby.clock.pending_sleeps() < 3 {
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        let link = nearby.network.links()[0].clone();
+        assert_eq!(link.stats(0).sent + link.stats(1).sent, 2, "a hello of each");
+        stranger.say(Frame::Nonce([1; 32])).await;
+        let Some(Frame::Nonce(of_old)) = stranger.hears().await else {
+            panic!("the number of the old phone");
+        };
+        assert_eq!(hello["commit"], b64::encode(&digits::commitment(&handshake, &of_old)));
+        assert_eq!(old.digits().await, digits::digits(&handshake, &of_old, &[1; 32]));
+    });
+}
+
+/// A phone that is known sends what no old phone of the account would.
+#[test]
+fn only_a_backup_of_the_account_is_taken() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        // One backup is from before the key was replaced.
+        let (alice, _) = old_phone(&setup, 880).await;
+        let earlier = backup_of(&alice).await;
+        setup.rotate(&alice).await;
+        let new = restored(&setup, &backup_of(&alice).await, 890).await;
+        let key_identity = Nearby::new(&harness, &alice.identity, new);
+        let regular = of_regular_account(&harness, &setup, 900).await;
+        let bob = regular_with_everything(&setup, "bob", 920).await;
+        let of_bob = backup_of(&bob).await;
+        let (carol, _) = old_phone(&setup, 930).await;
+        let of_carol = backup_of(&carol).await;
+        for nearby in [key_identity, regular] {
+            let start = || Frame::Start { about_bytes: 0 };
+            let end = || Frame::End { left_out: 0 };
+            // The beginning says whose it is.
+            let data = |bytes: &[u8]| Frame::Data(Zeroizing::new(bytes[..bytes.len().min(MAX_DATA_BYTES)].to_vec()));
+            for (sent, reason, outcome) in [
+                (vec![start(), data(&of_bob)], StopReason::NotOwn, refused()),
+                (vec![start(), data(&of_carol)], StopReason::NotOwn, refused()),
+                (vec![start(), data(&earlier)], StopReason::NotOwn, refused()),
+                (vec![start(), data(&[b'x'; 1024])], StopReason::Failed, interrupted()),
+                (vec![start(), end()], StopReason::Failed, interrupted()),
+                (vec![data(&of_bob)], StopReason::Failed, interrupted()),
+                (vec![start(), start()], StopReason::Failed, interrupted()),
+            ] {
+                let what = format!("{sent:?}");
+                let mut new = nearby.receive();
+                let stranger = nearby.stranger(&new.code().await).await;
+                stranger.hears_hello().await;
+                let handshake = stranger.channel.handshake_hash;
+                let digits = nearby.old.needs_digits().unwrap();
+                let commit = digits.then(|| digits::commitment(&handshake, &[1; 32]));
+                let hello = nearby.old.sign_hello(Role::Old, &handshake, commit).await.unwrap();
+                stranger.say(Frame::Hello(hello)).await;
+                if digits {
+                    let Some(Frame::Nonce(of_new)) = stranger.hears().await else {
+                        panic!("the number of the new phone");
+                    };
+                    stranger.say(Frame::Nonce([1; 32])).await;
+                    new.asks().await;
+                    let shown = digits::digits(&handshake, &[1; 32], &of_new);
+                    assert!(new.migration.enter_digits(&shown).unwrap());
+                }
+                assert_eq!(stranger.hears().await, Some(Frame::Ready));
+                for frame in sent {
+                    stranger.say(frame).await;
+                }
+                assert_eq!(stranger.hears_all().await, [Frame::Stop(reason)], "{what}");
+                assert_eq!(new.end().await, outcome, "{what}");
+                is_nothing_there(&nearby).await;
+            }
+        }
+    });
+}
+
+/// The user stops it, on either phone, wherever it is.
+#[test]
+fn stopping_on_either_phone_stops_both() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 940).await;
+        // While the QR code is there. Nobody can use it any more.
+        let mut new = nearby.receive();
+        let code = new.code().await;
+        new.migration.cancel();
+        assert_eq!(new.end().await, stopped());
+        assert_eq!(nearby.send(code).end().await, not_nearby());
+
+        // While the user looks at the digits.
+        for on_the_new_phone in [true, false] {
+            let mut new = nearby.receive();
+            let mut old = nearby.send(new.code().await);
+            let digits = old.digits().await;
+            new.asks().await;
+            let stops = if on_the_new_phone { &new } else { &old };
+            stops.migration.cancel();
+            assert_eq!((old.end().await, new.end().await), (stopped(), stopped()));
+            assert!(new.migration.enter_digits(&digits).is_err());
+        }
+        is_nothing_there(&nearby).await;
+        assert!(nearby.others.told().is_empty());
+
+        // In the middle: the old phone goes on as before.
+        let nearby = of_key_identity(&harness, &setup, 960).await;
+        for on_the_new_phone in [true, false] {
+            let (mut old, mut new, held) = nearby.halfway().await;
+            let stops = if on_the_new_phone { &new } else { &old };
+            stops.migration.cancel();
+            held.let_go();
+            assert_eq!((old.end().await, new.end().await), (stopped(), stopped()));
+            assert_eq!(std::mem::take(&mut *lock(&nearby.others.told)), ["stop", "go on"]);
+        }
+        // Leaving the page is the same.
+        for on_the_new_phone in [true, false] {
+            let (old, new, held) = nearby.halfway().await;
+            let (leaves, mut stays) = if on_the_new_phone { (new, old) } else { (old, new) };
+            drop(leaves);
+            held.let_go();
+            assert_eq!(stays.end().await, stopped());
+        }
+
+        // What came over is there, and the next time brings the rest.
+        assert_ne!(room_keys(&nearby.new).await, Vec::<Json>::new());
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+        is_all_there(&nearby).await;
+        // Nothing is left to be stopped.
+        old.migration.cancel();
+        new.migration.cancel();
+        assert_eq!(
+            (
+                old.migration.states().count().await,
+                new.migration.states().count().await
+            ),
+            (1, 1)
+        );
+    });
+}
+
+/// The phones lose each other in the middle.
+#[test]
+fn a_break_in_the_middle_leaves_the_rest_for_the_next_time() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 980).await;
+        let (mut old, mut new, held) = nearby.halfway().await;
+        nearby.network.links()[0].disconnect();
+        held.let_go();
+        assert_eq!((old.end().await, new.end().await), (interrupted(), interrupted()));
+        assert_eq!(nearby.others.told(), ["stop", "go on"]);
+
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+        is_all_there(&nearby).await;
+        assert_eq!(nearby.others.told(), ["stop", "go on", "stop"]);
+    });
+}
+
+/// What waits to be sent has to wait, or the new phone could not go on with
+/// it.
+#[test]
+fn an_old_phone_that_does_not_stop_sends_nothing() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let mut nearby = of_key_identity(&harness, &setup, 1000).await;
+        nearby.others = Arc::new(Others {
+            does_not_stop: true,
+            ..Others::default()
+        });
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        assert_eq!(old.end().await, failed(ErrorKind::Internal, client_codes::INTERNAL));
+        assert_eq!(new.end().await, interrupted());
+        assert_eq!(nearby.others.told(), ["stop", "go on"]);
+        is_nothing_there(&nearby).await;
+    });
+}
+
+/// The connector of a phone that is on no local network.
+struct Elsewhere;
+
+#[async_trait]
+impl LocalConnector for Elsewhere {
+    async fn listen(&self, _: DeviceTarget) -> Result<Arc<dyn LocalListening>> {
+        let why = "on no local network";
+        Err(UsirError::new(ErrorKind::Network, transport_codes::UNREACHABLE, why))
+    }
+
+    async fn dial(&self, _: DeviceTarget, _: &LocalInvite) -> Result<LocalChannel> {
+        unreachable!("only the new phone is there")
+    }
+}
+
+#[test]
+fn phones_that_do_not_reach_each_other_say_so() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1020).await;
+        let elsewhere = NewPhone {
+            connector: Arc::new(Elsewhere),
+            identity: nearby.new.clone(),
+            direct_chats: Chats::new(&nearby.new.archive),
+            site: Site::OFFICIAL,
+        };
+        assert_eq!(Shown::of(elsewhere.receive()).end().await, not_nearby());
+
+        // The new phone does not notice, and its code stays good.
+        let mut new = nearby.receive();
+        let code = new.code().await;
+        nearby.network.set_same_subnet(false);
+        assert_eq!(nearby.send(code.clone()).end().await, not_nearby());
+        nearby.network.set_same_subnet(true);
+        nearby.network.set_reachable(false);
+        assert_eq!(nearby.send(code.clone()).end().await, not_nearby());
+        nearby.network.set_reachable(true);
+        let mut old = nearby.send(code);
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+        is_all_there(&nearby).await;
+    });
+}
+
+/// A connector with which somebody gets through at the very moment when the
+/// new phone stops listening.
+struct JustThen(FakeLocalNetwork);
+
+struct Late {
+    me: DeviceTarget,
+    network: FakeLocalNetwork,
+    listening: Arc<dyn LocalListening>,
+}
+
+#[async_trait]
+impl LocalConnector for JustThen {
+    async fn listen(&self, me: DeviceTarget) -> Result<Arc<dyn LocalListening>> {
+        Ok(Arc::new(Late {
+            listening: self.0.connector().listen(me.clone()).await?,
+            network: self.0.clone(),
+            me,
+        }))
+    }
+
+    async fn dial(&self, _: DeviceTarget, _: &LocalInvite) -> Result<LocalChannel> {
+        unreachable!("only the new phone is there")
+    }
+}
+
+#[async_trait]
+impl LocalListening for Late {
+    fn invite(&self) -> LocalInvite {
+        self.listening.invite()
+    }
+
+    async fn accepted(&self) -> Result<LocalChannel> {
+        self.listening.accepted().await
+    }
+
+    async fn cancel(&self) {
+        let dialed = self.network.connector().dial(self.me.clone(), &self.invite()).await;
+        dialed.expect("the code is still good");
+        self.listening.cancel().await;
+    }
+}
+
+#[test]
+fn whoever_gets_through_when_the_user_stops_is_sent_away() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1030).await;
+        let new_phone = NewPhone {
+            connector: Arc::new(JustThen(nearby.network.clone())),
+            identity: nearby.new.clone(),
+            direct_chats: Chats::new(&nearby.new.archive),
+            site: Site::OFFICIAL,
+        };
+        let mut new = Shown::of(new_phone.receive());
+        new.code().await;
+        new.migration.cancel();
+        assert_eq!(new.end().await, stopped());
+        let links = nearby.network.links();
+        assert_eq!(links.iter().map(LoopbackLink::is_open).collect::<Vec<_>>(), [false]);
+    });
+}
+
+/// Without the server a phone cannot tell which device is at the other end:
+/// another QR code would not help.
+#[test]
+fn a_phone_that_cannot_ask_the_server_says_so() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 1110).await;
+        let offline = failed(ErrorKind::Network, client_codes::NETWORK);
+        for on_the_new_phone in [true, false] {
+            let asks = harness.keys(if on_the_new_phone { &nearby.new } else { &nearby.old });
+            asks.fail(Some(client_codes::NETWORK));
+            let mut new = nearby.receive();
+            let mut old = nearby.send(new.code().await);
+            if on_the_new_phone {
+                assert_eq!((old.end().await, new.end().await), (interrupted(), offline.clone()));
+            } else {
+                assert_eq!(old.end().await, offline);
+            }
+            assert!(!old.had_digits() && !new.had_digits());
+            asks.fail(None);
+        }
+        is_nothing_there(&nearby).await;
+        assert!(nearby.others.told().is_empty());
+    });
+}
+
+/// What has no place in a backup stays on the old phone, and what the new one
+/// cannot read is not taken: each phone tells its user of both.
+#[test]
+fn both_phones_count_what_does_not_come_over() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1130).await;
+        // As deep as the archive has it, and a line of the backup is deeper.
+        let mut deep = message("a-channel", 1000);
+        if let Mutation::PutMessage(message) = &mut deep {
+            message.content = (0..127).fold(json!("deep"), |inner, _| json!([inner]));
+        }
+        let unreadable = record("identity", "in_person/@ucarolaaaaaaaaaaa:hs1.usir.test");
+        nearby.old.archive.commit(vec![deep, unreadable]).await.unwrap();
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported { left_out: 2, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+    });
+}
+
+/// Each QR code is good for two minutes, for as long as the page is there.
+#[test]
+fn an_old_code_is_no_good() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1040).await;
+        let mut new = nearby.receive();
+        let mut old_codes = Vec::new();
+        // More often than somebody may spoil one.
+        for _ in 0..5 {
+            old_codes.push(new.code().await);
+            let Some(State::ShowCode { expires, .. }) = new.seen.last() else {
+                panic!("the code is shown");
+            };
+            let life = Duration::from_secs(120);
+            assert_eq!(*expires, nearby.clock.now().saturating_add(life));
+            nearby.pass(1, 120).await;
+        }
+        let code = new.code().await;
+        for old_code in old_codes {
+            assert_eq!(nearby.send(old_code).end().await, not_nearby());
+        }
+        let mut old = nearby.send(code);
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+    });
+}
+
+/// The phones wait for the user as long as it takes, though each would give
+/// the other up that is silent.
+#[test]
+fn the_user_can_take_long_with_the_digits() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 1060).await;
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let digits = old.digits().await;
+        new.asks().await;
+        let link = nearby.network.links()[0].clone();
+        let sent = || link.stats(0).sent + link.stats(1).sent;
+        for _ in 0..24 {
+            // Each waits for the other one, and for its own turn to say that
+            // it is there.
+            let before = sent();
+            nearby.pass(4, 5).await;
+            while sent() < before + 2 || link.in_flight() > 0 {
+                tokio::task::yield_now().await;
+            }
+        }
+        assert!(new.migration.enter_digits(&digits).unwrap());
+        assert_eq!((old.end().await, new.end().await), (Ok(ALL), Ok(ALL)));
+    });
+}
+
+/// Both phones show how far it is, and with what.
+#[test]
+fn both_phones_show_how_far_it_is() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1080).await;
+        let more = (1000..5000).map(|n| message("c-chat", n)).collect();
+        nearby.old.archive.commit(more).await.unwrap();
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported { messages: 4700, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        for phone in [&old, &new] {
+            let progress: Vec<_> = phone
+                .seen
+                .iter()
+                .filter_map(|state| match state {
+                    State::Transferring { done, total, stage } => {
+                        assert_eq!(*total, None, "nobody knows");
+                        Some((*done, *stage))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(progress.len() > 3, "{progress:?}");
+            assert_eq!(progress[0], (0, Stage::Keys));
+            assert_eq!(progress[progress.len() - 1].1, Stage::Messages, "{progress:?}");
+            assert!(progress.is_sorted_by(|a, b| a.0 < b.0), "{progress:?}");
+            let stages = progress.iter().map(|(_, stage)| *stage);
+            assert!(
+                stages.is_sorted_by_key(|stage| stage == Stage::Messages),
+                "{progress:?}"
+            );
+        }
+    });
+}
+
+/// Nothing secret is in what a state looks like in a log.
+#[test]
+fn a_state_does_not_show_its_secrets() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_regular_account(&harness, &setup, 1100).await;
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let digits = old.digits().await;
+        new.asks().await;
+        let link = new.seen.iter().find_map(|state| match state {
+            State::ShowCode { link, .. } => link.split_once('#'),
+            _ => None,
+        });
+        let (_, in_the_link) = link.expect("the code is shown");
+        let text = format!("{:?} {:?} {:?} {:?}", new.seen, old.seen, new.migration, old.migration);
+        assert!(text.contains("ShowCode") && text.contains("ShowDigits"));
+        assert!(!text.contains(&digits) && !text.contains(in_the_link), "{text}");
+    });
+}

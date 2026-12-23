@@ -404,7 +404,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityNewPhoneYou => '是你自己？';
 
   @override
-  String get securityNewPhoneYouText => '去那台手机上接着做就行，这里什么都不用点。';
+  String get securityNewPhoneYouText => '去那台手机上接着做就行。要在这里做什么，它会告诉你。';
 
   @override
   String get securityNewPhoneNotYou => '不是你？';
@@ -458,4 +458,153 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
     });
     return '$_temp0';
   }
+
+  @override
+  String get securityRemovedText => '它上面的聊天记录和密钥还留在它那里。';
+
+  @override
+  String get securityRemovedLost => '它丢了，或者被人拿走了？';
+
+  @override
+  String securityRemovedLostText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '拿着它的人能用里面的密钥再登录。更换密钥，他就登录不了了。',
+      'other': '拿着它的人可能拿到了账号的加密密钥，用它冒充你，或者看以后的消息。重新设置加密，他手里的就没有用了。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityRemovedStranger => '你不认识它？';
+
+  @override
+  String get securityRemovedStrangerText =>
+      '那就有人拿到了你的 12 个词或者密钥文件，随时能再登录。更换密钥，他就登录不了了。';
+
+  @override
+  String get securityRemovedFine => '不用，设备在我手里';
+
+  @override
+  String get securityAlerts => '安全提醒';
+
+  @override
+  String get securityAlertKeyLeaked => '有人换过这个账号的密钥';
+
+  @override
+  String get securityAlertKeyLeakedText =>
+      '你的 12 个词或者密钥文件在别人手里了。现在就更换密钥：换好以后，他手里的那一份就登录不了。';
+
+  @override
+  String get securityAlertKeyLeakedYou => '是你自己在别的手机上换的？';
+
+  @override
+  String get securityAlertKeyLeakedYouText => '那就在这台手机上退出登录，再用新的备份登录。';
+
+  @override
+  String get securityAlertReplaced => '账号的加密在别处重新设置过';
+
+  @override
+  String get securityAlertReplacedText =>
+      '可能是你自己在别的手机上设置的，也可能是有人进了你的账号。弄清楚以前，不要用别的手机来验证这一台。';
+
+  @override
+  String get securityAlertReplacedNotMe => '不是我';
+
+  @override
+  String get securityAlertReplacedMe => '是我自己设置的';
+
+  @override
+  String get securityAlertRebuilt => 'App 重新设置过加密';
+
+  @override
+  String get securityAlertRebuiltText =>
+      '这个账号换过密钥，服务器却没有交回新密钥的加密资料，App 就重新做了一份。联系人要重新确认是你，当面核对过的要再核对一次。只留在服务器上的旧消息，可能打不开了。';
+
+  @override
+  String get securityAlertOldKey => '有人用了你换掉的旧密钥';
+
+  @override
+  String get securityAlertOldKeyText =>
+      '他拿旧密钥冒充你，服务器还让别人看到了。看到的联系人会收到警告，要和你当面核对一次才会消失。App 已经改了回来，再换一次密钥也没有用。';
+
+  @override
+  String get securityAlertMessagesLost => '有些以前的消息，新手机上找不回来';
+
+  @override
+  String get securityAlertMessagesLostText =>
+      '更换密钥的时候，服务器没有把它们的密钥全部交回来。这台手机上的照常能看。换新手机时，要从这台手机上传过去，或者用备份文件。';
+
+  @override
+  String get securityAlertHistory => '联系人核对不了你的身份';
+
+  @override
+  String get securityAlertHistoryText =>
+      '这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。';
+
+  @override
+  String get securityAlertUnreadable => '这台手机读不出账号的密钥';
+
+  @override
+  String get securityAlertUnreadableText =>
+      '用备份重新登录一次就好。先核对手里的备份，确认它是对的，再退出登录。';
+
+  @override
+  String get securityAlertUnreadableGood => '备份是对的。现在退出登录，再用它登录。';
+
+  @override
+  String get securityAlertUnreadableNone => '没有备份，就不要退出登录';
+
+  @override
+  String get securityAlertUnreadableNoneText =>
+      '退出以后，谁也进不去这个账号，包括你自己。留着登录，还能看这台手机上的聊天记录。';
+
+  @override
+  String get securityAlertUpdate => '请更新 App';
+
+  @override
+  String get securityAlertUpdateText => '这个账号用过更新版本的 App，有些内容这个版本读不了。更新以后就好。';
+
+  @override
+  String get securityIntruder => '有人进了你的账号';
+
+  @override
+  String get securityIntruderText => '按顺序做完这几件事。别的手机请你验证的话，一律拒绝。';
+
+  @override
+  String get securityIntruderDevices => '移除不认识的设备';
+
+  @override
+  String get securityIntruderDevicesText => '看看“登录设备”里有没有。';
+
+  @override
+  String securityIntruderLogin(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'google': '换掉 Google 账号的密码',
+      'apple': '换掉 Apple 账号的密码',
+      'guard': '换一个登录保护口令',
+      'other': '设一个登录保护口令',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String securityIntruderLoginText(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'google': '他能用你的 Google 账号登录进来。',
+      'apple': '他能用你的 Apple 账号登录进来。',
+      'email': '他看得到你邮箱里的验证码。邮箱的密码也要换。',
+      'phone': '他收得到你的短信。再问问运营商，号码是不是被人补办了。',
+      'other': '免得他再登录进来。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityIntruderResetText => '他换上去的加密密钥就作废了。';
+
+  @override
+  String get securityIntruderKeyText => '他手里有你的 12 个词或者密钥文件，换了才挡得住他。';
+
+  @override
+  String get securityAlertRecovery => '没有恢复密钥，手机丢了就找不回记录';
 }

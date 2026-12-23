@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderLanding, startLanding } from "../src/landing.ts";
-import { PAGES } from "../tools/pages.ts";
+import { DEFAULT_CONFIG } from "../tools/config.ts";
+import { sitePages } from "../tools/pages.ts";
 import { type Watch, watch } from "./guard.ts";
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
@@ -16,7 +17,7 @@ const CURRENT = "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc";
 const SPACE = "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY";
 
 function show(kind: "u" | "c"): void {
-  const page = PAGES.find((p) => p.file === `${kind}.html`);
+  const page = sitePages(DEFAULT_CONFIG).find((p) => p.file === `${kind}.html`);
   if (page === undefined) {
     throw new Error(`no ${kind}.html`);
   }

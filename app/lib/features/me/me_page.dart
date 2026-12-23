@@ -12,6 +12,8 @@ import '../../shell/website.dart';
 import '../account/account_banner.dart';
 import '../account/l10n/account_localizations.dart';
 import '../account/read_only_page.dart';
+import '../backup/backup_page.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
@@ -56,6 +58,12 @@ class MePage extends StatelessWidget {
                 onTap: () => openPage<void>(context, const OwnCodePage()),
               ),
               _AccountRow(readOnly: readOnly),
+              SectionRow(
+                key: const Key('me.backup'),
+                leading: const Icon(Icons.drive_file_move_outlined),
+                title: BackupLocalizations.of(context).backupTitle,
+                onTap: () => openPage<void>(context, const BackupPage()),
+              ),
               if (!readOnly)
                 SectionRow(
                   key: const Key('me.devices'),

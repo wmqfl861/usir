@@ -13,6 +13,8 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../../shell/website.dart';
+import '../backup/backup_page.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import '../keys/key_log_in_page.dart';
 import '../keys/key_texts.dart';
@@ -317,15 +319,26 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
   ) {
     final texts = AccountLocalizations.of(context);
     final login = _login;
-    return [
-      if (reason == SessionReason.accountDeleted)
+    // Whatever became of the account, what is on this phone can be taken along.
+    final export = UsirButton(
+      key: const Key('readOnly.export'),
+      label: BackupLocalizations.of(context).backupReadOnly,
+      rank: ButtonRank.secondary,
+      onPressed: () => openPage<void>(context, const BackupPage()),
+    );
+    if (reason == SessionReason.accountDeleted) {
+      return [
+        export,
         UsirButton(
           key: const Key('readOnly.remove'),
           label: SecurityLocalizations.of(context).securityRemoveAccount,
           rank: ButtonRank.secondary,
           onPressed: () => openPage<void>(context, const RemoveAccountPage()),
-        )
-      else if (reason == SessionReason.accountSuspended) ...[
+        ),
+      ];
+    }
+    return [
+      if (reason == SessionReason.accountSuspended) ...[
         if (_isOfficial(server))
           UsirButton(
             key: const Key('readOnly.appeal'),
@@ -346,6 +359,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           busy: _logIn.running,
           onPressed: login == null ? null : () => _go(server, login),
         ),
+      export,
     ];
   }
 }

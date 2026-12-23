@@ -57,7 +57,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String backupTypeBack(int count) {
-    return 'Type its last $count characters to show you have it';
+    return 'Type its last $count characters';
   }
 
   @override
@@ -87,4 +87,419 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupErrorUnreadable =>
       'This file can’t be read. If it’s in cloud storage, download it to the phone first, then choose it again.';
+
+  @override
+  String get backupErrorSecretReused =>
+      'This is the recovery password you have now. Choose a new one.';
+
+  @override
+  String get backupTitle => 'Chat backup and transfer';
+
+  @override
+  String get backupFiles => 'Backup files';
+
+  @override
+  String get backupFilesText =>
+      'A backup file has all the messages on this phone in it, locked with a password. You can import it on a new phone, or open it to read even when the account is gone.';
+
+  @override
+  String get backupExport => 'Export a backup file';
+
+  @override
+  String get backupOpen => 'Open a backup file';
+
+  @override
+  String get backupOpenRowText =>
+      'Import it into this account, or just read it';
+
+  @override
+  String get backupOpenReadText => 'You can read it without logging in';
+
+  @override
+  String get backupLists => 'Lists';
+
+  @override
+  String get backupContacts => 'Export contacts and communities';
+
+  @override
+  String get backupContactsRowText =>
+      'A text that anyone can open, not encrypted';
+
+  @override
+  String get backupExportIntro =>
+      'This writes the messages, settings and keys on this phone into one file, locked with a password of yours.';
+
+  @override
+  String get backupExportReadOnlyIntro =>
+      'This writes the messages on this phone into one file, locked with a password of yours.';
+
+  @override
+  String get backupOnlyRead => 'You will only be able to read this file';
+
+  @override
+  String get backupOnlyReadNotHeld =>
+      'This phone doesn’t have the encryption keys of the account yet. Better bring them over first, from the old phone, another backup file or the server.';
+
+  @override
+  String get backupOnlyReadNoKey =>
+      'The key of the account isn’t on this phone, or can’t be read, so it can’t go into the file.';
+
+  @override
+  String get backupSecret => 'Give neither the file nor the password to anyone';
+
+  @override
+  String backupSecretText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'Whoever has both can read everything and log in to your account.',
+      'read': 'Whoever has both can read everything.',
+      'other':
+          'Whoever has both can read everything, and has ways to pass for you.',
+    });
+    return '$_temp0 If you forget the password, nobody can open the file.';
+  }
+
+  @override
+  String backupLeakedText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'Replace your key',
+      'other': 'Set up encryption anew',
+    });
+    return 'If somebody learns the password later, exporting again with another one doesn’t help, since it still opens this file. $_temp0 then, and delete this file.';
+  }
+
+  @override
+  String get backupExportGo => 'Export';
+
+  @override
+  String get backupExporting => 'Exporting';
+
+  @override
+  String get backupStay =>
+      'Stay on this page until it is done, and don’t lock the phone.';
+
+  @override
+  String get backupStageCheck => 'Checking the file';
+
+  @override
+  String get backupStageKeys => 'Working on the keys';
+
+  @override
+  String get backupStageMessages => 'Working on the messages';
+
+  @override
+  String backupProgress(String done, String total) {
+    return '$done of $total';
+  }
+
+  @override
+  String get backupStop => 'Stop';
+
+  @override
+  String get backupKeepHeading => 'One more step: save the file';
+
+  @override
+  String get backupKeepText =>
+      'The file is ready, but it is still inside the app and is gone when you leave this page. Put it where you can reach it without this phone, such as a computer or a cloud drive.';
+
+  @override
+  String get backupKeep => 'Choose where to save it';
+
+  @override
+  String backupFileName(String date) {
+    return 'U社 backup $date.usir';
+  }
+
+  @override
+  String get backupNotKept => 'The file isn’t saved yet.';
+
+  @override
+  String get backupDropTitle => 'Leave without saving?';
+
+  @override
+  String get backupDropText =>
+      'The file isn’t saved yet. It is gone when you leave.';
+
+  @override
+  String get backupDrop => 'Leave';
+
+  @override
+  String get backupSaved => 'The backup file is saved';
+
+  @override
+  String backupSavedCount(int messages, int conversations) {
+    String _temp0 = intl.Intl.pluralLogic(
+      conversations,
+      locale: localeName,
+      other: '$conversations chats and channels',
+      one: '$conversations chat or channel',
+    );
+    return 'Messages in it: $messages, from $_temp0.';
+  }
+
+  @override
+  String backupSavedLeftOut(int count) {
+    return 'Couldn’t be read and left out: $count. Everything else is in the file.';
+  }
+
+  @override
+  String get backupSavedElsewhere => 'Don’t keep it only on this phone';
+
+  @override
+  String get backupSavedElsewhereText =>
+      'If you lose the phone, you lose the file. Copy it to a computer or a cloud drive, too.';
+
+  @override
+  String get backupSavedAgain => 'Export another one from time to time';
+
+  @override
+  String get backupSavedAgainText =>
+      'New messages don’t go into it on their own.';
+
+  @override
+  String get backupOpenIntro =>
+      'Choose the file and enter its password. You see whose it is before you decide what to do with it.';
+
+  @override
+  String get backupOpenGo => 'Open';
+
+  @override
+  String get backupOf => 'The backup file is open';
+
+  @override
+  String get backupOfKey => 'This is a key file';
+
+  @override
+  String get backupOfKeyText =>
+      'It has only an identity in it, and no messages.';
+
+  @override
+  String get backupAccount => 'Account';
+
+  @override
+  String get backupTime => 'Exported';
+
+  @override
+  String get backupImport => 'Import into this account';
+
+  @override
+  String get backupImportText =>
+      'Importing changes nothing that is on this phone. It only adds what is missing.';
+
+  @override
+  String get backupImportOwn => 'Only import files that you exported yourself';
+
+  @override
+  String get backupImportOwnText =>
+      'If somebody told you the password, don’t import the file, just read it: everything in it may be made up.';
+
+  @override
+  String get backupBefore => 'This was exported before you replaced your key';
+
+  @override
+  String get backupBeforeText =>
+      'Only the messages can be imported. Whoever has the old key could write such a file, too, so the messages will be marked: nothing proves who sent them.';
+
+  @override
+  String get backupRead => 'Just read it';
+
+  @override
+  String get backupUnknown => 'You can only read this file';
+
+  @override
+  String get backupUnknownSignedOut =>
+      'To import the messages, log in to this account first.';
+
+  @override
+  String get backupUnknownOther => 'There is another account on this phone.';
+
+  @override
+  String get backupUnknownLoggedOut =>
+      'To import the messages, log in again first.';
+
+  @override
+  String get backupUnknownKeys =>
+      'The keys in it are not those that the account uses now, for example because encryption was set up anew later.';
+
+  @override
+  String get backupImporting => 'Importing';
+
+  @override
+  String get backupDamagedTitle => 'The file is damaged or not complete';
+
+  @override
+  String get backupDamagedText =>
+      'Nothing after the damaged part can be read. What comes before it can still be imported.';
+
+  @override
+  String get backupDamagedGo => 'Import the good part';
+
+  @override
+  String get backupImported => 'Import finished';
+
+  @override
+  String backupImportedCount(int messages, int conversations) {
+    String _temp0 = intl.Intl.pluralLogic(
+      conversations,
+      locale: localeName,
+      other: '$conversations chats and channels',
+      one: '$conversations chat or channel',
+    );
+    return 'Messages of the file that are on this phone now: $messages, from $_temp0.';
+  }
+
+  @override
+  String backupImportedLeftOut(int count) {
+    return 'Couldn’t be read and left out: $count. Everything else is here.';
+  }
+
+  @override
+  String get backupImportedUpdate =>
+      'This version of the app can’t read all of it';
+
+  @override
+  String get backupImportedUpdateText =>
+      'Update the app, then import the file once more.';
+
+  @override
+  String backupImportedUnsent(int count) {
+    return 'Messages not sent yet: $count';
+  }
+
+  @override
+  String get backupImportedUnsentText =>
+      'They wait in their chats. Look at each one before you send it: it may be out of date, or the old phone may have sent it since.';
+
+  @override
+  String get backupReading => 'Opening';
+
+  @override
+  String get backupArchive => 'Archive';
+
+  @override
+  String backupArchiveOf(String date, String account) {
+    return 'Archive, exported $date, of $account';
+  }
+
+  @override
+  String get backupArchiveText =>
+      'This comes out of a backup file. It has nothing to do with your account, uses no network, and is only for reading.\n\nWhoever wrote the file could put anything into it, so it proves nothing about who sent a message.';
+
+  @override
+  String get backupArchiveEmpty => 'There are no messages in it';
+
+  @override
+  String get backupAgain => 'Export another copy';
+
+  @override
+  String get backupAgainIntro =>
+      'This writes the messages of this archive into another file, locked with a new password.';
+
+  @override
+  String get backupAgainKeep => 'Keep the original file';
+
+  @override
+  String get backupAgainKeepText =>
+      'The new one is only for reading, too. Only the original can be imported into the account.';
+
+  @override
+  String get backupContactsIntro =>
+      'This writes your contacts and communities into a text, each with its link. You can find them again with it even when the account or its server is gone.';
+
+  @override
+  String get backupContactsOpen => 'This text isn’t encrypted';
+
+  @override
+  String get backupContactsOpenText =>
+      'Whoever opens it sees who you are in touch with and which communities you are in. Put it where only you can open it.';
+
+  @override
+  String backupContactsName(String date) {
+    return 'U社 contacts and communities $date.txt';
+  }
+
+  @override
+  String backupContactsSaved(int contacts, int communities) {
+    return 'Saved. Contacts: $contacts, communities: $communities';
+  }
+
+  @override
+  String get backupErrorNoMemory =>
+      'The phone is short of memory. Close other apps and try again.';
+
+  @override
+  String get backupErrorNotOwn =>
+      'This file can’t be imported. You can only read it.';
+
+  @override
+  String get backupErrorHalfReplaced =>
+      'Your key is only half replaced. Finish that first, then export.';
+
+  @override
+  String get backupLogIn => 'Log in with it';
+
+  @override
+  String get backupKeyFileGood =>
+      'It is a key file of this account. It opens, and it is a good one. Use it when you change phones or log in again.';
+
+  @override
+  String get backupImportedHistory =>
+      'The record of how your key was replaced is complete again.';
+
+  @override
+  String get backupImportedHistoryOld =>
+      'This file doesn’t say how your key was replaced last. Try one that you saved after that.';
+
+  @override
+  String get backupStopped =>
+      'Stopped. What was imported stays. Import the file again to add the rest.';
+
+  @override
+  String get backupAnotherFile => 'Choose another file';
+
+  @override
+  String backupArchiveFileName(String date) {
+    return 'U社 archive $date.usir';
+  }
+
+  @override
+  String get backupArchiveChat => 'Private chat';
+
+  @override
+  String get backupArchiveNameless => 'No name';
+
+  @override
+  String get backupFirst => 'Export a backup file first';
+
+  @override
+  String get backupFirstLogOut =>
+      'Some messages are only on this phone. With the file you can get them back on another one.';
+
+  @override
+  String get backupFirstLogOutKey =>
+      'Some messages are only on this phone. A file that you export after logging out can only be read, not imported.';
+
+  @override
+  String get backupFirstDelete =>
+      'The file still opens when the account is gone, and you can read your messages.';
+
+  @override
+  String get backupReadOnly => 'Export messages and contacts';
+
+  @override
+  String get backupOpenWelcome => 'Open a backup file (no login needed)';
+
+  @override
+  String get backupKeyFileHistory =>
+      'It is a key file of this account. Import it to complete the record of how your key was replaced.';
+
+  @override
+  String get backupImportedPart =>
+      'The file is damaged: nothing after the damaged part was imported.';
+
+  @override
+  String get backupUnknownDeleted =>
+      'This account was deleted, so there is nowhere to import its messages.';
+
+  @override
+  String get backupBringOver => 'From a backup file or from the server';
 }

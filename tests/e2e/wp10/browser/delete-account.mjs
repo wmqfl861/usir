@@ -29,9 +29,9 @@
 // the site never sees what comes after "#"; the page breaks no part of its content
 // security policy, sets no cookie and fills no web storage. The passphrase counts among
 // what is in no URL.
-// Sends four email codes and two SMS from this machine's address (hs1 sends ten an hour
-// of each). About 90 seconds, most of it the minute hs1 asks between two codes to one
-// address. Never prints addresses, numbers, codes, tokens, links or cookies.
+// Sends four email codes and two SMS from this machine's address. About 90 seconds, most
+// of it the minute hs1 asks between two codes to one address. Never prints addresses,
+// numbers, codes, tokens, links or cookies.
 // USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own. Prints PASS or
 // FAIL per check and ALL PASS at the end; exits 1 on any failure.
 

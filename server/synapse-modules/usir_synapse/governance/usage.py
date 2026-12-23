@@ -33,9 +33,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from synapse.api.errors import Codes, SynapseError
-
 from usir_synapse.common.usage import refuse
+from usir_synapse.governance.suspended import refuse_suspended
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -164,9 +163,7 @@ class UsageLimits:
         return self._scale(await self.tier(user_id), limit)
 
     async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
-        info = await self._api.get_userinfo_by_id(user_id)
-        if info is not None and info.suspended:
-            raise SynapseError(403, "this account is suspended", Codes.USER_ACCOUNT_SUSPENDED)
+        info = await refuse_suspended(self._api, user_id)
         rate = RATES.get(action)
         if rate is None:
             return

@@ -15,9 +15,10 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_page.dart';
-import 'package:usir_app/features/account/takeover_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/keys/key_log_in_page.dart';
+import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/remove_account_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
@@ -160,9 +161,9 @@ void main() {
       expect(find.textContaining('那就有人进了你的账号'), findsOneWidget);
       await tapOn(tester, key('readOnly.logIn'));
       await typeInto(tester, key('code.field'), MockCodeCheck.code);
-      expect(find.byType(TakeoverPage), findsOneWidget);
+      expect(find.byType(BringOverPage), findsOneWidget);
       expect(find.byType(CodePage), findsNothing);
-      await tapOn(tester, key('takeover.go'));
+      await tapOn(tester, key('moving.start'));
       await tapOn(tester, key('dialog.confirm'));
       _expectBack(core);
     });
@@ -354,6 +355,22 @@ void main() {
       expect(find.textContaining('不要自己注销账号'), findsOneWidget);
       expect(key('readOnly.appeal'), findsNothing);
     });
+  });
+
+  testWidgets('the messages can be exported, whatever the reason', (
+    tester,
+  ) async {
+    for (final reason in [
+      SessionReason.loggedOut,
+      SessionReason.logInAgain,
+      SessionReason.deviceGone,
+      SessionReason.accountDeleted,
+      SessionReason.accountSuspended,
+    ]) {
+      await _open(tester, _regular(reason));
+      await tapOn(tester, key('readOnly.export'));
+      expect(find.byType(BackupPage), findsOneWidget, reason: reason.name);
+    }
   });
 
   testWidgets('a deleted account makes room for another one', (tester) async {

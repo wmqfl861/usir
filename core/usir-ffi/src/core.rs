@@ -3,25 +3,37 @@
 //! State shared by [`crate::api::app::UsirApp`] and the interface objects it
 //! hands out. Not part of the bindings.
 
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice, SessionPhase, SessionState};
+use tokio::runtime::Handle;
+use usir_core::account::{Account, Parts};
+use usir_core::login::Logins;
+use usir_core::{HttpServers, MatrixDevices, OsRng, SystemClock};
+use usir_types::{Clock, SecretStore, UsirError};
+
+use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice, SessionState};
 use crate::frb_generated::StreamSink;
 use crate::measure::Measurements;
+use crate::session;
 
 /// The opened core library.
 pub(crate) struct Core {
     #[allow(dead_code, reason = "read by the modules that WP3 wires in")]
     pub(crate) config: AppConfig,
-    #[allow(dead_code, reason = "read by the modules that WP3 wires in")]
     pub(crate) host: HostServices,
     pub(crate) measurements: Measurements,
+    pub(crate) secrets: Arc<dyn SecretStore>,
+    pub(crate) account: Account,
+    pub(crate) logins: Logins,
+    pub(crate) clock: Arc<dyn Clock>,
+    /// Where everything runs. The functions of C1 that are not asynchronous
+    /// are called from other threads.
+    pub(crate) runtime: Handle,
     state: Mutex<CoreState>,
 }
 
 struct CoreState {
-    session: SessionState,
-    session_sinks: Vec<StreamSink<SessionState>>,
     notices: Vec<Notice>,
     notice_sinks: Vec<StreamSink<Vec<Notice>>>,
     foreground: bool,
@@ -29,26 +41,43 @@ struct CoreState {
 }
 
 impl Core {
-    pub(crate) fn new(config: AppConfig, host: HostServices) -> Self {
+    /// Opens the account that is in `host.data_dir`, which exists, with the
+    /// phone's own secure storage, clock and network.
+    pub(crate) async fn open(config: AppConfig, host: HostServices) -> Result<Self, UsirError> {
+        usir_core::install_tls_provider();
+        let data_dir = PathBuf::from(&host.data_dir);
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let parts = Parts {
+            servers: Arc::new(HttpServers::new(clock.clone())?),
+            devices: Arc::new(MatrixDevices::new(clock.clone())),
+            secrets: secret_store(&data_dir),
+            rng: Arc::new(OsRng),
+            data_dir,
+            clock,
+        };
+        Self::assemble(config, host, parts).await
+    }
+
+    pub(crate) async fn assemble(config: AppConfig, host: HostServices, parts: Parts) -> Result<Self, UsirError> {
+        let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
+        let account = Account::open(parts).await?;
         let (foreground, network) = (host.foreground, host.network);
-        Self {
+        Ok(Self {
             config,
             host,
             measurements: Measurements::default(),
+            secrets,
+            logins: Logins::new(&account, servers, clock.clone()),
+            account,
+            clock,
+            runtime: Handle::current(),
             state: Mutex::new(CoreState {
-                session: SessionState {
-                    phase: SessionPhase::SignedOut,
-                    user_id: None,
-                    reason: None,
-                    new_phone: None,
-                },
-                session_sinks: Vec::new(),
                 notices: Vec::new(),
                 notice_sinks: Vec::new(),
                 foreground,
                 network,
             }),
-        }
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, CoreState> {
@@ -57,16 +86,16 @@ impl Core {
 
     /// The account on this phone, if any, logged in or not.
     pub(crate) fn user_id(&self) -> Option<String> {
-        self.lock().session.user_id.clone()
+        let account = self.account.state().account;
+        account.map(|known| known.user_id.into_string())
     }
 
     /// Sends the current session state, then every change. A sink whose
     /// listener is gone is dropped.
     pub(crate) fn subscribe_session(&self, sink: StreamSink<SessionState>) {
-        let mut state = self.lock();
-        if sink.add(state.session.clone()).is_ok() {
-            state.session_sinks.push(sink);
-        }
+        let listener = move |state| sink.add(state).is_ok();
+        self.runtime
+            .spawn(session::follow(self.account.states(), session::session_state, listener));
     }
 
     /// Sends the current notices, then the whole list on every change.
@@ -78,11 +107,17 @@ impl Core {
     }
 
     pub(crate) fn set_foreground(&self, foreground: bool) {
-        self.lock().foreground = foreground;
+        let before = std::mem::replace(&mut self.lock().foreground, foreground);
+        if foreground && !before {
+            self.account.wake();
+        }
     }
 
     pub(crate) fn set_network(&self, network: NetworkKind) {
-        self.lock().network = network;
+        let before = std::mem::replace(&mut self.lock().network, network);
+        if network != before && network != NetworkKind::None {
+            self.account.wake();
+        }
     }
 
     #[cfg(test)]
@@ -90,4 +125,16 @@ impl Core {
         let state = self.lock();
         (state.foreground, state.network)
     }
+}
+
+/// The phone's own; on a computer, for tests, files beside the data.
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    expect(unused_variables, reason = "a phone knows where")
+)]
+fn secret_store(data_dir: &Path) -> Arc<dyn SecretStore> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return usir_platform::secret_store();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Arc::new(usir_core::FileSecretStore::new(data_dir.join("secrets")))
 }

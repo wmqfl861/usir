@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - community join info
-  version: 0.1.0
+  version: 0.1.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -41,6 +41,7 @@ paths:
           content:
             application/json:
               schema: {$ref: 'client-community.yaml#/components/schemas/Preview'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '410':
           description: >

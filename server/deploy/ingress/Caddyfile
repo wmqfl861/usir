@@ -17,6 +17,8 @@
 # - /_synapse/admin is never forwarded. Synapse's admin API is only for the
 #   module and the command line on the server itself. Nor is /_usir/internal/,
 #   what the module answers to this proxy only.
+# - Nor is anything that neither the apps nor other servers nor the back end ask for,
+#   Synapse's own web pages above all.
 # - Federation requests of a server on the block list are refused. The module
 #   keeps the list and is asked before each request is passed on
 #   (docs/adr/0004-server-blocking.md, item 6).
@@ -29,9 +31,9 @@
 # - /.well-known/matrix/server is answered by the proxy itself, so that other
 #   servers can always find port 443, even while Synapse restarts.
 #
-# Imported at the end, where there are any: the sites of the push gateway (push.caddy,
-# USIR_PUSH_DOMAIN) and of the community directory (directory.caddy,
-# USIR_DIRECTORY_DOMAIN).
+# Imported, where there are any: the website (site.caddy, USIR_SITE_DOMAIN) and the
+# sites of the push gateway (push.caddy, USIR_PUSH_DOMAIN) and of the community
+# directory (directory.caddy, USIR_DIRECTORY_DOMAIN).
 {
 	admin off
 	skip_install_trust
@@ -87,6 +89,24 @@
 	header_up -X-Real-IP
 }
 
+(synapse) {
+	reverse_proxy 127.0.0.1:8008 {
+		header_up -X-Usir-Client-Address
+		import no_forwarding_headers
+	}
+}
+
+# What is none of the server's. Where the website has the same name as the server
+# (USIR_SITE_HERE=yes) it is in website.caddy.
+(rest_no) {
+	handle {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+}
+
+import site.caddy
+
 # Health check of the container, on the loopback interface only.
 http://127.0.0.1:2080 {
 	bind 127.0.0.1
@@ -100,6 +120,16 @@ http://{$USIR_DOMAIN} {
 {$USIR_DOMAIN} {
 	import port443
 	import tls_{$USIR_TLS}
+
+	# Every rule below looks at a path as Caddy resolves it: %2F is a /, and .. takes
+	# back what is before it. Synapse looks at it as it was sent. A sender could write
+	# such a .. where Synapse takes any text, in the number of a transaction, and get
+	# past all of them. Nothing that we or other servers ask for has one.
+	@dots vars_regexp {path} (^|/)\.\.(/|$)
+	handle @dots {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
 
 	# Federation goes to port 443. The proxy says so itself rather than passing
 	# the request on to Synapse: while Synapse starts or restarts that would be a
@@ -147,12 +177,19 @@ http://{$USIR_DOMAIN} {
 		}
 	}
 
-	handle {
-		reverse_proxy 127.0.0.1:8008 {
-			header_up -X-Usir-Client-Address
-			import no_forwarding_headers
-		}
+	# Synapse has web pages of its own. Nobody asks for them here, but they would have the
+	# same origin as the back end at /admin/, so that a hole in one of them would be a way
+	# into an operator's session. What is passed on is only what the apps, other servers
+	# and the back end ask for. Among it are still some pages, for a login in a browser:
+	# they run no script and have no origin.
+	@matrix path /_matrix/*
+	header @matrix >Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+	@served path /_matrix/client/* /_matrix/media/* /_matrix/key/* /_usir/* /admin /admin/* /.well-known/matrix/*
+	handle @served {
+		import synapse
 	}
+
+	import rest_{$USIR_SITE_HERE:no}
 }
 
 import push.caddy

@@ -1,6 +1,6 @@
 # tools
 
-脚本和代码生成，归集成值守。依赖装在 `pip install -r tools/requirements.txt`，测试是 `python3 -m pytest -q tools/tests`。
+脚本和代码生成，归集成值守。依赖装在 `pip install -r tools/requirements.txt`，测试是 `python3 -m pytest -q tools/tests`。`release/` 的测试另要一个浏览器：`pip install -r tools/release/requirements.txt`，`python3 -m pytest -q tools/release`。
 
 | 路径 | 用途 |
 | --- | --- |
@@ -19,6 +19,7 @@
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
 | `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
+| `release/` | 发布的签名：项目方用的网页 `sign.html`（存在自己的电脑上打开，不联网），服务器代码包的 `server_package.py`，从加一版到签好的 `server_release.py`。谁做什么见 [release/README.md](release/README.md) |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/stale.py` | `env.sh up` 用它找出启动以后文件又变过的服务，重启它们 |
 | `dev/smoke.py` | 开发环境的冒烟测试，只用标准库 |

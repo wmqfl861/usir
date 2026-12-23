@@ -11,7 +11,6 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
-import 'loaded_window.dart';
 import 'message_files.dart';
 import 'thumbnail.dart';
 
@@ -22,7 +21,7 @@ class MessageImagePage extends StatefulWidget {
   const MessageImagePage({
     super.key,
     required this.message,
-    required this.window,
+    required this.messages,
     required this.host,
   });
 
@@ -30,10 +29,10 @@ class MessageImagePage extends StatefulWidget {
   final MessageView message;
 
   /// The messages around it, which know how the image gets on.
-  final LoadedWindow window;
+  final ShownMessages messages;
 
   /// The page that opened this one.
-  final ConversationHost host;
+  final FileHost host;
 
   @override
   State<MessageImagePage> createState() => _MessageImagePageState();
@@ -58,20 +57,20 @@ class _MessageImagePageState extends State<MessageImagePage> {
   @override
   void initState() {
     super.initState();
-    widget.window.addListener(_onChange);
+    widget.messages.addListener(_onChange);
     _goOn();
   }
 
   @override
   void dispose() {
-    widget.window.removeListener(_onChange);
+    widget.messages.removeListener(_onChange);
     _image?.evict();
     _fetching.dispose();
     super.dispose();
   }
 
   void _onChange() {
-    final now = widget.window.message(_message.messageId);
+    final now = widget.messages.message(_message.messageId);
     if (now == null || now == _message) return;
     setState(() => _message = now);
     _goOn();

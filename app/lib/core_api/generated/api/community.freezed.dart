@@ -4585,6 +4585,467 @@ as PlatformInt64?,
 }
 
 /// @nodoc
+mixin _$GroupFileListDiff {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupFileListDiff);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'GroupFileListDiff()';
+}
+
+
+}
+
+/// @nodoc
+class $GroupFileListDiffCopyWith<$Res>  {
+$GroupFileListDiffCopyWith(GroupFileListDiff _, $Res Function(GroupFileListDiff) __);
+}
+
+
+/// Adds pattern-matching-related methods to [GroupFileListDiff].
+extension GroupFileListDiffPatterns on GroupFileListDiff {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( GroupFileListDiff_Reset value)?  reset,TResult Function( GroupFileListDiff_Insert value)?  insert,TResult Function( GroupFileListDiff_Update value)?  update,TResult Function( GroupFileListDiff_Remove value)?  remove,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset() when reset != null:
+return reset(_that);case GroupFileListDiff_Insert() when insert != null:
+return insert(_that);case GroupFileListDiff_Update() when update != null:
+return update(_that);case GroupFileListDiff_Remove() when remove != null:
+return remove(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( GroupFileListDiff_Reset value)  reset,required TResult Function( GroupFileListDiff_Insert value)  insert,required TResult Function( GroupFileListDiff_Update value)  update,required TResult Function( GroupFileListDiff_Remove value)  remove,}){
+final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset():
+return reset(_that);case GroupFileListDiff_Insert():
+return insert(_that);case GroupFileListDiff_Update():
+return update(_that);case GroupFileListDiff_Remove():
+return remove(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( GroupFileListDiff_Reset value)?  reset,TResult? Function( GroupFileListDiff_Insert value)?  insert,TResult? Function( GroupFileListDiff_Update value)?  update,TResult? Function( GroupFileListDiff_Remove value)?  remove,}){
+final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset() when reset != null:
+return reset(_that);case GroupFileListDiff_Insert() when insert != null:
+return insert(_that);case GroupFileListDiff_Update() when update != null:
+return update(_that);case GroupFileListDiff_Remove() when remove != null:
+return remove(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<MessageView> items)?  reset,TResult Function( int index,  MessageView item)?  insert,TResult Function( int index,  MessageView item)?  update,TResult Function( int index)?  remove,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset() when reset != null:
+return reset(_that.items);case GroupFileListDiff_Insert() when insert != null:
+return insert(_that.index,_that.item);case GroupFileListDiff_Update() when update != null:
+return update(_that.index,_that.item);case GroupFileListDiff_Remove() when remove != null:
+return remove(_that.index);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<MessageView> items)  reset,required TResult Function( int index,  MessageView item)  insert,required TResult Function( int index,  MessageView item)  update,required TResult Function( int index)  remove,}) {final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset():
+return reset(_that.items);case GroupFileListDiff_Insert():
+return insert(_that.index,_that.item);case GroupFileListDiff_Update():
+return update(_that.index,_that.item);case GroupFileListDiff_Remove():
+return remove(_that.index);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<MessageView> items)?  reset,TResult? Function( int index,  MessageView item)?  insert,TResult? Function( int index,  MessageView item)?  update,TResult? Function( int index)?  remove,}) {final _that = this;
+switch (_that) {
+case GroupFileListDiff_Reset() when reset != null:
+return reset(_that.items);case GroupFileListDiff_Insert() when insert != null:
+return insert(_that.index,_that.item);case GroupFileListDiff_Update() when update != null:
+return update(_that.index,_that.item);case GroupFileListDiff_Remove() when remove != null:
+return remove(_that.index);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class GroupFileListDiff_Reset extends GroupFileListDiff {
+  const GroupFileListDiff_Reset({required  List<MessageView> items}): _items = items,super._();
+  
+
+/// Every file, in order.
+ final  List<MessageView> _items;
+/// Every file, in order.
+ List<MessageView> get items {
+  if (_items is EqualUnmodifiableListView) return _items;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_items);
+}
+
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$GroupFileListDiff_ResetCopyWith<GroupFileListDiff_Reset> get copyWith => _$GroupFileListDiff_ResetCopyWithImpl<GroupFileListDiff_Reset>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupFileListDiff_Reset&&const DeepCollectionEquality().equals(other.items, _items));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_items));
+}
+
+@override
+String toString() {
+    return 'GroupFileListDiff.reset(items: $items)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $GroupFileListDiff_ResetCopyWith<$Res> implements $GroupFileListDiffCopyWith<$Res> {
+  factory $GroupFileListDiff_ResetCopyWith(GroupFileListDiff_Reset value, $Res Function(GroupFileListDiff_Reset) _then) = _$GroupFileListDiff_ResetCopyWithImpl;
+@useResult
+$Res call({
+ List<MessageView> items
+});
+
+
+
+
+}
+/// @nodoc
+class _$GroupFileListDiff_ResetCopyWithImpl<$Res>
+    implements $GroupFileListDiff_ResetCopyWith<$Res> {
+  _$GroupFileListDiff_ResetCopyWithImpl(this._self, this._then);
+
+  final GroupFileListDiff_Reset _self;
+  final $Res Function(GroupFileListDiff_Reset) _then;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? items = null,}) {
+  return _then(GroupFileListDiff_Reset(
+items: null == items ? _self._items : items // ignore: cast_nullable_to_non_nullable
+as List<MessageView>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class GroupFileListDiff_Insert extends GroupFileListDiff {
+  const GroupFileListDiff_Insert({required this.index, required this.item}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+/// The new file.
+ final  MessageView item;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$GroupFileListDiff_InsertCopyWith<GroupFileListDiff_Insert> get copyWith => _$GroupFileListDiff_InsertCopyWithImpl<GroupFileListDiff_Insert>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupFileListDiff_Insert&&(identical(other.index, index) || other.index == index)&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index,item);
+}
+
+@override
+String toString() {
+    return 'GroupFileListDiff.insert(index: $index, item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $GroupFileListDiff_InsertCopyWith<$Res> implements $GroupFileListDiffCopyWith<$Res> {
+  factory $GroupFileListDiff_InsertCopyWith(GroupFileListDiff_Insert value, $Res Function(GroupFileListDiff_Insert) _then) = _$GroupFileListDiff_InsertCopyWithImpl;
+@useResult
+$Res call({
+ int index, MessageView item
+});
+
+
+
+
+}
+/// @nodoc
+class _$GroupFileListDiff_InsertCopyWithImpl<$Res>
+    implements $GroupFileListDiff_InsertCopyWith<$Res> {
+  _$GroupFileListDiff_InsertCopyWithImpl(this._self, this._then);
+
+  final GroupFileListDiff_Insert _self;
+  final $Res Function(GroupFileListDiff_Insert) _then;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,Object? item = null,}) {
+  return _then(GroupFileListDiff_Insert(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as MessageView,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class GroupFileListDiff_Update extends GroupFileListDiff {
+  const GroupFileListDiff_Update({required this.index, required this.item}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+/// The file as it is now.
+ final  MessageView item;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$GroupFileListDiff_UpdateCopyWith<GroupFileListDiff_Update> get copyWith => _$GroupFileListDiff_UpdateCopyWithImpl<GroupFileListDiff_Update>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupFileListDiff_Update&&(identical(other.index, index) || other.index == index)&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index,item);
+}
+
+@override
+String toString() {
+    return 'GroupFileListDiff.update(index: $index, item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $GroupFileListDiff_UpdateCopyWith<$Res> implements $GroupFileListDiffCopyWith<$Res> {
+  factory $GroupFileListDiff_UpdateCopyWith(GroupFileListDiff_Update value, $Res Function(GroupFileListDiff_Update) _then) = _$GroupFileListDiff_UpdateCopyWithImpl;
+@useResult
+$Res call({
+ int index, MessageView item
+});
+
+
+
+
+}
+/// @nodoc
+class _$GroupFileListDiff_UpdateCopyWithImpl<$Res>
+    implements $GroupFileListDiff_UpdateCopyWith<$Res> {
+  _$GroupFileListDiff_UpdateCopyWithImpl(this._self, this._then);
+
+  final GroupFileListDiff_Update _self;
+  final $Res Function(GroupFileListDiff_Update) _then;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,Object? item = null,}) {
+  return _then(GroupFileListDiff_Update(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as MessageView,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class GroupFileListDiff_Remove extends GroupFileListDiff {
+  const GroupFileListDiff_Remove({required this.index}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$GroupFileListDiff_RemoveCopyWith<GroupFileListDiff_Remove> get copyWith => _$GroupFileListDiff_RemoveCopyWithImpl<GroupFileListDiff_Remove>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupFileListDiff_Remove&&(identical(other.index, index) || other.index == index));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index);
+}
+
+@override
+String toString() {
+    return 'GroupFileListDiff.remove(index: $index)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $GroupFileListDiff_RemoveCopyWith<$Res> implements $GroupFileListDiffCopyWith<$Res> {
+  factory $GroupFileListDiff_RemoveCopyWith(GroupFileListDiff_Remove value, $Res Function(GroupFileListDiff_Remove) _then) = _$GroupFileListDiff_RemoveCopyWithImpl;
+@useResult
+$Res call({
+ int index
+});
+
+
+
+
+}
+/// @nodoc
+class _$GroupFileListDiff_RemoveCopyWithImpl<$Res>
+    implements $GroupFileListDiff_RemoveCopyWith<$Res> {
+  _$GroupFileListDiff_RemoveCopyWithImpl(this._self, this._then);
+
+  final GroupFileListDiff_Remove _self;
+  final $Res Function(GroupFileListDiff_Remove) _then;
+
+/// Create a copy of GroupFileListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,}) {
+  return _then(GroupFileListDiff_Remove(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$HistoryAccess {
 
 
@@ -5303,6 +5764,305 @@ class _$MemberListDiff_RemoveCopyWithImpl<$Res>
   return _then(MemberListDiff_Remove(
 index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
 as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$OlderFiles {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OlderFiles);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OlderFiles()';
+}
+
+
+}
+
+/// @nodoc
+class $OlderFilesCopyWith<$Res>  {
+$OlderFilesCopyWith(OlderFiles _, $Res Function(OlderFiles) __);
+}
+
+
+/// Adds pattern-matching-related methods to [OlderFiles].
+extension OlderFilesPatterns on OlderFiles {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( OlderFiles_Complete value)?  complete,TResult Function( OlderFiles_Loading value)?  loading,TResult Function( OlderFiles_Failed value)?  failed,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case OlderFiles_Complete() when complete != null:
+return complete(_that);case OlderFiles_Loading() when loading != null:
+return loading(_that);case OlderFiles_Failed() when failed != null:
+return failed(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( OlderFiles_Complete value)  complete,required TResult Function( OlderFiles_Loading value)  loading,required TResult Function( OlderFiles_Failed value)  failed,}){
+final _that = this;
+switch (_that) {
+case OlderFiles_Complete():
+return complete(_that);case OlderFiles_Loading():
+return loading(_that);case OlderFiles_Failed():
+return failed(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( OlderFiles_Complete value)?  complete,TResult? Function( OlderFiles_Loading value)?  loading,TResult? Function( OlderFiles_Failed value)?  failed,}){
+final _that = this;
+switch (_that) {
+case OlderFiles_Complete() when complete != null:
+return complete(_that);case OlderFiles_Loading() when loading != null:
+return loading(_that);case OlderFiles_Failed() when failed != null:
+return failed(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  complete,TResult Function()?  loading,TResult Function( UsirError error)?  failed,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case OlderFiles_Complete() when complete != null:
+return complete();case OlderFiles_Loading() when loading != null:
+return loading();case OlderFiles_Failed() when failed != null:
+return failed(_that.error);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  complete,required TResult Function()  loading,required TResult Function( UsirError error)  failed,}) {final _that = this;
+switch (_that) {
+case OlderFiles_Complete():
+return complete();case OlderFiles_Loading():
+return loading();case OlderFiles_Failed():
+return failed(_that.error);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  complete,TResult? Function()?  loading,TResult? Function( UsirError error)?  failed,}) {final _that = this;
+switch (_that) {
+case OlderFiles_Complete() when complete != null:
+return complete();case OlderFiles_Loading() when loading != null:
+return loading();case OlderFiles_Failed() when failed != null:
+return failed(_that.error);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class OlderFiles_Complete extends OlderFiles {
+  const OlderFiles_Complete(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OlderFiles_Complete);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OlderFiles.complete()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class OlderFiles_Loading extends OlderFiles {
+  const OlderFiles_Loading(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OlderFiles_Loading);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'OlderFiles.loading()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class OlderFiles_Failed extends OlderFiles {
+  const OlderFiles_Failed({required this.error}): super._();
+  
+
+/// Why.
+ final  UsirError error;
+
+/// Create a copy of OlderFiles
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$OlderFiles_FailedCopyWith<OlderFiles_Failed> get copyWith => _$OlderFiles_FailedCopyWithImpl<OlderFiles_Failed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is OlderFiles_Failed&&(identical(other.error, error) || other.error == error));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,error);
+}
+
+@override
+String toString() {
+    return 'OlderFiles.failed(error: $error)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $OlderFiles_FailedCopyWith<$Res> implements $OlderFilesCopyWith<$Res> {
+  factory $OlderFiles_FailedCopyWith(OlderFiles_Failed value, $Res Function(OlderFiles_Failed) _then) = _$OlderFiles_FailedCopyWithImpl;
+@useResult
+$Res call({
+ UsirError error
+});
+
+
+
+
+}
+/// @nodoc
+class _$OlderFiles_FailedCopyWithImpl<$Res>
+    implements $OlderFiles_FailedCopyWith<$Res> {
+  _$OlderFiles_FailedCopyWithImpl(this._self, this._then);
+
+  final OlderFiles_Failed _self;
+  final $Res Function(OlderFiles_Failed) _then;
+
+/// Create a copy of OlderFiles
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
+  return _then(OlderFiles_Failed(
+error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
+as UsirError,
   ));
 }
 

@@ -766,10 +766,16 @@ class MockPhone {
     return file;
   }
 
-  /// Who wrote [file], as far as this phone can tell.
+  /// Who wrote [file], as far as this phone can tell: not at all without a
+  /// login, which a suspended account still has.
   BackupOrigin originOf(MockBackup file) {
-    final userId = session.value.userId;
-    if (userId == null || userId != file.userId) return BackupOrigin.unknown;
+    final now = session.value;
+    final loggedIn = switch (now.phase) {
+      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
+      SessionPhase.readOnly => now.reason == SessionReason.accountSuspended,
+      SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
+    };
+    if (!loggedIn || now.userId != file.userId) return BackupOrigin.unknown;
     if (key == null) {
       return file.encryptionIdentity == encryptionIdentity
           ? BackupOrigin.own
@@ -1100,6 +1106,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       SecurityAlert.oldKeyUsed,
       SecurityAlert.earlierMessagesLost,
       SecurityAlert.identityRebuilt,
+      // The core library brings it back after 30 days.
+      SecurityAlert.recoveryMissing,
     };
     if (dismissible.contains(alert)) phone.settle({alert});
   }
@@ -1163,7 +1171,8 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final recovery = _newRecovery(secret);
     phone
       ..throwServerError()
-      ..updateSecurity(recovery: recovery);
+      ..updateSecurity(recovery: recovery)
+      ..settle({SecurityAlert.recoveryMissing});
     _remember(secret, recovery);
   }
 
@@ -1201,7 +1210,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     phone
       ..encryptionIdentity += 1
       ..updateSecurity(encryption: EncryptionState.ready, recovery: recovery)
-      ..settle({SecurityAlert.identityReplaced});
+      ..settle({SecurityAlert.identityReplaced, SecurityAlert.recoveryMissing});
   }
 
   MockReauth _reauth(void Function() goOn) {

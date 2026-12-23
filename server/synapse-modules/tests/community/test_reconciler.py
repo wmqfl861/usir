@@ -308,6 +308,58 @@ def test_a_remote_admins_mute_of_the_owner_is_rejected_and_undone() -> None:
     assert server.api.room(rooms["general"]).content(plan.PL)["users"][grace] == -1
 
 
+def longest_names(count: int) -> list[str]:
+    """People of another server with the longest names there can be."""
+    server_name = ":hs2.usir.test"
+    return [f"@{n:0{254 - len(server_name)}d}{server_name}" for n in range(count)]
+
+
+def test_more_mutes_than_there_may_be_are_undone_and_hold_nothing_up() -> None:
+    """Every channel lists who is muted, in an event that cannot be larger than 64 KiB. Once
+    it was, nobody could be muted, appointed or dismissed any more."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    frank = "@frank:hs2.usir.test"
+    server.api.remote(frank, frank, space_id, "join")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [frank]})
+    server.settle()
+    people = longest_names(260)
+    until = {"v": 1, "until_ts": server.api.clock.now_ms + 3_600_000}
+    for user in people:
+        server.api.remote_state(frank, space_id, ev.MUTE, ev.mute_state_key(user), until)
+    server.settle()
+    space = server.api.room(space_id)
+    muted = [user for user in people if space.content(ev.MUTE, ev.mute_state_key(user))]
+    assert muted == people[:200]
+    reasons = {entry["reason"] for entry in space.content(ev.STATUS)["rejected"]}
+    assert reasons == {"limit_exceeded"}
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": []})
+    server.settle()
+    for room_id in rooms.values():
+        levels = server.api.room(room_id).content(plan.PL)["users"]
+        assert levels == {OWNER: 90, **dict.fromkeys(muted, -1)}
+
+
+def test_a_community_with_more_muted_than_fit_still_follows_its_owner() -> None:
+    """Mutes from before there was a limit: as many count as fit, and the owner and the admins
+    come first."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    grace = member_join(server, space_id, "grace")
+    until = {"v": 1, "until_ts": server.api.clock.now_ms + 3_600_000}
+    for n, user in enumerate(longest_names(300)):
+        key = (space_id, ev.MUTE, ev.mute_state_key(user))
+        resolve(server.community.store.accept(*key, f"$old{n}", until, 0))
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [grace]})
+    server.settle()
+    for room_id in rooms.values():
+        levels = server.api.room(room_id).content(plan.PL)["users"]
+        assert (levels.pop(OWNER), levels.pop(grace)) == (90, 50)
+        assert 200 < len(levels) < 300 and set(levels.values()) == {-1}
+
+
 def test_a_mute_of_nobody_is_emptied_once() -> None:
     server = start_server()
     space_id = server.create_community("owner")
@@ -621,6 +673,12 @@ def delete_ended(server: Server, wait_ms: int) -> list[str]:
     return server.api.deleted_rooms[before:]
 
 
+def test_rooms_that_are_over_are_looked_for_every_minute() -> None:
+    """The other servers delete theirs ten minutes after the end as well (``retention``)."""
+    calls = start_server().api.looping_calls
+    assert [c.msec for c in calls if c.desc == "usir_community_ended_rooms"] == [MINUTE]
+
+
 def refuse_kick(server: Server, user_id: str, room_id: str) -> dict[str, bool]:
     """Synapse fails to take this member out of this room while the answer's ``on``."""
     fails = {"on": True}
@@ -759,6 +817,30 @@ def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
     room = restarted.api.room(late)
     assert room.members() == {SERVICE, OWNER, *members}
     assert channels(restarted, space_id)["late"] == late
+
+
+def test_a_channel_whose_creation_a_restart_cut_off_is_completed() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="approval")
+    rooms = channels(server, space_id)
+
+    def contents(server: Server) -> dict[str, Any]:
+        return {
+            key: {
+                kind: {
+                    name: value for name, value in event.content.items() if name != ev.CAUSE_FIELD
+                }
+                for kind, event in server.api.room(room_id).state.items()
+            }
+            for key, room_id in rooms.items()
+        }
+
+    whole = contents(server)
+    for room_id in rooms.values():
+        server.api.leave_unfinished(room_id)
+    restarted = server.restart()
+    assert channels(restarted, space_id) == rooms
+    assert contents(restarted) == whole
 
 
 def test_another_server_is_woken_before_the_first_changes_reach_it() -> None:
