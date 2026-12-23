@@ -137,8 +137,8 @@ def test_the_server_runs_when_a_check_of_its_install_job_changes() -> None:
     ]:
         assert select(config, [path]) == ["server"], path
     assert select(config, ["tests/e2e/wp1/resources.py"]) == []
-    # Where that job can install at all.
-    assert select(config, ["tools/ci/tcp-443.sh"]) == ["server", "tools"]
+    # The network that job installs it in.
+    assert select(config, ["tools/ci/own-network.sh"]) == ["server", "tools"]
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
