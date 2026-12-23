@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'read_in_order.dart';
+import 'system_bars.dart';
 import 'tokens.dart';
 import 'whole_text.dart';
 
@@ -53,34 +54,41 @@ class UsirPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final children = this.children;
-    return Scaffold(
-      appBar: AppBar(
-        title: _Title(title: title, subtitle: subtitle),
-        actions: actions,
-      ),
-      body: Column(
-        children: [
-          ?banner,
-          Expanded(
-            child:
-                body ??
-                ContentWidth(
-                  child: ListView.separated(
-                    padding: EdgeInsets.fromLTRB(
-                      Gaps.l,
-                      Gaps.s,
-                      Gaps.l,
-                      Gaps.xl + MediaQuery.paddingOf(context).bottom,
+    return SystemBars(
+      child: Scaffold(
+        appBar: AppBar(
+          title: _Title(title: title, subtitle: subtitle),
+          actions: actions,
+        ),
+        body: Column(
+          children: [
+            ?banner,
+            Expanded(
+              child:
+                  body ??
+                  ContentWidth(
+                    child: ListView.separated(
+                      padding: EdgeInsets.fromLTRB(
+                        Gaps.l,
+                        Gaps.s,
+                        Gaps.l,
+                        Gaps.xl + MediaQuery.paddingOf(context).bottom,
+                      ),
+                      itemCount: children!.length,
+                      // The list keeps clear of the phone's buttons for
+                      // all that is in it.
+                      itemBuilder: (context, index) => MediaQuery.removePadding(
+                        context: context,
+                        removeBottom: true,
+                        child: ReadInOrder(child: children[index]),
+                      ),
+                      separatorBuilder: (context, index) =>
+                          const SizedBox(height: Gaps.xl),
                     ),
-                    itemCount: children!.length,
-                    itemBuilder: (context, index) =>
-                        ReadInOrder(child: children[index]),
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: Gaps.xl),
                   ),
-                ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
