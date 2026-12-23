@@ -626,6 +626,42 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationForward => '转发';
 
   @override
+  String get conversationOpen => '用别的 App 打开';
+
+  @override
+  String get conversationSave => '另存到手机';
+
+  @override
+  String get conversationSaved => '已经另存到手机';
+
+  @override
+  String get conversationOpensNowhere => '没有能打开它的 App';
+
+  @override
+  String get conversationOpensNowhereText =>
+      '手机上没有能打开这个文件的 App。可以先另存到手机，装好以后再打开。';
+
+  @override
+  String get conversationToPhotos => '存进相册';
+
+  @override
+  String get conversationInPhotos => '已经存进相册';
+
+  @override
+  String conversationPhotoName(String time) {
+    return 'U社 $time';
+  }
+
+  @override
+  String get conversationNotInPhotos => '没有存进相册';
+
+  @override
+  String get conversationPhotosClosed => '手机不让 U社往相册里加图片。在手机的设置里允许以后，再存一次。';
+
+  @override
+  String get conversationPhotoUnknown => '手机认不出这张图片的格式。';
+
+  @override
   String get conversationRecall => '撤回';
 
   @override

@@ -703,12 +703,6 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesFilesLook => 'View the image';
 
   @override
-  String get communitiesFilesSave => 'Save a copy';
-
-  @override
-  String get communitiesFilesSaved => 'Copy saved';
-
-  @override
   String communitiesFilesDeleteTitle(String name) {
     return 'Delete “$name”?';
   }

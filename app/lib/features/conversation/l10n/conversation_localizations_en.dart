@@ -679,6 +679,44 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationForward => 'Forward';
 
   @override
+  String get conversationOpen => 'Open in another app';
+
+  @override
+  String get conversationSave => 'Save a copy';
+
+  @override
+  String get conversationSaved => 'Copy saved';
+
+  @override
+  String get conversationOpensNowhere => 'No app for this file';
+
+  @override
+  String get conversationOpensNowhereText =>
+      'No app on this phone opens this file. You can save a copy now and open it once you have one.';
+
+  @override
+  String get conversationToPhotos => 'Save to photos';
+
+  @override
+  String get conversationInPhotos => 'Saved to photos';
+
+  @override
+  String conversationPhotoName(String time) {
+    return 'U社 $time';
+  }
+
+  @override
+  String get conversationNotInPhotos => 'Not saved to photos';
+
+  @override
+  String get conversationPhotosClosed =>
+      'The phone does not let U社 add to your photos. Allow it in the phone’s settings, then save the picture again.';
+
+  @override
+  String get conversationPhotoUnknown =>
+      'The phone does not know the format of this picture.';
+
+  @override
   String get conversationRecall => 'Recall';
 
   @override

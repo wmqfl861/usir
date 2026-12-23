@@ -27,6 +27,7 @@ import 'message_menu.dart';
 import 'message_row.dart';
 import 'message_texts.dart';
 import 'opened_conversation.dart';
+import 'outside.dart';
 import 'text_page.dart';
 import 'timeline.dart';
 import 'timeline_lines.dart';
@@ -177,6 +178,12 @@ class _OpenedState extends State<_Opened>
   /// What the user does with a message.
   final _action = UserAction();
 
+  /// The same for what leaves the app, which can take longer.
+  final _takingOut = UserAction();
+
+  @override
+  final ValueNotifier<String?> goesOut = ValueNotifier(null);
+
   final _atEnd = ValueNotifier(true);
 
   /// The message that the user just went to, for a moment.
@@ -280,6 +287,8 @@ class _OpenedState extends State<_Opened>
     voices.dispose();
     _window?.dispose();
     _action.dispose();
+    _takingOut.dispose();
+    goesOut.dispose();
     _atEnd.dispose();
     super.dispose();
   }
@@ -412,6 +421,12 @@ class _OpenedState extends State<_Opened>
         if (message.content case MessageContent_Text(:final text)) {
           await copyText(context, text);
         }
+      case MessageChoice.open:
+        await _takeOut(message, openOutside);
+      case MessageChoice.keep:
+        await _takeOut(message, keepOutside);
+      case MessageChoice.toPhotos:
+        await _takeOut(message, addToPhotos);
       case MessageChoice.quote:
         _composer.answer(message);
         _input.currentState?.focus();
@@ -432,6 +447,17 @@ class _OpenedState extends State<_Opened>
 
   void _do(Future<void> Function() action) => unawaited(_action.run(action));
 
+  /// One at a time, and the page says which one.
+  Future<void> _takeOut(
+    MessageView message,
+    Future<void> Function(BuildContext, Conversation, MessageView) how,
+  ) async {
+    if (_takingOut.running) return;
+    goesOut.value = message.messageId;
+    await _takingOut.run(() => how(context, conversation, message));
+    if (mounted) goesOut.value = null;
+  }
+
   @override
   void answer(MessageView message, {required bool allow}) => _do(
     () => conversation.answerServerQuestion(
@@ -451,6 +477,11 @@ class _OpenedState extends State<_Opened>
   @override
   void cancelDownload(MessageView message) =>
       _do(() => conversation.cancelDownload(messageId: message.messageId));
+
+  @override
+  void openFile(MessageView message) => unawaited(
+    _takeOut(message, mayOpen(message) ? openOutside : keepOutside),
+  );
 
   @override
   void playVoice(MessageView message) =>
@@ -518,7 +549,12 @@ class _OpenedState extends State<_Opened>
                     0.3,
                     SingleChildScrollView(
                       primary: false,
-                      child: ActionProblem(action: _action, describe: describe),
+                      child: Column(
+                        children: [
+                          for (final action in [_action, _takingOut])
+                            ActionProblem(action: action, describe: describe),
+                        ],
+                      ),
                     ),
                   ),
                   if (!widget.view.writes)

@@ -24,6 +24,7 @@ import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/loaded_window.dart';
 import '../conversation/message_texts.dart';
 import '../conversation/opened_conversation.dart';
+import '../conversation/outside.dart';
 import '../conversation/timeline_lines.dart';
 import '../messages/forward_page.dart';
 import 'community_texts.dart';
@@ -310,8 +311,10 @@ class _GroupFilesState extends State<_GroupFiles>
         download(file);
       case FileCommand.stopDownload:
         cancelDownload(file);
+      case FileCommand.open:
+        _do(file, () => openOutside(context, conversation, file));
       case FileCommand.save:
-        await _save(file);
+        _do(file, () => keepOutside(context, conversation, file));
       case FileCommand.forward:
         onForward(context, file);
       case FileCommand.uploadAgain:
@@ -336,26 +339,6 @@ class _GroupFilesState extends State<_GroupFiles>
       ),
     ),
   );
-
-  Future<void> _save(MessageView file) async {
-    final system = SystemScope.of(context);
-    final saved = CommunitiesLocalizations.of(context).communitiesFilesSaved;
-    final name = fileName(context, attachmentOf(file.content)?.name);
-    var kept = false;
-    await _actionOf(file).run(() async {
-      final path = await system.newFile();
-      try {
-        await conversation.exportAttachment(
-          messageId: file.messageId,
-          path: path,
-        );
-        kept = await system.keepFile(path, name: name);
-      } finally {
-        await system.deleteFile(path);
-      }
-    });
-    if (kept && mounted) toast(context, saved);
-  }
 
   Future<void> _delete(MessageView file) async {
     final texts = CommunitiesLocalizations.of(context);

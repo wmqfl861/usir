@@ -34,15 +34,7 @@ const _largeOnAndroid = 2.0;
 
 /// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
 /// room for [largeText] on one takes it out.
-const _roomForAndroidOnly = {
-  'channels_news',
-  'chat_requested',
-  'compose_blocked',
-  'compose_consent',
-  'compose_too_long',
-  'connection_wrong_address',
-  'conversation_doubts',
-};
+const _roomForAndroidOnly = {'connection_wrong_address'};
 
 /// The pictures without the name of a page: it is still being loaded, or they
 /// show what several pages have in them, one below the other.

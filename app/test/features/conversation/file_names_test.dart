@@ -94,6 +94,18 @@ void main() {
     }
   });
 
+  test('tell what installs an app, whatever else is in them', () {
+    for (final name in [
+      'a.apk', 'a.APK', 'a.apks', 'a.apkm', 'a.xapk', //
+      'a.jpg.apk', 'a.apk\n', 'a.a\u200bpk', '\u202egpj.a.apk\u202c',
+    ]) {
+      expect(isInstaller(name), isTrue, reason: name);
+    }
+    for (final name in ['a.jpg', 'apk.zip', 'a.apk.pdf', '', null]) {
+      expect(isInstaller(name), isFalse, reason: name);
+    }
+  });
+
   testWidgets('errors with files say what the user can do', (tester) async {
     late BuildContext context;
     await show(
