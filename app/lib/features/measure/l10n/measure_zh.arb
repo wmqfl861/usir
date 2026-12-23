@@ -342,6 +342,10 @@
   "@measureStepStunTcp": {
     "description": "Name of the step `stun_tcp` (core/usir-measure)."
   },
+  "measureStepStunTcp443": "中继，TCP 的 443 端口",
+  "@measureStepStunTcp443": {
+    "description": "Name of the step `stun_tcp_443` (core/usir-measure): the relay on the port of web pages."
+  },
   "measureStepAppStart": "启动 App",
   "@measureStepAppStart": {
     "description": "Name of the step `app_start` (core/usir-measure)."

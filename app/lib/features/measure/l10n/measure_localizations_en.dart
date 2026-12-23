@@ -244,6 +244,9 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
   String get measureStepStunTcp => 'Relay over TCP';
 
   @override
+  String get measureStepStunTcp443 => 'Relay over TCP, port 443';
+
+  @override
   String get measureStepAppStart => 'Starting the app';
 
   @override

@@ -90,6 +90,7 @@ List<Measurement> connectionRound(int round) => [
         ? 'refused'
         : null,
   ),
+  measured('stun_tcp_443', 46.0 + round, round: round),
 ];
 
 /// The results of the first half of an archive.

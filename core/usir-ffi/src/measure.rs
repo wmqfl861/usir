@@ -5,7 +5,6 @@
 //! them is about. Not part of the bindings.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use std::{fs, io};
@@ -26,9 +25,12 @@ use crate::task::{TaskReporter, cancelled_error};
 #[derive(Default)]
 pub(crate) struct Measurements {
     running: Arc<tokio::sync::Mutex<()>>,
-    /// The archive was made since the app started.
-    filled: Arc<AtomicBool>,
+    /// The archive if it was made since the app started. It stays open until
+    /// it is deleted: the system stops an app before the app closes anything.
+    filled: Filled,
 }
+
+type Filled = Arc<Mutex<Option<Arc<dyn Archive>>>>;
 
 impl Measurements {
     /// `rounds` rounds of [`connection`], one every `gap`.
@@ -55,12 +57,17 @@ impl Measurements {
         let filled = self.filled.clone();
         self.start(move |report| {
             Box::pin(async move {
-                let outcome = report.unless_cancelled(archive.fill(messages, report)).await;
-                match outcome {
-                    Ok(()) => filled.store(true, Ordering::Relaxed),
-                    Err(_) => archive.discard().await?,
+                close(&filled);
+                match report.unless_cancelled(archive.fill(messages, report)).await {
+                    Ok(open) => {
+                        *lock(&filled) = Some(open);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        archive.discard().await?;
+                        Err(error)
+                    }
                 }
-                outcome
             })
         })
     }
@@ -87,7 +94,7 @@ impl Measurements {
     pub(crate) fn state(&self, archive: &MadeUp) -> ArchiveMeasurement {
         if !archive.dir.join(COMPLETE).exists() {
             ArchiveMeasurement::None
-        } else if self.filled.load(Ordering::Relaxed) {
+        } else if lock(&self.filled).is_some() {
             ArchiveMeasurement::RestartNeeded
         } else {
             ArchiveMeasurement::Ready
@@ -96,6 +103,7 @@ impl Measurements {
 
     pub(crate) async fn discard(&self, archive: &MadeUp) -> Result<()> {
         let _running = self.running.try_lock().map_err(|_| busy())?;
+        close(&self.filled);
         archive.discard().await
     }
 
@@ -120,6 +128,17 @@ impl Measurements {
         });
         Ok(MeasurementTask::new(task, results))
     }
+}
+
+fn lock(filled: &Filled) -> MutexGuard<'_, Option<Arc<dyn Archive>>> {
+    filled.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Closes the archive. The space of its files is free only once they are
+/// deleted and nothing has them open any more.
+fn close(filled: &Filled) {
+    let open = lock(filled).take();
+    drop(open);
 }
 
 fn busy() -> UsirError {
@@ -248,7 +267,8 @@ impl MadeUp {
         Ok(Arc::new(SqlArchive::open(&config, &*self.secrets, &OsRng).await?))
     }
 
-    async fn fill(&self, messages: u32, report: &Report) -> Result<()> {
+    /// Makes the archive, which stays open.
+    async fn fill(&self, messages: u32, report: &Report) -> Result<Arc<dyn Archive>> {
         // What an earlier attempt left, if the system stopped the app.
         self.discard().await?;
         fs::create_dir_all(&self.dir).map_err(|error| file_error("make the directory", &error))?;
@@ -257,9 +277,8 @@ impl MadeUp {
         let record = &mut |result| report.result(1, result);
         let written = &mut |count: usize| report.progress(count as u32, Some(messages), "fill");
         archive::fill(&*archive, messages as usize, &SystemClock, record, written).await?;
-        // Never closed, like the archive of an app that the system stops.
-        std::mem::forget(archive);
-        fs::write(self.dir.join(COMPLETE), []).map_err(|error| file_error("mark the archive", &error))
+        fs::write(self.dir.join(COMPLETE), []).map_err(|error| file_error("mark the archive", &error))?;
+        Ok(archive)
     }
 
     async fn look(&self, report: &Report) -> Result<()> {
@@ -346,6 +365,27 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_deleted_archive_takes_no_space() {
+        let runtime = runtime();
+        let _runtime = runtime.enter();
+        let data = tempfile::tempdir().unwrap();
+        let archive = MadeUp::new(data.path(), Arc::new(MemorySecretStore::new()));
+        let app = Measurements::default();
+        let task = app.fill(archive.clone(), 1000).unwrap();
+        block_on(task.wait()).unwrap();
+        let open_files = || {
+            let open = fs::read_dir("/proc/self/fd").unwrap();
+            let names = open.filter_map(|file| fs::read_link(file.unwrap().path()).ok());
+            names.filter(|name| name.starts_with(&archive.dir)).count()
+        };
+        assert_ne!(open_files(), 0);
+        block_on(app.discard(&archive)).unwrap();
+        assert_eq!(open_files(), 0);
+        assert_eq!(app.state(&archive), ArchiveMeasurement::None);
+    }
+
+    #[test]
     fn a_cancelled_task_leaves_no_archive() {
         let runtime = runtime();
         let _runtime = runtime.enter();
@@ -384,6 +424,6 @@ mod tests {
         let results = task.results_so_far();
         assert!(results.iter().all(|result| result.error.as_deref() == Some("dns")));
         let rounds: Vec<u32> = results.iter().map(|result| result.round).collect();
-        assert_eq!(rounds, [1, 1, 1, 2, 2, 2]);
+        assert_eq!(rounds, [1, 1, 1, 1, 2, 2, 2, 2]);
     }
 }

@@ -81,12 +81,12 @@ impl Server {
         if found.is_empty() { Err(Failure::DNS) } else { Ok(found) }
     }
 
-    /// Where the relay answers: on the server's own name, over IPv4 if it has
-    /// that.
-    async fn relay(&self) -> Result<SocketAddr, Failure> {
+    /// Where the relay answers at `port`: on the server's own name, over IPv4
+    /// if it has that.
+    async fn relay(&self, port: u16) -> Result<SocketAddr, Failure> {
         let found = self.addresses().await?;
         let address = found.iter().find(|address| address.is_ipv4()).unwrap_or(&found[0]);
-        Ok(SocketAddr::new(address.ip(), self.relay_port))
+        Ok(SocketAddr::new(address.ip(), port))
     }
 
     async fn tls(&self, stream: TcpStream) -> Result<TlsStream<TcpStream>, Failure> {
@@ -127,10 +127,14 @@ async fn round(server: &Server, clock: &dyn Clock, rng: &dyn Rng, record: Record
             let _ = ask_server(server, *address, family, &mut steps).await;
         }
     }
-    let over_udp = async { stun::over_udp(server.relay().await?, clock, rng).await };
+    let over_udp = async { stun::over_udp(server.relay(server.relay_port).await?, clock, rng).await };
     let _ = steps.run("stun_udp", None, over_udp).await;
-    let over_tcp = async { stun::over_tcp(server.relay().await?, rng).await };
-    let _ = steps.run("stun_tcp", None, over_tcp).await;
+    // The relay answers on the port of the web pages, too, without TLS: some
+    // networks let nothing else through.
+    for (step, port) in [("stun_tcp", server.relay_port), ("stun_tcp_443", server.port)] {
+        let over_tcp = async { stun::over_tcp(server.relay(port).await?, rng).await };
+        let _ = steps.run(step, None, over_tcp).await;
+    }
 }
 
 /// A connection to the server, and two requests on it.
@@ -350,22 +354,22 @@ mod tests {
 
     impl Stand {
         /// Gives `answers`, one after another, to the requests on one
-        /// connection, and closes it.
+        /// connection, and closes it. The next connection reaches the relay.
         fn answer(&mut self, answers: &'static [&'static str]) {
             let (http, acceptor) = (self.http.take().unwrap(), self.acceptor.clone());
             tokio::spawn(async move {
                 let (stream, _) = http.accept().await.unwrap();
-                let Ok(mut stream) = acceptor.accept(stream).await else {
-                    return;
-                };
-                for answer in answers {
-                    let mut request = Vec::new();
-                    while !request.ends_with(b"\r\n\r\n") {
-                        request.push(stream.read_u8().await.unwrap());
+                if let Ok(mut stream) = acceptor.accept(stream).await {
+                    for answer in answers {
+                        let mut request = Vec::new();
+                        while !request.ends_with(b"\r\n\r\n") {
+                            request.push(stream.read_u8().await.unwrap());
+                        }
+                        stream.write_all(answer.as_bytes()).await.unwrap();
                     }
-                    stream.write_all(answer.as_bytes()).await.unwrap();
+                    stream.shutdown().await.unwrap();
                 }
-                stream.shutdown().await.unwrap();
+                relay_over_tcp(&http).await;
             });
         }
 
@@ -374,19 +378,13 @@ mod tests {
             let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let udp = UdpSocket::bind(tcp.local_addr().unwrap()).await.unwrap();
             self.server.relay_port = tcp.local_addr().unwrap().port();
-            let answer = |request: &[u8]| {
-                let address: &[u8] = &[0, 0x20, 0, 8, 0, 1, 2, 3, 4, 5, 6, 7];
-                [&[1, 1, 0, 12], &request[4..], address].concat()
-            };
             tokio::spawn(async move {
                 let mut request = [0; 20];
                 // The first packet gets lost.
                 udp.recv(&mut request).await.unwrap();
                 let (_, from) = udp.recv_from(&mut request).await.unwrap();
-                udp.send_to(&answer(&request), from).await.unwrap();
-                let (mut stream, _) = tcp.accept().await.unwrap();
-                stream.read_exact(&mut request).await.unwrap();
-                stream.write_all(&answer(&request)).await.unwrap();
+                udp.send_to(&address_for(&request), from).await.unwrap();
+                relay_over_tcp(&tcp).await;
             });
         }
 
@@ -400,6 +398,19 @@ mod tests {
             .await;
             steps
         }
+    }
+
+    /// What a relay answers to `request`.
+    fn address_for(request: &[u8; 20]) -> Vec<u8> {
+        let address: &[u8] = &[0, 0x20, 0, 8, 0, 1, 2, 3, 4, 5, 6, 7];
+        [&[1, 1, 0, 12], &request[4..], address].concat()
+    }
+
+    async fn relay_over_tcp(listener: &TcpListener) {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 20];
+        stream.read_exact(&mut request).await.unwrap();
+        stream.write_all(&address_for(&request)).await.unwrap();
     }
 
     const JSON: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
@@ -441,6 +452,7 @@ mod tests {
                 ok("server_info", V4),
                 ok("stun_udp", None),
                 ok("stun_tcp", None),
+                ok("stun_tcp_443", None),
             ]
         );
     }
@@ -458,6 +470,7 @@ mod tests {
                 failed("tls", V4, "certificate"),
                 ok("stun_udp", None),
                 ok("stun_tcp", None),
+                ok("stun_tcp_443", None),
             ]
         );
     }
@@ -476,7 +489,7 @@ mod tests {
             let mut stand = stand("localhost").await;
             stand.answer(answers.leak());
             let steps = over_ipv4(stand.measure().await);
-            assert_eq!(steps[3..steps.len() - 2], [failed("versions", V4, error)]);
+            assert_eq!(steps[3..steps.len() - 3], [failed("versions", V4, error)]);
         }
     }
 
@@ -495,6 +508,7 @@ mod tests {
                 failed("tcp", V4, "refused"),
                 failed("stun_udp", None, "timeout"),
                 failed("stun_tcp", None, "refused"),
+                failed("stun_tcp_443", None, "refused"),
             ]
         );
     }
@@ -509,6 +523,7 @@ mod tests {
                 failed("dns", None, "dns"),
                 failed("stun_udp", None, "dns"),
                 failed("stun_tcp", None, "dns"),
+                failed("stun_tcp_443", None, "dns"),
             ]
         );
     }
@@ -530,7 +545,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(numbers, [1, 1, 1, 2, 2, 2]);
+        assert_eq!(numbers, [1, 1, 1, 1, 2, 2, 2, 2]);
     }
 
     #[test]

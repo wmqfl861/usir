@@ -226,6 +226,9 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measureStepStunTcp => '中继，TCP';
 
   @override
+  String get measureStepStunTcp443 => '中继，TCP 的 443 端口';
+
+  @override
   String get measureStepAppStart => '启动 App';
 
   @override

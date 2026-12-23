@@ -477,6 +477,12 @@ abstract class MeasureLocalizations {
   /// **'中继，TCP'**
   String get measureStepStunTcp;
 
+  /// Name of the step `stun_tcp_443` (core/usir-measure): the relay on the port of web pages.
+  ///
+  /// In zh, this message translates to:
+  /// **'中继，TCP 的 443 端口'**
+  String get measureStepStunTcp443;
+
   /// Name of the step `app_start` (core/usir-measure).
   ///
   /// In zh, this message translates to:

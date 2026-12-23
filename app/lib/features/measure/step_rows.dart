@@ -127,6 +127,7 @@ String stepName(MeasureLocalizations texts, String step) => switch (step) {
   'server_info' => texts.measureStepServerInfo,
   'stun_udp' => texts.measureStepStunUdp,
   'stun_tcp' => texts.measureStepStunTcp,
+  'stun_tcp_443' => texts.measureStepStunTcp443,
   'app_start' => texts.measureStepAppStart,
   'archive_fill' => texts.measureStepArchiveFill,
   'archive_fill_slowest' => texts.measureStepArchiveFillSlowest,

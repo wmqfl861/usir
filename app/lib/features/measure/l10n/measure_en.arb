@@ -63,6 +63,7 @@
   "measureStepServerInfo": "Reading the server's details",
   "measureStepStunUdp": "Relay over UDP",
   "measureStepStunTcp": "Relay over TCP",
+  "measureStepStunTcp443": "Relay over TCP, port 443",
   "measureStepAppStart": "Starting the app",
   "measureStepArchiveFill": "Writing all messages",
   "measureStepArchiveFillSlowest": "Slowest write of 200 messages",

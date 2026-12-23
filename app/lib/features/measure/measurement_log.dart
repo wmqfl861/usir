@@ -69,7 +69,10 @@ class MeasurementLog {
     return [
       for (final entry in directory.listSync())
         if (entry is File && entry.path.endsWith(_extension)) ?_look(entry),
-    ]..sort((a, b) => b.changed.compareTo(a.changed));
+    ]..sort((a, b) {
+      final later = b.changed.compareTo(a.changed);
+      return later != 0 ? later : a.path.compareTo(b.path);
+    });
   }
 
   /// The file of [label], null when nothing was measured under it.
