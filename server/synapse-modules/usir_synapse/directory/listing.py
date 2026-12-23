@@ -199,8 +199,18 @@ def build_card(
     return card
 
 
+@dataclass(frozen=True)
+class Community:
+    """What a local community's state says to those who ask about its listing."""
+
+    owner: str | None
+    listed: bool
+    name: str | None
+
+
 class Listings:
-    """Reads a local community's listing; shared by the endpoint and the submitter."""
+    """Reads a local community's listing; shared by the endpoint, the submitter and the
+    answers."""
 
     def __init__(
         self,
@@ -227,6 +237,18 @@ class Listings:
         if not await self.is_local_space(space_id):
             return False
         return is_listed(await self.spaces.state(space_id, STATE_KEYS))
+
+    async def community(self, space_id: str) -> Community | None:
+        """None for a room that is no local community, or not any more."""
+        if not await self.is_local_space(space_id):
+            return None
+        state = await self.spaces.state(space_id, STATE_KEYS)
+        owner = _content(state, SETTINGS).get("owner")
+        return Community(
+            owner if isinstance(owner, str) else None,
+            is_listed(state),
+            _text(_content(state, NAME).get("name"), MAX_NAME),
+        )
 
     async def listing(self, space_id: str) -> dict[str, Any] | None:
         """``{v, card, create_event}`` for a listed local community, else None."""

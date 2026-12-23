@@ -23,7 +23,9 @@
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
 // saves, under a name that nothing opens. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
-// server is affected. The appeal period is set to 0 before the deactivation through a
+// server is affected. The community is listed before it is closed: the page shows that the
+// directory took it, and no longer shows it once the directory knows that it is closed. The
+// appeal period is set to 0 before the deactivation through a
 // second admin session, and put back however the run ends. The page of the governance
 // log then shows what the operator did.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
@@ -566,8 +568,42 @@ try {
   await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
   check("the report is resolved in the page, with a note", await quiet(page));
 
-  // -- the community: closed; a community of nowhere blocked ahead of time -------------
+  // -- the community: listed, closed; a community of nowhere blocked ahead of time -----
+  const listing = { v: 1, listed: true, category: "other", tags: ["检查"], lang: "zh-Hans" };
+  need(
+    "list the community",
+    await call("PUT", `/_matrix/client/v3/rooms/${q(space)}/state/org.usir.community.listing`, {
+      body: listing,
+      token: owner.token,
+    }),
+  );
   await open(page, "社群");
+  const directory = page.locator("main section.listed");
+  await directory.locator("select").selectOption("all");
+  const entries = directory.locator("article.entry");
+  /** What the page says of the community in the directory, read again; "" when it is not there. */
+  const inDirectory = async () => {
+    const answered = page.waitForResponse((r) => r.url().endsWith("/listed_communities"));
+    await directory.getByRole("button", { name: "刷新", exact: true }).click();
+    await answered;
+    await directory.locator(".state").waitFor({ state: "detached", timeout: WAIT_MS });
+    const more = directory.getByRole("button", { name: "再读一页", exact: true });
+    while (await more.isVisible()) {
+      const before = await entries.count();
+      await more.click();
+      await eventually(async () => (await entries.count()) > before || !(await more.isVisible()));
+    }
+    const entry = entries.filter({ hasText: space });
+    return (await entry.count()) === 0 ? "" : await entry.innerText();
+  };
+  const taken = await eventually(async () => {
+    const text = await inDirectory();
+    return text.includes("目录收下了") && text;
+  });
+  check(
+    "a listed community is shown with its name and that the directory took it",
+    taken && taken.includes("治理后台检查") && (await quiet(page)),
+  );
   const pick = async (spaceId) => {
     await page.locator("main form.add input").fill(spaceId);
     await page.getByRole("button", { name: "确定", exact: true }).click();
@@ -589,6 +625,10 @@ try {
   check(
     `closed in the communities page, its owner is removed (${left})`,
     left === "not joined" && (await quiet(page)),
+  );
+  check(
+    "and it is off the list once the directory knows",
+    (await eventually(async () => (await inDirectory()) === "", true)) && (await quiet(page)),
   );
 
   await pick(aheadSpace);

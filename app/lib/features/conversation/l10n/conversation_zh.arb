@@ -208,6 +208,10 @@
       }
     }
   },
+  "conversationMention": "提醒这个人",
+  "@conversationMention": {
+    "description": "What screen readers say that a long press on the picture beside a message does."
+  },
   "conversationOwner": "群主",
   "@conversationOwner": {
     "description": "Beside the name of the owner of the community."
@@ -793,6 +797,32 @@
         "example": "12"
       }
     }
+  },
+  "conversationTooMany": "最多提醒 {max} 个人，现在多了 {over} 个。",
+  "@conversationTooMany": {
+    "description": "Above the field for writing, when the text mentions too many people to send.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "50"
+      },
+      "over": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "conversationEveryone": "所有人",
+  "@conversationEveryone": {
+    "description": "What a message calls all members of a channel when it mentions them, after an @."
+  },
+  "conversationMentionEveryone": "提醒全体成员",
+  "@conversationMentionEveryone": {
+    "description": "Tick above the field for writing an announcement: the text begins with an @ and “conversationEveryone” then."
+  },
+  "conversationMentionMuted": "社群端到端加密，设了免打扰的人不会收到提醒。",
+  "@conversationMentionMuted": {
+    "description": "Below “conversationMentionEveryone” once it is ticked."
   },
   "conversationReplyTo": "回复 {name}",
   "@conversationReplyTo": {

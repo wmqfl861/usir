@@ -128,34 +128,44 @@ class _OwnRequest extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => Column(
-      children: [
-        Expanded(
-          child: ContentWidth(
-            child: ListView(
-              padding: const EdgeInsets.all(Gaps.l),
-              children: [
-                for (final alert in chat.alerts)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Gaps.m),
-                    child: _AlertCard(
-                      chat: chat,
-                      alert: alert,
-                      readOnly: readOnly,
+    builder: (context, readOnly) => LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          Expanded(
+            child: ContentWidth(
+              child: ListView(
+                padding: const EdgeInsets.all(Gaps.l),
+                children: [
+                  for (final alert in chat.alerts)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Gaps.m),
+                      child: _AlertCard(
+                        chat: chat,
+                        alert: alert,
+                        readOnly: readOnly,
+                      ),
                     ),
-                  ),
-                if (chat.request?.note?.trim() case final note?
-                    when note.isNotEmpty)
-                  _OwnNote(note: note),
-              ],
+                  if (chat.request?.note?.trim() case final note?
+                      when note.isNotEmpty)
+                    _OwnNote(note: note),
+                ],
+              ),
             ),
           ),
-        ),
-        if (readOnly)
-          ClosedPanel(text: MessagesLocalizations.of(context).messagesReadOnly)
-        else
-          _Panel(chat: chat),
-      ],
+          ConstrainedBox(
+            // The note keeps some room above very large text.
+            constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.6),
+            child: SingleChildScrollView(
+              primary: false,
+              child: readOnly
+                  ? ClosedPanel(
+                      text: MessagesLocalizations.of(context).messagesReadOnly,
+                    )
+                  : _Panel(chat: chat),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }

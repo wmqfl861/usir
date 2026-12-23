@@ -188,7 +188,7 @@ void main() {
       )..mediaBytes['plays'] = Uint8List(3),
     ),
     act: (tester) async {
-      await tapOn(tester, _heard('plays'));
+      await tapAbove(tester, _heard('plays'));
       systemOf(tester).player!.position.value = const Duration(seconds: 5);
     },
   );

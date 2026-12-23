@@ -78,8 +78,8 @@ def server_yaml(home: Path, **variables: str) -> Any:
     }
     written_by = "\n".join(
         [
-            constants("install.sh", *YAML_CONSTANTS),
-            functions("install.sh", "old_signing_keys", "write_server_yaml"),
+            constants("install.sh", *YAML_CONSTANTS, "RELEASE_KEYS"),
+            functions("install.sh", "old_signing_keys", "update_url", "write_server_yaml"),
         ]
     )
     bash = shutil.which("bash")

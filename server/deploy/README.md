@@ -52,7 +52,7 @@ sudo bash install.sh --domain hs1.example.org
 
 1. 检查系统、内存、磁盘、时间同步、域名解析和端口。端口被别的程序占用时停下来，说出是哪个程序。
 2. 没有 Docker 时，从 Docker 官方的软件源安装 Docker 和 compose 插件；没有 age 时从系统的软件源安装它（加密备份用）。别的程序正在安装软件时等它做完（刚开机的服务器常常在更新自己）。
-3. 不在仓库里运行时，从 GitHub 下载 `--ref` 指定的版本，默认 `main`。
+3. 不在仓库里运行时，取得要装的代码。项目一旦发布了签名公钥，脚本就先取签好名的发布清单、用自己带着的公钥核对，再下载清单指明的代码包并核对它的 SHA-256，核不过就停下不装；核过的清单原样留在 `/opt/usir/signed-release.json`（公开，官网从里面读版本号）。还没有公钥时直接装 `main`。装别处的包或指定某一版，见下面的 `--from`、`--ref` 和“升级”。
 4. 生成密钥，写进 `/opt/usir/secrets/`，其中有备份的密钥（见“备份的密钥”）。已经有的不再重新生成。
 5. 构建本机的 Synapse 镜像：官方的 Synapse 镜像加上 `usir_synapse` 和网页后台。网页后台先在一个 Node 容器里按 `web/admin/Dockerfile` 构建，要从 npm 下载依赖，镜像里只放构建好的文件。开发登录的包 `usir_synapse_dev` 不会进镜像。
 6. 写好配置，下载其余的镜像，启动六个容器，等它们都正常运行。
@@ -74,9 +74,10 @@ sudo bash install.sh --domain hs1.example.org
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件（见“怎样知道有新版本”）。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
-| `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架。给空的值（`""`）就去掉 |
+| `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架；目录有没有收下上架的社群、为什么没有收，在后台的“社群”页看。给空的值（`""`）就去掉 |
 | `--google-client-ids IDS` 等 | 用 Google 账号、Apple 账号和手机号注册，推送网关，社群目录，官网：官方服务器和自己构建 App 的人用的，见“官方服务器” |
-| `--ref REF` | 不在仓库里运行时下载的版本：分支、标签或提交 |
+| `--from DIR\|URL` | 从这个目录或网址取签好名的发布（`signed-release.json` 和代码包），签名照样核对；装内网镜像或自己签的发布时用 |
+| `--ref REF` | 装没有签名的某一版：分支、标签或提交，会提示一行，只给开发和测试用 |
 | `--no-backup` | 升级时不先备份（见“升级”） |
 | `--restore FILE` | 从备份恢复服务器，在一台新机器上或者一个空的 `--home` 里（见“从备份恢复”） |
 | `--backup-key KEYFILE` | `--restore` 用的备份的密钥，就是原来那台服务器的 `secrets/backup_key` |
@@ -211,16 +212,19 @@ usir-admin login-guard remove @someone:example.org --note "当面核实"
 | 位置 | 内容 |
 | --- | --- |
 | `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥，本机的用户都读得到 |
+| `/opt/usir/signed-release.json` | 装上的这一版核对过签名的发布清单（见“安装”）。从仓库直接装、没有清单时没有这个文件，升级会删掉上一版留下的。公开，本机用户都读得到 |
 | `/opt/usir/compose.yaml` | 六个容器的编排（`db`、`synapse`、`ingress`、`port443`、`turn`、`turn-stats`，装了推送网关的还有 `push`，装了社群目录的还有 `directory` 和 `directory-db`），在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志、入口代理、443 端口的分流（`haproxy.cfg`、`haproxy.sh`）和数据库登录规则（`pg_hba.conf`）的配置。每次运行都会重写，要改请改安装选项 |
 | `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，设置过的话还有邮件服务器的密码、短信网关的令牌和给目录签断言的密钥，以及带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）；`secrets/push/` 是推送网关的密钥。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”）。用 `--new-secrets` 换过密钥的，还有以前的签名公钥 `old_signing_keys` 和旧的备份密钥 `backup_key.old-<时间>` |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书，装过社群目录的还有它的数据库（`directory-db/`），装过官网的还有它的页面（`site/www/`）和给过它的东西（`site/given/`） |
 | `/opt/usir/backups/` | `bin/backup` 默认把备份写在这里；`before-upgrade/` 里是升级前自动做的备份。只有 root 读得到 |
-| `/opt/usir/bin/` | `usir-admin`、`selfcheck`、`backup`、`logout-all`，官网用的 `publish-site`。`/usr/local/bin/usir-admin` 指向这里 |
+| `/opt/usir/bin/` | `usir-admin`、`selfcheck`、`backup`、`logout-all`，官网用的 `publish-site`，以及装这台服务器用的那份 `install.sh`（存成 `upgrade`，`sudo usir-admin upgrade` 运行它，见“升级”）。`/usr/local/bin/usir-admin` 指向这里 |
 
 ### 升级
 
-用新版本的 `install.sh` 再运行一次，不用带选项。脚本重新构建镜像、重写配置、重启容器，数据和密钥不变。要装指定的版本，加 `--ref <标签或提交>`。镜像都构建和下载好了才重启，服务中断不到一分钟；只有旧版本用的镜像，升级后删掉。在最低配置的服务器上，升级一次约一分钟，加上备份的时间。
+升级用 `sudo usir-admin upgrade`。它运行装这台服务器时留下的那份安装脚本（`/opt/usir/bin/upgrade`），用脚本自带的发布公钥取新的一版、核对签名再装上，编号比装着的小就不装。装内网镜像或自己签的发布时加 `--from <目录或网址>`（见“选项”）。
+
+也可以直接用新版本的 `install.sh` 再运行一次，不用带选项，一样的效果。脚本重新构建镜像、重写配置、重启容器，数据和密钥不变。装没有签名的某一版加 `--ref <标签或提交>`，只给开发和测试用。镜像都构建和下载好了才重启，服务中断不到一分钟；只有旧版本用的镜像，升级后删掉。在最低配置的服务器上，升级一次约一分钟，加上备份的时间。
 
 版本变了的时候（装的不是一个确定的提交时也算，比如改过的源码），脚本先把正在运行的服务器备份到 `/opt/usir/backups/before-upgrade/`，这个目录里留最新的 2 个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行。同一个版本再运行一次（比如只改一个选项）不备份。刚自己备份过、不要这一次时，加 `--no-backup`。
 

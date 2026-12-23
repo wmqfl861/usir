@@ -77,7 +77,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件，见[怎样知道有新版本](#updates)。要先设邮件服务器 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
-| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet) |
+| `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
 | `--ref REF` | 安装哪个版本：分支、标签或提交，默认 `main` |
 | `--no-backup` | 升级时不先备份，见[升级](#upgrade) |
 | `--restore FILE` | 从一个备份恢复服务器，见[从备份恢复](#restore) |

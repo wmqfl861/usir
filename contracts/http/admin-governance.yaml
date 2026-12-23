@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.6.1
+  version: 0.7.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -332,6 +332,44 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_NOT_FOUND]
+  /_usir/admin/v1/listed_communities:
+    get:
+      operationId: listListedCommunities
+      summary: What the directory said about this server's listed communities
+      description: >
+        The communities created on this server that their owners list, and those that were
+        listed until the directory knows that they no longer are. It is what this server
+        keeps of the directory's answers (submit of directory.yaml); the directory is not
+        asked. In the order of the space IDs, 50 to a page; a page can hold fewer, even
+        none: keep paging while next_cursor is present.
+      parameters:
+        - name: problems
+          in: query
+          required: false
+          description: Only the communities in the states no_answer, unreachable and refused.
+          schema: {type: boolean, default: false}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of communities.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  directory:
+                    type: string
+                    description: The host name of the directory. Absent when this server takes part in none; there are no items then.
+                    examples: [directory.usir.example]
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ListedCommunity'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/blocked_communities:
     get:
       operationId: listBlockedCommunities
@@ -1011,6 +1049,26 @@ components:
         event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
         channel_key: {$ref: '../events/defs.schema.json#/$defs/channel_key'}
         quarantined: {type: boolean}
+    ListedCommunity:
+      type: object
+      required: [space_id, state]
+      properties:
+        space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        name:
+          type: string
+          maxLength: 64
+          description: The community's name now, if it has one; U+FFFD stands for U+0000.
+        state: {$ref: 'client-governance.yaml#/components/schemas/DirectoryListingState'}
+        reason: {$ref: 'client-governance.yaml#/components/schemas/DirectoryRefusal'}
+        since_ts:
+          description: Since when, as in DirectoryListing of client-governance.yaml.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        answered_ts:
+          description: When the directory last answered about this community. Absent before it ever did.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        next_ts:
+          description: When this server next tells the directory about the community.
+          $ref: 'common.yaml#/components/schemas/TsMs'
     BlockedCommunity:
       type: object
       required: [space_id, blocked_ts]

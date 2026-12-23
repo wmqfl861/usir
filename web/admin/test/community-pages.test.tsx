@@ -23,6 +23,8 @@ const DIRECTORY = "https://directory.usir.test";
 const SPACE = `!${"s".repeat(43)}`;
 const OTHER = `!${"o".repeat(43)}`;
 const SPACE_PATH = encodeURIComponent(SPACE);
+const BLOCKED = `GET ${API}/blocked_communities`;
+const LISTED = `GET ${API}/listed_communities?problems=true`;
 const NOW = 1_765_000_000_000;
 
 let root: HTMLElement;
@@ -80,6 +82,9 @@ function listing(server: FakeServer, items: BlockedCommunity[], next?: string) {
   );
 }
 
+/** Everything the page asked for, sorted. */
+const asked = (server: FakeServer) => server.calls.map((c) => `${c.method} ${c.url}`).sort();
+
 /** Gives SPACE (or another ID) to the first form and waits for its panel. */
 function pick(spaceId: string = SPACE) {
   page.type(root.querySelector("form.add input"), ` ${spaceId} `);
@@ -96,7 +101,7 @@ function panel(): HTMLElement {
 
 /** The entries of the list of blocked communities. */
 function listed(): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>("ul.entries article.entry")];
+  return [...root.querySelectorAll<HTMLElement>("section:not(.listed) ul.entries article.entry")];
 }
 
 describe("closing and blocking a community", () => {
@@ -111,7 +116,7 @@ describe("closing and blocking a community", () => {
       await page.shows(T.badSpaceId);
     }
     expect(root.querySelectorAll("section")[0]?.querySelector("article.entry")).toBeNull();
-    expect(server.calls).toHaveLength(1);
+    expect(asked(server)).toEqual([BLOCKED, LISTED]);
   });
 
   it("closes a community of this server only once the space ID is typed again", async () => {
@@ -279,7 +284,7 @@ describe("the blocked communities", () => {
     show(server);
     await page.shows("转卖群");
     expect(page.buttons()).not.toContain(T.delistToo);
-    expect(server.calls).toHaveLength(1);
+    expect(asked(server)).toEqual([BLOCKED, LISTED]);
   });
 
   it("are delisted in the directory with a note, on the official server", async () => {

@@ -122,7 +122,7 @@ class _Message extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (row.leads)
-          _Picture(sender: message.sender, onTap: host.onSender)
+          _Picture(sender: message.sender, host: host)
         else
           const SizedBox(width: minTapHeight),
         Expanded(
@@ -135,20 +135,19 @@ class _Message extends StatelessWidget {
 
 /// The picture of who sent a message of a channel, with the space around it.
 class _Picture extends StatelessWidget {
-  const _Picture({required this.sender, required this.onTap});
+  const _Picture({required this.sender, required this.host});
 
   final MessageSender? sender;
-
-  /// Opens the page about them.
-  final ValueChanged<MessageSender>? onTap;
+  final ConversationHost host;
 
   static const _space = Gaps.m;
   static const _size = minTapHeight - _space;
 
   @override
   Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
     final sender = this.sender;
-    final onTap = this.onTap;
+    final onTap = host.onSender;
     final picture = Padding(
       padding: const EdgeInsetsDirectional.only(start: _space, top: _space),
       child: Avatar(
@@ -160,16 +159,26 @@ class _Picture extends StatelessWidget {
     );
     if (sender == null || onTap == null) return picture;
     final name = nameOfSender(context, sender.name, inChannel: true);
+    // Who is not in the community any more cannot be told.
+    final onMention = sender.role == null ? null : host.onMention;
+    final onLongPress = onMention == null ? null : () => onMention(sender);
     return Semantics(
       button: true,
-      label: ConversationLocalizations.of(context)
-          .conversationOpenMember(oneLine(name)),
+      label: texts.conversationOpenMember(oneLine(name)),
       excludeSemantics: true,
       onTap: () => onTap(sender),
+      onLongPress: onLongPress,
+      onLongPressHint: onLongPress == null ? null : texts.conversationMention,
       child: GestureDetector(
         key: Key('sender.${sender.memberId}'),
         behavior: HitTestBehavior.opaque,
         onTap: () => onTap(sender),
+        onLongPress: onLongPress == null
+            ? null
+            : () {
+                Feedback.forLongPress(context);
+                onLongPress();
+              },
         child: picture,
       ),
     );
