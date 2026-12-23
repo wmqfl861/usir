@@ -203,9 +203,10 @@ paths:
       summary: Suspend an account, the first step of a ban
       description: >
         The account can still sign in, read, leave rooms and redact its own messages.
-        Synapse refuses everything else it would send, join, invite or change with 403
-        M_USER_SUSPENDED, and the module's usage check refuses the module's limited
-        actions with the same code. The appeal period (tunable
+        Whatever else it would send, join, invite, remove, upload or change is refused
+        with 403 M_USER_SUSPENDED, by Synapse or by the module, and so are the actions
+        that go through the module's usage check. Messages between devices still go
+        through: the app needs them to read. The appeal period (tunable
         governance.appeal_period_days) starts now and is fixed now: a later change of
         the tunable applies to later suspensions only. The account can be deactivated
         only after it ends. Suspending a suspended account changes only the note. Fires
