@@ -4,7 +4,7 @@
   "@measureTitle": {
     "description": "Title of the first page of the measuring app."
   },
-  "measureAbout": "这个 App 只用来测量，不能聊天。结果只留在这部手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。",
+  "measureAbout": "这个 App 只用来测量，不能聊天。结果只留在这台手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。",
   "@measureAbout": {
     "description": "Explains the measuring app to a tester, at the top of its first page."
   },
@@ -24,7 +24,7 @@
   "@measureArchive": {
     "description": "A measurement: the archive of messages on the phone. Also the title of its page."
   },
-  "measureArchiveAbout": "存有一百万条消息时，这部手机打开和翻看有多快。约 15 分钟",
+  "measureArchiveAbout": "存有一百万条消息时，这台手机打开和翻看有多快。约 15 分钟",
   "@measureArchiveAbout": {
     "description": "What the measurement of the archive is for."
   },
@@ -54,7 +54,7 @@
       }
     }
   },
-  "measurePhone": "这部手机",
+  "measurePhone": "这台手机",
   "@measurePhone": {
     "description": "Heading above the model and the system of the phone."
   },

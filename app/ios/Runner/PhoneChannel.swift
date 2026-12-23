@@ -56,9 +56,7 @@ enum PhoneChannel {
   }
 
   private static func share(_ file: URL) {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    guard var page = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return }
-    while let above = page.presentedViewController { page = above }
+    guard let page = UIApplication.shared.topPage else { return }
     let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
     // An iPad shows it as a bubble, which has to point somewhere.
     sheet.popoverPresentationController?.sourceView = page.view

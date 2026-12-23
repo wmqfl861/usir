@@ -10,6 +10,10 @@ plugins {
 // take the place of the app on a phone. The flutter tool says what it builds.
 val measuring = (findProperty("target") as String?).orEmpty().endsWith("lib/main_measure.dart")
 
+// The website_domain of contracts/constants.yaml, as Dart has it.
+val website =
+    Regex("websiteDomain = '(.+)';").find(file("../../lib/generated/usir_constants.g.dart").readText())!!.groupValues[1]
+
 android {
     namespace = "org.usir.app"
     compileSdk = flutter.compileSdkVersion
@@ -26,6 +30,9 @@ android {
         // The placeholder app_id of contracts/constants.yaml.
         applicationId = if (measuring) "org.usir.app.measure" else "org.usir.app"
         manifestPlaceholders["label"] = if (measuring) "U社测量" else "U社"
+        manifestPlaceholders["website"] = website
+        // Both can be on one phone, and Android would ask which of them opens a link.
+        manifestPlaceholders["opensLinks"] = !measuring
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

@@ -13,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 import 'core_api/generated/api/app.dart';
 import 'core_api/library.dart';
 import 'platform/data_directory.dart';
+import 'platform/network.dart';
+import 'platform/phone_services.dart';
 import 'shell/languages.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
@@ -27,18 +29,18 @@ const appVersion = String.fromEnvironment(
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   if (kReleaseMode) logErrorsWithoutTheirTexts();
-  runApp(const StartUp(open: openCore));
+  runApp(StartUp(open: openCore, system: PhoneServices()));
 }
 
-/// Loads the core library and opens it on the app's data and cache
-/// directories.
+/// Loads the core library, opens it on the app's data and cache directories
+/// and lets it know which network the phone uses.
 Future<UsirApp> openCore() async {
   await loadCoreLibrary();
   final data = await coreDataDirectory();
   final cache = await getApplicationCacheDirectory();
   await cache.create(recursive: true);
   final lifecycle = WidgetsBinding.instance.lifecycleState;
-  return UsirApp.open(
+  final core = await UsirApp.open(
     config: AppConfig(
       appVersion: appVersion,
       locale: languageTag(chooseLocale(PlatformDispatcher.instance.locales)),
@@ -47,9 +49,9 @@ Future<UsirApp> openCore() async {
       dataDir: data,
       cacheDir: cache.path,
       foreground: lifecycle == null || lifecycle == AppLifecycleState.resumed,
-      // Network changes come from the platform layer (WP9) through
-      // `setNetwork`; until then the core library does not know.
       network: NetworkKind.unknown,
     ),
   );
+  phoneNetwork().listen((network) => core.setNetwork(network: network));
+  return core;
 }
