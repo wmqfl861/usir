@@ -659,6 +659,73 @@ def test_services_meant_for_this_host_alone(
     assert "本机没有别的地址" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("bind", "reached"), [("0.0.0.0", True), ("127.0.0.1", False)])  # noqa: S104
+def test_port_443_answers_on_every_address(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bind: str,
+    reached: bool,
+) -> None:
+    with socket.create_server((bind, 0)) as service:
+        monkeypatch.setattr(sc, "SHARED_PORT", service.getsockname()[1])
+        sc.shared_port_check([ipaddress.ip_address("127.0.0.2")])
+    out = capsys.readouterr().out
+    assert "IPv4 1 个" in out
+    assert (failures == []) is reached
+    assert ("127.0.0.2 连不上" in out) is not reached
+    assert ("docker compose restart port443" in out) is not reached
+    # A machine with no other address has nothing to try.
+    sc.shared_port_check([])
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("answer", ["success", "error", "silence", "refused"])
+def test_every_address_of_the_relay_answers_without_credentials(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """That is how the app finds the first address that works."""
+    asked: list[tuple[str, tuple[str, int], bytes]] = []
+    allocated: list[tuple[str, bool]] = []
+
+    class Link:
+        protocol: ClassVar[str]
+
+        def __init__(self, address: tuple[str, int]) -> None:
+            if answer == "refused":
+                raise ConnectionRefusedError("Connection refused")
+            self.address = address
+
+        def exchange(self, data: bytes) -> Any:
+            asked.append((self.protocol, self.address, data))
+            if answer == "silence":
+                raise TimeoutError("no answer")
+            kind = sc.SUCCESS if answer == "success" else sc.ERROR
+            return sc.Message(sc.BINDING | kind, {sc.XOR_MAPPED_ADDRESS: b""})
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(sc, "RELAY_IP", "192.0.2.10")
+    monkeypatch.setattr(sc, "Udp", type("Udp", (Link,), {"protocol": "udp"}))
+    monkeypatch.setattr(sc, "Tcp", type("Tcp", (Link,), {"protocol": "tcp"}))
+    monkeypatch.setattr(
+        sc, "turn_check", lambda name, _, check_peers: allocated.append((name, check_peers))
+    )
+    sc.relay_checks()
+    assert allocated == [("UDP", True), ("TCP", False), ("TCP 443", False)]
+    assert len(failures) == (0 if answer == "success" else 3)
+    if answer != "refused":
+        assert [(protocol, address[1]) for protocol, address, _ in asked] == [
+            ("udp", 3478),
+            ("tcp", 3478),
+            ("tcp", 443),
+        ]
+        # A Binding request and nothing after its header: no name, no signature.
+        assert all(len(data) == 20 and data[:4] == b"\0\x01\0\0" for *_, data in asked)
+
+
 def stats_endpoint(valkey: FakeValkey) -> Endpoint:
     return Endpoint("127.0.0.1", valkey.port, STATS_PASSWORD, user="usir")
 

@@ -164,6 +164,222 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'App 锁用的就是手机自己的锁屏密码、指纹或者面容，这部手机还没有设。请在手机的设置里设好，再来打开 App 锁。'**
   String get securityNoScreenLockText;
+
+  /// Title of the page about how the account logs in and what brings it back, and of the row on the Me tab that opens it. accountGuardForgotText names it.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号与备份'**
+  String get securityAccount;
+
+  /// Title of a section: how the account logs in.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get securityLogin;
+
+  /// Below the words "Key identity": how it logs in.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 12 个词或者密钥文件登录'**
+  String get securityLoginKey;
+
+  /// The value of a passphrase or a recovery key: the account has one.
+  ///
+  /// In zh, this message translates to:
+  /// **'已设'**
+  String get securityIsSet;
+
+  /// The value of a passphrase or a recovery key: the account has none.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有设'**
+  String get securityNotSet;
+
+  /// The login passphrase, which a login on a new phone needs besides the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录保护口令'**
+  String get securityGuard;
+
+  /// What the login passphrase is for.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机号可能被收回给别人，邮箱也可能被盗。设了口令，在新手机上登录除了验证码还要输入它，拿到号码或者邮箱的人就进不来。'**
+  String get securityGuardIntro;
+
+  /// When the login passphrase was set or changed; the time follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次设置'**
+  String get securityGuardSetAt;
+
+  /// Below the login passphrase: what to do after forgetting it.
+  ///
+  /// In zh, this message translates to:
+  /// **'忘了口令，也在这里更改或者关掉：收一次验证码就行，不用输入原来的。'**
+  String get securityGuardForgotten;
+
+  /// Button: sets a login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'设一个口令'**
+  String get securityGuardSet;
+
+  /// Button: changes the login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'更改口令'**
+  String get securityGuardChange;
+
+  /// Button: takes the login passphrase away.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉口令'**
+  String get securityGuardRemove;
+
+  /// Warning: somebody typed a wrong login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'有人输错过登录保护口令'**
+  String get securityGuardWrongTitle;
+
+  /// Below securityGuardWrongTitle. The method is email or phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'一共 {count} 次，最近一次在 {time}。先输对验证码才会问口令。不是你自己输错的话，就是有人看得到发给你的验证码，{method, select, email{请马上换掉邮箱的密码} other{请马上问运营商，号码有没有被补卡或者转走}}。'**
+  String securityGuardWrong(int count, String time, String method);
+
+  /// Asks for a new login passphrase. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'设一个登录保护口令'**
+  String get securityGuardNewHeading;
+
+  /// Asks for another login passphrase. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'更改登录保护口令'**
+  String get securityGuardChangeHeading;
+
+  /// Asks for the code before the login passphrase is taken away. The dialog of the system says it, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉登录保护口令'**
+  String get securityGuardRemoveHeading;
+
+  /// What a login passphrase must be like.
+  ///
+  /// In zh, this message translates to:
+  /// **'至少 8 个字符，几个不相干的词连起来就很好。不要用邮箱的密码、你的号码或者生日。请记牢它：手机丢了，又忘了口令，就只能找服务器的运营者帮忙。'**
+  String get securityGuardNewIntro;
+
+  /// Label of the field for a new login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'口令'**
+  String get securityGuardNew;
+
+  /// Below the field for a new login passphrase.
+  ///
+  /// In zh, this message translates to:
+  /// **'至少 8 个字符'**
+  String get securityGuardNewHint;
+
+  /// Below the field for a new login passphrase: the server found it too weak.
+  ///
+  /// In zh, this message translates to:
+  /// **'太好猜了，请换一个。不要用常见的口令，也不要用你的邮箱或者号码。'**
+  String get securityGuardWeak;
+
+  /// What else happens when a login passphrase is set.
+  ///
+  /// In zh, this message translates to:
+  /// **'设好以后，登录着这个账号的其他设备都会退出，正在登录的那台也一样。'**
+  String get securityGuardOthers;
+
+  /// Asks for the code before another login passphrase counts.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认以后，新的口令才算数，登录着这个账号的其他设备都会退出。'**
+  String get securityGuardChangeText;
+
+  /// Asks for the code before the login passphrase is taken away.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉以后，在新手机上登录只要验证码。'**
+  String get securityGuardRemoveText;
+
+  /// Shown for a moment: the login passphrase is set.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录保护口令设好了'**
+  String get securityGuardIsSet;
+
+  /// Shown for a moment: the login passphrase was taken away.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录保护口令关掉了'**
+  String get securityGuardIsOff;
+
+  /// Title of a section: what brings the account back without this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'丢了手机怎么办'**
+  String get securityLostPhone;
+
+  /// Below securityLostPhone and the recovery key or password.
+  ///
+  /// In zh, this message translates to:
+  /// **'在新手机上登录以后输入它，就能接着用这个账号，找回服务器上还留着的消息。'**
+  String get securityLostPhoneText;
+
+  /// The key that opens the account’s messages on a new phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复密钥'**
+  String get securityRecoveryKey;
+
+  /// A password of the user’s own that does the same as a recovery key.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复密码'**
+  String get securityRecoveryPassword;
+
+  /// Warning, and on the Me tab: the account has neither a recovery key nor a recovery password.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有恢复密钥'**
+  String get securityRecoveryMissing;
+
+  /// Below securityRecoveryMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机要是丢了，聊天记录就找不回来了，谁也没有办法替你恢复。'**
+  String get securityRecoveryMissingText;
+
+  /// Button below securityRecoveryMissingText.
+  ///
+  /// In zh, this message translates to:
+  /// **'去设置'**
+  String get securityRecoverySetUp;
+
+  /// Why the recovery key cannot be changed on this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这部手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。'**
+  String get securityRecoveryNotHeld;
+
+  /// Title of a section: the 12 words and the key file of a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'身份备份'**
+  String get securityIdentityBackup;
+
+  /// Below securityIdentityBackup.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机丢了，就靠它登录，找回服务器上还留着的消息。隔一段时间核对一次，看看备份还在不在、对不对。'**
+  String get securityIdentityBackupText;
 }
 
 class _SecurityLocalizationsDelegate

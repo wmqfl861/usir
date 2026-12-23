@@ -78,26 +78,15 @@ async fn internal_addresses_are_never_fetched() {
 }
 
 #[tokio::test]
-async fn slow_large_and_redirected_answers_are_cut_off() {
+async fn slow_answers_are_cut_off() {
     let hs1 = FakeHomeserver::start("hs1.usir.test").await;
-    let dir = TestDirectory::with_homeservers(
-        &[&hs1],
-        "[fetch]\ntimeout_ms = 300\nmax_response_bytes = 4096\n",
-    )
-    .await;
-
+    let dir = TestDirectory::with_homeservers(&[&hs1], "[fetch]\ntimeout_ms = 300\n").await;
     let slow = space("hs1.usir.test", 200);
     let body = serde_json::json!({"v": 1, "card": card(&slow, "慢", "", "other", &["x"], 1), "create_event": slow.create_event});
-    hs1.answer(
-        &slow.id,
-        Answer::Slow(std::time::Duration::from_secs(3), body),
-    );
-    let started = std::time::Instant::now();
+    // Never answered: without the time limit there would be no error yet.
+    let gate = Gate::closed();
+    hs1.answer(&slow.id, gate.hold(Answer::Json(body)));
     assert_eq!(dir.submit("hs1.usir.test", &slow.id).await.0, 202);
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
-        "the pull was cut off"
-    );
     let entry = dir
         .store
         .entry("hs1.usir.test", &slow.id)
@@ -105,6 +94,14 @@ async fn slow_large_and_redirected_answers_are_cut_off() {
         .expect("entry")
         .expect("pending");
     assert_eq!(entry.last_error.as_deref(), Some("timeout"));
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn large_and_redirected_answers_are_refused() {
+    let hs1 = FakeHomeserver::start("hs1.usir.test").await;
+    let dir =
+        TestDirectory::with_homeservers(&[&hs1], "[fetch]\nmax_response_bytes = 4096\n").await;
 
     let large = space("hs1.usir.test", 201);
     hs1.answer(&large.id, Answer::Bytes(64 * 1024));

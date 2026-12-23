@@ -12,8 +12,10 @@ no directory listing, no path outside the directory, no symbolic links, no hidde
 files, and only the file types the build makes. ``/admin/`` and every other path that
 is not one of the files answer ``index.html``, so the page can route by path, except
 below ``assets/``, where a missing file is 404. ``/admin`` redirects to ``/admin/``.
-Every answer forbids framing, sniffing, referrers and every source other than this
-origin (``Content-Security-Policy``); ``index.html`` is never cached, the files of
+Every answer forbids framing, sniffing, referrers, every source other than this origin
+and turning text into markup (``Content-Security-Policy``), and where the server is
+reached over HTTPS it also forbids plain HTTP from then on
+(``Strict-Transport-Security``); ``index.html`` is never cached, the files of
 ``assets/`` (their names carry a hash of their content) are cached for a year. The one
 exception to "this origin only" is on the official server, whose pages call the
 directory's admin API from the browser: ``connect-src`` also allows the directory's
@@ -31,6 +33,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from twisted.web.resource import Resource
 
@@ -56,12 +59,17 @@ CONTENT_TYPES = {
 
 
 def content_security_policy(connect: Sequence[str] = ()) -> str:
-    """The pages' policy; ``connect`` are origins the pages may call besides their own."""
+    """The pages' policy; ``connect`` are origins the pages may call besides their own.
+
+    The last two directives (Trusted Types) make the browser refuse ``innerHTML`` and the
+    like: the pages show what others wrote, and only ever as text.
+    """
     return (
         "default-src 'none'; script-src 'self'; style-src 'self'; "
         "img-src 'self' data: blob:; media-src blob:; "
         f"font-src 'self'; connect-src {' '.join(("'self'", *connect))}; manifest-src 'self'; "
-        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+        "require-trusted-types-for 'script'; trusted-types 'none'"
     )
 
 
@@ -74,6 +82,9 @@ HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
 }
+#: For a year, a browser that has been here does not ask this server over plain HTTP,
+#: where anybody on the way could answer. Not for the names below this one.
+HTTPS_ONLY = "max-age=31536000"
 CACHE_INDEX = "no-store"
 CACHE_ASSET = "public, max-age=31536000, immutable"
 CACHE_OTHER = "no-cache"
@@ -114,10 +125,14 @@ class ConsoleResource(Resource):
 
     isLeaf = True
 
-    def __init__(self, files: dict[str, ConsoleFile], connect: Sequence[str] = ()) -> None:
+    def __init__(
+        self, files: dict[str, ConsoleFile], connect: Sequence[str] = (), *, https: bool = False
+    ) -> None:
         super().__init__()
         self._files = files
         self.headers = {"Content-Security-Policy": content_security_policy(connect), **HEADERS}
+        if https:
+            self.headers["Strict-Transport-Security"] = HTTPS_ONLY
 
     def _relative(self, request: Any) -> str | None:
         """The path below ``/admin/``; None for ``/admin`` itself."""
@@ -158,6 +173,7 @@ class ConsoleResource(Resource):
 
 
 def register_console(api: ModuleApi, root: str, connect: Sequence[str] = ()) -> ConsoleResource:
-    resource = ConsoleResource(load_files(root), connect)
+    https = urlsplit(api.public_baseurl).scheme == "https"
+    resource = ConsoleResource(load_files(root), connect, https=https)
     api.register_web_resource(PATH, resource)
     return resource

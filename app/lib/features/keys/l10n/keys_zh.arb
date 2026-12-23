@@ -399,5 +399,45 @@
   "keysFileServer": "服务器",
   "@keysFileServer": {
     "description": "Label: the name of the server that the account is on"
+  },
+  "keysCheckWordsHeading": "核对 12 个词",
+  "@keysCheckWordsHeading": {
+    "description": "Asks for the 12 words of the account, to see that what the user wrote down is right. Also the row that opens the page."
+  },
+  "keysCheckWordsIntro": "看着抄下的词，按顺序输入。",
+  "@keysCheckWordsIntro": {
+    "description": "Below keysCheckWordsHeading."
+  },
+  "keysCheckFileIntro": "从你存的地方选出密钥文件，输入它的密码。",
+  "@keysCheckFileIntro": {
+    "description": "Asks for a key file of the account, to see that it is right."
+  },
+  "keysFileAnother": "再存一份密钥文件",
+  "@keysFileAnother": {
+    "description": "Row that opens the page for saving another key file of the account. The dialog of the system says it, too."
+  },
+  "keysBackupGood": "它打得开这个账号。继续收在别人看不到的地方。",
+  "@keysBackupGood": {
+    "description": "The user’s backup of the account is right."
+  },
+  "keysBackupNext": "这是新密钥的备份。更换密钥还没有做完，原来的备份也先留着。",
+  "@keysBackupNext": {
+    "description": "The user’s backup is right, and it is the one of the new key, which has not replaced the old one yet."
+  },
+  "keysBackupEarlier": "这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。",
+  "@keysBackupEarlier": {
+    "description": "The user’s backup is of a key that the account has replaced."
+  },
+  "keysBackupOtherWords": "这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。",
+  "@keysBackupOtherWords": {
+    "description": "The 12 words are right and belong to another account."
+  },
+  "keysBackupOtherFile": "这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。",
+  "@keysBackupOtherFile": {
+    "description": "The key file opens and belongs to another account."
+  },
+  "keysCheckWallet": "只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。",
+  "@keysCheckWallet": {
+    "description": "Warning on the page where the user enters their 12 words to check them"
   }
 }

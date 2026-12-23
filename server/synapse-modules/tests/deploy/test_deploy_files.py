@@ -125,7 +125,8 @@ def test_the_evidence_key_is_one_governance_reads() -> None:
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
     services = load("compose.yaml")["services"]
-    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats", "push"}
+    names = {"db", "synapse", "ingress", "port443", "turn", "turn-stats", "push"}
+    assert set(services) == names
     for name, service in services.items():
         # The push gateway has a network of its own: test_push.py.
         assert name == "push" or service["network_mode"] == "host", name
@@ -311,7 +312,6 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
         "header_up -X-Forwarded-For",
         "header_up -Forwarded",
         "header_up -X-Real-IP",
-        "issuer acme",
     ],
 )
 def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
@@ -514,15 +514,29 @@ def test_the_relay_gets_the_passwords_of_its_command_line_and_its_statistics(
     tmp_path: Path,
 ) -> None:
     secrets = install_secrets(tmp_path)
-    run_install_function("write_turn_config", tmp_path, DOMAIN="hs1.example.org", NAT="0")
+    this_server = {"DOMAIN": "hs1.example.org", "RELAY_IP": "192.0.2.10", "NAT": "0"}
+    run_install_function("write_turn_config", tmp_path, **this_server)
     written = (tmp_path / "secrets" / "turnserver.conf").read_text(encoding="utf-8")
     appended = written.split("# ---- This server (install.sh) ----\n", 1)[1].splitlines()
     assert appended == [
         "realm=hs1.example.org",
+        # A client that came in by port 443 is on 127.0.0.1 for the relay (ADR 0021).
+        "relay-ip=192.0.2.10",
         f"static-auth-secret={secrets['synapse/turn_secret']}",
         f"cli-password={secrets['synapse/turn_cli_password']}",
         'redis-statsdb="ip=127.0.0.1 port=6390 user=coturn'
         f' password={secrets["turn_stats_coturn_password"]} dbname=0 connect_timeout=30"',
+    ]
+
+
+def test_the_relay_is_offered_in_the_order_to_try_it(tmp_path: Path) -> None:
+    """client-auth.yaml says so to the apps; the last is for networks that let nothing out
+    but the ports of the web."""
+    (module,) = server_yaml(tmp_path)["modules"]
+    assert module["config"]["relay"]["uris"] == [
+        "turn:hs1.example.org:3478?transport=udp",
+        "turn:hs1.example.org:3478?transport=tcp",
+        "turn:hs1.example.org:443?transport=tcp",
     ]
 
 

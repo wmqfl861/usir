@@ -8,6 +8,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import type { DirectoryApi } from "./directory.ts";
+import { Foreign } from "./foreign.tsx";
 import { type BlockedCommunity, type Listed, validRoomId } from "./governance.ts";
 import {
   COMMON_TEXT as C,
@@ -321,7 +322,9 @@ function BlockedEntry({
 
   return (
     <article class="entry">
-      <h3>{community.name ?? community.space_id}</h3>
+      <h3>
+        {community.name === undefined ? community.space_id : <Foreign text={community.name} />}
+      </h3>
       <p class="meta">
         {T.blockedAt(formatTime(community.blocked_ts))}
         {server !== undefined && ` · ${T.createdOn(server)}`}

@@ -490,4 +490,19 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String get accountLinkWaits =>
       'After you log in or sign up, the link you opened comes up again.';
+
+  @override
+  String get accountReauthCode =>
+      'You’ll get a 6-digit code there, to show that it’s you.';
+
+  @override
+  String accountErrorCodeInvalidLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tries',
+      one: '1 try',
+    );
+    return 'That code isn’t right. $_temp0 left';
+  }
 }

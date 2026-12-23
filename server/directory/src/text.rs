@@ -187,10 +187,18 @@ pub fn lang_query_token(lang: &str) -> String {
     format!("#l:{}", lang.to_ascii_lowercase())
 }
 
+/// The letters that are blank to the eye. There are two more, U+3164 and
+/// U+FFA0, but NFKC has turned those into the second one.
+const BLANK_LETTERS: [char; 2] = ['\u{115F}', '\u{1160}'];
+
 /// Text with everything but letters and digits removed, for matching
-/// keywords that someone tried to break up with spaces or punctuation.
+/// keywords that someone tried to break up with spaces, punctuation or
+/// characters that do not show.
 fn compact(normalized: &str) -> String {
-    normalized.chars().filter(|c| c.is_alphanumeric()).collect()
+    normalized
+        .chars()
+        .filter(|c| c.is_alphanumeric() && !BLANK_LETTERS.contains(c))
+        .collect()
 }
 
 /// The keyword filter. Keywords and text are normalised the same way; a
@@ -310,6 +318,27 @@ mod tests {
         assert_eq!(f.first_match(&["fun", "best ＣＡＳＩＮＯ"]), Some("Casino"));
         assert_eq!(f.first_match(&["c a s i n o night"]), Some("Casino"));
         assert_eq!(f.first_match(&["赌 博"]), Some("赌博"));
+        for hidden in [
+            '\u{200B}',
+            '\u{200D}',
+            '\u{202E}',
+            '\u{FE0F}',
+            '\u{2800}',
+            '\u{E0061}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{3164}',
+            '\u{FFA0}',
+        ] {
+            let text = format!("线上赌{hidden}{hidden}博群");
+            assert_eq!(f.first_match(&[&text]), Some("赌博"), "{hidden:?}");
+        }
+        // Whoever pastes a keyword may paste such a character with it.
+        let pasted = KeywordFilter::new(["赌\u{3164}博\u{200B}"]);
+        assert_eq!(
+            pasted.first_match(&["线上赌博群"]),
+            Some("赌\u{3164}博\u{200B}")
+        );
         assert_eq!(f.first_match(&["桌游"]), None);
         assert_eq!(KeywordFilter::default().first_match(&["anything"]), None);
     }

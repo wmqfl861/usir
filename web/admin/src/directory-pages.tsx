@@ -21,6 +21,7 @@ import {
   type StringList,
 } from "./directory.ts";
 import { EvidenceList } from "./evidence.tsx";
+import { Foreign } from "./foreign.tsx";
 import { blockedServerEntry } from "./governance.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
@@ -296,14 +297,25 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
   const card = entry.card;
   return (
     <Fragment>
-      <h3>{card?.name ?? entry.space_id}</h3>
+      <h3>{card === undefined ? entry.space_id : <Foreign text={card.name} />}</h3>
       <p class="ids">
         <span>{entry.server_name}</span> <code>{entry.space_id}</code>
       </p>
-      {card?.description !== undefined && <p class="description">{card.description}</p>}
+      {card?.description !== undefined && (
+        <p class="description">
+          <Foreign text={card.description} />
+        </p>
+      )}
       {card !== undefined && (
         <p class="meta">
-          {card.category} · {card.tags.join("、")} · {card.lang} · {D.members(card.member_count)}
+          {card.category} ·{" "}
+          {card.tags.map((tag, index) => (
+            <Fragment key={tag}>
+              {index > 0 && "、"}
+              <Foreign text={tag} />
+            </Fragment>
+          ))}{" "}
+          · {card.lang} · {D.members(card.member_count)}
         </p>
       )}
       <p class="meta">

@@ -14,6 +14,7 @@ from usir_synapse.governance.console import (
     CACHE_ASSET,
     CACHE_INDEX,
     CSP,
+    HTTPS_ONLY,
     MAX_FILE_BYTES,
     ConsoleResource,
     content_security_policy,
@@ -136,9 +137,9 @@ def test_without_the_slash_the_page_redirects(build: Path) -> None:
 
 
 def module(
-    config: dict[str, object], directory: str | None = None
+    config: dict[str, object], directory: str | None = None, public_baseurl: str | None = None
 ) -> tuple[FakeModuleApi, UsirModule]:
-    api = FakeModuleApi()
+    api = FakeModuleApi(public_baseurl=public_baseurl)
     full: dict[str, object] = {"subpackages": ["governance"], "governance": config}
     if directory is not None:
         full = {
@@ -178,6 +179,25 @@ def test_a_reported_file_can_be_shown_from_memory_and_never_run() -> None:
     }
     assert policy["default-src"] == "'none'"
     assert not {"frame-src", "child-src", "object-src", "worker-src"} & set(policy)
+
+
+def test_no_script_of_the_page_can_turn_text_into_markup() -> None:
+    policy = directives(CSP)
+    assert policy["require-trusted-types-for"] == "'script'"
+    assert policy["trusted-types"] == "'none'"
+
+
+@pytest.mark.parametrize(
+    ("public_baseurl", "header"),
+    [("https://hs1.usir.test/", HTTPS_ONLY), ("http://127.0.0.1:8008/", None)],
+)
+def test_plain_http_is_over_where_the_server_has_https(
+    build: Path, public_baseurl: str, header: str | None
+) -> None:
+    api, _ = module({"admin_ui_dir": str(build)}, public_baseurl=public_baseurl)
+    for path in ("/admin/", "/admin", "/admin/assets/index-abc123.js", "/admin/assets/no.js"):
+        request, _ = get(api.resources["/admin"], path)
+        assert request.headers.get("Strict-Transport-Security") == header
 
 
 def test_the_official_servers_pages_may_call_the_directory(build: Path) -> None:

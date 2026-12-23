@@ -7,7 +7,8 @@
 #            quiet days nobody would hear of a new advisory, and then it turns an
 #            unrelated PR red.
 #   servers  security updates of the programs that a server runs next to our own code:
-#            Synapse, PostgreSQL, Caddy, coturn, Valkey, Sygnal (tools/ci/upstreams.py).
+#            Synapse, PostgreSQL, Caddy, HAProxy, coturn, Valkey, Sygnal
+#            (tools/ci/upstreams.py).
 #
 # A finding opens an issue for the integration on-call and the owner, and no second
 # one: rust while the first is open, servers also after it was closed.

@@ -118,6 +118,7 @@ void main() {
     },
     page: () => KeyFileCheckPage(
       job: setupOf(MnemonicLanguage.english, phone: phone).file,
+      isNew: true,
     ),
     act: (tester) async {
       systemOf(tester).kept['key.usir'] = _file();

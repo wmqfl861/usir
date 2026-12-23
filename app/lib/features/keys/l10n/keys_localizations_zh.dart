@@ -306,4 +306,37 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysFileServer => '服务器';
+
+  @override
+  String get keysCheckWordsHeading => '核对 12 个词';
+
+  @override
+  String get keysCheckWordsIntro => '看着抄下的词，按顺序输入。';
+
+  @override
+  String get keysCheckFileIntro => '从你存的地方选出密钥文件，输入它的密码。';
+
+  @override
+  String get keysFileAnother => '再存一份密钥文件';
+
+  @override
+  String get keysBackupGood => '它打得开这个账号。继续收在别人看不到的地方。';
+
+  @override
+  String get keysBackupNext => '这是新密钥的备份。更换密钥还没有做完，原来的备份也先留着。';
+
+  @override
+  String get keysBackupEarlier =>
+      '这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。';
+
+  @override
+  String get keysBackupOtherWords =>
+      '这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。';
+
+  @override
+  String get keysBackupOtherFile =>
+      '这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。';
+
+  @override
+  String get keysCheckWallet => '只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。';
 }

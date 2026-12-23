@@ -27,8 +27,8 @@ double contrast(Color a, Color b) {
 /// picture, where the thin lines of small text never have their full colour,
 /// and complains about texts that are fine.
 ///
-/// Skips what is off, which is half transparent and need not stand out, and
-/// what lies below a dialog.
+/// Skips what is off, which is half transparent and need not stand out, what
+/// lies below a dialog, and what is scrolled out of sight.
 Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
   final pixels = (await screen.toByteData())!;
   final faded = <String>[];
@@ -38,8 +38,7 @@ Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
     if (text.trim().isEmpty || color == null || color.a < 1) return;
     if (!(ModalRoute.of(element)?.isCurrent ?? true)) return;
     if (_isHidden(element)) return;
-    final box = element.renderObject! as RenderBox;
-    final area = (box.localToGlobal(Offset.zero) & box.size).intersect(
+    final area = _areaInSight(element.renderObject! as RenderBox).intersect(
       Offset.zero & Size(screen.width.toDouble(), screen.height.toDouble()),
     );
     if (area.width < 1 || area.height < 1) return;
@@ -89,6 +88,22 @@ bool _isHidden(Element element) {
     return !hidden;
   });
   return hidden;
+}
+
+/// The part of the screen where [box] is, without what a list or something
+/// else around it cuts off.
+Rect _areaInSight(RenderBox box) {
+  var area = box.localToGlobal(Offset.zero) & box.size;
+  RenderObject child = box;
+  for (var parent = child.parent; parent != null; parent = child.parent) {
+    if (parent.describeApproximatePaintClip(child) case final clip?) {
+      area = area.intersect(
+        MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+      );
+    }
+    child = parent;
+  }
+  return area;
 }
 
 Color _mostCommonColor(ByteData pixels, int width, Rect area) {
