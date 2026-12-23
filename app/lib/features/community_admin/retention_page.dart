@@ -38,7 +38,7 @@ class _RetentionPageState extends State<RetentionPage> {
     final texts = CommunityAdminLocalizations.of(context);
     return SettingPage(
       communityId: widget.communityId,
-      title: CommunitiesLocalizations.of(context).communitiesRetention,
+      title: texts.adminRetention,
       needs: CommunityAction.changeRetention,
       part: CommunityPart.settings,
       builder: (context, community, {required locked}) {

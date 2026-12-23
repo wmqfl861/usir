@@ -945,6 +945,12 @@ abstract class CommunityAdminLocalizations {
   /// **'问题（不写就不问）'**
   String get adminQuestionField;
 
+  /// Title of the page where the owner chooses how long the server keeps the chat messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天消息保留多久'**
+  String get adminRetention;
+
   /// Above the choice how long chat messages are kept.
   ///
   /// In zh, this message translates to:
@@ -1011,12 +1017,6 @@ abstract class CommunityAdminLocalizations {
   /// **'点一个频道可以改名或者删除。按住右边的把手拖动，可以改顺序，所有成员看到的顺序都一样。'**
   String get adminChannelsText;
 
-  /// What screen readers say for the handle of a channel on the page adminChannels.
-  ///
-  /// In zh, this message translates to:
-  /// **'拖动来改顺序'**
-  String get adminChannelHandle;
-
   /// Button on the page adminChannels, and title of the page that it opens.
   ///
   /// In zh, this message translates to:
@@ -1058,6 +1058,12 @@ abstract class CommunityAdminLocalizations {
   /// In zh, this message translates to:
   /// **'频道名称'**
   String get adminChannelField;
+
+  /// Error below the field for the name of a channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经有叫这个名字的频道了'**
+  String get adminChannelTwice;
 
   /// On the page adminChannel, for the two channels that every community has. The kind is announcement or files.
   ///
@@ -1140,7 +1146,7 @@ abstract class CommunityAdminLocalizations {
   /// Below adminListingCategory while the app does not have them.
   ///
   /// In zh, this message translates to:
-  /// **'现在取不到兴趣分类。连上网以后，这里会自己出现。'**
+  /// **'还没有取到兴趣分类。连上网以后，这里会自己出现。'**
   String get adminListingCategoryNone;
 
   /// Heading of the tags on the page adminListing.
@@ -1233,13 +1239,13 @@ abstract class CommunityAdminLocalizations {
   /// **'让别的成员当群主'**
   String get adminTransferRowText;
 
-  /// On the page adminTransfer, and in the dialog adminTransferSure.
+  /// Below adminTransferSure.
   ///
   /// In zh, this message translates to:
   /// **'转让以后你是普通成员，不能再管理，也不能自己拿回来，只有新群主能再转让给你。'**
   String get adminTransferText;
 
-  /// Below adminTransferText. The server is that of the community.
+  /// Above the members on the page adminTransfer. The server is that of the community.
   ///
   /// In zh, this message translates to:
   /// **'点一名成员来转让。只能转让给账号也在 {server} 的成员，因为社群跟着群主的账号走。'**
@@ -1257,7 +1263,7 @@ abstract class CommunityAdminLocalizations {
   /// **'只能转让给账号也在 {server} 的成员，因为社群跟着群主的账号走。'**
   String adminTransferNoneText(String server);
 
-  /// Asks the owner before the community is handed over.
+  /// On the page about the member to whom the owner is about to hand the community.
   ///
   /// In zh, this message translates to:
   /// **'转让给“{name}”？'**

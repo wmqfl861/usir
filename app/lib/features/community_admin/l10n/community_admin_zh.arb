@@ -707,6 +707,10 @@
   "@adminQuestionField": {
     "description": "Label of the field on the page adminQuestion."
   },
+  "adminRetention": "聊天消息保留多久",
+  "@adminRetention": {
+    "description": "Title of the page where the owner chooses how long the server keeps the chat messages."
+  },
   "adminRetentionText": "到期的聊天消息从服务器上删掉，里面的图片、语音和文件也一样。成员手机上已经收到的还在。群公告和群文件一直留到群主删除。",
   "@adminRetentionText": {
     "description": "Above the choice how long chat messages are kept."
@@ -764,10 +768,6 @@
   "@adminChannelsText": {
     "description": "Above the channels on the page adminChannels."
   },
-  "adminChannelHandle": "拖动来改顺序",
-  "@adminChannelHandle": {
-    "description": "What screen readers say for the handle of a channel on the page adminChannels."
-  },
   "adminChannelAdd": "增加频道",
   "@adminChannelAdd": {
     "description": "Button on the page adminChannels, and title of the page that it opens."
@@ -802,6 +802,10 @@
   "adminChannelField": "频道名称",
   "@adminChannelField": {
     "description": "Label of the field for the name of a channel."
+  },
+  "adminChannelTwice": "已经有叫这个名字的频道了",
+  "@adminChannelTwice": {
+    "description": "Error below the field for the name of a channel."
   },
   "adminChannelStays": "{kind, select, announcement{群公告频道不能删除，可以改名和移动。} other{群文件不能删除，可以改名和移动。}}",
   "@adminChannelStays": {
@@ -867,7 +871,7 @@
   "@adminListingCategory": {
     "description": "Heading of the interests on the page adminListing. The owner chooses one."
   },
-  "adminListingCategoryNone": "现在取不到兴趣分类。连上网以后，这里会自己出现。",
+  "adminListingCategoryNone": "还没有取到兴趣分类。连上网以后，这里会自己出现。",
   "@adminListingCategoryNone": {
     "description": "Below adminListingCategory while the app does not have them."
   },
@@ -939,11 +943,11 @@
   },
   "adminTransferText": "转让以后你是普通成员，不能再管理，也不能自己拿回来，只有新群主能再转让给你。",
   "@adminTransferText": {
-    "description": "On the page adminTransfer, and in the dialog adminTransferSure."
+    "description": "Below adminTransferSure."
   },
   "adminTransferWho": "点一名成员来转让。只能转让给账号也在 {server} 的成员，因为社群跟着群主的账号走。",
   "@adminTransferWho": {
-    "description": "Below adminTransferText. The server is that of the community.",
+    "description": "Above the members on the page adminTransfer. The server is that of the community.",
     "placeholders": {
       "server": {
         "type": "String",
@@ -967,7 +971,7 @@
   },
   "adminTransferSure": "转让给“{name}”？",
   "@adminTransferSure": {
-    "description": "Asks the owner before the community is handed over.",
+    "description": "On the page about the member to whom the owner is about to hand the community.",
     "placeholders": {
       "name": {
         "type": "String",

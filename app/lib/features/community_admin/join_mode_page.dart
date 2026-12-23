@@ -86,7 +86,7 @@ class _JoinModePageState extends State<JoinModePage> {
                 : () => confirm(
                     context,
                     title: texts.adminModeSure(chosen!.label(context)),
-                    text: consequences.join('\n'),
+                    text: consequences.join('\n\n'),
                     confirmLabel: texts.adminModeChange,
                     danger: true,
                   ),

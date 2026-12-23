@@ -9,8 +9,8 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../communities/community_texts.dart';
 import '../communities/community_value.dart';
-import '../communities/l10n/communities_localizations.dart';
 import 'l10n/community_admin_localizations.dart';
 
 /// Does something to somebody that the user may give a reason for, such as
@@ -108,8 +108,6 @@ class _ReasonPageState extends State<ReasonPage> {
 
   String get _text => _reason.text.trim();
 
-  bool get _isTooLong => _text.runes.length > ReasonPage.maxLength;
-
   Future<void> _onSend() async {
     final core = CoreScope.of(context);
     final reason = _text;
@@ -137,7 +135,7 @@ class _ReasonPageState extends State<ReasonPage> {
             label: _further?.action ?? widget.action,
             danger: true,
             busy: _send.running,
-            onPressed: _isTooLong ? null : _onSend,
+            onPressed: isTooLong(_text, ReasonPage.maxLength) ? null : _onSend,
           ),
         ],
         children: [
@@ -152,10 +150,11 @@ class _ReasonPageState extends State<ReasonPage> {
               alignLabelWithHint: true,
               helperText: texts.adminReasonSeen,
               helperMaxLines: 3,
-              errorText: _isTooLong
-                  ? CommunitiesLocalizations.of(context)
-                        .communitiesTooLong(ReasonPage.maxLength)
-                  : null,
+              errorText: tooLongText(
+                context,
+                _reason.text,
+                ReasonPage.maxLength,
+              ),
             ),
             onChanged: (_) => _send.clear(),
           ),

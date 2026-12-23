@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
+import '../communities/community_texts.dart';
 import '../communities/create_page.dart';
 import '../communities/l10n/communities_localizations.dart';
 import 'l10n/community_admin_localizations.dart';

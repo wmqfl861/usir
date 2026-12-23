@@ -588,6 +588,9 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminQuestionField => 'Question (leave it empty to ask nothing)';
 
   @override
+  String get adminRetention => 'How long messages are kept';
+
+  @override
   String get adminRetentionText =>
       'Chat messages that are older are deleted from the server, with the images, voice messages and files in them. What the members have on their phones stays. Announcements and group files stay until the owner deletes them.';
 
@@ -645,9 +648,6 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'Tap a channel to rename or delete it. Drag it by the handle on the right to move it: the order is the same for all members.';
 
   @override
-  String get adminChannelHandle => 'Drag to move';
-
-  @override
   String get adminChannelAdd => 'Add a channel';
 
   @override
@@ -675,6 +675,9 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminChannelField => 'Name of the channel';
+
+  @override
+  String get adminChannelTwice => 'There is already a channel with this name';
 
   @override
   String adminChannelStays(String kind) {
@@ -729,7 +732,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminListingCategoryNone =>
-      'The interests cannot be loaded now. They show up here once the phone is online.';
+      'The interests have not been loaded yet. They show up here by themselves once the phone is online.';
 
   @override
   String get adminListingTags => 'Tags (1 to 5)';

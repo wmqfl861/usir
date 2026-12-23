@@ -541,6 +541,9 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminQuestionField => '问题（不写就不问）';
 
   @override
+  String get adminRetention => '聊天消息保留多久';
+
+  @override
   String get adminRetentionText =>
       '到期的聊天消息从服务器上删掉，里面的图片、语音和文件也一样。成员手机上已经收到的还在。群公告和群文件一直留到群主删除。';
 
@@ -593,9 +596,6 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminChannelsText => '点一个频道可以改名或者删除。按住右边的把手拖动，可以改顺序，所有成员看到的顺序都一样。';
 
   @override
-  String get adminChannelHandle => '拖动来改顺序';
-
-  @override
   String get adminChannelAdd => '增加频道';
 
   @override
@@ -622,6 +622,9 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String get adminChannelField => '频道名称';
+
+  @override
+  String get adminChannelTwice => '已经有叫这个名字的频道了';
 
   @override
   String adminChannelStays(String kind) {
@@ -671,7 +674,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminListingCategory => '兴趣分类';
 
   @override
-  String get adminListingCategoryNone => '现在取不到兴趣分类。连上网以后，这里会自己出现。';
+  String get adminListingCategoryNone => '还没有取到兴趣分类。连上网以后，这里会自己出现。';
 
   @override
   String get adminListingTags => '标签（1 到 5 个）';

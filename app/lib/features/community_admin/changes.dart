@@ -41,6 +41,11 @@ String changeErrorText(BuildContext context, UsirError error) {
       params: ErrorParams(limit: 'muted_members', :final max?),
     ) =>
       texts.adminLimitMuted(max),
+    UsirError(
+      code: UsirErrorCodes.communityLimitExceeded,
+      params: ErrorParams(limit: 'channels', :final max?),
+    ) =>
+      texts.adminLimitChannels(max),
     UsirError(code: UsirErrorCodes.communityUnsupportedChange) =>
       texts.adminErrorUnsupported,
     UsirError(code: UsirErrorCodes.communityInvalidMuteTarget) =>

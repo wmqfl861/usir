@@ -141,8 +141,7 @@ class _SettingPageState extends State<SettingPage> {
     builder: (context, readOnly) => PageOfCommunity(
       communityId: widget.communityId,
       membersOnly: true,
-      builder: (context, community) =>
-          community.actions.contains(widget.needs)
+      builder: (context, community) => community.actions.contains(widget.needs)
           ? ListenableBuilder(
               listenable: _change,
               builder: (context, _) =>
