@@ -23,7 +23,9 @@
 //!   data;
 //! - profile fields: reading any account's (extended profiles, Matrix
 //!   1.16), writing and deleting the account's own;
-//! - one event by its ID, decrypted when this device can;
+//! - one event by its ID, decrypted when this device can, and page by page
+//!   the events that a sync left out of a room's timeline;
+//! - telling when the server has deleted a room, which no sync says;
 //! - exporting the Megolm sessions of chosen events for a report;
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;

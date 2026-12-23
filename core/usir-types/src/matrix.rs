@@ -44,6 +44,7 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ids::string_id;
 use crate::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -69,6 +70,10 @@ pub mod codes {
     /// them. Other refusals of a join keep the server's code, such as
     /// `M_FORBIDDEN` for a ban.
     pub const RESTRICTED_JOIN_DENIED: &str = "USIR_MATRIX_RESTRICTED_JOIN_DENIED";
+
+    /// The server no longer takes a gap ([`super::MatrixGateway::fill_gap`]):
+    /// what is missing there stays missing.
+    pub const GAP_REFUSED: &str = "USIR_MATRIX_GAP_REFUSED";
 
     /// This device knows the Megolm session of an event only from a later
     /// message index than the event's, so it cannot export the session at
@@ -157,6 +162,7 @@ pub mod codes {
         ROOM_NOT_ENCRYPTED,
         PEER_KEY_CHANGED,
         RESTRICTED_JOIN_DENIED,
+        GAP_REFUSED,
         ROOM_KEY_INDEX_UNAVAILABLE,
         RECOVERY_DISABLED,
         RECOVERY_PARAMS_REJECTED,
@@ -569,11 +575,69 @@ impl ToDeviceEvent {
     }
 }
 
+/// How long after comparing the rooms that this device has with the server's
+/// list of the account's rooms a sync does so again ([`SyncItem::Gone`]).
+pub const ROOM_LIST_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Which syncs compare the rooms that this device has with the server's list
+/// of the account's rooms ([`SyncItem::Gone`]), for the implementations of
+/// [`MatrixGateway`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoomListCheck {
+    synced: Option<Timestamp>,
+    compared: Option<Timestamp>,
+}
+
+impl RoomListCheck {
+    /// After this long without a sync, the next one brings its news without
+    /// waiting for anything else.
+    const PAUSE: Duration = Duration::from_secs(60);
+
+    /// Whether the sync that starts at `now` compares them.
+    pub fn is_due(&self, now: Timestamp) -> bool {
+        // `None` for a time that is still to come: the clock was set back.
+        let since = |at| now.checked_duration_since(at);
+        let resumed = self.synced.and_then(since).is_none_or(|passed| passed > Self::PAUSE);
+        let recent = self
+            .compared
+            .and_then(since)
+            .is_some_and(|passed| passed < ROOM_LIST_INTERVAL);
+        !resumed && !recent
+    }
+
+    /// A sync has ended at `now`, and `compared` them.
+    pub fn synced(&mut self, now: Timestamp, compared: bool) {
+        self.synced = Some(now);
+        if compared {
+            self.compared = Some(now);
+        }
+    }
+}
+
+string_id!(
+    /// Events of a room that this device did not get ([`SyncItem::Gap`]), as
+    /// a text that only [`MatrixGateway::fill_gap`] reads. It is for this
+    /// account in this room.
+    TimelineGap
+);
+
+/// A part of what was missing ([`MatrixGateway::fill_gap`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GapPage {
+    /// The events, oldest first. They come right before those that this
+    /// device had after the gap.
+    pub events: Vec<RoomEvent>,
+    /// What is still missing before `events`, in the place of the gap that
+    /// was asked for; `None` when nothing is.
+    pub left: Option<TimelineGap>,
+}
+
 /// What one sync brought.
 ///
 /// The items of a room come in the order in which things happened to the
-/// account there: what it still saw as a member ([`SyncItem::State`], then
-/// [`SyncItem::Timeline`]), then the invite or the knock that followed.
+/// account there: what it still saw as a member ([`SyncItem::Gap`],
+/// [`SyncItem::State`], then [`SyncItem::Timeline`]), then the invite or the
+/// knock that followed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
@@ -592,11 +656,28 @@ pub enum SyncItem {
         /// The room.
         room_id: RoomId,
     },
-    /// A state event that a sync left out of the room's timeline. A sync
-    /// gives only the latest few events of each room (10 on Synapse), so
-    /// after the device was away, or in a busy room, the state changes
-    /// before those come this way, ahead of the room's timeline: of each
-    /// type and state key that the timeline has no event of, the last one.
+    /// The sync left events out of a room's timeline: this device did not
+    /// get those between the ones it had before and the ones of this sync. A
+    /// sync gives only the latest few events of each room (10 on Synapse), so
+    /// this comes after the device was away, or in a busy room. Of the state
+    /// changes among them the last ones come as [`SyncItem::State`], of the
+    /// messages none: [`MatrixGateway::fill_gap`] asks for them.
+    ///
+    /// The first sync after the account joined, and the first one of a new
+    /// device, bring a gap that goes back to the beginning of the room.
+    ///
+    /// No later sync brings the same gap again. Whoever keeps the messages
+    /// of the room keeps the gap as well, in its place before the first of
+    /// them that came after it, until it is filled.
+    Gap {
+        /// The room.
+        room_id: RoomId,
+        /// What is missing.
+        gap: TimelineGap,
+    },
+    /// A state event that a sync left out of the room's timeline
+    /// ([`SyncItem::Gap`]), ahead of it: of each type and state key that the
+    /// timeline has no event of, the last one.
     /// State events of both kinds together, taken in order, lead to the
     /// room's current state.
     ///
@@ -615,6 +696,19 @@ pub enum SyncItem {
     /// In a room with a [`KeyRule::Direct`], only the events of the
     /// account itself and of the peer.
     Timeline(RoomEvent),
+    /// The account is not in a room any more in which this device still had
+    /// it, and no sync said so: the server deleted the room with everyone in
+    /// it, as it does with the rooms of a dissolved community. The device
+    /// has the room as left from now on.
+    ///
+    /// Found by comparing with the server's list of the account's rooms, at
+    /// most once in [`ROOM_LIST_INTERVAL`]. The first sync after a start or a
+    /// pause does not wait for this, the next one does. Comes after all other
+    /// items but the alerts.
+    Gone {
+        /// The room.
+        room_id: RoomId,
+    },
     /// Room account data of the logged-in account changed. An empty object
     /// means it was deleted.
     RoomAccountData {
@@ -794,7 +888,7 @@ pub trait MatrixGateway: Send + Sync {
     async fn join(&self, room: &RoomId) -> Result<()>;
 
     /// Leaves `room`, declines its invite, or takes back the account's knock
-    /// on it.
+    /// on it. Succeeds also when the server has deleted the room meanwhile.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
     /// Joins `room` without an invite, as its join rule allows: a public
@@ -839,6 +933,24 @@ pub trait MatrixGateway: Send + Sync {
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
+    }
+
+    /// The latest events of what `gap` stands for in the timeline of `room`,
+    /// asked of the server with one request: at most `limit`, which counts as
+    /// between 1 and 1000. They are as in a sync, state events included; what
+    /// the room's history visibility hides from the account does not come.
+    ///
+    /// There can be fewer than `limit`, or none, with more still missing
+    /// ([`GapPage::left`]). Some may be events that this device already has:
+    /// whoever keeps them goes by their IDs. How far back to go is up to the
+    /// caller, such as the time from which the server keeps messages.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know, and
+    /// with [`codes::GAP_REFUSED`] (`NotFound`) when the server does not take
+    /// the gap any more.
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        let _ = (room, gap, limit);
+        Err(UsirError::unsupported("fill_gap"))
     }
 
     /// The account that created `room`, the sender of its `m.room.create`,
@@ -989,6 +1101,34 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn the_room_list_is_compared_once_an_hour_and_not_in_the_first_sync() {
+        let at = |minutes: i64| Timestamp::from_millis(minutes * 60_000);
+        let mut check = RoomListCheck::default();
+        assert!(!check.is_due(at(1000)), "the first sync after a start");
+        check.synced(at(1000), false);
+        assert!(check.is_due(at(1000)), "the next one");
+        check.synced(at(1001), false);
+        assert!(check.is_due(at(1001)), "the server gave no list");
+        check.synced(at(1002), true);
+        for minute in 1002..1062 {
+            assert!(!check.is_due(at(minute)), "at {minute}");
+            check.synced(at(minute), false);
+        }
+        assert!(check.is_due(at(1062)), "an hour later");
+        assert!(!check.is_due(at(1200)), "the first sync after a pause");
+        check.synced(at(1200), false);
+        assert!(check.is_due(at(1200)));
+        check.synced(at(1200), true);
+
+        assert!(
+            !check.is_due(at(500)),
+            "the clock was set back: the first sync after that"
+        );
+        check.synced(at(500), false);
+        assert!(check.is_due(at(500)), "the last comparison seems to be still to come");
     }
 
     #[test]
