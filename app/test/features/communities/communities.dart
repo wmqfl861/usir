@@ -165,7 +165,8 @@ CommunityPreview previewOf({
   joinQuestion: question,
 );
 
-/// A community that remembers what the app told those it turned down.
+/// A community that remembers what the app told those it turned down or
+/// removed.
 class TestCommunity extends MockCommunity {
   TestCommunity(
     super.view, {
@@ -173,6 +174,7 @@ class TestCommunity extends MockCommunity {
     super.members,
     super.applications,
     super.waiting,
+    super.banned,
     super.clock,
   });
 
@@ -187,6 +189,26 @@ class TestCommunity extends MockCommunity {
     await super.rejectApplication(userId: userId, reason: reason);
     rejected.add((userId, reason));
   }
+
+  /// The accounts that were removed, and for what reasons.
+  final List<(String, String?)> removed = [];
+
+  @override
+  Future<void> removeMember({required String userId, String? reason}) async {
+    await super.removeMember(userId: userId, reason: reason);
+    removed.add((userId, reason));
+  }
+
+  /// The owner makes the user an ordinary member again.
+  void demoted() {
+    final mode = current.joinMode ?? JoinMode.open;
+    current = MockCommunity.copyView(
+      current,
+      role: CommunityRole.member,
+      actions: MockCommunity.actionsFor(CommunityRole.member, mode),
+      applications: 0,
+    );
+  }
 }
 
 /// Communities as the account [me] has them, which count how often the app
@@ -197,6 +219,7 @@ class TestCommunities extends MockCommunitiesApi {
     List<MemberEntry> members = const [],
     List<JoinApplication> applications = const [],
     List<WaitingMember> waiting = const [],
+    List<BannedAccount> banned = const [],
     CommunityPreview? preview,
     UsirError? error,
   }) : super(
@@ -210,6 +233,7 @@ class TestCommunities extends MockCommunitiesApi {
                members: members,
                applications: applications,
                waiting: waiting,
+               banned: banned,
                clock: () => before(Duration.zero),
              ),
          ],
@@ -219,7 +243,7 @@ class TestCommunities extends MockCommunitiesApi {
        );
 
   /// [hiking] itself, for what others do there.
-  MockCommunity get inside => community(hiking)!;
+  TestCommunity get inside => community(hiking)! as TestCommunity;
 
   /// How often the app asked what a community is like.
   int previewsAsked = 0;

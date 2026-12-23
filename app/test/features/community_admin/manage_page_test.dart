@@ -7,11 +7,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
 import 'package:usir_app/features/community_admin/applications_page.dart';
+import 'package:usir_app/features/community_admin/bans_page.dart';
+import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/community_admin/invite_page.dart';
 import 'package:usir_app/features/community_admin/manage_page.dart';
+import 'package:usir_app/features/community_admin/mute_page.dart';
 import 'package:usir_app/features/community_admin/waiting_page.dart';
 
 import 'people.dart';
@@ -65,6 +70,10 @@ void main() {
       ('manage.applications', 1, ApplicationsPage),
       ('manage.waiting', 1, WaitingPage),
       ('manage.invite', null, InvitePage),
+      ('manage.members', null, MembersPage),
+      ('manage.mute', null, MutePage),
+      ('manage.bans', null, BansPage),
+      ('manage.files', null, FileUsagePage),
     ]) {
       expect(_count(tester, row), count, reason: row);
       await tapOn(tester, key(row));
@@ -93,6 +102,83 @@ void main() {
       expect(key('manage.applications'), findsNothing, reason: '$joinMode');
       expect(key('manage.invite'), findsOneWidget, reason: '$joinMode');
     }
+  });
+
+  testWidgets('says while everyone is muted', (tester) async {
+    final communities = _communities();
+    await pumpPage(tester, signedIn(communities), _page);
+    expect(find.text('全员禁言中'), findsNothing);
+    await communities.inside.change(
+      change: const CommunityChange.muteAll(muted: true),
+    );
+    await settle(tester);
+    expect(find.text('全员禁言中'), findsOneWidget);
+  });
+
+  testWidgets('says what the server rejected after all, until it is changed '
+      'again', (tester) async {
+    final communities = _communities(role: CommunityRole.owner);
+    final inside = communities.inside..confirmsChanges = false;
+    await inside.change(change: const CommunityChange.muteAll(muted: true));
+    await inside.change(change: const CommunityChange.addChannel(name: '拼车'));
+    inside.rejectUnconfirmed(RejectReason.limitExceeded);
+    await pumpPage(tester, signedIn(communities), _page);
+    expect(find.text('全员禁言的改动没有生效'), findsOneWidget);
+    expect(find.text('频道的改动没有生效'), findsOneWidget);
+    expect(find.text('超过了服务器的上限。'), findsNWidgets(2));
+
+    inside.confirmsChanges = true;
+    await inside.change(change: const CommunityChange.muteAll(muted: true));
+    await settle(tester);
+    expect(keyStarting('rejected.').evaluate(), hasLength(1));
+    expect(find.text('频道的改动没有生效'), findsOneWidget);
+  });
+
+  testWidgets('names every part and every reason', (tester) async {
+    final said = <String>{};
+    for (final (index, about) in CommunityPart.values.indexed) {
+      final reason = RejectReason.values[index % RejectReason.values.length];
+      final view = managed(role: CommunityRole.owner);
+      await pumpPage(
+        tester,
+        signedIn(
+          TestCommunities(
+            views: [
+              MockCommunity.copyView(
+                view,
+                hints: [
+                  ...view.hints,
+                  CommunityHint.changeRejected(about: about, reason: reason),
+                ],
+              ),
+            ],
+          ),
+        ),
+        _page,
+      );
+      final notice = tester.widget<NoticeCard>(
+        find.descendant(
+          of: keyStarting('rejected.'),
+          matching: find.byType(NoticeCard),
+          matchRoot: true,
+        ),
+      );
+      said.add(notice.title!);
+      if (index < RejectReason.values.length) said.add(notice.text);
+    }
+    expect(
+      said,
+      hasLength(CommunityPart.values.length + RejectReason.values.length),
+    );
+  });
+
+  testWidgets('is over for somebody who is no longer an admin', (tester) async {
+    final communities = _communities();
+    await pumpPage(tester, signedIn(communities), _page);
+    communities.inside.demoted();
+    await settle(tester);
+    expect(keyStarting('manage.'), findsNothing);
+    expect(find.text('你现在不能管理这个社群'), findsOneWidget);
   });
 
   testWidgets('is nothing for other members', (tester) async {

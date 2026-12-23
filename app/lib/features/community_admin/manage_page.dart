@@ -7,11 +7,15 @@ import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../communities/community_value.dart';
 import '../communities/l10n/communities_localizations.dart';
+import '../communities/members_page.dart';
 import 'admin_page.dart';
 import 'applications_page.dart';
+import 'bans_page.dart';
+import 'changes.dart';
 import 'file_usage_page.dart';
 import 'invite_page.dart';
 import 'l10n/community_admin_localizations.dart';
+import 'mute_page.dart';
 import 'waiting_page.dart';
 
 /// What the owner and the admins of a community look after. It offers what
@@ -28,12 +32,20 @@ class ManagePage extends StatelessWidget {
     membersOnly: true,
     builder: (context, community) {
       final texts = CommunityAdminLocalizations.of(context);
+      if (community.role == CommunityRole.member) {
+        return AdminPage.custom(
+          community: community,
+          title: texts.adminManage,
+          body: const NotAllowed(),
+        );
+      }
       final actions = community.actions;
       final waiting = waitingCount(community);
       return AdminPage(
         community: community,
         title: texts.adminManage,
         children: [
+          ...rejectionNotices(community),
           Section(
             children: [
               if (actions.contains(CommunityAction.reviewApplications))
@@ -73,6 +85,40 @@ class ManagePage extends StatelessWidget {
                   onTap: () => openPage<void>(
                     context,
                     InvitePage(communityId: communityId),
+                  ),
+                ),
+            ],
+          ),
+          Section(
+            children: [
+              SectionRow(
+                key: const Key('manage.members'),
+                title: CommunitiesLocalizations.of(context).communitiesMembers,
+                subtitle: texts.adminMembersRowText(community.role.name),
+                onTap: () => openPage<void>(
+                  context,
+                  MembersPage(communityId: communityId),
+                ),
+              ),
+              if (actions.contains(CommunityAction.muteAll))
+                SectionRow(
+                  key: const Key('manage.mute'),
+                  title: texts.adminMute,
+                  subtitle: texts.adminMuteRowText,
+                  value: isMutedAll(community) ? texts.adminMuteAllOn : null,
+                  onTap: () => openPage<void>(
+                    context,
+                    MutePage(communityId: communityId),
+                  ),
+                ),
+              if (actions.contains(CommunityAction.manageBans))
+                SectionRow(
+                  key: const Key('manage.bans'),
+                  title: texts.adminBans,
+                  subtitle: texts.adminBansRowText,
+                  onTap: () => openPage<void>(
+                    context,
+                    BansPage(communityId: communityId),
                   ),
                 ),
             ],

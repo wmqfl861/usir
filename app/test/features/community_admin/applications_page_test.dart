@@ -445,7 +445,7 @@ void main() {
 
   testWidgets('turns somebody down for a reason', (tester) async {
     final communities = _communities();
-    final community = communities.inside as TestCommunity;
+    final community = communities.inside;
     await pumpPage(tester, signedIn(communities), _page);
     await tapOn(tester, _rejectNoor);
     expect(find.text('拒绝“Noor”的申请'), findsOneWidget);
@@ -466,6 +466,30 @@ void main() {
     await tapOn(tester, key('reason.send'));
     expect(community.rejected.last, (songci, null));
     expect(community.applicationList, isEmpty);
+  });
+
+  testWidgets('bans an applicant with the rejection', (tester) async {
+    final communities = _communities();
+    final community = communities.inside;
+    await pumpPage(tester, signedIn(communities), _page);
+    await tapOn(tester, _rejectNoor);
+    await tapOn(tester, key('reason.further'));
+    expect(find.text('拒绝并拉黑'), findsOneWidget);
+    await typeInto(tester, key('reason.field'), '反复发布广告。');
+    await tapOn(tester, key('reason.send'));
+    expect(community.rejected, isEmpty);
+    expect(community.applicationList, [_songcis]);
+    expect(community.bannedList.single.userId, noor);
+    expect(community.bannedList.single.reason, '反复发布广告。');
+    expect(_in(noor, find.text('已拒绝，并且拉黑了。')), findsOneWidget);
+
+    // Also somebody who takes the application back at the last moment.
+    await tapOn(tester, key('reject.$songci'));
+    await tapOn(tester, key('reason.further'));
+    community.withdrawApplication(songci);
+    await tapOn(tester, key('reason.send'));
+    expect(community.bannedList.first.userId, songci);
+    expect(_in(songci, find.text('已拒绝，并且拉黑了。')), findsOneWidget);
   });
 
   testWidgets('turns down who did not pass the check', (tester) async {

@@ -87,7 +87,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminRejectText =>
-      'They learn that it was turned down, and may apply again.';
+      'They learn that it was turned down. Unless you ban them, they may apply again.';
 
   @override
   String get adminReason => 'Reason (optional)';
@@ -344,4 +344,242 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   @override
   String get adminFilesOfNoneText =>
       'The space goes to files in announcements, or to images, voice messages and files in the chat channels. Those in the chat channels go by themselves when they expire.';
+
+  @override
+  String adminMembersRowText(String role) {
+    String _temp0 = intl.Intl.selectLogic(role, {
+      'owner': 'Admins, muting, removing and banning',
+      'other': 'Muting, removing and banning',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminMemberManage => 'Manage';
+
+  @override
+  String get adminMakeAdmin => 'Make an admin';
+
+  @override
+  String adminMakeAdminSure(String name) {
+    return 'Make $name an admin?';
+  }
+
+  @override
+  String get adminMakeAdminText =>
+      'Admins review applications and invite people. They mute, remove and ban members, post announcements, and delete messages and group files. Only you can change the community’s settings.';
+
+  @override
+  String adminMadeAdmin(String name) {
+    return '$name is an admin now';
+  }
+
+  @override
+  String get adminRevoke => 'Take the admin role away';
+
+  @override
+  String adminRevokeSure(String name) {
+    return 'Take the admin role away from $name?';
+  }
+
+  @override
+  String get adminRevokeText =>
+      'They stay in the community, but can no longer manage it.';
+
+  @override
+  String adminRevoked(String name) {
+    return '$name is an ordinary member now';
+  }
+
+  @override
+  String get adminRemove => 'Remove from the community';
+
+  @override
+  String get adminRemoveRowText => 'You can ban them at the same time';
+
+  @override
+  String adminRemoveHeading(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get adminRemoveText =>
+      'They get no more messages or files, and what they have stays on their phone. Unless you ban them, they can join again the way people join this community.';
+
+  @override
+  String get adminRemoveNow => 'Remove';
+
+  @override
+  String adminRemoved(String name) {
+    return '$name is out of the community';
+  }
+
+  @override
+  String get adminAlsoBan => 'Ban them as well';
+
+  @override
+  String get adminAlsoBanText =>
+      'Until the ban is lifted, they cannot join, apply or be invited.';
+
+  @override
+  String get adminRemoveAndBan => 'Remove and ban';
+
+  @override
+  String get adminRejectAndBan => 'Turn down and ban';
+
+  @override
+  String adminBanned(String name) {
+    return '$name is out of the community and banned';
+  }
+
+  @override
+  String get adminRejectedAndBanned => 'Turned down and banned.';
+
+  @override
+  String get adminTakeBack => 'Take the invitation back';
+
+  @override
+  String adminTakeBackSure(String name) {
+    return 'Take back the invitation of $name?';
+  }
+
+  @override
+  String get adminTakeBackText =>
+      'They can no longer use it to join. You can invite them again later.';
+
+  @override
+  String get adminTakenBack => 'The invitation is taken back';
+
+  @override
+  String get adminMute => 'Mute';
+
+  @override
+  String get adminMuteRowText => 'Mute everyone, and see who is muted';
+
+  @override
+  String adminMuteHowLong(String name) {
+    return 'How long do you want to mute $name? Until then they cannot write in any channel or upload group files.';
+  }
+
+  @override
+  String get adminMuteAgain => 'Change how long';
+
+  @override
+  String get adminUnmute => 'Unmute';
+
+  @override
+  String get adminUnmuted => 'Unmuted';
+
+  @override
+  String get adminMuteAll => 'Mute everyone';
+
+  @override
+  String get adminMuteAllText =>
+      'Only the owner and the admins can write and upload group files.';
+
+  @override
+  String get adminMuteAllOn => 'Everyone is muted';
+
+  @override
+  String adminMutedCount(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return 'Muted members ($countString)';
+  }
+
+  @override
+  String get adminMutedNone =>
+      'No single member is muted. To mute somebody, open them in the list of members.';
+
+  @override
+  String get adminBans => 'Banned accounts';
+
+  @override
+  String get adminBansRowText => 'Who cannot come back to this community';
+
+  @override
+  String get adminBansNone => 'Nobody is banned';
+
+  @override
+  String get adminBansText =>
+      'Lifting a ban brings nobody back by itself: they have to join again the way people join this community.';
+
+  @override
+  String get adminBanReason => 'Reason';
+
+  @override
+  String get adminBannedBy => 'Banned by';
+
+  @override
+  String get adminUnban => 'Lift the ban';
+
+  @override
+  String get adminUnbanned => 'The ban is lifted.';
+
+  @override
+  String get adminUnbannedElsewhere =>
+      'No longer banned. Another admin may have lifted it.';
+
+  @override
+  String get adminUnconfirmed =>
+      'The change is on its way, but the community’s server has not confirmed it, so it is not in effect yet. This page updates by itself once it is. You do not have to wait here.';
+
+  @override
+  String adminNotChanged(String part) {
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'settings': 'The settings did not change',
+      'admins': 'The change of an admin did not take effect',
+      'channels': 'The change of the channels did not take effect',
+      'mute': 'The change of a mute did not take effect',
+      'muteAll': 'Muting everyone did not change',
+      'listing': 'The entry in the directory did not change',
+      'joinQuestion': 'The join question did not change',
+      'other': 'The community was not dissolved',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String adminNotChangedWhy(String reason) {
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'insufficientPower':
+          'You no longer had the right to when the server got to it.',
+      'invalidMuteTarget':
+          'They are the owner or an admin, who cannot be muted.',
+      'limitExceeded': 'It is over a limit of the server.',
+      'unsupportedChange': 'The server does not allow this change.',
+      'invalidFormat': 'The server does not understand the change. The app may need an update.',
+      'other': 'The server did not say why.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminErrorUnsupported => 'The server does not allow this change.';
+
+  @override
+  String get adminErrorMuteTarget =>
+      'They are the owner or an admin now, who cannot be muted.';
+
+  @override
+  String get adminErrorRefused => 'The server did not take this change.';
+
+  @override
+  String adminLimitMuted(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '$maxString members are muted, which is the most there can be. Unmute some first, or mute everyone.';
+  }
+
+  @override
+  String get adminOff => 'You cannot manage this community now';
+
+  @override
+  String get adminOffText =>
+      'Only the owner and the admins can. Your role may have just changed.';
 }

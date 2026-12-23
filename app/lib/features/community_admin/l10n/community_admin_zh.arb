@@ -85,7 +85,7 @@
       }
     }
   },
-  "adminRejectText": "对方会知道没有通过，以后还可以再申请。",
+  "adminRejectText": "对方会知道没有通过。没有拉黑的话，以后还可以再申请。",
   "@adminRejectText": {
     "description": "Below adminRejectHeading."
   },
@@ -382,5 +382,311 @@
   "adminFilesOfNoneText": "占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。",
   "@adminFilesOfNoneText": {
     "description": "Explains adminFilesOfNone."
+  },
+  "adminMembersRowText": "{role, select, owner{任免管理员，禁言，移出和拉黑} other{禁言，移出和拉黑}}",
+  "@adminMembersRowText": {
+    "description": "Explains the row on the page adminManage that leads to the members of the community. The role is that of the user.",
+    "placeholders": {
+      "role": {
+        "type": "String",
+        "example": "owner"
+      }
+    }
+  },
+  "adminMemberManage": "管理",
+  "@adminMemberManage": {
+    "description": "Heading of what the owner and the admins can do to a member, on the page about them."
+  },
+  "adminMakeAdmin": "设为管理员",
+  "@adminMakeAdmin": {
+    "description": "Row on the page about a member, and the button that confirms it."
+  },
+  "adminMakeAdminSure": "让“{name}”当管理员？",
+  "@adminMakeAdminSure": {
+    "description": "Asks the owner before a member becomes an admin.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminMakeAdminText": "管理员能审核申请、邀请成员，能禁言、移出和拉黑成员，能发群公告，也能删除消息和群文件。社群的设置只有你能改。",
+  "@adminMakeAdminText": {
+    "description": "Below adminMakeAdminSure."
+  },
+  "adminMadeAdmin": "“{name}”现在是管理员",
+  "@adminMadeAdmin": {
+    "description": "Shown for a moment after a member became an admin.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRevoke": "撤销管理员",
+  "@adminRevoke": {
+    "description": "Row on the page about an admin, and the button that confirms it."
+  },
+  "adminRevokeSure": "撤销“{name}”的管理员身份？",
+  "@adminRevokeSure": {
+    "description": "Asks the owner before an admin becomes an ordinary member.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRevokeText": "对方还是社群的成员，只是不能再管理。",
+  "@adminRevokeText": {
+    "description": "Below adminRevokeSure."
+  },
+  "adminRevoked": "“{name}”现在是普通成员",
+  "@adminRevoked": {
+    "description": "Shown for a moment after an admin became an ordinary member.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRemove": "移出社群",
+  "@adminRemove": {
+    "description": "Row on the page about a member."
+  },
+  "adminRemoveRowText": "可以同时拉黑，不让对方再进来",
+  "@adminRemoveRowText": {
+    "description": "Explains adminRemove in the row."
+  },
+  "adminRemoveHeading": "把“{name}”移出社群",
+  "@adminRemoveHeading": {
+    "description": "Heading of the page on which the user removes a member and can give a reason.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRemoveText": "对方不再收到以后的消息和文件，已经收到的还在对方手机上。没有拉黑的话，对方还可以按社群的加入方式再加入。",
+  "@adminRemoveText": {
+    "description": "Below adminRemoveHeading."
+  },
+  "adminRemoveNow": "移出",
+  "@adminRemoveNow": {
+    "description": "Button: removes the member on the page."
+  },
+  "adminRemoved": "“{name}”已经移出社群",
+  "@adminRemoved": {
+    "description": "Shown for a moment after a member was removed.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminAlsoBan": "同时拉黑",
+  "@adminAlsoBan": {
+    "description": "Next to a tick, on the page on which the user removes a member or turns an application down."
+  },
+  "adminAlsoBanText": "解除拉黑之前，对方不能再加入、申请或者被邀请。",
+  "@adminAlsoBanText": {
+    "description": "Below adminAlsoBan."
+  },
+  "adminRemoveAndBan": "移出并拉黑",
+  "@adminRemoveAndBan": {
+    "description": "Button in place of adminRemoveNow once adminAlsoBan is ticked."
+  },
+  "adminRejectAndBan": "拒绝并拉黑",
+  "@adminRejectAndBan": {
+    "description": "Button in place of adminReject once adminAlsoBan is ticked."
+  },
+  "adminBanned": "“{name}”已经移出并拉黑",
+  "@adminBanned": {
+    "description": "Shown for a moment after a member was removed and banned.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminRejectedAndBanned": "已拒绝，并且拉黑了。",
+  "@adminRejectedAndBanned": {
+    "description": "On an application after the user turned it down and banned the applicant."
+  },
+  "adminTakeBack": "收回邀请",
+  "@adminTakeBack": {
+    "description": "Row on the page about somebody who has not accepted yet, and the button that confirms it."
+  },
+  "adminTakeBackSure": "收回给“{name}”的邀请？",
+  "@adminTakeBackSure": {
+    "description": "Asks the user before an invitation is taken back.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminTakeBackText": "对方不能再用这次邀请加入。以后可以重新邀请。",
+  "@adminTakeBackText": {
+    "description": "Below adminTakeBackSure."
+  },
+  "adminTakenBack": "邀请已经收回",
+  "@adminTakenBack": {
+    "description": "Shown for a moment after an invitation was taken back."
+  },
+  "adminMute": "禁言",
+  "@adminMute": {
+    "description": "Row on the page about a member: opens the choice for how long. Also the title of the page about muting, and the row that opens it."
+  },
+  "adminMuteRowText": "全员禁言，看谁被禁言了",
+  "@adminMuteRowText": {
+    "description": "Explains adminMute in the row on the page adminManage."
+  },
+  "adminMuteHowLong": "禁言“{name}”多久？到时间以前，对方不能在任何频道发言，也不能上传群文件。",
+  "@adminMuteHowLong": {
+    "description": "Above the choices of 10 minutes to 30 days.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminMuteAgain": "改禁言的时间",
+  "@adminMuteAgain": {
+    "description": "Row on the page about a member who is muted: opens the choice for how long, from now on."
+  },
+  "adminUnmute": "解除禁言",
+  "@adminUnmute": {
+    "description": "Row on the page about a member who is muted."
+  },
+  "adminUnmuted": "已经解除禁言",
+  "@adminUnmuted": {
+    "description": "Shown for a moment after a member was unmuted."
+  },
+  "adminMuteAll": "全员禁言",
+  "@adminMuteAll": {
+    "description": "A switch on the page adminMute."
+  },
+  "adminMuteAllText": "只有群主和管理员能发言和上传群文件。",
+  "@adminMuteAllText": {
+    "description": "Explains adminMuteAll."
+  },
+  "adminMuteAllOn": "全员禁言中",
+  "@adminMuteAllOn": {
+    "description": "On the row adminMute while everyone is muted."
+  },
+  "adminMutedCount": "被禁言的成员（{count}）",
+  "@adminMutedCount": {
+    "description": "Heading of the members who are muted, on the page adminMute.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminMutedNone": "没有单独被禁言的成员。要禁言一个人，在成员列表里点开对方。",
+  "@adminMutedNone": {
+    "description": "On the page adminMute when nobody is muted by name."
+  },
+  "adminBans": "拉黑名单",
+  "@adminBans": {
+    "description": "Title of the page with the accounts that are banned from the community, and the row that opens it."
+  },
+  "adminBansRowText": "不能再加入这个社群的账号",
+  "@adminBansRowText": {
+    "description": "Explains adminBans in the row."
+  },
+  "adminBansNone": "没有拉黑任何账号",
+  "@adminBansNone": {
+    "description": "Shown instead of the list of banned accounts when it is empty."
+  },
+  "adminBansText": "解除拉黑以后，对方不会自动回来，要按社群的加入方式再加入。",
+  "@adminBansText": {
+    "description": "Above the list of banned accounts."
+  },
+  "adminBanReason": "理由",
+  "@adminBanReason": {
+    "description": "Heading of the reason that was given for a ban."
+  },
+  "adminBannedBy": "谁拉黑的",
+  "@adminBannedBy": {
+    "description": "Heading of who banned the account: an admin’s name or account, or the operator of the server."
+  },
+  "adminUnban": "解除拉黑",
+  "@adminUnban": {
+    "description": "Button on a banned account."
+  },
+  "adminUnbanned": "已经解除拉黑。",
+  "@adminUnbanned": {
+    "description": "On an account after the user lifted the ban."
+  },
+  "adminUnbannedElsewhere": "已经不在名单里了，可能是别的管理员解除的。",
+  "@adminUnbannedElsewhere": {
+    "description": "On an account that went off the list while the page was open."
+  },
+  "adminUnconfirmed": "改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。",
+  "@adminUnconfirmed": {
+    "description": "Below something that the owner or an admin has just changed, when there was no answer within 20 seconds."
+  },
+  "adminNotChanged": "{part, select, settings{社群的设置没有改成} admins{管理员的任免没有生效} channels{频道的改动没有生效} mute{有一项禁言的改动没有生效} muteAll{全员禁言的改动没有生效} listing{目录里的资料没有改成} joinQuestion{入群问题没有改成} other{社群没有解散}}",
+  "@adminNotChanged": {
+    "description": "Title of a notice: the server rejected a change after the app had stopped waiting for it.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "settings"
+      }
+    }
+  },
+  "adminNotChangedWhy": "{reason, select, insufficientPower{服务器处理的时候，你已经没有这个权限了。} invalidMuteTarget{对方是群主或管理员，不能禁言。} limitExceeded{超过了服务器的上限。} unsupportedChange{服务器不允许这样改。} invalidFormat{服务器认不出这项改动，可能要更新 App。} other{服务器没有说明原因。}}",
+  "@adminNotChangedWhy": {
+    "description": "Below adminNotChanged: the reason that the server gave.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "limitExceeded"
+      }
+    }
+  },
+  "adminErrorUnsupported": "服务器不允许这样改。",
+  "@adminErrorUnsupported": {
+    "description": "Error below something that the owner wanted to change."
+  },
+  "adminErrorMuteTarget": "对方现在是群主或管理员，不能禁言。",
+  "@adminErrorMuteTarget": {
+    "description": "Error after muting somebody."
+  },
+  "adminErrorRefused": "服务器没有接受这项改动。",
+  "@adminErrorRefused": {
+    "description": "Error below something that the owner or an admin wanted to change."
+  },
+  "adminLimitMuted": "同时被禁言的人已经有 {max} 个，到了上限。先解除几个，或者用全员禁言。",
+  "@adminLimitMuted": {
+    "description": "Error after muting somebody.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "200",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "adminOff": "你现在不能管理这个社群",
+  "@adminOff": {
+    "description": "On a page for managing a community, for somebody who is no longer the owner or an admin."
+  },
+  "adminOffText": "只有群主和管理员能管理。你的身份可能刚刚变了。",
+  "@adminOffText": {
+    "description": "Below adminOff."
   }
 }

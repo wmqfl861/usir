@@ -81,7 +81,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   }
 
   @override
-  String get adminRejectText => '对方会知道没有通过，以后还可以再申请。';
+  String get adminRejectText => '对方会知道没有通过。没有拉黑的话，以后还可以再申请。';
 
   @override
   String get adminReason => '理由（可以不写）';
@@ -316,4 +316,231 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   @override
   String get adminFilesOfNoneText =>
       '占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。';
+
+  @override
+  String adminMembersRowText(String role) {
+    String _temp0 = intl.Intl.selectLogic(role, {
+      'owner': '任免管理员，禁言，移出和拉黑',
+      'other': '禁言，移出和拉黑',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminMemberManage => '管理';
+
+  @override
+  String get adminMakeAdmin => '设为管理员';
+
+  @override
+  String adminMakeAdminSure(String name) {
+    return '让“$name”当管理员？';
+  }
+
+  @override
+  String get adminMakeAdminText =>
+      '管理员能审核申请、邀请成员，能禁言、移出和拉黑成员，能发群公告，也能删除消息和群文件。社群的设置只有你能改。';
+
+  @override
+  String adminMadeAdmin(String name) {
+    return '“$name”现在是管理员';
+  }
+
+  @override
+  String get adminRevoke => '撤销管理员';
+
+  @override
+  String adminRevokeSure(String name) {
+    return '撤销“$name”的管理员身份？';
+  }
+
+  @override
+  String get adminRevokeText => '对方还是社群的成员，只是不能再管理。';
+
+  @override
+  String adminRevoked(String name) {
+    return '“$name”现在是普通成员';
+  }
+
+  @override
+  String get adminRemove => '移出社群';
+
+  @override
+  String get adminRemoveRowText => '可以同时拉黑，不让对方再进来';
+
+  @override
+  String adminRemoveHeading(String name) {
+    return '把“$name”移出社群';
+  }
+
+  @override
+  String get adminRemoveText =>
+      '对方不再收到以后的消息和文件，已经收到的还在对方手机上。没有拉黑的话，对方还可以按社群的加入方式再加入。';
+
+  @override
+  String get adminRemoveNow => '移出';
+
+  @override
+  String adminRemoved(String name) {
+    return '“$name”已经移出社群';
+  }
+
+  @override
+  String get adminAlsoBan => '同时拉黑';
+
+  @override
+  String get adminAlsoBanText => '解除拉黑之前，对方不能再加入、申请或者被邀请。';
+
+  @override
+  String get adminRemoveAndBan => '移出并拉黑';
+
+  @override
+  String get adminRejectAndBan => '拒绝并拉黑';
+
+  @override
+  String adminBanned(String name) {
+    return '“$name”已经移出并拉黑';
+  }
+
+  @override
+  String get adminRejectedAndBanned => '已拒绝，并且拉黑了。';
+
+  @override
+  String get adminTakeBack => '收回邀请';
+
+  @override
+  String adminTakeBackSure(String name) {
+    return '收回给“$name”的邀请？';
+  }
+
+  @override
+  String get adminTakeBackText => '对方不能再用这次邀请加入。以后可以重新邀请。';
+
+  @override
+  String get adminTakenBack => '邀请已经收回';
+
+  @override
+  String get adminMute => '禁言';
+
+  @override
+  String get adminMuteRowText => '全员禁言，看谁被禁言了';
+
+  @override
+  String adminMuteHowLong(String name) {
+    return '禁言“$name”多久？到时间以前，对方不能在任何频道发言，也不能上传群文件。';
+  }
+
+  @override
+  String get adminMuteAgain => '改禁言的时间';
+
+  @override
+  String get adminUnmute => '解除禁言';
+
+  @override
+  String get adminUnmuted => '已经解除禁言';
+
+  @override
+  String get adminMuteAll => '全员禁言';
+
+  @override
+  String get adminMuteAllText => '只有群主和管理员能发言和上传群文件。';
+
+  @override
+  String get adminMuteAllOn => '全员禁言中';
+
+  @override
+  String adminMutedCount(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '被禁言的成员（$countString）';
+  }
+
+  @override
+  String get adminMutedNone => '没有单独被禁言的成员。要禁言一个人，在成员列表里点开对方。';
+
+  @override
+  String get adminBans => '拉黑名单';
+
+  @override
+  String get adminBansRowText => '不能再加入这个社群的账号';
+
+  @override
+  String get adminBansNone => '没有拉黑任何账号';
+
+  @override
+  String get adminBansText => '解除拉黑以后，对方不会自动回来，要按社群的加入方式再加入。';
+
+  @override
+  String get adminBanReason => '理由';
+
+  @override
+  String get adminBannedBy => '谁拉黑的';
+
+  @override
+  String get adminUnban => '解除拉黑';
+
+  @override
+  String get adminUnbanned => '已经解除拉黑。';
+
+  @override
+  String get adminUnbannedElsewhere => '已经不在名单里了，可能是别的管理员解除的。';
+
+  @override
+  String get adminUnconfirmed =>
+      '改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。';
+
+  @override
+  String adminNotChanged(String part) {
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'settings': '社群的设置没有改成',
+      'admins': '管理员的任免没有生效',
+      'channels': '频道的改动没有生效',
+      'mute': '有一项禁言的改动没有生效',
+      'muteAll': '全员禁言的改动没有生效',
+      'listing': '目录里的资料没有改成',
+      'joinQuestion': '入群问题没有改成',
+      'other': '社群没有解散',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String adminNotChangedWhy(String reason) {
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'insufficientPower': '服务器处理的时候，你已经没有这个权限了。',
+      'invalidMuteTarget': '对方是群主或管理员，不能禁言。',
+      'limitExceeded': '超过了服务器的上限。',
+      'unsupportedChange': '服务器不允许这样改。',
+      'invalidFormat': '服务器认不出这项改动，可能要更新 App。',
+      'other': '服务器没有说明原因。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminErrorUnsupported => '服务器不允许这样改。';
+
+  @override
+  String get adminErrorMuteTarget => '对方现在是群主或管理员，不能禁言。';
+
+  @override
+  String get adminErrorRefused => '服务器没有接受这项改动。';
+
+  @override
+  String adminLimitMuted(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '同时被禁言的人已经有 $maxString 个，到了上限。先解除几个，或者用全员禁言。';
+  }
+
+  @override
+  String get adminOff => '你现在不能管理这个社群';
+
+  @override
+  String get adminOffText => '只有群主和管理员能管理。你的身份可能刚刚变了。';
 }

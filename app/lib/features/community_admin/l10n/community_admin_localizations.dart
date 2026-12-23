@@ -210,7 +210,7 @@ abstract class CommunityAdminLocalizations {
   /// Below adminRejectHeading.
   ///
   /// In zh, this message translates to:
-  /// **'对方会知道没有通过，以后还可以再申请。'**
+  /// **'对方会知道没有通过。没有拉黑的话，以后还可以再申请。'**
   String get adminRejectText;
 
   /// Label of the field for why the user turns down or takes out somebody.
@@ -578,6 +578,336 @@ abstract class CommunityAdminLocalizations {
   /// In zh, this message translates to:
   /// **'占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。'**
   String get adminFilesOfNoneText;
+
+  /// Explains the row on the page adminManage that leads to the members of the community. The role is that of the user.
+  ///
+  /// In zh, this message translates to:
+  /// **'{role, select, owner{任免管理员，禁言，移出和拉黑} other{禁言，移出和拉黑}}'**
+  String adminMembersRowText(String role);
+
+  /// Heading of what the owner and the admins can do to a member, on the page about them.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理'**
+  String get adminMemberManage;
+
+  /// Row on the page about a member, and the button that confirms it.
+  ///
+  /// In zh, this message translates to:
+  /// **'设为管理员'**
+  String get adminMakeAdmin;
+
+  /// Asks the owner before a member becomes an admin.
+  ///
+  /// In zh, this message translates to:
+  /// **'让“{name}”当管理员？'**
+  String adminMakeAdminSure(String name);
+
+  /// Below adminMakeAdminSure.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理员能审核申请、邀请成员，能禁言、移出和拉黑成员，能发群公告，也能删除消息和群文件。社群的设置只有你能改。'**
+  String get adminMakeAdminText;
+
+  /// Shown for a moment after a member became an admin.
+  ///
+  /// In zh, this message translates to:
+  /// **'“{name}”现在是管理员'**
+  String adminMadeAdmin(String name);
+
+  /// Row on the page about an admin, and the button that confirms it.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤销管理员'**
+  String get adminRevoke;
+
+  /// Asks the owner before an admin becomes an ordinary member.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤销“{name}”的管理员身份？'**
+  String adminRevokeSure(String name);
+
+  /// Below adminRevokeSure.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方还是社群的成员，只是不能再管理。'**
+  String get adminRevokeText;
+
+  /// Shown for a moment after an admin became an ordinary member.
+  ///
+  /// In zh, this message translates to:
+  /// **'“{name}”现在是普通成员'**
+  String adminRevoked(String name);
+
+  /// Row on the page about a member.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出社群'**
+  String get adminRemove;
+
+  /// Explains adminRemove in the row.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以同时拉黑，不让对方再进来'**
+  String get adminRemoveRowText;
+
+  /// Heading of the page on which the user removes a member and can give a reason.
+  ///
+  /// In zh, this message translates to:
+  /// **'把“{name}”移出社群'**
+  String adminRemoveHeading(String name);
+
+  /// Below adminRemoveHeading.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方不再收到以后的消息和文件，已经收到的还在对方手机上。没有拉黑的话，对方还可以按社群的加入方式再加入。'**
+  String get adminRemoveText;
+
+  /// Button: removes the member on the page.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出'**
+  String get adminRemoveNow;
+
+  /// Shown for a moment after a member was removed.
+  ///
+  /// In zh, this message translates to:
+  /// **'“{name}”已经移出社群'**
+  String adminRemoved(String name);
+
+  /// Next to a tick, on the page on which the user removes a member or turns an application down.
+  ///
+  /// In zh, this message translates to:
+  /// **'同时拉黑'**
+  String get adminAlsoBan;
+
+  /// Below adminAlsoBan.
+  ///
+  /// In zh, this message translates to:
+  /// **'解除拉黑之前，对方不能再加入、申请或者被邀请。'**
+  String get adminAlsoBanText;
+
+  /// Button in place of adminRemoveNow once adminAlsoBan is ticked.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出并拉黑'**
+  String get adminRemoveAndBan;
+
+  /// Button in place of adminReject once adminAlsoBan is ticked.
+  ///
+  /// In zh, this message translates to:
+  /// **'拒绝并拉黑'**
+  String get adminRejectAndBan;
+
+  /// Shown for a moment after a member was removed and banned.
+  ///
+  /// In zh, this message translates to:
+  /// **'“{name}”已经移出并拉黑'**
+  String adminBanned(String name);
+
+  /// On an application after the user turned it down and banned the applicant.
+  ///
+  /// In zh, this message translates to:
+  /// **'已拒绝，并且拉黑了。'**
+  String get adminRejectedAndBanned;
+
+  /// Row on the page about somebody who has not accepted yet, and the button that confirms it.
+  ///
+  /// In zh, this message translates to:
+  /// **'收回邀请'**
+  String get adminTakeBack;
+
+  /// Asks the user before an invitation is taken back.
+  ///
+  /// In zh, this message translates to:
+  /// **'收回给“{name}”的邀请？'**
+  String adminTakeBackSure(String name);
+
+  /// Below adminTakeBackSure.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方不能再用这次邀请加入。以后可以重新邀请。'**
+  String get adminTakeBackText;
+
+  /// Shown for a moment after an invitation was taken back.
+  ///
+  /// In zh, this message translates to:
+  /// **'邀请已经收回'**
+  String get adminTakenBack;
+
+  /// Row on the page about a member: opens the choice for how long. Also the title of the page about muting, and the row that opens it.
+  ///
+  /// In zh, this message translates to:
+  /// **'禁言'**
+  String get adminMute;
+
+  /// Explains adminMute in the row on the page adminManage.
+  ///
+  /// In zh, this message translates to:
+  /// **'全员禁言，看谁被禁言了'**
+  String get adminMuteRowText;
+
+  /// Above the choices of 10 minutes to 30 days.
+  ///
+  /// In zh, this message translates to:
+  /// **'禁言“{name}”多久？到时间以前，对方不能在任何频道发言，也不能上传群文件。'**
+  String adminMuteHowLong(String name);
+
+  /// Row on the page about a member who is muted: opens the choice for how long, from now on.
+  ///
+  /// In zh, this message translates to:
+  /// **'改禁言的时间'**
+  String get adminMuteAgain;
+
+  /// Row on the page about a member who is muted.
+  ///
+  /// In zh, this message translates to:
+  /// **'解除禁言'**
+  String get adminUnmute;
+
+  /// Shown for a moment after a member was unmuted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经解除禁言'**
+  String get adminUnmuted;
+
+  /// A switch on the page adminMute.
+  ///
+  /// In zh, this message translates to:
+  /// **'全员禁言'**
+  String get adminMuteAll;
+
+  /// Explains adminMuteAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员能发言和上传群文件。'**
+  String get adminMuteAllText;
+
+  /// On the row adminMute while everyone is muted.
+  ///
+  /// In zh, this message translates to:
+  /// **'全员禁言中'**
+  String get adminMuteAllOn;
+
+  /// Heading of the members who are muted, on the page adminMute.
+  ///
+  /// In zh, this message translates to:
+  /// **'被禁言的成员（{count}）'**
+  String adminMutedCount(int count);
+
+  /// On the page adminMute when nobody is muted by name.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有单独被禁言的成员。要禁言一个人，在成员列表里点开对方。'**
+  String get adminMutedNone;
+
+  /// Title of the page with the accounts that are banned from the community, and the row that opens it.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑名单'**
+  String get adminBans;
+
+  /// Explains adminBans in the row.
+  ///
+  /// In zh, this message translates to:
+  /// **'不能再加入这个社群的账号'**
+  String get adminBansRowText;
+
+  /// Shown instead of the list of banned accounts when it is empty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有拉黑任何账号'**
+  String get adminBansNone;
+
+  /// Above the list of banned accounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'解除拉黑以后，对方不会自动回来，要按社群的加入方式再加入。'**
+  String get adminBansText;
+
+  /// Heading of the reason that was given for a ban.
+  ///
+  /// In zh, this message translates to:
+  /// **'理由'**
+  String get adminBanReason;
+
+  /// Heading of who banned the account: an admin’s name or account, or the operator of the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'谁拉黑的'**
+  String get adminBannedBy;
+
+  /// Button on a banned account.
+  ///
+  /// In zh, this message translates to:
+  /// **'解除拉黑'**
+  String get adminUnban;
+
+  /// On an account after the user lifted the ban.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经解除拉黑。'**
+  String get adminUnbanned;
+
+  /// On an account that went off the list while the page was open.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经不在名单里了，可能是别的管理员解除的。'**
+  String get adminUnbannedElsewhere;
+
+  /// Below something that the owner or an admin has just changed, when there was no answer within 20 seconds.
+  ///
+  /// In zh, this message translates to:
+  /// **'改动已经发给社群所在的服务器，它还没有确认，所以现在还没有生效。确认以后这里会自己更新，不用等在这一页。'**
+  String get adminUnconfirmed;
+
+  /// Title of a notice: the server rejected a change after the app had stopped waiting for it.
+  ///
+  /// In zh, this message translates to:
+  /// **'{part, select, settings{社群的设置没有改成} admins{管理员的任免没有生效} channels{频道的改动没有生效} mute{有一项禁言的改动没有生效} muteAll{全员禁言的改动没有生效} listing{目录里的资料没有改成} joinQuestion{入群问题没有改成} other{社群没有解散}}'**
+  String adminNotChanged(String part);
+
+  /// Below adminNotChanged: the reason that the server gave.
+  ///
+  /// In zh, this message translates to:
+  /// **'{reason, select, insufficientPower{服务器处理的时候，你已经没有这个权限了。} invalidMuteTarget{对方是群主或管理员，不能禁言。} limitExceeded{超过了服务器的上限。} unsupportedChange{服务器不允许这样改。} invalidFormat{服务器认不出这项改动，可能要更新 App。} other{服务器没有说明原因。}}'**
+  String adminNotChangedWhy(String reason);
+
+  /// Error below something that the owner wanted to change.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器不允许这样改。'**
+  String get adminErrorUnsupported;
+
+  /// Error after muting somebody.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方现在是群主或管理员，不能禁言。'**
+  String get adminErrorMuteTarget;
+
+  /// Error below something that the owner or an admin wanted to change.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器没有接受这项改动。'**
+  String get adminErrorRefused;
+
+  /// Error after muting somebody.
+  ///
+  /// In zh, this message translates to:
+  /// **'同时被禁言的人已经有 {max} 个，到了上限。先解除几个，或者用全员禁言。'**
+  String adminLimitMuted(int max);
+
+  /// On a page for managing a community, for somebody who is no longer the owner or an admin.
+  ///
+  /// In zh, this message translates to:
+  /// **'你现在不能管理这个社群'**
+  String get adminOff;
+
+  /// Below adminOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员能管理。你的身份可能刚刚变了。'**
+  String get adminOffText;
 }
 
 class _CommunityAdminLocalizationsDelegate
