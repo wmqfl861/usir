@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use usir_community::{DirectContacts, Registered as Known};
@@ -74,6 +75,9 @@ pub(super) struct AtWork {
     not_now: Arc<Notify>,
     turn: Turn,
     others: JoinSet<()>,
+    /// Ends once the direct chats have saved what the last sync brought, or
+    /// have ended.
+    chats_saved: Option<BoxFuture<'static, ()>>,
     identity: Outbox,
     communities: Outbox,
     connected: Arc<Notify>,
@@ -180,6 +184,7 @@ impl AtWork {
             not_now,
             turn,
             others,
+            chats_saved: None,
             identity: to_identity,
             communities: to_communities,
             connected,
@@ -203,7 +208,7 @@ impl AtWork {
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
         // They have got theirs from the device itself.
-        self.modules.chats.synced();
+        self.chats_saved = Some(self.modules.chats.synced().map(drop).boxed());
         let items: Arc<[SyncItem]> = items.into();
         self.identity.send(items.clone());
         self.communities.send(items);
@@ -227,6 +232,10 @@ impl AtWork {
         self.identity.settled().await;
         if self.turn.has_come() {
             self.communities.settled().await;
+            if let Some(saved) = &mut self.chats_saved {
+                saved.await;
+                self.chats_saved = None;
+            }
         }
     }
 
