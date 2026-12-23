@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import 'l10n/account_localizations.dart';
+import 'login_draft.dart';
+
+/// The field for the invite code, on the pages of every way to sign up at a
+/// server that asks for one.
+class InviteCodeField extends StatelessWidget {
+  const InviteCodeField({
+    super.key,
+    required this.draft,
+    this.enabled = true,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  /// The login that keeps the code.
+  final LoginDraft draft;
+
+  /// Whether it can be changed now.
+  final bool enabled;
+
+  /// Called on every change.
+  final VoidCallback? onChanged;
+
+  /// Goes on when the user is done; without it the key on the keyboard only
+  /// puts it away.
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = AccountLocalizations.of(context);
+    return TextField(
+      key: const Key('login.inviteCode'),
+      controller: draft.inviteCode,
+      enabled: enabled,
+      autocorrect: false,
+      enableSuggestions: false,
+      textInputAction: TextInputAction.done,
+      decoration: InputDecoration(
+        labelText: texts.accountInviteLabel,
+        helperText: texts.accountInviteHelper(draft.server.serverName),
+        helperMaxLines: 4,
+      ),
+      onChanged: (_) => onChanged?.call(),
+      onSubmitted: (_) => onSubmitted?.call(),
+    );
+  }
+}

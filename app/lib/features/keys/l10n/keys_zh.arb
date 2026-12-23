@@ -1,0 +1,302 @@
+{
+  "@@locale": "zh",
+  "keysHeading": "密钥身份",
+  "@keysHeading": {
+    "description": "Heading of the page where the user chooses between a new key identity and one they have."
+  },
+  "keysIntro": "不用邮箱，也不用手机号。这台手机会生成一把密钥，谁拿着它，谁就是这个账号。",
+  "@keysIntro": {
+    "description": "Under the heading of the page about key identities."
+  },
+  "keysNew": "新建密钥身份",
+  "@keysNew": {
+    "description": "Button that starts a new account with a key identity."
+  },
+  "keysLogIn": "登录已有的密钥身份",
+  "@keysLogIn": {
+    "description": "Button that leads to logging in to an account with a key identity."
+  },
+  "keysNoNew": "这台服务器现在不接受新的密钥身份，只能登录已有的。",
+  "@keysNoNew": {
+    "description": "Shown instead of the button for a new account when the server takes none with a key."
+  },
+  "keysRisksHeading": "先确认三件事",
+  "@keysRisksHeading": {
+    "description": "Heading of the page with the three risks of a key identity."
+  },
+  "keysRisksIntro": "密钥身份没有“忘记密码”。请逐条看清楚，打上勾再继续。",
+  "@keysRisksIntro": {
+    "description": "Under the heading of the page with the three risks."
+  },
+  "keysRiskServer": "服务器不保存任何能找回账号的东西。",
+  "@keysRiskServer": {
+    "description": "The first risk, which the user ticks."
+  },
+  "keysRiskBackup": "手机丢了，或者卸载了 App，又没有备份，账号和聊天记录就都找不回来了。",
+  "@keysRiskBackup": {
+    "description": "The second risk, which the user ticks."
+  },
+  "keysRiskMakers": "做这个 App 的人也没有办法替你恢复。",
+  "@keysRiskMakers": {
+    "description": "The third risk, which the user ticks."
+  },
+  "keysCreate": "都清楚了，生成密钥",
+  "@keysCreate": {
+    "description": "Button that makes the key, once the three risks are ticked."
+  },
+  "keysBackupHeading": "备份密钥",
+  "@keysBackupHeading": {
+    "description": "Heading of the page that starts the backup of the key."
+  },
+  "keysBackupIntro": "备份好并且核对过，才能开始使用。",
+  "@keysBackupIntro": {
+    "description": "Under the heading of the page that starts the backup of the key."
+  },
+  "keysBackupRiskTitle": "谁拿到备份，谁就是你",
+  "@keysBackupRiskTitle": {
+    "description": "Title of the warning about whoever gets hold of the backup."
+  },
+  "keysBackupRisk": "拿到备份的人能接管这个账号，以后再更换密钥也收不回来。他还能到别的服务器上注册出同样的身份，没见过你新密钥的联系人分辨不出来。",
+  "@keysBackupRisk": {
+    "description": "The warning about whoever gets hold of the backup."
+  },
+  "keysBackupWords": "抄下 12 个助记词",
+  "@keysBackupWords": {
+    "description": "Button that shows the 12 words of the key."
+  },
+  "keysWordsHeading": "按顺序抄下这 12 个词",
+  "@keysWordsHeading": {
+    "description": "Heading of the page with the 12 words."
+  },
+  "keysWordsIntro": "抄在纸上，收在别人看不到的地方。不要截屏或者拍照，也不要发给任何人。",
+  "@keysWordsIntro": {
+    "description": "Under the heading of the page with the 12 words."
+  },
+  "keysWordsWrong": "刚才有词对不上。请拿着抄下的词和这里逐个比一遍，把抄错的改过来。下次核对会问别的位置。",
+  "@keysWordsWrong": {
+    "description": "On the page with the 12 words after the user filled in a wrong one."
+  },
+  "keysWordsDone": "抄好了，去核对",
+  "@keysWordsDone": {
+    "description": "Button on the page with the 12 words that leads to checking them."
+  },
+  "keysWordsToEnglish": "换成英文词",
+  "@keysWordsToEnglish": {
+    "description": "Button that changes the 12 words from Chinese to English ones."
+  },
+  "keysWordsToChinese": "换成中文词",
+  "@keysWordsToChinese": {
+    "description": "Button that changes the 12 words from English to Chinese ones."
+  },
+  "keysWordsChangeTitle": "换一种语言的词？",
+  "@keysWordsChangeTitle": {
+    "description": "Title of the question before the language of the 12 words changes."
+  },
+  "keysWordsChangeText": "会重新生成一把密钥，已经抄下的词就作废了，要重新抄。",
+  "@keysWordsChangeText": {
+    "description": "What changing the language of the 12 words means."
+  },
+  "keysWordsChange": "重新生成",
+  "@keysWordsChange": {
+    "description": "Confirms changing the language of the 12 words."
+  },
+  "keysQuizHeading": "核对抄下的词",
+  "@keysQuizHeading": {
+    "description": "Heading of the page that asks for three of the 12 words."
+  },
+  "keysQuizIntro": "看着你抄的那张纸，填出这几个位置的词。",
+  "@keysQuizIntro": {
+    "description": "Under the heading of the page that asks for three of the 12 words."
+  },
+  "keysQuizWord": "第 {number} 个词",
+  "@keysQuizWord": {
+    "description": "Label of a field for one of the 12 words, by its place.",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "keysQuizCheck": "核对",
+  "@keysQuizCheck": {
+    "description": "Button that compares the three words."
+  },
+  "keysRegisterHeading": "备份没有问题",
+  "@keysRegisterHeading": {
+    "description": "Heading of the page that registers the account, once the backup has been checked."
+  },
+  "keysRegisterIntro": "最后一步：在 {server} 上注册这个账号。",
+  "@keysRegisterIntro": {
+    "description": "Under the heading of the page that registers the account.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "keysRegisterKeep": "备份要一直留着。换手机，或者重新安装 App 以后，都要用它登录。",
+  "@keysRegisterKeep": {
+    "description": "Reminds the user to keep the backup, on the page that registers the account."
+  },
+  "keysRegister": "注册",
+  "@keysRegister": {
+    "description": "Button that registers the account."
+  },
+  "keysWaitingTitle": "有一个密钥身份还没有注册完",
+  "@keysWaitingTitle": {
+    "description": "On the first page, title of the card about a key identity that was made and not registered."
+  },
+  "keysWaitingText": "密钥已经生成，在这台手机里，要注册到 {server}。",
+  "@keysWaitingText": {
+    "description": "On the first page, about a key identity that was made and not registered.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "keysWaitingGo": "接着做",
+  "@keysWaitingGo": {
+    "description": "Goes on with the key identity that is not registered yet."
+  },
+  "keysWaitingDrop": "丢掉",
+  "@keysWaitingDrop": {
+    "description": "Deletes a key that is not registered or cannot be read."
+  },
+  "keysDropTitle": "丢掉这把密钥？",
+  "@keysDropTitle": {
+    "description": "Title of the question before a key that is not registered is deleted."
+  },
+  "keysDropText": "账号没有注册成功的话，已经抄下的词也就没有用了。",
+  "@keysDropText": {
+    "description": "What deleting a key that is not registered means."
+  },
+  "keysUnreadableTitle": "手机里有一把读不出来的密钥",
+  "@keysUnreadableTitle": {
+    "description": "On the first page, title of the card about a key that cannot be read."
+  },
+  "keysUnreadableText": "谁也用不了它了。要在这台手机上用密钥身份，先丢掉它；有它的备份的话，之后可以用备份登录。",
+  "@keysUnreadableText": {
+    "description": "On the first page, about a key that cannot be read."
+  },
+  "keysUnreadableDropText": "读不出来的密钥留着也没有用。没有备份的话，那个账号就找不回来了。",
+  "@keysUnreadableDropText": {
+    "description": "What deleting a key that cannot be read means."
+  },
+  "keysNewer": "更新版本的 App 在这台手机上留下了一把密钥，这个版本用不了它。要用密钥身份，请先更新 App。",
+  "@keysNewer": {
+    "description": "On the first page, about a key that a newer version of the app has made."
+  },
+  "keysLogInHeading": "输入你的 12 个助记词",
+  "@keysLogInHeading": {
+    "description": "Heading of the page for logging in with the 12 words."
+  },
+  "keysLogInIntro": "照抄下的顺序输入。中文词之间可以不加空格。",
+  "@keysLogInIntro": {
+    "description": "Under the heading of the page for logging in with the 12 words."
+  },
+  "keysWallet": "只输入这个 App 给你的词，不要输入加密货币钱包的助记词。它们看起来一样，但是输进来以后，会留在这台手机和它的备份里。",
+  "@keysWallet": {
+    "description": "Warns against the words of a wallet for cryptocurrency, where the user types 12 words."
+  },
+  "keysWordsLabel": "12 个词",
+  "@keysWordsLabel": {
+    "description": "Label of the field for the 12 words."
+  },
+  "keysWordsCount": "已输入 {count} 个，共 12 个",
+  "@keysWordsCount": {
+    "description": "Under the field for the 12 words: how many the user has typed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keysWordUnknown": "词表里没有“{word}”，请检查",
+  "@keysWordUnknown": {
+    "description": "Under the field for the 12 words: one of them is not in the list.",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "keysWordsTooMany": "一共只有 12 个词，现在有 {count} 个",
+  "@keysWordsTooMany": {
+    "description": "Under the field for the 12 words: there are more than 12.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keysWordsChecksum": "这 12 个词对不上：有一个抄错了，或者顺序不对",
+  "@keysWordsChecksum": {
+    "description": "Under the field for the 12 words: they do not belong together."
+  },
+  "keysErrorNotRegistered": "{server} 上没有这些词的账号。请核对每个词和它们的顺序，再想一想是不是在别的服务器上注册的。",
+  "@keysErrorNotRegistered": {
+    "description": "Error when no account on the server has the key of the 12 words.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "keysErrorSuperseded": "这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。",
+  "@keysErrorSuperseded": {
+    "description": "Error when the account has replaced the key."
+  },
+  "keysErrorClock": "手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。",
+  "@keysErrorClock": {
+    "description": "Error when the clock of the phone is wrong."
+  },
+  "keysErrorDeleted": "这个账号已经注销。它的密钥以后也不能再注册。",
+  "@keysErrorDeleted": {
+    "description": "Error when the account of the key was deleted."
+  },
+  "keysErrorNoNew": "这台服务器现在不接受新的密钥身份。密钥还在这台手机里，可以以后再来注册。",
+  "@keysErrorNoNew": {
+    "description": "Error when the server takes no new accounts with a key."
+  },
+  "keysErrorDisabled": "这台服务器不再接受用密钥身份登录。",
+  "@keysErrorDisabled": {
+    "description": "Error when the server does not let anybody log in with a key."
+  },
+  "keysErrorInviteRequired": "在这台服务器上注册新账号要邀请码，请填上。",
+  "@keysErrorInviteRequired": {
+    "description": "Error when a new account with a key needs an invite code."
+  },
+  "keysErrorInviteInvalid": "这个邀请码用不了：写错了，过期了，或者已经用完。请向运营者再要一个。",
+  "@keysErrorInviteInvalid": {
+    "description": "Error when the invite code for a new account with a key is not good."
+  },
+  "keysErrorWaiting": "手机里还有一个没有注册完的密钥身份。请回到第一页，接着做，或者丢掉它。",
+  "@keysErrorWaiting": {
+    "description": "Error when a key that is not registered yet stands in the way."
+  },
+  "keysArchiveTitle": "账号的密钥还在这台手机上",
+  "@keysArchiveTitle": {
+    "description": "Title of a card on the page about a message history that cannot be opened: the account is a key identity, and its key is still on this phone"
+  },
+  "keysArchiveText": "直接用它登录，账号还是原来的。登录以后，手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。",
+  "@keysArchiveText": {
+    "description": "The text of that card, above the button to log in with the key"
+  },
+  "keysArchiveLogIn": "用手机上的密钥登录",
+  "@keysArchiveLogIn": {
+    "description": "Button: logs in with the key that is on this phone"
+  },
+  "keysArchiveStartOver": "手机上的密钥也会一起删掉。没有 12 个词，也没有密钥文件的话，这个账号就找不回来了。",
+  "@keysArchiveStartOver": {
+    "description": "In the question before the user deletes everything on a phone that still has the key of their key identity"
+  },
+  "keysErrorStoredSuperseded": "这个账号换过密钥，手机上的这一把已经作废，要用换密钥时做的新备份登录。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。",
+  "@keysErrorStoredSuperseded": {
+    "description": "Error when logging in with the key on this phone: the account has another key by now"
+  },
+  "keysErrorStoredUnreadable": "手机上的密钥也坏了，用不了。请用 12 个词或者密钥文件登录。",
+  "@keysErrorStoredUnreadable": {
+    "description": "Error when logging in with the key on this phone: it is damaged"
+  }
+}

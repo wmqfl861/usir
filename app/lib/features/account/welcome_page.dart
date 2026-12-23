@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../shell/core_scope.dart';
@@ -11,6 +12,11 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../../shell/website.dart';
 import '../common/common.dart';
+import '../keys/key_backup_page.dart';
+import '../keys/key_page.dart';
+import '../keys/key_register_page.dart';
+import '../keys/key_risks_page.dart';
+import '../keys/waiting_key.dart';
 import 'address_page.dart';
 import 'announcements_page.dart';
 import 'l10n/account_localizations.dart';
@@ -42,6 +48,7 @@ class _WelcomePageState extends State<WelcomePage> {
   final _inviteCode = TextEditingController();
   ServerInfo? _server;
   String _name = UsirConstants.officialServerName;
+  WaitingKey? _waitingKey;
 
   @override
   void initState() {
@@ -50,8 +57,15 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _waitingKey ??= WaitingKey(CoreScope.of(context).auth());
+  }
+
+  @override
   void dispose() {
     _lookUp.dispose();
+    _waitingKey?.dispose();
     super.dispose();
   }
 
@@ -69,22 +83,48 @@ class _WelcomePageState extends State<WelcomePage> {
       context,
       ServerPage(current: _name),
     );
-    if (chosen == null || !mounted) return;
+    if (chosen != null && mounted) _use(chosen);
+  }
+
+  void _use(ServerInfo server) {
     _lookUp.clear();
     setState(() {
-      if (chosen.serverName != _name) _inviteCode.clear();
-      _name = chosen.serverName;
-      _server = chosen;
+      if (server.serverName != _name) _inviteCode.clear();
+      _name = server.serverName;
+      _server = server;
     });
   }
 
-  void _continueWith(LoginMethod method) {
-    final draft = LoginDraft(
-      server: _server!,
-      inviteCode: _inviteCode,
-      onLoggedIn: widget.onLoggedIn,
+  LoginDraft get _draft => LoginDraft(
+    server: _server!,
+    inviteCode: _inviteCode,
+    onLoggedIn: widget.onLoggedIn,
+  );
+
+  Future<void> _continueWith(LoginMethod method) async {
+    if (method != LoginMethod.key) {
+      await openPage<void>(context, AddressPage(draft: _draft, method: method));
+      return;
+    }
+    await openPage<void>(context, KeyPage(draft: _draft));
+    await _waitingKey?.look();
+  }
+
+  /// Goes on with a key that was made here and is not registered yet, on
+  /// the server that it is for.
+  Future<void> _continueWithWaitingKey(NewKey key) async {
+    final auth = CoreScope.of(context).auth();
+    final server = await auth.serverInfo(server: key.serverName());
+    final backedUp = await key.backedUp();
+    if (!mounted) return;
+    _use(server);
+    await openPage<void>(
+      context,
+      backedUp
+          ? KeyRegisterPage(draft: _draft)
+          : KeyBackupPage(setup: newAccountSetup(auth, _draft, key)),
     );
-    openPage<void>(context, AddressPage(draft: draft, method: method));
+    await _waitingKey?.look();
   }
 
   @override
@@ -112,23 +152,39 @@ class _WelcomePageState extends State<WelcomePage> {
                         ),
                         const SizedBox(height: Gaps.l),
                       ],
-                      _ServerSection(
-                        name: _name,
-                        server: server,
-                        onChoose: _chooseServer,
+                      ListenableBuilder(
+                        listenable: Listenable.merge([_lookUp, _waitingKey]),
+                        builder: (context, _) => Column(
+                          spacing: Gaps.l,
+                          children: [
+                            if (_waitingKey case final waiting?
+                                when waiting.isThere)
+                              WaitingKeyCard(
+                                waiting: waiting,
+                                onContinue: _continueWithWaitingKey,
+                              ),
+                            _ServerSection(
+                              name: _name,
+                              server: server,
+                              onChoose: _chooseServer,
+                            ),
+                            if (server == null)
+                              _Waiting(
+                                name: _name,
+                                action: _lookUp,
+                                onRetry: _load,
+                              )
+                            else
+                              _Ways(
+                                server: server,
+                                // Nothing else can be done with a key as long
+                                // as one waits.
+                                withKey: !(_waitingKey?.isThere ?? false),
+                                onChosen: _continueWith,
+                              ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: Gaps.l),
-                      if (server == null)
-                        ListenableBuilder(
-                          listenable: _lookUp,
-                          builder: (context, _) => _Waiting(
-                            name: _name,
-                            action: _lookUp,
-                            onRetry: _load,
-                          ),
-                        )
-                      else
-                        _Ways(server: server, onChosen: _continueWith),
                     ],
                   ),
                 ),
@@ -246,20 +302,32 @@ class _Waiting extends StatelessWidget {
 
 /// The ways that the server offers, and what goes with them.
 class _Ways extends StatelessWidget {
-  const _Ways({required this.server, required this.onChosen});
+  const _Ways({
+    required this.server,
+    required this.withKey,
+    required this.onChosen,
+  });
 
   final ServerInfo server;
+
+  /// Whether to offer the key identity, where [server] does.
+  final bool withKey;
+
   final ValueChanged<LoginMethod> onChosen;
 
   /// The ways that have pages, in the order of the buttons.
-  static const _order = [LoginMethod.email, LoginMethod.phone];
+  static const _order = [LoginMethod.email, LoginMethod.phone, LoginMethod.key];
 
   @override
   Widget build(BuildContext context) {
     final texts = AccountLocalizations.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!
         .copyWith(color: UsirColors.of(context).muted);
-    final ways = _order.where(server.loginMethods.contains).toList();
+    final ways = [
+      for (final way in _order)
+        if (server.loginMethods.contains(way))
+          if (way != LoginMethod.key || withKey) way,
+    ];
     final loginOnly = ways.where((way) => !server.signUpMethods.contains(way));
     return Column(
       spacing: Gaps.s,
@@ -278,6 +346,7 @@ class _Ways extends StatelessWidget {
             label: switch (way) {
               LoginMethod.email => texts.accountWithEmail,
               LoginMethod.phone => texts.accountWithPhone,
+              LoginMethod.key => texts.accountWithKey,
               _ => loginMethodName(context, way),
             },
             onPressed: () => onChosen(way),

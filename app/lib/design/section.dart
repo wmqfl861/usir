@@ -242,6 +242,50 @@ class ChoiceRow extends StatelessWidget {
   }
 }
 
+/// A row of a [Section] that the user ticks, such as something they have to
+/// have read; a tap anywhere on it does.
+class CheckRow extends StatelessWidget {
+  const CheckRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  /// What the tick stands for.
+  final String title;
+
+  /// An explanation below the title.
+  final String? subtitle;
+
+  /// Whether it is ticked.
+  final bool value;
+
+  /// Takes the new value; without it the row cannot be changed now.
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final onChanged = this.onChanged;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged(!value),
+        child: _RowFrame(
+          leading: Checkbox(
+            value: value,
+            onChanged: onChanged == null
+                ? null
+                : (ticked) => onChanged(ticked ?? false),
+          ),
+          trailing: const [],
+          child: _TitleAndSubtitle(title: title, subtitle: subtitle),
+        ),
+      ),
+    );
+  }
+}
+
 /// The layout that every row shares.
 class _RowFrame extends StatelessWidget {
   const _RowFrame({

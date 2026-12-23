@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:flutter/widgets.dart';
+
+import '../../core_api/generated/api/error.dart';
+import '../../generated/usir_error_codes.g.dart';
+import '../common/common.dart';
+import 'l10n/keys_localizations.dart';
+
+/// The error codes of the core library about key identities
+/// (`core/usir-ffi/src/api/security.rs`); those of the server are in
+/// `UsirErrorCodes`.
+abstract final class KeyErrorCodes {
+  /// A key that is not registered yet waits on this phone.
+  static const waiting = 'USIR_SECURITY_KEY_IDENTITY_EXISTS';
+
+  /// The key on this phone cannot be read.
+  static const unreadable = 'USIR_SECURITY_KEY_IDENTITY_UNREADABLE';
+
+  /// A newer version of the app made the key on this phone.
+  static const newer = 'USIR_SECURITY_KEY_IDENTITY_NEWER';
+
+  /// The clock of this phone is wrong.
+  static const clockWrong = 'USIR_SECURITY_CLOCK_WRONG';
+
+  /// The account was deleted.
+  static const deactivated = 'M_USER_DEACTIVATED';
+}
+
+/// What to tell the user when something about a key identity on [server]
+/// failed. [registers] says that it was about a new account.
+String keyErrorText(
+  BuildContext context,
+  UsirError error, {
+  required String? server,
+  bool registers = false,
+}) {
+  final texts = KeysLocalizations.of(context);
+  return switch (error.code) {
+    UsirErrorCodes.authKeyNotRegistered when server != null =>
+      texts.keysErrorNotRegistered(server),
+    UsirErrorCodes.authKeySuperseded => texts.keysErrorSuperseded,
+    UsirErrorCodes.authMethodDisabled =>
+      registers ? texts.keysErrorNoNew : texts.keysErrorDisabled,
+    UsirErrorCodes.authInviteCodeRequired => texts.keysErrorInviteRequired,
+    UsirErrorCodes.authInviteCodeInvalid => texts.keysErrorInviteInvalid,
+    KeyErrorCodes.clockWrong => texts.keysErrorClock,
+    KeyErrorCodes.waiting => texts.keysErrorWaiting,
+    KeyErrorCodes.newer => texts.keysNewer,
+    KeyErrorCodes.deactivated => texts.keysErrorDeleted,
+    _ => errorText(context, error),
+  };
+}
+
+/// The same for logging in with the key that is on this phone already
+/// (`AuthApi.logInAgainWithKey`).
+String storedKeyErrorText(BuildContext context, UsirError error) {
+  final texts = KeysLocalizations.of(context);
+  return switch (error.code) {
+    UsirErrorCodes.authKeySuperseded => texts.keysErrorStoredSuperseded,
+    KeyErrorCodes.unreadable => texts.keysErrorStoredUnreadable,
+    _ => keyErrorText(context, error, server: null),
+  };
+}

@@ -22,6 +22,14 @@ Future<T?> replacePage<T>(BuildContext context, Widget page) => Navigator.of(
   context,
 ).pushReplacement<T, void>(MaterialPageRoute<T>(builder: (context) => page));
 
+/// Opens [page] in place of every page above the first: the ones before it
+/// are over, and going back leads to the first page.
+Future<T?> openOverFirstPage<T>(BuildContext context, Widget page) =>
+    Navigator.of(context).pushAndRemoveUntil<T>(
+      MaterialPageRoute<T>(builder: (context) => page),
+      (route) => route.isFirst,
+    );
+
 /// Closes the current page, or the dialog on top of it, with [result].
 void closePage<T>(BuildContext context, [T? result]) =>
     Navigator.of(context).pop<T>(result);

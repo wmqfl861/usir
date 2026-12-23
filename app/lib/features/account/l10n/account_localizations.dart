@@ -716,6 +716,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'开始使用'**
   String get accountNewGo;
+
+  /// Button on the first page that signs up or logs in with a key identity.
+  ///
+  /// In zh, this message translates to:
+  /// **'用密钥身份继续'**
+  String get accountWithKey;
 }
 
 class _AccountLocalizationsDelegate

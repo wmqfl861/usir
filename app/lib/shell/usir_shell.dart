@@ -8,6 +8,7 @@ import '../features/account/l10n/account_localizations.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
 import '../features/conversation/l10n/conversation_localizations.dart';
+import '../features/keys/l10n/keys_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import 'core_scope.dart';
@@ -104,6 +105,7 @@ class UsirFrame extends StatelessWidget {
     ...GlobalMaterialLocalizations.delegates,
     CommonLocalizations.delegate,
     AccountLocalizations.delegate,
+    KeysLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
     ConversationLocalizations.delegate,
