@@ -191,14 +191,7 @@ impl Link {
     /// Whether to answer an offer of the peer that is valid until `expires`,
     /// rather than wait for the answer to this phone's own.
     pub fn yields(&self, expires: Timestamp, now: Timestamp) -> bool {
-        let waits = matches!(
-            self.way,
-            Way::Attempt {
-                ours: true,
-                answered: false,
-                ..
-            }
-        );
+        let waits = matches!(self.way, Way::Attempt { answered: false, .. });
         // An old one waited for this phone; its sender has given up on it.
         !waits || (!self.first && now <= expires)
     }

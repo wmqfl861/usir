@@ -616,7 +616,7 @@ impl Core {
 
     /// Whether a signal is about a chat that the user wants, and from its
     /// peer. What comes of an attempt is up to the connector.
-    pub fn heeds(&self, signal: &IncomingSignal) -> bool {
+    fn heeds(&self, signal: &IncomingSignal) -> bool {
         let chat = self.chats.get(&Chat::id_of(&signal.signal.room_id));
         let is_theirs = |chat: &Chat| chat.peer == signal.sender && (chat.state.is_wanted() || chat.accepted);
         chat.is_some_and(is_theirs)
@@ -628,11 +628,10 @@ impl Core {
         self.take_signal(signal, self.now()).await;
     }
 
-    /// Takes in a signal that came at `at`.
+    /// Takes in a signal that came at `at`. This phone may have looked for
+    /// its sender since, and the user may have ended the chat.
     pub async fn take_signal(&mut self, mut signal: IncomingSignal, at: Timestamp) {
         let id = Chat::id_of(&signal.signal.room_id);
-        // While this phone looked for the sender the user may have ended the
-        // chat.
         if !self.heeds(&signal) {
             return;
         }

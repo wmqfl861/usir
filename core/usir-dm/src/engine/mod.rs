@@ -598,7 +598,6 @@ impl Runner {
         loop {
             match self.next().await {
                 Input::Item(item) if !self.core.concerns(&item) => {}
-                Input::Signal(signal) if !self.core.heeds(&signal) => {}
                 Input::Channel(None) => {}
                 input => return input,
             }
