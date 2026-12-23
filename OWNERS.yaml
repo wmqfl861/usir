@@ -147,9 +147,15 @@ paths:
   - pattern: contracts/formats/android-release*
     owner: wp9
     consumers: [wp10]
+  - pattern: contracts/formats/server-release*
+    owner: wp1
+    consumers: [wp0, wp10]
   - pattern: contracts/testvectors/
     owner: wp4
     consumers: [wp1, wp3, wp10]
+  - pattern: contracts/testvectors/server-release/
+    owner: wp1
+    consumers: [wp0]
   - pattern: contracts/testvectors/p2p/
     owner: wp5
     consumers: [wp4]
@@ -166,6 +172,10 @@ paths:
   # that defines more formats keeps its reference implementation and case lists
   # in tools/testvectors/<wpN>/ (generate.py picks up its generators.py) and its
   # independent checks in tools/tests/test_testvectors_<wpN>.py.
+  - pattern: tools/testvectors/wp1/
+    owner: wp1
+  - pattern: tools/tests/test_testvectors_wp1.py
+    owner: wp1
   - pattern: tools/testvectors/wp4/
     owner: wp4
   - pattern: tools/tests/test_testvectors_wp4.py

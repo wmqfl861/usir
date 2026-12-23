@@ -1,6 +1,6 @@
 # 测试向量
 
-跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，举报证据的样例（`report/`）归 WP10，错误应答的样例（`errors/`）归 WP0。
+跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，举报证据的样例（`report/`）归 WP10，服务器版本清单的样例（`server-release/`）归 WP1，错误应答的样例（`errors/`）归 WP0。
 
 | 文件 | 内容 | 格式说明 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |
 | `report/attachments.json` | 被举报的消息指着哪些文件：每个位置、每种写法，包括不算地址的（WP10） | [admin-governance.yaml](../http/admin-governance.yaml) 的 `viewMedia` |
+| `server-release/manifest.json` | 服务器版本清单：签名的结果，信任某两把公钥的人读一份文件的结果，包括换过密钥和应当拒绝的（WP1） | [server-release.md](../formats/server-release.md) |
 | `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 
 ## 文件的写法
