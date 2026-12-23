@@ -26,8 +26,10 @@ use sha2::{Digest as _, Sha256};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
-use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
-use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, RecoverySecret, RecoveryState};
+use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
+use usir_types::crypto::{
+    OwnCrossSigning, PeerCrossSigning, PrivateKeys, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported,
+};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::{
@@ -78,6 +80,9 @@ struct Inner {
     master_keys: HashMap<PublicKey, SigningKey>,
     /// What the fake server calls each master key that was shown.
     names: HashMap<MasterKey, MasterKey>,
+    /// The fake server's own text for each private master key that a device
+    /// gave out.
+    private_keys: HashMap<Vec<u8>, SecretBytes>,
 }
 
 /// More turns than anything takes in these tests.
@@ -86,6 +91,11 @@ const SLOW_TURNS: usize = 10_000;
 /// The Ed25519 key of a master key that the fake server names.
 fn signing_key(name: &MasterKey) -> SigningKey {
     SigningKey::from_bytes(&Sha256::digest(name.as_str()).into())
+}
+
+/// The same as text, as secret storage and a backup have it.
+fn private_key(name: &MasterKey) -> SecretBytes {
+    SecretBytes::new(STANDARD_NO_PAD.encode(signing_key(name).to_bytes()).into_bytes())
 }
 
 fn key_bytes(key: &IdentityPublicKey) -> PublicKey {
@@ -392,6 +402,10 @@ pub(super) struct Keys {
     pub(super) refuses_secrets: AtomicBool,
     /// How often secret storage was opened to read a secret.
     pub(super) reads: AtomicUsize,
+    /// How often private keys of a backup came.
+    pub(super) imports: AtomicUsize,
+    /// How often the server was asked for the account's own identity.
+    pub(super) looks: AtomicUsize,
 }
 
 impl Keys {
@@ -402,6 +416,8 @@ impl Keys {
             fails: Mutex::default(),
             refuses_secrets: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
+            imports: AtomicUsize::new(0),
+            looks: AtomicUsize::new(0),
         }
     }
 
@@ -437,6 +453,7 @@ impl CryptoGateway for Keys {
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
         self.network.arrives("own_cross_signing").await;
+        self.looks.fetch_add(1, Ordering::Relaxed);
         let own = self.device.own_cross_signing().await?;
         Ok(OwnCrossSigning {
             master_key: own.master_key.map(|name| self.network.master_key(&name)),
@@ -497,9 +514,50 @@ impl CryptoGateway for Keys {
         }
         // It is the account's current one, or the call above fails.
         let name = self.device.own_cross_signing().await?.master_key;
-        let key = signing_key(&name.expect("the account has a master key"));
-        let secret = STANDARD_NO_PAD.encode(key.to_bytes());
-        Ok(Some(SecretBytes::new(secret.into_bytes())))
+        Ok(Some(private_key(&name.expect("the account has a master key"))))
+    }
+
+    async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.network.arrives("last_held_master_key").await;
+        let held = self.device.last_held_master_key().await?;
+        Ok(held.map(|name| self.network.master_key(&name)))
+    }
+
+    async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        self.network.arrives("export_private_keys").await;
+        let mut keys = self.device.export_private_keys().await?;
+        if let Some(cross_signing) = &mut keys.cross_signing {
+            let name = self.device.last_held_master_key().await?.expect("it holds the keys");
+            let shown = private_key(&name);
+            let own = std::mem::replace(&mut cross_signing.master, shown.clone());
+            self.network.lock().private_keys.insert(shown.expose().to_vec(), own);
+        }
+        Ok(keys)
+    }
+
+    async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        self.network.arrives("import_private_keys").await;
+        self.imports.fetch_add(1, Ordering::Relaxed);
+        let mut keys = keys.clone();
+        if let Some(cross_signing) = &mut keys.cross_signing {
+            let own = self
+                .network
+                .lock()
+                .private_keys
+                .get(cross_signing.master.expose())
+                .cloned();
+            cross_signing.master = own.unwrap_or_else(|| cross_signing.master.clone());
+        }
+        self.device.import_private_keys(&keys).await
+    }
+
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
+        self.device.export_room_keys().await
+    }
+
+    async fn import_room_keys(&self, room_keys: Vec<Json>) -> Result<RoomKeysImported> {
+        self.network.arrives("import_room_keys").await;
+        self.device.import_room_keys(room_keys).await
     }
 }
 
@@ -688,11 +746,27 @@ impl Archive for SlowArchive {
         self.0.record(module, key).await
     }
 
-    // The provider uses nothing else.
-
-    async fn conversation(&self, _: &ConversationId) -> Result<Option<ConversationRecord>> {
-        Err(unused())
+    async fn records(&self, module: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        turn().await;
+        self.0.records(module, prefix).await
     }
+
+    async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
+        turn().await;
+        self.0.export(after, limit).await
+    }
+
+    async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
+        turn().await;
+        self.0.import(rows).await
+    }
+
+    async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
+        turn().await;
+        self.0.conversation(id).await
+    }
+
+    // Neither the provider nor a backup uses anything else.
 
     async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
         Err(unused())
@@ -715,10 +789,6 @@ impl Archive for SlowArchive {
     }
 
     async fn setting(&self, _: &str) -> Result<Option<Json>> {
-        Err(unused())
-    }
-
-    async fn records(&self, _: &str, _: &str) -> Result<Vec<(String, Vec<u8>)>> {
         Err(unused())
     }
 

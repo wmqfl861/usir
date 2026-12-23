@@ -2,8 +2,8 @@
 
 - 负责方：wp4
 - 范围：备份文件 `usir-backup-v1` 的导出、打开、导入和只读打开。密钥身份的密钥文件是只有清单和种子两项的备份文件，下面说备份文件的地方都包括它。面对面迁移传的是同一份正文，认出是谁写的也用同一张表，连接、旧手机上的六位数字和逐步的做法随迁移协议补。
-- 依据：C7 的 [backup.md](../../contracts/formats/backup.md)、[identity.md](../../contracts/formats/identity.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的存档（`core/usir-types/src/archive.rs`）；审核线程 2026-12-22 的两次评审：对草稿的（重要 2 条、一般 5 条、建议 12 条），连同它只照文字另写的一套读写程序和两个测试；对第二版的（2 处）。
-- 日期：2026-12-22
+- 依据：C7 的 [backup.md](../../contracts/formats/backup.md)、[identity.md](../../contracts/formats/identity.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的存档和各模块的导入（`core/usir-types/src/archive.rs`）；审核线程 2026-12-22 的两次评审：对草稿的（重要 2 条、一般 5 条、建议 12 条），连同它只照文字另写的一套读写程序和两个测试；对第二版的（2 处）。
+- 日期：2026-12-23
 
 ## 要保护的资产
 
@@ -41,17 +41,17 @@
 
 ## 威胁、应对和测试
 
-Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`src/backup/` 和 `src/password.rs` 各有单元测试。Python 的参考实现是 `tools/testvectors/wp4/backup_ref.py`，不依赖它的另一套读法在 `tools/tests/test_testvectors_wp4.py`。样例在 `contracts/testvectors/backup/`，下表只写样例的 `id`。导入本身（把读出来的内容并进存档）还没有写，它的测试随 WP3 的存档接口补，下面标着“随导入补”。
+Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`src/backup/` 和 `src/password.rs` 各有单元测试，`src/provider/tests/moving.rs` 把一个账号从一台手机整个搬到另一台，`src/contacts/tests.rs` 是对联系人的记忆怎样并到一起。Python 的参考实现是 `tools/testvectors/wp4/backup_ref.py`，不依赖它的另一套读法在 `tools/tests/test_testvectors_wp4.py`。样例在 `contracts/testvectors/backup/`，下表只写样例的 `id`。
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
 | T1 | 猜密码 | J | 密码至少 12 个字符，按规范化之后的数，全是数字和只有一两种字符的不接受；导出的页面给一个“替我生成”，生成的密码有 86 位；Argon2id 用 128 MiB 内存、3 轮，每个文件一份新的盐。剩下的是 R1 | `password.json`（`export`、`eleven`、`twelve`、`eleven-and-spaces`、`digits-only`、`two-characters` 等）；Rust `a_new_file_needs_a_good_password_and_gets_a_new_salt`、`a_generated_password_has_every_letter_as_likely_as_the_others`、`an_export_uses_parameters_that_a_reader_accepts` |
-| T2 | 改文件的内容，截断，调换、重复或者拼接几份文件里的块，让用户收下假的或者残缺的内容 | J | 每一块都认证，随机数里有序号和“是不是最后一块”，每个文件的密钥不同；先认证再用；文件头由校验值认证；没有读到最后一块就不算完整，App 先把整个文件读一遍再开始导入 | `file.json` 的 `changed-*`、`cut-*`、`chunks-swapped`、`chunk-twice`、`first-chunk-missing`、`header-of-another-file`、`byte-after-the-end`、`last-chunk-empty` |
+| T2 | 改文件的内容，截断，调换、重复或者拼接几份文件里的块，让用户收下假的或者残缺的内容 | J | 每一块都认证，随机数里有序号和“是不是最后一块”，每个文件的密钥不同；先认证再用；文件头由校验值认证；没有读到最后一块就不算完整，App 先把整个文件读一遍再开始导入 | `file.json` 的 `changed-*`、`cut-*`、`chunks-swapped`、`chunk-twice`、`first-chunk-missing`、`header-of-another-file`、`byte-after-the-end`、`last-chunk-empty`；Rust `a_damaged_file_brings_what_is_before_the_damage`（用户没有同意之前什么也不收，同意了也只收坏掉的地方之前的） |
 | T3 | 一个文件用两个密码打开，得到两份不同的内容；或者用一个特别构造的文件，一次试很多个密码 | E | ChaCha20-Poly1305 自己不保证一份密文只对应一把密钥，所以文件头里放校验值：由密码和文件头的前 39 个字节派生，对不上就不往下读 | `changed-check-value`、`changed-last-byte-of-the-check-value`、`another-password` |
 | T4 | 文件头里写很大的 Argon2id 参数，把手机的内存或者时间耗尽 | E | 先查范围再算，内存、轮数和两者的积都有上限；内存要不到时报错，不崩溃 | `memory-too-large`、`memory-of-32-bits`、`too-much-work`、`work-over-32-bits`；Rust `parameters_outside_the_range_are_refused` |
-| T5 | 把自己写的文件冒充用户的备份。照单全收的话：伪造的待发消息以用户的名义自动发出去；假的登记和“当面核对过”让消息加密给别人；管理员的手机替他没批准过的人发频道邀请；设置被改掉；常规账号的备份密钥被换成写文件的人的，以后的房间密钥都传给他（评审重要 1，前一条有测试演示） | E，常规账号的备份密钥要加 A | 密码和清单都不算证据。只有种子或者交叉签名私钥是本人的，才全部导入；判断在读到存档之前。别的一律只能作为只读存档打开，和正在用的存档分开放。没有登录、登录着别的账号也一样 | Rust `a_key_identity_knows_its_own_backups_by_the_seed`、`another_account_is_never_ones_own`、`a_regular_account_knows_its_own_backups_by_the_master_key`；`body.json` 的 `chain-with-the-root-seed`、`chain-of-another-identity`、`secrets-without-a-seed`、`identity-of-a-regular-account`；存档一条也没有收进来随导入补 |
-| T6 | 拿着旧种子的人写一份“更换密钥之前的备份”：种子和链都对，登记是假的，或者说谁当面核对过，或者把编出来的话写成对方说过、已经核实 | D | 种子是本机的链上更早的一把时，用户确认之后只要房间密钥、会话、未读数和消息；登记、记忆、设置、种子和密钥都不要，会话的 `data` 换成空对象（私聊的登记写在那里面，WP5），这些私聊按只从服务器恢复处理（`Registration::Lost`），先问用户再发。里面的消息一律当作没有人担保是谁发的，界面上看得出来自更换密钥之前的备份（第二版评审） | Rust `a_key_identity_knows_its_own_backups_by_the_seed`（更早的种子是 `BeforeRotation`）；其余随导入补 |
-| T7 | 更换密钥之前的主密钥、备份密钥和记录密钥随备份回到手机上，再写进新口令的密钥存储，或者服务器把账号的公钥摆回旧的，手机接着用旧的 | D 加 A | 密钥只从本人的（种子就是当前的）那一档导入；导入之后也照“更换密钥的做法”的总规则，不写到新口令的密钥下面。三把私钥要推出的公钥就是账号现在的那一套，不是就一把也不导入，备份密钥和记录密钥跟着三把走；记录密钥还要写明属于这一套的主公钥（sealed-record.md）。导入是换一套私钥，前后清掉以前的信任（wp4-identity.md T30） | 随导入补，和 C2 的 `recover` 走同一个函数（WP3） |
+| T5 | 把自己写的文件冒充用户的备份。照单全收的话：伪造的待发消息以用户的名义自动发出去；假的登记和“当面核对过”让消息加密给别人；管理员的手机替他没批准过的人发频道邀请；设置被改掉；常规账号的备份密钥被换成写文件的人的，以后的房间密钥都传给他（评审重要 1，前一条有测试演示） | E，常规账号的备份密钥要加 A | 密码和清单都不算证据。只有种子或者交叉签名私钥是本人的，才全部导入；判断在读到存档之前。别的一律只能作为只读存档打开，和正在用的存档分开放。没有登录、登录着别的账号也一样 | Rust `a_key_identity_knows_its_own_backups_by_the_seed`、`another_account_is_never_ones_own`、`a_regular_account_knows_its_own_backups_by_the_master_key`；`body.json` 的 `chain-with-the-root-seed`、`chain-of-another-identity`、`secrets-without-a-seed`、`identity-of-a-regular-account`；一条也没有收进来，只读的那份里没有设置和记录 `a_backup_of_somebody_else_is_only_read` |
+| T6 | 拿着旧种子的人写一份“更换密钥之前的备份”：种子和链都对，登记是假的，或者说谁当面核对过，或者把编出来的话写成对方说过、已经核实 | D | 种子是本机的链上更早的一把时，用户确认之后只要房间密钥、会话、未读数和消息；登记、记忆、设置、种子和密钥都不要，会话的 `data` 换成空对象（私聊的登记写在那里面，WP5），这些私聊按只从服务器恢复处理（`Registration::Lost`），先问用户再发。里面的消息一律当作没有人担保是谁发的，存进本机时加上标记，界面上看得出来自更换密钥之前的备份（第二版评审）。加不上标记的不收。问过用户之后、开始导入之前又更换了密钥的，来历再认一遍，不同就停下 | Rust `a_key_identity_knows_its_own_backups_by_the_seed`（更早的种子是 `BeforeRotation`）、`a_backup_from_before_a_rotation_brings_only_messages` |
+| T7 | 更换密钥之前的主密钥、备份密钥和记录密钥随备份回到手机上，再写进新口令的密钥存储，或者服务器把账号的公钥摆回旧的，手机接着用旧的 | D 加 A | 密钥只从本人的（种子就是当前的）那一档导入；导入之后也照“更换密钥的做法”的总规则，不写到新口令的密钥下面。三把私钥要推出的公钥就是账号现在的那一套，不是就一把也不导入，备份密钥和记录密钥跟着三把走；记录密钥还要写明属于这一套的主公钥（sealed-record.md）。导入是换一套私钥，前后清掉以前的信任（wp4-identity.md T30） | Rust `a_backup_from_before_a_rotation_brings_only_messages`（一把也没有交给 C2）、`the_key_of_the_key_backup_comes_after_a_reset`（重置之前的三把和记录密钥都不要，备份密钥还是账号现在的才要）；C2 的一致性用例 `core/usir-testkit/src/matrix/conformance/backup_file.rs`（WP3） |
 | T8 | 联系人或者频道里的人发一条读不回来的消息，以后导出的备份整份都打不开（评审重要 2，有测试演示） | E | 一行读不出来只丢那一行，最后告诉用户有几条；写的一方每写一行先照读的办法读一遍，读不出来的不写，导出完就告诉用户，那时旧手机还在。收消息时也限制嵌套的层数：私聊 16 层（WP5），频道由 WP3 和 WP6 定 | `line-128-deep`、`line-not-utf-8`、`line-with-two-keys`、`value-not-an-object`；Rust `a_line_that_cannot_be_read_back_is_not_written` |
 | T9 | 正文写得不合规矩，让两个读取程序得出不同的内容，或者把文件写到不该写的地方：绝对路径、`..`、链接、重名、补零里藏内容、大小写成负数 | E | tar 只有一种写法：读的一方照名字和大小把头重写一遍，逐字节比较；名字的字符有限；认识的几项按固定的顺序各出现一次；读出来的内容只进存档，不按名字写文件。清单、种子和密钥按严格的规范 JSON 读 | `tar.json` 的 `refuse` 57 条；`body.json` 的 `manifest-twice`、`secrets-before-identity`、`archive-number-*`、`manifest-duplicate-key`；Python `test_the_tar_files_of_backups_agree_with_a_second_reader_and_tarfile` |
 | T10 | 用很大的一项或者很多不认识的名字占满内存 | E | 不压缩，读出来的不会比文件大；认识的一项最多 8 MiB，看到大小就拒绝；不认识的边读边丢，名字最多记 100 个 | `item-of-8-mib`、`item-over-8-mib`、`unknown-item-over-8-mib`；Rust `the_size_of_an_item_is_checked_before_its_content`、`changed_bodies_are_read_or_refused`（4000 份随机改过的正文，不崩溃） |
@@ -59,11 +59,15 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 | T12 | 用户拿别人给的文件登录，登进的是别人的账号，以后写的话对方都看得到 | E | 登录之前显示是哪个账号，写明别人给的文件不要用来登录；登录以后服务器答的账号要和清单里的一样 | `app/test/features/keys/key_file_test.dart`（“shows whose account it is first”）；账号的比较随 C1 的登录补 |
 | T13 | 从文件看出是谁的、什么时候导出的：密钥文件常常放在网盘和邮箱里 | J | 文件头里没有账号 ID 和时间，默认的文件名里也没有；看得到的只有大小，密钥文件只有几 KB，看得出它是密钥文件 | 文件头的写法由 `seal` 的 4 条逐字节定住；默认的文件名：`app/test/features/keys/key_file_test.dart`（“is a backup once it has been read back”） |
 | T14 | 更新的 App 写的文件，旧 App 当成坏文件，用户就把它删了；或者悄悄漏掉读不懂的部分 | — | `newer_format` 和 `unsupported_version` 单独报，请用户更新 App；不认识的项、种类和秘密跳过，导入之后告诉用户更新了再导入一次，重复导入不会重复 | `version-10`、`version-2`、`unknown-items`、`unknown-kinds`、`unknown-secret` |
-| T15 | 自己的旧备份里有还没送达的消息，换了手机自己发出去，对方收到半年前的话，或者后来删掉的话 | — | 从备份文件来的待发消息停在“待发送”，用户点了才发；面对面迁移是现状，照旧自动发（WP5，第三阶段） | 随 WP5 的私聊引擎补 |
-| T16 | 只读打开别人给的文件时联网：取里面写的图片地址、做链接预览，对方就知道是谁、什么时候打开的 | E | 只读存档不联网 | 随 WP3 的只读打开和界面补：打开和列表归 WP7，会话的页面归 WP8 |
-| T17 | 备份里的声明被当成签好留着的那一份再发布，绑回早就不用的主公钥 | D、E | 只取它的 `ts`，而且要由文件里种子的密钥签名、链相同；原样再发布的只有本机存档里的那一份，那条记录登记成不带走 | `declaration-not-an-object`；签名的条件随导入补 |
-| T18 | 自己的旧备份里，私聊的登记比服务器上的对方记录旧，导入之后又把消息加密给对方早就换掉的主公钥 | —，拿着对方旧密钥的人 | 会话的 `data` 和各模块的记录不直接写进存档，交给私聊引擎：比较登记的时间和对方记录的 `updated_ts`，新的算数（第二版评审） | 随导入和 WP5 的私聊引擎补 |
-| T19 | 本人的旧备份让正在用的手机退回旧的加密身份：三把私钥被人拿走，用户重置了加密身份；服务器重新拿出重置之前的那一套，再放一台用旧私钥签好的设备进来，用户为了找回聊天记录导入自己的旧文件，手机就用回旧的那一套，什么也看不出来，之后的消息那台设备读得到（审核线程对 #603 的评审，重要 1，在真的 Synapse 上跑出来过） | A 加拿到旧私钥的人 | 这台手机认过自己的加密身份的，文件里的三把必须就是它认过的那一套，不管服务器给出什么；认过哪一套由 C2 自己记，不问服务器。还没有认过的新手机是 R2 | C2 的 `import_private_keys`（WP3 的 #603）；其余随导入补 |
+| T15 | 自己的旧备份里有还没送达的消息，换了手机自己发出去，对方收到半年前的话，或者后来删掉的话 | — | 从备份文件来的待发消息停在“待发送”，用户点了才发；面对面迁移是现状，照旧自动发（WP5，第三阶段） | 从哪里来的如实告诉私聊引擎：Rust `the_direct_chats_take_their_own_rows`；停下来等用户随 WP5 的私聊引擎补 |
+| T16 | 只读打开别人给的文件时联网：取里面写的图片地址、做链接预览，对方就知道是谁、什么时候打开的 | E | 只读存档不联网，装在另一个存档里，账号的种子和密钥都不留 | 分开存放：Rust `a_backup_of_somebody_else_is_only_read`；不联网随 WP3 的只读打开和界面补：打开和列表归 WP7，会话的页面归 WP8 |
+| T17 | 备份里的声明被当成签好留着的那一份再发布，绑回早就不用的主公钥 | D、E | 只取它的 `ts`，而且要由文件里种子的密钥签名、链相同；原样再发布的只有本机存档里的那一份，那条记录登记成不带走 | `declaration-not-an-object`；Rust `the_next_declaration_is_later_than_the_one_in_the_backup`（别的链的不算） |
+| T18 | 自己的旧备份里，私聊的登记比服务器上的对方记录旧，导入之后又把消息加密给对方早就换掉的主公钥 | —，拿着对方旧密钥的人 | 会话的 `data` 和各模块的记录不直接写进存档，交给私聊引擎：比较登记的时间和对方记录的 `updated_ts`，新的算数（第二版评审） | 都从引擎那里过，一行也没有直接写进去：Rust `the_direct_chats_take_their_own_rows`；新旧的比较随 WP5 的私聊引擎补 |
+| T19 | 本人的旧备份让正在用的手机退回旧的加密身份：三把私钥被人拿走，用户重置了加密身份；服务器重新拿出重置之前的那一套，再放一台用旧私钥签好的设备进来，用户为了找回聊天记录导入自己的旧文件，手机就用回旧的那一套，什么也看不出来，之后的消息那台设备读得到（审核线程对 #603 的评审，重要 1，在真的 Synapse 上跑出来过） | A 加拿到旧私钥的人 | 这台手机认过自己的加密身份的，文件里的三把必须就是它认过的那一套，不管服务器给出什么；认过哪一套由 C2 自己记，不问服务器。还没有认过的新手机是 R2 | C2 的 `import_private_keys`（WP3 的 #603）；Rust `a_backup_from_before_a_reset` |
+| T20 | 自己的旧备份把用户在这台手机上做过的决定改回去：对方早就换掉的主公钥又成了“确认过”“当面核对过”的，拿着它的人和服务器一起就能冒充对方 | A 加拿到对方旧密钥的人 | 用户在这台手机上做的决定不因备份改变；别处的决定按时间，晚的算数。“当面核对过”只有配着账号认可的、而且还在用的主公钥才要。备份只会让核对的结论更严，或者补上这台手机不知道的（[backup.md](../../contracts/formats/backup.md)“联系人的记忆”） | `src/contacts/tests.rs` 的 `the_later_decision_from_elsewhere_counts`、`verified_in_person_comes_along_while_it_is_used`、`the_same_decision_counts_for_the_most_it_says`；`joining_keeps_its_promises_on_every_way` 是随机走法：三台手机各自核对、确认、扫码、读对方记录、导出，再互相导入，两边都不放行的，合起来也不放行 |
+| T21 | 抢在导入之前：新手机刚登录，服务器先给它看对方旧的链，或者换上自己的主公钥，让它记成第一次见到，指望导入之后以手机上的为准 | A，拿到对方旧密钥的人 | 第一次见到什么也说明不了，给备份里的决定让位，之后的结论和先有备份时一样；因此变了的，照常告诉用户 | `a_first_sight_gives_way_to_a_backup`、`a_change_that_the_new_phone_could_not_see_is_told` |
+| T22 | 导入到一半停下（App 被系统结束，用户取消），会话在，对它的对方的记忆却不在，手机当成没见过这个人 | — | 联系人的记忆写在第一个会话之前；一批一个事务，只补没有的，从头再来结果一样 | `an_import_can_stop_at_any_point`、`the_direct_chats_take_their_own_rows` |
+| T23 | 备份里的某条记忆写坏了，或者不是任何手机写得出的样子（根密钥推不出根 ID，账号不属于它），收进来以后每次核对都出错 | — | 写法和归属都查过才要，不对的只丢那一条，计入没有读出来的条数 | `a_memory_that_cannot_be_one_is_left_out`、`what_cannot_be_taken_is_counted` |
 
 ## 接受的剩余风险
 
@@ -74,3 +78,4 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 - R5 种子（常规账号的交叉签名私钥）已经泄露而用户还没有更换时，拿着它的人写得出“本人的”备份。他这时本来就能登录和冒充。更换之后，他写的只算更换之前的（T6）。
 - R6 更换密钥之前的备份里，聊天记录是真是假分不出来：拿着旧种子的人写得出一份。用户确认时写明这份备份是更换密钥之前导出的，导入之后里面的消息一直标成没有人担保是谁发的（T6）。
 - R7 解密之后的内容在内存里。种子、私钥、派生的密钥和 Argon2id 用过的内存用完清零；JSON 解析时和缓冲区变长时留下的旧副本清不掉。
+- R8 当面核对没有记下时间。这台手机上当面核对过的链，别的手机见过两条走向不同的更换（有一把密钥已经泄露），导入时不带过来，因为分不出哪个在先：它在核对之前的话，核对已经了结了。真是之后的，这台手机下次核对时按普通的更换请用户确认，不是直接警告。

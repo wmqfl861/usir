@@ -214,10 +214,25 @@ fn remember(names: &mut BTreeSet<String>, name: &str) {
 // ---------------------------------------------------------------------------
 // The rules for lines, which a writer applies to what it writes
 
-/// The object on a line, or `None` if it is not one. JSON may nest 127
-/// levels deep, which is what `serde_json` reads.
+/// How many levels of arrays and objects a line may have, the object on it
+/// included.
+const MAX_LEVELS: usize = 127;
+
+/// The object on a line, or `None` if it is not one or has too many levels.
+/// `serde_json` reads no more of them by itself, but it starts counting anew
+/// where the text of a string is read as JSON (its own mark for raw JSON,
+/// with the feature `raw_value`).
 fn read_object(line: &[u8]) -> Option<JsonObject> {
-    serde_json::from_slice(line).ok()
+    fn nests_within(value: &Json, levels: usize) -> bool {
+        match value {
+            Json::Array(items) => levels > 0 && items.iter().all(|item| nests_within(item, levels - 1)),
+            Json::Object(fields) => levels > 0 && fields.values().all(|field| nests_within(field, levels - 1)),
+            _ => true,
+        }
+    }
+    let object: JsonObject = serde_json::from_slice(line).ok()?;
+    let readable = object.values().all(|field| nests_within(field, MAX_LEVELS - 1));
+    readable.then_some(object)
 }
 
 /// Which conversation the lines of the archive are at.
@@ -483,7 +498,10 @@ pub struct BackupReader {
     lines: Option<Lines>,
     /// Kept back until every item that belongs to it has been read.
     front: Option<Box<Front>>,
+    begun: bool,
     archive: ArchiveLines,
+    /// The bytes of the line that the last entry is from.
+    line_bytes: usize,
     left_out: LeftOut,
     outcome: Option<Result<(), BackupError>>,
 }
@@ -514,7 +532,9 @@ impl BackupReader {
             item: None,
             lines: None,
             front: None,
+            begun: false,
             archive: ArchiveLines::default(),
+            line_bytes: 0,
             left_out: LeftOut::default(),
             outcome: None,
         }
@@ -544,7 +564,7 @@ impl BackupReader {
         if let Some(outcome) = self.outcome {
             return outcome.map(|()| None);
         }
-        let next = self.advance();
+        let next = self.advance(true);
         match &next {
             Ok(Some(Entry::End)) => self.outcome = Some(Ok(())),
             Err(error) => self.outcome = Some(Err(*error)),
@@ -553,14 +573,51 @@ impl BackupReader {
         next
     }
 
+    /// Reads on as far as the bytes go and keeps nothing, to find out whether
+    /// the backup is whole. After [`Self::end`], `Ok` says that it is. Does not
+    /// look at the lines: each that cannot be read costs only itself.
+    pub fn read_through(&mut self) -> Result<(), BackupError> {
+        if let Some(outcome) = self.outcome {
+            return outcome;
+        }
+        loop {
+            match self.advance(false) {
+                Ok(Some(Entry::End)) => {
+                    self.outcome = Some(Ok(()));
+                    return Ok(());
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(()),
+                Err(error) => {
+                    self.outcome = Some(Err(error));
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    /// Whether [`Entry::Front`] came. From then on an error costs only what
+    /// is after it in the backup.
+    pub fn has_begun(&self) -> bool {
+        self.begun
+    }
+
     /// What was left out so far.
     pub fn left_out(&self) -> &LeftOut {
         &self.left_out
     }
 
-    fn advance(&mut self) -> Result<Option<Entry>, BackupError> {
+    /// How many bytes the last entry has in the backup, for one that is a
+    /// line: whoever gathers entries keeps their memory in bounds by it.
+    pub fn line_bytes(&self) -> usize {
+        self.line_bytes
+    }
+
+    /// The next entry; with `lines` off, none of the ones that are lines.
+    fn advance(&mut self, lines: bool) -> Result<Option<Entry>, BackupError> {
         loop {
             self.finish_item()?;
+            self.lines.take_if(|_| !lines);
             if let Some(entry) = self.next_line() {
                 return Ok(Some(entry));
             }
@@ -570,7 +627,7 @@ impl BackupReader {
                     None if self.source.is_complete() => {
                         self.tar.end()?;
                         self.place.ok_or(BackupError::Malformed)?;
-                        return Ok(Some(self.front.take().map_or(Entry::End, Entry::Front)));
+                        return Ok(Some(self.take_front().unwrap_or(Entry::End)));
                     }
                     None => return Ok(None),
                 }
@@ -588,13 +645,19 @@ impl BackupReader {
                 tar::Step::Item { name, size } => {
                     self.start_item(&name, size)?;
                     if self.place > Some((Stage::Secrets, 1))
-                        && let Some(front) = self.front.take()
+                        && let Some(front) = self.take_front()
                     {
-                        return Ok(Some(Entry::Front(front)));
+                        return Ok(Some(front));
                     }
                 }
             }
         }
+    }
+
+    fn take_front(&mut self) -> Option<Entry> {
+        let front = self.front.take()?;
+        self.begun = true;
+        Some(Entry::Front(front))
     }
 
     fn start_item(&mut self, name: &str, size: u64) -> Result<(), BackupError> {
@@ -663,6 +726,7 @@ impl BackupReader {
         let lines = self.lines.as_mut()?;
         let room_keys = lines.stage == Stage::RoomKeys;
         while let Some(line) = lines.next() {
+            self.line_bytes = line.len();
             let object = read_object(line);
             if room_keys {
                 match object {

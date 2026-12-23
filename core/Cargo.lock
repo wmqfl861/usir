@@ -5061,6 +5061,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "usir-matrix",
+ "usir-store",
  "usir-testkit",
  "usir-types",
  "zeroize",

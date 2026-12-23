@@ -9,10 +9,10 @@ use chacha20poly1305::aead::AeadInOut as _;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit as _, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use usir_types::Rng;
+use usir_types::{ErrorKind, Rng, UsirError};
 use zeroize::Zeroizing;
 
-use super::BackupError;
+use super::{BackupError, codes};
 use crate::password::{KdfParams, OutOfMemory, Password, SALT_BYTES, Weakness};
 
 /// Every version of the format starts so.
@@ -78,14 +78,7 @@ impl Header {
         if !same(keys.check.as_ref(), &self.check) {
             return Err(BackupError::WrongPassword);
         }
-        Ok(FileReader {
-            cipher: keys.cipher,
-            sealed: Vec::new(),
-            at: 0,
-            index: 0,
-            ended: false,
-            last: None,
-        })
+        Ok(FileReader::new(keys.cipher))
     }
 }
 
@@ -145,6 +138,24 @@ pub struct FileReader {
 }
 
 impl FileReader {
+    fn new(cipher: ChaCha20Poly1305) -> Self {
+        Self {
+            cipher,
+            sealed: Vec::new(),
+            at: 0,
+            index: 0,
+            ended: false,
+            last: None,
+        }
+    }
+
+    /// Another reader of the same file, from the start of its chunks. Who
+    /// reads a file more than once needs its password only the first time.
+    #[must_use]
+    pub fn again(&self) -> Self {
+        Self::new(self.cipher.clone())
+    }
+
     /// More of the file.
     pub fn push(&mut self, bytes: &[u8]) {
         debug_assert!(!self.ended, "nothing comes after the end of the file");
@@ -223,6 +234,16 @@ impl fmt::Display for NewFileError {
 }
 
 impl std::error::Error for NewFileError {}
+
+impl From<NewFileError> for UsirError {
+    fn from(error: NewFileError) -> Self {
+        let (kind, code) = match error {
+            NewFileError::WeakPassword(_) => (ErrorKind::InvalidInput, codes::PASSWORD_WEAK),
+            NewFileError::OutOfMemory => (ErrorKind::Unavailable, codes::NO_MEMORY),
+        };
+        Self::new(kind, code, format!("no backup file: {error}"))
+    }
+}
 
 /// Writes a backup file around a body. Every method appends to `out` what
 /// comes next in the file.
