@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from synapse.http import RequestTimedOutError
-from synapse.module_api import make_deferred_yieldable, run_in_background
+from synapse.module_api import ModuleApi, make_deferred_yieldable, run_in_background
 from twisted.internet import defer
 
 from usir_synapse.common.rooms import RoomClass, RoomKind
@@ -117,6 +117,21 @@ def server_of(user_id: str) -> str:
     return user_id.split(":", 1)[1] if ":" in user_id else ""
 
 
+async def creator_of(api: ModuleApi, room_id: str) -> str:
+    """Who created a room for which ``GET /rooms`` names nobody; "" if this server does not
+    know either.
+
+    Synapse 1.167 notes the creator of a room when it creates the room or one of its users
+    joins it. When it first hears of the room through an invitation, it notes that nobody
+    did, and leaves it at that when the user joins. The room tells: the ID of a room of
+    version 12, as all rooms of communities are, is that of the event that created it. Not
+    part of the module API: pinned together with Synapse (requirements-dev.txt)."""
+    created = await api._hs.get_datastores().main.get_event(
+        "$" + room_id[1:], check_room_id=room_id, allow_none=True
+    )
+    return str(created.sender) if created is not None and created.type == CREATE else ""
+
+
 @dataclass
 class _Round:
     """What one round knows besides its numbers."""
@@ -181,6 +196,7 @@ class Purger:
         policies: RoomPolicies,
         store: Store,
         *,
+        creator_of: Callable[[str], Awaitable[str]],
         delete_room: Callable[[str], Awaitable[None]],
         dissolved: Callable[[], Dissolved],
         on_dissolved: Callable[[str], Awaitable[None]],
@@ -192,6 +208,7 @@ class Purger:
         self._admin = admin
         self._policies = policies
         self._store = store
+        self._creator_of = creator_of
         self._delete_room = delete_room
         self._dissolved = dissolved
         self._on_dissolved = on_dissolved
@@ -274,7 +291,10 @@ class Purger:
         room_id = summary.room_id
         room, keep = await self._policies.keep_ms(room_id)
         space_id: str | None = None
-        if summary.creator != "" and server_of(summary.creator) != self._server:
+        creator = summary.creator
+        if creator == "" and (room.kind in COMMUNITY_KINDS or room_id in state.copies):
+            creator = await self._creator_of(room_id)
+        if creator != "" and server_of(creator) != self._server:
             if room.kind in COMMUNITY_KINDS and room.space_id is not None:
                 space_id = room.space_id
                 if state.copies.get(room_id) != space_id:
@@ -288,7 +308,10 @@ class Purger:
                 age_ms = self._clock_ms() - since
                 await self._dissolved_copy(summary, space_id, age_ms, stats, state)
                 return
-            state.communities[space_id] = server_of(summary.creator)
+            if room_id == space_id:
+                # Whose community it is, its space says and nothing else: any server can
+                # create a room that claims to be a channel of it.
+                state.communities[space_id] = server_of(creator)
         if keep is None or space_id == room_id or await self._is_space(room, room_id):
             stats.kept += 1
             return

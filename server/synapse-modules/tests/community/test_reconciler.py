@@ -13,6 +13,7 @@ from wp2_fakes import SERVICE, Server, start_server
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.crossings import JOIN_MS
 from usir_synapse.community.joins import KIND_STATE
 from usir_synapse.community.matrix import StateEvent
 from usir_synapse.community.reconciler import RETRY_MIN_MS, Reconciler
@@ -191,6 +192,38 @@ def test_an_invitation_refused_because_the_member_just_joined_counts_as_done(
     server.settle()
     assert server.api.room(general).membership(carol) == "join"
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def joining_general(server: Server) -> tuple[str, dict[str, str]]:
+    """A member of another server whose app does not wait for the invitations: her server
+    asked for her join of the chat channel before the reconciler looked."""
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    carol = "@carol:hs2.usir.test"
+    server.api.remote(carol, carol, space_id, "join")
+    federation = server.api._hs.get_federation_handler()
+    resolve(federation.on_make_join_request("hs2.usir.test", rooms["general"], carol))
+    server.settle(horizon_ms=JOIN_MS // 2)
+    seen = {key: server.api.room(room_id).membership(carol) for key, room_id in rooms.items()}
+    assert seen == {"announcements": "invite", "files": "invite", "general": None}
+    return carol, rooms
+
+
+def test_a_member_who_is_joining_a_channel_is_not_invited_to_it() -> None:
+    server = start_server()
+    carol, rooms = joining_general(server)
+    server.api.remote(carol, carol, rooms["general"], "join")
+    assert server.community.under_way.wait_ms(rooms["general"], carol) == 0
+    server.settle()
+    assert server.api.room(rooms["general"]).membership(carol) == "join"
+    assert (SERVICE, carol, rooms["general"], "invite") not in server.api.membership_calls
+
+
+def test_a_member_whose_join_does_not_arrive_is_invited_after_all() -> None:
+    server = start_server()
+    carol, rooms = joining_general(server)
+    server.settle(horizon_ms=JOIN_MS)
+    assert server.api.room(rooms["general"]).membership(carol) == "invite"
 
 
 def test_admins_get_their_level_in_the_space_and_every_channel() -> None:

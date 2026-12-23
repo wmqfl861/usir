@@ -162,10 +162,15 @@ class Reconciler:
         on_dissolved: Callable[[str], Awaitable[None]] | None = None,
         on_applicant_removed: Callable[[str, str, StateEvent], Awaitable[None]] | None = None,
         on_members: Callable[[str, Iterable[str]], Awaitable[None]] | None = None,
+        joining: Callable[[str, str], int] | None = None,
         debounce_ms: int = 500,
     ) -> None:
         """``on_members(space_id, user_ids)``: everyone joined to a space, whenever a full
-        pass read them, and nobody once the community is dissolved."""
+        pass read them, and nobody once the community is dissolved.
+
+        ``joining(room_id, user_id)``: how many milliseconds a join of that room by that
+        user of another server, which is under way, may still take; 0 when none is. They
+        are not invited meanwhile (``crossings``)."""
         self._rooms = rooms
         self._store = store
         self.service = service_user_id
@@ -176,6 +181,7 @@ class Reconciler:
         self._on_dissolved = on_dissolved
         self._on_applicant_removed = on_applicant_removed
         self._on_members = on_members
+        self._joining = joining or (lambda room_id, user_id: 0)
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (room, user) -> (attempts, not before) of actions that failed.
@@ -786,23 +792,18 @@ class Reconciler:
 
         async def room_actions(room_id: str) -> None:
             for action in by_room[room_id]:
-                if not await self._act(action):
+                wait_ms = await self._act(action)
+                if wait_ms is not None:
                     retry_users.add(action.user_id)
-                    attempts, _ = self._backoff.get((action.room_id, action.user_id), (0, 0))
-                    delay = min(RETRY_MIN_MS * 2**attempts, RETRY_MAX_MS)
-                    self._backoff[(action.room_id, action.user_id)] = (
-                        attempts + 1,
-                        self._clock_ms() + delay,
-                    )
-                    retry_ms[0] = min(retry_ms[0], delay)
-                else:
-                    self._backoff.pop((action.room_id, action.user_id), None)
+                    retry_ms[0] = min(retry_ms[0], wait_ms)
 
         await concurrently_execute(room_actions, sorted(by_room), ROOM_CONCURRENCY)
         if retry_users:
             self._retry(space_id, Scope(members=retry_users), retry_ms[0])
 
-    async def _act(self, action: _Action) -> bool:
+    async def _act(self, action: _Action) -> int | None:
+        """Carry out an action. None once there is nothing left to do about it, else in how
+        many milliseconds to look at it again."""
         content: dict[str, Any] = {
             "displayname": action.profile.get("displayname"),
             "avatar_url": action.profile.get("avatar_url"),
@@ -813,23 +814,36 @@ class Reconciler:
         else:
             sender, membership = self.service, str(action.op)
         for _ in range(RATE_LIMIT_RETRIES):
+            if action.op is plan.Op.INVITE:
+                joining_ms = self._joining(action.room_id, action.user_id)
+                if joining_ms > 0:
+                    return joining_ms
             try:
                 await self._rooms.set_membership(
                     sender, action.user_id, action.room_id, membership, content
                 )
-                return True
             except ActionFailed as e:
                 # A wait below zero: the limit lets nothing through at all.
-                if e.retry_after_ms is None or e.retry_after_ms < 0:
-                    if e.code == 403 and await self._moot(action):
-                        return True
+                if e.retry_after_ms is not None and e.retry_after_ms >= 0:
+                    await self._sleep(max(e.retry_after_ms, 100) / 1000)
+                    continue
+                if e.code != 403 or not await self._moot(action):
                     logger.warning("membership action %s failed: %s", membership, e)
-                    return False
-                await self._sleep(max(e.retry_after_ms, 100) / 1000)
+                    return self._back_off(action)
+            self._backoff.pop((action.room_id, action.user_id), None)
+            return None
         logger.warning(
             "membership action %s still rate limited after %d tries", membership, RATE_LIMIT_RETRIES
         )
-        return False
+        return self._back_off(action)
+
+    def _back_off(self, action: _Action) -> int:
+        """An action failed: how long to leave it alone, longer each time."""
+        key = (action.room_id, action.user_id)
+        attempts, _ = self._backoff.get(key, (0, 0))
+        delay = min(RETRY_MIN_MS * 2**attempts, RETRY_MAX_MS)
+        self._backoff[key] = (attempts + 1, self._clock_ms() + delay)
+        return delay
 
     async def _moot(self, action: _Action) -> bool:
         """Whether there is no need any more for what was refused: the user to kick left

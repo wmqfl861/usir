@@ -10,8 +10,8 @@
 - ``on_new_event`` wakes the reconciler when a room of a local community changed, passes
   the member events of local spaces to ``applications``, which tells refused applicants,
   and those of spaces here and elsewhere to ``joins``, which undoes joins beyond a limit
-  that layer 1 did not get to see. Synapse calls it for every event once stored, local
-  or not.
+  that layer 1 did not get to see. It also tells ``crossings`` about joins. Synapse calls
+  it for every event once stored, local or not.
 """
 
 from __future__ import annotations
@@ -75,7 +75,9 @@ class Callbacks:
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
         check_other_servers: Callable[[], bool] = lambda: True,
+        joined: Callable[[str, str], None] = lambda room_id, user_id: None,
     ) -> None:
+        """``joined(room_id, user_id)``: a join of a room of a local community is here."""
         self._reconciler = reconciler
         self._applications = applications
         self._joins = joins
@@ -86,6 +88,7 @@ class Callbacks:
         self._limits = limits
         self._clock_ms = clock_ms
         self._check_other_servers = check_other_servers
+        self._joined = joined
 
     # -- layer 1 --------------------------------------------------------------
 
@@ -216,6 +219,8 @@ class Callbacks:
             self._joins.member_event(event, here=space_id is not None)
         if space_id is None:
             return
+        if event.type == plan.MEMBER and event.content.get("membership") == "join":
+            self._joined(event.room_id, event.get_state_key() or "")
         if event.type == plan.MEMBER and event.room_id == space_id:
             self._applications.member_event(event)
         if event.sender == self._service and event.type not in ev.DESIRED_TYPES:

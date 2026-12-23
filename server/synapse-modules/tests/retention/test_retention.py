@@ -15,6 +15,7 @@ from synapse.api.errors import Codes, HttpResponseException, RequestSendFailed, 
 from synapse.module_api import NOT_SPAM
 from wp2_fakes import FakeEvent, Server, start_server
 
+from usir_synapse.common.error_codes import USIR_COMMUNITY_DISSOLVED
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
@@ -27,6 +28,7 @@ MINUTE = 60_000
 REAL_DAYS = {"retention.day_ms": DAY_MS}
 HS1 = "hs1.usir.test"
 HS2 = "hs2.usir.test"
+HS3 = "hs3.usir.test"
 ANN = f"@ann:{HS1}"
 CAT = f"@cat:{HS2}"
 DISSOLVED = "org.usir.community.dissolved"
@@ -239,13 +241,18 @@ def test_server_info_names_this_servers_dm_retention() -> None:
 # -- copies of another server's community -------------------------------------------
 
 
-def copied_community(**tunables: Any) -> tuple[Server, Server, dict[RoomKind, str]]:
-    """A community of hs1 that a user of hs2 joined: hs2 holds a copy of every room."""
+def copied_community(
+    *, invited: bool = False, **tunables: Any
+) -> tuple[Server, Server, dict[RoomKind, str]]:
+    """A community of hs1 that a user of hs2 joined: hs2 holds a copy of every room.
+    ``invited``: the user waited for the invitations, by which hs2 first heard of them."""
     hs1 = start_server(HS1)
     space = hs1.create_community("ann")
     room_ids = community_rooms(hs1, space)
     hs2 = start(HS2, **tunables)
     hs2.api.copy_rooms(hs1.api, room_ids)
+    if invited:
+        hs2.api.invited_to.update(room_ids)
     for room_id in room_ids:
         hs2.api.join_copy(CAT, room_id)
     return hs1, hs2, rooms_by_kind(hs2, room_ids)
@@ -310,8 +317,9 @@ def later(server: Server, ms: int) -> list[str]:
     return deleted
 
 
-def test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone() -> None:
-    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+@pytest.mark.parametrize("invited", [False, True])
+def test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone(invited: bool) -> None:
+    hs1, hs2, rooms = copied_community(invited=invited, **REAL_DAYS)
     space = rooms.pop(RoomKind.SPACE)
     # As the community's server dissolves it: the owner's marker, then everyone is taken
     # out of the space. This server's user had been out of one of the channels before.
@@ -441,8 +449,9 @@ def ask(server: Server) -> int:
     return resolve(retention(server).existence.run())
 
 
-def test_a_dissolution_while_this_server_was_offline_is_found_by_asking() -> None:
-    hs1, hs2, rooms = copied_community()
+@pytest.mark.parametrize("invited", [False, True])
+def test_a_dissolution_while_this_server_was_offline_is_found_by_asking(invited: bool) -> None:
+    hs1, hs2, rooms = copied_community(invited=invited)
     space = rooms[RoomKind.SPACE]
     asked = ask_hs1(hs1, hs2)
     assert (ask(hs2), asked) == (0, [])  # no round looked at the rooms yet
@@ -463,8 +472,11 @@ def test_a_dissolution_while_this_server_was_offline_is_found_by_asking() -> Non
     assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, {})
 
 
-def test_a_community_that_everyone_here_had_left_is_asked_about_after_a_start() -> None:
-    hs1, hs2, rooms = copied_community()
+@pytest.mark.parametrize("invited", [False, True])
+def test_a_community_that_everyone_here_had_left_is_asked_about_after_a_start(
+    invited: bool,
+) -> None:
+    hs1, hs2, rooms = copied_community(invited=invited)
     removed_by_the_community(hs1, hs2, rooms.values())  # their state is gone here
     dissolve(hs1, rooms[RoomKind.SPACE])
     hs2 = hs2.restart()
@@ -500,9 +512,36 @@ def test_no_other_answer_deletes_a_copy(answer: str | Exception | None) -> None:
 
 def test_this_servers_own_communities_are_not_asked_about() -> None:
     server = start()
-    server.create_community("ann")
-    resolve(retention(server).round())
+    space = server.create_community("ann")
+    # Not even if Synapse did not know who made their rooms.
+    server.api.invited_to.update(community_rooms(server, space))
+    stats = resolve(retention(server).round())
+    assert (stats.rooms, stats.failed) == (4, 0)
     assert retention(server).purger.communities == {}
+
+
+def test_only_the_server_of_the_space_says_whether_the_community_was_dissolved() -> None:
+    _, hs2, rooms = copied_community()
+    space = rooms[RoomKind.SPACE]
+    # A user here is also in rooms of a third server that claim to be channels of it.
+    hs3 = start_server(HS3)
+    _, *claimed = community_rooms(hs3, hs3.create_community("eve"))
+    hs2.api.copy_rooms(hs3.api, claimed)
+    for room_id in claimed:
+        marker = hs2.api.room(room_id).state[("org.usir.channel", "")]
+        marker.content = {**marker.content, "space_id": space}
+        hs2.api.join_copy(CAT, room_id)
+    asked: list[tuple[str, str]] = []
+
+    async def join_info_error(server_name: str, space_id: str) -> str | None:
+        asked.append((server_name, space_id))
+        return USIR_COMMUNITY_DISSOLVED if server_name == HS3 else None
+
+    retention(hs2).existence.join_info_error = join_info_error
+    resolve(retention(hs2).round())
+    copies = resolve(retention(hs2).store.copies())
+    assert {copies[room_id] for room_id in claimed} == {space}
+    assert (ask(hs2), asked) == (0, [(HS1, space)])
 
 
 def test_questions_come_a_few_at_a_time_and_a_silent_server_gets_one() -> None:
