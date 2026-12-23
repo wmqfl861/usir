@@ -316,7 +316,9 @@ function ReportDetails({
   const hasContent = shown?.some((item) => item.content !== undefined) ?? false;
   return (
     <div class="details">
-      {report.reporter !== undefined && <p>{R.reporter(report.reporter)}</p>}
+      {report.origin === "local" && (
+        <p>{report.reporter === undefined ? R.reporterGone : R.reporter(report.reporter)}</p>
+      )}
       {report.source_report_id !== undefined && (
         <p class="ids">{R.sourceId(report.source_report_id)}</p>
       )}
