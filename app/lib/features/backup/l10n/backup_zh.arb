@@ -58,7 +58,7 @@
   },
   "backupTypeBack": "输入最后 {count} 个字符，确认已经记下",
   "@backupTypeBack": {
-    "description": "Label of a field: the user types the end of the password that the app has made up, to show that they have kept it",
+    "description": "Label of the field where the user types the end of a password or key that the app has made up, to show that they have it",
     "placeholders": {
       "count": {
         "type": "int"
@@ -96,5 +96,509 @@
   "backupErrorSecretReused": "这是现在用着的恢复密码，要换一个新的。",
   "@backupErrorSecretReused": {
     "description": "The new recovery password is the one that the account has now"
+  },
+  "backupTitle": "聊天记录和换手机",
+  "@backupTitle": {
+    "description": "Title of the page with backup files and the ways to a new phone, and the row that opens it. There is a page “Account and backup” beside it, which is about the keys"
+  },
+  "backupFiles": "备份文件",
+  "@backupFiles": {
+    "description": "Heading above exporting and opening a backup file"
+  },
+  "backupFilesText": "备份文件里是这台手机上的全部聊天记录，用密码锁着。换手机时可以导入到新手机上；账号以后不在了，也能打开来看。",
+  "@backupFilesText": {
+    "description": "Below the rows under backupFiles"
+  },
+  "backupExport": "导出备份文件",
+  "@backupExport": {
+    "description": "Button and heading: writes everything on this phone to a file"
+  },
+  "backupOpen": "打开备份文件",
+  "@backupOpen": {
+    "description": "Button and heading: opens a backup file that the user has"
+  },
+  "backupOpenRowText": "导入到这个账号，或者只打开来看",
+  "@backupOpenRowText": {
+    "description": "Below backupOpen in a list, for a phone with an account"
+  },
+  "backupOpenReadText": "不用登录也能看",
+  "@backupOpenReadText": {
+    "description": "Below backupOpen where nobody is logged in"
+  },
+  "backupLists": "名单",
+  "@backupLists": {
+    "description": "Heading above exporting the contacts and communities"
+  },
+  "backupContacts": "导出联系人和社群",
+  "@backupContacts": {
+    "description": "Button and heading: writes the contacts and communities to a text file"
+  },
+  "backupContactsRowText": "一份谁都打得开的文本，不加密",
+  "@backupContactsRowText": {
+    "description": "Below backupContacts in a list"
+  },
+  "backupExportIntro": "把这台手机上的聊天记录、设置和密钥都写进一个文件，用你设的密码锁着。",
+  "@backupExportIntro": {
+    "description": "Below backupExport on its page"
+  },
+  "backupExportReadOnlyIntro": "把这台手机上的聊天记录都写进一个文件，用你设的密码锁着。",
+  "@backupExportReadOnlyIntro": {
+    "description": "Below backupExport on its page, when the file will have no keys in it"
+  },
+  "backupOnlyRead": "这份文件以后只能看，不能导入",
+  "@backupOnlyRead": {
+    "description": "Above why the file that is exported now can never be imported"
+  },
+  "backupOnlyReadNotHeld": "这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。",
+  "@backupOnlyReadNotHeld": {
+    "description": "Below backupOnlyRead: a new phone that does not have the encryption keys of the account yet"
+  },
+  "backupOnlyReadNoKey": "这台手机上没有账号的密钥，或者读不出来，写不进文件里。",
+  "@backupOnlyReadNoKey": {
+    "description": "Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it"
+  },
+  "backupSecret": "文件和密码都不要给别人",
+  "@backupSecret": {
+    "description": "Above backupSecretText"
+  },
+  "backupSecretText": "{kind, select, key{两样都拿到的人什么都看得到，还能登录你的账号。} read{两样都拿到的人什么都看得到。} other{两样都拿到的人什么都看得到，还有办法冒充你。}}忘了密码，文件就打不开了，谁也没有办法。",
+  "@backupSecretText": {
+    "description": "On exporting a backup file. key: the account is a key identity; other: a regular account; read: there are no keys in the file",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "backupLeakedText": "以后要是密码被人知道了，换个密码重新导出没有用，原来的文件照样打得开：{kind, select, key{要更换密钥} other{要重新设置加密}}，再把原来的文件删掉。",
+  "@backupLeakedText": {
+    "description": "After backupSecretText: what helps when somebody else learns the password later. key: the account is a key identity; other: a regular account",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "backupExportGo": "导出",
+  "@backupExportGo": {
+    "description": "Button that starts writing the file"
+  },
+  "backupExporting": "正在导出",
+  "@backupExporting": {
+    "description": "Heading while the file is written"
+  },
+  "backupStay": "做完以前，不要离开这一页，也不要锁屏。",
+  "@backupStay": {
+    "description": "Below the heading while something takes a while that stops when the app is closed"
+  },
+  "backupStageCheck": "正在检查文件",
+  "@backupStageCheck": {
+    "description": "What is going on: the file is read once before anything is taken from it"
+  },
+  "backupStageKeys": "正在处理密钥",
+  "@backupStageKeys": {
+    "description": "What is going on: the keys are written or read"
+  },
+  "backupStageMessages": "正在处理聊天记录",
+  "@backupStageMessages": {
+    "description": "What is going on: the messages are written or read"
+  },
+  "backupProgress": "{done}，共 {total}",
+  "@backupProgress": {
+    "description": "How much of the file is done, such as \"12 MB of 80 MB\"",
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "backupStop": "停下",
+  "@backupStop": {
+    "description": "Button that stops writing or reading a file"
+  },
+  "backupKeepHeading": "还差一步：把文件存下来",
+  "@backupKeepHeading": {
+    "description": "Heading: the file is written, and the user has to put it somewhere"
+  },
+  "backupKeepText": "文件写好了，但是还在 App 里，离开这一页就没有了。存到没有这台手机也拿得到的地方，例如电脑或者网盘。",
+  "@backupKeepText": {
+    "description": "Below backupKeepHeading"
+  },
+  "backupKeep": "选地方存",
+  "@backupKeep": {
+    "description": "Button that opens the dialog of the system for choosing where a file goes"
+  },
+  "backupFileName": "U社备份 {date}.usir",
+  "@backupFileName": {
+    "description": "Suggested name of a backup file",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "backupNotKept": "文件还没有存下来。",
+  "@backupNotKept": {
+    "description": "The user closed the dialog of the system without saving the file"
+  },
+  "backupDropTitle": "不存了？",
+  "@backupDropTitle": {
+    "description": "Question when the user leaves without having saved the file"
+  },
+  "backupDropText": "文件还没有存下来，离开就没有了。",
+  "@backupDropText": {
+    "description": "Below backupDropTitle"
+  },
+  "backupDrop": "离开",
+  "@backupDrop": {
+    "description": "Button that leaves without saving the file"
+  },
+  "backupSaved": "备份文件存好了",
+  "@backupSaved": {
+    "description": "Heading: the backup file is where the user wants it"
+  },
+  "backupSavedCount": "里面有 {messages} 条消息，来自 {conversations} 个聊天和频道。",
+  "@backupSavedCount": {
+    "description": "Below backupSaved: what is in the file",
+    "placeholders": {
+      "messages": {
+        "type": "int"
+      },
+      "conversations": {
+        "type": "int"
+      }
+    }
+  },
+  "backupSavedLeftOut": "有 {count} 条读不出来，没有写进去。别的都在。",
+  "@backupSavedLeftOut": {
+    "description": "Notice: some messages could not be written to the file",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupSavedElsewhere": "别只存在这台手机里",
+  "@backupSavedElsewhere": {
+    "description": "Advice after saving a backup file, above backupSavedElsewhereText"
+  },
+  "backupSavedElsewhereText": "手机丢了，它也就没了。再复制一份到电脑或者网盘。",
+  "@backupSavedElsewhereText": {
+    "description": "Below backupSavedElsewhere"
+  },
+  "backupSavedAgain": "隔一段时间再导出一份",
+  "@backupSavedAgain": {
+    "description": "Advice after saving a backup file, above backupSavedAgainText"
+  },
+  "backupSavedAgainText": "以后的消息不会自己加进去。",
+  "@backupSavedAgainText": {
+    "description": "Below backupSavedAgain"
+  },
+  "backupOpenIntro": "选出文件，输入它的密码。先看看是谁的，再决定怎么用。",
+  "@backupOpenIntro": {
+    "description": "Below backupOpen on its page"
+  },
+  "backupOpenGo": "打开",
+  "@backupOpenGo": {
+    "description": "Button that opens the chosen file"
+  },
+  "backupOf": "备份文件打开了",
+  "@backupOf": {
+    "description": "Heading of the page about a backup file that is open"
+  },
+  "backupOfKey": "这是一个密钥文件",
+  "@backupOfKey": {
+    "description": "Heading of the page about a key file that is open"
+  },
+  "backupOfKeyText": "里面只有身份，没有聊天记录。",
+  "@backupOfKeyText": {
+    "description": "Below backupOfKey"
+  },
+  "backupAccount": "账号",
+  "@backupAccount": {
+    "description": "Whose backup file it is, above an account ID"
+  },
+  "backupTime": "导出的时间",
+  "@backupTime": {
+    "description": "Above when a backup file was written"
+  },
+  "backupImport": "导入到这个账号",
+  "@backupImport": {
+    "description": "Button that takes the messages of the file into the account on this phone"
+  },
+  "backupImportText": "导入时，这台手机上已有的都不变，只补上缺的。",
+  "@backupImportText": {
+    "description": "What importing a file does to the messages that are on this phone"
+  },
+  "backupImportOwn": "只导入自己导出的文件",
+  "@backupImportOwn": {
+    "description": "Warning before importing a file, above backupImportOwnText"
+  },
+  "backupImportOwnText": "密码是别人告诉你的，就不要导入，只打开来看：里面写的可能都是假的。",
+  "@backupImportOwnText": {
+    "description": "Below backupImportOwn"
+  },
+  "backupBefore": "这是更换密钥以前导出的",
+  "@backupBefore": {
+    "description": "Notice about a file that was exported before the key of the account was replaced"
+  },
+  "backupBeforeText": "只能导入里面的聊天记录。拿到旧密钥的人也写得出这样的文件，所以导入的消息都会标明：不能证明是谁发的。",
+  "@backupBeforeText": {
+    "description": "Below backupBefore"
+  },
+  "backupRead": "只打开来看",
+  "@backupRead": {
+    "description": "Button that opens the file to read it, apart from the account"
+  },
+  "backupUnknown": "这份文件只能打开来看",
+  "@backupUnknown": {
+    "description": "Notice: this file cannot be imported here"
+  },
+  "backupUnknownSignedOut": "想导入聊天记录，先登录这个账号。",
+  "@backupUnknownSignedOut": {
+    "description": "Below backupUnknown: nobody is logged in on this phone"
+  },
+  "backupUnknownOther": "这台手机上是另一个账号。",
+  "@backupUnknownOther": {
+    "description": "Below backupUnknown: another account is on this phone"
+  },
+  "backupUnknownLoggedOut": "想导入聊天记录，先重新登录。",
+  "@backupUnknownLoggedOut": {
+    "description": "Below backupUnknown: the account of the file is on this phone, but has to log in again"
+  },
+  "backupUnknownKeys": "里面的密钥不是这个账号现在用的，例如后来重新设置过加密。",
+  "@backupUnknownKeys": {
+    "description": "Below backupUnknown: the file is of the account on this phone, but its keys are not those of the account"
+  },
+  "backupImporting": "正在导入",
+  "@backupImporting": {
+    "description": "Heading while a file is imported"
+  },
+  "backupDamagedTitle": "文件坏了，或者不完整",
+  "@backupDamagedTitle": {
+    "description": "Question when a file turns out to be damaged while it is checked"
+  },
+  "backupDamagedText": "坏掉的地方往后都读不出来，前面好的部分还能导入。",
+  "@backupDamagedText": {
+    "description": "Below backupDamagedTitle"
+  },
+  "backupDamagedGo": "导入好的部分",
+  "@backupDamagedGo": {
+    "description": "Button that imports what is good of a damaged file"
+  },
+  "backupImported": "导入好了",
+  "@backupImported": {
+    "description": "Heading: the file is imported"
+  },
+  "backupImportedCount": "文件里的 {messages} 条消息都在这台手机上了，来自 {conversations} 个聊天和频道。",
+  "@backupImportedCount": {
+    "description": "Below backupImported: the messages of the file that are on this phone now",
+    "placeholders": {
+      "messages": {
+        "type": "int"
+      },
+      "conversations": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportedLeftOut": "有 {count} 条读不出来，没有导入。别的都在。",
+  "@backupImportedLeftOut": {
+    "description": "Notice: some of the file could not be read",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportedUpdate": "还有这一版 App 读不了的内容",
+  "@backupImportedUpdate": {
+    "description": "Notice: the file has something in it that only a newer version of the app reads, above backupImportedUpdateText"
+  },
+  "backupImportedUpdateText": "更新 App 以后，把这个文件再导入一次。",
+  "@backupImportedUpdateText": {
+    "description": "Below backupImportedUpdate"
+  },
+  "backupImportedUnsent": "有 {count} 条消息还没发出去",
+  "@backupImportedUnsent": {
+    "description": "Notice: there were messages in the file that had not been sent, above backupImportedUnsentText",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportedUnsentText": "它们在各自的聊天里等着。看一眼再发：可能已经过时，也可能旧手机后来已经发出去了。",
+  "@backupImportedUnsentText": {
+    "description": "Below backupImportedUnsent"
+  },
+  "backupReading": "正在打开",
+  "@backupReading": {
+    "description": "Heading while a file is opened to read it"
+  },
+  "backupArchive": "存档",
+  "@backupArchive": {
+    "description": "Title of the list of chats in a backup file that is opened to read it"
+  },
+  "backupArchiveOf": "存档：{date} 导出，账号 {account}",
+  "@backupArchiveOf": {
+    "description": "Above everything in an archive: whose it is and from when",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "backupArchiveText": "这里的内容是从备份文件里读出来的，和你的账号分开，也不联网，只能看。\n\n写文件的人可以随便写，所以它证明不了消息真的是谁发的。",
+  "@backupArchiveText": {
+    "description": "What an archive is, for a tap on backupArchiveOf"
+  },
+  "backupArchiveEmpty": "里面没有聊天记录",
+  "@backupArchiveEmpty": {
+    "description": "In place of the list when a backup file has no messages in it"
+  },
+  "backupAgain": "再导出一份",
+  "@backupAgain": {
+    "description": "Button and heading: writes the messages of an archive to another file"
+  },
+  "backupAgainIntro": "把这份存档里的聊天记录另写一份，用新的密码锁着。",
+  "@backupAgainIntro": {
+    "description": "Below backupAgain on its page"
+  },
+  "backupAgainKeep": "原来的文件不要删",
+  "@backupAgainKeep": {
+    "description": "Above backupAgainKeepText"
+  },
+  "backupAgainKeepText": "新的这一份也只能打开来看。想把聊天记录导入到账号里，只能用原来的。",
+  "@backupAgainKeepText": {
+    "description": "On exporting an archive again"
+  },
+  "backupContactsIntro": "把联系人和加入的社群写成一份文本，每个都带链接。以后账号或者服务器不在了，还能凭它找回来。",
+  "@backupContactsIntro": {
+    "description": "Below backupContacts on its page"
+  },
+  "backupContactsOpen": "这份文本不加密",
+  "@backupContactsOpen": {
+    "description": "Above backupContactsOpenText"
+  },
+  "backupContactsOpenText": "谁打开都看得到你和谁联系、在哪些社群里。存到只有你打得开的地方。",
+  "@backupContactsOpenText": {
+    "description": "On exporting the contacts and communities"
+  },
+  "backupContactsName": "U社联系人和社群 {date}.txt",
+  "@backupContactsName": {
+    "description": "Suggested name of the text file with the contacts and communities",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "backupContactsSaved": "存好了：{contacts} 个联系人，{communities} 个社群",
+  "@backupContactsSaved": {
+    "description": "After the text file is saved",
+    "placeholders": {
+      "contacts": {
+        "type": "int"
+      },
+      "communities": {
+        "type": "int"
+      }
+    }
+  },
+  "backupErrorNoMemory": "手机的内存不够用。关掉别的 App，再试一次。",
+  "@backupErrorNoMemory": {
+    "description": "This phone does not have enough memory right now to open or write a file"
+  },
+  "backupErrorNotOwn": "这个文件不能导入，只能打开来看。",
+  "@backupErrorNotOwn": {
+    "description": "This file cannot be imported into the account on this phone"
+  },
+  "backupErrorHalfReplaced": "更换密钥做到一半了。先把它做完，再导出。",
+  "@backupErrorHalfReplaced": {
+    "description": "Nothing can be exported while the key of the account is only half replaced"
+  },
+  "backupLogIn": "用它登录",
+  "@backupLogIn": {
+    "description": "Button on the page about a file that is open: logs in to the key identity in it"
+  },
+  "backupKeyFileGood": "它是这个账号的密钥文件，打得开，也是对的。以后换手机或者重新登录时用它。",
+  "@backupKeyFileGood": {
+    "description": "Notice about a key file that belongs to the account on this phone"
+  },
+  "backupImportedHistory": "更换密钥的记录补上了。",
+  "@backupImportedHistory": {
+    "description": "Below backupImported, after a file has brought the record of how the key of the account was replaced"
+  },
+  "backupImportedHistoryOld": "这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。",
+  "@backupImportedHistoryOld": {
+    "description": "Notice: the file does not have the record of how the key of the account was replaced last"
+  },
+  "backupStopped": "停下了。已经导入的会留着，再导入一次就接着补上缺的。",
+  "@backupStopped": {
+    "description": "Notice after the user has stopped importing a file"
+  },
+  "backupAnotherFile": "换一个文件",
+  "@backupAnotherFile": {
+    "description": "Button that goes back to choose another file"
+  },
+  "backupArchiveFileName": "U社存档 {date}.usir",
+  "@backupArchiveFileName": {
+    "description": "File name of an archive that is exported again; it differs from backupFileName, so that it does not take the place of the original",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "backupArchiveChat": "私聊",
+  "@backupArchiveChat": {
+    "description": "In the list of an archive, below the name of the other person: a private chat"
+  },
+  "backupArchiveNameless": "没有名字",
+  "@backupArchiveNameless": {
+    "description": "Name of a chat or a channel in an archive that has none"
+  },
+  "backupFirst": "先导出一份备份文件",
+  "@backupFirst": {
+    "description": "Row on the pages that log out or delete something: leads to exporting a backup file"
+  },
+  "backupFirstLogOut": "有些聊天记录只在这台手机上。有了文件，以后换手机也找得回来。",
+  "@backupFirstLogOut": {
+    "description": "Below backupFirst, before logging out"
+  },
+  "backupFirstLogOutKey": "有些聊天记录只在这台手机上。退出以后再导出的文件只能看，不能导入。",
+  "@backupFirstLogOutKey": {
+    "description": "Below backupFirst, before logging out of a key identity"
+  },
+  "backupFirstDelete": "账号没有了，这个文件也打得开，聊天记录还能看。",
+  "@backupFirstDelete": {
+    "description": "Below backupFirst, before the account or its messages are deleted"
+  },
+  "backupReadOnly": "导出聊天记录和联系人",
+  "@backupReadOnly": {
+    "description": "Button on the page about an account that can only be read: leads to the page that exports messages and contacts"
+  },
+  "backupOpenWelcome": "打开备份文件（不用登录）",
+  "@backupOpenWelcome": {
+    "description": "Small button on the first page of the app, for whoever has no account on this phone"
+  },
+  "backupKeyFileHistory": "它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。",
+  "@backupKeyFileHistory": {
+    "description": "Notice about a key file of the account on this phone, which misses the record of how its key was replaced"
+  },
+  "backupImportedPart": "文件坏了：坏掉的地方往后的都没有导入。",
+  "@backupImportedPart": {
+    "description": "Notice after the good part of a damaged file was imported"
+  },
+  "backupUnknownDeleted": "这个账号已经注销了，聊天记录没有地方可以导入。",
+  "@backupUnknownDeleted": {
+    "description": "Below backupUnknown: the account of the file is on this phone, and has been deleted on its server"
   }
 }

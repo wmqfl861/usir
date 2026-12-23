@@ -16,6 +16,7 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_task.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/keys/key_backup_page.dart';
 import 'package:usir_app/features/keys/key_words_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
@@ -209,6 +210,10 @@ void main() {
     expect(core.phone.key, newKey);
     expect(_stateOf(core), KeyReplacement.none);
 
+    // The backup files of before do not bring the account back any more.
+    await tapOn(tester, key('replaceKey.export'));
+    expect(find.byType(ExportBackupPage), findsOneWidget);
+    await goBack(tester);
     await tapOn(tester, _done);
     expect(find.byType(ReplaceKeyPage), findsNothing);
     expect(find.byType(AccountAndBackupPage), findsOneWidget);
@@ -407,6 +412,9 @@ void main() {
     expect(find.text('有人抢先换了密钥'), findsOneWidget);
     _expectText('谁也收不回来');
     _expectText('在这台手机上退出登录');
+    await tapOn(tester, key('replaceKey.export'));
+    expect(find.byType(ExportBackupPage), findsOneWidget);
+    await goBack(tester);
     await tapOn(tester, _done);
     expect(find.byType(ReplaceKeyPage), findsNothing);
   });

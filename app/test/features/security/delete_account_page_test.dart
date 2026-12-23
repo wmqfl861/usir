@@ -21,6 +21,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/code_reauth_page.dart';
 import 'package:usir_app/features/account/service_reauth_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
 import 'package:usir_app/features/security/account_deleted_page.dart';
@@ -174,6 +175,15 @@ void main() {
     expect(find.textContaining('聊天记录也删掉了'), findsOneWidget);
     await _done(tester);
     expect(find.byType(WelcomePage), findsOneWidget);
+  });
+
+  testWidgets('a backup file comes before that', (tester) async {
+    await _open(tester, MockUsirApp(phone: MockPhone.regular()));
+    expect(find.textContaining('账号没有了，这个文件也打得开'), findsOneWidget);
+    await tapOn(tester, key('backup.first'));
+    expect(find.byType(ExportBackupPage), findsOneWidget);
+    await goBack(tester);
+    expect(find.byType(DeleteAccountPage), findsOneWidget);
   });
 
   testWidgets('whoever goes back still has the account', (tester) async {

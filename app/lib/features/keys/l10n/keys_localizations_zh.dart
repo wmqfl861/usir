@@ -281,9 +281,6 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysFileLogInIntro => '选出你存的密钥文件，再输入它的密码。密钥身份的备份文件也可以。';
 
   @override
-  String get keysFileOpen => '打开';
-
-  @override
   String get keysFileAccountHeading => '登录这个账号？';
 
   @override

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:clock/clock.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
@@ -57,7 +56,7 @@ class _KeyFilePageState extends State<KeyFilePage> {
     final system = SystemScope.of(context);
     // The day tells several files apart; whose they are stays out of it.
     final name = KeysLocalizations.of(context)
-        .keysFileName(DateFormat('yyyy-MM-dd', 'en').format(clock.now()));
+        .keysFileName(fileDay(clock.now()));
     setState(() => _notKept = false);
     var kept = false;
     final saved = await _save.run(() async {
