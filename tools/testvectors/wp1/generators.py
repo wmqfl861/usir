@@ -13,6 +13,7 @@ import json
 from typing import Any
 
 import usir_ref as ref
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from generate import vector_file
 from wp1 import release_ref as rel
 
@@ -57,6 +58,29 @@ def swapped(text: str, old: str, new: str) -> str:
     if text.count(old) != 1:
         raise ValueError(f"{old!r} is not there once")
     return text.replace(old, new)
+
+
+def dressed_up(signed: str, words: str) -> str:
+    """A signed text with ``words`` between what the signature covers and the signature."""
+    body, sig = signed.rstrip("\n").removesuffix('"}').rsplit(',"sig":"', 1)
+    return f'{body},"sig":"{words}"sig":"{sig}"}}'
+
+
+def manifest_as_a_change_of_keys() -> str:
+    """What somebody with a public manifest and no key can make: the manifest stands in ``next_keys``
+    and hands over to their own pair, which has signed the rest."""
+    keys = ref.canonical_json({"ctx": rel.KEYS_CTX, "keys": [ref.b64url(key) for key in PAIRS["x"]]}).decode()
+    change = dressed_up(signed_by("a1"), keys[1:-1])
+    body = ref.canonical_json({**MANIFEST, "next_keys": ["CHANGE"], "release": 8}).decode()
+    body = swapped(body, '"CHANGE"', change)
+    sig = Ed25519PrivateKey.from_private_bytes(SEEDS["x1"]).sign(body.encode())
+    return f'{body[:-1]},"sig":"{ref.b64url(sig)}"}}\n'
+
+
+def change_of_keys_as_a_manifest() -> str:
+    """The same with a public change of keys, which gets the fields of a manifest."""
+    fields = ref.canonical_json({**MANIFEST, "release": 8}).decode()
+    return dressed_up(ref.canonical_json(A_TO_B).decode(), fields[1:-1] + ", ") + "\n"
 
 
 def sign_cases() -> list[dict[str, Any]]:
@@ -106,6 +130,9 @@ def read_cases() -> list[dict[str, Any]]:
             "a",
             signed_by("b1", ref.sign({**A_TO_B, "ctx": "usir:release-key-rotation:v1"}, SEEDS["a2"])),
         ),
+        # A reader that cuts the text must not find words that nobody has signed.
+        ("manifest-as-a-change-of-keys", "a", manifest_as_a_change_of_keys()),
+        ("change-of-keys-as-a-manifest", "a", change_of_keys_as_a_manifest()),
         ("spaces", "a", loose),
         ("signature-not-last", "a", json.dumps(first, separators=(",", ":")) + "\n"),
         ("field-behind-the-signature", "a", signed_by("a1", v=1)),

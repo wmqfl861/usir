@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, configure, constants
+from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, bash, configure, constants
 from usir_synapse.auth.updates import UpdatesConfig, installed_release, parse_updates_config
 
 REPO = DEPLOY.parents[1]
@@ -55,6 +55,18 @@ def test_a_server_looks_for_newer_versions_unless_told_not_to(tmp_path: Path) ->
     # The next run keeps it, with nothing given again.
     assert configured(tmp_path) is None
     assert configured(tmp_path, "--update-check", "yes") == looks
+
+
+def test_the_update_address_follows_the_release_keys() -> None:
+    """Without release keys the daily check reads the unsigned release.json; once the project
+    has keys it reads the signed release manifest instead (ADR 0022). update_url is the one
+    place write_server_yaml and bin/selfcheck take the address from."""
+    without = bash("install.sh", ("update_url",), "RELEASE_KEYS=()\nupdate_url")
+    assert without.returncode == 0, without.stderr
+    assert without.stdout == RAW + RELEASE_FILE
+    with_keys = bash("install.sh", ("update_url",), "RELEASE_KEYS=('k')\nupdate_url")
+    assert with_keys.returncode == 0, with_keys.stderr
+    assert with_keys.stdout == RAW + "server/deploy/signed-release.json"
 
 
 def test_the_operator_is_written_to_when_there_is_a_mail_server(tmp_path: Path) -> None:

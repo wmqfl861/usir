@@ -85,6 +85,10 @@ CONSTANTS = {
         "DEFAULT_PUSH_APP_ID",
         "DEFAULT_PUSH_ENDPOINTS",
         "DIRECTORY_BUILD_MB",
+        "DEFAULT_HOME",
+        "RELEASE_KEYS",
+        "RELEASE_CTX",
+        "RELEASE_KEYS_CTX",
     ),
 }
 
@@ -178,6 +182,7 @@ SETTINGS = (
     "site_revision",
     "build_site_image",
     "old_signing_keys",
+    "update_url",
     "write_server_yaml",
     "write_push_config",
     "admin_key_line",
