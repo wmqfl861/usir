@@ -11,6 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use usir_security::seed::IdentitySeed;
 use usir_security::{account_id, stored_key};
 use usir_testkit::clock::ManualClock;
@@ -108,6 +109,8 @@ type Hook = Box<dyn FnMut(&str) -> Then + Send>;
 
 pub(crate) enum Then {
     GoOn,
+    /// Once the test says so.
+    Wait(Arc<Notify>),
     Fail,
     /// The power is cut: nothing comes after this.
     Stop,
@@ -131,6 +134,10 @@ impl Edge {
     async fn step(&self, step: &str) -> Result<()> {
         match self.look(step) {
             Then::GoOn => Ok(()),
+            Then::Wait(until) => {
+                until.notified().await;
+                Ok(())
+            }
             Then::Fail => Err(UsirError::internal("it does not work")),
             Then::Stop => std::future::pending().await,
         }

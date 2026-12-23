@@ -6,6 +6,7 @@
 use std::fs;
 use std::time::Duration;
 
+use futures::future::join;
 use serde_json::{Value, json};
 use usir_testkit::matrix::FakeDevices;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
@@ -171,6 +172,73 @@ async fn logging_out_keeps_the_messages_or_nothing() {
         .unwrap();
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     assert_eq!(devices_of(&account.state().login.unwrap()).await, [granted.device_id]);
+}
+
+/// The app is shown anew in a process where the one before it has not ended
+/// yet.
+#[tokio::test]
+async fn an_app_that_opens_waits_for_the_one_before_it() {
+    let world = World::new();
+    let (phone, before) = alices_phone(&world).await;
+    let (opened, ()) = join(phone.try_open(), async {
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        phone.close(before).await;
+        world.clock.advance_to_next();
+    })
+    .await;
+    let account = opened.unwrap();
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert!(has_note(&account).await);
+
+    // Not for ever, and the one that is open goes on.
+    let started = world.clock.now();
+    let (opened, ()) = join(phone.try_open(), async {
+        while world.clock.now().saturating_duration_since(started) < Duration::from_secs(10) {
+            eventually(|| world.clock.pending_sleeps() == 1).await;
+            world.clock.advance_to_next();
+        }
+    })
+    .await;
+    let busy = opened.err().unwrap();
+    assert_eq!(
+        (busy.kind, busy.code.as_str()),
+        (ErrorKind::Unavailable, archive_codes::BUSY)
+    );
+    assert!(has_note(&account).await);
+    take_note(&account).await;
+}
+
+/// The same while somebody logs in there for the first time, when nothing
+/// names yet what that login has made.
+#[tokio::test]
+async fn an_app_that_opens_waits_for_a_login() {
+    let world = World::new();
+    let phone = Phone::new(&world);
+    let before = phone.open().await;
+    let ended = before.when_ended();
+    let go_on = Arc::new(Notify::new());
+    let until = Arc::clone(&go_on);
+    phone.set_hook(move |step| match step {
+        "have opened the stores" => Then::Wait(Arc::clone(&until)),
+        _ => Then::GoOn,
+    });
+    let login = tokio::spawn({
+        let world = world.clone();
+        async move { world.log_in(&before, ALICE).await }
+    });
+    eventually(|| phone.places() == (0, 1, 0)).await;
+    let (opened, ()) = join(phone.try_open(), async {
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        phone.drop_hook();
+        go_on.notify_one();
+        login.await.unwrap().unwrap();
+        eventually(ended).await;
+        world.clock.advance_to_next();
+    })
+    .await;
+    let account = opened.unwrap();
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    take_note(&account).await;
 }
 
 #[tokio::test]

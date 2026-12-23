@@ -4,10 +4,11 @@
 //! in the test: no request is retried inside, errors keep the server's code,
 //! with a code of our own only for a refused restricted join, a login sends
 //! the client nowhere else, no message leaves in the clear because the server
-//! hides that a room is encrypted, and rooms that the server's list no longer
-//! has are gone.
+//! hides that a room is encrypted, a sync can be given up as long as nothing
+//! of the answer is there, and rooms that the server's list no longer has are
+//! gone.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,7 +19,7 @@ use serde_json::json;
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
-use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
+use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{CreateRoom, KeyRule, Session, SyncItem, codes};
 use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
 
@@ -29,6 +30,9 @@ const NOT_FOUND: &str = r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#;
 
 /// The status and the body for a request line.
 type Answers = dyn Fn(&str) -> (u16, &'static str) + Send + Sync;
+
+/// Writes the answer to a request line itself.
+type Writes = dyn Fn(&str, &mut TcpStream) -> io::Result<()> + Send + Sync;
 
 /// A homeserver that answers `/versions`, and every other request as it was
 /// told to, and counts the requests whose path has `counted` in it.
@@ -44,6 +48,14 @@ impl TestServer {
     }
 
     fn new(answers: Arc<Answers>, counted: &'static str) -> Self {
+        let whole = move |request: &str, stream: &mut TcpStream| {
+            let (status, body) = answers(request);
+            stream.write_all(written(status, body).as_bytes())
+        };
+        Self::writing(Arc::new(whole), counted)
+    }
+
+    fn writing(writes: Arc<Writes>, counted: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         let requests = Arc::new(AtomicUsize::new(0));
@@ -53,8 +65,8 @@ impl TestServer {
                 let Ok(stream) = stream else {
                     return;
                 };
-                let (answers, count) = (Arc::clone(&answers), Arc::clone(&count));
-                thread::spawn(move || answer(stream, &*answers, counted, &count));
+                let (writes, count) = (Arc::clone(&writes), Arc::clone(&count));
+                thread::spawn(move || answer(stream, &*writes, counted, &count));
             }
         });
         Self { url, requests }
@@ -65,8 +77,14 @@ impl TestServer {
     }
 }
 
+/// An answer as it goes over the network.
+fn written(status: u16, body: &str) -> String {
+    let length = body.len();
+    format!("HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}")
+}
+
 /// Answers the requests of one connection until the client closes it.
-fn answer(stream: TcpStream, answers: &Answers, counted: &str, count: &AtomicUsize) {
+fn answer(stream: TcpStream, writes: &Writes, counted: &str, count: &AtomicUsize) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -93,19 +111,15 @@ fn answer(stream: TcpStream, answers: &Answers, counted: &str, count: &AtomicUsi
         if reader.read_exact(&mut request_body).is_err() {
             return;
         }
-        let (status, body) = if request_line.contains("/_matrix/client/versions") {
-            (200, VERSIONS)
+        let done = if request_line.contains("/_matrix/client/versions") {
+            writer.write_all(written(200, VERSIONS).as_bytes())
         } else {
             if request_line.contains(counted) {
                 count.fetch_add(1, Ordering::SeqCst);
             }
-            answers(&request_line)
+            writes(&request_line, &mut writer)
         };
-        let response = format!(
-            "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        if writer.write_all(response.as_bytes()).is_err() {
+        if done.is_err() {
             return;
         }
     }
@@ -556,6 +570,87 @@ async fn the_self_check_asks_for_the_versions() {
         .expect_err("nobody listens");
     assert_eq!(err.kind, ErrorKind::Network);
     assert!(err.message.contains("Connection refused"), "{err:?}");
+}
+
+/// A sync that waits for the server can be given up, and the next one asks
+/// for the same. One whose answer has begun to come goes on to its end: the
+/// server would not tell the client again.
+#[test]
+fn a_sync_can_be_given_up_until_its_answer_comes() {
+    const NEWS: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$join","sender":"@alice:example.org",
+         "origin_server_ts":1,"content":{"membership":"join"}}
+    ],"limited":false,"prev_batch":"p1"}}}}}"#;
+
+    /// One sync at the server.
+    #[derive(Default)]
+    struct Step {
+        /// The server has it, and has written half of the answer if it does.
+        there: Signal,
+        /// The server goes on.
+        goes_on: Signal,
+    }
+
+    usir_testkit::block_on(async {
+        let steps: Arc<[Step; 2]> = Arc::default();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (steps_of_server, asked_of_server) = (Arc::clone(&steps), Arc::clone(&asked));
+        let writes = move |request: &str, stream: &mut TcpStream| {
+            if request.contains("/keys/upload") {
+                let counts = r#"{"one_time_key_counts":{"signed_curve25519":50}}"#;
+                return stream.write_all(written(200, counts).as_bytes());
+            }
+            if !request.contains("/sync") {
+                return stream.write_all(written(404, NOT_FOUND).as_bytes());
+            }
+            let number = {
+                let mut asked = asked_of_server.lock().expect("the syncs");
+                asked.push(request.contains("since="));
+                asked.len() - 1
+            };
+            let answer = written(200, NEWS);
+            let (begin, rest) = answer.as_bytes().split_at(answer.len() / 2);
+            let step = &steps_of_server[number];
+            if number == 1 {
+                stream.write_all(begin)?;
+            }
+            step.there.set();
+            step.goes_on.wait();
+            if number == 0 {
+                stream.write_all(begin)?;
+            }
+            stream.write_all(rest)
+        };
+        let server = TestServer::writing(Arc::new(writes), "/sync");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        client.interrupt_sync();
+
+        // What becomes of a sync that is given up once the server has it.
+        let given_up = async |number: usize| {
+            let there = Arc::clone(&steps);
+            let (outcome, ()) = futures::join!(client.sync_once(Duration::from_secs(30)), async {
+                let begun = tokio::task::spawn_blocking(move || {
+                    there[number].there.wait();
+                    // Time for the client to take in what is there.
+                    thread::sleep(Duration::from_millis(300));
+                });
+                begun.await.expect("wait for the server");
+                client.interrupt_sync();
+                if number == 1 {
+                    steps[number].goes_on.set();
+                }
+            });
+            outcome
+        };
+        let refusal = given_up(0).await.expect_err("nothing of the answer is there");
+        assert_eq!((refusal.kind, refusal.code.as_str()), (ErrorKind::Cancelled, CANCELLED));
+        steps[0].goes_on.set();
+        let items = given_up(1).await.expect("half of the answer is there");
+        let is_join = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id.as_str() == "$join");
+        assert!(items.iter().any(is_join), "{items:?}");
+        assert_eq!(*asked.lock().expect("the syncs"), [false, false], "asked for the same");
+    });
 }
 
 /// The client compares its rooms with the server's list of the account's

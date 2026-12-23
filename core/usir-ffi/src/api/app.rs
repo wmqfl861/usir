@@ -359,11 +359,12 @@ impl UsirApp {
     /// and on Android if the library was loaded without its Kotlin side.
     ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
-    /// process holds the archive, and with `USIR_ARCHIVE_STORAGE_FULL`
-    /// (`Conflict`) when the phone has no space left. Nothing is wrong
-    /// with the archive then: the app says why, tries again when the user
-    /// asks, and never offers to start over. An archive that cannot be
-    /// opened at all is no failure of this
+    /// process holds the archive, or when the app before this one in the
+    /// same process has not let go of it for ten seconds, and with
+    /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
+    /// left. Nothing is wrong with the archive then: the app says why, tries
+    /// again when the user asks, and never offers to start over. An archive
+    /// that cannot be opened at all is no failure of this
     /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
         usir_platform::check_ready()?;
@@ -390,9 +391,7 @@ impl UsirApp {
     /// Whether this phone reaches the account's server: how it is now
     /// first, then every change.
     pub fn connection(&self, sink: StreamSink<Connection>) -> Result<(), UsirError> {
-        // Until the sync loop is wired in nothing keeps a connection: the
-        // state, then the stream ends early, when the sink is dropped.
-        let _ = sink.add(Connection::Idle);
+        self.core.subscribe_connection(sink);
         Ok(())
     }
 
@@ -561,7 +560,7 @@ impl UsirApp {
 
 #[cfg(test)]
 mod tests {
-    use usir_types::{ErrorKind, NetworkState};
+    use usir_types::{ErrorKind, LifecycleState, NetworkState};
 
     use super::*;
 
@@ -592,9 +591,10 @@ mod tests {
         let app = UsirApp::open(config(), host(dir.path())).await.unwrap();
         assert_eq!(app.core_version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(app.core.user_id(), None);
-        assert_eq!(app.core.host_state(), (true, NetworkState::Wifi));
+        assert_eq!(app.core.host_state(), (LifecycleState::Foreground, NetworkState::Wifi));
         app.set_foreground(false);
         app.set_network(NetworkKind::Cellular);
-        assert_eq!(app.core.host_state(), (false, NetworkState::Cellular));
+        let away = (LifecycleState::Background, NetworkState::Cellular);
+        assert_eq!(app.core.host_state(), away);
     }
 }

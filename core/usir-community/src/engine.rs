@@ -1163,7 +1163,7 @@ impl Engine {
                 content,
             } => self.on_account_data(room_id, event_type, content).await?,
             SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
-            SyncItem::Gap { .. } => Vec::new(),
+            SyncItem::Gap { .. } | SyncItem::OwnDevices => Vec::new(),
         };
         self.finish(updates).await
     }

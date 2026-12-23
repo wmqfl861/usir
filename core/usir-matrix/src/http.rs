@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What matrix-sdk sends its requests with. It takes a client of ours, which
+//! does two things that its own does not:
+//!
+//! - It finds out that a connection is dead. When a phone changes to another
+//!   network, or a network forgets a connection that was quiet for a while,
+//!   nothing says so. The SDK's own client would wait a minute for the answer
+//!   to a sync, and over HTTP/2, where all requests share a connection, the
+//!   next ones would go the same way. This one asks a server that has said
+//!   nothing for a while whether it is still there, and closes the connection
+//!   when no answer comes. Over HTTP/1.1 the system does so
+//!   (`SO_KEEPALIVE`, which reqwest sets).
+//! - It says when the answer to a sync begins to come ([`Waiting`]). Until
+//!   then the sync can be given up, and afterwards it cannot: the server
+//!   gives most of a sync only once, and the SDK writes down that it has it
+//!   before anybody else has seen it.
+
+use std::error::Error;
+use std::iter;
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use futures::future::{Either, select};
+use matrix_sdk::reqwest::{self, retry, tls};
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+use usir_types::{Result, UsirError};
+
+/// How long connecting may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a connection over which an answer is due may be quiet before the
+/// server is asked whether it is still there, and how long it has to say so.
+const ASK_AFTER: Duration = Duration::from_secs(15);
+const SAY_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long a connection stays open for the next request. Longer than a sync
+/// waits for news, or each would need a new one.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// The client for matrix-sdk. It tells `waiting` of the answers to syncs.
+pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
+    builder(waiting, ASK_AFTER, SAY_WITHIN)
+        .build()
+        .map_err(|_| UsirError::internal("http: no client"))
+}
+
+fn builder(waiting: Arc<Waiting>, ask_after: Duration, say_within: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent("usir")
+        // As the SDK's own client.
+        .min_tls_version(tls::Version::TLS_1_2)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .pool_idle_timeout(IDLE_TIMEOUT)
+        .http2_keep_alive_interval(ask_after)
+        .http2_keep_alive_timeout(say_within)
+        .retry(watch(waiting))
+}
+
+/// Tells `waiting` of the answers to syncs. What reqwest calls a policy for
+/// retries is the only thing that it shows every answer to as soon as it
+/// begins to come. About retries this one says the same as reqwest's own:
+/// what the server says it has not touched goes once more.
+fn watch(waiting: Arc<Waiting>) -> retry::Builder {
+    /// Every host is the homeserver: the SDK asks no other one.
+    struct Homeserver;
+
+    impl PartialEq<&str> for Homeserver {
+        fn eq(&self, _: &&str) -> bool {
+            true
+        }
+    }
+
+    retry::for_host(Homeserver).no_budget().classify_fn(move |attempt| {
+        if attempt.status().is_some() && attempt.uri().path().ends_with("/sync") {
+            waiting.answer_comes();
+        }
+        if attempt.error().is_some_and(is_untouched) {
+            attempt.retryable()
+        } else {
+            attempt.success()
+        }
+    })
+}
+
+/// Whether the request failed because the server closed the connection, or
+/// refused the request, without having looked at it (RFC 9113, 6.8 and 8.7).
+fn is_untouched(error: &(dyn Error + 'static)) -> bool {
+    let causes = iter::successors(Some(error), |&error| error.source());
+    let mut causes = causes.filter_map(|cause| cause.downcast_ref::<h2::Error>());
+    causes.any(|error| {
+        error.is_remote()
+            && match error.reason() {
+                Some(h2::Reason::NO_ERROR) => error.is_go_away(),
+                Some(h2::Reason::REFUSED_STREAM) => error.is_reset(),
+                _ => false,
+            }
+    })
+}
+
+/// The sync that waits for the server, if one does.
+#[derive(Default)]
+pub(crate) struct Waiting {
+    answered: AtomicBool,
+    given_up: Notify,
+}
+
+impl Waiting {
+    /// A sync begins, one at a time. From here on it can be given up.
+    pub(crate) fn begin(&self) -> Attempt<'_> {
+        self.answered.store(false, Ordering::SeqCst);
+        Attempt {
+            answered: &self.answered,
+            given_up: self.given_up.notified(),
+        }
+    }
+
+    /// Gives the sync up that waits.
+    pub(crate) fn give_up(&self) {
+        self.given_up.notify_waiters();
+    }
+
+    fn answer_comes(&self) {
+        self.answered.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A sync that [`Waiting`] knows of.
+pub(crate) struct Attempt<'a> {
+    answered: &'a AtomicBool,
+    given_up: Notified<'a>,
+}
+
+impl Attempt<'_> {
+    /// Runs `sync` to its end, or until it is given up before its answer
+    /// comes: `None`.
+    pub(crate) async fn run<T>(self, sync: impl Future<Output = T>) -> Option<T> {
+        match select(pin!(sync), pin!(self.given_up)).await {
+            Either::Left((done, _)) => Some(done),
+            // Nobody else polls the sync: when it has not seen the answer by
+            // now, it has done nothing with it.
+            Either::Right(((), sync)) if self.answered.load(Ordering::SeqCst) => Some(sync.await),
+            Either::Right(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use bytes::Bytes;
+    use matrix_sdk::ruma::exports::http::Response;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::task::JoinSet;
+
+    use super::*;
+
+    const MOMENT: Duration = Duration::from_millis(100);
+
+    type Connection = h2::server::Connection<TcpStream, Bytes>;
+
+    /// A homeserver that speaks HTTP/2 without TLS, until this is dropped.
+    struct Homeserver {
+        url: String,
+        _connections: JoinSet<()>,
+    }
+
+    impl Homeserver {
+        /// Does `serve` with every connection, which it counts.
+        async fn new<F>(serve: impl Fn(usize, Connection) -> F + Clone + Send + 'static) -> Self
+        where
+            F: Future<Output = ()> + Send + 'static,
+        {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let mut connections = JoinSet::new();
+            connections.spawn(async move {
+                let mut connections = JoinSet::new();
+                for number in 0.. {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let connection = h2::server::handshake(socket).await.unwrap();
+                    connections.spawn(serve(number, connection));
+                }
+            });
+            Self {
+                url,
+                _connections: connections,
+            }
+        }
+    }
+
+    /// Answers every request until the client closes the connection.
+    async fn answer_all(mut connection: Connection) {
+        while let Some(Ok((_, mut respond))) = connection.accept().await {
+            respond.send_response(Response::new(()), true).unwrap();
+        }
+    }
+
+    fn client() -> reqwest::Client {
+        let builder = builder(Arc::default(), MOMENT, MOMENT);
+        builder.http2_prior_knowledge().build().unwrap()
+    }
+
+    async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {
+        let answer = client.get(&server.url).send().await?;
+        Ok(answer.status().as_u16())
+    }
+
+    #[tokio::test]
+    async fn a_dead_connection_is_closed_and_not_used_again() {
+        let server = Homeserver::new(|number, mut connection| async move {
+            if number > 0 {
+                return answer_all(connection).await;
+            }
+            // One answer, and from then on not even a word that it is there.
+            let (_, mut respond) = connection.accept().await.unwrap().unwrap();
+            respond.send_response(Response::new(()), true).unwrap();
+            let _ = connection.accept().await;
+            pending().await
+        })
+        .await;
+        let client = client();
+        assert_eq!(ask(&client, &server).await.unwrap(), 200);
+        assert!(ask(&client, &server).await.is_err());
+        assert_eq!(ask(&client, &server).await.unwrap(), 200);
+    }
+
+    #[tokio::test]
+    async fn what_the_server_has_not_touched_goes_once_more() {
+        for (reason, untouched) in [(h2::Reason::REFUSED_STREAM, true), (h2::Reason::INTERNAL_ERROR, false)] {
+            let server = Homeserver::new(move |_, mut connection| async move {
+                let (_, mut respond) = connection.accept().await.unwrap().unwrap();
+                respond.send_reset(reason);
+                answer_all(connection).await;
+            })
+            .await;
+            let client = client();
+            assert_eq!(ask(&client, &server).await.is_ok(), untouched, "{reason}");
+            assert_eq!(ask(&client, &server).await.unwrap(), 200);
+        }
+    }
+}
