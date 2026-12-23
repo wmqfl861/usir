@@ -39,6 +39,7 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { registrar } from "./accounts.mjs";
+import { idle, recordRequests } from "./requests.mjs";
 import { devServer, newLink, openLink } from "./server.mjs";
 
 const server = devServer("hs1");
@@ -237,7 +238,7 @@ async function open(page, name) {
 
 /** No notice on the page (role=alert) once it has read what it reads. */
 async function quiet(page) {
-  await page.waitForLoadState("networkidle");
+  await idle(page);
   return (await page.locator("main [role=alert]").count()) === 0;
 }
 
@@ -348,14 +349,7 @@ try {
     if (m.type() === "error") errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
-  const requests = [];
-  page.on("request", async (r) => {
-    const url = new URL(r.url());
-    if (url.protocol === "blob:") return; // the page's own memory: a file it shows
-    const entry = { method: r.method(), origin: url.origin, path: url.pathname };
-    requests.push(entry);
-    entry.authorization = (await r.allHeaders()).authorization ?? null;
-  });
+  const requests = recordRequests(page);
   await openLink(page, newLink(server));
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
 
@@ -606,7 +600,10 @@ try {
   /** What hs1 answers the community's owner to a message, once it is ``want``. */
   const ownerWrites = (want) =>
     eventually(async () => (await message(owner, channel)).status, want);
-  check("the owner can write in the community before it is closed", (await ownerWrites(200)) === 200);
+  check(
+    "the owner can write in the community before it is closed",
+    (await ownerWrites(200)) === 200,
+  );
   await pick(space);
   const close = panel.getByRole("button", { name: "关闭社群", exact: true });
   await close.click();
@@ -786,6 +783,7 @@ try {
   );
 
   // -- what the page did not do ------------------------------------------------------
+  await idle(page);
   const elsewhere = requests.filter(
     (r) => r.origin !== HS1 || !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
   );

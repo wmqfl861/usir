@@ -41,6 +41,8 @@ export interface Page {
 
 export interface Assets {
   css: string;
+  /** The icon of every page, as a data: address: a page is all that a browser asks for. */
+  icon: string;
   scripts: Readonly<Record<ScriptName, string>>;
 }
 
@@ -91,7 +93,7 @@ export function renderPage(page: Page, assets: Assets): string {
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${page.noindex ? raw('<meta name="robots" content="noindex">\n') : ""}<title>${page.title}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="${assets.icon}">
 <style>${raw(assets.css)}</style>
 </head>
 <body${data}>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="14 14 80 80">
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <!-- The app's mark (WP7), whose shape and colours app/lib/design/app_mark.dart defines. -->
+  <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="54" y1="0" x2="54" y2="108">
+    <stop stop-color="#3D70F2"/>
+    <stop offset="1" stop-color="#1F4FC6"/>
+  </linearGradient>
+  <path fill="url(#g)" d="M32 14H76A18 18 0 0 1 94 32V76A18 18 0 0 1 76 94H32A18 18 0 0 1 14 76V32A18 18 0 0 1 32 14Z"/>
+  <path fill="#fff" d="M31.5 38A6.5 6.5 0 0 1 44.5 38V54A9.5 9.5 0 0 0 63.5 54V38A6.5 6.5 0 0 1 76.5 38V73.9A2.6 2.6 0 0 1 73.9 76.5H54A22.5 22.5 0 0 1 31.5 54Z"/>
+</svg>

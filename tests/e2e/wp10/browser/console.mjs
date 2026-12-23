@@ -37,6 +37,8 @@ const OVERVIEW_READS = [
   "closing_communities",
   "config",
 ];
+/** What the page asks for each time it loads, once it knows that somebody is signed in. */
+const EVERY_LOAD = [`POST ${API}directory_assertion`, `GET ${API}updates`];
 
 const results = [];
 function check(name, ok) {
@@ -49,6 +51,20 @@ function recordRequests(page) {
   const seen = [];
   page.on("request", (r) => seen.push(`${r.method()} ${new URL(r.url()).pathname}`));
   return seen;
+}
+
+/**
+ * The next load of the page, done when it has asked for all of EVERY_LOAD: it says who is
+ * signed in before that, and going to another page then would stop what it has not sent yet.
+ */
+function nextLoad(page) {
+  return Promise.all(
+    EVERY_LOAD.map((call) =>
+      page.waitForRequest((r) => call === `${r.method()} ${new URL(r.url()).pathname}`, {
+        timeout: WAIT_MS,
+      }),
+    ),
+  );
 }
 
 /** Whether any request of the page carried an Authorization header (a Matrix token). */
@@ -91,11 +107,14 @@ try {
 
   // Signing in.
   const link = newLink(server);
+  const signedIn = nextLoad(page);
   const main = await openLink(page, link);
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
   check("signs in with the one-time link and shows the operator", true);
   check("the link is gone from the address bar", !page.url().includes("#"));
+  await signedIn;
   await page.goBack();
+  const loadedAgain = nextLoad(page);
   await page.goForward();
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
   check("going back and forth finds no link in the history", !page.url().includes("#"));
@@ -126,6 +145,7 @@ try {
     "nothing is kept in web storage",
     (await page.evaluate(() => localStorage.length + sessionStorage.length)) === 0,
   );
+  await loadedAgain;
   const calls = requests.filter((r) => !r.includes(" /admin/"));
   const loads = requests.filter((r) => r === "GET /admin/").length;
   // hs1 has a directory assertion key, so each time the page loads it asks once
@@ -134,14 +154,13 @@ try {
   // nothing goes to the directory. The first page is the overview, which reads five lists
   // and the tunables.
   const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
-  const everyLoad = [`POST ${API}directory_assertion`, `GET ${API}updates`];
   check(
     "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads",
     calls.length > 0 &&
       calls.every(
-        (r) => r.endsWith(`${API}session`) || everyLoad.includes(r) || overview.includes(r),
+        (r) => r.endsWith(`${API}session`) || EVERY_LOAD.includes(r) || overview.includes(r),
       ) &&
-      everyLoad.every((call) => calls.filter((r) => r === call).length === loads),
+      EVERY_LOAD.every((call) => calls.filter((r) => r === call).length === loads),
   );
   check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
 

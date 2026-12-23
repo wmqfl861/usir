@@ -2036,7 +2036,7 @@ build_directory_image() {
 site_revision() {
   local own=web/site
   fingerprint "$own"/{Dockerfile,Dockerfile.dockerignore,.nvmrc,package.json} \
-    "$own"/{package-lock.json,content,src,tools} web/shared/{constants,error_codes}.ts
+    "$own"/{package-lock.json,content,src,tools} web/shared/{constants.ts,error_codes.ts,icon.svg}
 }
 
 # What builds the website's pages, for bin/publish-site. No container of compose.yaml is

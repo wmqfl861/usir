@@ -445,17 +445,32 @@ export const CONFIG_TEXT = {
   storageIntro:
     "每个账号、每个社群在这台服务器上能放多少文件，单个文件最大多少。上传前先按这几项检查，超出的被拒；改小以后已经存着的文件不受影响，只是不能再传。密钥身份的新账号在注册后的头几天按低档算，账号和成员的总量只有这里的一部分，天数和比例在“可调数值”里（governance.low_tier_days 和 governance.low_tier_percent）。经中继传送的文件不存在服务器上，这里只定单个文件的上限，经 server_info 告诉 App。",
   settingsIntro:
-    "模块的全部可调数值，按子包分组。改动立即生效，只有把保存期改短要过几天才生效，因为那会删掉更早的内容。改动重启以后也保留，优先于部署时写在配置里的默认值。说明文字由定义它的子包给出。",
+    "模块的全部可调数值，按子包分组。改动立即生效，只有把保存期改短要过几天才生效，因为那会删掉更早的内容。改动重启以后也保留，优先于部署时写在配置里的默认值。",
 } as const;
 
 /**
- * The page's own words for the tunables of the self-hosted server's pages, whose
- * sub-packages describe them in English; every other key shows its sub-package's note.
+ * The page's own words for the tunables that their sub-packages describe in English; every
+ * other key shows its sub-package's note. A test of the module fails for one that has
+ * neither (server/synapse-modules/tests/governance/test_tunable_texts.py).
  */
 export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "retention.dm_days": "私聊消息在这台服务器上保存多少天",
   "retention.other_days":
     "既不是私聊也不是社群的房间，消息保存多少天（这台服务器的用户按规定进不了这种房间）",
+  "retention.interval_s": "隔多久清除一次到期的消息，600 秒以下只用来测试",
+  "retention.purge_timeout_s": "清除一个房间最多等多久，到时先去清别的，下一次再试",
+  "community.max_owned":
+    "每个账号最多能拥有多少个社群，已经解散的不算；密钥身份的新账号头几天按低档算",
+  "community.max_joined":
+    "每个账号最多能同时在多少个社群里，别的服务器上的也算；密钥身份的新账号头几天按低档算",
+  "community.max_members":
+    "这台服务器上的一个社群最多有多少名成员；改小以后，已经在里面的人不会被移出",
+  "community.max_channels": "一个社群最多有多少个频道，群公告和群文件也算在内",
+  "community.max_muted":
+    "一个社群里最多能同时禁言多少人；每个频道都把整份名单写在一个事件里，大约 900 人就写不下了，而且名单每改一次，都要向每部手机重发一遍",
+  "community.check_other_servers":
+    "这台服务器的用户在别的服务器的社群里改设置时，先在这里检查合不合规则；平时不要关，关掉是为了模拟没有这一步的服务器，不合规则的改动仍然由社群自己的服务器改回",
+  "community.full_pass_interval_s": "隔多久把每个社群从头核对一遍，和设置对不上的就改回",
   "community.retention_default_days": "新社群的聊天频道，消息默认保存多少天",
   "community.retention_min_days": "群主给聊天频道设的保留期最短多少天",
   "community.retention_max_days": "群主给聊天频道设的保留期最长多少天，设得更长的按这个算",
@@ -468,6 +483,8 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "media.max_file_bytes": "登记过用途的文件，单个最大多少（Synapse 的 max_upload_size 不能比它小）",
   "media.system_max_file_bytes": "上传前没有登记用途的文件，单个最大多少",
   "media.system_daily_bytes": "每个账号每天能上传多少没有登记用途的文件",
+  "media.claim_ttl_s": "登记过用途的文件，多久还没有发出去就作废并删掉",
+  "media.expiry_interval_s": "隔多久删一次到期的和作废的文件",
 };
 
 export const UNIT_LABELS = {
