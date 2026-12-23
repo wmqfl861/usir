@@ -49,8 +49,7 @@ jobs:
       - run: tools/dev/env.sh smoke
       # The suites run whenever the environment came up, so that a smoke test
       # failure does not hide their results.
-      # WP1: about two minutes. It sends five codes from the host's address, and
-      # hs1 allows ten, then ten an hour, so it runs once per environment.
+      # WP1: about two minutes.
       - name: login architecture (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         env:
@@ -60,8 +59,7 @@ jobs:
       # verification 13), two rounds a minute apart to three numbers made up for
       # this run; about 70 s. --strict fails on a refused request, a code later
       # than 60 s or an arrival that matches no request; jq checks that all six
-      # were sent. Six of the ten SMS hs1 sends an hour for one client address,
-      # the smoke test one more. The script prints labels, never the numbers.
+      # were sent. The script prints labels, never the numbers.
       - name: SMS codes (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
@@ -259,13 +257,10 @@ jobs:
       # way the app does (email through Mailpit, a phone through the SMS stand-in,
       # Google and Apple through the stand-ins with the dev environment's web
       # client IDs) and deletes them in the page; about 70 to 90 s, most of it
-      # the minute hs1 asks between two codes to one address. It sends four email
-      # codes and two SMS from the runner's address, of the ten an hour of each
-      # that hs1 counts in memory: the restart with the baseline limits above
-      # cleared what the earlier steps sent, and no step since sends a code. It
-      # fails while registration needs an invite code, so it never runs beside
-      # settings.mjs. No restart; it prints no addresses, numbers, codes, tokens,
-      # links or cookies (tests/e2e/wp10/browser/delete-account.mjs).
+      # the minute hs1 asks between two codes to one address. It fails while
+      # registration needs an invite code, so it never runs beside settings.mjs.
+      # No restart; it prints no addresses, numbers, codes, tokens, links or
+      # cookies (tests/e2e/wp10/browser/delete-account.mjs).
       - name: install the website for the deletion check (WP10)
         id: site
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
@@ -405,10 +400,12 @@ jobs:
 
   # WP1: the acceptance of the one-step script. Two fresh machines (containers with
   # systemd and nothing else installed) each run the documented command, federate, and
-  # are closed to the outside but for the documented ports; then one of them moves to a
-  # third machine from its backup, about 7 minutes. The second and the third machine have
-  # one core and 2 GB, the least server/deploy/README.md gives. All four systems that the
-  # script supports. On a failure the script prints the machines' logs itself.
+  # are closed to the outside but for the documented ports. The first has the community
+  # directory as well. Then the second moves to a third machine from its backup, and the
+  # first comes back from one, goes on without the directory and gets it again: about 9
+  # minutes. The second and the third machine have one core and 2 GB, the least
+  # server/deploy/README.md gives. All four systems that the script supports. On a
+  # failure the script prints the machines' logs itself.
   two-servers:
     name: two servers (${{ matrix.systems }})
     runs-on: ubuntu-24.04
