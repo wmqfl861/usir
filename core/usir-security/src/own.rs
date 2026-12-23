@@ -202,7 +202,7 @@ impl OwnKey {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::declaration;
     use usir_types::Timestamp;
@@ -211,7 +211,8 @@ mod tests {
         IdentitySeed::from_bytes([byte; SEED_BYTES])
     }
 
-    fn rotated() -> OwnKey {
+    /// The key identity of the key 1 on `hs1.usir.test`, which has 2 now.
+    pub(crate) fn rotated() -> OwnKey {
         let mut key = OwnKey::unrotated(seed(1), "hs1.usir.test").unwrap();
         let statement = declaration::rotation_statement(
             &seed(1).identity_key(),

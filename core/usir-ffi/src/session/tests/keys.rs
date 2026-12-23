@@ -6,7 +6,7 @@ use usir_core::backup_files;
 use usir_security::backup::body::{BackupSecrets, Front};
 use usir_security::backup::codes as backup_codes;
 use usir_security::stored_key::codes as key_codes;
-use usir_types::error_codes::USIR_AUTH_KEY_NOT_REGISTERED;
+use usir_types::error_codes::{USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_KEY_NOT_REGISTERED};
 use usir_types::identity::codes as identity_codes;
 use usir_types::{UserId, UsirError};
 
@@ -58,6 +58,20 @@ fn words_at(words: &[String], places: &[u32]) -> Vec<String> {
     places.iter().map(|place| words[*place as usize - 1].clone()).collect()
 }
 
+/// Writes a backup of the account `user` that has no key in it, as that of
+/// an account with an email address.
+async fn write_without_key(path: &str, user: &str, world: &World) {
+    let front = Front {
+        user_id: UserId::new(user),
+        created: world.clock.now(),
+        identity: None,
+        secrets: BackupSecrets::default(),
+    };
+    let rng = Arc::new(SeededRng::new(1));
+    let written = backup_files::write_front(path.into(), front, PASSWORD, rng);
+    written.await.unwrap();
+}
+
 fn code<T>(result: Result<T, UsirError>) -> String {
     result.err().expect("an error").code
 }
@@ -65,6 +79,8 @@ fn code<T>(result: Result<T, UsirError>) -> String {
 #[tokio::test]
 async fn a_key_identity_signs_up_and_comes_back_with_its_words() {
     let world = World::new();
+    world.server.set_info(|info| info.invite_code_required = true);
+    world.server.add_invite_code("welcome", 1);
     let old = world.phone().await;
     assert!(old.auth.unregistered_key_identity().await.unwrap().is_none());
     let key = old.new_key().await;
@@ -96,7 +112,10 @@ async fn a_key_identity_signs_up_and_comes_back_with_its_words() {
     let same = old.auth.unregistered_key_identity().await.unwrap().unwrap();
     assert_eq!((same.user_id(), same.registered()), (user.clone(), false));
     assert!(same.backed_up().await.unwrap());
-    old.auth.register_key_identity(Some(String::new())).await.unwrap();
+    let without_a_code = old.auth.register_key_identity(Some(String::new())).await;
+    assert_eq!(code(without_a_code), USIR_AUTH_INVITE_CODE_REQUIRED);
+    let invited = old.auth.register_key_identity(Some("welcome".to_owned()));
+    invited.await.unwrap();
     old.hears(state(SessionPhase::SignedIn, Some(&user), None)).await;
     assert!(old.auth.login_identity().await.unwrap() == Some(auth::LoginIdentity::Key));
     assert!(old.auth.unregistered_key_identity().await.unwrap().is_none());
@@ -169,8 +188,13 @@ async fn a_key_file_logs_in() {
         can_log_in: true,
     };
     assert_eq!(info, of_nobody);
+    // Anybody can write one that names the account.
+    let forged = new.file("forged.usir");
+    write_without_key(&forged, &user, &world).await;
+    let forged = open(forged, PASSWORD).await.unwrap();
 
     file.log_in().await.unwrap();
+    assert!(forged.info().origin == BackupOrigin::Unknown);
     new.hears(state(SessionPhase::TakeoverPending, Some(&user), None)).await;
     let own = BackupInfo {
         origin: BackupOrigin::Own,
@@ -203,15 +227,7 @@ async fn only_a_key_logs_in() {
     let world = World::new();
     let phone = world.phone().await;
     let path = phone.file("backup.usir");
-    let of_a_mail_account = Front {
-        user_id: UserId::new("@uaaaaaaaaaaaaaaaa:fake.usir.test"),
-        created: world.clock.now(),
-        identity: None,
-        secrets: BackupSecrets::default(),
-    };
-    let rng = Arc::new(SeededRng::new(1));
-    let written = backup_files::write_front(path.clone().into(), of_a_mail_account, PASSWORD, rng);
-    written.await.unwrap();
+    write_without_key(&path, "@uaaaaaaaaaaaaaaaa:fake.usir.test", &world).await;
     let backup = phone.backup();
     let file = backup.open_backup(path.clone(), PASSWORD.to_owned()).await.unwrap();
     assert!(!file.info().can_log_in && !file.info().key_file);

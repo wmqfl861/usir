@@ -18,7 +18,7 @@ use usir_types::{Rng, UsirError};
 use crate::disk;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// How much of a file is read at once.
 const PIECE_BYTES: usize = 1 << 16;

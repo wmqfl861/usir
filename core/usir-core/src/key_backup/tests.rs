@@ -11,9 +11,8 @@ use usir_types::ErrorKind;
 use usir_types::identity::MnemonicLanguage;
 
 use super::*;
+use crate::backup_files::tests::{PASSWORD, write};
 use crate::test_phone::{KEY, NAME, Phone, World, key_identity};
-
-const PASSWORD: &str = "a boat on the lake";
 
 /// A phone with a new key, and its backup.
 async fn new_key(world: &World) -> (Phone, Account, KeyBackup, UserId) {
@@ -120,6 +119,31 @@ async fn whoever_has_the_file_can_open_it() {
     phone.close(account).await;
     let account = phone.open().await;
     assert!(account.waiting_key().await.unwrap().unwrap().is_backed_up());
+}
+
+#[tokio::test]
+async fn a_whole_backup_will_do_if_all_of_it_can_be_read() {
+    let world = World::new();
+    let (_phone, account, backup, user) = new_key(&world).await;
+    let front = account
+        .waiting_key()
+        .await
+        .unwrap()
+        .unwrap()
+        .key_file(world.clock.now());
+    let dir = tempfile::tempdir().unwrap();
+    // Several chunks of 64 KiB.
+    let path = write(&dir, &front, 300);
+    let whole = fs::read(&path).unwrap();
+    let mut changed = whole.clone();
+    changed[whole.len() - 1000] ^= 1;
+    fs::write(&path, changed).unwrap();
+    let damaged = backup.check_file(&user, path.clone(), PASSWORD).await;
+    assert_eq!(code(damaged), codes::DAMAGED);
+    assert!(!backup.is_checked(&user).await.unwrap());
+    fs::write(&path, whole).unwrap();
+    assert!(backup.check_file(&user, path, PASSWORD).await.unwrap());
+    assert!(backup.is_checked(&user).await.unwrap());
 }
 
 #[tokio::test]

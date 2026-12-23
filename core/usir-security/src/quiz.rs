@@ -55,9 +55,37 @@ fn below(n: usize, rng: &dyn Rng) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use usir_testkit::platform::SeededRng;
 
     use super::*;
+
+    /// Gives these bytes, the last one first.
+    struct Bytes(Mutex<Vec<u8>>);
+
+    impl Rng for Bytes {
+        fn fill_bytes(&self, dest: &mut [u8]) {
+            dest.fill_with(|| self.0.lock().unwrap().pop().unwrap());
+        }
+    }
+
+    #[test]
+    fn no_number_comes_more_often() {
+        for n in [1, 2, 7, 9, 12, 255, 256] {
+            let mut times = vec![0; n];
+            for byte in 0..=255 {
+                // After a byte that would favor some numbers comes a zero.
+                let rng = Bytes(Mutex::new(vec![0, byte]));
+                let number = below(n, &rng);
+                let is_first = rng.0.into_inner().unwrap().len() == 1;
+                if is_first {
+                    times[number] += 1;
+                }
+            }
+            assert_eq!(times, vec![256 / n; n], "below {n}");
+        }
+    }
 
     #[test]
     fn every_word_is_asked_for_as_often() {

@@ -284,6 +284,7 @@ mod tests {
     use super::*;
     use crate::b64;
     use crate::canonical_json::Value;
+    use crate::own::tests::rotated;
 
     const ALICE: &str = "@uaaaaaaaaaaaaaaaa:hs1.usir.test";
 
@@ -497,6 +498,29 @@ mod tests {
             (error.kind, error.code.as_str()),
             (ErrorKind::NotFound, backup_codes::NO_KEY)
         );
+    }
+
+    #[test]
+    fn a_key_that_was_replaced_is_another() {
+        let now = StoredKey(rotated());
+        let before = StoredKey(OwnKey::unrotated(IdentitySeed::from_bytes([1; 16]), SERVER).unwrap());
+        assert_eq!(now.user_id(), before.user_id());
+        assert!(now.is_rotated() && !before.is_rotated());
+        assert!(!now.is_same_as(&before) && !before.is_same_as(&now));
+        block_on(async {
+            for (here, other) in [(&now, &before), (&before, &now)] {
+                let secrets = phone(here.0.to_secret().expose()).await;
+                let error = other.store(&secrets).await.unwrap_err();
+                assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
+                assert!(stored(&secrets).await.is_same_as(here));
+            }
+        });
+
+        let file = |key: &StoredKey| key.key_file(Timestamp::from_millis(7));
+        assert!(now.is_in(&file(&now)) && before.is_in(&file(&before)));
+        assert!(!now.is_in(&file(&before)) && !before.is_in(&file(&now)));
+        // The file has the earlier keys as well.
+        assert!(StoredKey::from_backup(&file(&now)).unwrap().is_same_as(&now));
     }
 
     #[test]

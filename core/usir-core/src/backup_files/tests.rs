@@ -14,7 +14,7 @@ use usir_types::{ErrorKind, Timestamp};
 
 use super::*;
 
-const PASSWORD: &str = "a boat on the lake";
+pub(crate) const PASSWORD: &str = "a boat on the lake";
 
 /// What is in the key file of the key with this seed.
 fn key_file() -> Front {
@@ -25,7 +25,7 @@ fn key_file() -> Front {
 
 /// Writes a file with `front` and `records` records of the archive. Its
 /// password takes less time than that of a real one.
-fn write(dir: &TempDir, front: &Front, records: usize) -> PathBuf {
+pub(crate) fn write(dir: &TempDir, front: &Front, records: usize) -> PathBuf {
     let params = KdfParams::new(19_456, 2).unwrap();
     let password = Password::new(PASSWORD);
     let mut writer = BackupWriter::to_file(front, &password, params, &SeededRng::new(1)).unwrap();
