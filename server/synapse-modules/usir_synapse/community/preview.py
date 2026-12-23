@@ -51,6 +51,7 @@ from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Call
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.answers import SmallObject
 from usir_synapse.community.matrix import Rooms, StateEvent
 from usir_synapse.community.store import ACTIVE, DISSOLVED, DISSOLVING, Store
 
@@ -296,7 +297,11 @@ def synapse_fetchers(api: Any) -> tuple[JoinInfoFetcher, RoomSummary]:
         path = JOIN_INFO_PATH + quote(space_id, safe="")
         try:
             return await client.get_json(
-                server_name, path, timeout=FETCH_TIMEOUT_MS, ignore_backoff=True
+                server_name,
+                path,
+                timeout=FETCH_TIMEOUT_MS,
+                ignore_backoff=True,
+                parser=SmallObject(),
             )
         except HttpResponseException as e:
             if 400 <= e.code < 500 and e.code != 429:

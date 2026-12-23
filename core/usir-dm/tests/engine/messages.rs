@@ -312,6 +312,7 @@ fn unreadable(world: &World, chat: &ConversationId, sender: &UserId, id: &str) -
         state_key: None,
         content: json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
         encryption: EventEncryption::UnableToDecrypt,
+        replaces: None,
     })
 }
 
@@ -544,6 +545,7 @@ fn accepted_unnoticed(writes: bool) {
             state_key: Some(bob.user.to_string()),
             content: json!({ "membership": "join" }),
             encryption: EventEncryption::Plain,
+            replaces: None,
         }));
         world.run();
     }

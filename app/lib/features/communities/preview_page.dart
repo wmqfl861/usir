@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/communities.dart';
 import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/directory.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
@@ -12,6 +13,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../directory/card_tags.dart';
 import '../me/own_code_page.dart';
 import 'community_page.dart';
 import 'community_parts.dart';
@@ -30,13 +32,22 @@ class CommunityPreviewPage extends StatefulWidget {
     required this.communityId,
     required this.serverName,
     this.askFirst = false,
-  });
+  }) : card = null;
 
   /// The page for a link or a QR code.
   CommunityPreviewPage.ofLink(LinkTarget_Community target, {super.key})
     : communityId = target.communityId,
       serverName = target.serverName,
-      askFirst = target.askFirst;
+      askFirst = target.askFirst,
+      card = null;
+
+  /// The page for a community that the directory found. There is nothing to
+  /// ask first: everybody finds the same card there, so unlike with a link
+  /// the community's server cannot tell who has opened it.
+  CommunityPreviewPage.ofCard(DirectoryCard this.card, {super.key})
+    : communityId = card.communityId,
+      serverName = card.serverName,
+      askFirst = false;
 
   /// The community.
   final String communityId;
@@ -47,6 +58,9 @@ class CommunityPreviewPage extends StatefulWidget {
   /// Whether the user has to agree before the app asks that server, as for
   /// links ([LinkTarget_Community.askFirst]).
   final bool askFirst;
+
+  /// What the directory says of it, if the user found it there.
+  final DirectoryCard? card;
 
   @override
   State<CommunityPreviewPage> createState() => _CommunityPreviewPageState();
@@ -138,6 +152,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
                 key: ValueKey(_round),
                 communityId: widget.communityId,
                 serverName: widget.serverName,
+                card: widget.card,
                 builder: (context, preview) =>
                     _wayIn(context, preview, readOnly: readOnly),
               ),
@@ -304,11 +319,13 @@ class _Preview extends StatefulWidget {
     super.key,
     required this.communityId,
     required this.serverName,
+    required this.card,
     required this.builder,
   });
 
   final String communityId;
   final String serverName;
+  final DirectoryCard? card;
   final List<Widget> Function(BuildContext context, CommunityPreview preview)
   builder;
 
@@ -352,6 +369,9 @@ class _PreviewState extends State<_Preview> {
     builder: (context, _) {
       final texts = CommunitiesLocalizations.of(context);
       final preview = _preview;
+      final card = widget.card;
+      final name = preview?.name ?? card?.name;
+      final description = card?.description?.trim() ?? '';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: Gaps.xl,
@@ -359,13 +379,19 @@ class _PreviewState extends State<_Preview> {
           ProfileHeader(
             avatar: CommunityAvatar(
               communityId: widget.communityId,
-              name: preview?.name,
-              avatar: preview?.avatar,
+              name: name,
+              avatar: preview == null ? card?.avatar : preview.avatar,
               size: ProfileHeader.avatarSize,
             ),
-            name: preview == null ? null : communityName(context, preview.name),
+            name: name == null ? null : communityName(context, name),
             line: widget.serverName,
           ),
+          if (description.isNotEmpty)
+            CommunityDescription(
+              title: texts.communitiesDescription,
+              text: description,
+            ),
+          if (card != null && card.tags.isNotEmpty) CardTags(tags: card.tags),
           if (preview != null) ...[
             JoinModeNotice(mode: preview.joinMode),
             Section(

@@ -14,7 +14,7 @@ import pytest
 from synapse.api.constants import MAX_DEPTH
 from synapse.api.errors import Codes, HttpResponseException, RequestSendFailed, SynapseError
 from synapse.module_api import NOT_SPAM
-from wp2_fakes import FakeEvent, Server, start_server
+from wp2_fakes import FakeEvent, Server, assert_read_in_part, start_server
 
 from usir_synapse.common.error_codes import USIR_COMMUNITY_DISSOLVED
 from usir_synapse.common.rooms import RoomClass, RoomKind
@@ -36,6 +36,7 @@ HS3 = "hs3.usir.test"
 ANN = f"@ann:{HS1}"
 CAT = f"@cat:{HS2}"
 DISSOLVED = "org.usir.community.dissolved"
+STATUS = "org.usir.community.status"
 
 
 def start(server_name: str = HS1, **tunables: Any) -> Server:
@@ -456,6 +457,64 @@ def test_a_copy_that_could_not_be_deleted_is_tried_again() -> None:
     assert set(hs2.api.rooms) == {space}
 
 
+def listed(hs2: Server, rooms: dict[RoomKind, str], *left_out: str) -> None:
+    """The community's server tells hs2 which channels the community has."""
+    space = rooms[RoomKind.SPACE]
+    creator, content = hs2.api.room(space).creator, hs2.api.room(space).content(STATUS)
+    channels = {key: room for key, room in content["channels"].items() if room not in left_out}
+    arrive(hs2, space, creator, STATUS, {**content, "channels": channels})
+
+
+def test_a_copy_of_a_removed_channel_goes_with_everyone_in_it() -> None:
+    _, hs2, rooms = copied_community(**REAL_DAYS)
+    chat = rooms[RoomKind.CHAT]
+    assert later(hs2, 0) == []
+    listed(hs2, rooms, chat)
+    # It may be a new one that the list does not name yet.
+    assert later(hs2, 0) == []
+    assert later(hs2, 9 * MINUTE) == []
+    assert later(hs2, MINUTE) == [chat]
+    assert set(hs2.api.rooms) == {*rooms.values()} - {chat}
+    assert hs2.admin.shut_down == []  # nobody is taken out of it first
+    assert chat not in resolve(retention(hs2).store.copies())
+    assert later(hs2, 60 * MINUTE) == []
+
+
+def test_a_channel_that_is_listed_again_in_time_stays() -> None:
+    _, hs2, rooms = copied_community(**REAL_DAYS)
+    chat = rooms[RoomKind.CHAT]
+    full = hs2.api.room(rooms[RoomKind.SPACE]).content(STATUS)
+    listed(hs2, rooms, chat)
+    assert later(hs2, 0) == []
+    creator = hs2.api.room(chat).creator
+    arrive(hs2, rooms[RoomKind.SPACE], creator, STATUS, full)
+    assert later(hs2, 60 * MINUTE) == []
+    listed(hs2, rooms, chat)
+    assert later(hs2, 0) == []  # counted from now
+    assert later(hs2, 10 * MINUTE) == [chat]
+
+
+@pytest.mark.parametrize("doubt", ["the space is gone", "no list", "another creator", "not a list"])
+def test_a_copy_stays_where_nothing_reliable_says_that_the_channel_is_gone(doubt: str) -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space, chat = rooms[RoomKind.SPACE], rooms[RoomKind.CHAT]
+    creator = hs2.api.room(space).creator
+    if doubt == "the space is gone":  # nobody here is in it any more: Synapse forgets its state
+        listed(hs2, rooms, chat)
+        removed_by_the_community(hs1, hs2, [space])
+    elif doubt == "no list":
+        arrive(hs2, space, creator, STATUS, {"v": 1, "channels": {}})
+    elif doubt == "not a list":
+        arrive(hs2, space, creator, STATUS, {"v": 1, "channels": [chat]})
+    else:  # any server can create a room that says it is a channel of the community
+        hs2.api.rooms[chat].state[("m.room.create", "")].sender = f"@mallory:{HS3}"
+        hs2.api.stored_events["$" + chat[1:]].sender = f"@mallory:{HS3}"
+        hs2.api.rooms[chat].state[("org.usir.channel", "")].sender = f"@mallory:{HS3}"
+        listed(hs2, rooms, chat)
+    for _ in range(3):
+        assert later(hs2, 60 * MINUTE) == []
+
+
 def test_this_servers_own_communities_are_never_deleted_as_copies() -> None:
     server = start()
     space = server.create_community("ann")
@@ -671,8 +730,10 @@ def test_the_question_goes_through_the_federation_client(outcome: Any, expected:
             resolve(fetch(HS1, "!a/b+c"))
     else:
         assert resolve(fetch(HS1, "!a/b+c")) == expected
-    options = {"timeout": existence.FETCH_TIMEOUT_MS, "ignore_backoff": True}
-    assert calls == [(HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc", options)]
+    [(server_name, path, options)] = calls
+    assert (server_name, path) == (HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc")
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"timeout": existence.FETCH_TIMEOUT_MS, "ignore_backoff": True}
 
 
 # -- the guard ------------------------------------------------------------------------
@@ -919,12 +980,18 @@ def test_a_message_that_lies_less_deep_than_it_should_has_nothing_deleted_early(
     assert messages(server, room_id) == more[5:]
 
 
+def entered_late(server: Server, room_id: str) -> int:
+    """A user of this server came into the room just now: what is there from before counts as
+    never seen here. How deep the room was then."""
+    room = server.api.rooms[room_id]
+    for state in room.timeline:
+        state.internal_metadata.outlier = True
+    return room.depth()
+
+
 def test_messages_fetched_later_go_by_the_time_they_were_sent() -> None:
     server, [room_id] = with_rooms(1)
-    room = server.api.rooms[room_id]
-    for state in room.timeline:  # from before a user here came into the room
-        state.internal_metadata.outlier = True
-    depth = room.depth()
+    depth = entered_late(server, room_id)
     [here] = hourly(server, room_id, 1)
     fetched = [here - days * DAY_MS for days in (2, 1)]
     for n, sent in enumerate(reversed(fetched)):
@@ -935,6 +1002,58 @@ def test_messages_fetched_later_go_by_the_time_they_were_sent() -> None:
     server.api.clock.advance(FULL_ROUND_MS + HOUR_MS)
     assert resolve(part.round()).purged == 1
     assert with_content(server, room_id) == [fetched[1], here]
+
+
+@PAGES
+def test_messages_fetched_later_lose_their_content_where_no_purge_gets_to_them(
+    monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """Someone had claimed the greatest depth before a user of this server came."""
+    monkeypatch.setattr(history, "PAGE", page)
+    server, [room_id] = with_rooms(1)
+    entered_late(server, room_id)
+    here = server.api.message(CAROL, room_id, depth=MAX_DEPTH).origin_server_ts
+    # The last ones first, page by page, and those of a page the other way round.
+    ages = (1, 7, 13, 30, 40, 25, 60, 50)
+    for hours in ages:
+        ts = here - hours * HOUR_MS
+        server.api.fetched_message(CAROL, room_id, ts=ts, depth=MAX_DEPTH)
+    # And something that is no message.
+    state = server.api.fetched_message(CAROL, room_id, ts=here - 60 * HOUR_MS, depth=MAX_DEPTH)
+    state.type, state.state_key = "m.room.topic", ""
+    part = retention(server)
+    assert resolve(part.round()).stripped == 0
+    assert len(with_content(server, room_id)) == 1 + len(ages)
+    server.api.clock.advance(FULL_ROUND_MS)  # 48 hours old is 3 days old then
+    stats = resolve(part.round())
+    assert (stats.failed, stats.purged, stats.stripped) == (0, 0, 2)
+    left = sorted(here - hours * HOUR_MS for hours in ages if hours < 48)
+    assert sorted(with_content(server, room_id)) == [*left, here]
+    server.api.clock.advance(2 * FULL_ROUND_MS + HOUR_MS)
+    assert resolve(part.round()).stripped == 6
+    assert with_content(server, room_id) == [here]  # the last one stays
+    assert state.content
+
+
+def test_a_message_from_the_future_goes_by_the_time_it_was_fetched() -> None:
+    """Its server says when it was sent. It neither stays for good nor keeps the purge from
+    what lies deeper."""
+    server, [room_id] = with_rooms(1)
+    depth = entered_late(server, room_id)
+    first, last = hourly(server, room_id, 2)
+    years_ahead = first + 1000 * DAY_MS
+    server.api.fetched_message(CAROL, room_id, ts=years_ahead, depth=depth)
+    fetched = server.api.clock.now_ms
+    part = retention(server)
+    server.api.clock.advance(3 * DAY_MS)
+    stats = resolve(part.round())
+    assert (stats.purged, stats.stripped) == (0, 1)
+    assert messages(server, room_id) == [years_ahead, first, last]
+    assert with_content(server, room_id) == [years_ahead, last]
+    server.api.clock.advance(FULL_ROUND_MS)
+    assert server.api.clock.now_ms - 3 * DAY_MS > fetched
+    assert resolve(part.round()).purged == 1
+    assert with_content(server, room_id) == messages(server, room_id) == [last]
 
 
 def test_only_the_first_event_of_an_hour_goes_to_the_database(

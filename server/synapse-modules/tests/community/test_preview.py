@@ -18,7 +18,7 @@ from referencing.jsonschema import DRAFT202012
 from synapse.api.errors import HttpResponseException, NotFoundError, RequestSendFailed
 from synapse.module_api.errors import SynapseError
 from test_reconciler import OWNER, channels, member_join, settings, write
-from wp2_fakes import CLIENT, Server, start_server
+from wp2_fakes import CLIENT, Server, assert_read_in_part, start_server
 
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakePolicy, FakeRequest, resolve
@@ -499,13 +499,10 @@ def test_join_info_goes_through_the_federation_client() -> None:
     api = FakeApi({"v": 1})
     fetch, _ = pv.synapse_fetchers(api)
     assert resolve(fetch(HS1, "!a/b+c")) == {"v": 1}
-    assert api._hs.client.calls == [
-        (
-            HS1,
-            "/_usir/public/v1/join_info/%21a%2Fb%2Bc",
-            {"timeout": pv.FETCH_TIMEOUT_MS, "ignore_backoff": True},
-        )
-    ]
+    [(server_name, path, options)] = api._hs.client.calls
+    assert (server_name, path) == (HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc")
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"timeout": pv.FETCH_TIMEOUT_MS, "ignore_backoff": True}
 
 
 @pytest.mark.parametrize(

@@ -9,6 +9,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main.dart` | 启动：加载核心库，用 App 的数据和缓存目录打开 `UsirApp`；打不开时说明原因，可以重试 |
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
+| `lib/main_measure.dart` | 测量 App，发给测试者用：从自己的网络连测试服务器要多久，手机里有一百万条消息时多快，长列表滚动流不流畅。页面在 `lib/features/measure/` |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
 | `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
@@ -17,7 +18,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
-| `integration_test/` | 手机上的核心库自检和接 Mock 核心的冒烟测试 |
+| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，连 HTTPS 服务器的测试，测量 App 的测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
@@ -46,6 +47,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 flutter pub get
 flutter run -t lib/main_mock.dart        # 在模拟器上看界面，数据是编造的
 flutter run --profile -t lib/main_scroll_test.dart   # 在真机上量长列表的滚动，约 4 分钟
+flutter run --release -t lib/main_measure.dart --dart-define=USIR_MEASURE_SERVER=https://<测试服务器>   # 测量 App，在真机上
 ../tools/gen_ffi.sh                      # 改了 core/usir-ffi/src/api/ 之后重新生成绑定，一起提交
 ../tools/gen_l10n.sh                     # 改了 ARB 文件之后重新生成文案类，一起提交
 flutter test --exclude-tags host-core    # 对着 Mock 核心
@@ -55,6 +57,7 @@ flutter build apk --release --split-per-abi --target-platform android-arm64,andr
 flutter build ios --release --no-codesign
 flutter test integration_test/selfcheck_test.dart -d <模拟器>   # 核心库的自检
 flutter test integration_test/smoke_test.dart -d <模拟器>       # 接 Mock 核心的冒烟测试
+flutter test integration_test/measure_test.dart -d <模拟器>     # 测量 App 打得开、量得完
 ```
 
 测试的写法见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“App 的界面测试”。

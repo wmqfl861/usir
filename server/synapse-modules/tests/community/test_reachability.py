@@ -17,7 +17,7 @@ from referencing.jsonschema import DRAFT202012
 from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.module_api.errors import SynapseError
 from twisted.internet import defer
-from wp2_fakes import CLIENT, Server, start_server
+from wp2_fakes import CLIENT, Server, assert_read_in_part, start_server
 
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakePolicy, FakeRequest, resolve, started
@@ -253,13 +253,10 @@ class FakeApi:
 def test_the_probe_asks_for_the_federation_version() -> None:
     api = FakeApi({"server": {"name": "Synapse", "version": "1.167.0"}})
     assert resolve(rc.synapse_probe(api)(HS2)) is True
-    assert api._hs.client.calls == [
-        (
-            HS2,
-            "/_matrix/federation/v1/version",
-            {"timeout": rc.PROBE_TIMEOUT_MS, "ignore_backoff": True},
-        )
-    ]
+    [(server_name, path, options)] = api._hs.client.calls
+    assert (server_name, path) == (HS2, "/_matrix/federation/v1/version")
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"timeout": rc.PROBE_TIMEOUT_MS, "ignore_backoff": True}
 
 
 def answered(code: int) -> HttpResponseException:

@@ -93,7 +93,9 @@
 //!   user could confirm; only verifying in person helps.
 //! - `USIR_SECURITY_IN_PERSON_MISMATCH` (`Conflict`): the QR code on the
 //!   contact's phone and what the servers show do not fit together. The app
-//!   warns: a server, or somebody else, may be posing as the contact.
+//!   warns: a server, or somebody else, may be posing as the contact. It
+//!   also says to try once more with the contact's phone online: where only
+//!   the contact's proof was lost, its app publishes it again then.
 //! - `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` (`Unavailable`): not while the key
 //!   is being replaced ([`KeyReplacement::UnderWay`]).
 //!
@@ -102,7 +104,10 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_core::OsRng;
+use usir_security::password::{Password, Weakness};
 use usir_types::{UserId, UsirError};
+use zeroize::Zeroizing;
 
 use crate::api::auth::{MnemonicLanguage, Reauth};
 use crate::api::task::TaskHandle;
@@ -472,12 +477,14 @@ pub enum ContactIdentityState {
     /// asks again a minute later; there is nothing to confirm.
     Updating,
     /// A key identity whose app has not published yet that the identity is
-    /// its own, so only its server vouches for it. There is nothing to
-    /// confirm: its app publishes that when it is online, or the user
-    /// verifies the contact in person.
+    /// its own, so only the servers vouch for it: the contact's, and this
+    /// account's own, which the phone asks. There is nothing to confirm: its
+    /// app publishes that when it is online, or the user verifies the
+    /// contact in person.
     Unproven,
     /// The identity fails its check: somebody may be posing as the contact.
-    /// There is nothing to confirm; only verifying in person ends it.
+    /// There is nothing to confirm; only verifying in person ends it, where
+    /// `reason` does not ask for something else first.
     Warning {
         /// Why, where the app has something of its own to say about it.
         reason: WarningReason,
@@ -490,14 +497,19 @@ pub enum WarningReason {
     /// What the servers show is in a format that this version of the app
     /// does not know. The contact may use a newer version, or somebody
     /// tampered with it: the app says both and asks the user to update it.
-    /// When there is no newer version, it is as with [`Self::NotRight`].
+    /// Before that, verifying in person fails as well, with
+    /// `USIR_LINK_NEWER_VERSION`. When there is no newer version, it is as
+    /// with [`Self::NotRight`].
     UpdateNeeded,
     /// One of the keys that this key identity had replaced itself with two
     /// different ones, so it has leaked. The app adds that the identity this
     /// phone knew before may not be the contact's either.
     KeyLeaked,
     /// Anything else: what the servers show of the identity is missing, is
-    /// not signed as it should be, or is an earlier one.
+    /// not signed as it should be, or is an earlier one. Verifying in person
+    /// ends it once the contact's app has published it again, which it does
+    /// when it is online: the app asks for the contact's phone to be online
+    /// while the user scans the code.
     NotRight,
 }
 
@@ -506,8 +518,10 @@ pub enum WarningReason {
 pub enum IdentityChange {
     /// The contact has another encryption identity. They made a new one, for
     /// example after losing a phone without a backup; or, unless it is a key
-    /// identity ([`AccountKind::KeyIdentity`]), its server put one of its
-    /// own there. The two look the same, and the app says both.
+    /// identity ([`AccountKind::KeyIdentity`]), a server put one of its own
+    /// there: the contact's, or this account's own, which the phone asks.
+    /// The two look the same, and the app says both, without naming one of
+    /// the servers.
     Reset,
     /// A key identity has another key, and the one before says so: the
     /// contact replaced it, or somebody did who got hold of the old one. The
@@ -713,25 +727,28 @@ impl SecurityApi {
     /// Whether `password` will do as a new one, for the hint next to the
     /// field. Reading an existing file never asks this.
     #[frb(sync)]
-    pub fn check_new_password(&self, password: String) -> Result<NewPasswordCheck, UsirError> {
-        let _ = password;
-        Err(self.not_yet())
+    pub fn check_new_password(&self, password: String) -> NewPasswordCheck {
+        match Password::new(&Zeroizing::new(password)).weakness() {
+            None => NewPasswordCheck::Fine,
+            Some(Weakness::TooShort) => NewPasswordCheck::TooShort,
+            Some(Weakness::TooSimple) => NewPasswordCheck::TooSimple,
+        }
     }
 
     /// A new random password that is easy to type, for "generate one for me"
     /// next to the field. The app shows it, and the user has to keep it
     /// ("Secrets on the screen" above).
     #[frb(sync)]
-    pub fn generate_password(&self) -> Result<String, UsirError> {
-        Err(self.not_yet())
+    pub fn generate_password(&self) -> String {
+        Password::generate(&OsRng).text().to_owned()
     }
 
     /// A new random recovery key, in groups of four characters. It does
     /// nothing yet: the app shows it, the user keeps it ("Secrets on the
     /// screen" above), and then it goes into [`Self::set_recovery`].
     #[frb(sync)]
-    pub fn generate_recovery_key(&self) -> Result<String, UsirError> {
-        Err(self.not_yet())
+    pub fn generate_recovery_key(&self) -> String {
+        usir_matrix::generate_recovery_key().to_string()
     }
 
     /// Sets up what brings a regular account's keys back from the server, or

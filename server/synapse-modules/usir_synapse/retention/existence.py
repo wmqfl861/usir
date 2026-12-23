@@ -32,6 +32,9 @@ from urllib.parse import quote
 
 from synapse.api.errors import HttpResponseException
 
+# Not part of the stable module API: pinned together with Synapse (requirements-dev.txt).
+from synapse.http.matrixfederationclient import JsonParser
+
 from usir_synapse.common.error_codes import USIR_COMMUNITY_DISSOLVED
 from usir_synapse.retention.store import Store
 
@@ -45,6 +48,13 @@ BATCH = 20
 #: (server_name, space_id) -> the error code that server answers ``join_info`` with, None
 #: when it answers with a preview. Raises when it does not answer.
 JoinInfoError = Callable[[str, str], Awaitable[str | None]]
+
+
+class _SmallObject(JsonParser):
+    """Reads no more of an answer than a preview can have. Synapse would take up to 100 MiB
+    and parse it in one go; a longer answer now counts as none (``RequestSendFailed``)."""
+
+    MAX_RESPONSE_SIZE = 256 * 1024
 
 
 class Existence:
@@ -106,7 +116,13 @@ def federation_join_info(api: Any) -> JoinInfoError:
         client = api._hs.get_federation_http_client()
         path = JOIN_INFO_PATH + quote(space_id, safe="")
         try:
-            await client.get_json(server_name, path, timeout=FETCH_TIMEOUT_MS, ignore_backoff=True)
+            await client.get_json(
+                server_name,
+                path,
+                timeout=FETCH_TIMEOUT_MS,
+                ignore_backoff=True,
+                parser=_SmallObject(),
+            )
         except HttpResponseException as e:
             errcode: str = e.to_synapse_error().errcode
             return errcode

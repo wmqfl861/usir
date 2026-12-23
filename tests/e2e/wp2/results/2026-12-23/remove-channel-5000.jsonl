@@ -1,0 +1,11 @@
+{"version": "everyone taken out first", "name": "ban in a quiet community", "seconds": 2.58}
+{"version": "everyone taken out first", "name": "ban while a removed channel is emptied", "seconds": 729.48, "still_in_the_removed_channel": 1, "since_removal_s": 734.3}
+{"version": "everyone taken out first", "name": "removed channel empty", "seconds": 734.5}
+{"version": "silent at once, deleted with everyone in it", "name": "newcomer everywhere", "seconds": 3.88}
+{"version": "silent at once, deleted with everyone in it", "name": "newcomer everywhere", "seconds": 3.45}
+{"version": "silent at once, deleted with everyone in it", "name": "newcomer everywhere", "seconds": 4.09}
+{"version": "silent at once, deleted with everyone in it", "name": "ban in a quiet community", "seconds": 5.69}
+{"version": "silent at once, deleted with everyone in it", "name": "ban right after the removal", "seconds": 6.65, "in_the_removed_channel": 4995, "before": 4995}
+{"version": "silent at once, deleted with everyone in it", "name": "silent", "within_s": 7.5}
+{"version": "silent at once, deleted with everyone in it", "name": "second ban", "seconds": 4.68}
+{"version": "silent at once, deleted with everyone in it", "name": "deleted", "seconds": 1135.8, "members_then": 4995, "message_elsewhere_ms": [640, 954]}

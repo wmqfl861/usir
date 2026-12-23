@@ -93,6 +93,8 @@ $B use /tmp/archive                                # 会删掉最大的会话，
 
 ## 留到 G1 之后补的部分
 
-- 参考机型上的数值：WP9 的测量 App 里有存档的测试页，装入和读取用同一个 `Archive` 接口，数据经 `DiagnosticsApi` 导出。最晚在 G2 的真机走查里补上。
+- 参考机型上的数值，用 WP9 的测量 App 量（“手机上的聊天记录”一页，经 `DiagnosticsApi`，步骤在 `core/usir-measure/src/archive.rs`）。最晚在 G2 的真机走查里补上。
+  - 它照上面的第 1、2、4 步做，只是不装进另一个空的存档。装入以后要重启手机再接着测，这样系统的文件缓存才是空的。
+  - 结果发回来以后用 `python3 tests/e2e/wp1/mainland_probe.py report <文件>` 汇总。和门槛对照的是：冷启动到会话列表看 `app_start` 加 `archive_list`，打开一个会话看 `archive_first_chat` 和 `archive_chat`，向上翻一页看 `archive_first_page` 和 `archive_page`。导出的耗时是 `archive_export`。
 - 从点图标到第一屏的全程耗时，在正式的 App 上量。
 - 完整的导出和导入的耗时。

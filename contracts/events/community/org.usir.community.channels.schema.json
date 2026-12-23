@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.channels",
-  "description": "The channel list. Each entry has a key, a name, a kind and an order. Removing an entry deletes the channel. The reconciler creates, updates and removes channel rooms to match.",
+  "description": "The channel list. Each entry has a key, a name, a kind and an order. The reconciler creates, updates and removes channel rooms to match. Removing an entry ends the channel: at once nobody can write there any more and it goes from `channels` of org.usir.community.status; at least ten minutes later the room is deleted, with its messages, its files and whoever is still in it. Members are not removed from the room first, so apps take a channel for gone when org.usir.community.status does not list it, and must not wait for a leave event.",
   "x-usir": {
     "owner": "wp2",
     "kind": "state",

@@ -259,10 +259,13 @@ class Decision:
     cause: str | None = None
     #: An encrypted community's member waiting for an approver to invite them here.
     pending: bool = False
+    #: Follows from when the user came into the space. The latest join event does not always
+    #: tell: a new name or picture is another one (``matrix.Rooms.entered``).
+    by_entry: bool = False
 
 
 NOTHING = Decision()
-PENDING = Decision(pending=True)
+PENDING = Decision(pending=True, by_entry=True)
 
 
 def channel_membership(
@@ -274,7 +277,8 @@ def channel_membership(
     encrypted: bool,
     local: bool,
 ) -> Decision:
-    """What the reconciler does about one user in one channel.
+    """What the reconciler does about one user in one channel, ``space`` being the join they
+    came in with if they are in the space.
 
     - Banned from the space: banned here too. Not banned there: not banned here.
     - Joined the space: may stay invited or joined; a channel the user left after
@@ -304,7 +308,7 @@ def channel_membership(
         if encrypted and not founder:
             return PENDING
         cause = room.created_by if founder else space.event_id
-        return Decision(Op.JOIN if local else Op.INVITE, cause)
+        return Decision(Op.JOIN if local else Op.INVITE, cause, by_entry=not founder)
     if space is not None and space.membership == "invite":
         if in_channel in ("join", "knock"):
             return Decision(Op.KICK, space.event_id)

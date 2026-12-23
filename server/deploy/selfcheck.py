@@ -1004,6 +1004,8 @@ def shared_port_check(addresses: list[Address]) -> None:
         not closed,
         f"网页和中继共用的 TCP {SHARED_PORT} 在本机别的地址上都连得上（{counted}）{where}",
     )
+    if closed:
+        note("机器后来才有 IPv6 的，在安装目录里运行 docker compose restart port443，再自检一次")
 
 
 def stats_acl_check(endpoint: Any) -> None:

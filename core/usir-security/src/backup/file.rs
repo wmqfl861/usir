@@ -13,7 +13,7 @@ use usir_types::Rng;
 use zeroize::Zeroizing;
 
 use super::BackupError;
-use crate::password::{KdfParams, OutOfMemory, Password, SALT_BYTES};
+use crate::password::{KdfParams, OutOfMemory, Password, SALT_BYTES, Weakness};
 
 /// Every version of the format starts so.
 const PREFIX: &[u8] = b"usir-backup-v";
@@ -200,8 +200,8 @@ impl fmt::Debug for FileReader {
 /// Why a new file cannot be started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewFileError {
-    /// The password has fewer than [`crate::password::MIN_CHARS`] characters.
-    PasswordTooShort,
+    /// The password will not do as a new one.
+    WeakPassword(Weakness),
     /// The phone does not have the memory for Argon2id.
     OutOfMemory,
 }
@@ -215,7 +215,8 @@ impl From<OutOfMemory> for NewFileError {
 impl fmt::Display for NewFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::PasswordTooShort => "the password is too short",
+            Self::WeakPassword(Weakness::TooShort) => "the password is too short",
+            Self::WeakPassword(Weakness::TooSimple) => "the password is too simple",
             Self::OutOfMemory => "not enough memory to derive the key from the password",
         })
     }
@@ -239,8 +240,8 @@ impl FileWriter {
     /// being new. Argon2id takes about a second, so this is not for an async
     /// thread.
     pub fn new(password: &Password, params: KdfParams, rng: &dyn Rng, out: &mut Vec<u8>) -> Result<Self, NewFileError> {
-        if !password.is_long_enough() {
-            return Err(NewFileError::PasswordTooShort);
+        if let Some(weakness) = password.weakness() {
+            return Err(NewFileError::WeakPassword(weakness));
         }
         let mut start = [0u8; START_BYTES];
         start[..15].copy_from_slice(MAGIC);

@@ -675,6 +675,7 @@ def test_port_443_answers_on_every_address(
     assert "IPv4 1 个" in out
     assert (failures == []) is reached
     assert ("127.0.0.2 连不上" in out) is not reached
+    assert ("docker compose restart port443" in out) is not reached
     # A machine with no other address has nothing to try.
     sc.shared_port_check([])
     assert capsys.readouterr().out == ""
