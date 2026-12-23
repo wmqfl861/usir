@@ -658,7 +658,7 @@ async fn register_peer(harness: &dyn MatrixHarness, me: &TestAccount, peer: &Tes
 /// Two accounts with cross-signing, `bob` invited by `alice` into a new
 /// encrypted room and joined, each registered as the other's peer of a
 /// direct chat there; `alice` has seen the join.
-async fn shared_encrypted_room(harness: &dyn MatrixHarness) -> (TestAccount, TestAccount, RoomId) {
+pub async fn shared_encrypted_room(harness: &dyn MatrixHarness) -> (TestAccount, TestAccount, RoomId) {
     let alice = cross_signed_account(harness).await;
     let bob = cross_signed_account(harness).await;
     let room = encrypted_room(harness, &alice, &[&bob]).await;

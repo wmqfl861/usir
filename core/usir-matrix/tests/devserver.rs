@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use hkdf::Hkdf;
 use hkdf::hmac::{Hmac, KeyInit, Mac};
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
@@ -44,7 +44,9 @@ use sha2::Sha256;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
-use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
+use usir_testkit::matrix::conformance::{
+    KeyBackupVersion, MatrixHarness, TestAccount, shared_encrypted_room, sync_until,
+};
 use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoveryOutcome, RecoverySecret};
 use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, SyncItem, TimelineGap, codes};
@@ -1404,6 +1406,59 @@ fn swapped_messages_give_no_key() {
         );
         harness.tell_lies(&phone, Lies::default());
         assert_eq!(ask().await.expect("the key of the message"), honest);
+    });
+}
+
+/// A report of a message in a direct chat, sent as the app sends it to its own
+/// server (`submitReport` of C3, ADR 0003). With the key that
+/// [`CryptoGateway::message_keys`] gives, the module opens the server's copy
+/// of that message, and nothing else: the next message of the same session,
+/// which a key of the session would open as well, stays closed to it.
+#[test]
+fn a_report_opens_the_reported_message_only() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let (alice, bob, room) = shared_encrypted_room(&harness).await;
+        let reported = send_text(&alice, &room, "the reported message").await;
+        let private = send_text(&alice, &room, "nobody reports this").await;
+        let session = harness.session_of(&bob, &room, &reported).await;
+        assert_eq!(harness.session_of(&bob, &room, &private).await, session);
+        let shown = sync_until(&harness, &bob, "the message", |item| match item {
+            SyncItem::Timeline(event) if event.event_id == reported => Some(event.clone()),
+            _ => None,
+        })
+        .await;
+        let is_shown = |copy: &RoomEvent| copy.sender == shown.sender && copy.content == shown.content;
+        let events = std::slice::from_ref(&reported);
+        let keys = bob.crypto.message_keys(&room, events, &is_shown).await;
+        let keys = keys.expect("the key of the message");
+        let key = URL_SAFE_NO_PAD.encode(keys[0].key.expose());
+
+        let token = bob.matrix.session().expect("session").access_token;
+        let report = json!({
+            "v": 1,
+            "target": { "kind": "dm", "room_id": room.as_str(), "user_id": alice.user_id.as_str() },
+            "reason": "harassment",
+            "evidence": [{
+                "type": "megolm",
+                "room_id": room.as_str(),
+                "events": [
+                    { "event_id": reported.as_str(), "message_key": key },
+                    { "event_id": private.as_str(), "message_key": key },
+                ],
+            }],
+        });
+        let answer = harness
+            .server
+            .post_json("/_usir/client/v1/reports", &token, &report)
+            .await;
+        assert_eq!(
+            answer.expect("the server takes the report")["evidence"],
+            json!([
+                { "event_id": reported.as_str(), "status": "verified" },
+                { "event_id": private.as_str(), "status": "failed" },
+            ])
+        );
     });
 }
 
