@@ -7,12 +7,13 @@ import 'tokens.dart';
 
 /// Asks the user to confirm something; true when they did.
 ///
-/// [text] says what happens. For something that cannot be undone set
-/// [danger], and say in [text] what is lost.
+/// [text] says what happens, and [details] go below it. For something that
+/// cannot be undone set [danger], and say in [text] what is lost.
 Future<bool> confirm(
   BuildContext context, {
   required String title,
   String? text,
+  Widget? details,
   required String confirmLabel,
   String? cancelLabel,
   bool danger = false,
@@ -21,7 +22,17 @@ Future<bool> confirm(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
-      content: text == null ? null : Text(text),
+      content: switch ((text, details)) {
+        (null, null) => null,
+        (final text?, null) => Text(text),
+        (null, final details?) => details,
+        (final text?, final details?) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: Gaps.l,
+          children: [Text(text), details],
+        ),
+      },
       // Long texts scroll together with the title.
       scrollable: true,
       actionsOverflowButtonSpacing: Gaps.xs,

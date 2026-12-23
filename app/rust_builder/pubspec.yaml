@@ -25,4 +25,5 @@ flutter:
         pluginClass: CoreLibraryPlugin
         ffiPlugin: true
       ios:
+        pluginClass: CoreLibraryPlugin
         ffiPlugin: true

@@ -28,14 +28,16 @@ pub struct SelfcheckReport {
     pub matrix_ms: u64,
     /// Milliseconds for the WebRTC offer.
     pub webrtc_ms: u64,
+    /// Milliseconds for the phone's secret store; none on a computer.
+    pub secrets_ms: Option<u64>,
     /// Milliseconds for the request to `server`, if one was given.
     pub server_ms: Option<u64>,
 }
 
 /// Opens an SQLCipher archive and the SDK's stores with random keys in a
-/// scratch directory under `dir`, the app's data directory, and creates a
-/// WebRTC offer. Leaves nothing behind. Takes a few seconds on a phone, on
-/// a worker thread.
+/// scratch directory under `dir`, the app's data directory, creates a WebRTC
+/// offer, and keeps a random secret in the phone's secret store for a moment.
+/// Leaves nothing behind. Takes a few seconds on a phone, on a worker thread.
 ///
 /// Makes no network request, unless `server` is given, the URL of a
 /// homeserver: then it also asks that server over HTTPS for the versions of

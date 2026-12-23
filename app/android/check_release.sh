@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Checks that release packages hold what the core library needs to reach a
-# server. Without it they still build and start, and then no connection works
-# (docs/adr/0016):
+# server and to keep its keys. Without it they still build and start, and then
+# no connection works and no key can be stored (docs/adr/0016 and 0018):
 #
 #   app/android/check_release.sh <apk>...
 #
@@ -26,6 +26,9 @@ apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer
 # As apkanalyzer prints them: the class, then the member with its types.
 members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
+  "org.usir.core.SecretFiles byte[] get(android.content.Context,java.lang.String)"
+  "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[])"
+  "org.usir.core.SecretFiles void delete(android.content.Context,java.lang.String)"
   "org.rustls.platformverifier.CertificateVerifier org.rustls.platformverifier.VerificationResult verifyCertificateChain(android.content.Context,java.lang.String,java.lang.String,java.lang.String[],byte[],long,byte[][])"
   "org.rustls.platformverifier.VerificationResult int code"
   "org.rustls.platformverifier.VerificationResult java.lang.String message"

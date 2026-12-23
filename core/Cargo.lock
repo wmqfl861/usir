@@ -4935,6 +4935,7 @@ dependencies = [
 name = "usir-ffi"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "flutter_rust_bridge",
  "futures",
  "rusqlite",
@@ -4947,6 +4948,7 @@ dependencies = [
  "usir-platform",
  "usir-security",
  "usir-store",
+ "usir-testkit",
  "usir-types",
  "zeroize",
 ]
@@ -5004,8 +5006,12 @@ dependencies = [
 name = "usir-platform"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "getrandom 0.4.4",
  "jni",
  "rustls-platform-verifier",
+ "security-framework",
+ "tokio",
  "usir-types",
 ]
 

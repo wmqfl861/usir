@@ -27,8 +27,12 @@ String websiteAddress(BuildContext context, WebsitePage page) {
 
 /// Opens [page] in the user's browser, or says where it is when the phone
 /// has none.
-Future<void> openWebsite(BuildContext context, WebsitePage page) async {
-  final url = websiteAddress(context, page);
+Future<void> openWebsite(BuildContext context, WebsitePage page) =>
+    openAddress(context, websiteAddress(context, page));
+
+/// Opens [url], `http` or `https`, in the user's browser, or shows it when
+/// the phone has none.
+Future<void> openAddress(BuildContext context, String url) async {
   final opened = await SystemScope.of(context).openInBrowser(url);
   if (opened || !context.mounted) return;
   await tell(
