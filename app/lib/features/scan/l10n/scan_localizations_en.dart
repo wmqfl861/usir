@@ -22,21 +22,21 @@ class ScanLocalizationsEn extends ScanLocalizations {
   String get scanPicture => 'Camera picture, looking for a QR code';
 
   @override
-  String get scanNotAllowedTitle => 'U社 can’t use the camera yet';
+  String get scanNotAllowedTitle => 'U社 cannot use the camera yet';
 
   @override
   String get scanNotAllowedText =>
       'Scanning needs the camera. Allow it in the phone’s settings. The picture is only used to find QR codes: it is not kept or sent to anyone.';
 
   @override
-  String get scanBusyTitle => 'The camera didn’t start';
+  String get scanBusyTitle => 'The camera did not start';
 
   @override
   String get scanBusyText =>
       'Another app may be using it. Close that app and try again.';
 
   @override
-  String get scanMissingTitle => 'This phone has no camera that works here';
+  String get scanMissingTitle => 'This phone has no working camera';
 
   @override
   String get scanMissingText =>
@@ -46,13 +46,13 @@ class ScanLocalizationsEn extends ScanLocalizations {
   String get scanPaste => 'Paste a link';
 
   @override
-  String get scanNothingToPaste => 'There’s no text on the clipboard';
+  String get scanNothingToPaste => 'There is no text on the clipboard';
 
   @override
   String scanUnknownTitle(String from) {
     String _temp0 = intl.Intl.selectLogic(from, {
-      'code': 'This isn’t a U社 QR code',
-      'other': 'This isn’t a U社 link',
+      'code': 'This is not a U社 QR code',
+      'other': 'This is not a U社 link',
     });
     return '$_temp0';
   }
@@ -64,8 +64,8 @@ class ScanLocalizationsEn extends ScanLocalizations {
   @override
   String scanMalformedTitle(String from) {
     String _temp0 = intl.Intl.selectLogic(from, {
-      'code': 'This QR code isn’t complete',
-      'other': 'This link isn’t complete',
+      'code': 'This QR code is not complete',
+      'other': 'This link is not complete',
     });
     return '$_temp0';
   }

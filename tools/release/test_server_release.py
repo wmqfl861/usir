@@ -95,11 +95,11 @@ class Repo:
         self.git("commit", "-q", "-m", "a change")
         return self.git("rev-parse", "HEAD").strip()
 
-    def release(self, number: int, security: int = 0, keys: list[str] | None = None) -> str:
+    def release(self, number: int, security: int = 0, keys: list[str] | None = None, decided: bool = True) -> str:
         about = {"v": 1, "release": number, "security": security, "date": "2027-01-10"}
         self.put(server_package.RELEASE_JSON, json.dumps(about))
         self.put(server_release.NOTES, "# 版本\n\n" + "".join(f"## 第 {n} 版（2027-01-10）\n\n- 改了 {n}\n\n" for n in range(number, 0, -1)) + "## 怎样加一版\n")
-        constants: list[dict[str, Any]] = [{"name": "app_id", "value": "org.usir.app"}]
+        constants: list[dict[str, Any]] = [{"name": "app_id", "value": "org.usir.app", "placeholder": not decided}]
         if keys:
             constants.append({"name": "server_release_keys", "value": [KEYS[key] for key in keys]})
         self.put(server_release.CONSTANTS, json.dumps({"version": 1, "constants": constants}))
@@ -314,6 +314,15 @@ def test_from_a_new_number_to_a_signed_release(repo: Repo) -> None:
     assert repo.verify().startswith("release 3 is signed")
     with pytest.raises(ReleaseError, match="release 3 is signed already"):
         repo.check(2)
+
+
+def test_values_that_are_not_decided_yet_are_named(waiting: Repo) -> None:
+    assert "placeholder" not in server_release.check(waiting.root, 2, "HEAD")
+    waiting.release(3, keys=["a1", "a2"], decided=False)
+    waiting.publish()
+    waiting.release(4, keys=["a1", "a2"])
+    said = server_release.check(waiting.root, 3, "HEAD").splitlines()
+    assert "not decided yet, still placeholders in contracts/constants.yaml: app_id" in said
 
 
 def test_a_change_of_the_list_is_one_of_the_next_release(waiting: Repo) -> None:

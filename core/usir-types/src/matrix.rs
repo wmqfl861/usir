@@ -65,7 +65,8 @@ use serde_json::Value;
 
 use crate::ids::string_id;
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Result, RoomCreation, RoomId, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, Pushers, Result, RoomCreation, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -938,6 +939,12 @@ pub enum SyncItem {
         /// The new content.
         content: Value,
     },
+    /// Another device of the logged-in account came or went since the last
+    /// sync. The first sync of a new device brings this when the account has
+    /// others. Only devices that show encryption keys count, which an app does
+    /// soon after its login; [`MatrixGateway::logged_in_devices`] has the
+    /// others as well.
+    OwnDevices,
     /// A decrypted to-device message for this device.
     ToDevice(ToDeviceEvent),
     /// A key rule guarded against something; comes after the other items of
@@ -1029,21 +1036,24 @@ pub trait Devices: Send + Sync {
     async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device>;
 }
 
-/// A device: both of its interfaces.
+/// A device: all of its interfaces.
 #[derive(Clone)]
 pub struct Device {
     /// Its rooms and messages.
     pub matrix: Arc<dyn MatrixGateway>,
     /// Its encryption.
     pub crypto: Arc<dyn CryptoGateway>,
+    /// Where the server sends signals that something has arrived.
+    pub pushers: Arc<dyn Pushers>,
 }
 
 impl Device {
     /// The device that `client` is.
-    pub fn new<C: MatrixGateway + CryptoGateway + 'static>(client: Arc<C>) -> Self {
+    pub fn new<C: MatrixGateway + CryptoGateway + Pushers + 'static>(client: Arc<C>) -> Self {
         Self {
             matrix: client.clone(),
-            crypto: client,
+            crypto: client.clone(),
+            pushers: client,
         }
     }
 }
@@ -1100,7 +1110,17 @@ pub trait MatrixGateway: Send + Sync {
     /// open invites and knocks, and the rooms that others removed or banned
     /// it from, up to the event that did it. It has nothing of the rooms that
     /// the account left itself.
+    ///
+    /// The server gives most of it only once, so whoever starts a sync waits
+    /// for its end: dropping its future loses what it was at. To have one end
+    /// early there is [`Self::interrupt_sync`].
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
+
+    /// Has a [`Self::sync_once`] end that still waits for the server: it
+    /// fails at once with [`ErrorKind::Cancelled`], nothing is lost, and the
+    /// next one asks for the same again. One whose answer has begun to come
+    /// goes on to its end. Does nothing when there is none.
+    fn interrupt_sync(&self) {}
 
     /// The items of every later sync.
     fn subscribe(&self) -> BoxStream<'static, SyncItem>;

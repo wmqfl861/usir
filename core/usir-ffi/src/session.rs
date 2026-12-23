@@ -9,9 +9,10 @@ use std::time::Duration;
 use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
+use usir_core::online;
 use usir_types::{Clock, server_api};
 
-use crate::api::app::{SessionPhase, SessionReason, SessionState};
+use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
 use crate::api::task::TaskProgress;
 use crate::task::TaskReporter;
@@ -65,8 +66,22 @@ pub(crate) fn session_state(state: &State) -> SessionState {
             Reason::ArchiveDamaged => SessionReason::ArchiveDamaged,
             Reason::ArchiveTooNew => SessionReason::ArchiveTooNew,
         }),
-        // The sync loop finds it.
-        new_phone: None,
+        new_phone: state.new_phone.as_ref().map(|phone| NewPhone {
+            device_id: phone.device_id.as_str().to_owned(),
+            name: phone.name.clone(),
+        }),
+    }
+}
+
+impl From<online::Connection> for Connection {
+    fn from(connection: online::Connection) -> Self {
+        match connection {
+            online::Connection::Idle => Self::Idle,
+            online::Connection::Connecting => Self::Connecting,
+            online::Connection::Connected => Self::Connected,
+            online::Connection::NoNetwork => Self::NoNetwork,
+            online::Connection::ServerUnreachable => Self::ServerUnreachable,
+        }
     }
 }
 
@@ -207,23 +222,27 @@ mod tests {
     use std::sync::Mutex;
 
     use tempfile::TempDir;
+    use usir_core::SystemClock;
     use usir_core::account::Parts;
     use usir_testkit::clock::ManualClock;
     use usir_testkit::matrix::{FakeDevices, FakeMatrix};
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
-    use usir_types::{ErrorKind, Timestamp};
+    use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
+    use usir_types::{Clock, ErrorKind, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
     use crate::api::auth::AuthApi;
+    use crate::api::push::{PushApi, PushTarget};
     use crate::core::Core;
 
     const SERVER: &str = "fake.usir.test";
 
     struct World {
         clock: ManualClock,
+        matrix: FakeMatrix,
         server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
@@ -245,11 +264,12 @@ mod tests {
             let world = Self {
                 clock,
                 server: FakeServer::new(&matrix),
+                matrix,
                 servers: FakeServers::new(),
                 devices: FakeDevices::new(),
             };
             world.servers.add(&world.server);
-            world.devices.add(&matrix);
+            world.devices.add(&world.matrix);
             world
         }
 
@@ -283,13 +303,14 @@ mod tests {
     }
 
     impl Phone {
-        /// Waits until the app has heard that the session is `state`.
+        /// Waits until the app has heard that the session is `state`. Files
+        /// are written before it does.
         async fn hears(&self, state: SessionState) {
-            for _ in 0..1000 {
+            for _ in 0..2000 {
                 if self.heard.lock().unwrap().last() == Some(&state) {
                     return;
                 }
-                tokio::task::yield_now().await;
+                SystemClock.sleep(Duration::from_millis(5)).await;
             }
             panic!("{state:?} is not the last of {:?}", self.heard.lock().unwrap());
         }
@@ -354,13 +375,18 @@ mod tests {
         assert_eq!(logged_in, (auth::LoginOutcome::ExistingAccount, user.clone()));
         new.hears(state(SessionPhase::TakeoverPending, user.as_deref(), None))
             .await;
+        // The old phone notices it by itself, and also when it is over.
+        let taking_over = NewPhone {
+            device_id: new.core.account.state().login.unwrap().device_id.into_string(),
+            name: None,
+        };
+        old.hears(SessionState {
+            new_phone: Some(taking_over),
+            ..state(SessionPhase::SignedIn, user.as_deref(), None)
+        })
+        .await;
         new.auth.complete_takeover().await.unwrap();
         new.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
-
-        // The old phone hears of it with its next request.
-        let login = old.core.account.state().login.unwrap();
-        let refusal = login.server.takeover().await.unwrap_err();
-        old.core.account.refused(&login.device_id, &refusal).await;
         let gone = Some(SessionReason::DeviceGone);
         old.hears(state(SessionPhase::ReadOnly, user.as_deref(), gone)).await;
         old.auth.log_out(false).await.unwrap();
@@ -371,6 +397,31 @@ mod tests {
         new.auth.log_out(true).await.unwrap();
         let kept = Some(SessionReason::LoggedOut);
         new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
+    }
+
+    #[tokio::test]
+    async fn whoever_logs_in_is_registered_for_push() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let push = PushApi::new(phone.core.clone());
+        let mut states = phone.core.push.states();
+        let at = |host| PushTarget::WebPush {
+            endpoint: format!("https://{host}/phone"),
+        };
+        push.register(at("fcm.googleapis.com")).await.unwrap();
+        let refused = push.register(at("push.usir.test")).await.unwrap_err();
+        assert_eq!(refused.code, SERVICE_NOT_SUPPORTED);
+
+        let (_, user) = phone.log_in(&world, "alice@mail.test").await;
+        let user = user.unwrap().into();
+        states.wait_for(|state| state.registered).await.unwrap();
+        assert_eq!(world.matrix.pushers_of(&user).len(), 1);
+
+        push.unregister().await.unwrap();
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(world.matrix.pushers_of(&user), []);
     }
 
     #[tokio::test]

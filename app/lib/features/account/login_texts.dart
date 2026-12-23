@@ -52,10 +52,16 @@ String loginMethodName(BuildContext context, LoginMethod method) {
 }
 
 /// The names of [methods] in one line.
-String loginMethodNames(BuildContext context, Iterable<LoginMethod> methods) =>
-    methods
-        .map((method) => loginMethodName(context, method))
-        .join(AccountLocalizations.of(context).accountListComma);
+String loginMethodNames(BuildContext context, Iterable<LoginMethod> methods) {
+  final texts = AccountLocalizations.of(context);
+  return [
+    for (final (index, method) in methods.indexed)
+      if (index == 0)
+        loginMethodName(context, method)
+      else
+        texts.accountMethodInList(method.name),
+  ].join(texts.accountListComma);
+}
 
 /// How an account logs in, and with which address or whose account there, as
 /// far as that is known.

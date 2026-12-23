@@ -116,18 +116,21 @@ class TypeBackField extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final texts = BackupLocalizations.of(context);
-      return TextField(
-        controller: controller,
-        enabled: enabled,
-        autocorrect: false,
-        enableSuggestions: false,
-        enableIMEPersonalizedLearning: false,
-        decoration: InputDecoration(
-          labelText: texts.backupTypeBack(count),
-          // Nothing is wrong while it can still become the right one.
-          errorText: endOf(secret).startsWith(controller.text.trim())
-              ? null
-              : texts.backupNewPasswordDiffers,
+      return LabeledField(
+        label: texts.backupTypeBack(count),
+        field: (label) => TextField(
+          controller: controller,
+          enabled: enabled,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          decoration: InputDecoration(
+            label: label,
+            // Nothing is wrong while it can still become the right one.
+            errorText: endOf(secret).startsWith(controller.text.trim())
+                ? null
+                : texts.backupNewPasswordDiffers,
+          ),
         ),
       );
     },

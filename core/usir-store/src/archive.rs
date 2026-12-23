@@ -25,6 +25,7 @@ use usir_types::{
     UsirError,
 };
 
+use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{Module, migrate};
 use crate::worker::Workers;
@@ -59,6 +60,8 @@ pub struct SqlArchive {
     readers: Workers,
     writer: Workers,
     subscribers: Subscribers,
+    /// Given up once both are closed.
+    _claim: Claim,
 }
 
 type Subscribers = Arc<Mutex<Vec<UnboundedSender<Vec<ArchiveChange>>>>>;
@@ -73,13 +76,12 @@ impl SqlArchive {
     ///   a new key would not open it;
     /// - with [`codes::UNREADABLE`] when the key does not open the file, or
     ///   the file is damaged;
-    /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it.
-    ///
-    /// A process opens an archive only once at a time: this looks at the
-    /// file outside SQLite first, and closing it again would take the locks
-    /// of connections that are open.
+    /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it;
+    /// - with [`codes::BUSY`] while it is open, in this process at once and in
+    ///   another one after some seconds.
     pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<Self> {
-        fs::create_dir_all(&config.dir).map_err(|e| file_error("create the directory", &e))?;
+        let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
+        let claim = Claim::take(dir.map_err(|e| file_error("create the directory", &e))?)?;
         let path = config.dir.join(FILE_NAME);
         let key = archive_key(&path, &config.key_name, secrets, rng).await?;
         connection::check_header(&path)?;
@@ -100,6 +102,7 @@ impl SqlArchive {
             readers,
             writer,
             subscribers: Subscribers::default(),
+            _claim: claim,
         })
     }
 

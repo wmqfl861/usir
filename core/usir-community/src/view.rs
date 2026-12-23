@@ -96,6 +96,10 @@ pub struct SpaceMember {
     /// When. For somebody who is in: since when, whatever other name or
     /// picture they took meanwhile.
     pub since: Option<Timestamp>,
+    /// `since` is when this device did it, by its own clock: the event with
+    /// the server's time has not come yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assumed: bool,
     /// The reason given with the change: for a knock, the answer to the
     /// join question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,7 +233,7 @@ impl SpaceState {
                     let kept = old.filter(|_| out && c.get("displayname").is_none());
                     let display_name = c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned);
                     let display_name = display_name.or_else(|| kept.and_then(|old| old.display_name.clone()));
-                    let was_in = old.filter(|old| m == Membership::Join && old.membership == m);
+                    let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
                     self.members.insert(
                         user,
                         SpaceMember {
@@ -240,6 +244,7 @@ impl SpaceState {
                             sender_name: None,
                             cause: events::parse_cause(c),
                             since: earlier(entry.ts, was_in.and_then(|old| old.since)),
+                            assumed: false,
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
                             undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
@@ -301,6 +306,7 @@ impl SpaceState {
             sender_name: None,
             cause: None,
             since: None,
+            assumed: false,
             reason: None,
             previous: Some(member.membership),
             undone: None,
@@ -347,7 +353,7 @@ impl SpaceState {
         for (user, member) in &mut self.members {
             let was_in = old.members.get(user).filter(|old| {
                 let both = [old.membership, member.membership];
-                both == [Membership::Join; 2]
+                both == [Membership::Join; 2] && !old.assumed
             });
             member.since = earlier(member.since, was_in.and_then(|old| old.since));
         }

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What changes on a page when the phone asks for large text. That nothing
+// overflows then, the tests of the pages check, see `pageGolden`.
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/design/design.dart';
+
+import '../support/page_goldens.dart';
+
+/// Shows [page] on a phone that asks for texts [factor] times as large.
+Future<void> _show(
+  WidgetTester tester,
+  Widget page, {
+  double factor = largeText,
+  Size size = smallPhone,
+}) {
+  tester.view
+    ..devicePixelRatio = 1
+    ..physicalSize = size;
+  tester.platformDispatcher.textScaleFactorTestValue = factor;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearAllTestValues);
+  return tester.pumpWidget(
+    MaterialApp(
+      theme: usirTheme(Brightness.light),
+      builder: (context, child) => TextSizes(child: child!),
+      home: page,
+    ),
+  );
+}
+
+/// A phone that makes small texts grow more, as new versions of Android do.
+class _GrowsUnevenly extends TextScaler {
+  const _GrowsUnevenly();
+
+  @override
+  double scale(double fontSize) => fontSize < 20 ? fontSize * 2 : fontSize + 20;
+
+  @override
+  double get textScaleFactor => 2;
+}
+
+void main() {
+  setUpGoldens();
+
+  test('headings grow less than the text below them', () {
+    final sizes = TextSizes.readable(const TextScaler.linear(3));
+    expect([12, 14, 17].map((size) => sizes.scale(size.toDouble())), [
+      36,
+      42,
+      51,
+    ]);
+    // As many pixels as the text, not three times as large.
+    expect(sizes.scale(24), 24 + (51 - 17));
+    expect(sizes, TextSizes.readable(const TextScaler.linear(3)));
+    expect(sizes, isNot(TextSizes.readable(const TextScaler.linear(2))));
+  });
+
+  test('keeps the sizes of a phone that knows better', () {
+    for (final asked in const <TextScaler>[
+      TextScaler.noScaling,
+      TextScaler.linear(0.8),
+      _GrowsUnevenly(),
+    ]) {
+      expect(TextSizes.readable(asked), same(asked));
+    }
+  });
+
+  testWidgets('text is large where few words fit on a line', (tester) async {
+    late bool areLarge;
+    final page = Builder(
+      builder: (context) {
+        areLarge = TextSizes.areLarge(context);
+        return const SizedBox();
+      },
+    );
+    for (final (width, factor, expected) in [
+      (320.0, 1.0, false),
+      (360.0, 1.3, false),
+      (360.0, 2.0, true),
+      (320.0, largeText, true),
+      // On a tablet there is room.
+      (800.0, largeText, false),
+    ]) {
+      await _show(tester, page, factor: factor, size: Size(width, 568));
+      expect(areLarge, expected, reason: '$width, $factor');
+    }
+  });
+
+  group('the label of a field', () {
+    const label = 'Email address';
+    Widget page(TextEditingController controller) => Scaffold(
+      body: LabeledField(
+        label: label,
+        field: (label) => TextField(
+          controller: controller,
+          decoration: InputDecoration(label: label),
+        ),
+      ),
+    );
+    final inField = find.descendant(
+      of: find.byType(TextField),
+      matching: find.text(label),
+    );
+
+    testWidgets('stands in it where it fits, and above it otherwise', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await _show(tester, page(controller), factor: 1);
+      expect(inField, findsOneWidget);
+      expect(tester.getSemantics(find.byType(EditableText)).label, label);
+
+      await tester.enterText(find.byType(TextField), 'me@example.org');
+      await _show(tester, page(controller));
+      expect(inField, findsNothing);
+      expect(
+        tester.getBottomLeft(find.text(label)).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField)).dy),
+      );
+      // The field keeps what is in it, and screen readers say its name
+      // there, once.
+      expect(find.text('me@example.org'), findsOneWidget);
+      expect(tester.getSemantics(find.byType(EditableText)).label, label);
+      expect(find.semantics.byLabel(label), findsOne);
+      semantics.dispose();
+    });
+  });
+
+  testWidgets('only the name of a list row stays next to the picture', (
+    tester,
+  ) async {
+    const row = Scaffold(
+      body: ListRow(
+        leading: RowIcon(icon: Icons.info_outline),
+        title: 'Weekend hikes',
+        time: 'Yesterday',
+        line: TextSpan(text: 'Shall we meet at the station?'),
+        badge: CountBadge(count: 3),
+      ),
+    );
+    final picture = find.byType(RowIcon);
+    final name = find.text('Weekend hikes');
+    final time = find.text('Yesterday');
+    final line = find.text('Shall we meet at the station?', findRichText: true);
+
+    await _show(tester, row, factor: 1);
+    for (final text in [name, time, line]) {
+      expect(
+        tester.getTopLeft(text).dx,
+        greaterThan(tester.getTopRight(picture).dx),
+      );
+    }
+
+    await _show(tester, row);
+    expect(
+      tester.getTopLeft(name).dx,
+      greaterThan(tester.getTopRight(picture).dx),
+    );
+    for (final text in [time, line]) {
+      expect(tester.getTopLeft(text).dx, tester.getTopLeft(picture).dx);
+      expect(
+        tester.getTopLeft(text).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(name).dy),
+      );
+    }
+  });
+
+  testWidgets('the text of a notice gets the whole width', (tester) async {
+    const page = Scaffold(body: NoticeCard(text: 'No network'));
+    final icon = find.byType(Icon);
+    final text = find.text('No network');
+
+    await _show(tester, page, factor: 1);
+    expect(
+      tester.getTopLeft(text).dx,
+      greaterThan(tester.getTopRight(icon).dx),
+    );
+
+    await _show(tester, page);
+    expect(tester.getTopLeft(text).dx, tester.getTopLeft(icon).dx);
+    expect(
+      tester.getTopLeft(text).dy,
+      greaterThan(tester.getBottomLeft(icon).dy),
+    );
+  });
+
+  testWidgets('a banner leaves most of the page free', (tester) async {
+    const text = 'No network. Messages wait until it is back, then they go.';
+    const page = UsirPage(
+      title: 'Chats',
+      banner: StatusBanner(text: text),
+      children: [Text('Page')],
+    );
+    double size(String text) => tester
+        .renderObject<RenderParagraph>(
+          find.descendant(of: find.text(text), matching: find.byType(RichText)),
+        )
+        .textScaler
+        .scale(10);
+
+    for (final (factor, banner, content) in [
+      (1.0, 10.0, 10.0),
+      (2.0, 20.0, 20.0),
+      (3.0, 20.0, 30.0),
+    ]) {
+      await _show(tester, page, factor: factor);
+      expect(size(text), banner);
+      expect(size('Page'), content);
+      expect(
+        tester.getSize(find.byType(ListView)).height,
+        greaterThan(smallPhone.height / 2),
+      );
+    }
+  });
+}

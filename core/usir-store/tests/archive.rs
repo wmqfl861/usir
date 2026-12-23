@@ -139,6 +139,27 @@ fn a_lost_key_leaves_the_archive_alone() {
 
 /// A caller that gives up on a commit does not stop it half way.
 #[test]
+fn an_archive_is_open_once_in_a_process() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        for _ in 0..2 {
+            let err = place.open().await.err().expect("it is open");
+            assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Unavailable, codes::BUSY));
+        }
+        // Another one has nothing to do with it.
+        TestArchive::new().open().await.unwrap();
+        archive
+            .commit(vec![Mutation::PutConversation(conversation("c", 5))])
+            .await
+            .unwrap();
+        drop(archive);
+        let archive = place.open().await.unwrap();
+        assert_eq!(archive.conversations().await.unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn a_commit_nobody_waits_for_still_happens() {
     block_on(async {
         let place = TestArchive::new();

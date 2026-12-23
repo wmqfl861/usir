@@ -33,7 +33,7 @@ class ScanLocalizationsZh extends ScanLocalizations {
   String get scanBusyText => '可能有别的 App 正在用它。关掉那个 App，再试一次。';
 
   @override
-  String get scanMissingTitle => '这部手机没有能用的相机';
+  String get scanMissingTitle => '这台手机没有能用的相机';
 
   @override
   String get scanMissingText => '请对方把链接发给你，点开或者粘贴都可以。';

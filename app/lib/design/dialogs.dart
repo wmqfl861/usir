@@ -3,7 +3,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'buttons.dart';
+import 'text_size.dart';
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// Asks the user to confirm something; true when they did.
 ///
@@ -21,7 +23,8 @@ Future<bool> confirm(
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(title),
+      insetPadding: _insets(context),
+      title: WholeText(title),
       content: switch ((text, details)) {
         (null, null) => null,
         (final text?, null) => Text(text),
@@ -67,7 +70,8 @@ Future<void> tell(
 }) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
-    title: Text(title),
+    insetPadding: _insets(context),
+    title: WholeText(title),
     content: text == null ? null : Text(text),
     scrollable: true,
     actions: [
@@ -80,6 +84,11 @@ Future<void> tell(
     ],
   ),
 );
+
+/// What a dialog leaves of the page around it: little when large text needs
+/// the space, and as much as Material does otherwise.
+EdgeInsets? _insets(BuildContext context) =>
+    TextSizes.areLarge(context) ? const EdgeInsets.all(Gaps.l) : null;
 
 /// One entry of [choose].
 class Choice<T> {

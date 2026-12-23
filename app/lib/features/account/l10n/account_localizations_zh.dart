@@ -68,6 +68,18 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountMethodKey => '密钥身份';
 
   @override
+  String accountMethodInList(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': '邮箱',
+      'phone': '手机号',
+      'google': 'Google 账号',
+      'apple': 'Apple 账号',
+      'other': '密钥身份',
+    });
+    return '$_temp0';
+  }
+
+  @override
   String get accountListComma => '、';
 
   @override
@@ -348,7 +360,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountArchiveStartOverKey =>
-      '密钥身份的账号要用助记词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。';
+      '密钥身份的账号要用 12 个词或者密钥文件才能再登录。两样都没有的话，这个账号就找不回来了。';
 
   @override
   String get accountNewHeading => '账号建好了';
@@ -358,7 +370,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountNewUnexpected =>
-      '本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。';
+      '本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的那一个登录。';
 
   @override
   String get accountWithKey => '用密钥身份继续';
@@ -421,7 +433,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String accountErrorServiceInvite(String service) {
-    return '这个 $service 账号在这台服务器上还没有账号。注册新账号要邀请码，请填好再继续。';
+    return '这个 $service 账号还没有在这台服务器上注册过。注册新账号要邀请码，请填好再继续。';
   }
 
   @override
@@ -462,7 +474,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String accountReauthServiceNoWay(String service) {
-    return '这台手机打不开 $service 的登录页。等它能打开网页了，再来一次。';
+    return '这台手机打不开 $service 的登录页。先装一个能打开网页的 App，再试一次。';
   }
 
   @override

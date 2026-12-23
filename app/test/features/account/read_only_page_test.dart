@@ -257,7 +257,7 @@ void main() {
         ..hasBrowser = false;
       await tapOn(tester, key('readOnly.logIn'));
       await tapOn(tester, key('service.go'));
-      expect(find.textContaining('等它能打开网页了，再来一次'), findsOneWidget);
+      expect(find.textContaining('先装一个能打开网页的 App，再试一次'), findsOneWidget);
       expect(key('service.otherWay'), findsNothing);
       system.hasBrowser = true;
       await tapOn(tester, key('service.go'));

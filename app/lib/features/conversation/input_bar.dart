@@ -11,6 +11,7 @@ import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
+import '../../shell/voice.dart';
 import '../common/common.dart';
 import 'action_problem.dart';
 import 'attach_panel.dart';
@@ -23,9 +24,10 @@ import 'l10n/conversation_localizations.dart';
 import 'message_texts.dart';
 import 'quote_block.dart';
 import 'send_pictures_page.dart';
+import 'voice_bar.dart';
 
-/// Where the user writes: the text, emoji, the message that it answers, and
-/// what goes besides text.
+/// Where the user writes or speaks: the text, emoji, the message that it
+/// answers, and what goes besides text.
 class InputBar extends StatefulWidget {
   const InputBar({
     super.key,
@@ -66,6 +68,12 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   /// How high a panel is before the keyboard was ever there.
   static const _panelHeight = 280.0;
 
+  /// Whether the user speaks instead of writing.
+  bool _speaks = false;
+
+  /// The user starts to record a voice message.
+  final _recording = UserAction();
+
   /// The user sends something besides text, and what that is.
   final _attaching = UserAction();
   AttachSource? _source;
@@ -80,7 +88,11 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
 
   /// Opens the keyboard.
   void focus() {
-    setState(() => _panel = null);
+    setState(() {
+      _panel = null;
+      _speaks = false;
+    });
+    _recording.clear();
     _focus.requestFocus();
   }
 
@@ -107,6 +119,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _focus.dispose();
+    _recording.dispose();
     _attaching.dispose();
     super.dispose();
   }
@@ -125,7 +138,11 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   void _show(_Panel panel) {
     // With the focus, so that the cursor shows where the emoji go.
     _focus.requestFocus();
-    setState(() => _panel = panel);
+    setState(() {
+      _panel = panel;
+      _speaks = false;
+    });
+    _recording.clear();
   }
 
   /// Without opening the keyboard.
@@ -137,6 +154,50 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   Future<void> _send() async {
     if (await _composer.send()) widget.onSent();
   }
+
+  // What the user says.
+
+  Future<void> _speak() async {
+    final access = await SystemScope.of(context).askForMicrophone();
+    if (!mounted) return;
+    _closePanel();
+    if (access == MicrophoneAccess.allowed) {
+      setState(() => _speaks = true);
+    } else {
+      await _tellNoMicrophone(access);
+    }
+  }
+
+  /// The user may have taken the permission away since.
+  Future<void> _onNotRecording() async {
+    final access = await SystemScope.of(context).askForMicrophone();
+    if (!mounted || access == MicrophoneAccess.allowed) return;
+    _recording.clear();
+    setState(() => _speaks = false);
+    await _tellNoMicrophone(access);
+  }
+
+  Future<void> _tellNoMicrophone(MicrophoneAccess access) async {
+    final texts = ConversationLocalizations.of(context);
+    if (access == MicrophoneAccess.missing) {
+      return tell(context, title: texts.conversationMicrophoneMissing);
+    }
+    final goes = await confirm(
+      context,
+      title: texts.conversationMicrophoneNotAllowed,
+      text: texts.conversationMicrophoneNotAllowedText,
+      confirmLabel: CommonLocalizations.of(context).commonOpenSettings,
+    );
+    if (!goes || !mounted) return;
+    final opened = await SystemScope.of(context).openAppSettings();
+    if (opened || !mounted) return;
+    toast(context, CommonLocalizations.of(context).commonNoSettings);
+  }
+
+  String _describeRecording(BuildContext context, UsirError error) =>
+      error.code == SystemErrorCodes.microphoneBusy
+      ? ConversationLocalizations.of(context).conversationMicrophoneBusy
+      : widget.host.describe(context, error);
 
   // What goes besides text.
 
@@ -259,7 +320,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
       child: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge([_composer, _attaching]),
+          listenable: Listenable.merge([_composer, _recording, _attaching]),
           builder: (context, _) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -314,6 +375,14 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_recording.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: Gaps.s),
+            child: ActionProblem(
+              action: _recording,
+              describe: _describeRecording,
+            ),
+          ),
         if (_attaching.error != null)
           Padding(
             padding: const EdgeInsets.only(top: Gaps.s),
@@ -368,32 +437,44 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              _button(
+                key: 'input.voice',
+                label: _speaks
+                    ? texts.conversationKeyboard
+                    : texts.conversationSpeak,
+                icon: _speaks ? Icons.keyboard_outlined : Icons.mic_none,
+                onPressed: _speaks ? focus : _speak,
+              ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsetsDirectional.only(
-                    start: Gaps.m,
-                    top: Gaps.xs,
-                    bottom: Gaps.xs,
-                  ),
-                  child: TextField(
-                    key: _field,
-                    controller: _composer.text,
-                    focusNode: _focus,
-                    // The emoji go where the cursor is, without a keyboard.
-                    readOnly: _panel != null,
-                    showCursor: true,
-                    onTap: _panel != null ? focus : null,
-                    minLines: 1,
-                    maxLines: 5,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: widget.hint ?? texts.conversationField,
-                      isDense: true,
-                      // As high as the buttons beside it.
-                      contentPadding: const EdgeInsets.all(Gaps.m),
-                    ),
-                  ),
+                  padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
+                  child: _speaks
+                      ? VoiceBar(
+                          starting: _recording,
+                          onFailed: _onNotRecording,
+                          describe: widget.host.describe,
+                          send: _sender(),
+                        )
+                      : TextField(
+                          key: _field,
+                          controller: _composer.text,
+                          focusNode: _focus,
+                          // The emoji go where the cursor is, without a
+                          // keyboard.
+                          readOnly: _panel != null,
+                          showCursor: true,
+                          onTap: _panel != null ? focus : null,
+                          minLines: 1,
+                          maxLines: 5,
+                          keyboardType: TextInputType.multiline,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            hintText: widget.hint ?? texts.conversationField,
+                            isDense: true,
+                            // As high as the buttons beside it.
+                            contentPadding: const EdgeInsets.all(Gaps.m),
+                          ),
+                        ),
                 ),
               ),
               _button(
@@ -406,7 +487,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                     : Icons.emoji_emotions_outlined,
                 onPressed: emoji ? focus : () => _show(_Panel.emoji),
               ),
-              if (_composer.isEmpty)
+              if (_speaks || _composer.isEmpty)
                 _button(
                   key: 'input.attach',
                   label: sources

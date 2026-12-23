@@ -4,8 +4,8 @@
 //! with the real client in `usir-matrix`.
 //!
 //! [`FakeMatrix`] is one server with many accounts and devices; each
-//! [`FakeMatrixClient`] is one device and implements both
-//! [`MatrixGateway`] and [`CryptoGateway`]. Encryption is simulated with
+//! [`FakeMatrixClient`] is one device and implements [`MatrixGateway`],
+//! [`CryptoGateway`] and [`Pushers`]. Encryption is simulated with
 //! Megolm sessions that carry no cryptography: each device sends with a
 //! session of its own in each room, which reaches the devices that would
 //! get the room key (like the real client configured to send keys only to
@@ -101,7 +101,8 @@
 //! environment), media, earlier messages in the timeline of a member who just
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
-//! gap), key bundles that arrive after joining, push. The first sync of a new
+//! gap), key bundles that arrive after joining, push (the server keeps the
+//! registrations for it and sends nothing). The first sync of a new
 //! device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
 //!
@@ -118,6 +119,8 @@ pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -125,8 +128,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt;
+use futures::future::{Either, select};
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
@@ -141,10 +146,11 @@ use usir_types::matrix::{
     TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
     rooms_left, target_account,
 };
+use usir_types::push::Pusher;
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomCreation,
-    RoomId, SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
+    RoomCreation, RoomId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -241,6 +247,38 @@ pub struct FakeLogin {
 #[derive(Clone)]
 pub struct FakeMatrix {
     server: Arc<Mutex<Server>>,
+    /// Tells the syncs that wait for news when something has changed.
+    changed: Arc<Notify>,
+}
+
+/// The server, while somebody works with it.
+struct Locked<'a> {
+    server: MutexGuard<'a, Server>,
+    changed: &'a Notify,
+    has_changed: bool,
+}
+
+impl Deref for Locked<'_> {
+    type Target = Server;
+
+    fn deref(&self) -> &Server {
+        &self.server
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Server {
+        self.has_changed = true;
+        &mut self.server
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        if self.has_changed {
+            self.changed.notify_waiters();
+        }
+    }
 }
 
 struct Server {
@@ -288,6 +326,15 @@ struct Account {
     profile: BTreeMap<String, Value>,
     /// The name of the global profile ([`FakeMatrix::set_global_name`]).
     name: Option<String>,
+    /// The registrations for push, each with the device that made it.
+    pushers: Vec<(DeviceId, Pusher)>,
+}
+
+impl Account {
+    /// Ends the registration for push with this app ID and push key.
+    fn end_push(&mut self, app_id: &str, pushkey: &str) {
+        self.pushers.retain(|(_, p)| p.app_id != app_id || p.pushkey != pushkey);
+    }
 }
 
 struct Identity {
@@ -342,6 +389,8 @@ struct Device {
     /// The messages its syncs left out of each room's timeline, until a
     /// history invite goes back through them.
     gaps: BTreeMap<RoomId, Vec<EventId>>,
+    /// The other devices of its account as of its last sync.
+    other_devices: BTreeSet<DeviceId>,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that its syncs showed it.
@@ -819,6 +868,14 @@ impl Server {
         self.accounts
             .get(user)
             .ok_or_else(|| not_found(format!("no account {user}")))
+    }
+
+    fn pushers_of(&self, user: &UserId) -> Vec<Pusher> {
+        let account = self.accounts.get(user).into_iter();
+        account
+            .flat_map(|account| &account.pushers)
+            .map(|(_, pusher)| pusher.clone())
+            .collect()
     }
 
     fn room(&self, room: &RoomId) -> Result<&Room> {
@@ -1411,6 +1468,38 @@ impl Server {
         items
     }
 
+    /// The devices of the account of `me` apart from this one.
+    fn other_devices(&self, me: &(UserId, DeviceId)) -> BTreeSet<DeviceId> {
+        let account = self.accounts.get(&me.0);
+        let devices = account.into_iter().flat_map(|account| account.devices.keys());
+        devices.filter(|device| **device != me.1).cloned().collect()
+    }
+
+    /// Whether other devices of the account came or went since the last sync
+    /// of `me`, which knows of them from now on.
+    fn note_other_devices(&mut self, me: &(UserId, DeviceId)) -> bool {
+        let others = self.other_devices(me);
+        let Some(device) = self.device_mut(me) else {
+            return false;
+        };
+        let changed = device.other_devices != others;
+        device.other_devices = others;
+        changed
+    }
+
+    /// Whether the next sync of `me` has something to tell. `asks_for_rooms`:
+    /// it compares its rooms with the server's.
+    fn has_news(&self, me: &(UserId, DeviceId), asks_for_rooms: bool) -> bool {
+        let account = self.accounts.get(&me.0);
+        let Some(device) = account.and_then(|account| account.devices.get(&me.1)) else {
+            return true;
+        };
+        !device.synced
+            || !device.inbox.is_empty()
+            || device.other_devices != self.other_devices(me)
+            || asks_for_rooms && device.followed.iter().any(|room| self.deleted_rooms.contains_key(room))
+    }
+
     /// The rooms that `me` still has the account in although the server has
     /// deleted them. From now on it has them as left.
     fn gone_rooms(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
@@ -1862,13 +1951,18 @@ impl FakeMatrix {
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
             })),
+            changed: Arc::default(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Server> {
+    fn lock(&self) -> Locked<'_> {
         let mut server = self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        server.end_overdue_takeovers();
-        server
+        let has_changed = server.end_overdue_takeovers();
+        Locked {
+            server,
+            changed: &self.changed,
+            has_changed,
+        }
     }
 
     /// Creates the account `localpart` if needed and returns a one-time
@@ -1885,6 +1979,7 @@ impl FakeMatrix {
     pub fn client(&self) -> FakeMatrixClient {
         FakeMatrixClient {
             server: self.clone(),
+            given_up: Arc::default(),
             state: Arc::new(Mutex::new(ClientState {
                 session: None,
                 subscribers: Subscribers::new(),
@@ -1934,6 +2029,11 @@ impl FakeMatrix {
         };
         room.state.insert(("m.room.create".to_owned(), String::new()), entry);
         Ok(())
+    }
+
+    /// Test control: the registrations of `user` for push.
+    pub fn pushers_of(&self, user: &UserId) -> Vec<Pusher> {
+        self.lock().pushers_of(user)
     }
 
     /// Test control: the server deletes `room` with everyone in it and tells
@@ -2264,6 +2364,8 @@ impl FakeMatrix {
 #[derive(Clone)]
 pub struct FakeMatrixClient {
     server: FakeMatrix,
+    /// Tells a sync that waits for news not to.
+    given_up: Arc<Notify>,
     state: Arc<Mutex<ClientState>>,
 }
 
@@ -2306,6 +2408,41 @@ impl FakeMatrixClient {
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
         server.device_of(&session.access_token)
+    }
+
+    /// Whether the server answers a sync now, or would let it wait.
+    fn has_news(&self) -> Result<bool> {
+        let server = self.server.lock();
+        server.network.reach()?;
+        let me = self.me(&server)?;
+        let asks_for_rooms = self.lock().room_list.is_due(server.clock.now());
+        Ok(server.has_news(&me, asks_for_rooms))
+    }
+
+    /// Waits at most `timeout`, by the clock of the server, until that has
+    /// news.
+    async fn wait_for_news(&self, timeout: Duration) -> Result<()> {
+        let clock = self.server.clock();
+        let given_up = pin!(self.given_up.notified());
+        let mut waited = select(clock.sleep(timeout), given_up);
+        loop {
+            // Counts from before the look at the server.
+            let changed = pin!(self.server.changed.notified());
+            if self.has_news()? {
+                return Ok(());
+            }
+            match select(&mut waited, changed).await {
+                Either::Left((Either::Left(_), _)) => return Ok(()),
+                Either::Left((Either::Right(_), _)) => {
+                    return Err(UsirError::new(
+                        ErrorKind::Cancelled,
+                        codes::CANCELLED,
+                        "the sync was given up",
+                    ));
+                }
+                Either::Right(_) => {}
+            }
+        }
     }
 }
 
@@ -2378,10 +2515,16 @@ impl MatrixGateway for FakeMatrixClient {
         })
     }
 
-    async fn sync_once(&self, _timeout: Duration) -> Result<Vec<SyncItem>> {
+    async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
+        self.wait_for_news(timeout).await?;
         let mut server = self.server.lock();
+        // Whoever does not get the answer asks for the same again.
+        server.network.bring_answer()?;
         let me = self.me(&server)?;
         let mut items = server.take_sync(&me);
+        if server.note_other_devices(&me) {
+            items.push(SyncItem::OwnDevices);
+        }
         server.sync_rooms(&me);
         // As the real client after a sync: the room keys the device holds go
         // to its key backup, in the background.
@@ -2437,6 +2580,10 @@ impl MatrixGateway for FakeMatrixClient {
             state.subscribers.send(item);
         }
         Ok(items)
+    }
+
+    fn interrupt_sync(&self) {
+        self.given_up.notify_waiters();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -3395,6 +3542,33 @@ impl CryptoGateway for FakeMatrixClient {
     }
 }
 
+#[async_trait]
+impl Pushers for FakeMatrixClient {
+    async fn pushers(&self) -> Result<Vec<Pusher>> {
+        let server = self.server.lock();
+        let (user, _) = self.me(&server)?;
+        Ok(server.pushers_of(&user))
+    }
+
+    async fn set_pusher(&self, pusher: &Pusher) -> Result<()> {
+        let mut server = self.server.lock();
+        let (user, device) = self.me(&server)?;
+        for account in server.accounts.values_mut() {
+            account.end_push(&pusher.app_id, &pusher.pushkey);
+        }
+        let account = server.accounts.entry(user).or_default();
+        account.pushers.push((device, pusher.clone()));
+        Ok(())
+    }
+
+    async fn remove_pusher(&self, app_id: &str, pushkey: &str) -> Result<()> {
+        let mut server = self.server.lock();
+        let (user, _) = self.me(&server)?;
+        server.accounts.entry(user).or_default().end_push(app_id, pushkey);
+        Ok(())
+    }
+}
+
 /// The room an item of a sync is about; `None` for a to-device message.
 fn room_of(item: &SyncItem) -> Option<&RoomId> {
     match item {
@@ -3405,7 +3579,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         | SyncItem::Gone { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
         SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
-        SyncItem::ToDevice(_) => None,
+        SyncItem::ToDevice(_) | SyncItem::OwnDevices => None,
     }
 }
 

@@ -2,11 +2,11 @@
 
 //! The Matrix client (WP3; minimal version by 0B).
 //!
-//! [`MatrixClient`] implements [`usir_types::MatrixGateway`] and
-//! [`usir_types::CryptoGateway`] with matrix-sdk 0.20. This is the only crate
-//! that may depend on matrix-sdk, ruma or vodozemac (`tools/ci/core_deps.py`),
-//! so an SDK upgrade touches nothing else. No SDK type appears in its public
-//! interface; event contents are JSON.
+//! [`MatrixClient`] implements [`usir_types::MatrixGateway`],
+//! [`usir_types::CryptoGateway`] and [`usir_types::Pushers`] with matrix-sdk
+//! 0.20. This is the only crate that may depend on matrix-sdk, ruma or
+//! vodozemac (`tools/ci/core_deps.py`), so an SDK upgrade touches nothing
+//! else. No SDK type appears in its public interface; event contents are JSON.
 //!
 //! The SDK keeps its data in its own SQLite stores, opened with a 32-byte
 //! random key from the caller (`SqliteStoreConfig::key`), not a passphrase:
@@ -56,7 +56,9 @@
 //! No request is retried inside the SDK (`RequestConfig::disable_retry`):
 //! its own retries wait up to 15 minutes on the real clock, while the
 //! caller retries with its [`usir_types::Clock`] and can show what is
-//! pending.
+//! pending. The requests go with an HTTP client of ours, which finds out that
+//! a connection is dead, and with which a sync that waits can be given up
+//! (`src/http.rs`).
 //!
 //! It never sends read receipts or typing notices. Synapse 1.167.0 sends an
 //! extra push with the unread count whenever a receipt changes the number of
@@ -103,8 +105,10 @@ mod convert;
 mod error;
 mod held;
 mod history;
+mod http;
 mod key_rules;
 mod pause;
+mod pushers;
 mod reader;
 mod recovery;
 mod reset;

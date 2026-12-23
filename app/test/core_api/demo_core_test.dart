@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:math';
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/list_changes.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
 
 /// The account IDs that U社 gives out (contracts/formats/account-id.md).
 final _account = RegExp(
@@ -66,6 +70,21 @@ void main() {
         ?alert,
       ], reason: chat.chatId);
     }
+  });
+
+  test('a voice message can be heard, as long and as loud as it is', () async {
+    final chat = demoChats().firstWhere(
+      (chat) => chat.lastMessage?.kind == PreviewKind.voice,
+    );
+    final conversation = await demoCore().chatsApi.openConversation(
+      chatId: chat.chatId,
+    ) as MockConversation;
+    final last = conversation.items.last as TimelineItem_Message;
+    final voice = last.message.content as MessageContent_Voice;
+    final sound = await conversation.media(messageId: last.message.messageId);
+    final samples = sound.skip(44).map((sample) => (sample - 128).abs());
+    expect(samples.length, voice.durationMs! * 8);
+    expect(samples.reduce(max), closeTo(voice.waveform.reduce(max), 1));
   });
 
   test('there is a community in every state, role and way to join', () {

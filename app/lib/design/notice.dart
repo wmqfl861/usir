@@ -2,10 +2,13 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'text_size.dart';
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// A text on a coloured panel between the other content of a page: a hint, a
-/// warning, or why something did not work.
+/// warning, or why something did not work. With large text the icon stands
+/// above it.
 class NoticeCard extends StatelessWidget {
   const NoticeCard({
     super.key,
@@ -36,6 +39,15 @@ class NoticeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = UsirColors.of(context);
     final texts = Theme.of(context).textTheme;
+    final isLarge = TextSizes.areLarge(context);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title case final title?) WholeText(title, style: texts.titleSmall),
+        Text(text, style: texts.bodyMedium),
+        if (actions.isNotEmpty) _Actions(children: actions),
+      ],
+    );
     return Semantics(
       container: true,
       liveRegion: announce,
@@ -46,22 +58,13 @@ class NoticeCard extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.all(Gaps.m),
-          child: Row(
+          child: Flex(
+            direction: isLarge ? Axis.vertical : Axis.horizontal,
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: Gaps.s,
             children: [
               Icon(tone.icon, size: 20, color: tone.ink(colors)),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (title case final title?)
-                      Text(title, style: texts.titleSmall),
-                    Text(text, style: texts.bodyMedium),
-                    if (actions.isNotEmpty) _Actions(children: actions),
-                  ],
-                ),
-              ),
+              if (isLarge) content else Expanded(child: content),
             ],
           ),
         ),
@@ -94,7 +97,8 @@ class _Actions extends StatelessWidget {
 }
 
 /// A line under the title bar about the state of the whole app, such as "no
-/// network" or "read only".
+/// network" or "read only". It is always there, so its text gets at most
+/// twice as large: more would leave no room for the page.
 class StatusBanner extends StatelessWidget {
   const StatusBanner({
     super.key,
@@ -127,7 +131,13 @@ class StatusBanner extends StatelessWidget {
           children: [
             Icon(tone.icon, size: 18, color: tone.ink(colors)),
             Expanded(
-              child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 2,
+                child: Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
             ),
             if (onTap != null) Icon(Icons.chevron_right, color: colors.muted),
           ],

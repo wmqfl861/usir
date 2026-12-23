@@ -4983,8 +4983,10 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "futures",
  "getrandom 0.4.4",
+ "h2",
  "hkdf",
  "matrix-sdk",
  "matrix-sdk-base",
@@ -5026,6 +5028,8 @@ name = "usir-notify"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "futures",
  "jni",
  "serde",
@@ -5033,9 +5037,11 @@ dependencies = [
  "tempfile",
  "tokio",
  "usir-core",
+ "usir-matrix",
  "usir-platform",
  "usir-testkit",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]

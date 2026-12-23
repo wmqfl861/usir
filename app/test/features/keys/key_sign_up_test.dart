@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/login_draft.dart';
 import 'package:usir_app/features/keys/key_backup_page.dart';
 import 'package:usir_app/features/keys/key_page.dart';
@@ -129,8 +130,8 @@ void main() {
     await tapOn(tester, key('keys.words'));
     expect(system.screenHidden, isTrue);
     for (final (index, word) in (await waitingKey(core).words()).indexed) {
-      final shown = tester.widget<Text>(key('keys.place.${index + 1}'));
-      expect(shown.data, word);
+      final shown = tester.widget<WholeText>(key('keys.place.${index + 1}'));
+      expect(shown.text, word);
     }
     // In the language of the app.
     expect(waitingKey(core).language, MnemonicLanguage.chineseSimplified);
@@ -192,7 +193,7 @@ void main() {
     final second = waitingKey(core);
     expect(second, isNot(same(first)));
     expect(second.language, MnemonicLanguage.english);
-    final word = tester.widget<Text>(key('keys.place.1')).data;
+    final word = tester.widget<WholeText>(key('keys.place.1')).text;
     expect(word, (await second.words()).first);
     expect(find.text('换成中文词'), findsOneWidget);
 

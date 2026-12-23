@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "pusher-data",
-  "description": "The data object an app sends when it registers an HTTP pusher (POST /_matrix/client/v3/pushers/set). The format is event_id_only and the app asks the server not to send unread counts (MSC4076).",
+  "description": "The data object of the HTTP pusher that the app sets on the account's homeserver (POST /_matrix/client/v3/pushers/set). The homeserver passes it, without url, to the push gateway with every signal. The other fields of the pusher, and what the phone gets, are in README.md. The two forms are for web push, which is Google's push service and the UnifiedPush ones, and for Apple's.",
   "x-usir": {
     "owner": "wp9",
     "kind": "pusher",
@@ -15,21 +15,133 @@
   ],
   "properties": {
     "url": {
+      "description": "The project's push gateway, also for accounts on self-hosted servers (constant push_gateway_url). Without https only in the development environment.",
       "type": "string",
       "pattern": "^https?://[^ ]+/_matrix/push/v1/notify$"
     },
     "format": {
+      "description": "The signal names the room and the event and says nothing else about them.",
       "const": "event_id_only"
     },
     "org.matrix.msc4076.disable_badge_count": {
+      "description": "No unread count in the signal.",
       "const": true
+    },
+    "endpoint": {
+      "description": "Web push: the address at the push service that belongs to this phone. Its host is one of the constant push_services; the gateway sends to no other.",
+      "type": "string",
+      "pattern": "^https://[^ /?#]+(/[^ ]*)?$",
+      "maxLength": 2048
+    },
+    "auth": {
+      "description": "Web push: the secret that goes with the app's key (RFC 8291), 16 bytes in base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "events_only": {
+      "description": "Web push: the gateway drops signals that name no event.",
+      "const": true
+    },
+    "default_payload": {
+      "description": "Apple: what the gateway puts around the IDs of the room and the event.",
+      "type": "object",
+      "required": [
+        "aps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "aps": {
+          "type": "object",
+          "required": [
+            "alert",
+            "mutable-content",
+            "sound"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "alert": {
+              "description": "The text for when the notification extension could not do better, looked up in the app by the phone in its own language.",
+              "type": "object",
+              "required": [
+                "loc-key"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "loc-key": {
+                  "const": "NOTICE_NEW_MESSAGE"
+                }
+              }
+            },
+            "mutable-content": {
+              "description": "Hands the signal to the notification extension before it is shown.",
+              "const": 1
+            },
+            "sound": {
+              "const": "default"
+            }
+          }
+        }
+      }
+    },
+    "only_last_per_room": {
+      "description": "Never set: it makes the gateway send the push service a hash of the room's ID in the clear, the same for every member, which shows who shares a room with whom.",
+      "not": {}
     }
   },
+  "oneOf": [
+    {
+      "title": "Web push",
+      "required": [
+        "endpoint",
+        "auth",
+        "events_only"
+      ],
+      "properties": {
+        "default_payload": {
+          "not": {}
+        }
+      }
+    },
+    {
+      "title": "Apple",
+      "required": [
+        "default_payload"
+      ],
+      "properties": {
+        "endpoint": {
+          "not": {}
+        },
+        "auth": {
+          "not": {}
+        },
+        "events_only": {
+          "not": {}
+        }
+      }
+    }
+  ],
   "examples": [
     {
       "url": "https://push.usir.example/_matrix/push/v1/notify",
       "format": "event_id_only",
-      "org.matrix.msc4076.disable_badge_count": true
+      "org.matrix.msc4076.disable_badge_count": true,
+      "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABnExampleOfAnEndpoint",
+      "auth": "AAECAwQFBgcICQoLDA0ODw",
+      "events_only": true
+    },
+    {
+      "url": "https://push.usir.example/_matrix/push/v1/notify",
+      "format": "event_id_only",
+      "org.matrix.msc4076.disable_badge_count": true,
+      "default_payload": {
+        "aps": {
+          "alert": {
+            "loc-key": "NOTICE_NEW_MESSAGE"
+          },
+          "mutable-content": 1,
+          "sound": "default"
+        }
+      }
     }
   ]
 }

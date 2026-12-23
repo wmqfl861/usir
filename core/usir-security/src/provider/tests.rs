@@ -584,7 +584,11 @@ fn a_record_key_does_not_go_to_devices_of_another_identity() {
         .await;
         set_up.unwrap();
         assert_eq!(harness.network.messaged(), []);
-        assert_eq!(impostor.sync_once(Duration::ZERO).await.unwrap(), []);
+        let items = impostor.sync_once(Duration::ZERO).await.unwrap();
+        assert!(
+            !items.iter().any(|item| matches!(item, SyncItem::ToDevice(_))),
+            "{items:?}"
+        );
     });
 }
 
@@ -613,6 +617,8 @@ fn a_record_key_from_elsewhere_is_ignored() {
             content[field] = value;
             content
         };
+        // From here on there is only what is sent.
+        sync(&harness, &alice).await;
         for (from, event_type, content) in [
             (&unsigned, RECORD_KEY_MESSAGE, content.clone()),
             (&bob.client, RECORD_KEY_MESSAGE, content.clone()),
