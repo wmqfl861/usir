@@ -34,8 +34,9 @@
 //! reads: [`canonical_json`] (`contracts/formats/signing.md`, by WP4), and
 //! [`key_rotation`], the transition secret of a key rotation, which the
 //! implementations of [`CryptoGateway`] share. The implementations of
-//! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves,
-//! and [`community`] has what names a community.
+//! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves;
+//! [`community`] has what names a community, and [`report`] why something is
+//! reported.
 
 pub mod archive;
 pub mod canonical_json;
@@ -53,6 +54,7 @@ pub mod key_rotation;
 pub mod lifecycle;
 pub mod matrix;
 pub mod push;
+pub mod report;
 pub mod rng;
 pub mod room_creation;
 pub mod secret_store;
@@ -76,6 +78,7 @@ pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
 pub use matrix::{Devices, MatrixGateway};
 pub use push::{PushRules, Pushers};
+pub use report::ReportReason;
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
 pub use secret_store::{SecretBytes, SecretStore};

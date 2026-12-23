@@ -691,8 +691,12 @@ void main() {
       List<ChannelMessage> messages = const [],
     ]) => OperatorReportTarget.community(communityId: id, messages: messages);
 
-    OperatorReportTarget chat(String id, [List<String> messages = const []]) =>
-        OperatorReportTarget.chat(chatId: id, messageIds: messages);
+    OperatorReportTarget chat(
+      String id, {
+      List<String> messages = const [],
+      bool note = false,
+    }) =>
+        OperatorReportTarget.chat(chatId: id, messageIds: messages, note: note);
 
     Future<List<String>> shown(
       MockUsirApp core,
@@ -790,7 +794,7 @@ void main() {
 
       final harassed = await its.reports().submit(
         report: OperatorReport(
-          target: chat('eve', ['direct', 'hello']),
+          target: chat('eve', messages: ['direct', 'hello']),
           reason: ReportReason.harassment,
           forward: false,
         ),
@@ -800,6 +804,50 @@ void main() {
         EvidenceResult.unverified,
         EvidenceResult.verified,
       ]);
+    });
+
+    test('takes along the note of a request that waits', () async {
+      final its = core(_World());
+      final MockUsirApp(:chatsApi, :reportsApi) = its;
+      Future<OperatorReceipt> submit(String chatId, [int messages = 0]) =>
+          its.reports().submit(
+            report: OperatorReport(
+              target: chat(
+                chatId,
+                messages: List.filled(messages, 'first'),
+                note: true,
+              ),
+              reason: ReportReason.scam,
+              forward: true,
+            ),
+          );
+      final asked = chatsApi.receiveRequest(from: _new, note: '加我赚钱')!;
+      chatsApi.conversations[asked] = MockConversation(
+        asked,
+        items: [TimelineItem.message(message: _message('first', from: 'peer'))],
+      );
+      // The receipt does not list it: no server can check it.
+      final receipt = await submit(asked);
+      expect(receipt.messages, isEmpty);
+      expect((await submit(asked, 19)).messages, hasLength(19));
+      expect(submit(asked, 20), _isInvalid);
+
+      final without = chatsApi.receiveRequest(from: _bob)!;
+      expect(submit(without), _isNotFound);
+      expect(submit('nothing'), _isNotFound);
+      final own = await chatsApi.startChat(
+        chat: const NewChat(
+          target: ChatTarget.user(userId: _ann),
+          note: '你好',
+          noteViaServerConfirmed: true,
+        ),
+      );
+      expect(submit(own), _isInvalid);
+      // From then on the note is a message of the conversation.
+      await chatsApi.acceptRequest(chatId: asked, hideIp: false);
+      expect(submit(asked), _isNotFound);
+      await pumpEventQueue();
+      expect(reportsApi.taken, hasLength(2));
     });
 
     test('is refused with nothing sent', () async {
@@ -827,7 +875,7 @@ void main() {
       its.reportsApi.differing.add('spam');
       expect(
         submit([message('spam')]),
-        _throwsCode('USIR_REPORT_MESSAGE_DIFFERS'),
+        throwsA(MockReportErrors.messageDiffers('spam')),
       );
       its.reportsApi.error = MockReportErrors.tooManyToOperators;
       expect(submit(const []), _throwsCode('M_LIMIT_EXCEEDED'));

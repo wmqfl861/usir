@@ -16,7 +16,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
 };
 use usir_types::matrix::RoomProfile;
-use usir_types::{CommunityRef, EventId, JoinMode, RoomId, Timestamp, UserId};
+use usir_types::{CommunityRef, EventId, JoinMode, ReportReason, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
 pub const SETTINGS: &str = "org.usir.community";
@@ -303,33 +303,6 @@ pub struct ApplicationClosed {
     pub ts: Timestamp,
     /// The reason given with a refusal or ban.
     pub reason: Option<String>,
-}
-
-/// Why somebody is reported, one of the reasons of C3 `ReportReason`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReportReason {
-    /// Spam or advertising.
-    Spam,
-    /// Fraud.
-    Scam,
-    /// Harassment.
-    Harassment,
-    /// Hatred of a group of people.
-    Hate,
-    /// Violence, or a threat of it.
-    Violence,
-    /// Sexual content.
-    Sexual,
-    /// Anything that sexualises or endangers minors.
-    Minors,
-    /// Something else that is against the law.
-    Illegal,
-    /// Somebody poses as another person or community.
-    Impersonation,
-    /// Something else, or a reason this version does not know yet.
-    #[serde(other)]
-    Other,
 }
 
 /// The message that a report is about.

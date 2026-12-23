@@ -38,8 +38,9 @@ use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, LoginGuard, LoginMethod, LoginResult,
-    LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted,
-    Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope, ReauthSigner,
+    ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget, ServerAddress,
+    ServerInfo, ServiceLogin, ServiceNonce, Takeover,
 };
 use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, ServerApi, Servers, Timestamp, UserId};
 
@@ -113,6 +114,8 @@ patient! {
     async fn media_usage(&self, community: Option<&CommunityRef>) -> MediaUsage;
     async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> CommunityMedia;
     async fn server_reachability(&self, server_name: &str) -> Reachability;
+    async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Vec<ReportOperator>;
+    async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
 }
 
 struct SynapseHarness {

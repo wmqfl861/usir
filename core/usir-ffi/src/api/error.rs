@@ -65,6 +65,10 @@ pub struct _ErrorParams {
     /// (`M_UNKNOWN_TOKEN`). The app goes by `UsirApp::session_state` instead,
     /// which says what the user has to do.
     pub soft_logout: Option<bool>,
+    /// The message that the error is about (`USIR_REPORT_MESSAGE_DIFFERS`),
+    /// by its ID in its conversation. The core library says this, not the
+    /// server.
+    pub message_id: Option<String>,
 }
 
 /// An error of the core library.

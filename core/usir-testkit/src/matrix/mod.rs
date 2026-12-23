@@ -113,6 +113,7 @@ mod communities;
 pub mod conformance;
 mod devices;
 mod logins;
+mod reports;
 mod secrets;
 mod signals;
 

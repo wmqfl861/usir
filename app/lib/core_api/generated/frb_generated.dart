@@ -12248,8 +12248,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ErrorParams dco_decode_error_params(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ErrorParams(
       limit: dco_decode_opt_String(arr[0]),
       max: dco_decode_opt_box_autoadd_i_64(arr[1]),
@@ -12260,6 +12260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       usedBytes: dco_decode_opt_box_autoadd_i_64(arr[6]),
       maxBytes: dco_decode_opt_box_autoadd_i_64(arr[7]),
       softLogout: dco_decode_opt_box_autoadd_bool(arr[8]),
+      messageId: dco_decode_opt_String(arr[9]),
     );
   }
 
@@ -13491,6 +13492,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return OperatorReportTarget_Chat(
           chatId: dco_decode_String(raw[1]),
           messageIds: dco_decode_list_String(raw[2]),
+          note: dco_decode_bool(raw[3]),
         );
       default:
         throw Exception("unreachable");
@@ -17321,6 +17323,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_usedBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_maxBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_softLogout = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_messageId = sse_decode_opt_String(deserializer);
     return ErrorParams(
       limit: var_limit,
       max: var_max,
@@ -17331,6 +17334,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       usedBytes: var_usedBytes,
       maxBytes: var_maxBytes,
       softLogout: var_softLogout,
+      messageId: var_messageId,
     );
   }
 
@@ -18988,9 +18992,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         var var_chatId = sse_decode_String(deserializer);
         var var_messageIds = sse_decode_list_String(deserializer);
+        var var_note = sse_decode_bool(deserializer);
         return OperatorReportTarget_Chat(
           chatId: var_chatId,
           messageIds: var_messageIds,
+          note: var_note,
         );
       default:
         throw UnimplementedError('');
@@ -23375,6 +23381,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.usedBytes, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxBytes, serializer);
     sse_encode_opt_box_autoadd_bool(self.softLogout, serializer);
+    sse_encode_opt_String(self.messageId, serializer);
   }
 
   @protected
@@ -24802,10 +24809,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case OperatorReportTarget_Chat(
         chatId: final chatId,
         messageIds: final messageIds,
+        note: final note,
       ):
         sse_encode_i_32(1, serializer);
         sse_encode_String(chatId, serializer);
         sse_encode_list_String(messageIds, serializer);
+        sse_encode_bool(note, serializer);
     }
   }
 
@@ -28052,7 +28061,7 @@ class ReportsApiImpl extends RustOpaque implements ReportsApi {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message of the user's own.
+  /// message or a note of the user's own.
   Future<OperatorReceipt> submit({required OperatorReport report}) => RustLib
       .instance
       .api

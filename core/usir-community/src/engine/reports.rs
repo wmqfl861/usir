@@ -57,12 +57,12 @@
 use futures::StreamExt;
 use futures::stream;
 use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption};
-use usir_types::{ConversationId, DeviceKey, MessageId};
+use usir_types::{ConversationId, DeviceKey, MessageId, ReportReason};
 
 use super::manage::Permission;
 use super::*;
 use crate::codes::{IDENTITY_UPDATING, REPORT_NO_RECIPIENT, TOO_MANY_REPORTS};
-use crate::events::{Report, ReportReason, ReportedMessage};
+use crate::events::{Report, ReportedMessage};
 use crate::roles::Role;
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
