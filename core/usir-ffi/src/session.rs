@@ -230,12 +230,12 @@ mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, ErrorKind, Timestamp};
+    use usir_types::{Clock, CommunityRef, ErrorKind, JoinMode, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
     use crate::api::auth::AuthApi;
-    use crate::api::push::{PushApi, PushTarget};
+    use crate::api::push::{NoticePlace, PushApi, PushTarget};
     use crate::core::Core;
 
     const SERVER: &str = "fake.usir.test";
@@ -422,6 +422,44 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(world.matrix.pushers_of(&user), []);
+    }
+
+    #[tokio::test]
+    async fn a_notice_leads_to_a_channel() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let push = PushApi::new(phone.core.clone());
+        phone.log_in(&world, "alice@mail.test").await;
+        let new = server_api::NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        let joined = phone.core.online.with(|modules| async move {
+            let CommunityRef { server_name, space_id } = modules.login.server.create_community(&new, "1").await?;
+            let engine = modules.communities.engine().await;
+            engine
+                .join(usir_community::CommunityRef { server_name, space_id })
+                .await?;
+            for _ in 0..2000 {
+                let views = engine.communities();
+                let mut channels = views[0].channels.iter();
+                if let Some(channel) = channels.find(|channel| channel.key == "general") {
+                    return Ok((views[0].community.id(), channel.room.clone().unwrap()));
+                }
+                SystemClock.sleep(Duration::from_millis(5)).await;
+            }
+            panic!("the channels do not show");
+        });
+        let (community_id, room) = joined.await.unwrap();
+        let place = push.place_of(room.into_string()).await.unwrap();
+        let channel = NoticePlace::Channel {
+            community_id,
+            channel_id: "general".to_owned(),
+        };
+        assert_eq!(place, Some(channel));
     }
 
     #[tokio::test]

@@ -4,15 +4,17 @@
 
 use std::collections::BTreeMap;
 
-use futures::future::pending;
+use futures::future::{pending, ready};
+use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::{CommunityRef, Role};
 use usir_dm::delivery::Path;
 use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
-use usir_types::archive::Window;
+use usir_types::archive::{Mutation, Window};
+use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
-use usir_types::server_api::NewCommunity;
-use usir_types::{Archive, ConversationId, IdentityProvider, JoinMode, error};
+use usir_types::server_api::{NewCommunity, ServerInfo};
+use usir_types::{Archive, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
 
 use super::*;
 use crate::SystemClock;
@@ -49,6 +51,10 @@ impl App {
     /// What works for the account now.
     async fn modules(&self) -> Modules {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
+    }
+
+    async fn is_at_work(&self) -> bool {
+        matches!(self.online.present().await.unwrap(), Present::AtWork(_))
     }
 
     /// Follows the direct chats.
@@ -113,15 +119,43 @@ async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
         if so().await {
             return;
         }
-        world.clock.advance(Duration::from_millis(100));
-        SystemClock.sleep(Duration::from_millis(5)).await;
+        time_goes_by(world, TENTH).await;
     }
     panic!("it does not happen");
 }
 
+/// A step of the time that goes by.
+const TENTH: Duration = Duration::from_millis(100);
+const SECOND: Duration = Duration::from_secs(1);
+
+async fn time_goes_by(world: &World, step: Duration) {
+    world.clock.advance(step);
+    SystemClock.sleep(Duration::from_millis(5)).await;
+}
+
+/// Lets time go by in such steps until `call` is done, and gives how long
+/// that took.
+async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) -> (T, Duration) {
+    let before = world.clock.now();
+    let time = async {
+        loop {
+            time_goes_by(world, step).await;
+        }
+    };
+    let done = tokio::select! {
+        done = call => done,
+        () = time => unreachable!("it goes on for ever"),
+    };
+    (done, world.clock.now().saturating_duration_since(before))
+}
+
 fn request_to(peer: &App) -> StartChat {
+    request_to_user(peer.login().device.matrix.session().unwrap().user_id)
+}
+
+fn request_to_user(peer: UserId) -> StartChat {
     StartChat {
-        peer: peer.login().device.matrix.session().unwrap().user_id,
+        peer,
         name: None,
         source: None,
         note: Some("It is me".to_owned()),
@@ -166,7 +200,8 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { bob.says(&chat).await == ["one"] }).await;
 
     // What is written while the other app is closed is there when it opens.
-    let phone = bob.close().await;
+    // It may have to say goodbye to the other phone.
+    let (phone, _) = takes(&world, TENTH, bob.close()).await;
     alice.send(&chat, "two").await;
     in_time(&world, || is_on_the_server(&alice, &chat)).await;
     let bob = App::open(&world, phone).await;
@@ -175,23 +210,28 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { alice.says(&chat).await == ["one", "two", "three"] }).await;
 }
 
+impl App {
+    async fn create_community(&self) -> CommunityRef {
+        let new = NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        let created = self.login().server.create_community(&new, "1").await.unwrap();
+        CommunityRef {
+            server_name: created.server_name,
+            space_id: created.space_id,
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_communities_of_the_account_are_there() {
     let world = World::new();
     let app = App::set_up(&world, ALICE).await;
-    let new = NewCommunity {
-        name: "Book club".to_owned(),
-        description: None,
-        avatar: None,
-        join_mode: JoinMode::Open,
-        retention_days: None,
-    };
-    let login = app.login();
-    let created = login.server.create_community(&new, "1").await.unwrap();
-    let community = CommunityRef {
-        server_name: created.server_name,
-        space_id: created.space_id,
-    };
+    let community = app.create_community().await;
     let modules = app.modules().await;
     let mut updates = modules.communities.updates();
     let engine = modules.communities.engine().await;
@@ -214,6 +254,134 @@ async fn the_communities_of_the_account_are_there() {
     let app = App::open(&world, phone).await;
     let communities = app.modules().await.communities;
     in_time(&world, || has_channels(communities.clone())).await;
+}
+
+/// What a page shows goes on whoever logs in and out.
+#[tokio::test]
+async fn whoever_follows_something_sees_every_login() {
+    let world = World::new();
+    let app = App::open(&world, Phone::new(&world)).await;
+    let mut seen = app.online.follow(|present| {
+        let now = match &present {
+            Present::Nothing => "nothing".to_owned(),
+            Present::Kept(kept) => format!("what is kept of {}", kept.user_id),
+            Present::AtWork(modules) => format!("{} at work", modules.login.device_id),
+        };
+        once(ready(now)).chain(stream::pending())
+    });
+    assert_eq!(seen.next().await.unwrap(), "nothing");
+    world.log_in(&app.account, ALICE).await.unwrap();
+    let at_work = |app: &App| format!("{} at work", app.login().device_id);
+    assert_eq!(seen.next().await.unwrap(), at_work(&app));
+    // Something else about the account is none of its business.
+    app.shows(Connection::Connected).await;
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    eventually(|| app.account.state().new_phone.is_some()).await;
+    assert_eq!(seen.next().now_or_never(), None);
+
+    app.account.log_out(true).await.unwrap();
+    let user = app.account.state().account.unwrap().user_id;
+    assert_eq!(seen.next().await.unwrap(), format!("what is kept of {user}"));
+    world.log_in(&app.account, ALICE).await.unwrap();
+    assert_eq!(seen.next().await.unwrap(), at_work(&app));
+    app.account.log_out(false).await.unwrap();
+    assert_eq!(seen.next().await.unwrap(), "nothing");
+    app.close().await;
+    assert_eq!(seen.next().await, None);
+}
+
+#[tokio::test]
+async fn a_notice_leads_to_its_conversation() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let community = alice.create_community().await;
+    let modules = alice.modules().await;
+    let engine = modules.communities.engine().await;
+    engine.join(community.clone()).await.unwrap();
+    let space = &community.space_id;
+    in_time(&world, || ready(engine.view(space).unwrap().channels.len() == 3)).await;
+    let channels = engine.view(space).unwrap().channels;
+    drop((engine, modules));
+    for channel in channels {
+        let place = Place::Channel {
+            community: usir_types::CommunityRef {
+                server_name: community.server_name.clone(),
+                space_id: space.clone(),
+            },
+            key: channel.key,
+        };
+        assert_eq!(alice.online.place_of(&channel.room.unwrap()).await, Some(place));
+    }
+
+    // The user taps the notice of a request that came while the app was
+    // closed.
+    let request = request_to(&bob);
+    let phone = bob.close().await;
+    let chat = alice
+        .online
+        .with(|modules| async move { modules.chats.start_chat(request).await });
+    let chat = chat.await.unwrap();
+    let room = RoomId::new(chat.as_str().strip_prefix("dm/").unwrap());
+    let place = Some(Place::Chat(chat));
+    let bob = App::open(&world, phone).await;
+    assert_eq!(takes(&world, TENTH, bob.online.place_of(&room)).await.0, place);
+
+    // A room that is none of the account's: it might come with a sync,
+    // unless there is none.
+    let nowhere = RoomId::new("!nowhere:fake.usir.test");
+    let (none, wait) = takes(&world, TENTH, bob.online.place_of(&nowhere)).await;
+    assert_eq!(none, None);
+    assert!(
+        wait >= Duration::from_secs(3) && wait < Duration::from_secs(10),
+        "{wait:?}"
+    );
+    bob.host.set_network(NetworkState::Offline);
+    bob.shows(Connection::NoNetwork).await;
+    assert_eq!(bob.online.place_of(&nowhere).await, None);
+    assert_eq!(bob.online.place_of(&room).await, place);
+    // And also once nobody is logged in.
+    bob.account.log_out(true).await.unwrap();
+    assert_eq!(bob.online.place_of(&room).await, place);
+    assert_eq!(bob.online.place_of(&nowhere).await, None);
+    bob.account.log_out(false).await.unwrap();
+    assert_eq!(bob.online.place_of(&room).await, None);
+}
+
+#[tokio::test]
+async fn unread_messages_are_counted() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let (mut unread, seen) = (bob.online.unread(), Arc::clone(&counts));
+    tokio::spawn(async move {
+        while let Some(count) = unread.next().await {
+            seen.lock().unwrap().push(count);
+        }
+    });
+    let are = |expected: &[u32]| *counts.lock().unwrap() == expected;
+    eventually(|| are(&[0])).await;
+    let chat = start_chat(&alice, &bob).await;
+    alice.send(&chat, "one").await;
+    in_time(&world, || ready(are(&[0, 1]))).await;
+    alice.send(&chat, "two").await;
+    in_time(&world, || ready(are(&[0, 1, 2]))).await;
+    let read = bob.online.with(|modules| {
+        let chat = chat.clone();
+        async move { modules.chats.mark_read(&chat).await }
+    });
+    read.await.unwrap();
+    eventually(|| are(&[0, 1, 2, 0])).await;
+
+    alice.send(&chat, "three").await;
+    in_time(&world, || ready(are(&[0, 1, 2, 0, 1]))).await;
+    bob.account.log_out(true).await.unwrap();
+    all_rest().await;
+    assert!(are(&[0, 1, 2, 0, 1]));
+    bob.account.log_out(false).await.unwrap();
+    eventually(|| are(&[0, 1, 2, 0, 1, 0])).await;
 }
 
 #[tokio::test]
@@ -245,8 +413,20 @@ async fn it_all_ends_with_the_login() {
         assert_eq!(ended.unwrap_err().code, error::codes::CLOSED);
         let after = app.online.with(nothing).await.unwrap_err();
         assert_eq!(after.code, error::codes::NO_SESSION);
-        assert!(app.online.modules().borrow().is_none());
+        assert!(!app.is_at_work().await);
     }
+
+    // In the background only the answer to a call can tell that it is over.
+    world.log_in(&app.account, ALICE).await.unwrap();
+    app.shows(Connection::Connected).await;
+    app.host.set_lifecycle(LifecycleState::Background);
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.account.complete_takeover().await.unwrap();
+    let ask = |modules: Modules| async move { modules.login.server.directory_categories().await };
+    assert!(app.online.with(ask).await.unwrap_err().is_login_over());
+    assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::DeviceGone)));
+
     // Nobody holds the archive any more.
     let phone = app.close().await;
     App::open(&world, phone).await.close().await;
@@ -262,6 +442,12 @@ async fn a_new_phone_answers_nobody_until_it_has_the_account() {
     new.shows(Connection::Connected).await;
     new.recover(&recovery).await;
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
+    // Those who wait for that keep nobody waiting.
+    let rest = new.online.rest();
+    let stopped = timeout(&SystemClock, Duration::from_secs(10), rest.stop()).await;
+    stopped.expect("it waits for them").unwrap();
+    rest.go_on().await;
+    new.shows(Connection::Connected).await;
 
     // The request goes to both.
     let request = request_to(&old);
@@ -288,7 +474,7 @@ async fn everything_rests_and_goes_on() {
 
     let rest = bob.online.rest();
     rest.stop().await.unwrap();
-    assert!(bob.online.modules().borrow().is_none());
+    assert!(!bob.is_at_work().await);
     let refused = bob.online.with(|_| async { Ok(()) }).await.unwrap_err();
     assert_eq!(refused.code, error::codes::CLOSED);
     // Nothing comes in, and it stays like that also with another network.
@@ -302,7 +488,7 @@ async fn everything_rests_and_goes_on() {
     let archive = bob.account.state().archive.unwrap();
     let latest = Window::Latest { limit: 1 };
     assert!(archive.messages(&chat, latest).await.unwrap().is_empty());
-    assert!(bob.online.modules().borrow().is_none());
+    assert!(!bob.is_at_work().await);
 
     rest.go_on().await;
     in_time(&world, || async { bob.says(&chat).await == ["meanwhile"] }).await;
@@ -313,33 +499,84 @@ async fn everything_rests_and_goes_on() {
     rest.stop().await.unwrap();
     world.log_in(&bob.account, BOB).await.unwrap();
     all_rest().await;
-    assert!(bob.online.modules().borrow().is_none());
+    assert!(!bob.is_at_work().await);
     rest.go_on().await;
     bob.shows(Connection::Connected).await;
+}
+
+/// A page of the archive that the phone has lost takes nothing else down.
+/// What stood there is tried again now and then.
+#[tokio::test]
+async fn chats_that_cannot_be_read_keep_nobody_from_working() {
+    let world = World::new();
+    let app = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&app.account, ALICE).await.unwrap();
+    // It fills the last pages of the file.
+    let long = Mutation::SetRecord {
+        module: "dm".to_owned(),
+        key: "later/x".to_owned(),
+        value: Some(vec![0; 200_000]),
+    };
+    app.modules().await.archive.commit(vec![long]).await.unwrap();
+    let phone = app.close().await;
+    let file = phone.place("archive").0.join("archive.db");
+    let mut pages = std::fs::read(&file).unwrap();
+    let there = pages.len() - 100_000;
+    pages[there] ^= 1;
+    std::fs::write(&file, pages).unwrap();
+
+    let app = App::open(&world, phone).await;
+    let mut begun = app.online.follow(|present| {
+        let is_at_work = matches!(present, Present::AtWork(_));
+        once(ready(is_at_work)).chain(stream::pending())
+    });
+    assert_eq!(begun.next().await, Some(true));
+    app.shows(Connection::Connected).await;
+    let ask = |modules: Modules| async move {
+        modules
+            .chats
+            .start_chat(request_to_user(UserId::new("@nobody:fake.usir.test")))
+            .await
+    };
+    let refused = app.online.with(ask).await.unwrap_err();
+    assert_eq!(refused.code, error::codes::CLOSED);
+    app.modules().await.communities.engine().await;
+    let (again, wait) = takes(&world, SECOND, begun.next()).await;
+    assert_eq!(again, Some(true));
+    assert!(wait > Duration::from_secs(50), "{wait:?}");
 }
 
 #[tokio::test]
 async fn what_the_server_says_about_itself_is_remembered() {
     let world = World::new();
-    world.server.set_info(|info| info.retention.dm_days = Some(5));
-    let app = App::of_alice(&world).await;
-    let days = |app: &App| {
-        let info = app.online.modules().borrow().as_ref()?.server_info.borrow().clone();
-        info?.retention.dm_days
-    };
-    eventually(|| days(&app) == Some(5)).await;
+    let app = App::open(&world, Phone::new(&world)).await;
+    let days = |info: Option<ServerInfo>| info.map(|info| info.retention.dm_days.unwrap());
+    let mut says = app.online.server_info().map(days);
+    assert_eq!(says.next().await, Some(None));
+    world.log_in(&app.account, ALICE).await.unwrap();
+    assert_eq!(says.next().await, Some(Some(3)));
 
-    // It says something else, and this phone asks again an hour later.
+    // It says something else, and this phone asks again a few minutes later.
+    app.shows(Connection::Connected).await;
     world.server.set_info(|info| info.retention.dm_days = Some(7));
-    for _ in 0..130 {
-        eventually(|| world.clock.pending_sleeps() == 1).await;
-        world.clock.advance(Duration::from_secs(30));
-    }
-    eventually(|| days(&app) == Some(7)).await;
+    let (said, wait) = takes(&world, SECOND, says.next()).await;
+    assert_eq!(said, Some(Some(7)));
+    assert!(
+        wait > Duration::from_secs(4 * 60) && wait < Duration::from_secs(6 * 60),
+        "{wait:?}"
+    );
 
-    let phone = app.close().await;
+    // Without the server, and after the login: all of it is one state.
+    let (phone, end) = tokio::join!(app.close(), says.next());
+    assert_eq!(end, None);
     world.server.set_reachable(false);
     let app = App::open(&world, phone).await;
+    let mut says = app.online.server_info().map(days);
+    assert_eq!(says.next().await, Some(Some(7)));
     app.shows(Connection::ServerUnreachable).await;
-    assert_eq!(days(&app), Some(7));
+    app.account.log_out(true).await.unwrap();
+    all_rest().await;
+    assert_eq!(says.next().now_or_never(), None);
+    app.account.log_out(false).await.unwrap();
+    assert_eq!(says.next().await, Some(None));
 }

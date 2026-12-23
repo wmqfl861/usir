@@ -15,7 +15,9 @@
 mod communities;
 mod modules;
 mod new_phone;
+mod notices;
 mod own_server;
+mod present;
 mod rest;
 mod signals;
 mod syncing;
@@ -27,15 +29,17 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use usir_security::migration::Rest;
-use usir_types::{Clock, Result, Rng, UsirError};
+use usir_types::{Clock, Rng};
 
 pub use self::communities::{Communities, InUse};
 use self::modules::AtWork;
 pub use self::modules::Modules;
+pub use self::notices::Place;
+pub use self::present::{Kept, Present};
 use self::rest::Resting;
 use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;
-use crate::account::{Account, Login, State};
+use crate::account::Account;
 use crate::host::Host;
 
 /// Whether this phone reaches the account's server (C1 `Connection`).
@@ -58,9 +62,10 @@ pub enum Connection {
 /// sync whose answer has come is still taken in, or it would be lost.
 pub struct Online {
     connection: watch::Receiver<Connection>,
-    account: watch::Receiver<State>,
+    account: Account,
     modules: watch::Receiver<Option<Modules>>,
     resting: Arc<Resting>,
+    clock: Arc<dyn Clock>,
     open: watch::Sender<bool>,
 }
 
@@ -80,7 +85,7 @@ impl Online {
             account: account.clone(),
             host: host.clone(),
             signals: Signals::new(account, host, &open, &resting),
-            clock,
+            clock: clock.clone(),
             rng,
             shown,
             modules: at_work,
@@ -89,9 +94,10 @@ impl Online {
         Handle::current().spawn(work.run());
         Self {
             connection,
-            account: account.states(),
+            account: account.clone(),
             modules,
             resting: Arc::new(resting),
+            clock,
             open,
         }
     }
@@ -99,54 +105,6 @@ impl Online {
     /// Follows how it stands: now, and every change.
     pub fn connection(&self) -> watch::Receiver<Connection> {
         self.connection.clone()
-    }
-
-    /// Follows what works for the account: `None` without a login, and while
-    /// everything rests. Others take the place of these when they had to be
-    /// made anew, and with the next login.
-    pub fn modules(&self) -> watch::Receiver<Option<Modules>> {
-        self.modules.clone()
-    }
-
-    /// Calls `work` with what works for the account. Waits when the login has
-    /// only just begun. Fails with `USIR_CLIENT_NO_SESSION` without a login,
-    /// and with `USIR_CLIENT_CLOSED` while everything rests, or when the
-    /// modules end before `work` does; that stops where it is then.
-    pub async fn with<T, F>(&self, work: impl FnOnce(Modules) -> F) -> Result<T>
-    where
-        F: Future<Output = Result<T>>,
-    {
-        let mut now = self.modules.clone();
-        let modules = self.at_work(&mut now).await?;
-        tokio::select! {
-            biased;
-            done = work(modules) => done,
-            _ = now.changed() => Err(UsirError::closed("what works for the account has ended")),
-        }
-    }
-
-    /// What works for the login that there is, seen in `now`.
-    async fn at_work(&self, now: &mut watch::Receiver<Option<Modules>>) -> Result<Modules> {
-        let (mut account, mut rests) = (self.account.clone(), self.resting.is_wanted());
-        loop {
-            let login = account.borrow_and_update().login.clone();
-            let Some(Login { device_id, .. }) = login else {
-                return Err(UsirError::no_session());
-            };
-            let modules = now.borrow_and_update().clone();
-            if let Some(modules) = modules.filter(|modules| modules.login.device_id == device_id) {
-                return Ok(modules);
-            }
-            if *rests.borrow_and_update() {
-                return Err(UsirError::closed("everything rests"));
-            }
-            tokio::select! {
-                Ok(()) = account.changed() => {}
-                Ok(()) = now.changed() => {}
-                Ok(()) = rests.changed() => {}
-                else => return Err(UsirError::closed("the app is closing")),
-            }
-        }
     }
 
     /// For moving everything to another phone, and for taking in a backup:

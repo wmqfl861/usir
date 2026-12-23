@@ -22,7 +22,7 @@ use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
 use usir_types::signaling::SignalingConfig;
-use usir_types::{Clock, DeviceId, Result, UserId, UsirError};
+use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
 
 use super::communities::{self, Communities};
 use super::signals::Session;
@@ -33,14 +33,16 @@ use crate::account::{Login, Phase, State};
 /// connected to.
 const GOODBYE: Duration = Duration::from_secs(2);
 
+/// How long until the direct chats are read again, when that did not work.
+const READ_AGAIN: Duration = Duration::from_secs(60);
+
 /// What works for one login of this phone. A clone is the same.
 ///
 /// Once the login is over, or while everything rests
 /// ([`Online::rest`](super::Online::rest)), the calls fail and the streams
 /// end. Nobody should keep it for longer than that: it holds the archive
-/// open. So for a call there is [`Online::with`](super::Online::with), and
-/// whoever follows something takes it from
-/// [`Online::modules`](super::Online::modules) again after every change.
+/// open. So there is [`Online::with`](super::Online::with) for a call, and
+/// [`Online::follow`](super::Online::follow) for whatever goes on.
 #[derive(Clone)]
 pub struct Modules {
     /// The account.
@@ -50,7 +52,7 @@ pub struct Modules {
     /// The archive of the account.
     pub archive: Arc<SqlArchive>,
     /// What the server says about itself, as far as this phone has ever
-    /// heard. Asked for again every hour.
+    /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
@@ -64,11 +66,13 @@ pub struct Modules {
 /// The modules of a login at work.
 pub(super) struct AtWork {
     modules: Modules,
+    began: Timestamp,
     /// What the direct chats go by.
     delivery: DeliveryConfig,
     chats: JoinHandle<()>,
     /// Tells the direct chats not to begin any more.
     not_now: Arc<Notify>,
+    turn: Turn,
     others: JoinSet<()>,
     identity: Outbox,
     communities: Outbox,
@@ -169,9 +173,11 @@ impl AtWork {
             clock.clone(),
         ));
         Ok(Self {
+            began: clock.now(),
             delivery,
-            chats: tokio::spawn(run_chats(runner, turn, not_now.clone())),
+            chats: tokio::spawn(run_chats(runner, turn.clone(), not_now.clone())),
             not_now,
+            turn,
             others,
             identity: to_identity,
             communities: to_communities,
@@ -210,13 +216,17 @@ impl AtWork {
     /// Whether they have to be made anew: the direct chats could not be read,
     /// or go by what the server has changed since.
     pub(super) fn is_over(&self) -> bool {
-        self.chats.is_finished() || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
+        let read_again = self.began.saturating_add(READ_AGAIN);
+        let is_unread = self.chats.is_finished() && self.clock.now() >= read_again;
+        is_unread || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
     }
 
     /// Waits until they are done with all that the syncs have brought.
     pub(super) async fn settled(&mut self) {
         self.identity.settled().await;
-        self.communities.settled().await;
+        if self.turn.has_come() {
+            self.communities.settled().await;
+        }
     }
 
     /// Ends all of them. What they are in the middle of goes on with the next
@@ -258,6 +268,10 @@ struct Turn {
 }
 
 impl Turn {
+    fn has_come(&self) -> bool {
+        self.account.borrow().phase == Phase::SignedIn
+    }
+
     /// Waits until this phone has the account: until a takeover is completed
     /// another one does, and answers in its name. `false` when the login is
     /// over before that.

@@ -336,7 +336,7 @@ impl Chat {
 
     /// The conversation of the direct chat in `room_id`.
     pub fn id_of(room_id: &RoomId) -> ConversationId {
-        ConversationId::new(format!("dm/{room_id}"))
+        ConversationId::of_direct_chat(room_id)
     }
 
     /// The conversation.

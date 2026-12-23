@@ -2,11 +2,15 @@
 
 //! What the account's server says about itself: how long it keeps messages,
 //! whether it has a relay, what its operator announces. This phone remembers
-//! it for when the server does not answer, and asks again every hour.
+//! it for when the server does not answer, and asks again every few minutes
+//! while the app is in front.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
+use futures::future::ready;
+use futures::stream::{BoxStream, once, unfold};
 use tokio::sync::{Notify, watch};
 use usir_store::SqlArchive;
 use usir_types::archive::Mutation;
@@ -14,20 +18,43 @@ use usir_types::clock::timeout;
 use usir_types::server_api::ServerInfo;
 use usir_types::{Archive, Clock, Result, UsirError};
 
+use super::Online;
+use super::present::{Present, changes_only};
 use crate::account::{Account, Login};
 
 /// Where it is in the archive.
 const MODULE: &str = "server";
 const KEY: &str = "info";
 
-/// How long it holds.
-const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
-
-/// How long until the server is asked again when it did not say.
-const ASK_AGAIN: Duration = Duration::from_secs(5 * 60);
+/// The least time from one question to the next.
+const PAUSE: Duration = Duration::from_secs(5 * 60);
 
 /// How long the server has to answer.
 const LIMIT: Duration = Duration::from_secs(10);
+
+impl Online {
+    /// What the account's server says about itself: what this phone last
+    /// heard of it first, then every change; `None` without an account, or
+    /// before it has heard anything.
+    pub fn server_info(&self) -> BoxStream<'static, Option<ServerInfo>> {
+        changes_only(self.follow(|present| match present {
+            Present::AtWork(modules) => values(modules.server_info),
+            Present::Kept(kept) => once(async move { last_known(&kept.archive).await }).boxed(),
+            Present::Nothing => once(ready(None)).boxed(),
+        }))
+    }
+}
+
+/// What it says now, and whenever that changes.
+fn values<T: Clone + Send + Sync + 'static>(mut says: watch::Receiver<T>) -> BoxStream<'static, T> {
+    says.mark_changed();
+    let next = |mut says: watch::Receiver<T>| async {
+        says.changed().await.ok()?;
+        let now = says.borrow_and_update().clone();
+        Some((now, says))
+    };
+    unfold(says, next).boxed()
+}
 
 /// What this phone last heard from the server of the account in `archive`.
 pub(super) async fn last_known(archive: &SqlArchive) -> Option<ServerInfo> {
@@ -52,8 +79,7 @@ pub(super) async fn keep_up(
         if clock.now() < due {
             continue;
         }
-        let asked = timeout(&*clock, LIMIT, login.server.server_info()).await;
-        let fresh_for = match asked {
+        match timeout(&*clock, LIMIT, login.server.server_info()).await {
             Ok(Ok(info)) => {
                 let is_news = says.borrow().as_ref() != Some(&info);
                 if is_news {
@@ -61,15 +87,11 @@ pub(super) async fn keep_up(
                     let _ = keep(&archive, &info).await;
                     says.send_replace(Some(info));
                 }
-                FRESH_FOR
             }
-            Ok(Err(e)) => {
-                account.refused(&login.device_id, &e).await;
-                ASK_AGAIN
-            }
-            Err(_) => ASK_AGAIN,
-        };
-        due = clock.now().saturating_add(fresh_for);
+            Ok(Err(e)) => account.refused(&login.device_id, &e).await,
+            Err(_) => {}
+        }
+        due = clock.now().saturating_add(PAUSE);
     }
 }
 

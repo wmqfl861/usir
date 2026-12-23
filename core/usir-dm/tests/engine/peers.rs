@@ -15,7 +15,7 @@ use usir_types::matrix::{KeyRule, MatrixGateway};
 use usir_types::{ConversationId, ErrorKind, MasterKey, UserId, UsirError};
 
 use crate::network::{Call, Fault, Network};
-use crate::world::{Phone, World, room_of, start, start_with};
+use crate::world::{Phone, World, room_of, start, start_with, written};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -92,7 +92,7 @@ fn a_swapped_identity_stops_the_chat_until_the_user_confirms_it() {
     assert_eq!(alice.view(&chat).unwrap().alerts, []);
     assert_eq!(registered(&alice, &chat), swapped);
     let record = world.peer_record(&alice, &chat).unwrap();
-    assert_eq!(record["peer_master_key"], swapped.as_str());
+    assert_eq!(record["peer_master_key"], written(&swapped));
 }
 
 #[test]

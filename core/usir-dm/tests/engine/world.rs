@@ -1026,6 +1026,11 @@ pub fn body_of(message: &MessageRecord) -> String {
     message.content["body"].as_str().expect("a text message").to_owned()
 }
 
+/// A master key the way the records of the chats have it.
+pub fn written(master_key: &MasterKey) -> String {
+    master_key.as_str().replace('+', "-").replace('/', "_")
+}
+
 /// The room of a direct chat.
 pub fn room_of(chat: &ConversationId) -> RoomId {
     RoomId::new(chat.as_str().strip_prefix("dm/").expect("a direct chat"))
