@@ -13,8 +13,9 @@
 //! the admin first).
 
 use serde::{Deserialize, Serialize};
+use usir_types::JoinMode;
 
-use crate::events::{FileUploaders, JoinMode};
+use crate::events::FileUploaders;
 
 /// A member's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

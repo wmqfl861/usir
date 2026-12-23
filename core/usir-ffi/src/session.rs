@@ -217,7 +217,7 @@ impl From<server_api::Announcement> for auth::Announcement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Mutex;
 
@@ -240,25 +240,26 @@ mod tests {
 
     const SERVER: &str = "fake.usir.test";
 
-    struct World {
+    /// A server and the phones of its accounts.
+    pub(crate) struct World {
         clock: ManualClock,
         matrix: FakeMatrix,
-        server: FakeServer,
+        pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
     }
 
     /// A phone with the app open.
-    struct Phone {
-        core: Arc<Core>,
-        auth: AuthApi,
+    pub(crate) struct Phone {
+        pub(crate) core: Arc<Core>,
+        pub(crate) auth: AuthApi,
         /// What the app has heard of the session.
         heard: Arc<Mutex<Vec<SessionState>>>,
         _dir: TempDir,
     }
 
     impl World {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let clock = ManualClock::default();
             let matrix = FakeMatrix::with_clock(SERVER, Arc::new(clock.clone()));
             let world = Self {
@@ -273,7 +274,7 @@ mod tests {
             world
         }
 
-        async fn phone(&self) -> Phone {
+        pub(crate) async fn phone(&self) -> Phone {
             let dir = tempfile::tempdir().unwrap();
             let parts = Parts {
                 data_dir: dir.path().to_owned(),
@@ -305,7 +306,7 @@ mod tests {
     impl Phone {
         /// Waits until the app has heard that the session is `state`. Files
         /// are written before it does.
-        async fn hears(&self, state: SessionState) {
+        pub(crate) async fn hears(&self, state: SessionState) {
             for _ in 0..2000 {
                 if self.heard.lock().unwrap().last() == Some(&state) {
                     return;
@@ -316,7 +317,7 @@ mod tests {
         }
 
         /// Logs in as the owner of `address`, and gives the account.
-        async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
+        pub(crate) async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
             world.clock.advance(Duration::from_secs(60));
             let to = auth::CodeAddress::Email {
                 address: address.to_owned(),
@@ -347,7 +348,7 @@ mod tests {
         }
     }
 
-    fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {
+    pub(crate) fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {
         SessionState {
             phase,
             user_id: user_id.map(str::to_owned),

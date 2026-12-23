@@ -24869,12 +24869,19 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// its owner, and gives its `community_id`. The server sets up the
   /// announcements, the group files and a chat channel, and the
   /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
-  /// a name or description out of bounds or a retention outside the
-  /// range of the account's server, which the core checks before it asks
-  /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
-  /// owns as many communities as the server allows (dissolved ones do not
-  /// count) or is in as many, or when the server's range of the retention
-  /// changed since the core last read it.
+  /// a name or description out of bounds, which the core checks before it
+  /// asks the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the
+  /// account owns as many communities as the server allows (dissolved ones
+  /// do not count) or is in as many, or when the retention is outside the
+  /// server's range.
+  ///
+  /// The core asks again for up to half a minute when no answer comes.
+  /// After an error that may pass (`Network`, `Unavailable`,
+  /// `RateLimited`) nobody knows whether there is a community now. The
+  /// same call then goes on with it and never makes a second one, unless
+  /// something in `community` is different or the app was closed in
+  /// between. A community that the server did create shows in the list as
+  /// soon as the phone hears of it.
   Future<String> createCommunity({required NewCommunity community}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiCreateCommunity(
         that: this,

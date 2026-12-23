@@ -21,7 +21,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::UsirError;
+use usir_types::{ServerApi, UsirError};
 
 use crate::api::community::JoinMode;
 use crate::core::Core;
@@ -115,22 +115,19 @@ impl DirectoryApi {
         Self { core }
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("the directory is not implemented yet")
-    }
-
     /// The interest categories. The account's server keeps a copy that is
     /// at most an hour old and still answers with it while the directory
     /// cannot be reached.
     pub async fn categories(&self) -> Result<Vec<DirectoryCategory>, UsirError> {
-        Err(self.not_yet())
+        let request = |server: Arc<dyn ServerApi>| async move { server.directory_categories().await };
+        let categories = self.core.ask_server(request).await?;
+        Ok(categories.into_iter().map(Into::into).collect())
     }
 
     /// One page of the communities that match `query`. Keep asking with
     /// `next_cursor` while it is set.
     pub async fn search(&self, query: DirectoryQuery) -> Result<DirectoryPage, UsirError> {
-        let _ = query;
-        Err(self.not_yet())
+        let request = |server: Arc<dyn ServerApi>| async move { server.search_directory(&query.into()).await };
+        Ok(self.core.ask_server(request).await?.into())
     }
 }
