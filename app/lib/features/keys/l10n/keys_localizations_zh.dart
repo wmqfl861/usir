@@ -343,4 +343,186 @@ class KeysLocalizationsZh extends KeysLocalizations {
   @override
   String get keysErrorOtherAccount =>
       '这份备份是另一个账号的。手机上还有原来账号的聊天记录，要用原来那个账号的备份登录。';
+
+  @override
+  String get keysReplace => '更换密钥';
+
+  @override
+  String get keysReplaceIntro =>
+      '12 个词或者密钥文件可能被别人看到过，就换一把新的密钥。账号还是原来的，这台手机上的聊天记录也都在。';
+
+  @override
+  String get keysReplaceAfter => '换好以后';
+
+  @override
+  String get keysReplaceOld => '以前的备份作废';
+
+  @override
+  String get keysReplaceOldText =>
+      '原来的 12 个词和密钥文件都不能再登录。以前的备份文件只剩里面的聊天记录能用，要重新做一份。';
+
+  @override
+  String get keysReplacePhones => '其他手机退出登录';
+
+  @override
+  String get keysReplacePhonesText => '要在那里接着用，得拿新的备份登录。';
+
+  @override
+  String get keysReplaceContacts => '联系人要重新确认是你';
+
+  @override
+  String get keysReplaceContactsText => 'App 会提醒他们。当面核对过的，要再见面核对一次。';
+
+  @override
+  String get keysReplaceLimits => '换密钥也做不到的事';
+
+  @override
+  String get keysReplaceTaken => '收回已经被接管的账号';
+
+  @override
+  String get keysReplaceTakenText => '拿到旧密钥的人要是抢先换了一把，账号就归他了。';
+
+  @override
+  String get keysReplaceElsewhere => '让旧密钥在别的服务器上失效';
+
+  @override
+  String get keysReplaceElsewhereText =>
+      '他还能到那里注册出同样的身份。见过你新密钥的联系人会看到警告，没见过的分辨不出来。';
+
+  @override
+  String get keysReplaceAltered => '看出联系人有没有被换过';
+
+  @override
+  String get keysReplaceAlteredText => '他可能改过账号里记着的联系人身份。换好以后，重要的联系人请当面核对一次。';
+
+  @override
+  String get keysReplaceUpdate => '先更新 App';
+
+  @override
+  String get keysReplaceUpdateText =>
+      '这个账号用过更新版本的 App。不更新就换密钥，有些以前的消息以后在新手机上找不回来。';
+
+  @override
+  String get keysReplaceMake => '生成新的密钥';
+
+  @override
+  String get keysReplaceBackupHeading => '备份新的密钥';
+
+  @override
+  String get keysReplaceBackupIntro =>
+      '备份好并且核对过，才能换上。两种办法选一种。原来的备份先别扔，两份都写上日期，免得弄混。';
+
+  @override
+  String get keysReplaceWaiting => '新的密钥还没有换上';
+
+  @override
+  String get keysReplaceWaitingText => '它只在这台手机里，账号用的还是原来那一把。给新的做好备份，核对过，就能换上。';
+
+  @override
+  String get keysReplaceDrop => '不换了';
+
+  @override
+  String get keysReplaceDropTitle => '丢掉新的密钥？';
+
+  @override
+  String get keysReplaceDropText =>
+      '账号接着用原来的密钥。新的已经做过备份的话，请把那份备份销毁：它什么也打不开，还容易和原来的弄混。';
+
+  @override
+  String get keysReplaceDropped => '没有换，还是原来的密钥';
+
+  @override
+  String get keysReplaceReady => '换上新的密钥';
+
+  @override
+  String get keysReplaceReadyText => '备份没有问题。从这一步起不能撤回。';
+
+  @override
+  String get keysReplaceKeepOld => '原来的备份再留一会儿';
+
+  @override
+  String get keysReplaceKeepOldText => '换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。';
+
+  @override
+  String get keysReplaceGo => '现在换上';
+
+  @override
+  String get keysReplacing => '正在换密钥';
+
+  @override
+  String get keysReplacingText => '可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。';
+
+  @override
+  String get keysReplacingSubmit => '正在告诉服务器';
+
+  @override
+  String get keysReplacingIdentity => '正在重新设置加密';
+
+  @override
+  String get keysReplacingMessages => '正在把以前的消息转到新的密钥下';
+
+  @override
+  String get keysReplacePause => '先停下';
+
+  @override
+  String get keysReplaceHalf => '密钥换到一半';
+
+  @override
+  String get keysReplaceHalfText =>
+      '服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。';
+
+  @override
+  String get keysReplaceGoOn => '接着换';
+
+  @override
+  String get keysReplaced => '新的密钥换好了';
+
+  @override
+  String get keysReplacedText => '现在只有新的备份能登录这个账号。';
+
+  @override
+  String get keysReplacedNext => '接下来';
+
+  @override
+  String get keysReplacedOld => '销毁原来的备份';
+
+  @override
+  String get keysReplacedOldText => '原来的 12 个词和密钥文件什么也打不开了。';
+
+  @override
+  String get keysReplacedFile => '重新做一份备份文件';
+
+  @override
+  String get keysReplacedFileText => '以前做过备份文件的话，等新的做好，再把旧的删掉。';
+
+  @override
+  String get keysReplacedContacts => '当面核对重要的联系人';
+
+  @override
+  String get keysReplacedContactsText => '见面时互相扫一扫对方的二维码，就知道中间没有人冒充。';
+
+  @override
+  String get keysReplaceConflict => '有人抢先换了密钥';
+
+  @override
+  String get keysReplaceConflictText =>
+      '这个账号归他了，谁也收不回来。这台手机上的聊天记录还能看，要紧的先留下来。再用别的办法告诉联系人，这个账号已经不是你了。';
+
+  @override
+  String get keysReplaceConflictYou => '是你自己换的？';
+
+  @override
+  String get keysReplaceConflictYouText => '那就在这台手机上退出登录，再用那一次做的备份登录。';
+
+  @override
+  String get keysErrorChainFull => '这个账号已经换过 64 次密钥，不能再换了。还是不放心，就只能新建一个账号。';
+
+  @override
+  String get keysReplaceRowText => '备份可能被别人看到过，就换一把';
+
+  @override
+  String get keysReplaceRowWaiting => '还没换上';
+
+  @override
+  String get keysReplaceRowHalf => '换到一半';
 }

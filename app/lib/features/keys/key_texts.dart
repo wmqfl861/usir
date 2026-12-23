@@ -55,6 +55,7 @@ String keyErrorText(
       registers ? texts.keysErrorNoNew : texts.keysErrorDisabled,
     UsirErrorCodes.authInviteCodeRequired => texts.keysErrorInviteRequired,
     UsirErrorCodes.authInviteCodeInvalid => texts.keysErrorInviteInvalid,
+    UsirErrorCodes.authKeyChainFull => texts.keysErrorChainFull,
     KeyErrorCodes.clockWrong => texts.keysErrorClock,
     KeyErrorCodes.waiting => texts.keysErrorWaiting,
     KeyErrorCodes.newer => texts.keysNewer,

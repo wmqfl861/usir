@@ -25,21 +25,25 @@ Future<MockUsirApp> showOn(
   MockAuthApi? auth,
 }) async {
   final core = MockUsirApp(phone: phone, auth: auth);
-  await withClock(Clock.fixed(pictureTime), () async {
-    await tester.pumpWidget(
-      UsirShell(
-        // A new state every time.
-        key: UniqueKey(),
-        core: core,
-        system: FakeSystem(core),
-        locale: const Locale('zh'),
-        home: page,
-      ),
-    );
-    await settle(tester);
-  });
+  await showCore(tester, core, page);
   return core;
 }
+
+/// The same on [core].
+Future<void> showCore(WidgetTester tester, MockUsirApp core, Widget page) =>
+    withClock(Clock.fixed(pictureTime), () async {
+      await tester.pumpWidget(
+        UsirShell(
+          // A new state every time.
+          key: UniqueKey(),
+          core: core,
+          system: FakeSystem(core),
+          locale: const Locale('zh'),
+          home: page,
+        ),
+      );
+      await settle(tester);
+    });
 
 /// The settings of [phone] now.
 Settings settingsOf(MockPhone phone) => phone.settings.value;

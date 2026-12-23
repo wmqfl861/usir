@@ -6,10 +6,12 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/shell/connection_watch.dart';
 
@@ -42,6 +44,16 @@ void main() {
       act: (tester) => tester.pump(ConnectionWatch.patience),
     );
   }
+
+  pageGolden(
+    'banner_key_replacement',
+    core: () {
+      final phone = MockPhone.keyIdentity()
+        ..updateSecurity(keyReplacement: KeyReplacement.underWay);
+      return MockUsirApp(phone: phone);
+    },
+    page: _page,
+  );
 
   Future<MockUsirApp> start(WidgetTester tester) async {
     final core = MockUsirApp(phone: MockPhone.regular());
@@ -116,5 +128,29 @@ void main() {
     await settle(tester);
     expect(key('banner.readOnly'), findsOneWidget);
     expect(_connection, findsNothing);
+  });
+
+  testWidgets('says that the key is only half replaced, and leads on', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final replacement = key('banner.keyReplacement');
+    core.phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    expect(_connection, findsNothing);
+    for (final tab in ['messages', 'communities', 'me']) {
+      await tapOn(tester, key('tab.$tab'));
+      if (tab == 'me') expect(replacement, findsOneWidget);
+    }
+    await tapOn(tester, replacement);
+    expect(find.byType(ReplaceKeyPage), findsOneWidget);
+    await goBack(tester);
+
+    // Whoever is logged out does not go on with it.
+    core.phone.endSession(SessionReason.accountSuspended);
+    await settle(tester);
+    expect(replacement, findsNothing);
+    expect(key('banner.readOnly'), findsOneWidget);
   });
 }

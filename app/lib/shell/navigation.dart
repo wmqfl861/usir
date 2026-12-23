@@ -60,6 +60,15 @@ void closePageOf<T>(BuildContext context, [T? result]) {
   }
 }
 
+/// Closes every page above the one around [context], for a page whose own
+/// next step comes after what the user has done on them. Does nothing when
+/// that page is closed already.
+void backToPage(BuildContext context) {
+  final page = ModalRoute.of(context);
+  if (page == null || !page.isActive) return;
+  Navigator.of(context).popUntil((route) => identical(route, page));
+}
+
 /// Closes every page above the tabs, but for one that stays
 /// ([openOverFirstPage]).
 void backToTabs(BuildContext context) => Navigator.of(context).popUntil(
