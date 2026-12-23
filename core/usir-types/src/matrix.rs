@@ -42,8 +42,8 @@
 //! So the server can make one up in the name of anybody in the room, and it
 //! can keep one back. A device that has the message does not delete it
 //! because of such an event, unless the server may decide that: of a message
-//! that came encrypted, the word of its sender has to come encrypted as
-//! well, as in direct chats (`org.usir.dm.recall`, C4).
+//! that came encrypted, the word of whoever takes it back has to come
+//! encrypted as well, as in direct chats (`org.usir.dm.recall`, C4).
 //!
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
