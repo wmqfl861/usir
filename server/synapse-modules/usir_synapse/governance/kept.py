@@ -42,12 +42,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from synapse.logging.context import make_deferred_yieldable
 from synapse.module_api.errors import SynapseError
 from twisted.internet.defer import DeferredLock
 
 from usir_synapse.governance.files import PART
 from usir_synapse.governance.media import MEDIA_ID_RE, MEDIA_SERVER_NAME_RE
+from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -148,13 +148,10 @@ class KeptFiles:
                 file_id = secrets.token_hex(FILE_ID_BYTES)
                 held.append(KeptFile(report.report_id, server_name, media_id, file_id, size))
         limit = int(self._tunables.get(REPORT_FILES_BYTES))
-        await make_deferred_yieldable(self._sharing_out.acquire())
-        try:
+        async with turn(self._sharing_out):
             fitting, gone = await self._api.run_db_interaction(
                 "usir_governance_report_files_share_out", _share_out_txn, report, held, limit
             )
-        finally:
-            self._sharing_out.release()
         await self._unlink(gone)
         failed = [file.file_id for file in fitting if not await self._put(file)]
         if failed:
