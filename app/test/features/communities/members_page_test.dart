@@ -10,12 +10,14 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/member_parts.dart';
 import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/messages/compose_request_page.dart';
 import 'package:usir_app/features/messages/verify_in_person_page.dart';
+import 'package:usir_app/features/reports/report_page.dart';
 
 import '../../support/fake_system.dart';
 import 'communities.dart';
@@ -323,16 +325,30 @@ void main() {
       expect(find.byType(MemberPage), findsOneWidget);
     });
 
+    testWidgets('is reported to the owner and the admins', (tester) async {
+      await open(tester, 'cleo');
+      await tapOn(tester, key('member.report'));
+      expect(
+        tester.widget<ReportPage>(find.byType(ReportPage)).subject.target,
+        const ReportTarget.member(handle: 'cleo'),
+      );
+      expect(find.text('举报“Cleo”'), findsOneWidget);
+      expect(keyStarting('report.reason.'), findsWidgets);
+    });
+
     testWidgets('who has not joined yet takes no private chat', (tester) async {
       await open(tester, 'dora');
       expect(find.text('还没有接受邀请'), findsOneWidget);
       expect(key('member.chat'), findsNothing);
+      // Nor have they done anything here yet.
+      expect(key('member.report'), findsNothing);
       expect(key('member.block'), findsOneWidget);
     });
 
     testWidgets('who is the user gets the way to the nickname', (tester) async {
       await open(tester, 'me');
       expect(key('member.chat'), findsNothing);
+      expect(key('member.report'), findsNothing);
       expect(key('member.block'), findsNothing);
       await tapOn(tester, key('community.nickname'));
       expect(key('nickname.field'), findsOneWidget);
@@ -345,6 +361,9 @@ void main() {
       await settle(tester);
       expect(find.text('已经不在这个社群里'), findsOneWidget);
       expect(key('member.chat'), findsNothing);
+      // What they did is still there.
+      await tapOn(tester, key('member.report'));
+      expect(keyStarting('report.reason.'), findsWidgets);
     });
 
     testWidgets('who left can still be blocked', (tester) async {
@@ -373,6 +392,8 @@ void main() {
       expect(find.byType(VerifyInPersonPage), findsNothing);
       await tapOn(tester, key('member.block'));
       expect(agree, findsNothing);
+      await tapOn(tester, key('member.report'));
+      expect(find.byType(ReportPage), findsNothing);
     });
   });
 }

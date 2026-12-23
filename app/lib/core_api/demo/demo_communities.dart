@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import '../generated/api/communities.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
+import '../generated/api/reports.dart';
 import '../mock/mock_communities.dart';
 import '../mock/mock_community.dart';
 import 'demo_channels.dart';
@@ -84,8 +85,9 @@ MockCommunitiesApi demoCommunitiesApi() => MockCommunitiesApi(
 );
 
 /// The communities of [demoCommunitiesApi].
-List<MockCommunity> demoCommunities() =>
-    _demoCommunities()..forEach(fillDemoChannels);
+List<MockCommunity> demoCommunities() => _demoCommunities()
+  ..forEach(fillDemoChannels)
+  ..forEach(_fillReports);
 
 List<MockCommunity> _demoCommunities() => [
   _hiking(),
@@ -133,6 +135,83 @@ List<MockCommunity> _demoCommunities() => [
     wasIn: true,
   ),
 ];
+
+/// The reports in [community]: those that the account got as an admin, and
+/// those that it sent, one to somebody whom this phone is not sure of and one
+/// that nobody confirmed.
+void _fillReports(MockCommunity community) {
+  final reports = community.reports;
+  String at(Duration ago, String Function() report) =>
+      withClock(Clock.fixed(clock.now().subtract(ago)), report);
+  ReportTarget message(DemoCommunity which, int index) => ReportTarget.message(
+    message: ChannelMessage(
+      channel: 'general',
+      messageId: 'demo-room-${which.name}-general-$index',
+    ),
+  );
+  if (community.id == DemoCommunity.translation.id) {
+    reports.setDone(
+      at(
+        const Duration(days: 3),
+        () => reports.receive(
+          reporter: 'demo-crowd-12',
+          target: message(DemoCommunity.translation, 40),
+          reason: ReportReason.other,
+          comment: '这条发错频道了。',
+        ),
+      ),
+      done: true,
+    );
+    at(
+      const Duration(hours: 20),
+      () => reports.receive(
+        reporter: 'demo-crowd-30',
+        target: const ReportTarget.message(
+          message: ChannelMessage(channel: 'general', messageId: 'demo-gone'),
+        ),
+        reason: ReportReason.harassment,
+        claimedSender: 'demo-crowd-55',
+      ),
+    );
+    at(
+      const Duration(hours: 10),
+      () => reports.receive(
+        reporter: 'demo-crowd-4',
+        target: const ReportTarget.member(handle: 'demo-crowd-17'),
+        reason: ReportReason.scam,
+        comment: '私下找我，说交了钱就能优先通过，让我先转账。',
+      ),
+    );
+  }
+  if (community.id == DemoCommunity.reading.id) {
+    community.identityProblems[DemoPerson.shuqing.id] =
+        MockCommunityErrors.identityChanged;
+    at(
+      const Duration(hours: 2),
+      () => reports
+          .send(
+            ReportTarget.member(handle: demoHandle(DemoPerson.zhiyuan)),
+            ReportReason.impersonation,
+            null,
+          )
+          .reportId,
+    );
+  }
+  if (community.id == DemoCommunity.games.id) {
+    reports.giveUp(
+      at(
+        const Duration(days: 8),
+        () => reports
+            .send(
+              ReportTarget.member(handle: demoHandle(DemoPerson.tomas)),
+              ReportReason.spam,
+              '每天都在群里发一样的广告。',
+            )
+            .reportId,
+      ),
+    );
+  }
+}
 
 const _question = '你平时多久爬一次山？走过哪些路线？';
 

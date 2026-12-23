@@ -14,6 +14,7 @@ import '../conversation/message_files.dart';
 import '../conversation/message_menu.dart';
 import '../conversation/message_texts.dart';
 import '../conversation/outside.dart';
+import '../reports/l10n/reports_localizations.dart';
 import 'community_texts.dart';
 import 'l10n/communities_localizations.dart';
 
@@ -49,6 +50,9 @@ enum FileCommand {
   /// See who uploaded it.
   person,
 
+  /// Report it to the owner and admins.
+  report,
+
   /// Delete it for everyone.
   delete;
 
@@ -69,6 +73,7 @@ enum FileCommand {
       person => shared.conversationOpenMember(
         memberName(context, file.sender?.name),
       ),
+      report => ReportsLocalizations.of(context).reportsReport,
       delete => shared.conversationDelete,
     };
   }
@@ -84,6 +89,7 @@ enum FileCommand {
     uploadAgain => Icons.refresh,
     forgetUpload => Icons.playlist_remove,
     person => Icons.person_outline,
+    report => Icons.flag_outlined,
     delete => Icons.delete_outline,
   };
 
@@ -96,7 +102,7 @@ enum FileCommand {
     save ||
     uploadAgain ||
     stopUpload => true,
-    look || forward || forgetUpload || person || delete => false,
+    look || forward || forgetUpload || person || report || delete => false,
   };
 }
 
@@ -160,6 +166,7 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
         file.sender != null &&
         file.content is! MessageContent_Unvouched)
       FileCommand.person,
+    if (can(MessageAction.report)) FileCommand.report,
     if (can(MessageAction.recall) || can(MessageAction.delete))
       FileCommand.delete,
   ];

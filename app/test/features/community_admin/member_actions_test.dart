@@ -44,7 +44,7 @@ MemberEntry? _member(TestCommunities communities, String handle) => communities
 List<String> _offered(WidgetTester tester) => [
   for (final widget in tester.widgetList(keyStarting('member.')))
     (widget.key! as ValueKey<String>).value.substring('member.'.length),
-].where((row) => !{'chat', 'verify', 'block'}.contains(row)).toList();
+].where((row) => !{'chat', 'verify', 'report', 'block'}.contains(row)).toList();
 
 const _unconfirmed = '它还没有确认';
 
