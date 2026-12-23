@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use serde_json::json;
-use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
+use usir_dm::delivery::{OutgoingState, Path};
 use usir_dm::engine::{ChatState, HIDE_IP, NEVER_SERVER};
 use usir_dm::events::POLICY;
 use usir_dm::frame::{self, Body};
@@ -21,7 +21,7 @@ use crate::channels::{
 };
 use crate::network::{Call, Fault};
 use crate::trust::{from_unknown, no_server};
-use crate::world::{Phone, World, raw_answer, raw_offer, room_of, said, start, talking, through_server};
+use crate::world::{Phone, World, raw_answer, raw_offer, room_of, said, start, status_of, talking, through_server};
 
 /// What `device` sends about `chat` in the name of `user`. The gateway knows
 /// that `identity` vouches for the device, or cannot tell.
@@ -514,9 +514,8 @@ fn a_message_that_the_server_deleted_goes_over_a_channel_when_both_apps_are_open
     world.open(&mut alice);
     world.sync_all(&[&alice, &bob]);
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
-    let paths = [Path::Server, Path::Direct].into();
-    let state = OutgoingState::Delivered;
-    assert_eq!(world.outgoing(&alice, &chat, &id), OutgoingStatus { state, paths });
+    let both = status_of(OutgoingState::Delivered, [Path::Server, Path::Direct].into());
+    assert_eq!(world.outgoing(&alice, &chat, &id), both);
     assert_eq!(signals(&alice), ["offer", "candidates"], "nobody has to wait");
 }
 

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Property tests: three phones start, answer, end and block chats, write to
-//! each other, change their delivery settings and make exceptions from them
-//! in any order while calls fail before or after the server did what they
-//! asked, or hang, phones lose the network or change it, disks are full,
-//! messages come before their keys or are gone before they come, some phones
-//! do not reach each other but through relays or not at all, or have no
-//! relay, users put the app away or move to new phones, and apps end in the
-//! middle of whatever they do.
+//! each other and take back what they wrote, change their delivery settings
+//! and make exceptions from them in any order while calls fail before or
+//! after the server did what they asked, or hang, phones lose the network or
+//! change it, disks are full, messages come before their keys or are gone
+//! before they come, some phones do not reach each other but through relays
+//! or not at all, or have no relay, users put the app away or move to new
+//! phones, and apps end in the middle of whatever they do.
 //!
 //! Along the way:
 //!
@@ -23,7 +23,11 @@
 //! - a phone shows only what one of the two wrote, keeps everything its user
 //!   wrote, says that a message was delivered only when the peer's phone
 //!   keeps it, and says of all others how far they are, right after every
-//!   change.
+//!   change;
+//! - what its writer took back is nowhere on that phone any more, nor on the
+//!   peer's once it says so, and does not go out again. It goes away without
+//!   a trace only if nobody else ever had it, and nobody but its writer can
+//!   take a message back.
 //!
 //! Once everything works again:
 //!
@@ -36,16 +40,20 @@
 //!   room; a request that shows on one side only is one that its receiver
 //!   blocked;
 //! - both know the settings of the other, and have the same messages in the
-//!   same order, all of them delivered;
+//!   same order, all of them delivered, or taken back on both sides, even if
+//!   the writer deleted the chat right after;
+//! - the server has no copy of what was taken back that the phone of its
+//!   writer could know of;
 //! - nothing is left to be done: no room to leave, no half of a request
 //!   whose other half is there, no message to fetch, and every chat has its
 //!   key rule and its peer record.
 //!
 //! In the second property the server also puts its own identities and
-//! devices in the place of the genuine ones and writes with them. Nothing
-//! that a phone sends can be read by an identity other than the one of the
-//! first chat with the account and those that the user confirmed since, and
-//! no phone shows what another one wrote.
+//! devices in the place of the genuine ones, writes with them, and deletes
+//! messages. Nothing that a phone sends can be read by an identity other than
+//! the one of the first chat with the account and those that the user
+//! confirmed since, and no phone shows what another one wrote or believes it
+//! that a message was taken back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -57,21 +65,22 @@ use proptest::strategy::Union;
 use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus};
 use usir_dm::engine::{ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat, WaitsFor};
-use usir_dm::events::{POLICY, RECEIPT};
+use usir_dm::events::{POLICY, RECALL, RECEIPT};
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
+use usir_types::archive::MessageRecord;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
 use usir_types::{
-    Archive, ConnectionKind, ConversationId, ErrorKind, MasterKey, MessageId, Result, RoomId, Signaling, UserId,
-    UsirError,
+    Archive, ConnectionKind, ConversationId, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId, Signaling,
+    UserId, UsirError,
 };
 
 use crate::network::{Call, Disk, Fault, Gate};
-use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with};
+use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with, status_of};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -91,6 +100,9 @@ enum Op {
     Send(usize, Index),
     /// So many messages that a sync does not bring all of them.
     SendMany(usize, Index, usize),
+    /// The user takes back one of the messages they wrote, the last one or
+    /// any.
+    Recall(usize, Index, Option<Index>),
     MarkRead(usize, Index),
     /// The user says whether a message that has not arrived may go through
     /// the server.
@@ -170,6 +182,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::Join,
         Call::Kick,
         Call::Leave,
+        Call::Redact,
         Call::SendMessage,
         Call::SendToDevice,
         Call::WriteRecord,
@@ -199,6 +212,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
             2,
             (chat(), TIMELINE_LIMIT..2 * TIMELINE_LIMIT)
                 .prop_map(|((i, chat), many)| Op::SendMany(i, chat, many))
+                .boxed(),
+        ),
+        (
+            8,
+            (chat(), prop::option::of(any::<Index>()))
+                .prop_map(|((i, chat), message)| Op::Recall(i, chat, message))
                 .boxed(),
         ),
         (1, Just(Op::RefuseGaps).boxed()),
@@ -336,7 +355,16 @@ struct Backup {
     chats: Vec<(ConversationId, Value)>,
     around: Vec<String>,
     read: BTreeMap<ConversationId, Option<usize>>,
+    never_unread: BTreeMap<ConversationId, usize>,
     allowed: BTreeMap<MessageId, bool>,
+}
+
+/// A copy of a message that the server took from a phone.
+#[derive(Clone)]
+struct Copy {
+    room: RoomId,
+    message: MessageId,
+    event: EventId,
 }
 
 /// The world and what the test knows about it.
@@ -371,17 +399,46 @@ struct Run {
     written: usize,
     /// The messages that a phone took from its user, by their text.
     sent: BTreeMap<String, Sent>,
+    /// The same the other way round.
+    texts: BTreeMap<MessageId, String>,
     /// What impostors wrote: which one it was.
     forged: BTreeMap<String, usize>,
+    /// The messages of others that impostors said were taken back.
+    forged_recalls: BTreeSet<(MessageId, usize)>,
     /// How many messages of the peer each phone had when its user last read
     /// a chat; `None` when the phone could not keep that.
     read: [BTreeMap<ConversationId, Option<usize>>; 3],
+    /// How many each phone heard of only once they were taken back.
+    never_unread: [BTreeMap<ConversationId, usize>; 3],
     /// The messages of each phone that its user made an exception for, and
     /// whether the phone could keep that.
     allowed: [BTreeMap<MessageId, bool>; 3],
+    /// The messages that each phone had at the last check.
+    had: [BTreeSet<MessageId>; 3],
+    /// What its writer took back.
+    taken_back: BTreeSet<MessageId>,
+    /// Those of them that went away without a trace.
+    traceless: BTreeSet<MessageId>,
+    /// What each phone must not have any more: what its user took back, and
+    /// what it knows that the peer took back.
+    unsaid: [BTreeSet<MessageId>; 3],
     backups: [Option<Backup>; 3],
     /// Messages that a user lost with a phone.
     gone: BTreeSet<MessageId>,
+    /// Messages that came back with an old backup after they were taken
+    /// back. Nobody tells that phone again.
+    revived: BTreeSet<MessageId>,
+    /// Messages that a backup of the peer had while they were taken back.
+    /// That phone hears of it as long as the writer has the chat.
+    moved: BTreeSet<MessageId>,
+    /// The copies that the server took from the phones that the users had
+    /// before.
+    old_copies: [Vec<Copy>; 3],
+    /// Those of all phones that the phone knows of, or once did.
+    known_copies: BTreeSet<EventId>,
+    /// Those that the phone may never hear of.
+    missed_copies: BTreeSet<EventId>,
+    expires: [bool; 3],
     impostors: Vec<Impostor>,
     /// By which identities a phone may take an account: that of their first
     /// chat and those the user confirmed.
@@ -413,11 +470,24 @@ impl Run {
             incoming: Default::default(),
             written: 0,
             sent: BTreeMap::new(),
+            texts: BTreeMap::new(),
             forged: BTreeMap::new(),
+            forged_recalls: BTreeSet::new(),
             read: Default::default(),
+            never_unread: Default::default(),
             allowed: Default::default(),
+            had: Default::default(),
+            taken_back: BTreeSet::new(),
+            traceless: BTreeSet::new(),
+            unsaid: Default::default(),
             backups: Default::default(),
             gone: BTreeSet::new(),
+            revived: BTreeSet::new(),
+            moved: BTreeSet::new(),
+            old_copies: Default::default(),
+            known_copies: BTreeSet::new(),
+            missed_copies: BTreeSet::new(),
+            expires: [false; 3],
             impostors: Vec::new(),
             trusted: BTreeMap::new(),
         }
@@ -513,6 +583,11 @@ impl Run {
                     (0..many).for_each(|_| self.write(i, &chat));
                 }
             }
+            Op::Recall(i, index, which) => {
+                if let Some(chat) = self.pick(i, index) {
+                    self.take_back(i, &chat, which);
+                }
+            }
             Op::MarkRead(i, index) => {
                 if let Some(chat) = self.pick_active(i, index) {
                     let read = self.world.mark_read(&self.phones[i], &chat.id);
@@ -593,8 +668,14 @@ impl Run {
             Op::Release => self.release(),
             Op::HoldKeys(i, true) => self.phones[i].network.hold_keys(),
             Op::HoldKeys(i, false) => self.phones[i].network.bring_keys(),
-            Op::Expire(i, expire) => self.phones[i].network.expire_messages(expire),
-            Op::RefuseGaps => self.world.server.refuse_gaps(),
+            Op::Expire(i, expire) => {
+                self.expires[i] = expire;
+                self.phones[i].network.expire_messages(expire);
+            }
+            Op::RefuseGaps => {
+                (0..PEOPLE.len()).for_each(|i| self.miss_copies(i));
+                self.world.server.refuse_gaps();
+            }
             Op::BackUp(i) => self.backups[i] = Some(self.back_up(i)),
             Op::NewPhone(i) => self.replace(i),
             Op::Swap(i) => {
@@ -619,10 +700,32 @@ impl Run {
         match self.world.send(&self.phones[i], &chat.id, &text) {
             Ok(id) => {
                 let (by, chat) = (i, chat.id.clone());
+                self.texts.insert(id.clone(), text.clone());
                 self.sent.insert(text, Sent { by, chat, id });
             }
             // It must not show up anywhere.
             Err(error) => assert!(chat.blocked || self.full[i], "{error}"),
+        }
+    }
+
+    /// The user of phone `i` takes back a message that they wrote: the last
+    /// one, or another.
+    fn take_back(&mut self, i: usize, chat: &ChatView, which: Option<Index>) {
+        let mut own = self.world.archived(&self.phones[i], &chat.id);
+        own.retain(|message| message.sender == self.phones[i].user);
+        let place = which.map_or(own.len().saturating_sub(1), |which| which.index(own.len().max(1)));
+        let Some(id) = own.get(place).map(|message| message.id.clone()) else {
+            return;
+        };
+        if let Err(error) = self.world.recall(&self.phones[i], &chat.id, &id) {
+            assert!(self.full[i], "{error}");
+            return;
+        }
+        self.taken_back.insert(id.clone());
+        self.unsaid[i].insert(id.clone());
+        let left = self.world.archived(&self.phones[i], &chat.id);
+        if !left.iter().any(|message| message.id == id) {
+            self.traceless.insert(id);
         }
     }
 
@@ -693,6 +796,7 @@ impl Run {
                 .filter(|key| !of_messages(key))
                 .collect(),
             read: self.read[i].clone(),
+            never_unread: self.never_unread[i].clone(),
             allowed: self.allowed[i].clone(),
         }
     }
@@ -706,6 +810,10 @@ impl Run {
         let backup = self.backups[i].take().filter(fits).unwrap_or(now);
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         let before = self.kept_messages(i, &ids);
+        // The new phone may be unable to read what the server has from the
+        // old one.
+        self.miss_copies(i);
+        self.old_copies[i] = self.copies_of(i);
         let old = self.phones.remove(i);
         let others: Vec<_> = self.phones.iter().collect();
         let new = self.world.replace_phone(old, backup.disk, &others);
@@ -713,9 +821,24 @@ impl Run {
         self.phones.insert(i, new);
         let after = self.kept_messages(i, &ids);
         self.gone.extend(before.difference(&after).cloned());
+        let phone = &self.phones[i];
+        for message in ids.iter().flat_map(|id| self.world.archived(phone, id)) {
+            if message.recalled_by().is_some() {
+                continue;
+            }
+            if self.unsaid[i].remove(&message.id) {
+                self.traceless.remove(&message.id);
+                self.revived.insert(message.id);
+            } else if self.taken_back.contains(&message.id) {
+                self.moved.insert(message.id);
+            }
+        }
+        self.had[i] = after;
         self.read[i] = backup.read;
+        self.never_unread[i] = backup.never_unread;
         self.allowed[i] = backup.allowed;
         self.full[i] = false;
+        self.expires[i] = false;
     }
 
     fn kept_messages(&mut self, i: usize, chats: &[ConversationId]) -> BTreeSet<MessageId> {
@@ -724,15 +847,38 @@ impl Run {
         kept.map(|message| message.id).collect()
     }
 
-    /// How many messages of the peer phone `i` has.
+    /// How many messages of the peer phone `i` has that were unread once.
     fn of_peer(&mut self, i: usize, chat: &ChatView) -> usize {
         let messages = self.world.archived(&self.phones[i], &chat.id);
-        messages.iter().filter(|message| message.sender == chat.peer).count()
+        let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
+        of_peer.count() - self.never_unread[i].get(&chat.id).copied().unwrap_or_default()
+    }
+
+    /// The copies that the server ever took from the phones of user `i`.
+    fn copies_of(&self, i: usize) -> Vec<Copy> {
+        let mut copies = self.old_copies[i].clone();
+        for room in self.asked.keys().map(room_of) {
+            let taken = self.phones[i].network.copies_in(&room).into_iter();
+            copies.extend(taken.map(|(message, event)| Copy {
+                room: room.clone(),
+                message,
+                event,
+            }));
+        }
+        copies
+    }
+
+    /// What phone `i` has not heard of by now, it may never hear of.
+    fn miss_copies(&mut self, i: usize) {
+        let unknown = self.copies_of(i).into_iter().map(|copy| copy.event);
+        let unknown = unknown.filter(|event| !self.known_copies.contains(event));
+        self.missed_copies.extend(unknown);
     }
 
     /// The last impostor of account `i` writes to everyone that it has a
-    /// chat with, says that it got everything and what its settings are,
-    /// wants a channel, and asks when the app opens.
+    /// chat with, says that it got everything, that the last message of the
+    /// account was taken back and what its settings are, wants a channel, and
+    /// asks when the app opens. The server deletes what it has of the account.
     fn forge(&mut self, i: usize) {
         let user = self.user(i);
         let Some(which) = self.impostors.iter().rposition(|impostor| impostor.user == user) else {
@@ -742,6 +888,10 @@ impl Run {
             self.written += 1;
             let text = format!("forged {}", self.written);
             self.forged.insert(text.clone(), which);
+            let of_user = self.sent.values().filter(|sent| sent.by == i && sent.chat == chat.id);
+            let last = of_user.map(|sent| sent.id.clone()).max();
+            self.forged_recalls.extend(last.iter().map(|id| (id.clone(), which)));
+            let copies = self.phones[i].network.copies_in(&room_of(&chat.id));
             let (to, number) = (&self.phones[self.place(&chat.peer)], self.written);
             let (offer, clock) = (
                 raw_offer(&self.world, number as u64),
@@ -774,9 +924,18 @@ impl Run {
                 let policy = json!({
                     "v": 1, "room_id": room, "never_server": false, "hide_ip": false, "clock": 1_u64 << 41,
                 });
+                let recall = last.map(|message| {
+                    let recall = json!({
+                        "v": 1, "room_id": room, "message_id": message, "seq": 2, "epoch": far, "clock": 1,
+                    });
+                    (RECALL, recall)
+                });
                 let phone = [phone];
-                for (kind, content) in [(RECEIPT, receipt), (POLICY, policy)] {
+                for (kind, content) in [(RECEIPT, receipt), (POLICY, policy)].into_iter().chain(recall) {
                     let _ = device.send_to_device(kind, &phone, &master_key, content).await;
+                }
+                for (_, event) in copies {
+                    let _ = device.redact(&room, &event).await;
                 }
                 let signaling = MatrixSignaling::new(device, clock, SignalingConfig::default());
                 for body in [offer, SignalBody::Watch, SignalBody::Online] {
@@ -841,7 +1000,9 @@ impl Run {
                 self.check_messages(i, &chat);
             }
             self.check_followed(i);
+            self.check_unsaid(i);
         }
+        self.check_traceless();
     }
 
     /// Nothing went to the server since the last time that was to stay off
@@ -857,6 +1018,41 @@ impl Run {
                 Some(Lets::Nothing) | None => false,
             };
             assert!(may, "{} posts {message} in {room}", phone.user);
+            let taken_back = self.unsaid[i].contains(&message);
+            assert!(!taken_back, "{} posts {message}, which was taken back", phone.user);
+        }
+    }
+
+    /// Nothing is left on phone `i` of what was taken back. Notes which
+    /// copies of its messages the phone knows of.
+    fn check_unsaid(&mut self, i: usize) {
+        let mut unknown = self.copies_of(i);
+        unknown.retain(|copy| !self.known_copies.contains(&copy.event));
+        if unknown.is_empty() && self.unsaid[i].is_empty() {
+            return;
+        }
+        let kept = self.world.everything(&self.phones[i]);
+        for id in &self.unsaid[i] {
+            let text = &self.texts[id];
+            let kept = kept.contains(&format!("\"{text}\""));
+            assert!(!kept, "{} still has {text:?}", self.phones[i].user);
+        }
+        let known = unknown.into_iter().map(|copy| copy.event);
+        self.known_copies
+            .extend(known.filter(|event| kept.contains(event.as_str())));
+        if self.expires[i] {
+            self.miss_copies(i);
+        }
+    }
+
+    /// What went away without a trace went nowhere, and does not later.
+    fn check_traceless(&self) {
+        for id in &self.traceless {
+            let writer = self.sent[&self.texts[id]].by;
+            let copied = self.copies_of(writer).iter().any(|copy| copy.message == *id);
+            let others = (0..PEOPLE.len()).filter(|i| *i != writer);
+            let known = others.into_iter().any(|i| self.had[i].contains(id));
+            assert!(!copied && !known, "{id} left the phone of its writer");
         }
     }
 
@@ -901,6 +1097,15 @@ impl Run {
         let blocked = blocked.map(|chat| chat.id).collect();
         let were_blocked = std::mem::replace(&mut self.were_blocked[i], blocked);
         for (kind, content) in phone.network.take_to_devices() {
+            if kind == RECALL {
+                let id = MessageId::new(content["message_id"].as_str().unwrap());
+                let sent = &self.sent[&self.texts[&id]];
+                assert_eq!(
+                    (sent.by, room_of(&sent.chat).as_str()),
+                    (i, content["room_id"].as_str().unwrap())
+                );
+                assert!(self.taken_back.contains(&id) && !self.traceless.contains(&id));
+            }
             let Some(kind) = kind.strip_prefix("org.usir.p2p.") else {
                 continue;
             };
@@ -967,13 +1172,21 @@ impl Run {
 
     /// What holds of the messages of a chat at any time.
     fn check_messages(&mut self, i: usize, chat: &ChatView) {
-        let (phone, peer) = (&self.phones[i], self.place(&chat.peer));
+        let peer = self.place(&chat.peer);
+        let of_peer = self.of_peer(i, chat);
+        let phone = &self.phones[i];
         let messages = self.world.archived(phone, &chat.id);
-        let of_peer = messages.iter().filter(|message| message.sender == chat.peer).count();
         if let Some(read) = self.read[i].get(&chat.id).copied().unwrap_or(Some(0)) {
             let unread = self.world.unread(phone, &chat.id) as usize;
-            assert_eq!(unread, of_peer - read, "{} in {}", phone.user, chat.id);
+            // One that was taken back before it came never counts.
+            let is_new = |message: &&MessageRecord| {
+                message.sender == chat.peer && message.recalled_by().is_some() && !self.had[i].contains(&message.id)
+            };
+            let (most, new) = (of_peer - read, messages.iter().filter(is_new).count());
+            assert!(unread <= most && most - unread <= new, "{} in {}", phone.user, chat.id);
+            *self.never_unread[i].entry(chat.id.clone()).or_default() += most - unread;
         }
+        self.had[i].extend(messages.iter().map(|message| message.id.clone()));
         let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
         let there_at_all = self.phones[peer].view(&chat.id).is_some();
         let phone = &self.phones[i];
@@ -982,6 +1195,22 @@ impl Run {
         let mut own = BTreeSet::new();
         let mut on_their_way = Vec::new();
         for message in &messages {
+            if message.recalled_by().is_some() {
+                body_of(message);
+                let sent = &self.sent[&self.texts[&message.id]];
+                assert_eq!((&sent.chat, &self.phones[sent.by].user), (&chat.id, &message.sender));
+                let mut forged = self.forged_recalls.iter().filter(|(id, _)| *id == message.id);
+                let by_impostor = sent.by != i && forged.any(|(_, which)| trusts(&self.impostors[*which]));
+                assert!(
+                    self.taken_back.contains(&message.id) || by_impostor,
+                    "{} believes that {} was taken back",
+                    phone.user,
+                    message.id
+                );
+                own.extend((sent.by == i).then_some(&message.id));
+                self.unsaid[i].insert(message.id.clone());
+                continue;
+            }
             let text = body_of(message);
             if let Some(which) = self.forged.get(&text) {
                 let impostor = &self.impostors[*which];
@@ -1007,8 +1236,12 @@ impl Run {
             }
         }
         for sent in self.sent.values().filter(|sent| sent.by == i && sent.chat == chat.id) {
-            let kept = own.contains(&sent.id) || self.gone.contains(&sent.id);
-            assert!(kept, "{} lost a message of its own", phone.user);
+            let lost = [&self.gone, &self.traceless].iter().any(|lost| lost.contains(&sent.id));
+            assert!(
+                own.contains(&sent.id) || lost,
+                "{} lost a message of its own",
+                phone.user
+            );
         }
         if !self.was_full[i] {
             self.check_progress(i, &chat.id, on_their_way);
@@ -1025,8 +1258,7 @@ impl Run {
                 Progress::NotReceived => OutgoingState::NotReceived,
                 _ => OutgoingState::Pending,
             };
-            let paths = message.paths.clone();
-            (message.id.clone(), OutgoingStatus { state, paths })
+            (message.id.clone(), status_of(state, message.paths.clone()))
         });
         let mut states: Vec<_> = states.collect();
         // Those of an older epoch come first here.
@@ -1103,6 +1335,7 @@ impl Run {
             phone.network.clear_faults();
             phone.network.bring_keys();
             phone.network.expire_messages(false);
+            self.expires[i] = false;
             self.world.set_online(phone, true);
         }
         self.rest();
@@ -1242,9 +1475,11 @@ impl Run {
         }
 
         for i in 0..PEOPLE.len() {
+            self.check_copies(i);
             let chats = self.phones[i].chats();
             for chat in &chats {
                 self.check_chat(i, chat);
+                self.check_recalls(i, chat);
             }
             for id in self.asked.keys() {
                 if !chats.iter().any(|chat| chat.id == *id) && !self.lost.contains(id) {
@@ -1283,22 +1518,67 @@ impl Run {
     fn check_talk(&mut self, i: usize, chat: &ChatView) {
         let sides = [i, self.place(&chat.peer)].map(|i| {
             let mut messages = self.world.archived(&self.phones[i], &chat.id);
-            messages.retain(|message| !self.gone.contains(&message.id));
+            messages.retain(|message| !self.gone.contains(&message.id) && !self.revived.contains(&message.id));
             messages.iter().map(body_of).collect::<Vec<_>>()
         });
         assert_eq!(sides[0], sides[1], "{}", chat.id);
+        let excused = [&self.gone, &self.revived, &self.traceless];
         let count = self
             .sent
             .values()
-            .filter(|sent| sent.chat == chat.id && !self.gone.contains(&sent.id));
+            .filter(|sent| sent.chat == chat.id && !excused.iter().any(|some| some.contains(&sent.id)));
         assert_eq!(sides[0].len(), count.count(), "{}", chat.id);
         let own = self
             .sent
             .iter()
             .filter(|(_, sent)| sent.by == i && sent.chat == chat.id);
-        for (text, sent) in own.filter(|(_, sent)| !self.gone.contains(&sent.id)) {
+        let taken_back = &self.unsaid[i];
+        for (text, sent) in own.filter(|(_, sent)| !self.gone.contains(&sent.id) && !taken_back.contains(&sent.id)) {
             let status = self.world.outgoing(&self.phones[i], &chat.id, &sent.id);
             assert_eq!(status.state, OutgoingState::Delivered, "{text}");
+        }
+    }
+
+    /// Phone `i` has nothing in a chat that the peer took back, even if the
+    /// peer deleted the chat right after.
+    fn check_recalls(&mut self, i: usize, chat: &ChatView) {
+        let peer = self.place(&chat.peer);
+        let is_over = self.phones[peer].state(&chat.id) != Some(ChatState::Active);
+        for message in self.world.archived(&self.phones[i], &chat.id) {
+            if message.recalled_by().is_some() || !self.taken_back.contains(&message.id) {
+                continue;
+            }
+            // Nobody tells again once the writer has the chat no longer.
+            let missed = is_over && (self.moved.contains(&message.id) || self.blocked.contains(&(i, peer)));
+            let excused = self.revived.contains(&message.id) || missed;
+            assert!(excused, "{} still shows {}", self.phones[i].user, body_of(&message));
+        }
+    }
+
+    /// The server has no copy left of what user `i` took back.
+    fn check_copies(&mut self, i: usize) {
+        for copy in self.copies_of(i) {
+            let given_up = [&self.gone, &self.revived]
+                .iter()
+                .any(|some| some.contains(&copy.message));
+            if given_up || !self.taken_back.contains(&copy.message) {
+                continue;
+            }
+            let id = ConversationId::new(format!("dm/{}", copy.room));
+            let is_gone = self.phones[i].view(&id).is_none();
+            let unknown = !self.known_copies.contains(&copy.event);
+            if unknown && (is_gone || self.missed_copies.contains(&copy.event)) {
+                continue;
+            }
+            for phone in &self.phones {
+                let [mine, _] = memberships(&mut self.world, phone, &copy.room, None);
+                if mine != Some(Membership::Join) {
+                    continue;
+                }
+                let (client, room, event) = (phone.client(), copy.room.clone(), copy.event.clone());
+                let found = self.world.call(async move { client.event(&room, &event).await });
+                assert!(found.is_err(), "the server still has {}", self.texts[&copy.message]);
+            }
         }
     }
 

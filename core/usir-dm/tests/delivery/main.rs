@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Property tests of the delivery protocol (C5, verification 10): two phones
-//! send to each other while channels break, posts fail, the server drops
-//! what was not fetched in time, processes die (also between committing a
-//! step and carrying out its actions), the peer's identity changes, and
-//! phones move to a new device, with everything or from an older backup.
-//! After the network settles:
+//! send to each other and take messages back while channels break, posts
+//! fail, the server drops what was not fetched in time, processes die (also
+//! between committing a step and carrying out its actions), the peer's
+//! identity changes, and phones move to a new device, with everything or from
+//! an older backup. After the network settles:
 //!
 //! - nothing is lost: every message in its sender's archive is in the
 //!   peer's, except what the peer lost by moving to an older backup, and
@@ -15,18 +15,26 @@
 //!   order it sent them;
 //! - the sender sees every one of its messages delivered;
 //! - the paths the receiver saw are among those the sender shows;
+//! - of a message that was taken back, neither archive has what it said, nor
+//!   has the server a copy of it. Both archives keep its place, unless the
+//!   peer lost it by moving to an older backup; a phone that moved to a
+//!   backup from before the recall has the message again. One that never left
+//!   the phone is gone from there, and the peer never hears of it;
 //!
 //! and along the way:
 //!
 //! - while one side keeps its messages off the server, it gets only those of
 //!   that side that its user made an exception for, and none when both do;
 //!   and receipts only for what came through it. An exception is enough to
-//!   bring a message across, and its receipt back, without a channel;
+//!   bring a message across, and its receipt back, without a channel. The
+//!   recalls go through the server whatever the sides keep off it;
 //! - while waiting for the user to confirm the peer's new identity nothing
 //!   is sent, not even a receipt, and no channel counts, neither one that
 //!   was up before nor one that comes up meanwhile;
 //! - a message the peer confirmed is never sent again, in a new epoch
-//!   neither;
+//!   neither, nor one that was taken back; and a confirmed recall neither;
+//! - a message goes away without a trace exactly when this phone knows that
+//!   it never left, and a number never stands for two things that left;
 //! - what the server dropped goes again only once the peer shows up;
 //! - once both phones are online with a channel, everything is confirmed
 //!   without waiting for the server's retention period.
@@ -37,8 +45,9 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use proptest::strategy::Union;
-use usir_dm::delivery::Path;
+use usir_dm::delivery::{Path, ServerUse};
 use usir_types::MessageId;
+use usir_types::archive::RecalledBy;
 use world::{Op, PostOutcome, World};
 
 /// Nobody keeps their messages off the server.
@@ -55,8 +64,9 @@ fn phone() -> impl Strategy<Value = usize> {
 fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
     let outcome = prop_oneof![
         6 => Just(PostOutcome::Stored),
-        2 => Just(PostOutcome::Failed),
-        1 => Just(PostOutcome::StoredButFailed),
+        1 => Just(PostOutcome::NotSent),
+        1 => Just(PostOutcome::Refused),
+        1 => Just(PostOutcome::AnswerLost),
     ];
     let advance = prop_oneof![
         6 => (1..5_000i64).prop_map(Op::Advance),
@@ -79,6 +89,9 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
                 .prop_map(|(i, outcome)| Op::CompletePost(i, outcome))
                 .boxed(),
         ),
+        (3, phone().prop_map(Op::Post).boxed()),
+        (6, recall().boxed()),
+        (2, phone().prop_map(Op::Redact).boxed()),
         (4, advance.boxed()),
         (1, phone().prop_map(Op::Kill).boxed()),
         (1, phone().prop_map(Op::CrashAfterCommit).boxed()),
@@ -93,6 +106,8 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         (2, phone().prop_map(Op::Retry).boxed()),
         (1, (phone(), any::<bool>()).prop_map(|(i, on)| Op::Never(i, on)).boxed()),
         (3, except().boxed()),
+        (1, limit().boxed()),
+        (1, any::<bool>().prop_map(Op::Settle).boxed()),
     ];
     if restores {
         ops.push((1, phone().prop_map(Op::Backup).boxed()));
@@ -116,6 +131,22 @@ fn except() -> impl Strategy<Value = Op> {
     (phone(), 0..4u8, allowed).prop_map(|(i, n, allowed)| Op::Except(i, n, allowed))
 }
 
+/// The recall of one of the latest messages, or of the latest that the server
+/// got: most are on a channel or still on the phone.
+fn recall() -> impl Strategy<Value = Op> {
+    (phone(), 0..4u8, any::<bool>()).prop_map(|(i, n, on_server)| Op::Recall(i, n, on_server))
+}
+
+/// Something else than the settings that closes the server to a phone.
+fn limit() -> impl Strategy<Value = Op> {
+    let limit = prop_oneof![
+        1 => Just(ServerUse::Nothing),
+        1 => Just(ServerUse::Recalls),
+        2 => Just(ServerUse::Everything),
+    ];
+    (phone(), limit).prop_map(|(i, limit)| Op::Limit(i, limit))
+}
+
 /// Who keeps their messages off the server when the operations begin.
 fn never() -> impl Strategy<Value = [bool; 2]> {
     prop_oneof![
@@ -134,8 +165,8 @@ fn never() -> impl Strategy<Value = [bool; 2]> {
 fn hold_op() -> impl Strategy<Value = Op> {
     let outcome = prop_oneof![
         8 => Just(PostOutcome::Stored),
-        1 => Just(PostOutcome::Failed),
-        1 => Just(PostOutcome::StoredButFailed),
+        1 => Just(PostOutcome::Refused),
+        1 => Just(PostOutcome::AnswerLost),
     ];
     let advance = prop_oneof![
         1 => (1..5_000i64).prop_map(Op::Advance),
@@ -153,11 +184,14 @@ fn hold_op() -> impl Strategy<Value = Op> {
         (8, (phone(), 1..4u8).prop_map(|(i, n)| Op::Deliver(i, n)).boxed()),
         (3, phone().prop_map(Op::Sync).boxed()),
         (
-            6,
+            8,
             (phone(), outcome)
                 .prop_map(|(i, outcome)| Op::CompletePost(i, outcome))
                 .boxed(),
         ),
+        (3, phone().prop_map(Op::Post).boxed()),
+        (2, recall().boxed()),
+        (1, phone().prop_map(Op::Redact).boxed()),
         (5, advance.boxed()),
         (1, phone().prop_map(Op::Kill).boxed()),
         (1, phone().prop_map(Op::CrashAfterCommit).boxed()),
@@ -210,6 +244,9 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
                 x,
                 world.summaries()
             );
+            if message.recalled_by().is_some() {
+                continue;
+            }
             let status = world.status(x, id);
             prop_assert!(
                 World::delivered(status.as_ref()),
@@ -247,6 +284,7 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
             }
         }
     }
+    check_recalls(&world)?;
     if (0..2).all(|i| world.stale_restore_at(i).is_none()) {
         prop_assert_eq!(
             &ids[0],
@@ -270,7 +308,7 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
             // Bodies are "message <n>", n counting up as messages are sent.
             let numbers: Vec<u64> = timeline
                 .iter()
-                .filter(|m| m.sender == *world.user(x))
+                .filter(|m| m.sender == *world.user(x) && m.recalled_by().is_none())
                 .map(|m| m.content["body"].as_str().unwrap()["message ".len()..].parse().unwrap())
                 .collect();
             prop_assert!(
@@ -286,7 +324,44 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
         "still unconfirmed: {:?}",
         world.unconfirmed()
     );
+    prop_assert!(
+        world.recalls().iter().all(BTreeSet::is_empty),
+        "recalls still unconfirmed: {:?}",
+        world.recalls()
+    );
     Ok(world)
+}
+
+/// What is left of the messages that their users took back.
+fn check_recalls(world: &World) -> Result<(), TestCaseError> {
+    let stored = [world.stored(0), world.stored(1)];
+    let timelines = [world.timeline(0), world.timeline(1)];
+    let keeps = |i: usize, id: &MessageId| {
+        // With the quotation marks, so that "message 1" is not in "message 10".
+        let said = format!("{:?}", world.traffic.bodies[id]);
+        stored[i].contains(&said)
+    };
+    // From a backup that is older than the recall a message comes back.
+    let again = |i: usize, recalled_at: i64| world.stale_restore_at(i).is_some_and(|at| at >= recalled_at);
+    for (id, &(x, recalled_at)) in &world.traffic.recalled {
+        for i in [x, 1 - x] {
+            if again(i, recalled_at) {
+                break;
+            }
+            let place = timelines[i].iter().find(|message| message.id == *id);
+            let by = place.and_then(|message| message.recalled_by());
+            prop_assert_eq!(by, Some(RecalledBy::Sender), "phone {} shows for {}", i, id);
+            prop_assert!(!keeps(i, id), "phone {} keeps what {} said", i, id);
+            let copies = world.copies_on_the_server(i, id);
+            prop_assert_eq!(copies, 0, "the server has copies of {}", id);
+        }
+    }
+    for (id, &(x, recalled_at)) in &world.traffic.gone {
+        for i in (0..2).filter(|_| !again(x, recalled_at)) {
+            prop_assert!(!keeps(i, id), "phone {} keeps what {} said", i, id);
+        }
+    }
+    Ok(())
 }
 
 /// 256 cases per property in CI; `PROPTEST_CASES` asks for more.
@@ -446,7 +521,7 @@ fn a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one() {
         Send(0),
         CompletePost(0, PostOutcome::Stored),
         Send(0),
-        CompletePost(0, PostOutcome::Failed),
+        CompletePost(0, PostOutcome::Refused),
         IdentityChange(0),
         Connect(Path::Direct),
         Deliver(0, 1),
@@ -458,7 +533,7 @@ fn a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one() {
         // The old copy of the second (old number 2) arrives late.
         Sync(1),
         Sync(0),
-        CompletePost(0, PostOutcome::Failed),
+        CompletePost(0, PostOutcome::Refused),
     ];
     check(NOBODY, true, [0, 0], 3, &ops).unwrap();
     check(NOBODY, false, [0, 0], 3, &ops).unwrap();

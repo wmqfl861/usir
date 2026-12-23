@@ -6,7 +6,7 @@
 //! up no channels.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,15 +31,15 @@ use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
 use usir_testkit::transport::{FAKE_SDP, FakeP2p, LinkConditions, LoopbackLink};
-use usir_types::archive::{MessageRecord, Mutation, Window};
+use usir_types::archive::{MessageRecord, Mutation, RecalledBy, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
-    Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result,
-    RoomId, Signaling, UserId,
+    Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
+    NetworkState, Result, RoomId, Signaling, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network};
@@ -645,6 +645,12 @@ impl World {
         self.call(async move { engine.send_now(&chat, &message).await })
     }
 
+    /// The user takes a message back.
+    pub fn recall(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> Result<()> {
+        let (engine, chat, message) = (phone.engine(), chat.clone(), message.clone());
+        self.call(async move { engine.recall(&chat, &message).await })
+    }
+
     pub fn mark_read(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
         self.call(async move { engine.mark_read(&chat).await })
@@ -876,8 +882,59 @@ impl World {
             .collect()
     }
 
-    /// How far a message of `phone` is.
+    /// How far a message of `phone` is. The copies on the server that it knows
+    /// of are in [`World::copies`].
     pub fn outgoing(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> OutgoingStatus {
+        let status = self.outgoing_record(phone, chat, message);
+        status_of(status.state, status.paths)
+    }
+
+    /// The copies on the server of a message of `phone` that it knows of.
+    pub fn copies(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> Vec<EventId> {
+        self.outgoing_record(phone, chat, message).events
+    }
+
+    /// The messages of `phone` of which the server still has a copy that says
+    /// something.
+    pub fn on_server(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<MessageId> {
+        let (client, room) = (phone.client(), room_of(chat));
+        let copies = phone.network.copies_in(&room);
+        self.call(async move {
+            let mut left = Vec::new();
+            for (message, event) in copies {
+                match client.event(&room, &event).await {
+                    Ok(_) => left.push(message),
+                    Err(error) => assert_eq!(error.kind, ErrorKind::NotFound),
+                }
+            }
+            left
+        })
+    }
+
+    /// Whether `text` is anywhere in what the engine and the messages have in
+    /// the archive of `phone`.
+    pub fn keeps(&mut self, phone: &Phone, text: &str) -> bool {
+        self.everything(phone).contains(text)
+    }
+
+    /// All of that.
+    pub fn everything(&mut self, phone: &Phone) -> String {
+        let disk = phone.disk.clone();
+        self.call(async move {
+            let latest = Window::Latest { limit: usize::MAX };
+            let mut everything = Vec::new();
+            for chat in disk.conversations().await.unwrap() {
+                everything.push(chat.data.to_string());
+                let messages = disk.messages(&chat.id, latest.clone()).await.unwrap();
+                everything.extend(messages.iter().map(|message| message.content.to_string()));
+            }
+            let records = disk.records("dm", "").await.unwrap().into_iter();
+            everything.extend(records.map(|(_, record)| String::from_utf8(record).unwrap()));
+            everything.join("\n")
+        })
+    }
+
+    fn outgoing_record(&mut self, phone: &Phone, chat: &ConversationId, message: &MessageId) -> OutgoingStatus {
         let (disk, key) = (phone.disk.clone(), Delivery::outgoing_key(chat, message));
         let record = self.call(async move { disk.record("dm", &key).await.unwrap() });
         serde_json::from_slice(&record.expect("the message was sent")).unwrap()
@@ -1021,10 +1078,21 @@ pub fn text(body: &str) -> Map<String, Value> {
     content
 }
 
-/// The text of a message.
+/// The text of a message, or [`RECALLED`].
 pub fn body_of(message: &MessageRecord) -> String {
+    if message.recalled_by() == Some(RecalledBy::Sender) {
+        assert_eq!(
+            message.content,
+            json!({ "org.usir.recalled": "sender" }),
+            "nothing else is left"
+        );
+        return RECALLED.to_owned();
+    }
     message.content["body"].as_str().expect("a text message").to_owned()
 }
+
+/// What shows in place of a message that was taken back.
+pub const RECALLED: &str = "(taken back)";
 
 /// The room of a direct chat.
 pub fn room_of(chat: &ConversationId) -> RoomId {
@@ -1047,18 +1115,18 @@ pub fn said(messages: &[(&str, &str)]) -> Vec<(String, String)> {
     messages.iter().map(owned).collect()
 }
 
+/// How far a message is, without the copies on the server.
+pub fn status_of(state: OutgoingState, paths: BTreeSet<Path>) -> OutgoingStatus {
+    let events = Vec::new();
+    OutgoingStatus { state, paths, events }
+}
+
 /// How far a message is that went through the server.
 pub fn through_server(state: OutgoingState) -> OutgoingStatus {
-    OutgoingStatus {
-        state,
-        paths: [Path::Server].into(),
-    }
+    status_of(state, [Path::Server].into())
 }
 
 /// How far a message is that went nowhere yet.
 pub fn waiting() -> OutgoingStatus {
-    OutgoingStatus {
-        state: OutgoingState::Pending,
-        paths: [].into(),
-    }
+    status_of(OutgoingState::Pending, [].into())
 }

@@ -341,9 +341,10 @@ impl fmt::Debug for LocalInvite {
 pub struct LocalChannel {
     /// The channel.
     pub transport: Arc<dyn Transport>,
-    /// The same on both phones and unique to this channel: what the dialing
-    /// phone signs with its device key to prove which device it is (C7),
-    /// since the handshake only proves that it scanned the QR code.
+    /// The same on both phones and unique to this channel. Both sign it in
+    /// their first frame to recognize each other (C7,
+    /// `docs/protocol/wp4-migration.md`), since the handshake only proves
+    /// that the dialing phone scanned the QR code.
     pub handshake_hash: [u8; 32],
 }
 
@@ -361,8 +362,8 @@ impl fmt::Debug for LocalChannel {
 /// the QR code: the protocol version, the listening device's account and
 /// device, its public key, the addresses, and the one-time key as the
 /// pre-shared key. So the dialing phone reaches only the phone that shows
-/// the invite, and the listening phone only one that scanned it. Which
-/// device dialed is for the protocol on top to prove (WP4): it signs
+/// the invite, and the listening phone only one that scanned it. Whose
+/// phones they are is for the protocol on top to prove (WP4): both sign
 /// [`LocalChannel::handshake_hash`].
 #[async_trait]
 pub trait LocalConnector: Send + Sync {
