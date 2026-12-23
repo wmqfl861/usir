@@ -25,7 +25,7 @@
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
@@ -201,8 +201,51 @@ const UNPROVEN: &str = "org.usir.unproven";
 /// Its value in a message from a backup that was written with a key the
 /// account has replaced since.
 const OLD_BACKUP: &str = "old_backup";
+/// The field of a message's content that says who took the message back.
+const RECALLED: &str = "org.usir.recalled";
+
+/// Who took a message back ([`MessageRecord::recall`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecalledBy {
+    /// The account that sent it.
+    Sender,
+    /// Somebody who manages the community.
+    Admin,
+    /// The operator of the server.
+    Operator,
+}
+
+impl RecalledBy {
+    const ALL: [Self; 3] = [Self::Sender, Self::Admin, Self::Operator];
+
+    /// The value of the field in the content.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sender => "sender",
+            Self::Admin => "admin",
+            Self::Operator => "operator",
+        }
+    }
+}
 
 impl MessageRecord {
+    /// Leaves nothing of what the message says but that `by` took it back.
+    /// It keeps its place in the timeline.
+    pub fn recall(&mut self, by: RecalledBy) {
+        self.content = json!({ RECALLED: by.as_str() });
+    }
+
+    /// Who took the message back; `None` when it stands. The content is what
+    /// [`Self::recall`] writes and nothing else, except for
+    /// [`Self::mark_from_old_backup`]: a sender who writes the field into a
+    /// message of their own takes nothing back.
+    pub fn recalled_by(&self) -> Option<RecalledBy> {
+        let content = self.content.as_object()?;
+        let others = content.len() - usize::from(self.is_from_old_backup());
+        let by = content.get(RECALLED).filter(|_| others == 1)?.as_str()?;
+        RecalledBy::ALL.into_iter().find(|known| known.as_str() == by)
+    }
+
     /// Marks the message as one from a backup that was written with a key
     /// which the account has replaced since: whoever had that key could have
     /// written the message into the file. `false`, and nothing changes, when
@@ -591,6 +634,50 @@ mod tests {
         assert_eq!(record_kind("community", "out/x"), None);
         assert_eq!(record_kind("dm", "ou"), None);
         assert_eq!(setting_kind("privacy"), None);
+    }
+
+    #[test]
+    fn nothing_is_left_of_a_recalled_message() {
+        let said = MessageRecord {
+            conversation: ConversationId::new("c"),
+            id: MessageId::new("m"),
+            sender: UserId::new("@a:s"),
+            timestamp: Timestamp::from_millis(5),
+            event_id: Some(EventId::new("$m")),
+            content: json!({ "msgtype": "m.text", "body": "a secret" }),
+        };
+        assert_eq!(said.recalled_by(), None);
+        for (by, name) in [
+            (RecalledBy::Sender, "sender"),
+            (RecalledBy::Admin, "admin"),
+            (RecalledBy::Operator, "operator"),
+        ] {
+            let mut recalled = said.clone();
+            recalled.recall(by);
+            assert_eq!(recalled.content, json!({ "org.usir.recalled": name }));
+            assert_eq!(recalled.recalled_by(), Some(by));
+            // In a backup from before the account replaced its key.
+            assert!(recalled.mark_from_old_backup());
+            assert_eq!(recalled.recalled_by(), Some(by));
+            recalled.content = said.content.clone();
+            assert_eq!(recalled, said, "nothing else changes");
+        }
+        for content in [
+            json!({ "msgtype": "m.text", "body": "a secret", "org.usir.recalled": "operator" }),
+            json!({ "org.usir.recalled": "operator", "org.usir.unproven": "old_backup", "body": "" }),
+            json!({ "org.usir.recalled": "operator", "org.usir.unproven": "" }),
+            json!({ "org.usir.recalled": "somebody" }),
+            json!({ "org.usir.recalled": true }),
+            json!({ "org.usir.unproven": "old_backup" }),
+            json!({}),
+            json!("org.usir.recalled"),
+        ] {
+            let said = MessageRecord {
+                content,
+                ..said.clone()
+            };
+            assert_eq!(said.recalled_by(), None, "{}", said.content);
+        }
     }
 
     fn nested(levels: usize) -> Value {

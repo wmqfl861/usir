@@ -30,6 +30,21 @@
 //! `docs/adr/0008-key-recipient-rules.md` for how `usir-matrix` enforces
 //! this inside matrix-sdk.
 //!
+//! # Deleted messages
+//!
+//! [`MatrixGateway::redact`] deletes what a message says on the server. Of a
+//! deleted message nothing comes any more: a sync and
+//! [`MatrixGateway::fill_gap`] leave it out, and [`MatrixGateway::event`] and
+//! [`EventReader::event`] do not find it. The deletion is an event in the
+//! timeline, `m.room.redaction` with the ID of the message in
+//! `content.redacts`, and is never encrypted.
+//!
+//! So the server can make one up in the name of anybody in the room, and it
+//! can keep one back. A device that has the message does not delete it
+//! because of such an event, unless the server may decide that: of a message
+//! that came encrypted, the word of its sender has to come encrypted as
+//! well, as in direct chats (`org.usir.dm.recall`, C4).
+//!
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
 //! - push registration and push rules;
@@ -91,6 +106,10 @@ pub mod codes {
     /// The server no longer takes a gap ([`super::MatrixGateway::fill_gap`]):
     /// what is missing there stays missing.
     pub const GAP_REFUSED: &str = "USIR_MATRIX_GAP_REFUSED";
+    /// There was no connection to the server, so nothing of a message left
+    /// this device ([`super::MatrixGateway::send_message`]; `Network`). After
+    /// any other failure of the network the server may have the message.
+    pub const NOT_SENT: &str = "USIR_MATRIX_NOT_SENT";
 
     /// This device knows the Megolm session of an event only from a later
     /// message index than the event's, so it cannot give the key of
@@ -185,6 +204,7 @@ pub mod codes {
         PEER_KEY_CHANGED,
         RESTRICTED_JOIN_DENIED,
         GAP_REFUSED,
+        NOT_SENT,
         ROOM_KEY_INDEX_UNAVAILABLE,
         EVENT_NOT_AS_SHOWN,
         RECOVERY_DISABLED,
@@ -1206,7 +1226,7 @@ pub trait MatrixGateway: Send + Sync {
     /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
     /// the event to this account, also when the account is not in the room.
     /// Events of third accounts in a direct chat are `NotFound` as well, as
-    /// in a sync.
+    /// in a sync, and so are deleted messages ([`Self::redact`]).
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
@@ -1215,7 +1235,8 @@ pub trait MatrixGateway: Send + Sync {
     /// The latest events of what `gap` stands for in the timeline of `room`,
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
-    /// the room's history visibility hides from the account does not come.
+    /// the room's history visibility hides from the account does not come,
+    /// nor do deleted messages ([`Self::redact`]).
     ///
     /// There can be fewer than `limit`, or none, with more still missing
     /// ([`GapPage::left`]). Some may be events that this device already has:
@@ -1346,8 +1367,39 @@ pub trait MatrixGateway: Send + Sync {
     ///   room while a key rotation pauses this device
     ///   ([`crate::CryptoGateway::pause_for_key_rotation`]). That takes a
     ///   second or two, longer when the rotation is interrupted: keep the
-    ///   message and send it later.
+    ///   message and send it later;
+    /// - with `Network` [`codes::NOT_SENT`] when there is no connection to
+    ///   the server.
+    ///
+    /// After any other failure the server may have the message all the same,
+    /// under an ID that only a later sync tells.
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
+
+    /// Deletes what the message `event` of `room` says on the server: it
+    /// gives nobody the content or the ciphertext any more, and tells the
+    /// other servers in the room to do the same. Synapse keeps both in its
+    /// database for some days longer. That there was a message, by whom and
+    /// when, stays, and everybody in the room can see who deleted it. There
+    /// is no reason to give, as the server could read it. See the module for
+    /// what the members make of it: the devices that have the message keep
+    /// it, this one included.
+    ///
+    /// An account can delete its own messages, and with the power level that
+    /// the room sets for it (`redact`) those of others. Not for state
+    /// events. As nothing is encrypted, this needs no [`KeyRule`] and works
+    /// while a key rotation pauses this device.
+    ///
+    /// Succeeds for a message that is deleted already, so it can be repeated
+    /// after a failure. Fails with `Forbidden` (`M_FORBIDDEN`) when the
+    /// account may not delete the message or is not in the room any more,
+    /// and with `NotFound` when this device does not know the room or the
+    /// server does not have the message, such as after the time for which it
+    /// keeps messages. An account that may delete any message, such as the
+    /// one that created the room, does not learn of the latter.
+    async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        let _ = (room, event);
+        Err(UsirError::unsupported("redact"))
+    }
 
     /// The devices of `user`, asking the server when this device does not
     /// know them yet.
@@ -1433,12 +1485,12 @@ pub trait EventReader: Send + Sync {
     /// device if it can: [`EventEncryption::UnableToDecrypt`] when neither the
     /// app has its room key nor the server has it waiting.
     ///
-    /// `rule` is the one that the app sets for the room. With
-    /// [`KeyRule::Direct`] an event of a third account is `NotFound`
-    /// (`M_NOT_FOUND`), as in [`MatrixGateway::event`]; whether the event is
-    /// encrypted at all, and by whom, is for the caller to compare with the
-    /// rule. Fails with `Unauthorized` when the server does not take the
-    /// session any more.
+    /// `rule` is the one that the app sets for the room. As in
+    /// [`MatrixGateway::event`], a deleted message is `NotFound`
+    /// (`M_NOT_FOUND`), and with [`KeyRule::Direct`] an event of a third
+    /// account is; whether the event is encrypted at all, and by whom, is for
+    /// the caller to compare with the rule. Fails with `Unauthorized` when
+    /// the server does not take the session any more.
     async fn event(&self, room: &RoomId, event: &EventId, rule: &KeyRule) -> Result<RoomEvent>;
 }
 
