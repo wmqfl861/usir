@@ -363,7 +363,7 @@ async fn a_room_of_someone_else_that_the_app_joined_is_left_again() {
         .unwrap();
     c.show_as_channel("general", &public).await;
     let bob = c.member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     assert_eq!(bob.access(&c, "general"), full());
     // Until then the member can write in none of them.
     assert_eq!(bob.rules(&c), UNSET);
@@ -433,7 +433,7 @@ fn only_rooms_the_app_joined_itself_are_left_again() {
         let channels = &mut inner.followed.get_mut(&space).unwrap().channels;
         channels.insert(room.clone(), state);
         inner.probed.insert(room.clone());
-        inner.reindex();
+        inner.reindex(Timestamp::UNIX_EPOCH);
         assert!(inner.corrected.is_empty() && inner.to_leave.is_empty(), "{case}");
 
         let created = match created {
@@ -448,7 +448,7 @@ fn only_rooms_the_app_joined_itself_are_left_again() {
             }
         };
         inner.created.insert(room.clone(), created);
-        inner.reindex();
+        inner.reindex(Timestamp::UNIX_EPOCH);
         assert_eq!(inner.to_leave.contains(&room), left, "{case}");
         assert_eq!(inner.corrected, BTreeSet::from([space.clone()]), "{case}");
         assert!(!inner.followed[&space].channels.contains_key(&room), "{case}");
@@ -462,12 +462,12 @@ fn only_rooms_the_app_joined_itself_are_left_again() {
 async fn a_channel_joined_on_another_communitys_word_is_kept_for_its_own() {
     let mut c = Community::new("open").await;
     let bob = c.member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     bob.settle().await;
     let news = c.create_channel("news").await;
     let mut other = Community::by("other-service", c.server.clone(), c.clock.clone(), "open").await;
     other.show_as_channel("general", &news).await;
-    bob.engine.join(other.elsewhere()).await.unwrap();
+    bob.join_uninvited(&other).await;
     assert_eq!(bob.access(&other, "general"), full());
     bob.settle().await;
     assert_eq!(bob.channel_keys(&other), all_but("general"));
