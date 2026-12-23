@@ -2,7 +2,7 @@
     <!-- For the core library, which connects to the servers. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="U社"
+        android:label="${label}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
