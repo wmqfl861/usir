@@ -98,6 +98,20 @@ void applyBannedChange(List<BannedAccount> items, BannedListDiff change) {
   }
 }
 
+/// Applies a change of `Community.groupFiles`.
+void applyGroupFileChange(List<MessageView> items, GroupFileListDiff change) {
+  switch (change) {
+    case GroupFileListDiff_Reset(items: final all):
+      _reset(items, all);
+    case GroupFileListDiff_Insert(:final index, :final item):
+      items.insert(index, item);
+    case GroupFileListDiff_Update(:final index, :final item):
+      items[index] = item;
+    case GroupFileListDiff_Remove(:final index):
+      items.removeAt(index);
+  }
+}
+
 /// Applies a change of `MessageWindow.items`.
 void applyTimelineChange(List<TimelineItem> items, TimelineDiff change) {
   switch (change) {

@@ -201,6 +201,10 @@
   "@communitiesRemoved": {
     "description": "Where the user is with a community: the owner, an admin or the operator removed them."
   },
+  "communitiesBlocked": "被服务器屏蔽了",
+  "@communitiesBlocked": {
+    "description": "Where the user is with a community that they were in: one of the two servers does not deal with the community, or with the other server, any more."
+  },
   "communitiesBanned": "你被社群拉黑了",
   "@communitiesBanned": {
     "description": "Where the user is with a community: the owner, an admin or the operator banned them."
@@ -285,6 +289,34 @@
   "communitiesByOperator": "由服务器运营者执行",
   "@communitiesByOperator": {
     "description": "Says that the operator of the server did something to the user's membership, not the owner or an admin. The product requirements fix the Chinese words."
+  },
+  "communitiesBlockedHere": "你的服务器屏蔽了这个社群。",
+  "@communitiesBlockedHere": {
+    "description": "Why the user is out of a community. communitiesBlockedText follows."
+  },
+  "communitiesBlockedServerHere": "这个社群在 {server} 上，你的服务器不再和那台服务器来往。",
+  "@communitiesBlockedServerHere": {
+    "description": "Why the user is out of a community. communitiesBlockedText follows.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "communitiesBlockedServerThere": "这个社群在 {server} 上，那台服务器不再和你的服务器来往。",
+  "@communitiesBlockedServerThere": {
+    "description": "Why the user is out of a community. communitiesBlockedText follows.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "communitiesBlockedText": "社群里没有人移出你。取消屏蔽以后，才能再加入。",
+  "@communitiesBlockedText": {
+    "description": "Follows the reason why the user is out of a community that a server blocked."
   },
   "communitiesKept": "以前收到的内容还在这部手机上。",
   "@communitiesKept": {
@@ -422,7 +454,7 @@
   "@communitiesUnchecked": {
     "description": "Title of the warning on the page of an invitation."
   },
-  "communitiesUncheckedText": "这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。",
+  "communitiesUncheckedText": "这里的名称、简介、服务器、加入方式和邀请人的名字都是对方写的。接受之前，App 不会去取那边的任何内容。",
   "@communitiesUncheckedText": {
     "description": "Explains communitiesUnchecked."
   },
@@ -449,6 +481,18 @@
   "communitiesDeclined": "已拒绝",
   "@communitiesDeclined": {
     "description": "Shown for a moment after an invitation was declined."
+  },
+  "communitiesInviter": "邀请人",
+  "@communitiesInviter": {
+    "description": "Row on the page of an invitation: the name of who sent it. They chose it themselves."
+  },
+  "communitiesBlockInviter": "拉黑邀请人",
+  "@communitiesBlockInviter": {
+    "description": "Button on the page of an invitation: blocks the account that sent it and declines the invitation."
+  },
+  "communitiesBlockInviterText": "对方也不能再邀请你。这个邀请会一起拒绝。",
+  "@communitiesBlockInviterText": {
+    "description": "Follows what blocking does in the question before communitiesBlockInviter blocks."
   },
   "communitiesAppliedText": "没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。",
   "@communitiesAppliedText": {
@@ -505,6 +549,34 @@
   "communitiesProfile": "社群资料",
   "@communitiesProfile": {
     "description": "Title of the page about a community that the user is in."
+  },
+  "communitiesCode": "社群的二维码",
+  "@communitiesCode": {
+    "description": "Title of the page with the QR code and the link of a community, and what screen readers say for the code."
+  },
+  "communitiesCodeRow": "二维码和链接",
+  "@communitiesCodeRow": {
+    "description": "Row on the page about a community: opens the page with its QR code and its link."
+  },
+  "communitiesCodeRowText": "转给想加入的人",
+  "@communitiesCodeRowText": {
+    "description": "Explains communitiesCodeRow."
+  },
+  "communitiesCodeOpen": "扫码或者打开链接的人可以直接加入。",
+  "@communitiesCodeOpen": {
+    "description": "Below the QR code of a community that everybody can join."
+  },
+  "communitiesCodeApproval": "扫码或者打开链接的人可以申请加入，群主或管理员同意以后才能进来。",
+  "@communitiesCodeApproval": {
+    "description": "Below the QR code of a community that people apply to."
+  },
+  "communitiesCodeInvite": "扫码或者打开链接，只能看到社群的资料。想加入的人要把自己的二维码或链接交给群主或管理员，由他们邀请。",
+  "@communitiesCodeInvite": {
+    "description": "Below the QR code of a community that people have to be invited to."
+  },
+  "communitiesCodeLink": "拿到链接的人都看得到社群的名称、头像和成员数。",
+  "@communitiesCodeLink": {
+    "description": "Below the button that copies the link of a community."
   },
   "communitiesRole": "我的身份",
   "@communitiesRole": {

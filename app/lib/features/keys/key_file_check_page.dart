@@ -17,13 +17,22 @@ import 'l10n/keys_localizations.dart';
 /// Reads a key file from where the user has put it, with the password
 /// typed for it: only that shows that they have both.
 class KeyFileCheckPage extends StatefulWidget {
-  const KeyFileCheckPage({super.key, required this.job, required this.isNew});
+  const KeyFileCheckPage({
+    super.key,
+    required this.job,
+    required this.isNew,
+    this.canSave = true,
+  });
 
   /// The file.
   final KeyFileJob job;
 
   /// Whether the user has just saved it, on the page before this one.
   final bool isNew;
+
+  /// Whether this phone can still make a backup, for whoever does not find a
+  /// good one.
+  final bool canSave;
 
   @override
   State<KeyFileCheckPage> createState() => _KeyFileCheckPageState();
@@ -74,12 +83,12 @@ class _KeyFileCheckPageState extends State<KeyFileCheckPage> {
   }
 
   /// What is wrong with the file that was read.
-  String? _problem(KeysLocalizations texts) => switch (_found) {
-    KeyBackupCheck.earlier => texts.keysBackupEarlier,
-    KeyBackupCheck.other =>
-      widget.isNew ? texts.keysFileOther : texts.keysBackupOtherFile,
-    KeyBackupCheck.current || KeyBackupCheck.next || null => null,
-  };
+  String? _problem(KeysLocalizations texts) => badBackupText(
+    texts,
+    _found,
+    other: widget.isNew ? texts.keysFileOther : texts.keysBackupOtherFile,
+    canSave: widget.canSave && !widget.isNew,
+  );
 
   @override
   Widget build(BuildContext context) {

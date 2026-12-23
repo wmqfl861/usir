@@ -22,8 +22,12 @@ class KeyBackupPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = KeysLocalizations.of(context);
     return StepPage(
-      heading: texts.keysBackupHeading,
-      intro: texts.keysBackupIntro,
+      heading: setup.replaces
+          ? texts.keysReplaceBackupHeading
+          : texts.keysBackupHeading,
+      intro: setup.replaces
+          ? texts.keysReplaceBackupIntro
+          : texts.keysBackupIntro,
       actions: [
         UsirButton(
           key: const Key('keys.words'),

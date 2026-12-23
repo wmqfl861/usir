@@ -18,6 +18,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/code_reauth_page.dart';
 import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/account/service_reauth_page.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/security/set_login_guard_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
@@ -140,6 +141,12 @@ void main() {
     then: (core) => core.phone.showNewPhone(null),
   );
 
+  _picture(
+    'new_phone_over_key',
+    () => _core(isKeyIdentity: true),
+    then: (core) => core.phone.showNewPhone(null),
+  );
+
   testWidgets('a login passphrase stops the other phone', (tester) async {
     final core = _core();
     await _start(tester, core);
@@ -156,6 +163,7 @@ void main() {
     expect(core.phone.account!.loginGuard, _passphrase);
     expect(core.session.value.newPhone, isNull);
     expect(_over, findsOneWidget);
+    expect(key('newPhone.replaceKey'), findsNothing);
     // Setting it does not keep anybody out of the mailbox.
     _expectText('还没有换邮箱密码的，现在就换');
 
@@ -232,7 +240,9 @@ void main() {
     await tapOn(tester, agree);
     expect(_devices(core), ['HERE']);
     expect(_over, findsOneWidget);
-    _expectText('更换密钥');
+    _expectText('随时能再登录');
+    await tapOn(tester, key('newPhone.replaceKey'));
+    expect(find.byType(ReplaceKeyPage), findsOneWidget);
   });
 
   testWidgets('says why it could not be removed', (tester) async {

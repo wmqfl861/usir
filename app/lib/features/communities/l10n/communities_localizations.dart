@@ -363,6 +363,12 @@ abstract class CommunitiesLocalizations {
   /// **'你被移出了社群'**
   String get communitiesRemoved;
 
+  /// Where the user is with a community that they were in: one of the two servers does not deal with the community, or with the other server, any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'被服务器屏蔽了'**
+  String get communitiesBlocked;
+
   /// Where the user is with a community: the owner, an admin or the operator banned them.
   ///
   /// In zh, this message translates to:
@@ -470,6 +476,30 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'由服务器运营者执行'**
   String get communitiesByOperator;
+
+  /// Why the user is out of a community. communitiesBlockedText follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器屏蔽了这个社群。'**
+  String get communitiesBlockedHere;
+
+  /// Why the user is out of a community. communitiesBlockedText follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群在 {server} 上，你的服务器不再和那台服务器来往。'**
+  String communitiesBlockedServerHere(String server);
+
+  /// Why the user is out of a community. communitiesBlockedText follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个社群在 {server} 上，那台服务器不再和你的服务器来往。'**
+  String communitiesBlockedServerThere(String server);
+
+  /// Follows the reason why the user is out of a community that a server blocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群里没有人移出你。取消屏蔽以后，才能再加入。'**
+  String get communitiesBlockedText;
 
   /// On the page of a community that the user is no longer in.
   ///
@@ -648,7 +678,7 @@ abstract class CommunitiesLocalizations {
   /// Explains communitiesUnchecked.
   ///
   /// In zh, this message translates to:
-  /// **'这里的名称、简介、服务器和加入方式都是对方写的。接受之前，App 不会去取那边的任何内容。'**
+  /// **'这里的名称、简介、服务器、加入方式和邀请人的名字都是对方写的。接受之前，App 不会去取那边的任何内容。'**
   String get communitiesUncheckedText;
 
   /// Heading above the description that came with an invitation.
@@ -686,6 +716,24 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'已拒绝'**
   String get communitiesDeclined;
+
+  /// Row on the page of an invitation: the name of who sent it. They chose it themselves.
+  ///
+  /// In zh, this message translates to:
+  /// **'邀请人'**
+  String get communitiesInviter;
+
+  /// Button on the page of an invitation: blocks the account that sent it and declines the invitation.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑邀请人'**
+  String get communitiesBlockInviter;
+
+  /// Follows what blocking does in the question before communitiesBlockInviter blocks.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方也不能再邀请你。这个邀请会一起拒绝。'**
+  String get communitiesBlockInviterText;
 
   /// On the page of an application that waits.
   ///
@@ -770,6 +818,48 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'社群资料'**
   String get communitiesProfile;
+
+  /// Title of the page with the QR code and the link of a community, and what screen readers say for the code.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群的二维码'**
+  String get communitiesCode;
+
+  /// Row on the page about a community: opens the page with its QR code and its link.
+  ///
+  /// In zh, this message translates to:
+  /// **'二维码和链接'**
+  String get communitiesCodeRow;
+
+  /// Explains communitiesCodeRow.
+  ///
+  /// In zh, this message translates to:
+  /// **'转给想加入的人'**
+  String get communitiesCodeRowText;
+
+  /// Below the QR code of a community that everybody can join.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码或者打开链接的人可以直接加入。'**
+  String get communitiesCodeOpen;
+
+  /// Below the QR code of a community that people apply to.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码或者打开链接的人可以申请加入，群主或管理员同意以后才能进来。'**
+  String get communitiesCodeApproval;
+
+  /// Below the QR code of a community that people have to be invited to.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码或者打开链接，只能看到社群的资料。想加入的人要把自己的二维码或链接交给群主或管理员，由他们邀请。'**
+  String get communitiesCodeInvite;
+
+  /// Below the button that copies the link of a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'拿到链接的人都看得到社群的名称、头像和成员数。'**
+  String get communitiesCodeLink;
 
   /// Row on the page about a community.
   ///

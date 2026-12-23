@@ -218,6 +218,8 @@ class Community:
             on_members=self.joins.sync,
             joining=self.under_way.wait_ms,
         )
+        #: The accounts with a community being created, and the number of the request.
+        creating: dict[str, str | None] = {}
         self.callbacks = Callbacks(
             self.reconciler,
             self.store,
@@ -228,10 +230,12 @@ class Community:
             is_mine=self.rooms.is_mine,
             limits=self.limits,
             clock_ms=ctx.clock_ms,
+            creating=creating,
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
             joined=self.under_way.end,
         )
         self.create = CreateCommunity(
+            creating=creating,
             rooms=self.rooms,
             store=self.store,
             reconciler=self.reconciler,

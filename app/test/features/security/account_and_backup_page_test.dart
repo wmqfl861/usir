@@ -3,6 +3,7 @@
 @TestOn('linux')
 library;
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
@@ -15,8 +16,11 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/keys/key_file_check_page.dart';
 import 'package:usir_app/features/keys/key_file_page.dart';
 import 'package:usir_app/features/keys/key_words_check_page.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
+import 'package:usir_app/features/recovery/reset_identity_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/alert_page.dart';
 import 'package:usir_app/features/security/login_guard_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 
@@ -75,6 +79,38 @@ void main() {
     page: page,
   );
 
+  const alerts = [
+    SecurityAlert.keyLeaked,
+    SecurityAlert.oldKeyUsed,
+    SecurityAlert.earlierMessagesLost,
+  ];
+
+  pageGolden(
+    'account_and_backup_alerts',
+    size: Size(phone.width, 880),
+    core: () => MockUsirApp(
+      phone: MockPhone.keyIdentity()..updateSecurity(alerts: alerts),
+    ),
+    page: page,
+  );
+
+  testWidgets('lists what happened to the security of the account', (
+    tester,
+  ) async {
+    final phone = MockPhone.keyIdentity()..updateSecurity(alerts: alerts);
+    await showOn(tester, phone, page());
+    expect(find.text('安全提醒'), findsOneWidget);
+    for (final alert in alerts) {
+      await tapOn(tester, key('alert.${alert.name}'));
+      expect(tester.widget<AlertPage>(find.byType(AlertPage)).alert, alert);
+      await goBack(tester);
+    }
+
+    phone.settle({...alerts});
+    await settle(tester);
+    expect(find.text('安全提醒'), findsNothing);
+  });
+
   testWidgets('says what is set, and what is not', (tester) async {
     final phone = MockPhone.regular();
     await showOn(tester, phone, page());
@@ -96,6 +132,7 @@ void main() {
       ('account.guard', LoginGuardPage),
       ('account.setUpRecovery', ChangeRecoveryPage),
       ('account.recovery', ChangeRecoveryPage),
+      ('account.reset', ResetIdentityPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);
@@ -123,6 +160,7 @@ void main() {
     expect(find.text('用 12 个词或者密钥文件登录'), findsOneWidget);
     expect(key('account.guard'), findsNothing);
     expect(key('account.recovery'), findsNothing);
+    expect(key('account.reset'), findsNothing);
 
     // Checking one shows nothing to whoever has the phone; another file
     // would be the account.
@@ -130,6 +168,7 @@ void main() {
       ('account.checkWords', KeyWordsCheckPage),
       ('account.checkFile', KeyFileCheckPage),
       ('account.saveFile', KeyFilePage),
+      ('account.replaceKey', ReplaceKeyPage),
     ]) {
       await tapOn(tester, key(row));
       expect(find.byType(page), findsOneWidget, reason: row);
@@ -140,6 +179,20 @@ void main() {
     system.owner = OwnerCheck.closed;
     await tapOn(tester, key('account.saveFile'));
     expect(find.byType(KeyFilePage), findsNothing);
+  });
+
+  testWidgets('no other key file comes from a phone that cannot read its key', (
+    tester,
+  ) async {
+    final phone = MockPhone.keyIdentity(key: 1)
+      ..updateSecurity(alerts: [SecurityAlert.keyUnreadable]);
+    await showOn(tester, phone, page());
+    expect(key('account.saveFile'), findsNothing);
+    await tapOn(tester, key('account.checkWords'));
+    await typeInto(tester, key('keys.mnemonic'), MockMnemonics.text(9));
+    await tapOn(tester, key('keys.checkWords'));
+    expect(find.textContaining('是另一个密钥身份的'), findsOneWidget);
+    expect(find.textContaining('再存一份密钥文件'), findsNothing);
   });
 
   for (final (service, login) in const [

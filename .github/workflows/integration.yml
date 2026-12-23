@@ -7,7 +7,8 @@
 #
 #   core  the devserver tests of core/: the Matrix conformance suite with the
 #         ciphertext checks of G0 item 4, the relays, the direct chats against
-#         the operator of a server, and communities across two servers
+#         the operator of a server, communities across two servers, and the
+#         login with every method
 #
 # It builds the same third-party crates with the same features as the test job
 # of core.yml, so it only reads that job's cache.

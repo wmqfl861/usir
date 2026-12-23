@@ -675,19 +675,19 @@ abstract class KeysLocalizations {
   /// The user’s backup is of a key that the account has replaced.
   ///
   /// In zh, this message translates to:
-  /// **'这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。'**
+  /// **'这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份。'**
   String get keysBackupEarlier;
 
   /// The 12 words are right and belong to another account.
   ///
   /// In zh, this message translates to:
-  /// **'这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。'**
+  /// **'这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。'**
   String get keysBackupOtherWords;
 
   /// The key file opens and belongs to another account.
   ///
   /// In zh, this message translates to:
-  /// **'这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。'**
+  /// **'这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。'**
   String get keysBackupOtherFile;
 
   /// Warning on the page where the user enters their 12 words to check them
@@ -701,6 +701,360 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'这份备份是另一个账号的。手机上还有原来账号的聊天记录，要用原来那个账号的备份登录。'**
   String get keysErrorOtherAccount;
+
+  /// Title of the page on which a key identity gets a new key in place of the one it has, and of the row and the buttons that lead there
+  ///
+  /// In zh, this message translates to:
+  /// **'更换密钥'**
+  String get keysReplace;
+
+  /// Below keysReplace: when to do it, and what stays
+  ///
+  /// In zh, this message translates to:
+  /// **'12 个词或者密钥文件可能被别人看到过，就换一把新的密钥。账号还是原来的，这台手机上的聊天记录也都在。'**
+  String get keysReplaceIntro;
+
+  /// Heading above what replacing the key does
+  ///
+  /// In zh, this message translates to:
+  /// **'换好以后'**
+  String get keysReplaceAfter;
+
+  /// Under keysReplaceAfter
+  ///
+  /// In zh, this message translates to:
+  /// **'以前的备份作废'**
+  String get keysReplaceOld;
+
+  /// Below keysReplaceOld. A backup file holds the chats; it is not a key file
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的 12 个词和密钥文件都不能再登录。以前的备份文件只剩里面的聊天记录能用，要重新做一份。'**
+  String get keysReplaceOldText;
+
+  /// Under keysReplaceAfter
+  ///
+  /// In zh, this message translates to:
+  /// **'其他手机退出登录'**
+  String get keysReplacePhones;
+
+  /// Below keysReplacePhones
+  ///
+  /// In zh, this message translates to:
+  /// **'要在那里接着用，得拿新的备份登录。'**
+  String get keysReplacePhonesText;
+
+  /// Under keysReplaceAfter
+  ///
+  /// In zh, this message translates to:
+  /// **'联系人要重新确认是你'**
+  String get keysReplaceContacts;
+
+  /// Below keysReplaceContacts
+  ///
+  /// In zh, this message translates to:
+  /// **'App 会提醒他们。当面核对过的，要再见面核对一次。'**
+  String get keysReplaceContactsText;
+
+  /// Heading above what replacing the key cannot do
+  ///
+  /// In zh, this message translates to:
+  /// **'换密钥也做不到的事'**
+  String get keysReplaceLimits;
+
+  /// Under keysReplaceLimits
+  ///
+  /// In zh, this message translates to:
+  /// **'收回已经被接管的账号'**
+  String get keysReplaceTaken;
+
+  /// Below keysReplaceTaken
+  ///
+  /// In zh, this message translates to:
+  /// **'拿到旧密钥的人要是抢先换了一把，账号就归他了。'**
+  String get keysReplaceTakenText;
+
+  /// Under keysReplaceLimits
+  ///
+  /// In zh, this message translates to:
+  /// **'让旧密钥在别的服务器上失效'**
+  String get keysReplaceElsewhere;
+
+  /// Below keysReplaceElsewhere
+  ///
+  /// In zh, this message translates to:
+  /// **'他还能到那里注册出同样的身份。见过你新密钥的联系人会看到警告，没见过的分辨不出来。'**
+  String get keysReplaceElsewhereText;
+
+  /// Under keysReplaceLimits
+  ///
+  /// In zh, this message translates to:
+  /// **'看出联系人有没有被换过'**
+  String get keysReplaceAltered;
+
+  /// Below keysReplaceAltered. The account keeps on the server, encrypted, who each contact is
+  ///
+  /// In zh, this message translates to:
+  /// **'他可能改过账号里记着的联系人身份。换好以后，重要的联系人请当面核对一次。'**
+  String get keysReplaceAlteredText;
+
+  /// Above keysReplaceUpdateText
+  ///
+  /// In zh, this message translates to:
+  /// **'先更新 App'**
+  String get keysReplaceUpdate;
+
+  /// On the page about replacing the key, when a newer version of the app has left something that this one cannot read
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号用过更新版本的 App。不更新就换密钥，有些以前的消息以后在新手机上找不回来。'**
+  String get keysReplaceUpdateText;
+
+  /// Button: makes the new key; nothing is sent yet
+  ///
+  /// In zh, this message translates to:
+  /// **'生成新的密钥'**
+  String get keysReplaceMake;
+
+  /// Heading of the page on which the user picks how to back up the new key
+  ///
+  /// In zh, this message translates to:
+  /// **'备份新的密钥'**
+  String get keysReplaceBackupHeading;
+
+  /// Below keysReplaceBackupHeading
+  ///
+  /// In zh, this message translates to:
+  /// **'备份好并且核对过，才能换上。两种办法选一种。原来的备份先别扔，两份都写上日期，免得弄混。'**
+  String get keysReplaceBackupIntro;
+
+  /// Heading: there is a new key on the phone, and nothing was sent yet
+  ///
+  /// In zh, this message translates to:
+  /// **'新的密钥还没有换上'**
+  String get keysReplaceWaiting;
+
+  /// Below keysReplaceWaiting
+  ///
+  /// In zh, this message translates to:
+  /// **'它只在这台手机里，账号用的还是原来那一把。给新的做好备份，核对过，就能换上。'**
+  String get keysReplaceWaitingText;
+
+  /// Button: drops the new key and leaves everything as it was
+  ///
+  /// In zh, this message translates to:
+  /// **'不换了'**
+  String get keysReplaceDrop;
+
+  /// Question before keysReplaceDrop
+  ///
+  /// In zh, this message translates to:
+  /// **'丢掉新的密钥？'**
+  String get keysReplaceDropTitle;
+
+  /// Below keysReplaceDropTitle
+  ///
+  /// In zh, this message translates to:
+  /// **'账号接着用原来的密钥。新的已经做过备份的话，请把那份备份销毁：它什么也打不开，还容易和原来的弄混。'**
+  String get keysReplaceDropText;
+
+  /// Shortly after the new key was dropped
+  ///
+  /// In zh, this message translates to:
+  /// **'没有换，还是原来的密钥'**
+  String get keysReplaceDropped;
+
+  /// Heading: the backup of the new key is good, and now it can go in place
+  ///
+  /// In zh, this message translates to:
+  /// **'换上新的密钥'**
+  String get keysReplaceReady;
+
+  /// Below keysReplaceReady
+  ///
+  /// In zh, this message translates to:
+  /// **'备份没有问题。从这一步起不能撤回。'**
+  String get keysReplaceReadyText;
+
+  /// Above keysReplaceKeepOldText
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的备份再留一会儿'**
+  String get keysReplaceKeepOld;
+
+  /// Before the user puts the new key in place
+  ///
+  /// In zh, this message translates to:
+  /// **'换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。'**
+  String get keysReplaceKeepOldText;
+
+  /// Button: puts the new key in place, for good
+  ///
+  /// In zh, this message translates to:
+  /// **'现在换上'**
+  String get keysReplaceGo;
+
+  /// Heading while the new key goes in place
+  ///
+  /// In zh, this message translates to:
+  /// **'正在换密钥'**
+  String get keysReplacing;
+
+  /// Below keysReplacing
+  ///
+  /// In zh, this message translates to:
+  /// **'可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。'**
+  String get keysReplacingText;
+
+  /// What goes on: the server is told about the new key
+  ///
+  /// In zh, this message translates to:
+  /// **'正在告诉服务器'**
+  String get keysReplacingSubmit;
+
+  /// What goes on: the encryption of the account is set up anew
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重新设置加密'**
+  String get keysReplacingIdentity;
+
+  /// What goes on: the keys of earlier messages come from the server and are stored again under the new key
+  ///
+  /// In zh, this message translates to:
+  /// **'正在把以前的消息转到新的密钥下'**
+  String get keysReplacingMessages;
+
+  /// Button: stops replacing the key for now
+  ///
+  /// In zh, this message translates to:
+  /// **'先停下'**
+  String get keysReplacePause;
+
+  /// Heading: replacing the key has stopped half way
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥换到一半'**
+  String get keysReplaceHalf;
+
+  /// Below keysReplaceHalf
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。'**
+  String get keysReplaceHalfText;
+
+  /// Button: goes on replacing the key
+  ///
+  /// In zh, this message translates to:
+  /// **'接着换'**
+  String get keysReplaceGoOn;
+
+  /// Heading: the new key is in place
+  ///
+  /// In zh, this message translates to:
+  /// **'新的密钥换好了'**
+  String get keysReplaced;
+
+  /// Below keysReplaced
+  ///
+  /// In zh, this message translates to:
+  /// **'现在只有新的备份能登录这个账号。'**
+  String get keysReplacedText;
+
+  /// Heading above what the user should do after the key was replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'接下来'**
+  String get keysReplacedNext;
+
+  /// Under keysReplacedNext
+  ///
+  /// In zh, this message translates to:
+  /// **'销毁原来的备份'**
+  String get keysReplacedOld;
+
+  /// Below keysReplacedOld
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的 12 个词和密钥文件什么也打不开了。'**
+  String get keysReplacedOldText;
+
+  /// Under keysReplacedNext. A backup file holds the chats; it is not a key file
+  ///
+  /// In zh, this message translates to:
+  /// **'重新做一份备份文件'**
+  String get keysReplacedFile;
+
+  /// Below keysReplacedFile
+  ///
+  /// In zh, this message translates to:
+  /// **'以前做过备份文件的话，等新的做好，再把旧的删掉。'**
+  String get keysReplacedFileText;
+
+  /// Under keysReplacedNext
+  ///
+  /// In zh, this message translates to:
+  /// **'当面核对重要的联系人'**
+  String get keysReplacedContacts;
+
+  /// Below keysReplacedContacts
+  ///
+  /// In zh, this message translates to:
+  /// **'见面时互相扫一扫对方的二维码，就知道中间没有人冒充。'**
+  String get keysReplacedContactsText;
+
+  /// Heading: the server says that the key of this account was replaced before, by somebody else
+  ///
+  /// In zh, this message translates to:
+  /// **'有人抢先换了密钥'**
+  String get keysReplaceConflict;
+
+  /// Below keysReplaceConflict
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号归他了，谁也收不回来。这台手机上的聊天记录还能看，要紧的先留下来。再用别的办法告诉联系人，这个账号已经不是你了。'**
+  String get keysReplaceConflictText;
+
+  /// Above keysReplaceConflictYouText
+  ///
+  /// In zh, this message translates to:
+  /// **'是你自己换的？'**
+  String get keysReplaceConflictYou;
+
+  /// On the page of keysReplaceConflict: the user may have replaced the key on another phone
+  ///
+  /// In zh, this message translates to:
+  /// **'那就在这台手机上退出登录，再用那一次做的备份登录。'**
+  String get keysReplaceConflictYouText;
+
+  /// The server refuses another new key
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号已经换过 64 次密钥，不能再换了。还是不放心，就只能新建一个账号。'**
+  String get keysErrorChainFull;
+
+  /// Below keysReplace in the list of what the account has
+  ///
+  /// In zh, this message translates to:
+  /// **'备份可能被别人看到过，就换一把'**
+  String get keysReplaceRowText;
+
+  /// Beside keysReplace: a new key waits on the phone
+  ///
+  /// In zh, this message translates to:
+  /// **'还没换上'**
+  String get keysReplaceRowWaiting;
+
+  /// Beside keysReplace: it has stopped half way
+  ///
+  /// In zh, this message translates to:
+  /// **'换到一半'**
+  String get keysReplaceRowHalf;
+
+  /// After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key.
+  ///
+  /// In zh, this message translates to:
+  /// **'对的那一份找不到了，就在这台手机上再存一份密钥文件。'**
+  String get keysBackupSaveAnother;
 }
 
 class _KeysLocalizationsDelegate

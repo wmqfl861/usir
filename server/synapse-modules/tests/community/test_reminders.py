@@ -240,15 +240,23 @@ def test_a_flood_of_events_is_not_all_kept(monkeypatch: pytest.MonkeyPatch) -> N
     server = start_server()
     space_id, _ = community(server)
     looked: list[str] = []
+    asked: list[str] = []
+    store = server.api._hs.get_datastores().main
+    is_host_joined = store.is_host_joined
 
     async def look(self: Any, room_id: str, user_id: str, sent_ms: int) -> None:
         looked.append(user_id)
 
+    async def ask(room_id: str, host: str) -> bool:
+        asked.append(host)
+        return bool(await is_host_joined(room_id, host))
+
     monkeypatch.setattr(reminders.Reminders, "_look", look)
+    monkeypatch.setattr(store, "is_host_joined", ask)
     room = server.api.room(space_id)
     for n in range(MAX_SIGNS + 50):
         event: FakeEvent = server.api._event(room, "m.room.message", f"@u{n}:{HS2}", {}, None)
         for check in server.api.module_callbacks["check_event_for_spam"]:
             resolve(check(event))
     server.settle(horizon_ms=0)
-    assert len(looked) == MAX_SIGNS
+    assert len(looked) == len(asked) == MAX_SIGNS

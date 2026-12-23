@@ -47,6 +47,7 @@ jobs:
       app: ${{ steps.changes.outputs.app }}
       web: ${{ steps.changes.outputs.web }}
       tools: ${{ steps.changes.outputs.tools }}
+      release: ${{ steps.changes.outputs.release }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -165,6 +166,11 @@ jobs:
     if: needs.plan.outputs.tools == 'true'
     uses: ./.github/workflows/tools.yml
 
+  release:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+
   summary:
     name: summary
     # Also after a job that failed or ran into its time limit, but not in a run
@@ -172,7 +178,7 @@ jobs:
     # a failure that nobody has to look into, and the newer run waits until a
     # machine has done so.
     if: ${{ !cancelled() }}
-    needs: [plan, policy, contracts, server, directory, core, integration, app, web, tools]
+    needs: [plan, policy, contracts, server, directory, core, integration, app, web, tools, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

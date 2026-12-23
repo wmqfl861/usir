@@ -16,10 +16,15 @@ import '../keys/key_file_check_page.dart';
 import '../keys/key_file_page.dart';
 import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
+import '../keys/replace_key_page.dart';
+import '../recovery/l10n/recovery_localizations.dart';
 import '../recovery/recovery_page.dart';
+import '../recovery/reset_identity_page.dart';
+import 'alert_page.dart';
 import 'l10n/security_localizations.dart';
 import 'login_guard_page.dart';
 import 'login_guard_value.dart';
+import 'security_alerts.dart';
 
 /// How the account logs in, what keeps others from doing so, and what brings
 /// the account back when the phone is lost.
@@ -33,8 +38,10 @@ class AccountAndBackupPage extends StatelessWidget {
       builder: (context, security) => LoginGuardValue(
         builder: (context, login) => UsirPage(
           title: SecurityLocalizations.of(context).securityAccount,
-          banner: const AccountBanner(),
+          banner: const AccountBanner(withAlerts: false),
           children: [
+            if (security?.alerts case final alerts? when alerts.isNotEmpty)
+              _AlertSection(alerts),
             ?LoginGuardWarning.of(login),
             if (login.login case final identity?)
               _LoginSection(
@@ -46,7 +53,14 @@ class AccountAndBackupPage extends StatelessWidget {
             // a key identity has left the phone.
             if (!readOnly && security != null)
               ...security.keyIdentity
-                  ? [const _IdentityBackupSection()]
+                  ? [
+                      _IdentityBackupSection(
+                        canSave: !security.alerts.contains(
+                          SecurityAlert.keyUnreadable,
+                        ),
+                      ),
+                      _ReplaceKeySection(security.keyReplacement),
+                    ]
                   : _recovery(context, security),
           ],
         ),
@@ -96,8 +110,42 @@ class AccountAndBackupPage extends StatelessWidget {
           ),
         ],
       ),
+      Section(
+        children: [
+          SectionRow(
+            key: const Key('account.reset'),
+            title: RecoveryLocalizations.of(context).recoveryReset,
+            subtitle: RecoveryLocalizations.of(context).recoveryResetRowText,
+            onTap: () => openPage<void>(context, const ResetIdentityPage()),
+          ),
+        ],
+      ),
     ];
   }
+}
+
+/// What has happened to the security of the account.
+class _AlertSection extends StatelessWidget {
+  const _AlertSection(this.alerts);
+
+  final List<SecurityAlert> alerts;
+
+  @override
+  Widget build(BuildContext context) => Section(
+    title: SecurityLocalizations.of(context).securityAlerts,
+    children: [
+      for (final alert in alerts)
+        SectionRow(
+          key: Key('alert.${alert.name}'),
+          leading: Icon(
+            alertTone(alert).icon,
+            color: alertTone(alert).ink(UsirColors.of(context)),
+          ),
+          title: alertTitle(context, alert),
+          onTap: () => openPage<void>(context, AlertPage(alert: alert)),
+        ),
+    ],
+  );
 }
 
 /// How the account logs in, and its login passphrase if it can have one.
@@ -149,7 +197,10 @@ class _LoginSection extends StatelessWidget {
 
 /// The 12 words and the key files of a key identity.
 class _IdentityBackupSection extends StatelessWidget {
-  const _IdentityBackupSection();
+  const _IdentityBackupSection({required this.canSave});
+
+  /// Whether this phone can read the key, which goes into a new key file.
+  final bool canSave;
 
   static Future<void> _saveFile(BuildContext context) async {
     final job = accountKeyFile(CoreScope.of(context).security());
@@ -172,7 +223,8 @@ class _IdentityBackupSection extends StatelessWidget {
         SectionRow(
           key: const Key('account.checkWords'),
           title: keyTexts.keysCheckWordsHeading,
-          onTap: () => openPage<void>(context, const KeyWordsCheckPage()),
+          onTap: () =>
+              openPage<void>(context, KeyWordsCheckPage(canSave: canSave)),
         ),
         SectionRow(
           key: const Key('account.checkFile'),
@@ -182,13 +234,42 @@ class _IdentityBackupSection extends StatelessWidget {
             KeyFileCheckPage(
               job: accountKeyFile(CoreScope.of(context).security()),
               isNew: false,
+              canSave: canSave,
             ),
           ),
         ),
+        if (canSave)
+          SectionRow(
+            key: const Key('account.saveFile'),
+            title: keyTexts.keysFileAnother,
+            onTap: () => _saveFile(context),
+          ),
+      ],
+    );
+  }
+}
+
+/// The way to a new key for a key identity, and how far one has come.
+class _ReplaceKeySection extends StatelessWidget {
+  const _ReplaceKeySection(this.now);
+
+  final KeyReplacement now;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = KeysLocalizations.of(context);
+    return Section(
+      children: [
         SectionRow(
-          key: const Key('account.saveFile'),
-          title: keyTexts.keysFileAnother,
-          onTap: () => _saveFile(context),
+          key: const Key('account.replaceKey'),
+          title: texts.keysReplace,
+          subtitle: texts.keysReplaceRowText,
+          value: switch (now) {
+            KeyReplacement.none => null,
+            KeyReplacement.prepared => texts.keysReplaceRowWaiting,
+            KeyReplacement.underWay => texts.keysReplaceRowHalf,
+          },
+          onTap: () => openPage<void>(context, const ReplaceKeyPage()),
         ),
       ],
     );

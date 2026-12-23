@@ -402,6 +402,15 @@ impl SpaceState {
         self.past_channels.contains(room) || listed.any(|r| r == room)
     }
 
+    /// The room of the first channel of this kind: of the announcements and
+    /// the group files there is one each. `None` while the community's server
+    /// has not created it.
+    pub fn channel_of_kind(&self, kind: ChannelKind) -> Option<&RoomId> {
+        let rooms = &self.status.as_ref()?.channels;
+        let channel = self.channels.iter().find(|c| c.kind == kind)?;
+        rooms.get(&channel.key)
+    }
+
     /// The membership of `user` in the space, if it has one.
     pub fn membership_of(&self, user: &UserId) -> Option<Membership> {
         self.members.get(user).map(|m| m.membership)
@@ -1014,6 +1023,32 @@ pub struct MemberEntry {
     /// What the viewer may do to this member; to one who is invited, only
     /// take the invitation back ([`MemberAction::Remove`]) or ban.
     pub actions: Vec<MemberAction>,
+}
+
+/// Who sent a message in a channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sender {
+    /// An opaque handle of the account, as in [`MemberEntry::handle`].
+    pub handle: String,
+    /// The nickname in this community. For somebody who is out, the one they
+    /// left with, if this device knows it.
+    pub display_name: Option<String>,
+    /// The picture in this community.
+    pub avatar: Option<String>,
+    /// The role; `None` for somebody who is not in the community (any more).
+    pub role: Option<Role>,
+}
+
+/// `user` as the sender of a message, whom `handle` stands for.
+pub fn sender(space: &SpaceState, user: &UserId, handle: String) -> Sender {
+    let known = space.members.get(user);
+    let is_in = known.is_some_and(|m| m.membership == Membership::Join);
+    Sender {
+        handle,
+        display_name: known.and_then(|m| m.display_name.clone()),
+        avatar: known.and_then(|m| m.avatar.clone()),
+        role: is_in.then(|| space.role_of(user)),
+    }
 }
 
 /// The members of the community as `viewer` may see them, the owner first,

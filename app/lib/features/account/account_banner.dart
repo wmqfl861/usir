@@ -3,55 +3,98 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../keys/replace_key_page.dart';
+import '../security/alert_page.dart';
+import '../security/security_alerts.dart';
 import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
-/// matters: that this phone can only read now, which leads to why and to
-/// what helps, or that messages do not go through. Nothing while all is
-/// well.
+/// matters, for the one thing that counts most now: that this phone can only
+/// read, that its key is only half replaced, what has happened to the
+/// security of the account, or that messages do not go through. A tap leads
+/// to what helps. Nothing while all is well.
 class AccountBanner extends StatelessWidget {
-  const AccountBanner({super.key});
+  const AccountBanner({super.key, this.withAlerts = true});
+
+  /// Whether the user learns of [SecurityState.alerts] here; the page that
+  /// lists all of them says no.
+  final bool withAlerts;
 
   @override
   Widget build(BuildContext context) => CoreValue(
     stream: (core) => core.sessionState(),
-    builder: (context, session) {
-      final texts = AccountLocalizations.of(context);
-      if (session?.phase == SessionPhase.readOnly) {
-        return StatusBanner(
-          key: const Key('banner.readOnly'),
-          text: switch (session?.reason) {
-            SessionReason.loggedOut => texts.accountNoticeLoggedOut,
-            SessionReason.logInAgain => texts.accountNoticeLogInAgain,
-            SessionReason.accountDeleted => texts.accountNoticeDeleted,
-            SessionReason.accountSuspended => texts.accountNoticeSuspended,
-            SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
-            _ => texts.accountNoticeDeviceGone,
-          },
-          onTap: () => openPage<void>(context, const ReadOnlyPage()),
-        );
-      }
-      return switch (ConnectionWatch.gapOf(context)) {
-        Connection.noNetwork => StatusBanner(
-          key: const Key('banner.connection'),
-          text: texts.accountNoNetwork,
-        ),
-        Connection.serverUnreachable => StatusBanner(
-          key: const Key('banner.connection'),
-          text: texts.accountServerSilent,
-        ),
-        Connection.connecting => StatusBanner(
-          key: const Key('banner.connection'),
-          tone: Tone.info,
-          text: texts.accountConnecting,
-        ),
-        _ => const SizedBox.shrink(),
-      };
-    },
+    builder: (context, session) => CoreValue(
+      stream: (core) => core.security().securityState(),
+      builder: (context, security) => _of(context, session, security),
+    ),
   );
+
+  Widget _of(
+    BuildContext context,
+    SessionState? session,
+    SecurityState? security,
+  ) {
+    final texts = AccountLocalizations.of(context);
+    if (session?.phase == SessionPhase.readOnly) {
+      return StatusBanner(
+        key: const Key('banner.readOnly'),
+        text: switch (session?.reason) {
+          SessionReason.loggedOut => texts.accountNoticeLoggedOut,
+          SessionReason.logInAgain => texts.accountNoticeLogInAgain,
+          SessionReason.accountDeleted => texts.accountNoticeDeleted,
+          SessionReason.accountSuspended => texts.accountNoticeSuspended,
+          SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
+          _ => texts.accountNoticeDeviceGone,
+        },
+        onTap: () => openPage<void>(context, const ReadOnlyPage()),
+      );
+    }
+    if (security?.keyReplacement == KeyReplacement.underWay) {
+      return StatusBanner(
+        key: const Key('banner.keyReplacement'),
+        text: texts.accountNoticeKeyReplacement,
+        onTap: () => openPage<void>(context, const ReplaceKeyPage()),
+      );
+    }
+    final alerts = withAlerts
+        ? security?.alerts ?? const <SecurityAlert>[]
+        : const <SecurityAlert>[];
+    // The most urgent one is the first. What is only good to know waits
+    // until messages go through.
+    final urgent = alerts.where((alert) => alertTone(alert) != Tone.info);
+    if (urgent.firstOrNull case final alert?) return _alert(context, alert);
+    return switch (ConnectionWatch.gapOf(context)) {
+      Connection.noNetwork => StatusBanner(
+        key: const Key('banner.connection'),
+        text: texts.accountNoNetwork,
+      ),
+      Connection.serverUnreachable => StatusBanner(
+        key: const Key('banner.connection'),
+        text: texts.accountServerSilent,
+      ),
+      Connection.connecting => StatusBanner(
+        key: const Key('banner.connection'),
+        tone: Tone.info,
+        text: texts.accountConnecting,
+      ),
+      _ => switch (alerts.firstOrNull) {
+        final alert? => _alert(context, alert),
+        null => const SizedBox.shrink(),
+      },
+    };
+  }
+
+  static Widget _alert(BuildContext context, SecurityAlert alert) =>
+      StatusBanner(
+        key: const Key('banner.alert'),
+        tone: alertTone(alert),
+        text: alertTitle(context, alert),
+        onTap: () => openPage<void>(context, AlertPage(alert: alert)),
+      );
 }

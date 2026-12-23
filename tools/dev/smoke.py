@@ -876,11 +876,12 @@ def check_code_login(method: str, address: str, code_for: Callable[[str], str]) 
         expect=None,
     )
     if status == 429:
-        # In memory, so a restart of hs1 resets them; the SMS budget of the day is
+        # The SMS to one country within an hour and all of a day are limited. The first
+        # are counted in memory, so a restart of hs1 resets them; the budget of the day is
         # in the database (server/deploy/dev/README.md).
         raise SmokeError(
-            f"hs1 sends 10 codes by {method} per client address, then 10 an hour: restart it "
-            f"with `docker compose -p usir-dev restart hs1` and run the smoke test again ({started})"
+            f"hs1 sends no more codes by {method} for now: restart it with `docker compose -p usir-dev "
+            f"restart hs1` and run the smoke test again; the limits are in server/deploy/dev/README.md ({started})"
         )
     check(status == 200, f"{method}/start: expected 200, got {status}: {started}")
     code = code_for(address)

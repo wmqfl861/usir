@@ -16,7 +16,11 @@ import 'mnemonic_field.dart';
 /// Reads the 12 words that the user has written down, to see whether they
 /// are the backup of the key identity on this phone.
 class KeyWordsCheckPage extends StatefulWidget {
-  const KeyWordsCheckPage({super.key});
+  const KeyWordsCheckPage({super.key, this.canSave = true});
+
+  /// Whether this phone can still make a backup, for whoever does not find a
+  /// good one.
+  final bool canSave;
 
   @override
   State<KeyWordsCheckPage> createState() => _KeyWordsCheckPageState();
@@ -98,9 +102,10 @@ class _KeyWordsCheckPageState extends State<KeyWordsCheckPage> {
   }
 
   /// What is wrong with the last words.
-  String? _problem(KeysLocalizations texts) => switch (_found) {
-    KeyBackupCheck.earlier => texts.keysBackupEarlier,
-    KeyBackupCheck.other => texts.keysBackupOtherWords,
-    KeyBackupCheck.current || KeyBackupCheck.next || null => null,
-  };
+  String? _problem(KeysLocalizations texts) => badBackupText(
+    texts,
+    _found,
+    other: texts.keysBackupOtherWords,
+    canSave: widget.canSave,
+  );
 }

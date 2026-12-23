@@ -153,3 +153,10 @@ pipelines:
     # ... and that every pinned image has somebody to ask for security updates.
     - "**/*compose*.yaml"
     - "**/*Dockerfile*"
+  release:
+    # The page that the project's releases are signed with.
+    - tools/release/
+    - contracts/testvectors/signing/
+    - contracts/testvectors/server-release/
+    - tools/requirements.txt
+    - .github/workflows/release.yml

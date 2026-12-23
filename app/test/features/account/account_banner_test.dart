@@ -6,11 +6,15 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
+import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/features/security/account_and_backup_page.dart';
+import 'package:usir_app/features/security/alert_page.dart';
 import 'package:usir_app/shell/connection_watch.dart';
 
 import '../../support/page_goldens.dart';
@@ -40,6 +44,29 @@ void main() {
             ..connectionNow.value = connection,
       page: _page,
       act: (tester) => tester.pump(ConnectionWatch.patience),
+    );
+  }
+
+  pageGolden(
+    'banner_key_replacement',
+    core: () {
+      final phone = MockPhone.keyIdentity()
+        ..updateSecurity(keyReplacement: KeyReplacement.underWay);
+      return MockUsirApp(phone: phone);
+    },
+    page: _page,
+  );
+
+  for (final (name, alert) in [
+    ('banner_alert', SecurityAlert.identityReplaced),
+    ('banner_alert_info', SecurityAlert.updateNeeded),
+  ]) {
+    pageGolden(
+      name,
+      core: () => MockUsirApp(
+        phone: MockPhone.regular()..updateSecurity(alerts: [alert]),
+      ),
+      page: _page,
     );
   }
 
@@ -116,5 +143,78 @@ void main() {
     await settle(tester);
     expect(key('banner.readOnly'), findsOneWidget);
     expect(_connection, findsNothing);
+  });
+
+  testWidgets('says that the key is only half replaced, and leads on', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final replacement = key('banner.keyReplacement');
+    core.phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    expect(_connection, findsNothing);
+    for (final tab in ['messages', 'communities', 'me']) {
+      await tapOn(tester, key('tab.$tab'));
+      if (tab == 'me') expect(replacement, findsOneWidget);
+    }
+    await tapOn(tester, replacement);
+    expect(find.byType(ReplaceKeyPage), findsOneWidget);
+    await goBack(tester);
+
+    // Whoever is logged out does not go on with it.
+    core.phone.endSession(SessionReason.accountSuspended);
+    await settle(tester);
+    expect(replacement, findsNothing);
+    expect(key('banner.readOnly'), findsOneWidget);
+  });
+
+  testWidgets('says what happened to the security of the account', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final alert = key('banner.alert');
+    // The most urgent one comes first.
+    core.phone.updateSecurity(
+      alerts: [SecurityAlert.identityReplaced, SecurityAlert.updateNeeded],
+    );
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
+    expect(_connection, findsNothing);
+    await tapOn(tester, alert);
+    expect(find.byType(AlertPage), findsOneWidget);
+    await goBack(tester);
+
+    // What is only good to know can wait.
+    core.phone.settle({SecurityAlert.identityReplaced});
+    await settle(tester);
+    expect(alert, findsNothing);
+    expect(_connection, findsOneWidget);
+    await become(tester, core, Connection.connected);
+    expect(find.text('请更新 App'), findsOneWidget);
+
+    core.phone.updateSecurity(
+      alerts: [SecurityAlert.keyLeaked],
+      keyReplacement: KeyReplacement.underWay,
+    );
+    await settle(tester);
+    expect(alert, findsNothing);
+    expect(key('banner.keyReplacement'), findsOneWidget);
+  });
+
+  testWidgets('the page that lists them all does not say one twice', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    core.phone.updateSecurity(
+      alerts: [SecurityAlert.identityReplaced, SecurityAlert.updateNeeded],
+    );
+    await settle(tester);
+    await tapOn(tester, key('me.account'));
+    expect(find.byType(AccountAndBackupPage), findsOneWidget);
+    expect(key('banner.alert'), findsNothing);
+    expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
+    expect(find.text('请更新 App'), findsOneWidget);
   });
 }

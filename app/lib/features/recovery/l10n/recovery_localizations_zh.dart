@@ -88,4 +88,69 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
 
   @override
   String get recoveryToKey => '改用恢复密钥';
+
+  @override
+  String get recoveryReset => '重新设置加密';
+
+  @override
+  String get recoveryResetText =>
+      '账号的加密密钥全部换成新的。只有两种情况要这样做：原来的带不过来了，或者可能在别人手里。做了就不能撤回。';
+
+  @override
+  String get recoveryResetAfter => '设置好以后';
+
+  @override
+  String get recoveryResetMessages => '服务器上的旧消息打不开了';
+
+  @override
+  String get recoveryResetMessagesText => '已经在这台手机上的照常能看。';
+
+  @override
+  String get recoveryResetContacts => '联系人要重新确认是你';
+
+  @override
+  String get recoveryResetContactsText => 'App 会提醒他们。当面核对过的，要再见面核对一次。';
+
+  @override
+  String get recoveryResetSecret => '原来的恢复密钥作废';
+
+  @override
+  String get recoveryResetSecretText => '恢复密码也一样。下一步先设一个新的，再开始。';
+
+  @override
+  String get recoveryResetKeyTitle => '密钥可能在别人手里？';
+
+  @override
+  String get recoveryResetKeyText => '那就更换密钥，这里挡不住他：新的加密，他用你的密钥照样打得开。';
+
+  @override
+  String get recoveryResetGo => '重新设置';
+
+  @override
+  String get recoveryResetSure => '真的要重新设置吗？';
+
+  @override
+  String get recoveryResetSureText => '服务器上的旧消息以后都打不开了，不能撤回。';
+
+  @override
+  String get recoveryResetVerify => '验证通过，加密密钥就马上换成新的，不能撤回。';
+
+  @override
+  String get recoveryResetDone => '加密重新设置好了';
+
+  @override
+  String get recoveryResetDoneText => '新的恢复密钥或者恢复密码收好：从现在起的消息靠它找回。原来的可以扔了。';
+
+  @override
+  String get recoveryResetDoneKeyText => '12 个词和密钥文件还是原来的，照常用。';
+
+  @override
+  String get recoveryResetTell => '告诉重要的联系人';
+
+  @override
+  String get recoveryResetTellText =>
+      '他们会看到你的身份变了，分不清是你换的还是别人冒充。当面说一声，顺便互相扫一扫二维码。';
+
+  @override
+  String get recoveryResetRowText => '加密密钥可能在别人手里，就换成新的';
 }

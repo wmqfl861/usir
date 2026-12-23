@@ -424,15 +424,15 @@
   "@keysBackupNext": {
     "description": "The user’s backup is right, and it is the one of the new key, which has not replaced the old one yet."
   },
-  "keysBackupEarlier": "这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。",
+  "keysBackupEarlier": "这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份。",
   "@keysBackupEarlier": {
     "description": "The user’s backup is of a key that the account has replaced."
   },
-  "keysBackupOtherWords": "这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。",
+  "keysBackupOtherWords": "这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。",
   "@keysBackupOtherWords": {
     "description": "The 12 words are right and belong to another account."
   },
-  "keysBackupOtherFile": "这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。",
+  "keysBackupOtherFile": "这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。",
   "@keysBackupOtherFile": {
     "description": "The key file opens and belongs to another account."
   },
@@ -443,5 +443,241 @@
   "keysErrorOtherAccount": "这份备份是另一个账号的。手机上还有原来账号的聊天记录，要用原来那个账号的备份登录。",
   "@keysErrorOtherAccount": {
     "description": "Logging in again on a phone that still has the messages of an account: the backup is of another one"
+  },
+  "keysReplace": "更换密钥",
+  "@keysReplace": {
+    "description": "Title of the page on which a key identity gets a new key in place of the one it has, and of the row and the buttons that lead there"
+  },
+  "keysReplaceIntro": "12 个词或者密钥文件可能被别人看到过，就换一把新的密钥。账号还是原来的，这台手机上的聊天记录也都在。",
+  "@keysReplaceIntro": {
+    "description": "Below keysReplace: when to do it, and what stays"
+  },
+  "keysReplaceAfter": "换好以后",
+  "@keysReplaceAfter": {
+    "description": "Heading above what replacing the key does"
+  },
+  "keysReplaceOld": "以前的备份作废",
+  "@keysReplaceOld": {
+    "description": "Under keysReplaceAfter"
+  },
+  "keysReplaceOldText": "原来的 12 个词和密钥文件都不能再登录。以前的备份文件只剩里面的聊天记录能用，要重新做一份。",
+  "@keysReplaceOldText": {
+    "description": "Below keysReplaceOld. A backup file holds the chats; it is not a key file"
+  },
+  "keysReplacePhones": "其他手机退出登录",
+  "@keysReplacePhones": {
+    "description": "Under keysReplaceAfter"
+  },
+  "keysReplacePhonesText": "要在那里接着用，得拿新的备份登录。",
+  "@keysReplacePhonesText": {
+    "description": "Below keysReplacePhones"
+  },
+  "keysReplaceContacts": "联系人要重新确认是你",
+  "@keysReplaceContacts": {
+    "description": "Under keysReplaceAfter"
+  },
+  "keysReplaceContactsText": "App 会提醒他们。当面核对过的，要再见面核对一次。",
+  "@keysReplaceContactsText": {
+    "description": "Below keysReplaceContacts"
+  },
+  "keysReplaceLimits": "换密钥也做不到的事",
+  "@keysReplaceLimits": {
+    "description": "Heading above what replacing the key cannot do"
+  },
+  "keysReplaceTaken": "收回已经被接管的账号",
+  "@keysReplaceTaken": {
+    "description": "Under keysReplaceLimits"
+  },
+  "keysReplaceTakenText": "拿到旧密钥的人要是抢先换了一把，账号就归他了。",
+  "@keysReplaceTakenText": {
+    "description": "Below keysReplaceTaken"
+  },
+  "keysReplaceElsewhere": "让旧密钥在别的服务器上失效",
+  "@keysReplaceElsewhere": {
+    "description": "Under keysReplaceLimits"
+  },
+  "keysReplaceElsewhereText": "他还能到那里注册出同样的身份。见过你新密钥的联系人会看到警告，没见过的分辨不出来。",
+  "@keysReplaceElsewhereText": {
+    "description": "Below keysReplaceElsewhere"
+  },
+  "keysReplaceAltered": "看出联系人有没有被换过",
+  "@keysReplaceAltered": {
+    "description": "Under keysReplaceLimits"
+  },
+  "keysReplaceAlteredText": "他可能改过账号里记着的联系人身份。换好以后，重要的联系人请当面核对一次。",
+  "@keysReplaceAlteredText": {
+    "description": "Below keysReplaceAltered. The account keeps on the server, encrypted, who each contact is"
+  },
+  "keysReplaceUpdate": "先更新 App",
+  "@keysReplaceUpdate": {
+    "description": "Above keysReplaceUpdateText"
+  },
+  "keysReplaceUpdateText": "这个账号用过更新版本的 App。不更新就换密钥，有些以前的消息以后在新手机上找不回来。",
+  "@keysReplaceUpdateText": {
+    "description": "On the page about replacing the key, when a newer version of the app has left something that this one cannot read"
+  },
+  "keysReplaceMake": "生成新的密钥",
+  "@keysReplaceMake": {
+    "description": "Button: makes the new key; nothing is sent yet"
+  },
+  "keysReplaceBackupHeading": "备份新的密钥",
+  "@keysReplaceBackupHeading": {
+    "description": "Heading of the page on which the user picks how to back up the new key"
+  },
+  "keysReplaceBackupIntro": "备份好并且核对过，才能换上。两种办法选一种。原来的备份先别扔，两份都写上日期，免得弄混。",
+  "@keysReplaceBackupIntro": {
+    "description": "Below keysReplaceBackupHeading"
+  },
+  "keysReplaceWaiting": "新的密钥还没有换上",
+  "@keysReplaceWaiting": {
+    "description": "Heading: there is a new key on the phone, and nothing was sent yet"
+  },
+  "keysReplaceWaitingText": "它只在这台手机里，账号用的还是原来那一把。给新的做好备份，核对过，就能换上。",
+  "@keysReplaceWaitingText": {
+    "description": "Below keysReplaceWaiting"
+  },
+  "keysReplaceDrop": "不换了",
+  "@keysReplaceDrop": {
+    "description": "Button: drops the new key and leaves everything as it was"
+  },
+  "keysReplaceDropTitle": "丢掉新的密钥？",
+  "@keysReplaceDropTitle": {
+    "description": "Question before keysReplaceDrop"
+  },
+  "keysReplaceDropText": "账号接着用原来的密钥。新的已经做过备份的话，请把那份备份销毁：它什么也打不开，还容易和原来的弄混。",
+  "@keysReplaceDropText": {
+    "description": "Below keysReplaceDropTitle"
+  },
+  "keysReplaceDropped": "没有换，还是原来的密钥",
+  "@keysReplaceDropped": {
+    "description": "Shortly after the new key was dropped"
+  },
+  "keysReplaceReady": "换上新的密钥",
+  "@keysReplaceReady": {
+    "description": "Heading: the backup of the new key is good, and now it can go in place"
+  },
+  "keysReplaceReadyText": "备份没有问题。从这一步起不能撤回。",
+  "@keysReplaceReadyText": {
+    "description": "Below keysReplaceReady"
+  },
+  "keysReplaceKeepOld": "原来的备份再留一会儿",
+  "@keysReplaceKeepOld": {
+    "description": "Above keysReplaceKeepOldText"
+  },
+  "keysReplaceKeepOldText": "换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。",
+  "@keysReplaceKeepOldText": {
+    "description": "Before the user puts the new key in place"
+  },
+  "keysReplaceGo": "现在换上",
+  "@keysReplaceGo": {
+    "description": "Button: puts the new key in place, for good"
+  },
+  "keysReplacing": "正在换密钥",
+  "@keysReplacing": {
+    "description": "Heading while the new key goes in place"
+  },
+  "keysReplacingText": "可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。",
+  "@keysReplacingText": {
+    "description": "Below keysReplacing"
+  },
+  "keysReplacingSubmit": "正在告诉服务器",
+  "@keysReplacingSubmit": {
+    "description": "What goes on: the server is told about the new key"
+  },
+  "keysReplacingIdentity": "正在重新设置加密",
+  "@keysReplacingIdentity": {
+    "description": "What goes on: the encryption of the account is set up anew"
+  },
+  "keysReplacingMessages": "正在把以前的消息转到新的密钥下",
+  "@keysReplacingMessages": {
+    "description": "What goes on: the keys of earlier messages come from the server and are stored again under the new key"
+  },
+  "keysReplacePause": "先停下",
+  "@keysReplacePause": {
+    "description": "Button: stops replacing the key for now"
+  },
+  "keysReplaceHalf": "密钥换到一半",
+  "@keysReplaceHalf": {
+    "description": "Heading: replacing the key has stopped half way"
+  },
+  "keysReplaceHalfText": "服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。",
+  "@keysReplaceHalfText": {
+    "description": "Below keysReplaceHalf"
+  },
+  "keysReplaceGoOn": "接着换",
+  "@keysReplaceGoOn": {
+    "description": "Button: goes on replacing the key"
+  },
+  "keysReplaced": "新的密钥换好了",
+  "@keysReplaced": {
+    "description": "Heading: the new key is in place"
+  },
+  "keysReplacedText": "现在只有新的备份能登录这个账号。",
+  "@keysReplacedText": {
+    "description": "Below keysReplaced"
+  },
+  "keysReplacedNext": "接下来",
+  "@keysReplacedNext": {
+    "description": "Heading above what the user should do after the key was replaced"
+  },
+  "keysReplacedOld": "销毁原来的备份",
+  "@keysReplacedOld": {
+    "description": "Under keysReplacedNext"
+  },
+  "keysReplacedOldText": "原来的 12 个词和密钥文件什么也打不开了。",
+  "@keysReplacedOldText": {
+    "description": "Below keysReplacedOld"
+  },
+  "keysReplacedFile": "重新做一份备份文件",
+  "@keysReplacedFile": {
+    "description": "Under keysReplacedNext. A backup file holds the chats; it is not a key file"
+  },
+  "keysReplacedFileText": "以前做过备份文件的话，等新的做好，再把旧的删掉。",
+  "@keysReplacedFileText": {
+    "description": "Below keysReplacedFile"
+  },
+  "keysReplacedContacts": "当面核对重要的联系人",
+  "@keysReplacedContacts": {
+    "description": "Under keysReplacedNext"
+  },
+  "keysReplacedContactsText": "见面时互相扫一扫对方的二维码，就知道中间没有人冒充。",
+  "@keysReplacedContactsText": {
+    "description": "Below keysReplacedContacts"
+  },
+  "keysReplaceConflict": "有人抢先换了密钥",
+  "@keysReplaceConflict": {
+    "description": "Heading: the server says that the key of this account was replaced before, by somebody else"
+  },
+  "keysReplaceConflictText": "这个账号归他了，谁也收不回来。这台手机上的聊天记录还能看，要紧的先留下来。再用别的办法告诉联系人，这个账号已经不是你了。",
+  "@keysReplaceConflictText": {
+    "description": "Below keysReplaceConflict"
+  },
+  "keysReplaceConflictYou": "是你自己换的？",
+  "@keysReplaceConflictYou": {
+    "description": "Above keysReplaceConflictYouText"
+  },
+  "keysReplaceConflictYouText": "那就在这台手机上退出登录，再用那一次做的备份登录。",
+  "@keysReplaceConflictYouText": {
+    "description": "On the page of keysReplaceConflict: the user may have replaced the key on another phone"
+  },
+  "keysErrorChainFull": "这个账号已经换过 64 次密钥，不能再换了。还是不放心，就只能新建一个账号。",
+  "@keysErrorChainFull": {
+    "description": "The server refuses another new key"
+  },
+  "keysReplaceRowText": "备份可能被别人看到过，就换一把",
+  "@keysReplaceRowText": {
+    "description": "Below keysReplace in the list of what the account has"
+  },
+  "keysReplaceRowWaiting": "还没换上",
+  "@keysReplaceRowWaiting": {
+    "description": "Beside keysReplace: a new key waits on the phone"
+  },
+  "keysReplaceRowHalf": "换到一半",
+  "@keysReplaceRowHalf": {
+    "description": "Beside keysReplace: it has stopped half way"
+  },
+  "keysBackupSaveAnother": "对的那一份找不到了，就在这台手机上再存一份密钥文件。",
+  "@keysBackupSaveAnother": {
+    "description": "After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key."
   }
 }

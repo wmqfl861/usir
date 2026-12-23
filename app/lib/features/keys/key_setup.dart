@@ -13,6 +13,7 @@ class KeySetup {
     required this._key,
     required this._makeAnother,
     required this.onBackedUp,
+    this.replaces = false,
   });
 
   NewKey _key;
@@ -20,6 +21,9 @@ class KeySetup {
 
   /// Goes on once a backup of the key has been checked.
   final void Function(BuildContext context) onBackedUp;
+
+  /// Whether it is to take the place of the key that an account has.
+  final bool replaces;
 
   /// A key file of the key.
   KeyFileJob get file => KeyFileJob(

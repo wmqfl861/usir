@@ -761,6 +761,30 @@ def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
     assert channels(restarted, space_id)["late"] == late
 
 
+def test_a_channel_whose_creation_a_restart_cut_off_is_completed() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="approval")
+    rooms = channels(server, space_id)
+
+    def contents(server: Server) -> dict[str, Any]:
+        return {
+            key: {
+                kind: {
+                    name: value for name, value in event.content.items() if name != ev.CAUSE_FIELD
+                }
+                for kind, event in server.api.room(room_id).state.items()
+            }
+            for key, room_id in rooms.items()
+        }
+
+    whole = contents(server)
+    for room_id in rooms.values():
+        server.api.leave_unfinished(room_id)
+    restarted = server.restart()
+    assert channels(restarted, space_id) == rooms
+    assert contents(restarted) == whole
+
+
 def test_another_server_is_woken_before_the_first_changes_reach_it() -> None:
     server = start_server()
     space_id = server.create_community("owner")
