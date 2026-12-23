@@ -11,9 +11,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core_api/demo/demo_core.dart';
 import 'core_api/mock/throwing_core.dart';
+import 'design/design.dart';
 import 'shell/usir_shell.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  useWholeScreen();
   installThrowingCore();
   runApp(UsirShell(core: demoCore()));
 }
