@@ -83,7 +83,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2071521157;
+  int get rustContentHash => -619644176;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -386,9 +386,9 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiBackupMigrationCancel({required Migration that});
 
-  Future<void> crateApiBackupMigrationConfirmNumbers({
+  Future<bool> crateApiBackupMigrationEnterNumbers({
     required Migration that,
-    required bool same,
+    required String digits,
   });
 
   Stream<MigrationState> crateApiBackupMigrationStates({
@@ -415,6 +415,8 @@ abstract class RustLibApi extends BaseApi {
     required String path,
     required String password,
   });
+
+  String crateApiSecurityNewKeyServerName({required NewKey that});
 
   String crateApiSecurityNewKeyUserId({required NewKey that});
 
@@ -3175,9 +3177,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Migration_cancel", argNames: ["that"]);
 
   @override
-  Future<void> crateApiBackupMigrationConfirmNumbers({
+  Future<bool> crateApiBackupMigrationEnterNumbers({
     required Migration that,
-    required bool same,
+    required String digits,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3187,7 +3189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_bool(same, serializer);
+          sse_encode_String(digits, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3196,20 +3198,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: sse_decode_usir_error,
         ),
-        constMeta: kCrateApiBackupMigrationConfirmNumbersConstMeta,
-        argValues: [that, same],
+        constMeta: kCrateApiBackupMigrationEnterNumbersConstMeta,
+        argValues: [that, digits],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiBackupMigrationConfirmNumbersConstMeta =>
+  TaskConstMeta get kCrateApiBackupMigrationEnterNumbersConstMeta =>
       const TaskConstMeta(
-        debugName: "Migration_confirm_numbers",
-        argNames: ["that", "same"],
+        debugName: "Migration_enter_numbers",
+        argNames: ["that", "digits"],
       );
 
   @override
@@ -3434,7 +3436,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  String crateApiSecurityNewKeyUserId({required NewKey that}) {
+  String crateApiSecurityNewKeyServerName({required NewKey that}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
@@ -3444,6 +3446,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 70)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSecurityNewKeyServerNameConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSecurityNewKeyServerNameConstMeta =>
+      const TaskConstMeta(debugName: "NewKey_server_name", argNames: ["that"]);
+
+  @override
+  String crateApiSecurityNewKeyUserId({required NewKey that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNewKey(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 71)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -3472,7 +3500,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 72,
             port: port_,
           );
         },
@@ -3504,7 +3532,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 73,
             port: port_,
           );
         },
@@ -3544,7 +3572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 74,
             port: port_,
           );
         },
@@ -3578,7 +3606,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 74)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 75)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_backup_info,
@@ -3614,7 +3642,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 76,
             port: port_,
           );
         },
@@ -3649,7 +3677,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 77,
             port: port_,
           );
         },
@@ -3685,7 +3713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 77,
+              funcId: 78,
               port: port_,
             );
           },
@@ -3723,7 +3751,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 79,
             port: port_,
           );
         },
@@ -3759,7 +3787,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 80,
             port: port_,
           );
         },
@@ -3800,7 +3828,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 81,
             port: port_,
           );
         },
@@ -3838,7 +3866,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 82,
             port: port_,
           );
         },
@@ -3873,7 +3901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(password, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 83)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_new_password_check,
@@ -3911,7 +3939,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 84,
             port: port_,
           );
         },
@@ -3951,7 +3979,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 85,
             port: port_,
           );
         },
@@ -3989,7 +4017,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 86,
             port: port_,
           );
         },
@@ -4025,7 +4053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 87,
             port: port_,
           );
         },
@@ -4058,7 +4086,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 88,
             port: port_,
           );
         },
@@ -4096,7 +4124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 89,
             port: port_,
           );
         },
@@ -4129,7 +4157,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 89)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 90)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -4160,7 +4188,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 90)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 91)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -4194,7 +4222,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 92,
             port: port_,
           );
         },
@@ -4231,7 +4259,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 92,
+              funcId: 93,
               port: port_,
             );
           },
@@ -4271,7 +4299,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 94,
             port: port_,
           );
         },
@@ -4311,7 +4339,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 95,
             port: port_,
           );
         },
@@ -4348,7 +4376,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 96,
             port: port_,
           );
         },
@@ -4387,7 +4415,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 97,
             port: port_,
           );
         },
@@ -4428,7 +4456,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 98,
             port: port_,
           );
         },
@@ -4467,7 +4495,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 98,
+              funcId: 99,
               port: port_,
             );
           },
@@ -4507,7 +4535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 100,
             port: port_,
           );
         },
@@ -4543,7 +4571,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 101,
             port: port_,
           );
         },
@@ -4585,7 +4613,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 101,
+              funcId: 102,
               port: port_,
             );
           },
@@ -4621,7 +4649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 103,
             port: port_,
           );
         },
@@ -4657,7 +4685,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 103,
+              funcId: 104,
               port: port_,
             );
           },
@@ -4693,7 +4721,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 105,
             port: port_,
           );
         },
@@ -4724,7 +4752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 106,
             port: port_,
           );
         },
@@ -4760,7 +4788,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 106,
+              funcId: 107,
               port: port_,
             );
           },
@@ -4798,7 +4826,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 108,
             port: port_,
           );
         },
@@ -4829,7 +4857,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 109,
           )!;
         },
         codec: SseCodec(
@@ -4860,7 +4888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 110,
           )!;
         },
         codec: SseCodec(
@@ -4891,7 +4919,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 111,
           )!;
         },
         codec: SseCodec(
@@ -4922,7 +4950,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 112,
           )!;
         },
         codec: SseCodec(
@@ -4953,7 +4981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 113,
           )!;
         },
         codec: SseCodec(
@@ -4986,7 +5014,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 114,
           )!;
         },
         codec: SseCodec(
@@ -5017,7 +5045,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 115,
           )!;
         },
         codec: SseCodec(
@@ -5051,7 +5079,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 115,
+              funcId: 116,
               port: port_,
             );
           },
@@ -5087,7 +5115,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 117,
             port: port_,
           );
         },
@@ -5123,11 +5151,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(link, serializer);
-          sse_encode_link_entry(entry, serializer);
+          sse_encode_box_autoadd_link_entry(entry, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 118,
             port: port_,
           );
         },
@@ -5160,7 +5188,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 119,
           )!;
         },
         codec: SseCodec(
@@ -5191,7 +5219,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 120,
           )!;
         },
         codec: SseCodec(
@@ -5225,7 +5253,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 120,
+              funcId: 121,
               port: port_,
             );
           },
@@ -5265,7 +5293,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 122,
           )!;
         },
         codec: SseCodec(
@@ -5302,7 +5330,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 123,
           )!;
         },
         codec: SseCodec(
@@ -5335,7 +5363,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 124,
           )!;
         },
         codec: SseCodec(
@@ -5363,7 +5391,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 125,
             port: port_,
           );
         },
@@ -6528,6 +6556,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  IdentityChange dco_decode_box_autoadd_identity_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_identity_change(raw);
+  }
+
+  @protected
   InviteStop dco_decode_box_autoadd_invite_stop(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_invite_stop(raw);
@@ -6549,6 +6583,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   JoinMode dco_decode_box_autoadd_join_mode(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_join_mode(raw);
+  }
+
+  @protected
+  LinkEntry dco_decode_box_autoadd_link_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_link_entry(raw);
   }
 
   @protected
@@ -7069,7 +7109,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return ContactIdentityState_NotSetUp();
       case 2:
         return ContactIdentityState_Changed(
-          change: dco_decode_identity_change(raw[1]),
+          change: dco_decode_box_autoadd_identity_change(raw[1]),
+          wasVerifiedInPerson: dco_decode_bool(raw[2]),
         );
       case 3:
         return ContactIdentityState_Unconfirmed();
@@ -7078,7 +7119,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         return ContactIdentityState_Unproven();
       case 6:
-        return ContactIdentityState_Warning();
+        return ContactIdentityState_Warning(
+          reason: dco_decode_warning_reason(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -7251,7 +7294,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   IdentityChange dco_decode_identity_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return IdentityChange.values[raw as int];
+    switch (raw[0]) {
+      case 0:
+        return IdentityChange_Reset();
+      case 1:
+        return IdentityChange_KeyReplaced();
+      case 2:
+        return IdentityChange_OtherAccount(rechecked: dco_decode_bool(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -7320,7 +7372,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   LinkEntry dco_decode_link_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return LinkEntry.values[raw as int];
+    switch (raw[0]) {
+      case 0:
+        return LinkEntry_InPersonScan(
+          contact: dco_decode_opt_box_autoadd_contact_ref(raw[1]),
+        );
+      case 1:
+        return LinkEntry_MigrationScan();
+      case 2:
+        return LinkEntry_Scan();
+      case 3:
+        return LinkEntry_Opened();
+      case 4:
+        return LinkEntry_Paste();
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -7348,15 +7415,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         return LinkTarget_VerifiedInPerson(userId: dco_decode_String(raw[1]));
       case 3:
-        return LinkTarget_Migration(deviceId: dco_decode_String(raw[1]));
+        return LinkTarget_AnotherAccount(userId: dco_decode_String(raw[1]));
       case 4:
-        return LinkTarget_LoginCallback();
+        return LinkTarget_Migration(deviceId: dco_decode_String(raw[1]));
       case 5:
+        return LinkTarget_LoginCallback();
+      case 6:
         return LinkTarget_Web(
           url: dco_decode_String(raw[1]),
           host: dco_decode_String(raw[2]),
         );
-      case 6:
+      case 7:
         return LinkTarget_NotHere(kind: dco_decode_link_kind(raw[1]));
       default:
         throw Exception("unreachable");
@@ -7641,19 +7710,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return MigrationState_Connecting();
       case 2:
-        return MigrationState_CompareNumbers(
-          digits: dco_decode_String(raw[1]),
-          ask: dco_decode_bool(raw[2]),
-        );
+        return MigrationState_ShowNumbers(digits: dco_decode_String(raw[1]));
       case 3:
+        return MigrationState_EnterNumbers();
+      case 4:
         return MigrationState_Transferring(
           progress: dco_decode_box_autoadd_task_progress(raw[1]),
         );
-      case 4:
+      case 5:
         return MigrationState_Done(
           report: dco_decode_box_autoadd_transfer_report(raw[1]),
         );
-      case 5:
+      case 6:
         return MigrationState_Failed(
           error: dco_decode_box_autoadd_usir_error(raw[1]),
         );
@@ -7813,6 +7881,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_community_settings(raw);
+  }
+
+  @protected
+  ContactRef? dco_decode_opt_box_autoadd_contact_ref(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_contact_ref(raw);
   }
 
   @protected
@@ -8121,6 +8195,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       continuedHere: dco_decode_bool(arr[4]),
       identityChanged: dco_decode_bool(arr[5]),
     );
+  }
+
+  @protected
+  WarningReason dco_decode_warning_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WarningReason.values[raw as int];
   }
 
   @protected
@@ -9329,6 +9409,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  IdentityChange sse_decode_box_autoadd_identity_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_identity_change(deserializer));
+  }
+
+  @protected
   InviteStop sse_decode_box_autoadd_invite_stop(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_invite_stop(deserializer));
@@ -9352,6 +9440,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   JoinMode sse_decode_box_autoadd_join_mode(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_join_mode(deserializer));
+  }
+
+  @protected
+  LinkEntry sse_decode_box_autoadd_link_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_link_entry(deserializer));
   }
 
   @protected
@@ -9976,8 +10070,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return ContactIdentityState_NotSetUp();
       case 2:
-        var var_change = sse_decode_identity_change(deserializer);
-        return ContactIdentityState_Changed(change: var_change);
+        var var_change = sse_decode_box_autoadd_identity_change(deserializer);
+        var var_wasVerifiedInPerson = sse_decode_bool(deserializer);
+        return ContactIdentityState_Changed(
+          change: var_change,
+          wasVerifiedInPerson: var_wasVerifiedInPerson,
+        );
       case 3:
         return ContactIdentityState_Unconfirmed();
       case 4:
@@ -9985,7 +10083,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         return ContactIdentityState_Unproven();
       case 6:
-        return ContactIdentityState_Warning();
+        var var_reason = sse_decode_warning_reason(deserializer);
+        return ContactIdentityState_Warning(reason: var_reason);
       default:
         throw UnimplementedError('');
     }
@@ -10173,8 +10272,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   IdentityChange sse_decode_identity_change(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return IdentityChange.values[inner];
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return IdentityChange_Reset();
+      case 1:
+        return IdentityChange_KeyReplaced();
+      case 2:
+        var var_rechecked = sse_decode_bool(deserializer);
+        return IdentityChange_OtherAccount(rechecked: var_rechecked);
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -10244,8 +10354,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   LinkEntry sse_decode_link_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return LinkEntry.values[inner];
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_contact = sse_decode_opt_box_autoadd_contact_ref(deserializer);
+        return LinkEntry_InPersonScan(contact: var_contact);
+      case 1:
+        return LinkEntry_MigrationScan();
+      case 2:
+        return LinkEntry_Scan();
+      case 3:
+        return LinkEntry_Opened();
+      case 4:
+        return LinkEntry_Paste();
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -10283,15 +10408,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_userId = sse_decode_String(deserializer);
         return LinkTarget_VerifiedInPerson(userId: var_userId);
       case 3:
+        var var_userId = sse_decode_String(deserializer);
+        return LinkTarget_AnotherAccount(userId: var_userId);
+      case 4:
         var var_deviceId = sse_decode_String(deserializer);
         return LinkTarget_Migration(deviceId: var_deviceId);
-      case 4:
-        return LinkTarget_LoginCallback();
       case 5:
+        return LinkTarget_LoginCallback();
+      case 6:
         var var_url = sse_decode_String(deserializer);
         var var_host = sse_decode_String(deserializer);
         return LinkTarget_Web(url: var_url, host: var_host);
-      case 6:
+      case 7:
         var var_kind = sse_decode_link_kind(deserializer);
         return LinkTarget_NotHere(kind: var_kind);
       default:
@@ -10809,15 +10937,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return MigrationState_Connecting();
       case 2:
         var var_digits = sse_decode_String(deserializer);
-        var var_ask = sse_decode_bool(deserializer);
-        return MigrationState_CompareNumbers(digits: var_digits, ask: var_ask);
+        return MigrationState_ShowNumbers(digits: var_digits);
       case 3:
+        return MigrationState_EnterNumbers();
+      case 4:
         var var_progress = sse_decode_box_autoadd_task_progress(deserializer);
         return MigrationState_Transferring(progress: var_progress);
-      case 4:
+      case 5:
         var var_report = sse_decode_box_autoadd_transfer_report(deserializer);
         return MigrationState_Done(report: var_report);
-      case 5:
+      case 6:
         var var_error = sse_decode_box_autoadd_usir_error(deserializer);
         return MigrationState_Failed(error: var_error);
       default:
@@ -11007,6 +11136,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_community_settings(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ContactRef? sse_decode_opt_box_autoadd_contact_ref(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_contact_ref(deserializer));
     } else {
       return null;
     }
@@ -11387,6 +11529,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       continuedHere: var_continuedHere,
       identityChanged: var_identityChanged,
     );
+  }
+
+  @protected
+  WarningReason sse_decode_warning_reason(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WarningReason.values[inner];
   }
 
   @protected
@@ -12797,6 +12946,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_identity_change(
+    IdentityChange self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_identity_change(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_invite_stop(
     InviteStop self,
     SseSerializer serializer,
@@ -12830,6 +12988,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_join_mode(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_link_entry(
+    LinkEntry self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_link_entry(self, serializer);
   }
 
   @protected
@@ -13352,17 +13519,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(0, serializer);
       case ContactIdentityState_NotSetUp():
         sse_encode_i_32(1, serializer);
-      case ContactIdentityState_Changed(change: final change):
+      case ContactIdentityState_Changed(
+        change: final change,
+        wasVerifiedInPerson: final wasVerifiedInPerson,
+      ):
         sse_encode_i_32(2, serializer);
-        sse_encode_identity_change(change, serializer);
+        sse_encode_box_autoadd_identity_change(change, serializer);
+        sse_encode_bool(wasVerifiedInPerson, serializer);
       case ContactIdentityState_Unconfirmed():
         sse_encode_i_32(3, serializer);
       case ContactIdentityState_Updating():
         sse_encode_i_32(4, serializer);
       case ContactIdentityState_Unproven():
         sse_encode_i_32(5, serializer);
-      case ContactIdentityState_Warning():
+      case ContactIdentityState_Warning(reason: final reason):
         sse_encode_i_32(6, serializer);
+        sse_encode_warning_reason(reason, serializer);
     }
   }
 
@@ -13518,7 +13690,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
+    switch (self) {
+      case IdentityChange_Reset():
+        sse_encode_i_32(0, serializer);
+      case IdentityChange_KeyReplaced():
+        sse_encode_i_32(1, serializer);
+      case IdentityChange_OtherAccount(rechecked: final rechecked):
+        sse_encode_i_32(2, serializer);
+        sse_encode_bool(rechecked, serializer);
+    }
   }
 
   @protected
@@ -13581,7 +13761,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_link_entry(LinkEntry self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
+    switch (self) {
+      case LinkEntry_InPersonScan(contact: final contact):
+        sse_encode_i_32(0, serializer);
+        sse_encode_opt_box_autoadd_contact_ref(contact, serializer);
+      case LinkEntry_MigrationScan():
+        sse_encode_i_32(1, serializer);
+      case LinkEntry_Scan():
+        sse_encode_i_32(2, serializer);
+      case LinkEntry_Opened():
+        sse_encode_i_32(3, serializer);
+      case LinkEntry_Paste():
+        sse_encode_i_32(4, serializer);
+    }
   }
 
   @protected
@@ -13615,17 +13807,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case LinkTarget_VerifiedInPerson(userId: final userId):
         sse_encode_i_32(2, serializer);
         sse_encode_String(userId, serializer);
-      case LinkTarget_Migration(deviceId: final deviceId):
+      case LinkTarget_AnotherAccount(userId: final userId):
         sse_encode_i_32(3, serializer);
+        sse_encode_String(userId, serializer);
+      case LinkTarget_Migration(deviceId: final deviceId):
+        sse_encode_i_32(4, serializer);
         sse_encode_String(deviceId, serializer);
       case LinkTarget_LoginCallback():
-        sse_encode_i_32(4, serializer);
-      case LinkTarget_Web(url: final url, host: final host):
         sse_encode_i_32(5, serializer);
+      case LinkTarget_Web(url: final url, host: final host):
+        sse_encode_i_32(6, serializer);
         sse_encode_String(url, serializer);
         sse_encode_String(host, serializer);
       case LinkTarget_NotHere(kind: final kind):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(7, serializer);
         sse_encode_link_kind(kind, serializer);
     }
   }
@@ -14077,18 +14272,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_box_autoadd_migration_qr_code(code, serializer);
       case MigrationState_Connecting():
         sse_encode_i_32(1, serializer);
-      case MigrationState_CompareNumbers(digits: final digits, ask: final ask):
+      case MigrationState_ShowNumbers(digits: final digits):
         sse_encode_i_32(2, serializer);
         sse_encode_String(digits, serializer);
-        sse_encode_bool(ask, serializer);
-      case MigrationState_Transferring(progress: final progress):
+      case MigrationState_EnterNumbers():
         sse_encode_i_32(3, serializer);
+      case MigrationState_Transferring(progress: final progress):
+        sse_encode_i_32(4, serializer);
         sse_encode_box_autoadd_task_progress(progress, serializer);
       case MigrationState_Done(report: final report):
-        sse_encode_i_32(4, serializer);
+        sse_encode_i_32(5, serializer);
         sse_encode_box_autoadd_transfer_report(report, serializer);
       case MigrationState_Failed(error: final error):
-        sse_encode_i_32(5, serializer);
+        sse_encode_i_32(6, serializer);
         sse_encode_box_autoadd_usir_error(error, serializer);
     }
   }
@@ -14262,6 +14458,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_community_settings(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_contact_ref(
+    ContactRef? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_contact_ref(self, serializer);
     }
   }
 
@@ -14593,6 +14802,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.continuedHere, serializer);
     sse_encode_bool(self.identityChanged, serializer);
   }
+
+  @protected
+  void sse_encode_warning_reason(WarningReason self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
 }
 
 @sealed
@@ -14629,9 +14844,13 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
       .api
       .crateApiAuthAuthApiCompleteMnemonicWord(that: this, prefix: prefix);
 
-  /// Makes a key identity on this phone for a new account on `server`, the
-  /// name that `server_info` answered. Nothing is sent yet: the user first
-  /// makes a backup of the key. Fails with
+  /// Makes a key identity on this phone for a new account on `server`: the
+  /// name of the server that the user chose or typed, as `server_info`
+  /// found it to be right. What the key signs is for the server of this
+  /// name, so it must not be a name that only the server itself claims:
+  /// that server could use the signature to log in on another one.
+  ///
+  /// Nothing is sent yet: the user first makes a backup of the key. Fails with
   /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one waits
   /// ([`Self::unregistered_key_identity`]), and with
   /// `USIR_CLIENT_INVALID_INPUT` when `server` is not a server name in
@@ -14655,9 +14874,10 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   Future<void> discardKeyIdentity() =>
       RustLib.instance.api.crateApiAuthAuthApiDiscardKeyIdentity(that: this);
 
-  /// Logs in to a key identity on `server` with its 12 words, as the user
-  /// typed them, in either language. This never registers an account. An
-  /// account that is in use on another phone is taken over from it.
+  /// Logs in to a key identity on `server`, as with
+  /// [`Self::create_key_identity`], with its 12 words, as the user typed
+  /// them, in either language. This never registers an account. An account
+  /// that is in use on another phone is taken over from it.
   ///
   /// Then the core library fetches the account's keys on its own
   /// (`SecurityApi::security_state`), and the app offers what brings back
@@ -14731,11 +14951,23 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
 
   /// Writes everything of this account to the new backup file `path`,
   /// encrypted with `password`: messages, chats, settings and keys. The
-  /// app says that whoever has the file and the password can log in as the
-  /// user, that both are for nobody else, and, while this phone does not
-  /// hold the encryption identity (`EncryptionState::NotHeld`), that the
-  /// file can later only be read. It does not put the account ID into the
-  /// file's name.
+  /// app says that
+  ///
+  /// - whoever has the file and the password can log in as the user, so
+  ///   both are for nobody else;
+  /// - exporting again with another password does not help once the
+  ///   password got out: the user then replaces the key, or with a regular
+  ///   account starts over with a new encryption identity
+  ///   (`SecurityApi::reset_identity`), and deletes the old file;
+  /// - the file can later only be read, while this phone does not hold the
+  ///   encryption identity (`EncryptionState::NotHeld`): the user better
+  ///   brings that back first.
+  ///
+  /// It does not put the account ID into the file's name.
+  ///
+  /// Asks no server, so it also works while the account can only be read
+  /// (`SessionPhase::ReadOnly`), for example after it was logged out or
+  /// deactivated, or when its server is gone.
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
   /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
@@ -14750,7 +14982,8 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
 
   /// Writes the user's contacts and communities to the new file `path` as
   /// text that anyone can read, with a link for each. The file is not
-  /// encrypted, which the app says first.
+  /// encrypted, which the app says first. Works while the account can only
+  /// be read, as [`Self::export_backup`] does.
   Future<ContactsReport> exportContacts({required String path}) => RustLib
       .instance
       .api
@@ -14785,6 +15018,10 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// already, and once the old phone has verified this one
   /// (`SecurityApi::start_verification`).
   ///
+  /// The app says before that this phone will not know whom the user had
+  /// confirmed or verified in person: private chats ask again, one by one.
+  /// Only a backup file and the old phone bring that along.
+  ///
   /// Fails with the `USIR_MATRIX_*` codes of the module documentation, and
   /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
   /// phone does not hold the encryption identity.
@@ -14797,7 +15034,10 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// `link` the user scanned (`LinkTarget::Migration`). The app first says
   /// what goes, which is all messages and keys, and the identity itself,
   /// and shows the phone it goes to, which must be in the user's own
-  /// hands; then it asks. Fails with `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+  /// hands. It adds that nobody else ever has a reason to have the user
+  /// scan a code here, such as to call off a login: they want all of the
+  /// messages. Then it asks. Fails with
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
   Future<Migration> sendToNewPhone({required String link}) => RustLib
       .instance
       .api
@@ -15486,13 +15726,17 @@ class MigrationImpl extends RustOpaque implements Migration {
   Future<void> cancel() =>
       RustLib.instance.api.crateApiBackupMigrationCancel(that: this);
 
-  /// The user compared the digits on the two phones: `same` or not. When
-  /// they differ, somebody is in between, and nothing is taken over
-  /// (`USIR_BACKUP_MIGRATION_REFUSED`). Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` when nothing is asked
-  /// ([`MigrationState::CompareNumbers`]).
-  Future<void> confirmNumbers({required bool same}) => RustLib.instance.api
-      .crateApiBackupMigrationConfirmNumbers(that: this, same: same);
+  /// The digits that the user typed; anything between them is left out.
+  /// `true`: they are right, and it goes on. `false`: they are not, and the
+  /// user can try again. With the third wrong ones it ends, and nothing is
+  /// taken over ([`MigrationState::Failed`] with
+  /// `USIR_BACKUP_MIGRATION_REFUSED`).
+  ///
+  /// Fails with `USIR_CLIENT_INVALID_INPUT` when they are not six digits,
+  /// which is no try, or when none are asked for
+  /// ([`MigrationState::EnterNumbers`]).
+  Future<bool> enterNumbers({required String digits}) => RustLib.instance.api
+      .crateApiBackupMigrationEnterNumbers(that: this, digits: digits);
 
   /// Where it stands: the current state first, then every change. Ends
   /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
@@ -15563,14 +15807,19 @@ class NewKeyImpl extends RustOpaque implements NewKey {
         password: password,
       );
 
+  /// The server of that account, for `AuthApi::server_info`. When the user
+  /// comes back to a key that is not registered yet, the app shows the
+  /// name and asks the server whether it wants an invite code.
+  String serverName() =>
+      RustLib.instance.api.crateApiSecurityNewKeyServerName(that: this);
+
   /// The account the key is for. A new account gets this ID when it is
   /// registered.
   String userId() =>
       RustLib.instance.api.crateApiSecurityNewKeyUserId(that: this);
 
-  /// The 12 words in order, for the user to write down. The app shows them
-  /// on a page of their own that cannot be captured, never copies them to
-  /// the clipboard on its own, and keeps them nowhere. Fails with
+  /// The 12 words in order, for the user to write down, on a page of their
+  /// own ("Secrets on the screen" above). Fails with
   /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: from then on
   /// nothing shows them again.
   Future<List<String>> words() =>
@@ -15726,8 +15975,11 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
 
   /// Accepts a request. The app first asks the user whether they are
   /// logging in on a new phone right now, and shows which one asks: it
-  /// gets everything this phone can read. Fails with
-  /// `USIR_CLIENT_NOT_FOUND` when the request is gone.
+  /// gets everything this phone can read. If they are not, somebody else
+  /// has logged in to the account: the app declines the request, has the
+  /// user remove that device ([`Self::remove_device`]) and check the ways
+  /// to log in to the account. Fails with `USIR_CLIENT_NOT_FOUND` when the
+  /// request is gone.
   Future<DeviceVerification> acceptVerification({required String requestId}) =>
       RustLib.instance.api.crateApiSecuritySecurityApiAcceptVerification(
         that: this,
@@ -15735,7 +15987,8 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
       );
 
   /// Whether this file is a backup of this key identity: a key file, or a
-  /// backup file that holds the key as well. Fails like
+  /// backup file that holds the key as well. Works with
+  /// [`SecurityAlert::KeyUnreadable`] too. Fails like
   /// `BackupApi::open_backup` when it cannot be opened, with
   /// `USIR_BACKUP_NO_KEY` when it holds no key, and with
   /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
@@ -15749,7 +16002,8 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   );
 
   /// Whether these 12 words are the backup of this key identity, for the
-  /// user to see that what they wrote down is right. Fails with the
+  /// user to see that what they wrote down is right. Works with
+  /// [`SecurityAlert::KeyUnreadable`] too. Fails with the
   /// `USIR_SECURITY_MNEMONIC_*` codes, and with
   /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic}) =>
@@ -15791,10 +16045,16 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// QR code that the user came from, if any: what it names is compared
   /// too ([`ContactIdentity::link_mismatch`]).
   ///
+  /// Asks no server about an account that is blocked, or whose message
+  /// request the user has not answered: the contact's server could tell
+  /// from the question that this phone is in use. It gives what this phone
+  /// found the last time then; a request is checked before it shows.
+  ///
   /// Fails with `USIR_CLIENT_NOT_FOUND` when there is no such account,
-  /// chat or member, and with `USIR_CLIENT_NETWORK` or another retryable
-  /// error when a server does not answer, which says nothing about the
-  /// contact.
+  /// chat or member, or when it asks no server and this phone never
+  /// checked the account, and with `USIR_CLIENT_NETWORK` or another
+  /// retryable error when a server does not answer, which says nothing
+  /// about the contact.
   Future<ContactIdentity> contactIdentity({
     required ContactRef contact,
     String? link,
@@ -15823,21 +16083,24 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   Future<void> discardNewKey() =>
       RustLib.instance.api.crateApiSecuritySecurityApiDiscardNewKey(that: this);
 
-  /// The user has read `alert`. Only [`SecurityAlert::OldKeyUsed`] goes
-  /// away with it; the others stay until what they are about is settled.
+  /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
+  /// [`SecurityAlert::EarlierMessagesLost`] and
+  /// [`SecurityAlert::IdentityRebuilt`] go away with it; the others stay
+  /// until what they are about is settled.
   Future<void> dismissAlert({required SecurityAlert alert}) => RustLib
       .instance
       .api
       .crateApiSecuritySecurityApiDismissAlert(that: this, alert: alert);
 
   /// A new random password that is easy to type, for "generate one for me"
-  /// next to the field. The app shows it, and the user has to keep it.
+  /// next to the field. The app shows it, and the user has to keep it
+  /// ("Secrets on the screen" above).
   String generatePassword() => RustLib.instance.api
       .crateApiSecuritySecurityApiGeneratePassword(that: this);
 
   /// A new random recovery key, in groups of four characters. It does
-  /// nothing yet: the app shows it, the user saves it, and then it goes
-  /// into [`Self::set_recovery`].
+  /// nothing yet: the app shows it, the user keeps it ("Secrets on the
+  /// screen" above), and then it goes into [`Self::set_recovery`].
   String generateRecoveryKey() => RustLib.instance.api
       .crateApiSecuritySecurityApiGenerateRecoveryKey(that: this);
 
@@ -15856,13 +16119,31 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// backup of the new key ([`NewKey`]), and then
   /// [`Self::replace_key`] puts it in place.
   ///
-  /// Before this, the app says what replacing the key does: the old words
-  /// and key files open nothing any more; contacts are asked to confirm;
-  /// the account's other devices are logged out. And what it cannot do: it
-  /// does not bring back an account that somebody else has already taken
-  /// over, and whoever has the old key can still register the same
-  /// identity on another server, where contacts who have not seen the new
-  /// key cannot tell.
+  /// Before this, the app says what replacing the key does:
+  ///
+  /// - The old words and key files open nothing any more once it is done.
+  ///   Until then the user keeps the old backup and the new one: while the
+  ///   server has not answered, nobody can say which of the two logs in.
+  /// - The account's other devices are logged out.
+  /// - Contacts are asked to confirm, and those who verified the user in
+  ///   person have to meet them again.
+  /// - Backup files from before give back only messages from then on. The
+  ///   user makes a new one afterwards and deletes the old ones.
+  ///
+  /// And what it cannot do:
+  ///
+  /// - It does not bring back an account that somebody else has already
+  ///   taken over.
+  /// - Whoever has the old key can still register the same identity on
+  ///   another server, where contacts who have not seen the new key cannot
+  ///   tell.
+  /// - Whoever had the old words may have altered which identity this
+  ///   phone knows a contact by. The user verifies the contacts that matter
+  ///   in person.
+  ///
+  /// With [`SecurityAlert::UpdateNeeded`] the app advises to update first,
+  /// as some earlier messages on the servers are lost otherwise
+  /// ([`SecurityAlert::EarlierMessagesLost`]). The user can go on without.
   ///
   /// Fails with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a new key waits
   /// ([`Self::new_key`]), with `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` while
@@ -15875,13 +16156,19 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
         language: language,
       );
 
-  /// Logs another device out for good. Gives the second verification that
-  /// the user has to pass first, after which the core library does it;
-  /// `None` when it is done already, as with a key identity, whose key
-  /// signs for it: the app asks the user to confirm before it calls. Fails
-  /// with `USIR_CLIENT_NOT_FOUND` for a device that is not logged in (any
-  /// more), and with `USIR_CLIENT_INVALID_INPUT` for this phone, which
-  /// `AuthApi` logs out.
+  /// Logs another device out. What is on it stays there: the messages, the
+  /// keys to read them, and on the phone of a key identity the key, with
+  /// which it can log in again. So when a phone was lost or taken away,
+  /// the app goes on to [`Self::prepare_key_replacement`], or for a regular
+  /// account to [`Self::reset_identity`] with a new recovery key or
+  /// password.
+  ///
+  /// Gives the second verification that the user has to pass first, after
+  /// which the core library does it; `None` when it is done already, as
+  /// with a key identity, whose key signs for it: the app asks the user to
+  /// confirm before it calls. Fails with `USIR_CLIENT_NOT_FOUND` for a
+  /// device that is not logged in (any more), and with
+  /// `USIR_CLIENT_INVALID_INPUT` for this phone, which `AuthApi` logs out.
   Future<Reauth?> removeDevice({required String deviceId}) => RustLib
       .instance
       .api
@@ -15897,9 +16184,16 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   ///   and backing them up again.
   ///
   /// Cancelling works in `submit` only while nothing was sent; after that
-  /// the task pauses, and has to be started again. Fails with
-  /// `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was checked, and
-  /// with `USIR_CLIENT_NOT_FOUND` when no new key waits.
+  /// the task pauses, and has to be started again. When it is done, the
+  /// app says that the old words and key files can be destroyed.
+  ///
+  /// Fails with `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was
+  /// checked, and with `USIR_CLIENT_NOT_FOUND` when no new key waits. The
+  /// task fails with `USIR_AUTH_KEY_ROTATION_CONFLICT` (`Conflict`) when
+  /// somebody else has replaced the key before: the account is theirs, and
+  /// as [`Self::prepare_key_replacement`] says, nothing brings it back. The
+  /// app says so, and has the user export the messages
+  /// (`BackupApi::export_backup`).
   Future<TaskHandle> replaceKey() =>
       RustLib.instance.api.crateApiSecuritySecurityApiReplaceKey(that: this);
 
@@ -15909,6 +16203,10 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// undone: contacts see that this account has a new identity and have to
   /// confirm it, those who verified it in person have to do so again, and
   /// messages on the server from before can no longer be read here.
+  ///
+  /// It does not help a key identity whose key somebody else may have:
+  /// that key opens the new identity just as well. Replacing the key does
+  /// ([`Self::prepare_key_replacement`]).
   ///
   /// A regular account gets a new recovery key or password with it,
   /// `secret` as in [`Self::set_recovery`]: the old one would bring the old
@@ -16120,18 +16418,21 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   /// takes it apart itself.
   ///
   /// Asks no server, except on two pages. With
-  /// [`LinkEntry::InPersonScan`] it compares what the code names with what
-  /// the servers show, and marks the contact as verified in person when
-  /// both agree; `USIR_SECURITY_IN_PERSON_MISMATCH` when they do not, and
-  /// the app warns. With [`LinkEntry::MigrationScan`] it asks this
+  /// [`LinkEntry::InPersonScan`] it compares what the code names with the
+  /// contact that the user came from and with what the servers show, and
+  /// marks the contact as verified in person when all agree;
+  /// [`LinkTarget::AnotherAccount`] when it is somebody else's code, and
+  /// `USIR_SECURITY_IN_PERSON_MISMATCH` when the servers show something
+  /// else, and the app warns. With [`LinkEntry::MigrationScan`] it asks this
   /// account's server which phone is taking the account over;
   /// `USIR_BACKUP_MIGRATION_OTHER_PHONE` when it is not that one.
   ///
   /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
-  /// that is not complete or not right, and with
-  /// `USIR_LINK_NEWER_VERSION` (`Unsupported`) for the QR code of a new
-  /// phone whose app is newer or older: the app asks the user to update
-  /// both.
+  /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
+  /// (`Unsupported`) for the QR code of a new phone whose app is newer or
+  /// older: the app asks the user to update both; and with
+  /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
+  /// from is gone.
   Future<LinkTarget> openLink({
     required String link,
     required LinkEntry entry,

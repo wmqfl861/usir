@@ -60,8 +60,9 @@
 //!   reach each other. The app asks the user to connect both to the same
 //!   Wi-Fi.
 //! - `USIR_BACKUP_MIGRATION_REFUSED` (`Conflict`): the phone on the other
-//!   end is not this account's old phone, or the user said that the numbers
-//!   differ. Nothing was taken over.
+//!   end is not this account's old phone, or the digits were wrong three
+//!   times. Nothing was taken over. The app warns: somebody else may have
+//!   connected in its place.
 //!
 //! Restoring from the server passes on what opening the copy of the keys
 //! gives:
@@ -405,14 +406,17 @@ pub enum MigrationState {
     },
     /// The two phones are connecting.
     Connecting,
-    /// Both phones show the same six digits; only with a regular account.
-    CompareNumbers {
+    /// On the old phone, only with a regular account: it shows these six
+    /// digits, for the user to type on the new one.
+    ShowNumbers {
         /// The digits.
         digits: String,
-        /// This phone asks the user whether they are the same, and waits for
-        /// [`Migration::confirm_numbers`]; the other one only shows them.
-        ask: bool,
     },
+    /// On the new phone, only with a regular account: the user types the six
+    /// digits that the old phone shows ([`Migration::enter_numbers`]). This
+    /// phone shows none. When the old phone shows none either, somebody else
+    /// has connected in its place: the app says so, and to cancel then.
+    EnterNumbers,
     /// The data is on its way.
     Transferring {
         /// How far it is, as with [`TransferTask::progress`].
@@ -435,8 +439,9 @@ pub enum MigrationState {
 
 /// Moving everything from the old phone to the new one, side by side in the
 /// same network. The app keeps both phones awake and in the foreground
-/// while it runs. When the app drops this object before the end, it is
-/// cancelled.
+/// while it runs, and cancels it ([`Self::cancel`]) when the user leaves the
+/// page. Dropping this object cancels it too, but in Dart that happens only
+/// at some later time, and a QR code would stay valid until then.
 #[frb(opaque)]
 pub struct Migration {
     #[allow(dead_code, reason = "used once WP4 implements it")]
@@ -456,13 +461,17 @@ impl Migration {
         Ok(())
     }
 
-    /// The user compared the digits on the two phones: `same` or not. When
-    /// they differ, somebody is in between, and nothing is taken over
-    /// (`USIR_BACKUP_MIGRATION_REFUSED`). Fails with
-    /// `USIR_CLIENT_INVALID_INPUT` when nothing is asked
-    /// ([`MigrationState::CompareNumbers`]).
-    pub async fn confirm_numbers(&self, same: bool) -> Result<(), UsirError> {
-        let _ = same;
+    /// The digits that the user typed; anything between them is left out.
+    /// `true`: they are right, and it goes on. `false`: they are not, and the
+    /// user can try again. With the third wrong ones it ends, and nothing is
+    /// taken over ([`MigrationState::Failed`] with
+    /// `USIR_BACKUP_MIGRATION_REFUSED`).
+    ///
+    /// Fails with `USIR_CLIENT_INVALID_INPUT` when they are not six digits,
+    /// which is no try, or when none are asked for
+    /// ([`MigrationState::EnterNumbers`]).
+    pub async fn enter_numbers(&self, digits: String) -> Result<bool, UsirError> {
+        let _ = digits;
         Err(self.not_yet())
     }
 
@@ -499,11 +508,23 @@ impl BackupApi {
 
     /// Writes everything of this account to the new backup file `path`,
     /// encrypted with `password`: messages, chats, settings and keys. The
-    /// app says that whoever has the file and the password can log in as the
-    /// user, that both are for nobody else, and, while this phone does not
-    /// hold the encryption identity (`EncryptionState::NotHeld`), that the
-    /// file can later only be read. It does not put the account ID into the
-    /// file's name.
+    /// app says that
+    ///
+    /// - whoever has the file and the password can log in as the user, so
+    ///   both are for nobody else;
+    /// - exporting again with another password does not help once the
+    ///   password got out: the user then replaces the key, or with a regular
+    ///   account starts over with a new encryption identity
+    ///   (`SecurityApi::reset_identity`), and deletes the old file;
+    /// - the file can later only be read, while this phone does not hold the
+    ///   encryption identity (`EncryptionState::NotHeld`): the user better
+    ///   brings that back first.
+    ///
+    /// It does not put the account ID into the file's name.
+    ///
+    /// Asks no server, so it also works while the account can only be read
+    /// (`SessionPhase::ReadOnly`), for example after it was logged out or
+    /// deactivated, or when its server is gone.
     ///
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
     /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
@@ -535,7 +556,10 @@ impl BackupApi {
     /// `link` the user scanned (`LinkTarget::Migration`). The app first says
     /// what goes, which is all messages and keys, and the identity itself,
     /// and shows the phone it goes to, which must be in the user's own
-    /// hands; then it asks. Fails with `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+    /// hands. It adds that nobody else ever has a reason to have the user
+    /// scan a code here, such as to call off a login: they want all of the
+    /// messages. Then it asks. Fails with
+    /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
     pub async fn send_to_new_phone(&self, link: String) -> Result<Migration, UsirError> {
         let _ = link;
         Err(self.not_yet())
@@ -548,6 +572,10 @@ impl BackupApi {
     /// already, and once the old phone has verified this one
     /// (`SecurityApi::start_verification`).
     ///
+    /// The app says before that this phone will not know whom the user had
+    /// confirmed or verified in person: private chats ask again, one by one.
+    /// Only a backup file and the old phone bring that along.
+    ///
     /// Fails with the `USIR_MATRIX_*` codes of the module documentation, and
     /// with `USIR_SECURITY_CROSS_SIGNING_NOT_HELD` without `secret` when this
     /// phone does not hold the encryption identity.
@@ -558,7 +586,8 @@ impl BackupApi {
 
     /// Writes the user's contacts and communities to the new file `path` as
     /// text that anyone can read, with a link for each. The file is not
-    /// encrypted, which the app says first.
+    /// encrypted, which the app says first. Works while the account can only
+    /// be read, as [`Self::export_backup`] does.
     pub async fn export_contacts(&self, path: String) -> Result<ContactsReport, UsirError> {
         let _ = path;
         Err(self.not_yet())

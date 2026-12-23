@@ -16,7 +16,7 @@ import 'task.dart';
 part 'security.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DeviceVerification>>
 abstract class DeviceVerification implements RustOpaqueInterface {
@@ -66,13 +66,17 @@ abstract class NewKey implements RustOpaqueInterface {
   /// `USIR_SECURITY_PASSWORD_WEAK`.
   Future<void> saveKeyFile({required String path, required String password});
 
+  /// The server of that account, for `AuthApi::server_info`. When the user
+  /// comes back to a key that is not registered yet, the app shows the
+  /// name and asks the server whether it wants an invite code.
+  String serverName();
+
   /// The account the key is for. A new account gets this ID when it is
   /// registered.
   String userId();
 
-  /// The 12 words in order, for the user to write down. The app shows them
-  /// on a page of their own that cannot be captured, never copies them to
-  /// the clipboard on its own, and keeps them nowhere. Fails with
+  /// The 12 words in order, for the user to write down, on a page of their
+  /// own ("Secrets on the screen" above). Fails with
   /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: from then on
   /// nothing shows them again.
   Future<List<String>> words();
@@ -82,12 +86,16 @@ abstract class NewKey implements RustOpaqueInterface {
 abstract class SecurityApi implements RustOpaqueInterface {
   /// Accepts a request. The app first asks the user whether they are
   /// logging in on a new phone right now, and shows which one asks: it
-  /// gets everything this phone can read. Fails with
-  /// `USIR_CLIENT_NOT_FOUND` when the request is gone.
+  /// gets everything this phone can read. If they are not, somebody else
+  /// has logged in to the account: the app declines the request, has the
+  /// user remove that device ([`Self::remove_device`]) and check the ways
+  /// to log in to the account. Fails with `USIR_CLIENT_NOT_FOUND` when the
+  /// request is gone.
   Future<DeviceVerification> acceptVerification({required String requestId});
 
   /// Whether this file is a backup of this key identity: a key file, or a
-  /// backup file that holds the key as well. Fails like
+  /// backup file that holds the key as well. Works with
+  /// [`SecurityAlert::KeyUnreadable`] too. Fails like
   /// `BackupApi::open_backup` when it cannot be opened, with
   /// `USIR_BACKUP_NO_KEY` when it holds no key, and with
   /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
@@ -97,7 +105,8 @@ abstract class SecurityApi implements RustOpaqueInterface {
   });
 
   /// Whether these 12 words are the backup of this key identity, for the
-  /// user to see that what they wrote down is right. Fails with the
+  /// user to see that what they wrote down is right. Works with
+  /// [`SecurityAlert::KeyUnreadable`] too. Fails with the
   /// `USIR_SECURITY_MNEMONIC_*` codes, and with
   /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic});
@@ -127,10 +136,16 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// QR code that the user came from, if any: what it names is compared
   /// too ([`ContactIdentity::link_mismatch`]).
   ///
+  /// Asks no server about an account that is blocked, or whose message
+  /// request the user has not answered: the contact's server could tell
+  /// from the question that this phone is in use. It gives what this phone
+  /// found the last time then; a request is checked before it shows.
+  ///
   /// Fails with `USIR_CLIENT_NOT_FOUND` when there is no such account,
-  /// chat or member, and with `USIR_CLIENT_NETWORK` or another retryable
-  /// error when a server does not answer, which says nothing about the
-  /// contact.
+  /// chat or member, or when it asks no server and this phone never
+  /// checked the account, and with `USIR_CLIENT_NETWORK` or another
+  /// retryable error when a server does not answer, which says nothing
+  /// about the contact.
   Future<ContactIdentity> contactIdentity({
     required ContactRef contact,
     String? link,
@@ -149,17 +164,20 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// told the server.
   Future<void> discardNewKey();
 
-  /// The user has read `alert`. Only [`SecurityAlert::OldKeyUsed`] goes
-  /// away with it; the others stay until what they are about is settled.
+  /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
+  /// [`SecurityAlert::EarlierMessagesLost`] and
+  /// [`SecurityAlert::IdentityRebuilt`] go away with it; the others stay
+  /// until what they are about is settled.
   Future<void> dismissAlert({required SecurityAlert alert});
 
   /// A new random password that is easy to type, for "generate one for me"
-  /// next to the field. The app shows it, and the user has to keep it.
+  /// next to the field. The app shows it, and the user has to keep it
+  /// ("Secrets on the screen" above).
   String generatePassword();
 
   /// A new random recovery key, in groups of four characters. It does
-  /// nothing yet: the app shows it, the user saves it, and then it goes
-  /// into [`Self::set_recovery`].
+  /// nothing yet: the app shows it, the user keeps it ("Secrets on the
+  /// screen" above), and then it goes into [`Self::set_recovery`].
   String generateRecoveryKey();
 
   /// The new key that waits ([`KeyReplacement::Prepared`]), after the app
@@ -175,13 +193,31 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// backup of the new key ([`NewKey`]), and then
   /// [`Self::replace_key`] puts it in place.
   ///
-  /// Before this, the app says what replacing the key does: the old words
-  /// and key files open nothing any more; contacts are asked to confirm;
-  /// the account's other devices are logged out. And what it cannot do: it
-  /// does not bring back an account that somebody else has already taken
-  /// over, and whoever has the old key can still register the same
-  /// identity on another server, where contacts who have not seen the new
-  /// key cannot tell.
+  /// Before this, the app says what replacing the key does:
+  ///
+  /// - The old words and key files open nothing any more once it is done.
+  ///   Until then the user keeps the old backup and the new one: while the
+  ///   server has not answered, nobody can say which of the two logs in.
+  /// - The account's other devices are logged out.
+  /// - Contacts are asked to confirm, and those who verified the user in
+  ///   person have to meet them again.
+  /// - Backup files from before give back only messages from then on. The
+  ///   user makes a new one afterwards and deletes the old ones.
+  ///
+  /// And what it cannot do:
+  ///
+  /// - It does not bring back an account that somebody else has already
+  ///   taken over.
+  /// - Whoever has the old key can still register the same identity on
+  ///   another server, where contacts who have not seen the new key cannot
+  ///   tell.
+  /// - Whoever had the old words may have altered which identity this
+  ///   phone knows a contact by. The user verifies the contacts that matter
+  ///   in person.
+  ///
+  /// With [`SecurityAlert::UpdateNeeded`] the app advises to update first,
+  /// as some earlier messages on the servers are lost otherwise
+  /// ([`SecurityAlert::EarlierMessagesLost`]). The user can go on without.
   ///
   /// Fails with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a new key waits
   /// ([`Self::new_key`]), with `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` while
@@ -190,13 +226,19 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// replaced 64 times, after which only a new account helps.
   Future<NewKey> prepareKeyReplacement({required MnemonicLanguage language});
 
-  /// Logs another device out for good. Gives the second verification that
-  /// the user has to pass first, after which the core library does it;
-  /// `None` when it is done already, as with a key identity, whose key
-  /// signs for it: the app asks the user to confirm before it calls. Fails
-  /// with `USIR_CLIENT_NOT_FOUND` for a device that is not logged in (any
-  /// more), and with `USIR_CLIENT_INVALID_INPUT` for this phone, which
-  /// `AuthApi` logs out.
+  /// Logs another device out. What is on it stays there: the messages, the
+  /// keys to read them, and on the phone of a key identity the key, with
+  /// which it can log in again. So when a phone was lost or taken away,
+  /// the app goes on to [`Self::prepare_key_replacement`], or for a regular
+  /// account to [`Self::reset_identity`] with a new recovery key or
+  /// password.
+  ///
+  /// Gives the second verification that the user has to pass first, after
+  /// which the core library does it; `None` when it is done already, as
+  /// with a key identity, whose key signs for it: the app asks the user to
+  /// confirm before it calls. Fails with `USIR_CLIENT_NOT_FOUND` for a
+  /// device that is not logged in (any more), and with
+  /// `USIR_CLIENT_INVALID_INPUT` for this phone, which `AuthApi` logs out.
   Future<Reauth?> removeDevice({required String deviceId});
 
   /// Puts the new key in place, or goes on with it after it stopped
@@ -209,9 +251,16 @@ abstract class SecurityApi implements RustOpaqueInterface {
   ///   and backing them up again.
   ///
   /// Cancelling works in `submit` only while nothing was sent; after that
-  /// the task pauses, and has to be started again. Fails with
-  /// `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was checked, and
-  /// with `USIR_CLIENT_NOT_FOUND` when no new key waits.
+  /// the task pauses, and has to be started again. When it is done, the
+  /// app says that the old words and key files can be destroyed.
+  ///
+  /// Fails with `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was
+  /// checked, and with `USIR_CLIENT_NOT_FOUND` when no new key waits. The
+  /// task fails with `USIR_AUTH_KEY_ROTATION_CONFLICT` (`Conflict`) when
+  /// somebody else has replaced the key before: the account is theirs, and
+  /// as [`Self::prepare_key_replacement`] says, nothing brings it back. The
+  /// app says so, and has the user export the messages
+  /// (`BackupApi::export_backup`).
   Future<TaskHandle> replaceKey();
 
   /// Starts over with a new encryption identity when nothing brings the
@@ -220,6 +269,10 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// undone: contacts see that this account has a new identity and have to
   /// confirm it, those who verified it in person have to do so again, and
   /// messages on the server from before can no longer be read here.
+  ///
+  /// It does not help a key identity whose key somebody else may have:
+  /// that key opens the new identity just as well. Replacing the key does
+  /// ([`Self::prepare_key_replacement`]).
   ///
   /// A regular account gets a new recovery key or password with it,
   /// `secret` as in [`Self::set_recovery`]: the old one would bring the old
@@ -353,7 +406,9 @@ class ContactIdentity {
   final ContactIdentityState state;
 
   /// The user verified this identity in person, on this phone or on the
-  /// one it was moved from.
+  /// one it was moved from. Together with
+  /// [`ContactIdentityState::Unproven`] the app shows both: verified in
+  /// person, and not proven otherwise.
   final bool verifiedInPerson;
 
   /// The link that the app passed along names another identity than the
@@ -418,11 +473,17 @@ sealed class ContactIdentityState with _$ContactIdentityState {
   const factory ContactIdentityState.notSetUp() = ContactIdentityState_NotSetUp;
 
   /// Another identity than the one this phone knows. The app says what
-  /// changed, advises to ask the contact in person or by phone, and calls
-  /// [`SecurityApi::confirm_contact`] when the user goes ahead.
+  /// changed and advises to ask the contact in person or by phone, not in
+  /// this chat, where the answer comes from whoever has the new identity.
+  /// It calls [`SecurityApi::confirm_contact`] when the user goes ahead.
   const factory ContactIdentityState.changed({
     /// What changed.
     required IdentityChange change,
+
+    /// The user had verified the identity from before in person. The
+    /// app then suggests to meet again and scan the new code rather
+    /// than only to confirm.
+    required bool wasVerifiedInPerson,
   }) = ContactIdentityState_Changed;
 
   /// This phone was restored from the server only and does not know who
@@ -444,7 +505,10 @@ sealed class ContactIdentityState with _$ContactIdentityState {
 
   /// The identity fails its check: somebody may be posing as the contact.
   /// There is nothing to confirm; only verifying in person ends it.
-  const factory ContactIdentityState.warning() = ContactIdentityState_Warning;
+  const factory ContactIdentityState.warning({
+    /// Why, where the app has something of its own to say about it.
+    required WarningReason reason,
+  }) = ContactIdentityState_Warning;
 }
 
 @freezed
@@ -498,27 +562,49 @@ enum EncryptionState {
   /// (`BackupApi::open_backup`) or from the server
   /// (`BackupApi::restore_from_server`); only when none of these is left,
   /// they start over ([`SecurityApi::reset_identity`]).
+  ///
+  /// The phone of a key identity gets here when the server does not give
+  /// back what the key opens. It is the same then, except that the core
+  /// library starts over on its own when the key was replaced before
+  /// ([`SecurityAlert::IdentityRebuilt`]).
   notHeld,
 }
 
-/// What changed about a contact's identity.
-enum IdentityChange {
-  /// The encryption identity was reset, as after losing a phone without a
-  /// backup.
-  reset,
+@freezed
+sealed class IdentityChange with _$IdentityChange {
+  const IdentityChange._();
 
-  /// A key identity replaced its key, and its old key says so.
-  keyReplaced,
+  /// The contact has another encryption identity. They made a new one, for
+  /// example after losing a phone without a backup; or, unless it is a key
+  /// identity ([`AccountKind::KeyIdentity`]), its server put one of its
+  /// own there. The two look the same, and the app says both.
+  const factory IdentityChange.reset() = IdentityChange_Reset;
+
+  /// A key identity has another key, and the one before says so: the
+  /// contact replaced it, or somebody did who got hold of the old one. The
+  /// app says both.
+  const factory IdentityChange.keyReplaced() = IdentityChange_KeyReplaced;
 
   /// A key identity that this phone knows from another account, such as
   /// one on the server it moved away from.
-  otherAccount,
+  const factory IdentityChange.otherAccount({
+    /// This phone could check that other account again just now. When it
+    /// could not, the app adds that the contact may have replaced the
+    /// key there, which would not show here.
+    required bool rechecked,
+  }) = IdentityChange_OtherAccount;
 }
 
 /// Whose key a backup of a key identity holds.
 enum KeyBackupCheck {
   /// The key this account uses now: the backup is good.
   current,
+
+  /// The new key that is about to take its place
+  /// ([`KeyReplacement::Prepared`], [`KeyReplacement::UnderWay`]): this
+  /// backup is good as well, and the user keeps both until the new key is
+  /// in place.
+  next,
 
   /// A key that this account has replaced: the backup opens nothing any
   /// more. The app says to make a new one and to destroy this one.
@@ -570,8 +656,11 @@ class OwnLink {
   /// Whether the app may show the link as a QR code. Others verify this
   /// account in person by scanning it, so it must not be shown while the
   /// key or the identity in it may be somebody else's too: the app then
-  /// shows the alert or [`KeyReplacement::UnderWay`] in its place.
-  /// Copying the link stays possible, as an opened link verifies nothing.
+  /// shows the alert or [`KeyReplacement::UnderWay`] in its place, and
+  /// without either, that the code is being renewed, which the core
+  /// library does on its own. A page that shows the code takes it away at
+  /// once when this turns `false`. Copying the link stays possible, as an
+  /// opened link verifies nothing.
   final bool showQrCode;
 
   const OwnLink({this.link, required this.showQrCode});
@@ -622,10 +711,24 @@ enum SecurityAlert {
   /// The account has another encryption identity than the one this phone
   /// holds. The user reset it on another phone, or somebody did who got
   /// into the account, or the server put one there. Nobody can read what
-  /// is sent to that identity except whoever made it. The app says so,
-  /// and what the user can do depends on
-  /// [`EncryptionState::NotHeld`], which comes with it.
+  /// is sent to that identity except whoever made it.
+  ///
+  /// The app says so and first asks whether the user reset it. If they
+  /// did, [`EncryptionState::NotHeld`], which comes with it, says how to
+  /// go on. If they did not, the phone that has the new identity is not
+  /// theirs, and they must not verify this one with it: they look at
+  /// [`SecurityApi::devices`], remove those they do not know, check the
+  /// ways to log in to the account, and then start over with
+  /// [`SecurityApi::reset_identity`].
   identityReplaced,
+
+  /// This phone started over with a new encryption identity on its own: the
+  /// key of this key identity was replaced before, and the server did not
+  /// give back what belongs to the present one. Contacts are asked to
+  /// confirm this account again, and earlier messages that only the
+  /// servers keep may not open any more. Goes away with
+  /// [`SecurityApi::dismiss_alert`].
+  identityRebuilt,
 
   /// Somebody used a key that this key identity has replaced, and the
   /// server showed it to others: contacts who saw it are warned about
@@ -634,9 +737,27 @@ enum SecurityAlert {
   /// Goes away with [`SecurityApi::dismiss_alert`].
   oldKeyUsed,
 
+  /// While the key was replaced, the keys of some earlier messages could
+  /// not be fetched from the server, or will not be. What is on this phone
+  /// stays readable; a new phone cannot get those messages back from the
+  /// servers, only from this phone or a backup file. Goes away with
+  /// [`SecurityApi::dismiss_alert`].
+  earlierMessagesLost,
+
+  /// This key identity replaced its key before, and this phone cannot find
+  /// out how, so it cannot show others that the account is still the same:
+  /// contacts are not able to verify it. The user opens a key file or a
+  /// backup file from after the last replacement and imports it
+  /// (`BackupApi::open_backup`).
+  keyHistoryMissing,
+
   /// The key of this key identity cannot be read from this phone's secure
-  /// storage. The user logs out and logs in again with the 12 words or
-  /// the key file.
+  /// storage. The app first has the user check their backup, which works
+  /// without the key ([`SecurityApi::check_mnemonic_backup`],
+  /// [`SecurityApi::check_key_file`]). Only when it is good, they log out
+  /// and log in again with it. Whoever has no backup stays logged in, as
+  /// nobody could get in again, and exports the messages
+  /// (`BackupApi::export_backup`).
   keyUnreadable,
 
   /// A newer version of the app wrote something of this account that this
@@ -777,4 +898,22 @@ sealed class VerificationState with _$VerificationState {
     /// The user said that the emoji differ.
     required bool differed,
   }) = VerificationState_Ended;
+}
+
+/// Why the check of a contact's identity ends in a warning.
+enum WarningReason {
+  /// What the servers show is in a format that this version of the app
+  /// does not know. The contact may use a newer version, or somebody
+  /// tampered with it: the app says both and asks the user to update it.
+  /// When there is no newer version, it is as with [`Self::NotRight`].
+  updateNeeded,
+
+  /// One of the keys that this key identity had replaced itself with two
+  /// different ones, so it has leaked. The app adds that the identity this
+  /// phone knew before may not be the contact's either.
+  keyLeaked,
+
+  /// Anything else: what the servers show of the identity is missing, is
+  /// not signed as it should be, or is an earlier one.
+  notRight,
 }

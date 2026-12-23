@@ -137,16 +137,16 @@ return warning(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  fine,TResult Function()?  notSetUp,TResult Function( IdentityChange change)?  changed,TResult Function()?  unconfirmed,TResult Function()?  updating,TResult Function()?  unproven,TResult Function()?  warning,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  fine,TResult Function()?  notSetUp,TResult Function( IdentityChange change,  bool wasVerifiedInPerson)?  changed,TResult Function()?  unconfirmed,TResult Function()?  updating,TResult Function()?  unproven,TResult Function( WarningReason reason)?  warning,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case ContactIdentityState_Fine() when fine != null:
 return fine();case ContactIdentityState_NotSetUp() when notSetUp != null:
 return notSetUp();case ContactIdentityState_Changed() when changed != null:
-return changed(_that.change);case ContactIdentityState_Unconfirmed() when unconfirmed != null:
+return changed(_that.change,_that.wasVerifiedInPerson);case ContactIdentityState_Unconfirmed() when unconfirmed != null:
 return unconfirmed();case ContactIdentityState_Updating() when updating != null:
 return updating();case ContactIdentityState_Unproven() when unproven != null:
 return unproven();case ContactIdentityState_Warning() when warning != null:
-return warning();case _:
+return warning(_that.reason);case _:
   return orElse();
 
 }
@@ -164,16 +164,16 @@ return warning();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  fine,required TResult Function()  notSetUp,required TResult Function( IdentityChange change)  changed,required TResult Function()  unconfirmed,required TResult Function()  updating,required TResult Function()  unproven,required TResult Function()  warning,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  fine,required TResult Function()  notSetUp,required TResult Function( IdentityChange change,  bool wasVerifiedInPerson)  changed,required TResult Function()  unconfirmed,required TResult Function()  updating,required TResult Function()  unproven,required TResult Function( WarningReason reason)  warning,}) {final _that = this;
 switch (_that) {
 case ContactIdentityState_Fine():
 return fine();case ContactIdentityState_NotSetUp():
 return notSetUp();case ContactIdentityState_Changed():
-return changed(_that.change);case ContactIdentityState_Unconfirmed():
+return changed(_that.change,_that.wasVerifiedInPerson);case ContactIdentityState_Unconfirmed():
 return unconfirmed();case ContactIdentityState_Updating():
 return updating();case ContactIdentityState_Unproven():
 return unproven();case ContactIdentityState_Warning():
-return warning();}
+return warning(_that.reason);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -187,16 +187,16 @@ return warning();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  fine,TResult? Function()?  notSetUp,TResult? Function( IdentityChange change)?  changed,TResult? Function()?  unconfirmed,TResult? Function()?  updating,TResult? Function()?  unproven,TResult? Function()?  warning,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  fine,TResult? Function()?  notSetUp,TResult? Function( IdentityChange change,  bool wasVerifiedInPerson)?  changed,TResult? Function()?  unconfirmed,TResult? Function()?  updating,TResult? Function()?  unproven,TResult? Function( WarningReason reason)?  warning,}) {final _that = this;
 switch (_that) {
 case ContactIdentityState_Fine() when fine != null:
 return fine();case ContactIdentityState_NotSetUp() when notSetUp != null:
 return notSetUp();case ContactIdentityState_Changed() when changed != null:
-return changed(_that.change);case ContactIdentityState_Unconfirmed() when unconfirmed != null:
+return changed(_that.change,_that.wasVerifiedInPerson);case ContactIdentityState_Unconfirmed() when unconfirmed != null:
 return unconfirmed();case ContactIdentityState_Updating() when updating != null:
 return updating();case ContactIdentityState_Unproven() when unproven != null:
 return unproven();case ContactIdentityState_Warning() when warning != null:
-return warning();case _:
+return warning(_that.reason);case _:
   return null;
 
 }
@@ -272,11 +272,15 @@ String toString() {
 
 
 class ContactIdentityState_Changed extends ContactIdentityState {
-  const ContactIdentityState_Changed({required this.change}): super._();
+  const ContactIdentityState_Changed({required this.change, required this.wasVerifiedInPerson}): super._();
   
 
 /// What changed.
  final  IdentityChange change;
+/// The user had verified the identity from before in person. The
+/// app then suggests to meet again and scan the new code rather
+/// than only to confirm.
+ final  bool wasVerifiedInPerson;
 
 /// Create a copy of ContactIdentityState
 /// with the given fields replaced by the non-null parameter values.
@@ -288,18 +292,18 @@ $ContactIdentityState_ChangedCopyWith<ContactIdentityState_Changed> get copyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ContactIdentityState_Changed&&(identical(other.change, change) || other.change == change));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ContactIdentityState_Changed&&(identical(other.change, change) || other.change == change)&&(identical(other.wasVerifiedInPerson, wasVerifiedInPerson) || other.wasVerifiedInPerson == wasVerifiedInPerson));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,change);
+    return Object.hash(runtimeType,change,wasVerifiedInPerson);
 }
 
 @override
 String toString() {
-    return 'ContactIdentityState.changed(change: $change)';
+    return 'ContactIdentityState.changed(change: $change, wasVerifiedInPerson: $wasVerifiedInPerson)';
 }
 
 
@@ -310,11 +314,11 @@ abstract mixin class $ContactIdentityState_ChangedCopyWith<$Res> implements $Con
   factory $ContactIdentityState_ChangedCopyWith(ContactIdentityState_Changed value, $Res Function(ContactIdentityState_Changed) _then) = _$ContactIdentityState_ChangedCopyWithImpl;
 @useResult
 $Res call({
- IdentityChange change
+ IdentityChange change, bool wasVerifiedInPerson
 });
 
 
-
+$IdentityChangeCopyWith<$Res> get change;
 
 }
 /// @nodoc
@@ -327,14 +331,24 @@ class _$ContactIdentityState_ChangedCopyWithImpl<$Res>
 
 /// Create a copy of ContactIdentityState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? change = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? change = null,Object? wasVerifiedInPerson = null,}) {
   return _then(ContactIdentityState_Changed(
 change: null == change ? _self.change : change // ignore: cast_nullable_to_non_nullable
-as IdentityChange,
+as IdentityChange,wasVerifiedInPerson: null == wasVerifiedInPerson ? _self.wasVerifiedInPerson : wasVerifiedInPerson // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
-
+/// Create a copy of ContactIdentityState
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$IdentityChangeCopyWith<$Res> get change {
+  
+  return $IdentityChangeCopyWith<$Res>(_self.change, (value) {
+    return _then(_self.copyWith(change: value));
+  });
+}
 }
 
 /// @nodoc
@@ -437,33 +451,70 @@ String toString() {
 
 
 class ContactIdentityState_Warning extends ContactIdentityState {
-  const ContactIdentityState_Warning(): super._();
+  const ContactIdentityState_Warning({required this.reason}): super._();
   
 
+/// Why, where the app has something of its own to say about it.
+ final  WarningReason reason;
 
-
+/// Create a copy of ContactIdentityState
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ContactIdentityState_WarningCopyWith<ContactIdentityState_Warning> get copyWith => _$ContactIdentityState_WarningCopyWithImpl<ContactIdentityState_Warning>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ContactIdentityState_Warning);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ContactIdentityState_Warning&&(identical(other.reason, reason) || other.reason == reason));
 }
 
 
 @override
-int get hashCode => runtimeType.hashCode;
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
 
 @override
 String toString() {
-    return 'ContactIdentityState.warning()';
+    return 'ContactIdentityState.warning(reason: $reason)';
 }
 
 
 }
 
+/// @nodoc
+abstract mixin class $ContactIdentityState_WarningCopyWith<$Res> implements $ContactIdentityStateCopyWith<$Res> {
+  factory $ContactIdentityState_WarningCopyWith(ContactIdentityState_Warning value, $Res Function(ContactIdentityState_Warning) _then) = _$ContactIdentityState_WarningCopyWithImpl;
+@useResult
+$Res call({
+ WarningReason reason
+});
 
 
+
+
+}
+/// @nodoc
+class _$ContactIdentityState_WarningCopyWithImpl<$Res>
+    implements $ContactIdentityState_WarningCopyWith<$Res> {
+  _$ContactIdentityState_WarningCopyWithImpl(this._self, this._then);
+
+  final ContactIdentityState_Warning _self;
+  final $Res Function(ContactIdentityState_Warning) _then;
+
+/// Create a copy of ContactIdentityState
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(ContactIdentityState_Warning(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as WarningReason,
+  ));
+}
+
+
+}
 
 /// @nodoc
 mixin _$ContactRef {
@@ -835,6 +886,307 @@ class _$ContactRef_ChatCopyWithImpl<$Res>
   return _then(ContactRef_Chat(
 chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$IdentityChange {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IdentityChange);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'IdentityChange()';
+}
+
+
+}
+
+/// @nodoc
+class $IdentityChangeCopyWith<$Res>  {
+$IdentityChangeCopyWith(IdentityChange _, $Res Function(IdentityChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [IdentityChange].
+extension IdentityChangePatterns on IdentityChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( IdentityChange_Reset value)?  reset,TResult Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult Function( IdentityChange_OtherAccount value)?  otherAccount,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case IdentityChange_Reset() when reset != null:
+return reset(_that);case IdentityChange_KeyReplaced() when keyReplaced != null:
+return keyReplaced(_that);case IdentityChange_OtherAccount() when otherAccount != null:
+return otherAccount(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( IdentityChange_Reset value)  reset,required TResult Function( IdentityChange_KeyReplaced value)  keyReplaced,required TResult Function( IdentityChange_OtherAccount value)  otherAccount,}){
+final _that = this;
+switch (_that) {
+case IdentityChange_Reset():
+return reset(_that);case IdentityChange_KeyReplaced():
+return keyReplaced(_that);case IdentityChange_OtherAccount():
+return otherAccount(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( IdentityChange_Reset value)?  reset,TResult? Function( IdentityChange_KeyReplaced value)?  keyReplaced,TResult? Function( IdentityChange_OtherAccount value)?  otherAccount,}){
+final _that = this;
+switch (_that) {
+case IdentityChange_Reset() when reset != null:
+return reset(_that);case IdentityChange_KeyReplaced() when keyReplaced != null:
+return keyReplaced(_that);case IdentityChange_OtherAccount() when otherAccount != null:
+return otherAccount(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  reset,TResult Function()?  keyReplaced,TResult Function( bool rechecked)?  otherAccount,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case IdentityChange_Reset() when reset != null:
+return reset();case IdentityChange_KeyReplaced() when keyReplaced != null:
+return keyReplaced();case IdentityChange_OtherAccount() when otherAccount != null:
+return otherAccount(_that.rechecked);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  reset,required TResult Function()  keyReplaced,required TResult Function( bool rechecked)  otherAccount,}) {final _that = this;
+switch (_that) {
+case IdentityChange_Reset():
+return reset();case IdentityChange_KeyReplaced():
+return keyReplaced();case IdentityChange_OtherAccount():
+return otherAccount(_that.rechecked);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  reset,TResult? Function()?  keyReplaced,TResult? Function( bool rechecked)?  otherAccount,}) {final _that = this;
+switch (_that) {
+case IdentityChange_Reset() when reset != null:
+return reset();case IdentityChange_KeyReplaced() when keyReplaced != null:
+return keyReplaced();case IdentityChange_OtherAccount() when otherAccount != null:
+return otherAccount(_that.rechecked);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class IdentityChange_Reset extends IdentityChange {
+  const IdentityChange_Reset(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IdentityChange_Reset);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'IdentityChange.reset()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class IdentityChange_KeyReplaced extends IdentityChange {
+  const IdentityChange_KeyReplaced(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IdentityChange_KeyReplaced);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'IdentityChange.keyReplaced()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class IdentityChange_OtherAccount extends IdentityChange {
+  const IdentityChange_OtherAccount({required this.rechecked}): super._();
+  
+
+/// This phone could check that other account again just now. When it
+/// could not, the app adds that the contact may have replaced the
+/// key there, which would not show here.
+ final  bool rechecked;
+
+/// Create a copy of IdentityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$IdentityChange_OtherAccountCopyWith<IdentityChange_OtherAccount> get copyWith => _$IdentityChange_OtherAccountCopyWithImpl<IdentityChange_OtherAccount>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IdentityChange_OtherAccount&&(identical(other.rechecked, rechecked) || other.rechecked == rechecked));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,rechecked);
+}
+
+@override
+String toString() {
+    return 'IdentityChange.otherAccount(rechecked: $rechecked)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $IdentityChange_OtherAccountCopyWith<$Res> implements $IdentityChangeCopyWith<$Res> {
+  factory $IdentityChange_OtherAccountCopyWith(IdentityChange_OtherAccount value, $Res Function(IdentityChange_OtherAccount) _then) = _$IdentityChange_OtherAccountCopyWithImpl;
+@useResult
+$Res call({
+ bool rechecked
+});
+
+
+
+
+}
+/// @nodoc
+class _$IdentityChange_OtherAccountCopyWithImpl<$Res>
+    implements $IdentityChange_OtherAccountCopyWith<$Res> {
+  _$IdentityChange_OtherAccountCopyWithImpl(this._self, this._then);
+
+  final IdentityChange_OtherAccount _self;
+  final $Res Function(IdentityChange_OtherAccount) _then;
+
+/// Create a copy of IdentityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rechecked = null,}) {
+  return _then(IdentityChange_OtherAccount(
+rechecked: null == rechecked ? _self.rechecked : rechecked // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

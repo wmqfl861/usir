@@ -113,7 +113,12 @@ void main() {
     );
     await expectLater(auth.registerKeyIdentity(), _throwsUnsupported);
     await expectLater(
-      core.openLink(link: 'usir://u#', entry: LinkEntry.inPersonScan),
+      core.openLink(
+        link: 'usir://u#',
+        entry: const LinkEntry.inPersonScan(
+          contact: ContactRef.chat(chatId: 'chat-1'),
+        ),
+      ),
       _throwsUnsupported,
     );
   });

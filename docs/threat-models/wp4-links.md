@@ -2,14 +2,14 @@
 
 - 负责方：wp4
 - 范围：用户链接和社群链接、迁移二维码、第三方登录的回调，它们从哪个入口进入核心库，各入口能做什么；旧手机扫迁移二维码到连上新手机之前的检查。身份声明和核对的结论见 [wp4-identity.md](wp4-identity.md)，直连通道的握手和帧见 WP5 的 [wp5-session.md](../protocol/wp5-session.md)，迁移的内容随 WP4 的迁移协议补，登录和接管见 [WP1 的威胁模型](wp1-login.md)。
-- 依据：C7 的 [links.md](../../contracts/formats/links.md)、[account-id.md](../../contracts/formats/account-id.md)、[oidc-nonce.md](../../contracts/formats/oidc-nonce.md)；C2 的 `usir_types::transport::local_address_allowed`；C3 的 `auth/oidc/*` 和 `takeover/status`（`contracts/http/client-auth.yaml`）；审核线程对 #181 的设计级评审和对后续修改的复核（一般 2）
-- 日期：2026-12-19
+- 依据：C7 的 [links.md](../../contracts/formats/links.md)、[account-id.md](../../contracts/formats/account-id.md)、[oidc-nonce.md](../../contracts/formats/oidc-nonce.md)；C2 的 `usir_types::transport::local_address_allowed`；C3 的 `auth/oidc/*` 和 `takeover/status`（`contracts/http/client-auth.yaml`）；审核线程对 #181 的设计级评审和对后续修改的复核（一般 2），对 #601 的评审（重要 1、一般 3）
+- 日期：2026-12-23
 
 ## 要保护的资产
 
 | 编号 | 资产 | 为什么要紧 |
 | --- | --- | --- |
-| S1 | 核对的结论：当面扫码后标为已核对 | 点开的链接也算核对的话，不诚实的服务器自己造一个链接就能让用户“核对”它换上的主公钥 |
+| S1 | 核对的结论：当面扫码后标为已核对，标的是用户以为的那个人 | 点开的链接也算核对的话，不诚实的服务器自己造一个链接就能让用户“核对”它换上的主公钥；说不清核对的是谁的话，冒充的人能借真人的二维码给自己作保 |
 | S2 | 迁移送出的全部内容：聊天记录、密钥、身份种子 | 一次就是全部，拿到就能以这个人的身份做任何事、读他所有的历史 |
 | S3 | 新手机收下的存档和对方登记 | “私聊只有两个人”依赖这份登记，假的登记让别人插进私聊 |
 | S4 | 第三方登录登进的是用户自己的账号；身份令牌里的邮箱 | 登进别人的账号，以后他能用自己的 Google 或 Apple 账号接管 |
@@ -39,7 +39,7 @@ Google、Apple（经浏览器把回调交给官网的回调页或直接交给 Ap
 | A | 服务器运营者，包括链接里写的服务器 | 给出任意的资料和主公钥，造链接发给用户；记下哪台服务器来取了哪个账号或空间 | 伪造签名 |
 | D | 拿到旧密钥的人（同 wp4-identity.md）；更换做到一半、交叉签名还没重置时，他也有主密钥的私钥 | 以链上的旧密钥签声明，配上对方真实的主公钥 | 拿到更换之后的种子 |
 | B | 同一局域网里的攻击者：公共 Wi-Fi 的运营者，做 ARP 欺骗的人 | 看到、截住、篡改局域网上的连接，往新手机监听的端口发任何东西 | 破解 Noise 握手 |
-| E | 其他用户 | 发任何链接和二维码，写钓鱼的说辞 | — |
+| E | 其他用户 | 发任何链接和二维码（二维码的图片也算），用别人的名字和头像，写钓鱼的说辞 | — |
 | F | 看得到屏幕的人：旁边的人、摄像头、截屏和录屏、被转发的截图 | 看到屏幕上的迁移二维码 | — |
 | G | 同一部手机上的别的应用 | 登记 `usir://` 抢链接，向 App 发任何链接 | 冒充 App 的包名和签名，读 App 的数据 |
 | H | 攻破官网或内容分发网络的人 | 改跳转页和回调页的脚本，读页面拿到的一切 | 改 App 的代码 |
@@ -53,9 +53,9 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 | --- | --- | --- | --- | --- |
 | T1 | 点开的用户链接被当作核对：服务器造一个带它自己主公钥的链接发给用户 | A、E | 只有当面核对的扫码起核对的作用；别的入口只打开资料，不改变核对状态，主公钥和服务器给出的不一致时照样警告 | Mock；核心库的随 `open_link` 的实现补 |
 | T2 | 网页或别的应用向 App 发 `usir://m`，旧手机正停在迁移页面时尤其危险 | E、G | 只收迁移页面里的扫码；别的入口一律只提示，不连接，不进入迁移流程 | Mock；核心库的随 `open_link` 的实现补 |
-| T3 | 钓鱼：骗到登录验证的人发起接管，再发一张写着自己公网机器地址的迁移二维码（账号和设备号都是真的），说“扫码取消这次登录”（谷歌威胁情报小组 2025 年 2 月报告的 Signal 关联设备钓鱼是同一类） | I、E | 格式上排除未指定、环回、组播、广播、IPv6 链路本地和 IPv4 映射地址；旧手机只连同一网段的地址；扫码时现取 `takeover/status`，取不到就不迁移；连接前确认，写明要发送全部内容、对方必须是自己手里的另一台手机，先过 App 锁 | `migration-loopback-ipv4`、`migration-loopback-ipv4-other`、`migration-loopback-ipv6`、`migration-multicast-ipv4`、`migration-multicast-ipv6`、`migration-broadcast`、`migration-link-local-ipv6`、`migration-zero-ipv4`、`migration-zero-ipv6`、`migration-ipv4-mapped`、`migration-forbidden-after-good`；Rust `migration_codes_refuse_what_links_md_forbids`；WP5 的 `only_hosts_on_a_subnet_of_this_phone_are_dialed`、`a_phone_on_another_network_tries_nothing`；确认和现取随迁移页面补 |
+| T3 | 钓鱼：骗到登录验证的人发起接管，再发一张写着自己公网机器地址的迁移二维码（账号和设备号都是真的），说“扫码取消这次登录”（谷歌威胁情报小组 2025 年 2 月报告的 Signal 关联设备钓鱼是同一类） | I、E | 格式上排除未指定、环回、组播、广播、IPv6 链路本地和 IPv4 映射地址；旧手机只连同一网段的地址；扫码时现取 `takeover/status`，取不到就不迁移；连接前确认，写明要发送全部内容、对方必须是自己手里的另一台手机，并说没有人有理由让用户扫码来“取消登录”，先过 App 锁（没有设的用手机自己的解锁验证） | `migration-loopback-ipv4`、`migration-loopback-ipv4-other`、`migration-loopback-ipv6`、`migration-multicast-ipv4`、`migration-multicast-ipv6`、`migration-broadcast`、`migration-link-local-ipv6`、`migration-zero-ipv4`、`migration-zero-ipv6`、`migration-ipv4-mapped`、`migration-forbidden-after-good`；Rust `migration_codes_refuse_what_links_md_forbids`；WP5 的 `only_hosts_on_a_subnet_of_this_phone_are_dialed`、`a_phone_on_another_network_tries_nothing`；确认和现取随迁移页面补 |
 | T4 | 拍到二维码、又能在同一网络里截住连接的人冒充新手机，收下全部内容 | F、B | 二维码带新手机为这张二维码新生成的 X25519 公钥，握手用 NKpsk0，旧手机只和持有私钥的设备完成握手 | `migration-without-public-key`、`migration-zero-public-key`、`migration-short-public-key`、`migration-seven-segments`；WP5 的 `contracts/testvectors/p2p/handshake.json`（面对面的公钥不同时拒绝）、`every_part_of_the_invite_and_the_device_must_match` |
-| T5 | 看到二维码的人冒充旧手机，往新手机里灌假的存档和假的对方登记；服务器配合时更容易：常规账号的新手机这时只有登录、没有任何密钥，设备属于谁只能问服务器，拍到二维码又在同一个网络里的人完成握手（他有公钥和一次性密钥），用服务器替他登记的设备签第一帧（审核线程对后续修改复核的一般 2） | F、B，加上 A | 一张二维码只接受一次握手；旧手机在第一帧里用设备密钥签握手摘要，新手机核对这台设备属于本账号之后才读别的内容，限时内等不到就失败。“属于本账号”按什么核对由 WP4 的迁移协议定，不能只是服务器的话：密钥身份凭助记词登录的新手机手里有种子，先打开密钥存储，按本账号的交叉签名身份核对旧设备；常规账号要么让用户比对两台手机上由握手摘要算出的几位数字，要么把“服务器加上在场的人”写成接受的剩余风险（见 R2） | WP5 的 `a_whole_message_that_fails_spends_the_invite`；第一帧和它的核对随 WP4 的迁移协议补 |
+| T5 | 看到二维码的人冒充旧手机，往新手机里灌假的存档和假的对方登记；服务器配合时更容易：常规账号的新手机这时只有登录、没有任何密钥，设备属于谁只能问服务器，拍到二维码又在同一个网络里的人完成握手（他有公钥和一次性密钥），用服务器替他登记的设备签第一帧（审核线程对后续修改复核的一般 2） | F、B，加上 A | 一张二维码只接受一次握手；旧手机在第一帧里用设备密钥签握手摘要，新手机核对这台设备属于本账号之后才读别的内容，限时内等不到就失败。“属于本账号”按什么核对由 WP4 的迁移协议定，不能只是服务器的话：密钥身份凭助记词登录的新手机手里有种子，先打开密钥存储，按本账号的交叉签名身份核对旧设备；常规账号请用户把旧手机上的六位数字输到新手机上，新手机自己不显示，错三次就断开。冒充的人连上时，真的旧手机上没有数字，用户没有东西可输；问“两边一样吗”，用户会以为旧手机慢，点“一样”（#601 的评审，一般 3） | WP5 的 `a_whole_message_that_fails_spends_the_invite`；Mock 的 `wrong digits or a dropped object move nothing`（`app/test/mock_core/mock_backup_test.dart`）；第一帧和它的核对、数字怎样算随 WP4 的迁移协议补 |
 | T6 | 二维码长时间有效，被截屏、录屏或转发 | F | 每次显示都新生成公钥和一次性密钥，最多显示 2 分钟，离开页面即作废；页面不允许截屏和录屏；安全不靠这一条（T4） | 随迁移页面和迁移协议补 |
 | T7 | 同一网络里的人发错误的握手消息让二维码作废，或者重放旧手机的第一条消息让新手机接下没人能用的通道 | B | 只能捣乱：新手机换一张二维码；等不到签名的第一帧就当作失败 | WP5 的 `connections_without_a_whole_message_do_not_count`、`connections_from_outside_the_local_networks_are_turned_away` |
 | T8 | 别的应用抢到回调链接，或者回调页被攻破，拿走身份令牌 | G、H | 令牌本身登录不了：C3 同时要求 `server_nonce`，它只在 App 手里，令牌里的 `nonce` 只是它的哈希；回调尽量不经过 `usir://` 和网页（Auth Tab，App 认领的 https 回调，写明包名的 intent 链接） | `oidc-nonce/nonce.json`；WP1 的服务器测试（`USIR_AUTH_OIDC_NONCE_MISMATCH`）；回到 App 的方式由 WP9 测 |
@@ -68,18 +68,21 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 | T15 | 解析的宽严不一，官网和核心库对同一个链接给出不同的结果：首尾空白、按 UTF-8 还是按字符计长度、各种编码写法、段首的字节序标记（不少 UTF-8 解码器默认丢掉它） | E | 解析的顺序写死，首尾只去掉五种空白，长度按 UTF-8 计，解码不去掉任何字符（官网的 `TextDecoder` 设 `ignoreBOM`）；三套互相独立的读法对同一组样例 | `byte-order-mark`、`byte-order-mark-in-community-link`、`leading-space`、`trailing-newline`、`surrounding-tab-and-crlf`、`only-white-space`、`no-break-space`、`zero-width-space`、`too-long-in-utf8-only`、`longest-trimmed`；Rust `white_space_around_a_link_is_trimmed_and_nothing_else`；审核线程对 22 万个变形链接的差分测试 |
 | T16 | 链接里的账号和空间被官网和内容分发网络看到，或者别的路径也被交给 App | H | 标识都在井号后面，跳转页不发出去；系统按整段路径交给 App，不按前缀 | `prefix-path`、`longer-path`、`trailing-slash`、`query-on-web-link` |
 | T17 | 当面核对时，服务器摆出拿旧密钥签的、绑定对方真实主公钥的分叉声明，扫码的人把分叉链当作当面核对过的接受下来，从此本人的声明对他反而是分叉（#294 复核的重要 1） | A、D | 密钥身份的用户二维码带当前密钥，当面核对只接受 `current_key` 就是它的声明的链，旧密钥签不出这样的声明；更换做到一半、主密钥的私钥还在旧种子手里时也成立。声明另加主密钥的签名（#294 的后续 PR） | `user-key-identity-web`、`user-key-identity-rotated-app`、`user-key-identity-without-current-key`、`user-regular-with-current-key`、`user-key-identity-33-characters`；Rust `links_read_back`、`links_are_written_only_when_they_read_back`；`verify_in_person` 多收当前密钥和替身的测试随 #294 的后续 PR |
+| T18 | 隔着网络的“当面核对”：服务器或者冒充的人发来一张二维码的图片，说“扫这个核对我”，用户在当面核对的页面里从相册选它，服务器给常规账号换上的主公钥、“没有绑定”的密钥身份就都放行了；迁移的页面同样（#601 的评审，重要 1 乙） | A、E | 当面核对和迁移的页面只用相机，不提供相册；从图片里认出来的二维码按通用扫码处理，不改变核对状态，不进入迁移 | 页面里没有相册的入口、图片走 `LinkEntry.scan` 由 WP7 测；通用扫码不起核对的作用有 Mock 的测试，核心库的随 `open_link` 的实现补 |
+| T19 | 借真人的二维码给冒充的人作保：冒充 Alice 的人和用户私聊，用户从这个私聊里点当面核对，扫了真的 Alice 的二维码，App 说“已当面核对 Alice”（#601 的评审，重要 1 甲） | E | `InPersonScan` 带上用户从谁的页面进来；扫到别的账号时谁也不标，结果是 `AnotherAccount`，App 说面前的人用的是另一个账号；不是从谁的页面进来的，除了名字还显示账号 ID | Mock 的 `the code of another account verifies nobody`；核心库的随 `open_link` 的实现补；界面由 WP7 和 WP8 测 |
 
 ## 接受的剩余风险
 
 - R1 和用户在同一个网络里、又能让他在迁移页面里扫自己的二维码并通过确认的人，能收下全部内容。他还得先能登录用户的账号（攻击者 I），二维码里的设备才会是正在接管的设备；服务器配合时这一条也不需要，`takeover/status` 是服务器答的（攻击者 A）。确认页写明对方必须是用户自己手里的另一台手机。
-- R2 拍照挡不住。服务器诚实时，拍到二维码的人只能捣乱（T7），冒充不了任何一方（T4、T5）。服务器配合时，拍到二维码又在同一个网络里的人能冒充旧手机（T5）：迁移协议定下第一帧按什么核对之前，这是剩余风险，常规账号如果不用比对数字，定下之后也是。
+- R2 拍照挡不住。服务器诚实时，拍到二维码的人只能捣乱（T7），冒充不了任何一方（T4、T5）。服务器配合时，拍到二维码又在同一个网络里的人能冒充旧手机（T5）：迁移协议写出来之前，这是剩余风险。写出来之后，密钥身份靠种子，常规账号靠用户输进新手机的六位数字，剩下的是猜数字（一次迁移三次机会），以及有人用别的办法让用户输了他给的数字。
 - R3 看得到回调的一方（T9）仍然能调包账号。Google 有邮箱可以给用户看；Apple 的网页流程不要邮箱，令牌里没有可以显示的账号，靠 `new_account` 的提示和登录后的账号资料让用户发觉。Android 上没有 Auth Tab、浏览器又不支持 intent 链接时，回调走裸的 `usir://oidc`，别的应用可能先拿到它。
 - R4 回调被截走时，泄露的是 Google 令牌里的邮箱（T8）。
 - R5 用户自己的服务器看得到他打开了哪些链接里的账号和空间，所以联系服务器之前的确认只针对别的服务器（服务器对可用性可信，它本来就看得到这些请求）。
 - R6 服务器名带大写字母的其他 Matrix 服务器的账号没有用户链接（T14 的代价）。
+- R7 相机分不出屏幕上是对方的 App 还是一张图片：用户在另一台设备上打开别人发来的图片，再用当面核对的页面去扫，照样算当面核对（T18）。页面写明要对方当着面打开自己的二维码。
 
 ## 以后补进来的部分
 
 - 真实的核心库实现 `open_link` 时，按入口处理的测试（T1、T2、T10、T12）。
-- WP4 的迁移协议：旧手机签名的第一帧、新手机按什么核对它属于本账号（密钥身份按交叉签名身份，常规账号比对数字或者接受剩余风险，T5、R2）、迁移的内容和它们的威胁（T5、T6），随验证报告 09 一起写。
+- WP4 的迁移协议：旧手机签名的第一帧、新手机按什么核对它属于本账号（密钥身份按交叉签名身份，常规账号输入旧手机上的六位数字，T5、R2）、数字怎样算才不会被夹在中间的人凑成一样、迁移的内容和它们的威胁（T5、T6），随验证报告 09 一起写。
 - `verify_in_person` 按当前密钥核对链（T17），没有声明时也记下扫到的当前密钥，之后出现的声明按它比较：随 #294 的后续 PR。
