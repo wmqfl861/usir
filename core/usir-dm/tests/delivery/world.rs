@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use usir_dm::delivery::{
-    Action, Chat, Delivery, DeliveryConfig, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Step,
-    ack_from_content,
+    Action, Chat, Delivery, DeliveryConfig, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, Post, RECORD_MODULE,
+    Step, ack_from_content,
 };
 use usir_dm::frame::{Body, Hello, Summary};
 use usir_testkit::archive::MemoryArchive;
@@ -111,9 +111,8 @@ struct Phone {
     archive: MemoryArchive,
     delivery: Option<Delivery>,
     crash: Option<Crash>,
-    /// Posts in flight: the message, the attempt, the content, the device it
-    /// is encrypted for.
-    posts: VecDeque<(MessageId, u64, Value, DeviceId)>,
+    /// Posts in flight, with the device each is encrypted for.
+    posts: VecDeque<(Post, DeviceId)>,
     backup: Option<Snapshot>,
     /// The peer's messages this phone lost by moving to an older backup.
     lost_by_restore: BTreeSet<MessageId>,
@@ -372,7 +371,7 @@ impl World {
         for action in &step.actions {
             let resent = match action {
                 Action::Frame(Body::Msg(msg)) => Some(MessageId::new(msg.message_id.clone())),
-                Action::Post { id, .. } => Some(id.clone()),
+                Action::Post(post) => Some(post.id.clone()),
                 _ => None,
             };
             if let Some(id) = resent
@@ -382,14 +381,14 @@ impl World {
                     .push(format!("phone {i} sent {id} again after it was confirmed"));
             }
             let sends = match action {
-                Action::Frame(Body::Msg(_) | Body::Ack(_)) | Action::Post { .. } | Action::SendAck(_) => true,
+                Action::Frame(Body::Msg(_) | Body::Ack(_)) | Action::Post(_) | Action::SendAck(_) => true,
                 Action::Frame(_) | Action::Hello(_) => false,
             };
             if held && sends {
                 self.violations
                     .push(format!("phone {i} sent {action:?} while holding for an identity"));
             }
-            if let Action::Post { id, .. } = action
+            if let Action::Post(Post { id, .. }) = action
                 && before.get(id) == Some(&OutgoingState::NotReceived)
                 && kind != Input::PeerShowsUp
             {
@@ -444,17 +443,18 @@ impl World {
                 };
                 self.link.as_mut().expect("a channel is up").queues[i].push_back(Body::Hello(hello));
             }
-            Action::Post { id, attempt, content } => {
+            Action::Post(post) => {
                 self.traffic.posts += 1;
-                self.note_path(&id, Path::Server);
+                self.note_path(&post.id, Path::Server);
                 let for_device = self.phones[i].peer_device.clone().expect("the peer's device is known");
-                self.phones[i].posts.push_back((id, attempt, content, for_device));
+                self.phones[i].posts.push_back((post, for_device));
             }
             Action::SendAck(content) => {
                 self.traffic.to_device += 1;
                 let peer = other(i);
                 let for_device = self.phones[i].peer_device.clone().expect("the peer's device is known");
-                self.server.to_device[peer].push_back((for_device, content));
+                self.server.to_device[peer].push_back((for_device, content.clone()));
+                self.with(i, Input::Local, |d| d.receipt_sent(&content));
             }
         }
     }
@@ -582,7 +582,7 @@ impl World {
         if !self.alive(i) {
             return;
         }
-        let Some((id, attempt, content, for_device)) = self.phones[i].posts.pop_front() else {
+        let Some((Post { id, attempt, content }, for_device)) = self.phones[i].posts.pop_front() else {
             return;
         };
         if matches!(outcome, PostOutcome::Stored | PostOutcome::StoredButFailed) {

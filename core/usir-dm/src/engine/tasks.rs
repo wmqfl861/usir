@@ -7,17 +7,22 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{ConversationId, ErrorKind, EventId, RoomId, Timestamp, UserId, UsirError};
 
 /// The wait after the first failure; it doubles with every further one.
 const FIRST_WAIT: Duration = Duration::from_secs(5);
 /// The longest wait between two tries.
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
+/// The same for a [`Task::Fetch`]: what it waits for may never come.
+const LONGEST_FETCH_WAIT: Duration = Duration::from_secs(60 * 60);
 /// How often a task is tried when it fails for a reason that waiting does
 /// not seem to mend.
 const MAX_REFUSALS: u32 = 5;
 /// How many tasks run at the same time.
 const MAX_RUNNING: usize = 4;
+/// How many of them are a [`Task::Fetch`]: there may be hundreds, and what
+/// the user sends does not wait for them.
+const MAX_FETCHES: usize = 2;
 
 /// A step the engine owes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +39,22 @@ pub(super) enum Task {
     WriteRecord(ConversationId),
     /// Leave a room.
     Leave(RoomId),
+    /// Ask which devices the identity of a peer vouches for.
+    FindPhones(UserId),
+    /// Give the server the message of a chat whose turn it is.
+    Post(ConversationId),
+    /// Send the receipt that a chat owes the peer.
+    SendReceipt(ConversationId),
+    /// Tell the peer of a chat this side's delivery settings.
+    SendPolicy(ConversationId),
+    /// Get a message of the peer again that was no use when it came.
+    Fetch(ConversationId, EventId),
+}
+
+impl Task {
+    fn is_fetch(&self) -> bool {
+        matches!(self, Self::Fetch(..))
+    }
 }
 
 /// One run of a task.
@@ -108,6 +129,12 @@ impl Tasks {
         }
     }
 
+    /// Has the task at `due`, unless it is there already, whenever it is due
+    /// then.
+    pub fn ensure(&mut self, task: Task, due: Timestamp) {
+        self.entries.entry(task).or_insert_with(|| Entry::new(due));
+    }
+
     /// Tries a task that was given up once more at `due`; when that fails
     /// as well, it is given up again.
     pub fn once_more(&mut self, task: Task, due: Timestamp) {
@@ -119,10 +146,29 @@ impl Tasks {
         self.entries.insert(task, entry);
     }
 
+    /// What the task needs is there now, or it is for something else now: if
+    /// there is such a task, it is due at `now` as if it had never failed,
+    /// but not before the time the server asked to wait for. A run under way
+    /// counts no more.
+    pub fn start_over(&mut self, task: &Task, now: Timestamp) {
+        if let Some(entry) = self.entries.get_mut(task) {
+            let not_before = entry.not_before;
+            *entry = Entry {
+                not_before,
+                ..Entry::new(now.max(not_before))
+            };
+        }
+    }
+
     /// Forgets the task. When it runs now, that run is told apart from a
     /// later one of the same task.
     pub fn cancel(&mut self, task: &Task) {
         self.entries.remove(task);
+    }
+
+    /// Whether the task is due some time, or runs now.
+    pub fn has(&self, task: &Task) -> bool {
+        self.entries.contains_key(task)
     }
 
     /// Whether the task runs now.
@@ -130,23 +176,29 @@ impl Tasks {
         self.entries.get(task).is_some_and(|entry| entry.running.is_some())
     }
 
-    fn is_full(&self) -> bool {
-        self.entries.values().filter(|e| e.running.is_some()).count() >= MAX_RUNNING
+    /// The tasks that could run now if they were due: none when enough run.
+    fn waiting(&self) -> impl Iterator<Item = (&Task, &Entry)> {
+        let (mut all, mut fetches) = (0, 0);
+        for (task, _) in self.entries.iter().filter(|(_, entry)| entry.running.is_some()) {
+            all += 1;
+            fetches += usize::from(task.is_fetch());
+        }
+        let may_run = move |task: &Task| all < MAX_RUNNING && !(task.is_fetch() && fetches >= MAX_FETCHES);
+        let waiting = self.entries.iter().filter(|(_, entry)| entry.running.is_none());
+        waiting.filter(move |(task, _)| may_run(task))
     }
 
     /// Begins a run of the task due longest; `None` when none is due or
     /// enough are running.
     pub fn start_next(&mut self, now: Timestamp) -> Option<Run> {
-        if self.is_full() {
-            return None;
-        }
-        let waiting = self.entries.iter_mut().filter(|(_, e)| e.running.is_none());
-        let (task, entry) = waiting.filter(|(_, e)| e.due <= now).min_by_key(|(_, e)| e.due)?;
+        let due = self.waiting().filter(|(_, entry)| entry.due <= now);
+        let task = due.min_by_key(|(_, entry)| entry.due)?.0.clone();
+        let entry = self.entries.get_mut(&task)?;
         self.runs += 1;
         entry.running = Some(self.runs);
         entry.again = None;
         Some(Run {
-            task: task.clone(),
+            task,
             number: self.runs,
         })
     }
@@ -186,7 +238,12 @@ impl Tasks {
         if let Some(wait) = error.retry_after_ms {
             entry.not_before = now.saturating_add(Duration::from_millis(wait));
         }
-        let due = now.saturating_add(wait_after(entry.failures));
+        let longest = if run.task.is_fetch() {
+            LONGEST_FETCH_WAIT
+        } else {
+            LONGEST_WAIT
+        };
+        let due = now.saturating_add(wait_after(entry.failures).min(longest));
         entry.due = entry.again.map_or(due, |again| again.min(due)).max(entry.not_before);
         Failed::Again
     }
@@ -194,11 +251,7 @@ impl Tasks {
     /// When the next task is due; `None` when none waits or enough are
     /// running.
     pub fn next_due(&self) -> Option<Timestamp> {
-        if self.is_full() {
-            return None;
-        }
-        let waiting = self.entries.values().filter(|e| e.running.is_none());
-        waiting.map(|e| e.due).min()
+        self.waiting().map(|(_, entry)| entry.due).min()
     }
 
     /// The network is back: what failed for want of it is due now.
@@ -214,9 +267,7 @@ impl Tasks {
 
 /// The wait after this many failures in a row.
 fn wait_after(failures: u32) -> Duration {
-    FIRST_WAIT
-        .saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)))
-        .min(LONGEST_WAIT)
+    FIRST_WAIT.saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)))
 }
 
 #[cfg(test)]
@@ -302,6 +353,86 @@ mod tests {
         assert_eq!(tasks.next_due(), Some(at(9_000)));
         let run = start(&mut tasks, at(9_000));
         assert_eq!(tasks.failed(&run, &refused, at(9_000)), Failed::GivenUp);
+    }
+
+    fn fetch(n: u32) -> Task {
+        Task::Fetch(ConversationId::new("dm/!1:s"), EventId::new(format!("${n}")))
+    }
+
+    #[test]
+    fn fetches_leave_room_for_the_others_and_wait_longer() {
+        let mut tasks = Tasks::default();
+        for n in 0..5 {
+            tasks.schedule(fetch(n), at(0));
+        }
+        tasks.schedule(leave(0), at(9));
+        let first = start(&mut tasks, at(10));
+        assert_eq!(first.task, fetch(0));
+        assert_eq!(start(&mut tasks, at(10)).task, fetch(1));
+        assert_eq!(start(&mut tasks, at(10)).task, leave(0), "though it is due later");
+        assert_eq!(tasks.start_next(at(10)), None);
+        assert_eq!(tasks.next_due(), None, "no other fetch can begin");
+        tasks.schedule(leave(1), at(20));
+        assert_eq!(tasks.next_due(), Some(at(20)));
+        assert!(tasks.done(&first));
+        assert_eq!(start(&mut tasks, at(10)).task, fetch(2));
+
+        let mut tasks = Tasks::default();
+        tasks.schedule(fetch(0), at(0));
+        let mut now = at(0);
+        let mut waits = Vec::new();
+        for _ in 0..12 {
+            let run = start(&mut tasks, now);
+            assert_eq!(tasks.failed(&run, &down(), now), Failed::Again);
+            let next = tasks.next_due().unwrap();
+            waits.push(next.saturating_duration_since(now).as_secs());
+            now = next;
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 320, 640, 1_280, 2_560, 3_600, 3_600]);
+    }
+
+    #[test]
+    fn ensuring_a_task_leaves_one_that_is_there_as_it_is() {
+        let mut tasks = Tasks::default();
+        tasks.ensure(leave(0), at(50));
+        tasks.ensure(leave(0), at(10));
+        assert_eq!(tasks.next_due(), Some(at(50)));
+        let run = start(&mut tasks, at(50));
+        assert_eq!(tasks.failed(&run, &down(), at(50)), Failed::Again);
+        tasks.ensure(leave(0), at(50));
+        assert_eq!(tasks.next_due(), Some(at(55)), "it waits as long as before");
+        let run = start(&mut tasks, at(55));
+        tasks.ensure(leave(0), at(56));
+        assert!(tasks.has(&leave(0)));
+        assert!(tasks.done(&run));
+        assert!(!tasks.has(&leave(0)), "nor does it run once more");
+    }
+
+    #[test]
+    fn a_task_that_starts_over_waits_for_the_server_alone() {
+        let mut tasks = Tasks::default();
+        tasks.start_over(&leave(0), at(0));
+        assert_eq!(tasks.next_due(), None, "there is none");
+
+        tasks.schedule(leave(0), at(0));
+        for now in [0, 5, 15, 35] {
+            let run = start(&mut tasks, at(now));
+            assert_eq!(tasks.failed(&run, &down(), at(now)), Failed::Again);
+        }
+        assert_eq!(tasks.next_due(), Some(at(75)));
+        tasks.start_over(&leave(0), at(40));
+        let run = start(&mut tasks, at(40));
+        assert_eq!(tasks.failed(&run, &down(), at(40)), Failed::Again);
+        assert_eq!(tasks.next_due(), Some(at(45)), "the first failure");
+
+        let run = start(&mut tasks, at(45));
+        tasks.start_over(&leave(0), at(46));
+        assert!(!tasks.done(&run), "that one is out of date");
+        let run = start(&mut tasks, at(46));
+        let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429").with_retry_after_ms(60_000);
+        assert_eq!(tasks.failed(&run, &limited, at(46)), Failed::Again);
+        tasks.start_over(&leave(0), at(50));
+        assert_eq!(tasks.next_due(), Some(at(106)));
     }
 
     #[test]
