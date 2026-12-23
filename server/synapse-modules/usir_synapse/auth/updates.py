@@ -112,6 +112,16 @@ def trusted_release_keys() -> tuple[str, ...]:
     return tuple(keys) if keys else ()
 
 
+def latest_from(body: bytes, trusted: Sequence[str]) -> Release:
+    """The release an update answer reports: the signed manifest once the server has release
+    keys, the unsigned ``release.json`` before that. Raises ``server_release.ManifestError``
+    (a ``ValueError``) when a signed manifest does not check out."""
+    if trusted:
+        m = server_release.read_manifest(body, trusted)
+        return Release(m.release, m.security, m.date)
+    return parse_release(body)
+
+
 @dataclass(frozen=True)
 class UpdatesConfig:
     url: str
@@ -234,12 +244,7 @@ class Updates:
             return None
 
     def _read(self, body: bytes) -> Release:
-        """The release in the answer: the signed manifest once the server has release keys,
-        the unsigned ``release.json`` before that."""
-        if self._trusted:
-            m = server_release.read_manifest(body, self._trusted)
-            return Release(m.release, m.security, m.date)
-        return parse_release(body)
+        return latest_from(body, self._trusted)
 
     async def _tell(self, address: str | None) -> bool:
         """Whether the operator has been written to. If not, the next day's check tries again."""

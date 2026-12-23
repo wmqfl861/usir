@@ -139,7 +139,13 @@ def renew(
     stop = ":" if stops else "return 1"
     done = bash(
         "install.sh",
-        ("old_signing_keys", "write_server_yaml", "signing_key_public", "renew_identity"),
+        (
+            "old_signing_keys",
+            "update_url",
+            "write_server_yaml",
+            "signing_key_public",
+            "renew_identity",
+        ),
         f'compose() {{ echo "$*" >>"{calls}"; {stop}; }}\nrenew_identity',
         env={
             "HOME_DIR": str(home),
@@ -213,7 +219,7 @@ def test_a_line_that_is_no_old_key_does_not_reach_the_configuration(tmp_path: Pa
         old.write_text(f"{good}\n{bad}\n", encoding="utf-8")
         done = bash(
             "install.sh",
-            ("old_signing_keys", "write_server_yaml"),
+            ("old_signing_keys", "update_url", "write_server_yaml"),
             "write_server_yaml",
             env={"HOME_DIR": str(tmp_path), "DOMAIN": DOMAIN, **NO_OFFICIAL_SETTINGS},
         )

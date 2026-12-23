@@ -388,7 +388,7 @@ def outside_checks(settings: dict[str, Any]) -> None:
 
 def release_check(settings: dict[str, Any]) -> None:
     """Whether there is a newer version (auth.updates, docs/adr/0019-newer-versions.md)."""
-    from usir_synapse.auth.updates import installed_release, parse_release
+    from usir_synapse.auth.updates import installed_release, latest_from, trusted_release_keys
 
     own = installed_release()
     here = f"第 {own.release} 版（{own.date}）"
@@ -396,7 +396,7 @@ def release_check(settings: dict[str, Any]) -> None:
         mention(f"这台是{here}。每天查新版本是关着的，请自己留意安全更新")
         return
     try:
-        latest = parse_release(ask(settings["auth"]["updates"]["url"]))
+        latest = latest_from(ask(settings["auth"]["updates"]["url"]), trusted_release_keys())
     except (Unanswered, ValueError) as e:
         problem = str(e) if isinstance(e, Unanswered) else "应答不对"
         mention(f"查不到有没有新版本（{problem}）。这台是{here}")

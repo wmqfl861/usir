@@ -61,6 +61,8 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
+    # WP10's servers protocol doc, which a governance test (#821) checks against the code.
+    - docs/protocol/wp10-*
     # The install job runs WP1's backup, restore and upgrade of its server, and
     # switches the push gateway on and off there.
     - tests/e2e/wp1/backup_restore.sh

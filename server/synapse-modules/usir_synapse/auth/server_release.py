@@ -130,9 +130,7 @@ def _fields(obj: dict) -> Manifest:
         raise ManifestError("bad_field")
     if not isinstance(install_sha256, str) or _HEX64.fullmatch(install_sha256) is None:
         raise ManifestError("bad_field")
-    return Manifest(
-        release, security, date, commit, archive_sha256, archive_size, install_sha256
-    )
+    return Manifest(release, security, date, commit, archive_sha256, archive_size, install_sha256)
 
 
 def _is_int(value: object) -> bool:

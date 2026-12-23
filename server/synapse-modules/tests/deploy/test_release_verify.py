@@ -33,9 +33,9 @@ _VERIFY = (
     "release_unb64",
     "release_pubkey_pem",
     "release_verify_sig",
-    "release_signing_input",
-    "release_sig_value",
+    "release_split",
     "release_verified",
+    "release_tail_int",
     "verify_manifest",
 )
 
@@ -61,22 +61,54 @@ def test_install_sh_agrees_with_the_module(case: dict[str, Any]) -> None:
         assert not accepts(case["text"], case["trusted"]), f"should be refused ({case['error']})"
 
 
-SIGNED = next(case for case in VECTORS["read"] if case["id"] == "signed")
+def _keyargs(trusted: list[str]) -> str:
+    return " ".join(f"'{key}'" for key in trusted)
 
 
-def test_fields_are_read_from_a_verified_manifest() -> None:
+@pytest.mark.parametrize("vid", ["signed", "keys-changed-once"])
+def test_fields_are_read_from_the_verified_manifest(vid: str) -> None:
+    """bootstrap_signed reads release/security/commit/archive_sha256 from what verify_manifest
+    checked (RELEASE_FIELDS): release and security by their last match, so a change of keys in
+    next_keys cannot shadow them; commit and archive_sha256 by the first, as they sort before
+    next_keys. Checked on a plain manifest and on one whose keys were changed."""
+    case = next(c for c in VECTORS["read"] if c["id"] == vid)
+    man = case["manifest"]
     result = bash(
         "install.sh",
-        ("release_int", "release_hex"),
-        'm=$(cat)\nprintf "%s %s %s" "$(release_int "$m" release)"'
-        ' "$(release_hex "$m" archive_sha256)" "$(release_hex "$m" commit)"',
-        stdin=SIGNED["text"],
+        (*_VERIFY, "release_hex"),
+        f"RELEASE_KEYS=({_keyargs(case['trusted'])})\nm=$(cat)\n"
+        'verify_manifest "$m" || { echo FAIL >&2; exit 1; }\n'
+        'printf "%s %s %s %s" "$(release_tail_int "$RELEASE_FIELDS" release)"'
+        ' "$(release_tail_int "$RELEASE_FIELDS" security)"'
+        ' "$(release_hex "$RELEASE_FIELDS" archive_sha256)"'
+        ' "$(release_hex "$RELEASE_FIELDS" commit)"',
+        stdin=case["text"],
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == (
-        f"{SIGNED['manifest']['release']} {SIGNED['manifest']['archive_sha256']}"
-        f" {SIGNED['manifest']['commit']}"
+        f"{man['release']} {man['security']} {man['archive_sha256']} {man['commit']}"
     )
+
+
+def test_the_manifests_own_release_wins_over_one_in_next_keys() -> None:
+    """release and security sort after next_keys, so release_tail_int reads the manifest's own
+    last value, never a copy that a change of keys carries earlier in the text (the module reads
+    the top-level field the same way). Not reachable without the project's own key, but the two
+    readers must agree. commit and archive_sha256 sort before next_keys, so first match."""
+    fields = (
+        '{"archive_sha256":"' + "a" * 64 + '","commit":"' + "c" * 40 + '",'
+        '"release":999,"sig":"x"}],"release":7,"security":0}'
+    )
+    result = bash(
+        "install.sh",
+        ("release_tail_int", "release_hex"),
+        'f=$(cat)\nprintf "%s %s %s %s" "$(release_tail_int "$f" release)"'
+        ' "$(release_tail_int "$f" security)"'
+        ' "$(release_hex "$f" commit)" "$(release_hex "$f" archive_sha256)"',
+        stdin=fields,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"7 0 {'c' * 40} {'a' * 64}"
 
 
 def test_persist_release_keeps_the_signed_manifest(tmp_path: Path) -> None:
@@ -145,9 +177,11 @@ def test_release_keys_match_across_installsh_yaml_and_the_module() -> None:
     inside = line[line.index("(") + 1 : line.rindex(")")].strip()
     from_sh = [key.strip("\"'") for key in inside.split()] if inside else []
     cfg = yaml.safe_load((ROOT / "contracts" / "constants.yaml").read_text(encoding="utf-8"))
-    from_yaml = list(cfg.get("server_release_keys") or [])
+    from_yaml = next(
+        (c["value"] for c in cfg["constants"] if c["name"] == "server_release_keys"), []
+    )
     from_module = list(getattr(module_constants, "SERVER_RELEASE_KEYS", ()) or [])
-    assert from_sh == from_yaml == from_module
+    assert from_sh == list(from_yaml) == from_module
 
 
 # ---- usir-admin upgrade and bin/upgrade (ADR 0022, item 4) ------------------------
@@ -193,8 +227,8 @@ def _signed_from(
         (home / "signed-release.json").write_text(f'{{"release":{installed}}}\n', encoding="utf-8")
     return bash(
         "install.sh",
-        ("bootstrap_signed", "release_int", "release_hex"),
-        "RELEASE_KEYS=('key')\nverify_manifest() { return 0; }\n"
+        ("bootstrap_signed", "release_tail_int", "release_hex"),
+        "RELEASE_KEYS=('key')\nverify_manifest() { RELEASE_FIELDS=$1; return 0; }\n"
         f'bootstrap_signed "{rel}" "{home}"\n',
     )
 
@@ -284,7 +318,7 @@ def test_signed_bootstrap_installs_a_verified_local_release(tmp_path: Path) -> N
     home.mkdir()
     result = bash(
         "install.sh",
-        (*_VERIFY, "bootstrap_signed", "release_int", "release_hex"),
+        (*_VERIFY, "bootstrap_signed", "release_hex"),
         f'RELEASE_KEYS=(\'{pub}\')\nbootstrap_signed "{rel}" "{home}"\n',
     )
     assert result.returncode == 0, result.stderr

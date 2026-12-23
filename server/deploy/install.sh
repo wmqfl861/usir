@@ -151,6 +151,11 @@ RELEASE_KEYS=()
 RELEASE_CTX='usir:server-release:v1'
 RELEASE_KEYS_CTX='usir:server-release-keys:v1'
 
+# Set by verify_manifest to the manifest's own fields: its signed text with the next_keys
+# changes taken out, so release/security/commit/archive_sha256 are read from the authenticated
+# top level and never from a value a change of keys could carry. Read only after a 0 return.
+RELEASE_FIELDS=''
+
 # base64url without padding -> bytes on stdout (binary stays out of variables).
 release_unb64() {
   local s=${1//-/+}
@@ -191,32 +196,25 @@ release_verify_sig() {
   return $rc
 }
 
-# The signing input of a canonical one-line object whose last field is "sig": the text up
-# to the trailing ,"sig":"…"} with } put back. No trailing newline.
-release_signing_input() {
-  printf '%s}' "${1%,\"sig\":\"*}"
+# Cuts the signed one-line object $1 into the text its signature covers (RELEASE_SIGNED) and the
+# signature (RELEASE_SIG). The 86 characters of the signature are all that may stand behind the
+# signed text: anybody could put words of their own there, between a real text and its signature.
+release_split() {
+  [[ $1 =~ ^(\{.+),\"sig\":\"([A-Za-z0-9_-]{86})\"\}$ ]] || return 1
+  RELEASE_SIGNED="${BASH_REMATCH[1]}}"
+  RELEASE_SIG=${BASH_REMATCH[2]}
 }
 
-# The base64url value of the trailing "sig" field of object text $1.
-release_sig_value() {
-  local t=${1%\"\}}
-  printf '%s' "${t##*\"sig\":\"}"
-}
-
-# release_verified <object-text> <ctx> <key>... : 0 if the object carries that ctx and its
-# signature verifies under one of the keys.
+# release_verified <object-text> <key>... : 0 if the object's signature verifies under one of
+# the keys. What it is a signature of, the caller reads in RELEASE_SIGNED, not in the object.
 release_verified() {
-  local obj=$1 ctx=$2 dir sig key rc=1
-  case $obj in
-    *"\"ctx\":\"$ctx\""*) ;;
-    *) return 1 ;;
-  esac
-  shift 2
+  local dir key rc=1
+  release_split "$1" || return 1
+  shift
   dir=$(mktemp -d)
-  release_signing_input "$obj" >"$dir/in"
-  sig=$(release_sig_value "$obj")
+  printf '%s' "$RELEASE_SIGNED" >"$dir/in"
   for key in "$@"; do
-    if release_verify_sig "$dir/in" "$sig" "$key"; then
+    if release_verify_sig "$dir/in" "$RELEASE_SIG" "$key"; then
       rc=0
       break
     fi
@@ -229,21 +227,19 @@ release_verified() {
 # next_keys changes it carries) and every field is well formed. Agrees with the module's
 # reader on every test vector.
 verify_manifest() {
-  local m=${1%$'\n'} entries entry keys
-  case $m in
-    '{'*'}') ;;
-    *) return 1 ;;
-  esac
+  local m=${1%$'\n'} entries entry fields RELEASE_SIGNED RELEASE_SIG
+  local change="^\\{\"ctx\":\"$RELEASE_KEYS_CTX\",\"keys\":\\[\"([A-Za-z0-9_-]{43})\",\"([A-Za-z0-9_-]{43})\"\\][,}]"
   [[ $m != *$'\n'* ]] || return 1
   [ "${#m}" -le 65536 ] || return 1
-  case $m in
-    *'"sig":"'*) ;;
-    *) return 1 ;;
-  esac
+  release_split "$m" || return 1
   local -a current=("${RELEASE_KEYS[@]}")
   [ "${#current[@]}" -ge 1 ] || return 1
-  if [[ $m == *'"next_keys":['* ]]; then
-    entries=${m#*'"next_keys":['}
+  # The manifest without its changes of keys, where its own fields are looked up.
+  fields=$RELEASE_SIGNED
+  if [[ $fields == *'"next_keys":['* ]]; then
+    entries=${fields#*'"next_keys":['}
+    [[ $entries == *'],"release":'* ]] || return 1
+    fields=${fields%%'"next_keys":['*}'"release":'${entries#*'],"release":'}
     entries=${entries%%'],"release":'*}
     while [ -n "$entries" ]; do
       if [[ $entries == *'},{'* ]]; then
@@ -253,35 +249,40 @@ verify_manifest() {
         entry=$entries
         entries=''
       fi
-      if release_verified "$entry" "$RELEASE_KEYS_CTX" "${current[@]}"; then
-        keys=${entry#*'"keys":['}
-        keys=${keys%%']'*}
-        keys=${keys//\"/}
-        IFS=',' read -r -a current <<<"$keys" || :
+      # Signed, and a change of keys: not another text that was signed with the same key.
+      if release_verified "$entry" "${current[@]}" && [[ $RELEASE_SIGNED =~ $change ]]; then
+        current=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
       fi
     done
   fi
-  release_verified "$m" "$RELEASE_CTX" "${current[@]}" || return 1
-  [[ $m =~ \"release\":([0-9]{1,7})[,}] ]] || return 1
-  local rel=${BASH_REMATCH[1]}
-  { [ "$rel" -ge 1 ] && [ "$rel" -le 1000000 ]; } || return 1
-  [[ $m =~ \"security\":([0-9]{1,7})[,}] ]] || return 1
-  { [ "${BASH_REMATCH[1]}" -ge 0 ] && [ "${BASH_REMATCH[1]}" -le "$rel" ]; } || return 1
-  [[ $m =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
-  [[ $m =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
-  [[ $m =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
-  [[ $m =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
-  [[ $m =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  release_verified "$m" "${current[@]}" || return 1
+  [[ $fields == *"\"ctx\":\"$RELEASE_CTX\""* ]] || return 1
+  local rel sec
+  rel=$(release_tail_int "$fields" release)
+  { [ -n "$rel" ] && [ "$rel" -ge 1 ] && [ "$rel" -le 1000000 ]; } || return 1
+  sec=$(release_tail_int "$fields" security)
+  { [ -n "$sec" ] && [ "$sec" -ge 0 ] && [ "$sec" -le "$rel" ]; } || return 1
+  [[ $fields =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
+  [[ $fields =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
+  [[ $fields =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
+  [[ $fields =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  [[ $fields =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  # What the caller reads its fields from, now that they are all checked.
+  RELEASE_FIELDS=$fields
 }
 
-# The bare integer value of field $2 in verified manifest text $1 (use after verify_manifest).
-release_int() {
-  if [[ $1 =~ \"$2\":([0-9]+)[,}] ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
-}
-
-# The hex-string value of field $2 in verified manifest text $1.
+# The hex-string value of field $2 in verified manifest text $1. commit and archive_sha256 sort
+# before next_keys, so the first match is the manifest's own.
 release_hex() {
   if [[ $1 =~ \"$2\":\"([0-9a-f]+)\" ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
+# The integer value of the LAST "$2": in $1, for release and security: they sort after
+# next_keys, so the manifest's own value is the last one in the text, and a same-named field a
+# change of keys inside next_keys carries (earlier in the text) is never taken.
+release_tail_int() {
+  local tail=${1##*\"$2\":}
+  if [[ $tail =~ ^([0-9]{1,7})[,}] ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
 }
 
 # ---- Running from a downloaded install.sh: fetch the source first --------------
@@ -355,15 +356,18 @@ bootstrap_signed() {
   fi
   m=$(cat "$tmp/signed-release.json")
   verify_manifest "$m" || die "发布清单的签名核对不通过，没有安装"
-  release=$(release_int "$m" release)
+  # Read from verify_manifest's checked fields, not the whole object. release by its last match:
+  # it sorts after next_keys, so a change of keys there cannot shadow it. commit and
+  # archive_sha256 sort before next_keys, so release_hex's first match is the manifest's own.
+  release=$(release_tail_int "$RELEASE_FIELDS" release)
   # Never go back to a release older than the one already installed (ADR 0022, item 4). The
   # installed manifest was verified when it was written; here it is only read for its number.
   if [ -f "$home/signed-release.json" ]; then
-    installed=$(release_int "$(cat "$home/signed-release.json")" release)
+    installed=$(release_tail_int "$(cat "$home/signed-release.json")" release)
     [ -z "$installed" ] || [ "$release" -ge "$installed" ] ||
       die "装着的已经是第 $installed 版，不会退回更旧的第 $release 版"
   fi
-  want=$(release_hex "$m" archive_sha256)
+  want=$(release_hex "$RELEASE_FIELDS" archive_sha256)
   if [ -z "$from" ]; then
     url="https://github.com/$REPOSITORY/releases/download/server-v$release/usir-server-$release.tar.gz"
     curl -fsSL "$url" -o "$tmp/pkg.tar.gz" || die "取不到第 $release 版的代码包，原因见上面"
@@ -380,7 +384,7 @@ bootstrap_signed() {
   mkdir "$src"
   tar -xzf "$tmp/pkg.tar.gz" -C "$src" --strip-components=1 || die "代码包解不开"
   say "装的是签名核对过的第 $release 版"
-  USIR_SIGNED_MANIFEST=$tmp/signed-release.json USIR_SOURCE_REVISION=$(release_hex "$m" commit) \
+  USIR_SIGNED_MANIFEST=$tmp/signed-release.json USIR_SOURCE_REVISION=$(release_hex "$RELEASE_FIELDS" commit) \
     USIR_SOURCE_TMP=$tmp exec bash "$src/server/deploy/install.sh" "$@"
 }
 
@@ -1498,6 +1502,14 @@ renew_identity() {
   find "$HOME_DIR/data/caddy" -mindepth 1 -delete
 }
 
+# The address the daily update check (and bin/selfcheck) reads: the signed release manifest
+# once the project has release keys, the unsigned release.json before that (ADR 0022).
+update_url() {
+  local path=$RELEASE_FILE
+  [ "${#RELEASE_KEYS[@]}" -eq 0 ] || path=server/deploy/signed-release.json
+  printf 'https://raw.githubusercontent.com/%s/%s/%s' "$REPOSITORY" "$DEFAULT_REF" "$path"
+}
+
 write_server_yaml() {
   local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys
   local file=$HOME_DIR/config/server.yaml
@@ -1541,10 +1553,10 @@ write_server_yaml() {
   fi
   if [ "$UPDATE_CHECK" = yes ]; then
     updates="
-        # Once a day: is there a newer version? One GET, which says nothing about
-        # this server (install.sh --update-check no turns it off).
+        # Once a day: is there a newer version? One GET, which says nothing about this
+        # server (install.sh --update-check no turns it off).
         updates:
-          url: \"https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/$RELEASE_FILE\""
+          url: \"$(update_url)\""
     if [ -n "$OPERATOR_EMAIL" ]; then
       updates+="
           email: \"$OPERATOR_EMAIL\""
