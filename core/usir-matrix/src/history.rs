@@ -102,9 +102,12 @@ impl History {
         load_gaps(store, room).await
     }
 
-    /// Adds the gap of a sync whose timeline of `room` was limited. Beyond
-    /// [`MAX_GAPS`], the two oldest become one that spans both, with the
-    /// events between them that this device did get in a sync.
+    /// Adds the gap of a sync whose timeline of `room` was limited. After a
+    /// restart the syncs may go on from an earlier token again
+    /// ([`crate::syncs`]): it takes the place of one that goes back to the
+    /// same token, and of those that came later. Beyond [`MAX_GAPS`], the two
+    /// oldest become one that spans both, with the events between them that
+    /// this device did get in a sync.
     pub(crate) async fn add_gap(
         &self,
         store: &DynCryptoStore,
@@ -113,6 +116,9 @@ impl History {
     ) -> Result<(), CryptoStoreError> {
         let _one_at_a_time = self.gaps.lock().await;
         let mut gaps = load_gaps(store, room).await?;
+        if let Some(again) = gaps.iter().position(|known| known.to == gap.to) {
+            gaps.truncate(again);
+        }
         gaps.push(gap);
         if gaps.len() > MAX_GAPS {
             let oldest = gaps.remove(0);
@@ -475,6 +481,22 @@ mod tests {
             history.update_gap(&*store, room, &gap("p1", None), None).await.unwrap();
             assert_eq!(history.gaps(&*store, room).await.unwrap(), Vec::new());
             assert_eq!(store.get_custom_value(&gaps_key(room)).await.unwrap(), None);
+        });
+    }
+
+    #[test]
+    fn a_gap_covers_those_since_the_same_token() {
+        usir_testkit::block_on(async {
+            let store = MemoryStore::new().into_crypto_store();
+            let history = History::new(None);
+            let room = room_id!("!r:s");
+            for (from, to) in [("p1", "s1"), ("p2", "s2"), ("p3", "s3"), ("p4", "s2")] {
+                history.add_gap(&*store, room, gap(from, Some(to))).await.unwrap();
+            }
+            assert_eq!(
+                history.gaps(&*store, room).await.unwrap(),
+                vec![gap("p1", Some("s1")), gap("p4", Some("s2"))]
+            );
         });
     }
 

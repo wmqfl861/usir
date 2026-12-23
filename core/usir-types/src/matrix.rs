@@ -848,12 +848,29 @@ pub struct GapPage {
     pub left: Option<TimelineGap>,
 }
 
+/// How far the syncs of a device have come since it was opened
+/// ([`MatrixGateway::position`]). What is later is greater.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SyncPosition(u64);
+
+impl SyncPosition {
+    /// The one after the next sync that brings something, for the
+    /// implementations of [`MatrixGateway`].
+    #[must_use]
+    pub fn following(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
 /// What one sync brought.
 ///
 /// The items of a room come in the order in which things happened to the
 /// account there: what it still saw as a member ([`SyncItem::Gap`],
 /// [`SyncItem::State`], then [`SyncItem::Timeline`], and once more
 /// [`SyncItem::State`]), then the invite or the knock that followed.
+///
+/// An item can come twice, also in another sync
+/// ([`MatrixGateway::taken`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
@@ -883,9 +900,10 @@ pub enum SyncItem {
     /// The first sync after the account joined, and the first one of a new
     /// device, bring a gap that goes back to the beginning of the room.
     ///
-    /// No later sync brings the same gap again. Whoever keeps the messages
-    /// of the room keeps the gap as well, in its place before the first of
-    /// them that came after it, until it is filled.
+    /// Once it is taken ([`MatrixGateway::taken`]) no later sync brings the
+    /// same gap again. Whoever keeps the messages of the room keeps the gap as
+    /// well, in its place before the first of them that came after it, until
+    /// it is filled.
     Gap {
         /// The room.
         room_id: RoomId,
@@ -1111,9 +1129,14 @@ pub trait MatrixGateway: Send + Sync {
     /// it from, up to the event that did it. It has nothing of the rooms that
     /// the account left itself.
     ///
-    /// The server gives most of it only once, so whoever starts a sync waits
-    /// for its end: dropping its future loses what it was at. To have one end
-    /// early there is [`Self::interrupt_sync`].
+    /// What it brings counts as not here yet until somebody has stored it,
+    /// see [`Self::taken`].
+    ///
+    /// Whoever starts a sync waits for its end: when its future is dropped
+    /// while it is at the server's answer, what that has is missing until the
+    /// app starts again. To have one end early there is
+    /// [`Self::interrupt_sync`]. After a failure the next sync goes on where
+    /// this one was.
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
 
     /// Has a [`Self::sync_once`] end that still waits for the server: it
@@ -1124,6 +1147,42 @@ pub trait MatrixGateway: Send + Sync {
 
     /// The items of every later sync.
     fn subscribe(&self) -> BoxStream<'static, SyncItem>;
+
+    /// The end of what the syncs have brought since the device was opened,
+    /// for [`Self::taken`]. To be asked after a sync and before the next.
+    fn position(&self) -> SyncPosition {
+        SyncPosition::default()
+    }
+
+    /// Whoever uses what the syncs bring has stored all of it up to
+    /// `position`, or needs no more of it.
+    ///
+    /// Until then a restart goes back: once the device is opened again,
+    /// however the app ended before, the first sync brings what was not taken
+    /// once more, together with what has come since. So nothing gets lost on
+    /// the way from the server to where it is kept.
+    ///
+    /// It does not come as it did the first time. The server is asked for it
+    /// again: of many messages in a room it gives the last few, with a
+    /// [`SyncItem::Gap`] from where the syncs were taken up to, and of the
+    /// state what it is by then. Only the to-device messages, which it gives
+    /// once, are kept with the device. Some of it may have been stored
+    /// already, and comes all the same.
+    ///
+    /// A `position` that is not later than another one before changes
+    /// nothing. When this fails, more than that comes again after a restart,
+    /// until a later call succeeds.
+    async fn taken(&self, position: SyncPosition) -> Result<()> {
+        let _ = position;
+        Err(UsirError::unsupported("taken"))
+    }
+
+    /// Gives `items`, which a sync has brought, to every subscriber once more:
+    /// for whoever takes the place of a subscriber that had not stored them.
+    /// To be called between two syncs.
+    fn repeat(&self, items: &[SyncItem]) {
+        let _ = items;
+    }
 
     /// Creates a room with this account as its creator.
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId>;

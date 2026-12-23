@@ -334,7 +334,7 @@ impl MatrixHarness for SynapseHarness {
         self.logged_in(&login).await
     }
 
-    async fn restart(&self, account: TestAccount) -> TestAccount {
+    async fn reopen(&self, account: TestAccount) -> TestAccount {
         let session = account.matrix.session().expect("session");
         let (dir, key) = self.store_of(&account);
         drop(account);
