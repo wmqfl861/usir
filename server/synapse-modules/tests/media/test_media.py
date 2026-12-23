@@ -12,16 +12,24 @@ from urllib.parse import quote
 
 import pytest
 from synapse.api.errors import Codes
+from synapse.logging.context import (
+    SENTINEL_CONTEXT,
+    LoggingContext,
+    current_context,
+    make_deferred_yieldable,
+)
 from synapse.module_api import NOT_SPAM
 from synapse.module_api.errors import SynapseError
+from twisted.internet.defer import Deferred
 from wp2_fakes import CLIENT, Server, start_server
 
 from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
-from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.common.testing import FakeRequest, resolve, started
 from usir_synapse.community import events as ev
 from usir_synapse.media import Media
+from usir_synapse.media.claims import _UserLocks
 from usir_synapse.media.store import Usage
 
 DAY = 1000
@@ -374,6 +382,28 @@ def test_only_who_may_post_there_declares(community: Community) -> None:
     c.tokens[f"@dan:{HS1}"] = c.server.api.login("dan")
     refused = c.refused(f"@dan:{HS1}", c.reserve(f"@dan:{HS1}"), 10)
     assert refused.errcode == "USIR_MEDIA_NOT_ALLOWED"  # not a member
+
+
+def test_declarations_that_waited_go_on_in_their_own_log_context() -> None:
+    """Otherwise the lines that Synapse logs from then on do not say to which request
+    they belong."""
+    locks, database = _UserLocks(), [Deferred[None](), Deferred[None]()]
+    went_on: list[bool] = []
+
+    async def request(number: int) -> None:
+        async def declares() -> None:
+            await make_deferred_yieldable(database[number])
+
+        with LoggingContext(name=str(number), server_name=HS1) as own:
+            await locks.run(BOB, declares)
+            went_on.append(current_context() is own)
+
+    requests = [started(request(number)) for number in range(2)]
+    for number, stored in enumerate(database):
+        stored.callback(None)
+        assert requests[number].called
+        assert went_on == [True] * (number + 1)
+        assert current_context() is SENTINEL_CONTEXT
 
 
 def test_uploads_must_match_their_declaration(community: Community, tmp_path: Path) -> None:

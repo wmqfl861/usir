@@ -442,6 +442,48 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
     assert [devices(member, owner), devices(owner, member)] == known
 
 
+def test_removed_channels_go_on_both_servers_and_the_others_stay(stamp: str) -> None:
+    """The user of hs2 is in one of the two channels and never took the invitation to the
+    other: hs2 does not know what kind of room that is, so hs1 has to take it back."""
+    owner, space_id, channels = community(stamp)
+    member = HS2.login(f"player{stamp}")
+    join_everything(member, space_id, channels)
+    before = owner.content(space_id, CHANNELS)
+    more = [
+        {"key": key, "name": key, "kind": "chat", "order": 3 + n}
+        for n, key in enumerate(("games", "music"))
+    ]
+    listing = {**before, "channels": [*before["channels"], *more]}
+    assert owner.put_state(space_id, CHANNELS, "", listing)[0] == 200
+    known = owner.channels(space_id, count=5, timeout_s=SETTLE_S)
+    games, music = known["games"], known["music"]
+    join_invited(member, [games])
+    wait_for("the invitation", lambda: music in invitations(member) or None, SETTLE_S)
+    wait_for("the owner in the channel", lambda: games in owner.joined_rooms() or None)
+    mxc = post_file(owner, space_id, games, "games", b"g" * 700).mxc
+    wait_for("hs2 to have the message", lambda: "file.bin" in bodies(member, games) or None)
+
+    assert owner.put_state(space_id, CHANNELS, "", before)[0] == 200
+    removed = time.monotonic()
+    for user in (owner, member):
+        silent = f"{user.server.service} to take no more messages"
+        wait_for(silent, lambda u=user: u.send_text(games, "?")[0] == 403 or None, SETTLE_S)
+        took(f"{user.server.service} took no more messages, after the removal", removed)
+    wait_for("hs1 to delete the channels", lambda: held(HS1, [games, music]) == 0, SETTLE_S)
+    took("hs1 deleted the 2 channels, after the removal", removed)
+    wait_for("hs2 to delete its copy", lambda: held(HS2, [games]) == 0, SETTLE_S)
+    took("hs2 deleted its copy, after the removal", removed)
+    wait_for("the invitation to go", lambda: music not in invitations(member), SETTLE_S)
+    # Long before its 90 days are over.
+    wait_for("hs1 to free the file", lambda: not downloadable(owner, mxc), SETTLE_S)
+    took("hs1 deleted the file, after the removal", removed)
+    wait_for("hs1 to give the quota back", lambda: account_bytes(owner) == 0)
+    assert member.joined_rooms() == {space_id, *channels.values()}
+    message = f"still here{stamp}"
+    send(member, channels["general"], message)
+    wait_for("the message on hs1", lambda: message in bodies(owner, channels["general"]))
+
+
 def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:
     """Two communities on hs1 that hs2 cannot hear the end of: hs2 is down while they
     are dissolved, and the only user of hs2 in the second one, which takes people by

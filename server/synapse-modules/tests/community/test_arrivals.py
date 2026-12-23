@@ -248,6 +248,24 @@ def test_a_channel_that_fills_gives_way_to_a_removal() -> None:
     )
 
 
+def test_a_join_that_broke_off_is_not_taken_for_one_that_was_made() -> None:
+    """Nothing would look at the next join of the user there, which is their own."""
+    server = start_server()
+    space_id, _ = with_members(server, 0)
+    broken: list[tuple[str, str]] = []
+
+    def breaks(_sender: str, target: str, room_id: str, change: str) -> bool:
+        if change != "join" or broken:
+            return False
+        broken.append((room_id, target))
+        return True
+
+    member_join(server, space_id, "dan")
+    server.api.membership_failures.append((breaks, RuntimeError("a fault")))
+    resolve(server.community.reconciler.run(space_id))
+    assert not server.community.reconciler.made_join(*broken[0])
+
+
 @pytest.mark.parametrize("ends", ["channel", "community"])
 def test_nobody_is_let_into_what_is_gone(ends: str) -> None:
     server = start_server()
