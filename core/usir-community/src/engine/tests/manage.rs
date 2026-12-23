@@ -999,6 +999,41 @@ async fn an_invitation_is_taken_back() {
     assert_eq!(membership_in(&c.owner, &c.space, &dave).await, Some(Membership::Leave));
 }
 
+/// Another server hears of an invitation taken back, not of a ban.
+#[tokio::test]
+async fn a_ban_ends_the_invitation_on_another_server() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    for (name, declines) in [("dave", false), ("erin", true)] {
+        let invited = c.member(name).await;
+        c.server.make_remote_applicant(&invited.id);
+        c.owner.invite(&c.space, &invited.id).await.unwrap();
+        for device in [&owner, &invited] {
+            device.settle().await;
+        }
+        assert_eq!(invited.view(&c).state, CommunityState::Invited);
+        if declines {
+            // The owner's phone does not know yet.
+            invited.engine.leave(&c.space).await.unwrap();
+        }
+        owner.engine.ban(&c.space, &invited.id, Some("骚扰")).await.unwrap();
+        invited.settle().await;
+        assert_eq!(invited.engine.view(&c.space), None);
+        let there = membership_in(&c.owner, &c.space, &invited.id).await;
+        assert_eq!(there, Some(Membership::Ban));
+    }
+
+    // Without the network nothing is done by halves.
+    let frank = c.member("frank").await;
+    c.owner.invite(&c.space, &frank.id).await.unwrap();
+    owner.settle().await;
+    knobs.kicks_to_fail.store(1, Ordering::SeqCst);
+    let failed = owner.engine.ban(&c.space, &frank.id, None).await.unwrap_err();
+    assert_eq!(failed.kind, ErrorKind::Network);
+    let there = membership_in(&c.owner, &c.space, &frank.id).await;
+    assert_eq!(there, Some(Membership::Invite));
+}
+
 #[tokio::test]
 async fn applicants_and_strangers_can_be_banned_and_bans_lifted() {
     let c = Community::new("approval").await;

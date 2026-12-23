@@ -825,6 +825,15 @@ pub trait MatrixGateway: Send + Sync {
 
     /// The content of a state event as of the last sync; `None` if there is
     /// none.
+    ///
+    /// Of a room that the account is invited to or knocked on, it is what
+    /// came along, once the sync with the invite or the knock is in: the
+    /// name, the picture, the topic, the join rule, the encryption, the
+    /// markers of communities, channels and direct chats
+    /// (`org.usir.community`, `org.usir.channel`, `org.usir.dm`), and the
+    /// member event of the account itself. This stripped state is not
+    /// signed, see [`Self::room_creator`]. Of any other state there is `None`
+    /// until the account is in the room.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
 
     /// One event of `room`, asked of the server and decrypted on this

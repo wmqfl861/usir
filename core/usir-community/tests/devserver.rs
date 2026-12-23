@@ -44,7 +44,7 @@ use usir_community::{
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
-use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevServer, FAKES_ENV};
+use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevLogin, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
@@ -121,6 +121,18 @@ impl World {
             .login()
             .await
             .expect("development login; is the development environment up (tools/dev/env.sh up)?");
+        self.new_device(server, login).await
+    }
+
+    /// Another device of the account of `device`, which starts with nothing.
+    async fn another_device(&self, device: &Device) -> Device {
+        let localpart = device.id.localpart().expect("an account");
+        let login = device.server.login_as(localpart).await;
+        self.new_device(&device.server, login.expect("log in on another device"))
+            .await
+    }
+
+    async fn new_device(&self, server: &DevServer, login: DevLogin) -> Device {
         let stores = self.stores();
         let matrix = open(server, &stores).await;
         self.log_in(
@@ -789,9 +801,6 @@ fn members_on_both_servers_join_an_open_community() {
     });
 }
 
-/// What the owner and the admins change is confirmed by the community's
-/// server and reaches the members on both servers; what they may not do
-/// the servers refuse, also past the app.
 /// A sync gives only the latest few events of a room. What changed before
 /// them reaches a phone that was away all the same (#423).
 #[test]
@@ -824,6 +833,9 @@ fn a_member_who_was_away_catches_up_with_the_space() {
     });
 }
 
+/// What the owner and the admins change is confirmed by the community's
+/// server and reaches the members on both servers; what they may not do
+/// the servers refuse, also past the app.
 #[test]
 fn the_owner_and_the_admins_manage_a_community() {
     usir_testkit::block_on(async {
@@ -1359,6 +1371,104 @@ fn applications_are_turned_down_and_may_be_made_again() {
             .await;
         assert_eq!(view.state, CommunityState::Banned { by_operator: false });
         assert_eq!(view.reason.as_deref(), Some("发广告"));
+    });
+}
+
+/// Where the account stands with a community that it is not in shows on every
+/// device of it, with what the community says of itself: that somebody
+/// applied on another device, or that the account was invited. The end of an
+/// invitation, also by a ban, takes the community off the list again. A
+/// phone that logs in later and starts with nothing finds the communities
+/// of the account and what still stands: no application that was turned
+/// down, though only the community's server told the applicant's devices so.
+#[test]
+fn every_device_shows_where_the_account_stands() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let name = "几台设备都看得到的社群";
+        let (community, _) = approval_community(&world, &owner, name).await;
+        let space = community.space_id.clone();
+        let shows = |view: &CommunityView, state: CommunityState| {
+            assert_eq!(view.name, name);
+            assert_eq!(view.join_mode, Some(JoinMode::Approval));
+            assert_eq!((&view.community, view.state), (&community, state));
+            assert_eq!((view.channels.len(), view.actions.len()), (0, 0));
+        };
+
+        for server in [&world.first, &world.second] {
+            let invited = |view: &CommunityView| view.state == CommunityState::Invited;
+            let phone = world.device(server).await;
+            let tablet = world.another_device(&phone).await;
+            owner.matrix.invite(&space, &phone.id).await.expect("invite");
+            let later = world.another_device(&phone).await;
+            for device in [&phone, &tablet, &later] {
+                let view = device.until(&space, "the invitation", invited).await;
+                shows(&view, CommunityState::Invited);
+            }
+            tablet.engine.leave(&space).await.expect("decline");
+            for device in [&phone, &tablet, &later] {
+                let gone = async || device.engine.view(&space).is_none();
+                device.until_true("the end of the invitation", gone).await;
+            }
+        }
+
+        // The other server has nobody in the space, so no ban reaches it.
+        let phone = world.device(&world.second).await;
+        owner.matrix.invite(&space, &phone.id).await.expect("invite");
+        phone
+            .until(&space, "the invitation", |v| v.state == CommunityState::Invited)
+            .await;
+        let listed = async || {
+            let members = owner.engine.members(&space).expect("followed");
+            members.iter().any(|m| m.invited)
+        };
+        owner.until_true("the one invited", listed).await;
+        owner.engine.ban(&space, &phone.id, None).await.expect("ban");
+        let gone = async || phone.engine.view(&space).is_none();
+        phone.until_true("the end of the invitation", gone).await;
+
+        // Nor does it hear that an application was turned down.
+        let phone = world.device(&world.second).await;
+        phone.engine.apply(community.clone(), None).await.expect("apply");
+        owner.until(&space, "the application", |v| v.applications == 1).await;
+        let reason = Some("名额满了");
+        owner.engine.reject(&space, &phone.id, reason).await.expect("reject");
+        let refused = |view: &CommunityView| view.state == CommunityState::Rejected;
+        let view = phone.until(&space, "the refusal", refused).await;
+        assert_eq!(view.reason.as_deref(), reason);
+        let later = world.another_device(&phone).await;
+        later.step().await;
+        assert_eq!(later.engine.view(&space), None);
+        // Taking the application back there changed nothing here.
+        phone.step().await;
+        phone.until(&space, "the refusal", refused).await;
+        owner.until(&space, "no application", |v| v.applications == 0).await;
+
+        // The user applies on the phone, and both devices go in with the
+        // approval.
+        let applied = |view: &CommunityView| view.state == CommunityState::Applied && !view.name.is_empty();
+        let phone = world.device(&world.second).await;
+        phone.cross_sign().await;
+        let tablet = world.another_device(&phone).await;
+        phone
+            .engine
+            .apply(community.clone(), Some("想一起读书"))
+            .await
+            .expect("apply");
+        for device in [&tablet, &phone] {
+            let view = device.until(&space, "the application", applied).await;
+            shows(&view, CommunityState::Applied);
+        }
+        owner.until(&space, "the application", |v| v.applications == 1).await;
+        let sent = owner.engine.approve(&space, &phone.id, &()).await.expect("approve");
+        assert!(sent.stopped.is_none(), "{sent:?}");
+        for device in [&tablet, &phone] {
+            device.until(&space, "the channels", settled(device)).await;
+        }
+        let later = world.another_device(&phone).await;
+        later.until(&space, "the channels", settled(&later)).await;
     });
 }
 
