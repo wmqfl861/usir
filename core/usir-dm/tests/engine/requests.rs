@@ -407,12 +407,12 @@ fn malformed_requests_are_dropped() {
         json!({ "v": 1, "room_id": room, "note": long }),
         json!({ "v": 1, "room_id": room, "source": { "server_name": "hs2" } }),
     ] {
-        world.send_to_devices(&alice, &bob.user, content.clone());
+        world.send_to_devices(&alice, &bob.user, events::REQUEST, content.clone());
         world.sync(&bob);
         assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new(), "{content}");
     }
     let newer = json!({ "v": 2, "room_id": room, "note": "x".repeat(500), "colour": "red" });
-    world.send_to_devices(&alice, &bob.user, newer);
+    world.send_to_devices(&alice, &bob.user, events::REQUEST, newer);
     world.sync(&bob);
     assert_eq!(bob.chats().len(), 1);
 }

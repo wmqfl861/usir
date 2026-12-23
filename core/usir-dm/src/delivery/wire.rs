@@ -427,10 +427,11 @@ mod tests {
     #[test]
     fn content_that_nests_too_deep_is_no_message() {
         // One level is the content itself.
-        for (levels, taken) in [(15, true), (16, false), (125, false)] {
+        let cases = [(15, true), (16, false), (125, false)];
+        for (inner, (levels, taken)) in [0, 1].into_iter().flat_map(|inner| cases.map(|case| (inner, case))) {
             let mut nested = json!(1);
             for level in 0..levels {
-                nested = if level % 2 == 0 {
+                nested = if level % 2 == inner {
                     json!([nested])
                 } else {
                     json!({ "x": nested })

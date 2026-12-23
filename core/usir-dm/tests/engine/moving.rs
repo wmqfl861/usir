@@ -9,7 +9,7 @@ use usir_types::ConversationId;
 use usir_types::matrix::MatrixGateway;
 
 use crate::network::Call;
-use crate::world::{World, said, start, talking};
+use crate::world::{World, room_of, said, start, talking};
 
 #[test]
 fn a_request_that_was_withdrawn_meanwhile_is_gone_after_the_first_sync() {
@@ -45,9 +45,14 @@ fn a_chat_that_was_left_meanwhile_is_over_and_keeps_its_messages() {
     world.delete(&bob, &chat).unwrap();
     let mut bob = world.replace_phone(bob, backup, &[&alice]);
     assert_eq!(bob.state(&chat), Some(ChatState::Active), "as in the backup");
-    // It is not over before the first sync, however often the app opens.
+    // It is not over before the first sync, however often the app opens, nor
+    // while the phone cannot tell.
     world.restart(&mut bob);
     assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    bob.network.set_unreadable(true);
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    bob.network.set_unreadable(false);
     world.sync(&bob);
     assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft));
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
@@ -70,6 +75,31 @@ fn an_invitation_that_was_withdrawn_meanwhile_is_forgotten() {
     let bob = world.replace_phone(bob, backup, &[]);
     world.sync(&bob);
     assert_eq!(world.kept(&bob, "invite/"), Vec::<String>::new());
+}
+
+#[test]
+fn a_replaced_request_that_was_withdrawn_meanwhile_is_forgotten() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let alice = world.device("alice");
+    let [first, second] = [(); 2].map(|()| {
+        let room = world.invite(&alice, &bob.user);
+        world.send_request(&alice, &bob.user, &room, "Hello");
+        world.sync(&bob);
+        room
+    });
+    assert_eq!(bob.chats().len(), 1);
+    assert_eq!(world.kept(&bob, "leaving/"), [format!("leaving/{first}")]);
+    let backup = bob.disk.copy();
+    let peer = bob.user.clone();
+    world.call(async move { alice.kick(&first, &peer, None).await.unwrap() });
+    let bob = world.replace_phone(bob, backup, &[]);
+    world.sync(&bob);
+    assert_eq!(world.kept(&bob, "leaving/"), Vec::<String>::new());
+    let [chat] = &bob.chats()[..] else {
+        panic!("the newer request is there still");
+    };
+    assert_eq!(room_of(&chat.id), second);
 }
 
 #[test]

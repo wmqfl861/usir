@@ -330,9 +330,6 @@ impl Core {
             Task::SendRequest(id.clone()),
             Task::WriteRecord(id.clone()),
             Task::Accept(id.clone()),
-            Task::Post(id.clone()),
-            Task::SendReceipt(id.clone()),
-            Task::SendPolicy(id.clone()),
         ] {
             self.tasks.cancel(&task);
         }

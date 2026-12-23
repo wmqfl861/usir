@@ -273,4 +273,41 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn numbers_that_the_schemas_exclude_are_refused() {
+        let policy = json!({ "never_server": true, "hide_ip": false, "clock": MAX_CLOCK });
+        let request = json!({ "v": 1, "room_id": "!1:s", "policy": policy });
+        assert!(Request::from_content(&request).is_ok());
+        let mut message = policy;
+        for (key, value) in [("v", json!(1)), ("room_id", json!("!1:s")), ("have", json!(MAX_CLOCK))] {
+            message[key] = value;
+        }
+        assert!(PolicyMessage::from_content(&message).is_ok());
+
+        for clock in [-1, MAX_CLOCK + 1] {
+            let mut other = request.clone();
+            other["policy"]["clock"] = json!(clock);
+            assert!(
+                Request::from_content(&other).is_err(),
+                "a request with the clock {clock}"
+            );
+            for key in ["clock", "have"] {
+                let mut other = message.clone();
+                other[key] = json!(clock);
+                assert!(PolicyMessage::from_content(&other).is_err(), "{key}: {clock}");
+            }
+        }
+        message["v"] = json!(0);
+        assert!(PolicyMessage::from_content(&message).is_err());
+    }
+
+    #[test]
+    fn a_change_is_later_than_every_earlier_one() {
+        let at = Timestamp::from_millis;
+        assert_eq!(clock_after(at(5), at(9)), at(9));
+        assert_eq!(clock_after(at(5), at(5)), at(6));
+        assert_eq!(clock_after(at(5), at(3)), at(6));
+        assert_eq!(clock_after(at(MAX_CLOCK), at(9)), at(MAX_CLOCK), "as far as JSON goes");
+    }
 }

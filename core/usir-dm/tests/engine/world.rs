@@ -26,7 +26,7 @@ use usir_testkit::platform::{ManualConnectivity, SeededRng};
 use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
-use usir_types::matrix::{DeviceTarget, MatrixGateway, Session};
+use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
 use usir_types::{
     Archive, Clock, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result, RoomId,
     UserId,
@@ -526,10 +526,16 @@ impl World {
             source: None,
             policy: None,
         };
-        self.send_to_devices(from, to, request.to_content());
+        self.send_to_devices(from, to, events::REQUEST, request.to_content());
     }
 
-    pub fn send_to_devices(&mut self, from: &Arc<FakeMatrixClient>, to: &UserId, content: Value) {
+    pub fn send_to_devices(
+        &mut self,
+        from: &Arc<FakeMatrixClient>,
+        to: &UserId,
+        event_type: &'static str,
+        content: Value,
+    ) {
         let signed_by = self.master_key(to);
         let (from, to) = (from.clone(), to.clone());
         self.call(async move {
@@ -541,8 +547,26 @@ impl World {
                     device_id: device.device_id,
                 })
                 .collect();
-            let sent = from.send_to_device(events::REQUEST, &targets, &signed_by, content);
+            let sent = from.send_to_device(event_type, &targets, &signed_by, content);
             sent.await.unwrap();
+        });
+    }
+
+    /// `from` writes into the room of `chat`, for `to`.
+    pub fn write(
+        &mut self,
+        from: &Arc<FakeMatrixClient>,
+        chat: &ConversationId,
+        to: &UserId,
+        event_type: &'static str,
+        content: Value,
+    ) {
+        let master_key = self.master_key(to);
+        let (from, room, peer) = (from.clone(), room_of(chat), to.clone());
+        self.call(async move {
+            let rule = KeyRule::Direct { peer, master_key };
+            from.set_key_rule(&room, rule).await.unwrap();
+            from.send_message(&room, event_type, content).await.unwrap()
         });
     }
 

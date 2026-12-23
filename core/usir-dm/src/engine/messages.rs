@@ -158,11 +158,7 @@ impl Core {
 
     /// Notes `mutations` for the next time that something is saved.
     fn write(&mut self, id: &ConversationId, mutations: impl IntoIterator<Item = Mutation>) {
-        let writes = self.writes.entry(id.clone()).or_default();
-        for mutation in mutations {
-            writes.retain(|earlier| !replaces(&mutation, earlier));
-            writes.push(mutation);
-        }
+        self.writes.entry(id.clone()).or_default().extend(mutations);
     }
 
     /// Brings every delivery in line with its chat and with the time, and
@@ -380,18 +376,11 @@ impl Core {
         self.syncs += 1;
         let now = self.now();
         for (peer, strangers) in &mut self.strangers {
-            let find = Task::FindPhones(peer.clone());
             for stranger in strangers {
-                match stranger.looks {
-                    // The one that was under way does not count.
-                    Looks::One if self.syncs <= stranger.since + 1 => {}
-                    Looks::One => {
-                        stranger.looks = Looks::OneAndSync;
-                        self.tasks.schedule(find.clone(), now);
-                    }
-                    // Unless it was given up.
-                    Looks::None | Looks::OneAndSync => self.tasks.ensure(find.clone(), now),
-                    Looks::Two => {}
+                // The sync that was under way when it came does not count.
+                if stranger.looks == Looks::One && self.syncs > stranger.since + 1 {
+                    stranger.looks = Looks::OneAndSync;
+                    self.tasks.schedule(Task::FindPhones(peer.clone()), now);
                 }
             }
         }
@@ -443,8 +432,8 @@ impl Core {
 
     /// The unread messages of a chat, those that wait to be saved included.
     async fn unread(&self, id: &ConversationId) -> Result<u32> {
-        let mut writes = self.writes.get(id).into_iter().flatten();
-        let waiting = writes.find_map(|mutation| match mutation {
+        let mut latest = self.writes.get(id).into_iter().flatten().rev();
+        let waiting = latest.find_map(|mutation| match mutation {
             Mutation::SetUnread { count, .. } => Some(*count),
             _ => None,
         });
@@ -465,8 +454,7 @@ impl Core {
     /// fetched because it was no use the first time.
     pub async fn on_message(&mut self, event: &RoomEvent, again: bool) {
         let id = Chat::id_of(&event.room_id);
-        let of_peer = |chat: &Chat| chat.peer == event.sender && event.state_key.is_none();
-        let Some(chat) = self.chats.get(&id).filter(|chat| of_peer(chat)) else {
+        let Some(chat) = self.chats.get(&id).filter(|chat| chat.peer == event.sender) else {
             return;
         };
         if self.blocks.contains_key(&chat.peer) {
@@ -750,8 +738,7 @@ impl Core {
         // An older version is one that the peer went back to: it learns from
         // the answer that a later one is known.
         let outdated = chat.peer_policy.as_ref().is_some_and(|known| known.clock > told.clock);
-        let settled = |other: &mut Told| other.by == phone || other.policy.clock <= told.clock;
-        if chat.told.take_if(settled).is_some() {
+        if chat.told.take_if(|other| other.policy.clock <= told.clock).is_some() {
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
         if !outdated && chat.peer_policy.as_ref() != Some(&told) {
@@ -866,25 +853,4 @@ fn settings_in(note: &ToDeviceEvent) -> Option<PolicyMessage> {
     is_policy
         .then(|| PolicyMessage::from_content(&note.content).ok())
         .flatten()
-}
-
-/// Whether `later` leaves nothing of `earlier`.
-fn replaces(later: &Mutation, earlier: &Mutation) -> bool {
-    match (later, earlier) {
-        (
-            Mutation::SetRecord { module, key, .. },
-            Mutation::SetRecord {
-                module: earlier_module,
-                key: earlier_key,
-                ..
-            },
-        ) => (module, key) == (earlier_module, earlier_key),
-        (
-            Mutation::SetUnread { conversation, .. },
-            Mutation::SetUnread {
-                conversation: earlier, ..
-            },
-        ) => conversation == earlier,
-        _ => false,
-    }
 }

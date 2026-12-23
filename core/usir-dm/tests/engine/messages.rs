@@ -6,13 +6,16 @@ use std::time::Duration;
 
 use serde_json::json;
 use usir_dm::codes;
-use usir_dm::delivery::{MAX_CONTENT_LEN, OutgoingState};
+use usir_dm::delivery::{Delivery, MAX_CONTENT_LEN, OutgoingState, RECORD_MODULE};
+use usir_dm::engine::{ChatState, HIDE_IP};
 use usir_testkit::matrix::TIMELINE_LIMIT;
+use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
-use usir_types::{Clock, ConversationId, ErrorKind, MessageId, UsirError};
+use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem};
+use usir_types::{Archive, Clock, ConversationId, ErrorKind, EventId, MessageId, UsirError};
 
 use crate::network::{Call, Fault};
-use crate::world::{World, said, start, talking, text, through_server, waiting};
+use crate::world::{Phone, World, room_of, said, start, talking, text, through_server, waiting};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -203,6 +206,12 @@ fn more_messages_than_a_sync_gives_arrive_in_the_end() {
 
 #[test]
 fn what_the_server_deleted_comes_again_once_the_peer_is_there() {
+    for writes in [true, false] {
+        deleted_by_the_server(writes);
+    }
+}
+
+fn deleted_by_the_server(writes: bool) {
     let (mut world, mut alice, bob, chat) = talking();
     let id = world.send(&alice, &chat, "Hello").unwrap();
     world.pass(3 * DAY);
@@ -220,11 +229,18 @@ fn what_the_server_deleted_comes_again_once_the_peer_is_there() {
     world.sync(&bob);
     bob.network.expire_messages(false);
     assert_eq!(world.messages(&bob, &chat), []);
-    world.send(&bob, &chat, "I am back").unwrap();
+    // Anything that his phone sends tells that it is there.
+    let bodies: &[&str] = if writes { &["Hello", "I am back"] } else { &["Hello"] };
+    if writes {
+        world.send(&bob, &chat, "I am back").unwrap();
+    } else {
+        world.set_default(&bob, HIDE_IP, true);
+        world.run();
+    }
     world.sync_all(&[&alice, &bob]);
-    let expected = said(&[("alice", "Hello"), ("bob", "I am back")]);
     for phone in [&alice, &bob] {
-        assert_eq!(world.messages(phone, &chat), expected);
+        let messages = world.messages(phone, &chat).into_iter();
+        assert_eq!(messages.map(|(_, body)| body).collect::<Vec<_>>(), bodies);
     }
     let status = world.outgoing(&alice, &chat, &id);
     assert_eq!(status, through_server(OutgoingState::Delivered));
@@ -274,14 +290,58 @@ fn a_message_that_never_opens_is_forgotten_with_the_servers_copy() {
     let expected = said(&[("alice", "Hello"), ("bob", "Are you there?")]);
     assert_eq!(world.messages(&bob, &chat), expected);
 
-    // The server may delete a message earlier than it says.
+    // The server may delete a message earlier than it says, or not give it
+    // to this account.
     bob.network.hold_keys();
-    world.send(&alice, &chat, "Still there?").unwrap();
-    world.sync(&bob);
     let gone = UsirError::not_found("no such event");
-    bob.network.fault(Call::Event, Fault::Refused(gone));
-    world.pass(MINUTE);
+    let refused = UsirError::new(ErrorKind::Forbidden, client_codes::M_FORBIDDEN, "no");
+    for (error, times) in [(gone, 1), (refused, 5)] {
+        world.send(&alice, &chat, "Still there?").unwrap();
+        world.sync(&bob);
+        assert_eq!(world.kept(&bob, "later/").len(), 1);
+        for _ in 0..times {
+            bob.network.fault(Call::Event, Fault::Refused(error.clone()));
+        }
+        world.pass(5 * MINUTE);
+        assert_eq!(world.kept(&bob, "later/"), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_message_is_not_asked_for_once_the_server_deleted_it() {
+    let (mut world, alice, mut bob, chat) = talking();
+    bob.network.hold_keys();
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    world.close(&mut bob);
+    world.pass(4 * DAY);
+    world.open(&mut bob);
+    assert!(!bob.network.take_calls().contains(&Call::Event));
     assert_eq!(world.kept(&bob, "later/"), Vec::<String>::new());
+}
+
+#[test]
+fn only_so_many_messages_wait_for_their_keys() {
+    let (mut world, alice, bob, chat) = talking();
+    // The server makes them up. Each is the first to go when there are too
+    // many.
+    for n in (0..210).rev() {
+        bob.network.make_up(&SyncItem::Timeline(RoomEvent {
+            event_id: EventId::new(format!("${n:03}")),
+            room_id: room_of(&chat),
+            sender: alice.user.clone(),
+            origin_server_ts: world.clock.now(),
+            event_type: "m.room.encrypted".to_owned(),
+            state_key: None,
+            content: json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
+            encryption: EventEncryption::UnableToDecrypt,
+        }));
+    }
+    world.run();
+    assert_eq!(world.kept(&bob, "later/").len(), 200);
+    bob.network.take_calls();
+    world.pass(Duration::from_secs(5));
+    assert_eq!(bob.network.take_calls(), [Call::Event; 200]);
 }
 
 #[test]
@@ -297,6 +357,103 @@ fn a_receipt_waits_for_the_network_and_outlives_the_app() {
     world.sync(&alice);
     let status = world.outgoing(&alice, &chat, &id);
     assert_eq!(status, through_server(OutgoingState::Delivered));
+}
+
+#[test]
+fn messages_that_come_while_the_disk_is_full_are_kept_once_there_is_room() {
+    let (mut world, alice, bob, chat) = talking();
+    // The first one comes twice.
+    bob.network.fault(Call::SendMessage, Fault::AnswerLost);
+    for body in ["one", "two"] {
+        world.send(&bob, &chat, body).unwrap();
+    }
+    world.pass(MINUTE);
+    alice.disk.set_full(true);
+    world.sync(&alice);
+    assert_eq!(world.messages(&alice, &chat), []);
+    alice.disk.set_full(false);
+    world.pass(MINUTE);
+    let both = said(&[("bob", "one"), ("bob", "two")]);
+    assert_eq!(world.messages(&alice, &chat), both);
+    assert_eq!(world.unread(&alice, &chat), 2);
+    world.sync(&bob);
+    for message in world.archived(&bob, &chat) {
+        let status = world.outgoing(&bob, &chat, &message.id);
+        assert_eq!(status, through_server(OutgoingState::Delivered));
+    }
+}
+
+#[test]
+fn a_message_that_the_user_sends_right_after_the_disk_was_full_outlives_the_app() {
+    let (mut world, mut alice, bob, chat) = talking();
+    world.send(&bob, &chat, "one").unwrap();
+    alice.disk.set_full(true);
+    world.sync(&alice);
+    alice.disk.set_full(false);
+    alice.network.hold(Call::SendMessage);
+    let id = world.send(&alice, &chat, "two").unwrap();
+    world.restart(&mut alice);
+    world.sync_all(&[&alice, &bob]);
+    let status = world.outgoing(&alice, &chat, &id);
+    assert_eq!(status, through_server(OutgoingState::Delivered));
+    let both = said(&[("bob", "one"), ("alice", "two")]);
+    for phone in [&alice, &bob] {
+        assert_eq!(world.messages(phone, &chat), both);
+    }
+}
+
+#[test]
+fn a_chat_whose_delivery_cannot_be_read_goes_on_with_a_new_one() {
+    let (mut world, mut alice, bob, chat) = talking();
+    world.send(&alice, &chat, "one").unwrap();
+    world.sync_all(&[&bob, &alice]);
+    let (disk, damaged) = (
+        alice.disk.clone(),
+        Mutation::SetRecord {
+            module: RECORD_MODULE.to_owned(),
+            key: Delivery::record_key(&chat),
+            value: Some(b"damaged".to_vec()),
+        },
+    );
+    world.call(async move { disk.commit(vec![damaged]).await }).unwrap();
+    world.restart(&mut alice);
+    let id = world.send(&alice, &chat, "two").unwrap();
+    world.sync_all(&[&bob, &alice]);
+    assert_eq!(
+        world.outgoing(&alice, &chat, &id),
+        through_server(OutgoingState::Delivered)
+    );
+    let both = said(&[("alice", "one"), ("alice", "two")]);
+    assert_eq!(world.messages(&bob, &chat), both);
+}
+
+#[test]
+fn the_numbers_go_on_when_the_peer_comes_back() {
+    let (mut world, mut alice, bob, chat) = talking();
+    let last = |alice: &Phone| {
+        let posted = alice.network.take_in_rooms().pop().expect("a message");
+        (
+            posted["org.usir.dm"]["epoch"].clone(),
+            posted["org.usir.dm"]["seq"].clone(),
+        )
+    };
+    world.send(&alice, &chat, "one").unwrap();
+    let (epoch, first) = last(&alice);
+    world.delete(&bob, &chat).unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
+    world.restart(&mut alice);
+    // Another client can do this.
+    let (hers, his, room, peer) = (alice.client(), bob.client(), room_of(&chat), bob.user.clone());
+    world.call(async move {
+        hers.invite(&room, &peer).await.unwrap();
+        his.join(&room).await.unwrap();
+    });
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
+    world.send(&alice, &chat, "two").unwrap();
+    assert_eq!(first, 1);
+    assert_eq!(last(&alice), (epoch, json!(2)));
 }
 
 #[test]
@@ -345,6 +502,29 @@ fn a_message_that_comes_with_the_answer_to_the_request_shows() {
 }
 
 #[test]
+fn a_message_tells_that_the_peer_accepted() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    // It knows his already, from a setting that it told.
+    world.set_default(&alice, HIDE_IP, true);
+    world.sync(&bob);
+    world.accept(&bob, &chat).unwrap();
+    // Alice's phone cannot read who is in the room when the answer comes.
+    alice.network.set_unreadable(true);
+    world.sync(&alice);
+    world.send(&bob, &chat, "one").unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+    alice.network.set_unreadable(false);
+    world.send(&bob, &chat, "two").unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
+    let both = said(&[("bob", "one"), ("bob", "two")]);
+    assert_eq!(world.messages(&alice, &chat), both);
+}
+
+#[test]
 fn deleting_a_chat_leaves_nothing_of_its_messages() {
     let (mut world, alice, bob, chat) = talking();
     world.send(&bob, &chat, "Hello").unwrap();
@@ -360,9 +540,16 @@ fn deleting_a_chat_leaves_nothing_of_its_messages() {
     for kind in ["delivery/", "out/", "in/"] {
         assert!(kept.iter().any(|key| key.starts_with(kind)), "{kind} in {kept:?}");
     }
-    world.delete(&alice, &chat).unwrap();
-    world.pass(HOUR);
+    // One more comes while nothing can be written.
+    alice.network.bring_keys();
+    world.send(&bob, &chat, "Do not go").unwrap();
+    alice.disk.set_full(true);
+    world.sync(&alice);
+    assert!(world.delete(&alice, &chat).is_err());
+    alice.disk.set_full(false);
+    world.pass(5 * DAY);
     assert_eq!(world.kept(&alice, ""), [format!("known/{}", bob.user)]);
+    assert_eq!(world.messages(&alice, &chat), []);
 }
 
 #[test]

@@ -12,7 +12,6 @@ use futures::channel::mpsc;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
-use usir_types::error::codes::M_FORBIDDEN;
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::{Session, codes as matrix_codes};
 use usir_types::{
@@ -295,11 +294,7 @@ impl Core {
     /// Removes what the delivery of a deleted chat kept.
     async fn forget_delivery(&self, id: &ConversationId) -> Result<Vec<Mutation>> {
         let mut keys = vec![Delivery::record_key(id)];
-        for prefix in [
-            format!("out/{id}/"),
-            format!("in/{id}/"),
-            format!("{LATER_PREFIX}{id}/"),
-        ] {
+        for prefix in [format!("out/{id}/"), format!("in/{id}/")] {
             let records = self.deps.archive.records(RECORD_MODULE, &prefix).await?;
             keys.extend(records.into_iter().map(|(key, _)| key));
         }
@@ -341,9 +336,7 @@ impl Core {
         } else {
             Ok(())
         };
-        if ready.is_ok() {
-            self.align();
-        }
+        self.align();
         let mut changed = self.unsaved.clone();
         let saved = match ready {
             Ok(()) => self.save().await,
@@ -671,7 +664,7 @@ impl Core {
             (_, Failed::Again | Failed::GivenUp) => {}
         }
         if let Task::Post(id) | Task::SendReceipt(id) | Task::SendPolicy(id) = &run.task {
-            self.on_refusal(id, error).await;
+            self.on_refusal(id, error);
         }
     }
 
@@ -691,7 +684,7 @@ impl Core {
     }
 
     /// Looks into why something did not go to the peer of a chat.
-    async fn on_refusal(&mut self, id: &ConversationId, error: &UsirError) {
+    fn on_refusal(&mut self, id: &ConversationId, error: &UsirError) {
         let Some(chat) = self.chats.get(id) else {
             return;
         };
@@ -699,8 +692,6 @@ impl Core {
         match error.code.as_str() {
             matrix_codes::PEER_KEY_CHANGED => self.tasks.schedule(Task::CheckPeer(peer), now),
             codes::PEER_UNAVAILABLE => self.tasks.schedule(Task::FindPhones(peer), now),
-            // Maybe one of the two is not in the room any more.
-            M_FORBIDDEN => self.refresh(id).await,
             _ => {}
         }
     }

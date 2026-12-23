@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{ChatSettings, HIDE_IP, NEVER_SERVER};
-use usir_dm::events::{POLICY, Policy, Request};
+use usir_dm::events::{POLICY, Policy, REQUEST, Request};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{SyncItem, ToDeviceEvent};
@@ -80,6 +80,7 @@ fn a_default_holds_for_the_chats_without_a_choice_of_their_own() {
     let (mut alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
     let (with_bob, with_carol) = (world.chat(&alice, &bob), world.chat(&alice, &carol));
     world.set_never_server(&alice, &with_carol, Some(false)).unwrap();
+    world.restart(&mut alice);
     world.set_default(&alice, NEVER_SERVER, true);
     world.set_default(&alice, HIDE_IP, true);
     let of = |choice, on| ChatSettings {
@@ -108,6 +109,30 @@ fn a_default_holds_for_the_chats_without_a_choice_of_their_own() {
     let chat = world.chat(&bob, &dave);
     assert!(settings(&bob, &chat).never_server_on);
     assert_eq!(settings(&dave, &chat).peer_never_server, Some(true));
+}
+
+#[test]
+fn while_the_defaults_cannot_be_read_nothing_goes_through_the_server_and_no_chat_starts() {
+    let (mut world, alice, bob, chat) = talking();
+    let carol = world.phone("carol");
+    alice.disk.lose_settings(true);
+    world.set_default(&alice, NEVER_SERVER, true);
+    alice.network.take_calls();
+    let id = world.send(&alice, &chat, "Hello").unwrap();
+    assert!(world.start(&alice, start(&carol.user)).is_err());
+    let calls = alice.network.take_calls();
+    assert!(!calls.contains(&Call::SendMessage) && !calls.contains(&Call::SendToDevice));
+    assert_eq!(world.outgoing(&alice, &chat, &id), waiting());
+
+    // The phone tries again by itself.
+    alice.disk.lose_settings(false);
+    world.pass(Duration::from_secs(60));
+    assert!(settings(&alice, &chat).never_server_on);
+    assert!(!has_posted(&alice));
+    world.sync(&bob);
+    assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));
+    let with_carol = world.request(&alice, &carol);
+    assert_eq!(settings(&carol, &with_carol).peer_never_server, Some(true));
 }
 
 #[test]
@@ -159,11 +184,15 @@ fn a_message_that_has_not_begun_stays_off_the_server_when_a_setting_changes() {
     assert_eq!(status, through_server(OutgoingState::Pending));
     assert_eq!(world.outgoing(&alice, &chat, &next), waiting());
 
-    // One that is on its way ends as it does, and the next one waits.
+    // One that is on its way ends as it does, once, and the next one waits.
     world.set_never_server(&bob, &chat, None).unwrap();
     let gate = alice.network.hold(Call::SendMessage);
     world.sync(&alice);
-    world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    alice.network.take_calls();
+    for choice in [Some(true), None, Some(true)] {
+        world.set_never_server(&alice, &chat, choice).unwrap();
+    }
+    assert!(!has_posted(&alice));
     gate.open();
     world.run();
     let status = world.outgoing(&alice, &chat, &tried);
@@ -248,9 +277,9 @@ fn a_change_before_the_answer_to_the_request_counts() {
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.request(&alice, &bob);
     world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    bob.network.take_calls();
     world.set_never_server(&bob, &chat, Some(true)).unwrap();
     world.set_never_server(&bob, &chat, Some(false)).unwrap();
-    bob.network.take_calls();
     world.sync(&bob);
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));
     assert_eq!(bob.network.take_calls(), [], "Bob has not answered the request");
@@ -302,27 +331,38 @@ fn a_new_phone_is_told_what_the_old_one_never_saw() {
 
 #[test]
 fn a_request_that_comes_again_brings_the_settings_of_now() {
-    let mut world = World::new();
-    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let chat = world.request(&alice, &bob);
-    // As her phone sends it to a new phone of his, which already has the
-    // chat when it comes from a backup.
-    let again = Request {
-        room_id: room_of(&chat),
-        note: Some("Hello again".to_owned()),
-        source: None,
-        policy: Some(Policy {
-            never_server: true,
-            hide_ip: true,
-            clock: world.clock.now().saturating_add(HOUR),
-        }),
-    };
-    let before = bob.view(&chat).unwrap();
-    world.send_to_devices(&alice.client(), &bob.user, again.to_content());
-    world.sync(&bob);
-    let after = bob.view(&chat).unwrap();
-    assert_eq!(after.settings.peer_never_server, Some(true));
-    assert_eq!(after.request, before.request, "nothing else changes");
+    for (accepted, blocked) in [(false, false), (true, false), (true, true)] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.request(&alice, &bob);
+        if accepted {
+            world.accept(&bob, &chat).unwrap();
+            world.sync_all(&[&alice, &bob]);
+        }
+        if blocked {
+            world.block(&bob, &alice.user).unwrap();
+        }
+        // As her phone sends it to a new phone of his, which already has the
+        // chat when it comes from a backup, or as her new phone does whose
+        // backup is from before his answer.
+        let again = Request {
+            room_id: room_of(&chat),
+            note: Some("Hello again".to_owned()),
+            source: None,
+            policy: Some(Policy {
+                never_server: true,
+                hide_ip: true,
+                clock: world.clock.now().saturating_add(HOUR),
+            }),
+        };
+        let before = bob.view(&chat).unwrap();
+        world.send_to_devices(&alice.client(), &bob.user, REQUEST, again.to_content());
+        world.sync(&bob);
+        let after = bob.view(&chat).unwrap();
+        assert_eq!(after.settings.peer_never_server, Some(true), "{accepted} {blocked}");
+        assert_eq!(after.request, before.request, "nothing else changes");
+        assert_eq!(after.state, before.state);
+    }
 }
 
 #[test]
@@ -399,6 +439,25 @@ fn a_phone_with_an_older_backup_takes_up_the_settings_again() {
     // ones, although their clock was behind.
     assert_eq!(settings(&alice, &chat).peer_never_server, Some(true));
     assert_eq!(settings(&bob, &chat).peer_never_server, Some(false));
+}
+
+#[test]
+fn a_phone_that_tells_older_settings_hears_that_there_are_later_ones() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_online(&alice, false);
+    world.set_never_server(&alice, &chat, Some(true)).unwrap();
+    // The backup has still to tell them.
+    let backup = alice.disk.copy();
+    world.set_online(&alice, true);
+    world.pass(HOUR);
+    world.set_never_server(&alice, &chat, None).unwrap();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(settings(&bob, &chat).peer_never_server, Some(false));
+    // Nothing tells Bob's phone of the new one before that.
+    let alice = world.replace_phone(alice, backup, &[]);
+    assert!(settings(&alice, &chat).never_server_on);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(settings(&bob, &chat).peer_never_server, Some(true));
 }
 
 #[test]

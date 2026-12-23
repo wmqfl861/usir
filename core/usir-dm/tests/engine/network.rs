@@ -29,8 +29,8 @@ use usir_types::matrix::{
     ToDeviceReport,
 };
 use usir_types::{
-    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, EventId, IdentityProvider, MasterKey, MatrixGateway,
-    MessageId, Result, RoomId, UserId, UsirError,
+    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
+    MatrixGateway, MessageId, Result, RoomId, UserId, UsirError,
 };
 
 /// The calls of the engine that ask the server.
@@ -114,9 +114,9 @@ impl Mail {
                 self.expired.insert(event.event_id);
                 return None;
             }
-            if self.locked {
-                self.without_key.insert(event.event_id.clone());
-            }
+        }
+        if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
+            self.without_key.insert(event.event_id.clone());
         }
         Some(SyncItem::Timeline(self.open(event)))
     }
@@ -150,6 +150,8 @@ pub struct Network {
     matrix: Arc<FakeMatrixClient>,
     identity: Arc<FakeIdentity>,
     online: AtomicBool,
+    /// The device cannot read what it stored about rooms.
+    unreadable: AtomicBool,
     faults: Mutex<BTreeMap<Call, VecDeque<Fault>>>,
     calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
@@ -179,6 +181,7 @@ impl Network {
             matrix,
             identity,
             online: AtomicBool::new(true),
+            unreadable: AtomicBool::new(false),
             faults: Mutex::default(),
             calls: Mutex::default(),
             listeners: Mutex::default(),
@@ -253,6 +256,11 @@ impl Network {
     /// `syncs` of its syncs are over.
     pub fn list_late(&self, device: DeviceKey, syncs: usize) {
         lock(&self.unlisted).insert(device, syncs);
+    }
+
+    /// Whether the device cannot read what it stored about rooms.
+    pub fn set_unreadable(&self, unreadable: bool) {
+        self.unreadable.store(unreadable, Ordering::Relaxed);
     }
 
     fn learn_rooms(&self, items: &[SyncItem]) {
@@ -393,17 +401,20 @@ impl MatrixGateway for Network {
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
-        let mut devices = self.pass(Call::Devices, self.matrix.devices(user)).await?;
-        let (logged_out, unlisted) = (lock(&self.logged_out), lock(&self.unlisted));
-        devices.retain(|device| {
-            let target = DeviceTarget {
-                user_id: device.user_id.clone(),
-                device_id: device.device_id.clone(),
-            };
-            let is_late = device.key.as_ref().is_some_and(|key| unlisted.contains_key(key));
-            !logged_out.contains(&target) && !is_late
-        });
-        Ok(devices)
+        let list = async {
+            let mut devices = self.matrix.devices(user).await?;
+            let (logged_out, unlisted) = (lock(&self.logged_out), lock(&self.unlisted));
+            devices.retain(|device| {
+                let target = DeviceTarget {
+                    user_id: device.user_id.clone(),
+                    device_id: device.device_id.clone(),
+                };
+                let is_late = device.key.as_ref().is_some_and(|key| unlisted.contains_key(key));
+                !logged_out.contains(&target) && !is_late
+            });
+            Ok(devices)
+        };
+        self.pass(Call::Devices, list).await
     }
 
     async fn send_to_device(
@@ -479,6 +490,13 @@ impl MatrixGateway for Network {
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        if self.unreadable.load(Ordering::Relaxed) {
+            return Err(UsirError::new(
+                ErrorKind::Internal,
+                "TEST_STORE",
+                "the store cannot be read",
+            ));
+        }
         self.require_known(room)?;
         self.matrix.members(room).await
     }
@@ -641,6 +659,8 @@ fn unused<T>() -> Result<T> {
 pub struct Disk {
     archive: MemoryArchive,
     full: AtomicBool,
+    /// The settings cannot be read.
+    settings_lost: AtomicBool,
     /// Everything that was written.
     commits: Mutex<Vec<Vec<Mutation>>>,
 }
@@ -659,6 +679,11 @@ impl Disk {
     /// From now on nothing can be written, or it can again.
     pub fn set_full(&self, full: bool) {
         self.full.store(full, Ordering::Relaxed);
+    }
+
+    /// Whether the settings of the app cannot be read.
+    pub fn lose_settings(&self, lost: bool) {
+        self.settings_lost.store(lost, Ordering::Relaxed);
     }
 }
 
@@ -698,6 +723,9 @@ impl Archive for Disk {
     }
 
     async fn setting(&self, key: &str) -> Result<Option<Value>> {
+        if self.settings_lost.load(Ordering::Relaxed) {
+            return Err(UsirError::internal("the archive cannot be read"));
+        }
         self.archive.setting(key).await
     }
 
