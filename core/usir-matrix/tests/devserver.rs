@@ -47,7 +47,7 @@ use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
 use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoverySecret};
-use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, codes};
+use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, TimelineGap, codes};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
     UsirError, canonical_json,
@@ -194,6 +194,15 @@ impl MatrixHarness for SynapseHarness {
             .await
             .expect("a second verification by Google");
         ReauthCredential::new(credential)
+    }
+
+    async fn delete_room(&self, member: &TestAccount, room: &RoomId) {
+        let token = member.matrix.session().expect("session").access_token;
+        self.server.delete_room(room, &token).await.expect("delete the room");
+    }
+
+    async fn refused_gap(&self) -> TimelineGap {
+        TimelineGap::new(r#"{"from":"nonsense","to":null}"#)
     }
 
     async fn new_device(&self, account: &TestAccount) -> TestAccount {

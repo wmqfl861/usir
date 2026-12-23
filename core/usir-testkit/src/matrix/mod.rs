@@ -27,9 +27,11 @@
 //! the invite.
 //!
 //! A sync gives the latest [`TIMELINE_LIMIT`] events of each room, as
-//! Synapse does for the real client. The state changes before those come as
-//! [`SyncItem::State`], the messages before those do not come at all (fetch
-//! them by ID). A room that is new to the device comes with its state.
+//! Synapse does for the real client. What comes before those is a gap
+//! ([`SyncItem::Gap`]), of which the state changes come as
+//! [`SyncItem::State`]. A room that is new to the device comes with its state
+//! and a gap for everything before the account joined or, on a new device,
+//! before the device logged in.
 //!
 //! Key recipient rules ([`KeyRule`]) hold as in the real client: a message
 //! in an encrypted room is readable only on the devices its sender's rule
@@ -44,8 +46,10 @@
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
 //! its own, keep the room keys from a member, replace an account's
-//! cross-signing identity and devices, change or delete account data. It
-//! also delivers unencrypted to-device messages
+//! cross-signing identity and devices, change or delete account data, take no
+//! gap any more. It deletes a room without a word, as a server does when a
+//! community is dissolved ([`FakeMatrix::delete_room`]). It also delivers
+//! unencrypted to-device messages
 //! ([`FakeMatrix::send_plain_to_device`]), as from an account without
 //! device keys; clients take them only for the types in
 //! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted. And it
@@ -81,10 +85,12 @@
 //!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
-//! environment), media, earlier messages in the sync of a member who just
-//! joined or of a new device (fetch them by ID), key bundles that arrive
-//! after joining, push. The first sync of a new device gives the invites and
-//! knocks of its account and the state of its rooms, but no account data.
+//! environment), media, earlier messages in the timeline of a member who just
+//! joined or of a new device (they are all in the gap), what happened between
+//! leaving a room and joining it again since the last sync (not even in a
+//! gap), key bundles that arrive after joining, push. The first sync of a new
+//! device gives the invites and knocks of its account and the state of its
+//! rooms, but no account data.
 
 pub mod conformance;
 mod secrets;
@@ -107,9 +113,9 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
-    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
-    is_plain_to_device_type, target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
+    RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, ToDeviceReport,
+    check_encryptable, codes as matrix_codes, is_plain_to_device_type, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId,
@@ -224,6 +230,11 @@ struct Server {
     /// Test control: accounts that are not told when a knock of theirs is
     /// refused.
     remote_applicants: BTreeSet<UserId>,
+    /// Test control: the rooms that the server has deleted.
+    deleted_rooms: BTreeSet<RoomId>,
+    /// Test control: how often the server stopped taking the gaps it gave
+    /// out.
+    gaps_refused: u64,
 }
 
 #[derive(Default)]
@@ -287,7 +298,7 @@ struct Device {
     /// a key backup restore needs one.
     synced: bool,
     /// The rooms its account was in at the device's last sync, whose state
-    /// the device has.
+    /// the device has, and those deleted since that it does not know of yet.
     followed: BTreeSet<RoomId>,
     /// The messages its syncs left out of each room's timeline, until a
     /// history invite goes back through them.
@@ -588,6 +599,30 @@ fn is_membership_of(event: &RoomEvent, user: &UserId) -> bool {
     event.event_type == "m.room.member" && event.state_key.as_deref() == Some(user.as_str())
 }
 
+/// Events that a sync left out of a room's timeline, by their positions.
+struct Gap {
+    /// [`Server::gaps_refused`] when the server gave it out.
+    refused: u64,
+    first: usize,
+    /// One past the last event.
+    end: usize,
+}
+
+impl Gap {
+    fn to_text(&self) -> TimelineGap {
+        TimelineGap::new(json!([self.refused, self.first, self.end]).to_string())
+    }
+
+    fn from_text(text: &TimelineGap) -> Option<Self> {
+        let [refused, first, end] = serde_json::from_str::<Vec<u64>>(text.as_str()).ok()?.try_into().ok()?;
+        Some(Self {
+            refused,
+            first: usize::try_from(first).ok()?,
+            end: usize::try_from(end).ok()?,
+        })
+    }
+}
+
 impl Device {
     fn key(&self) -> DeviceKey {
         DeviceKey::new(base64_unpadded(&self.public_key))
@@ -678,13 +713,22 @@ impl Server {
     }
 
     fn room(&self, room: &RoomId) -> Result<&Room> {
-        self.rooms.get(room).ok_or_else(|| not_found(format!("no room {room}")))
+        self.rooms.get(room).ok_or_else(|| self.no_room(room))
     }
 
     fn room_mut(&mut self, room: &RoomId) -> Result<&mut Room> {
-        self.rooms
-            .get_mut(room)
-            .ok_or_else(|| not_found(format!("no room {room}")))
+        let missing = self.no_room(room);
+        self.rooms.get_mut(room).ok_or(missing)
+    }
+
+    /// Why there is no `room`. Synapse does not tell a room that it has
+    /// deleted from one that the account is not in.
+    fn no_room(&self, room: &RoomId) -> UsirError {
+        if self.deleted_rooms.contains(room) {
+            forbidden(format!("not in {room}"))
+        } else {
+            not_found(format!("no room {room}"))
+        }
     }
 
     fn membership(&self, room: &RoomId, user: &UserId) -> Result<Option<Membership>> {
@@ -1054,10 +1098,9 @@ impl Server {
     }
 
     /// What a sync gives `me`: what came for the device since its last one,
-    /// but of each room's timeline only the latest events, with the state
-    /// before them ([`Room::section`]) ahead of everything else. The
-    /// messages left out are a gap. An invite or a knock comes only while it
-    /// is open.
+    /// but of each room's timeline only the latest events, with the gap and
+    /// the state before them ([`Room::section`]) ahead of everything else. An
+    /// invite or a knock comes only while it is open.
     fn take_sync(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
         let (user, _) = me;
         let joined: BTreeSet<RoomId> = self
@@ -1066,12 +1109,14 @@ impl Server {
             .filter(|(_, room)| room.members.get(user) == Some(&Membership::Join))
             .map(|(room_id, _)| room_id.clone())
             .collect();
+        let deleted = self.deleted_rooms.clone();
         let Some(device) = self.device_mut(me) else {
             return Vec::new();
         };
         device.synced = true;
         let mut inbox = std::mem::take(&mut device.inbox);
         let followed = std::mem::replace(&mut device.followed, joined.clone());
+        device.followed.extend(followed.intersection(&deleted).cloned());
         // The sync asks for the identities of the members it shows before it
         // gives out their messages.
         for member in self.fellow_members(&joined) {
@@ -1106,7 +1151,23 @@ impl Server {
         for room_id in rooms {
             let timeline = timelines.get(room_id).map_or(&[][..], Vec::as_slice);
             let room = &self.rooms[room_id];
-            let (state, before) = room.section(timeline, entered.contains(room_id).then_some(user));
+            let entered = entered.contains(room_id).then_some(user);
+            let (state, before) = room.section(timeline, entered);
+            let missing = Gap {
+                refused: self.gaps_refused,
+                first: if entered.is_some() {
+                    0
+                } else {
+                    before.first().copied().unwrap_or(usize::MAX)
+                },
+                end: timeline.get(before.len()).copied().unwrap_or(room.timeline.len()),
+            };
+            if missing.first < missing.end {
+                items.push(SyncItem::Gap {
+                    room_id: room_id.clone(),
+                    gap: missing.to_text(),
+                });
+            }
             let events = state.into_iter().map(|position| room.event_for(room_id, position, me));
             items.extend(events.map(SyncItem::State));
             let ids = before.iter().map(|&position| room.timeline[position].event_id.clone());
@@ -1137,6 +1198,20 @@ impl Server {
             }
         }
         items
+    }
+
+    /// The rooms that `me` still has the account in although the server has
+    /// deleted them. From now on it has them as left.
+    fn gone_rooms(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
+        let deleted = self.deleted_rooms.clone();
+        let Some(device) = self.device_mut(me) else {
+            return Vec::new();
+        };
+        let (gone, followed) = std::mem::take(&mut device.followed)
+            .into_iter()
+            .partition::<BTreeSet<_>, _>(|room| deleted.contains(room));
+        device.followed = followed;
+        gone.into_iter().map(|room_id| SyncItem::Gone { room_id }).collect()
     }
 
     /// The accounts that are in or invited to an encrypted room of `rooms`.
@@ -1456,6 +1531,8 @@ impl FakeMatrix {
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
+                deleted_rooms: BTreeSet::new(),
+                gaps_refused: 0,
             })),
         }
     }
@@ -1494,6 +1571,7 @@ impl FakeMatrix {
                 key_rules: HashMap::new(),
                 alerted: HashSet::new(),
                 pending_reset: None,
+                room_list: RoomListCheck::default(),
             })),
         }
     }
@@ -1516,6 +1594,27 @@ impl FakeMatrix {
         let mut server = self.lock();
         server.account(user)?;
         server.set_membership(room, user, user, Membership::Join)
+    }
+
+    /// Test control: the server deletes `room` with everyone in it and tells
+    /// nobody, as it does with the rooms of a dissolved community. A device
+    /// that had the account there learns of it from [`SyncItem::Gone`].
+    pub fn delete_room(&self, room: &RoomId) -> Result<()> {
+        let mut server = self.lock();
+        server.room(room)?;
+        server.rooms.remove(room);
+        server.deleted_rooms.insert(room.clone());
+        let accounts = server.accounts.values_mut();
+        for device in accounts.flat_map(|account| account.devices.values_mut()) {
+            device.inbox.retain(|item| room_of(item) != Some(room));
+        }
+        Ok(())
+    }
+
+    /// Test control: the server does not take the gaps that it gave out so
+    /// far any more ([`matrix_codes::GAP_REFUSED`]).
+    pub fn refuse_gaps(&self) {
+        self.lock().gaps_refused += 1;
     }
 
     /// Test control: `user` is like an account of another server that has
@@ -1801,6 +1900,7 @@ struct ClientState {
     alerted: HashSet<KeyRuleAlert>,
     /// The new cross-signing keys that the server has not taken yet.
     pending_reset: Option<PendingReset>,
+    room_list: RoomListCheck,
 }
 
 /// New cross-signing keys of a reset, as the real client keeps them in
@@ -1906,6 +2006,12 @@ impl MatrixGateway for FakeMatrixClient {
             }
         }
         let mut state = self.lock();
+        let now = server.clock.now();
+        let compared = state.room_list.is_due(now);
+        if compared {
+            items.extend(server.gone_rooms(&me));
+        }
+        state.room_list.synced(now, compared);
         // In a direct chat only the events of both sides reach the caller.
         items.retain(|item| match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => match state.key_rules.get(&event.room_id) {
@@ -2146,6 +2252,43 @@ impl MatrixGateway for FakeMatrixClient {
         }
         server.room_mut(room)?.note_seen(event, &holder);
         Ok(found)
+    }
+
+    async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        let rule = self.lock().key_rules.get(room).cloned();
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        if server.membership(room, &me.0)?.is_none() {
+            return Err(not_found(format!("{room} is not known to {}", me.0)));
+        }
+        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
+        if gap.refused != server.gaps_refused {
+            return Err(UsirError::new(
+                ErrorKind::NotFound,
+                matrix_codes::GAP_REFUSED,
+                "the server does not take the gap any more",
+            ));
+        }
+        // As Synapse, which counts events that it then leaves out because
+        // the account may not see them.
+        let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
+        let asked = server.room(room)?;
+        let seen: Vec<usize> = (first..gap.end)
+            .filter(|position| asked.visible_to(&me.0, *position))
+            .collect();
+        let mut events: Vec<RoomEvent> = seen
+            .iter()
+            .map(|position| asked.event_for(room, *position, &me))
+            .collect();
+        for event in &mut events {
+            server.name_sender(&me, event);
+            server.room_mut(room)?.note_seen(&event.event_id, &me);
+        }
+        if let Some(KeyRule::Direct { peer, .. }) = rule {
+            events.retain(|event| event.sender == me.0 || event.sender == peer);
+        }
+        let left = (gap.first < first).then(|| Gap { end: first, ..gap }.to_text());
+        Ok(GapPage { events, left })
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
@@ -2742,6 +2885,20 @@ impl CryptoGateway for FakeMatrixClient {
     }
 }
 
+/// The room an item of a sync is about; `None` for a to-device message.
+fn room_of(item: &SyncItem) -> Option<&RoomId> {
+    match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => Some(&event.room_id),
+        SyncItem::Invited { room_id, .. }
+        | SyncItem::Knocked { room_id }
+        | SyncItem::Gap { room_id, .. }
+        | SyncItem::Gone { room_id }
+        | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
+        SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
+        SyncItem::ToDevice(_) => None,
+    }
+}
+
 /// The room an alert is about.
 fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
     match alert {
@@ -2933,6 +3090,20 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .forge_message(room, &target(claimed), "m.room.message", content)
             .expect("an encrypted room")
+    }
+
+    async fn delete_room(&self, _member: &conformance::TestAccount, room: &RoomId) {
+        self.server.delete_room(room).expect("the room exists");
+    }
+
+    async fn refused_gap(&self) -> TimelineGap {
+        let refused = u64::MAX;
+        Gap {
+            refused,
+            first: 0,
+            end: 1,
+        }
+        .to_text()
     }
 
     async fn new_reauth_account(&self) -> conformance::TestAccount {
