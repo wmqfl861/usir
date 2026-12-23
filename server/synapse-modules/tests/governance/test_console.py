@@ -168,6 +168,18 @@ def test_other_origins_are_only_ever_added_to_connect_src() -> None:
     }
 
 
+def test_a_reported_file_can_be_shown_from_memory_and_never_run() -> None:
+    """The page makes a blob: address of it. A script, frame or object from there would act
+    with the operator's session."""
+    policy = directives(CSP)
+    assert {name for name, sources in policy.items() if "blob:" in sources.split()} == {
+        "img-src",
+        "media-src",
+    }
+    assert policy["default-src"] == "'none'"
+    assert not {"frame-src", "child-src", "object-src", "worker-src"} & set(policy)
+
+
 def test_the_official_servers_pages_may_call_the_directory(build: Path) -> None:
     """Only with the assertion key: the pages call the directory's admin API."""
     key = "ZGlyZWN0b3J5IGFzc2VydGlvbiBrZXkgZm9yIHRlc3Q="  # 32 bytes

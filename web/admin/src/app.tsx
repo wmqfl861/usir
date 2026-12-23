@@ -215,7 +215,12 @@ function Page({
         {hasDirectory === null && <p class="state">{DIRECTORY_TEXT.checking}</p>}
         {hasDirectory === false && <p>{DIRECTORY_TEXT.noDirectory}</p>}
         {hasDirectory === true && (
-          <DirectoryPage page={page} directory={directory} onSessionEnded={onSessionEnded} />
+          <DirectoryPage
+            page={page}
+            directory={directory}
+            api={api}
+            onSessionEnded={onSessionEnded}
+          />
         )}
       </section>
     );

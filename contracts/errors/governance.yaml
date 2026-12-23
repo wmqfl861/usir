@@ -29,6 +29,9 @@ errors:
   - code: USIR_GOVERNANCE_NOT_LOCAL
     http: 409
     doc: 对象不在本服务器上：只能处理本服务器的账号、建在本服务器上的社群和本服务器的文件，别处的要屏蔽或举报给对方
+  - code: USIR_GOVERNANCE_MEDIA_NOT_HELD
+    http: 404
+    doc: 别的服务器的文件，本服务器没有它的副本；要看它，得让本服务器向那台服务器取
   - code: USIR_GOVERNANCE_IS_LOCAL
     http: 409
     doc: 社群建在本服务器上，不能屏蔽，要用关闭社群
