@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/conversation.dart';
+import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../shell/navigation.dart';
+import '../../shell/system_services.dart';
+import '../../shell/user_action.dart';
 import '../common/common.dart';
+import 'action_problem.dart';
+import 'attach_panel.dart';
+import 'chosen_file.dart';
 import 'composer.dart';
 import 'conversation_host.dart';
 import 'emoji_panel.dart';
+import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_texts.dart';
 import 'quote_block.dart';
+import 'send_pictures_page.dart';
 
-/// Where the user writes: the text, emoji, and the message that it answers.
+/// Where the user writes: the text, emoji, the message that it answers, and
+/// what goes besides text.
 class InputBar extends StatefulWidget {
   const InputBar({
     super.key,
@@ -44,21 +56,31 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   final _focus = FocusNode();
   final _field = GlobalKey();
 
-  /// Whether the emoji show in place of the keyboard.
-  bool _emoji = false;
+  /// What shows in place of the keyboard.
+  _Panel? _panel;
 
   /// How much of the screen the keyboard covers now, and the most it did.
   double _keyboard = 0;
   double _highest = 0;
 
-  /// How high the emoji are before the keyboard was ever there.
+  /// How high a panel is before the keyboard was ever there.
   static const _panelHeight = 280.0;
+
+  /// The user sends something besides text, and what that is.
+  final _attaching = UserAction();
+  AttachSource? _source;
+
+  /// Which way a file would go, as of when the user last wanted to send one.
+  Future<FileRoute?>? _route;
+
+  /// How many characters of the name of a file show in a question.
+  static const _nameLength = 40;
 
   Composer get _composer => widget.composer;
 
   /// Opens the keyboard.
   void focus() {
-    setState(() => _emoji = false);
+    setState(() => _panel = null);
     _focus.requestFocus();
   }
 
@@ -67,8 +89,8 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _focus.addListener(() {
-      // Scrolling takes the focus and closes the keyboard; the emoji too.
-      if (_emoji && !_focus.hasFocus) setState(() => _emoji = false);
+      // Scrolling takes the focus and closes the keyboard; a panel too.
+      if (_panel != null && !_focus.hasFocus) setState(() => _panel = null);
     });
   }
 
@@ -85,6 +107,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _focus.dispose();
+    _attaching.dispose();
     super.dispose();
   }
 
@@ -92,35 +115,151 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
     final view = View.of(context);
     final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
     if (keyboard == _keyboard) return;
-    // The emoji take the room that the keyboard leaves.
+    // A panel takes the room that the keyboard leaves.
     setState(() {
       _keyboard = keyboard;
       _highest = math.max(_highest, keyboard);
     });
   }
 
-  void _showEmoji() {
-    // With the focus, so that the cursor shows where they go.
+  void _show(_Panel panel) {
+    // With the focus, so that the cursor shows where the emoji go.
     _focus.requestFocus();
-    setState(() => _emoji = true);
+    setState(() => _panel = panel);
+  }
+
+  /// Without opening the keyboard.
+  void _closePanel() {
+    _focus.unfocus();
+    setState(() => _panel = null);
   }
 
   Future<void> _send() async {
     if (await _composer.send()) widget.onSent();
   }
 
+  // What goes besides text.
+
+  void _showSources() {
+    _route = _askRoute();
+    _show(_Panel.sources);
+  }
+
+  Future<FileRoute?> _askRoute() async {
+    try {
+      return await widget.host.conversation.fileRoute();
+    } on UsirError {
+      // Then the message says so when it does not go.
+      return null;
+    }
+  }
+
+  /// Hands something to the core library. This works even when the bar is
+  /// gone by then: the user may be muted while they look at the pictures.
+  Future<void> Function(NewContent content) _sender() {
+    final composer = _composer;
+    return (content) async {
+      await composer.attach(content);
+      if (mounted) widget.onSent();
+    };
+  }
+
+  Future<void> _attach(AttachSource source) async {
+    if (_attaching.running) return;
+    _source = source;
+    switch (source) {
+      case AttachSource.pictures:
+        await _attachPictures();
+      case AttachSource.file:
+        await _attachFile();
+    }
+  }
+
+  Future<void> _attachPictures() async {
+    final system = SystemScope.of(context);
+    var chosen = const ChosenPictures();
+    await _attaching.run(() async {
+      chosen = await system.pickPictures(most: maxPictures);
+      if (chosen.pictures.isEmpty && chosen.unreadable > 0) {
+        throw const UsirError(
+          kind: ErrorKind.invalidInput,
+          code: SystemErrorCodes.fileUnreadable,
+          message: 'the phone can read none of the pictures',
+        );
+      }
+    });
+    if (chosen.pictures.isEmpty) return;
+    if (!mounted) {
+      for (final picture in chosen.pictures) {
+        unawaited(system.deleteFile(picture.path));
+      }
+      return;
+    }
+    _closePanel();
+    await openPage<void>(
+      context,
+      SendPicturesPage(
+        chosen: chosen,
+        route: _route ?? Future.value(),
+        inChannel: widget.host.showsSenders,
+        describe: widget.host.describe,
+        send: _sender(),
+      ),
+    );
+  }
+
+  Future<void> _attachFile() async {
+    final system = SystemScope.of(context);
+    await _attaching.run(() async {
+      final route = await _route;
+      await sendChosenFile(
+        system: system,
+        limit: route?.maxBytes?.toInt(),
+        agrees: (name, {required asItIs}) async =>
+            mounted && await _agreesToSend(name, route, asItIs: asItIs),
+        send: _sender(),
+      );
+    });
+  }
+
+  Future<bool> _agreesToSend(
+    String name,
+    FileRoute? route, {
+    required bool asItIs,
+  }) {
+    // The dialog takes the focus, and would give it back to the field with
+    // the keyboard.
+    _closePanel();
+    final texts = ConversationLocalizations.of(context);
+    final lines = [
+      if (asItIs) texts.conversationFileAsItIs,
+      if (route != null)
+        routeText(context, route, inChannel: widget.host.showsSenders),
+    ];
+    return confirm(
+      context,
+      title: texts.conversationFileSend(
+        cutFileName(fileName(context, name), _nameLength),
+      ),
+      text: lines.isEmpty ? null : lines.join('\n\n'),
+      confirmLabel: asItIs
+          ? texts.conversationFileSendAsItIs
+          : texts.conversationSend,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_emoji,
+    canPop: _panel == null,
     onPopInvokedWithResult: (popped, _) {
-      if (!popped) setState(() => _emoji = false);
+      if (!popped) setState(() => _panel = null);
     },
     child: Material(
       color: UsirColors.of(context).surface,
       child: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: _composer,
+          listenable: Listenable.merge([_composer, _attaching]),
           builder: (context, _) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -135,7 +274,7 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              if (_emoji)
+              if (_panel case final panel?)
                 Flexible(
                   child: SizedBox(
                     height: math.max(
@@ -143,10 +282,18 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                       (_highest > 0 ? _highest : _panelHeight) - _keyboard,
                     ),
                     child: ContentWidth(
-                      child: EmojiPanel(
-                        onChosen: _composer.insert,
-                        onDelete: _composer.deleteBefore,
-                      ),
+                      child: switch (panel) {
+                        _Panel.emoji => EmojiPanel(
+                          onChosen: _composer.insert,
+                          onDelete: _composer.deleteBefore,
+                        ),
+                        _Panel.sources => AttachPanel(
+                          route: _route,
+                          inChannel: widget.host.showsSenders,
+                          busy: _attaching.running ? _source : null,
+                          onChosen: _attach,
+                        ),
+                      },
                     ),
                   ),
                 ),
@@ -161,10 +308,24 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
     final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
     final over = _composer.over;
+    final emoji = _panel == _Panel.emoji;
+    final sources = _panel == _Panel.sources;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_attaching.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: Gaps.s),
+            child: ActionProblem(
+              action: _attaching,
+              describe: (context, error) => fileErrorText(
+                context,
+                error,
+                otherwise: widget.host.describe,
+              ),
+            ),
+          ),
         if (_composer.error case final error?)
           Padding(
             padding: const EdgeInsets.fromLTRB(Gaps.m, Gaps.s, Gaps.m, 0),
@@ -207,27 +368,21 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              _button(
-                key: 'input.emoji',
-                label: _emoji
-                    ? texts.conversationKeyboard
-                    : texts.conversationEmoji,
-                icon: _emoji
-                    ? Icons.keyboard_outlined
-                    : Icons.emoji_emotions_outlined,
-                onPressed: _emoji ? focus : _showEmoji,
-              ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
+                  padding: const EdgeInsetsDirectional.only(
+                    start: Gaps.m,
+                    top: Gaps.xs,
+                    bottom: Gaps.xs,
+                  ),
                   child: TextField(
                     key: _field,
                     controller: _composer.text,
                     focusNode: _focus,
                     // The emoji go where the cursor is, without a keyboard.
-                    readOnly: _emoji,
+                    readOnly: _panel != null,
                     showCursor: true,
-                    onTap: _emoji ? focus : null,
+                    onTap: _panel != null ? focus : null,
                     minLines: 1,
                     maxLines: 5,
                     keyboardType: TextInputType.multiline,
@@ -242,12 +397,34 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
                 ),
               ),
               _button(
-                key: 'input.send',
-                label: texts.conversationSend,
-                icon: Icons.send,
-                ink: colors.accent,
-                onPressed: _composer.ready ? _send : null,
+                key: 'input.emoji',
+                label: emoji
+                    ? texts.conversationKeyboard
+                    : texts.conversationEmoji,
+                icon: emoji
+                    ? Icons.keyboard_outlined
+                    : Icons.emoji_emotions_outlined,
+                onPressed: emoji ? focus : () => _show(_Panel.emoji),
               ),
+              if (_composer.isEmpty)
+                _button(
+                  key: 'input.attach',
+                  label: sources
+                      ? texts.conversationKeyboard
+                      : texts.conversationAttach,
+                  icon: sources
+                      ? Icons.keyboard_outlined
+                      : Icons.add_circle_outline,
+                  onPressed: sources ? focus : _showSources,
+                )
+              else
+                _button(
+                  key: 'input.send',
+                  label: texts.conversationSend,
+                  icon: Icons.send,
+                  ink: colors.accent,
+                  onPressed: _composer.ready ? _send : null,
+                ),
             ],
           ),
         ),
@@ -293,3 +470,6 @@ class InputBarState extends State<InputBar> with WidgetsBindingObserver {
     );
   }
 }
+
+/// What shows in place of the keyboard.
+enum _Panel { emoji, sources }

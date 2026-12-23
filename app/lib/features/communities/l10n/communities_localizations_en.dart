@@ -528,7 +528,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesServiceDeviceText =>
-      'The service account that set up this community should never have a device of its own, but now there is one: somebody signed in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
+      'The service account that set up this community should never have a device of its own, but now there is one: somebody logged in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
 
   @override
   String get communitiesServerDownText =>
@@ -650,31 +650,31 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesOlderFailed =>
-      'Older files didn’t arrive. Tap here to try again.';
+      'Older files did not arrive. Tap here to try again.';
 
   @override
   String get communitiesFilesHandedOver =>
-      'The files below were here before this phone was, so the app can’t check who uploaded them.';
+      'The files below were here before this phone was, so the app cannot check who uploaded them.';
 
   @override
   String get communitiesFilesOldBackup =>
-      'From a backup from before the keys changed: the app can’t check who uploaded it';
+      'From a backup from before the keys changed: the app cannot check who uploaded it';
 
   @override
   String get communitiesFilesKeyMissing =>
-      'The key of this file isn’t here yet. The file shows as soon as it is.';
+      'The key of this file is not here yet. The file shows as soon as it is.';
 
   @override
   String get communitiesFilesDamaged =>
-      'There is a file here whose details are damaged and can’t be read';
+      'There is a file here whose details are damaged and cannot be read';
 
   @override
   String get communitiesFilesNotEncrypted =>
-      'One file is not encrypted, and nobody can tell who uploaded it, so the app doesn’t open it';
+      'One file is not encrypted, and nobody can tell who uploaded it, so the app does not open it';
 
   @override
   String get communitiesFilesUnknownDevice =>
-      'One file came from a device that nobody vouches for, and nobody can tell who uploaded it, so the app doesn’t open it';
+      'One file came from a device that nobody vouches for, and nobody can tell who uploaded it, so the app does not open it';
 
   @override
   String communitiesFilesAsItIs(String name) {
@@ -683,7 +683,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesAsItIsText =>
-      'Photos and videos often say where and when they were taken. The app can’t take that out of this one. Once it is up, everyone in the community can get it.';
+      'Photos and videos often say where and when they were taken. The app cannot take that out of this one. Once it is up, everyone in the community can get it.';
 
   @override
   String get communitiesFilesAsItIsConfirm => 'Upload as it is';
@@ -697,7 +697,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesFilesStopUpload => 'Stop uploading';
 
   @override
-  String get communitiesFilesForget => 'Don’t upload it';
+  String get communitiesFilesForget => 'Do not upload it';
 
   @override
   String get communitiesFilesLook => 'View the image';
