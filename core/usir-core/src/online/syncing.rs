@@ -2,6 +2,7 @@
 
 //! The sync loop for one login.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use usir_types::clock::timeout;
@@ -11,6 +12,7 @@ use usir_types::{ErrorKind, Result, Rng, Timestamp, UsirError};
 use super::modules::AtWork;
 use super::new_phone::Lookout;
 use super::signals::Stand;
+use super::unstored::Unstored;
 use super::{Connection, Work};
 use crate::account::Login;
 
@@ -43,14 +45,20 @@ pub(super) struct Course {
     /// the row: a server that breaks every connection still answers those.
     failures: u32,
     lookout: Lookout,
+    /// What they have brought and the modules have not stored yet.
+    pub(super) unstored: Arc<Unstored>,
+    /// How many times in a row the direct chats could not be read.
+    pub(super) unread: u32,
 }
 
 impl Course {
-    pub(super) fn new(now: Timestamp) -> Self {
+    pub(super) fn new(login: &Login, now: Timestamp) -> Self {
         Self {
             up_to_date: false,
             failures: 0,
             lookout: Lookout::new(now),
+            unstored: Arc::new(Unstored::new(login.device.matrix.clone())),
+            unread: 0,
         }
     }
 }
@@ -65,6 +73,7 @@ impl Work {
             up_to_date,
             failures,
             lookout,
+            ..
         } = course;
         loop {
             if at_work.is_over() {

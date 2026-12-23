@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use usir_community::{DirectContacts, Registered as Known};
 use usir_dm::delivery::DeliveryConfig;
@@ -27,6 +27,8 @@ use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
 
 use super::communities::{self, Communities};
 use super::signals::Session;
+use super::syncing::Course;
+use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
 use super::{Work, own_server};
 use crate::account::{Login, Phase, State};
 
@@ -35,7 +37,11 @@ use crate::account::{Login, Phase, State};
 const GOODBYE: Duration = Duration::from_secs(2);
 
 /// How long until the direct chats are read again, when that did not work.
+/// After each further time it is twice as long.
 const READ_AGAIN: Duration = Duration::from_secs(60);
+
+/// The longest of these waits. Everything is made anew for that.
+const LONGEST_READ_AGAIN: Duration = Duration::from_secs(60 * 60);
 
 /// What works for one login of this phone. A clone is the same.
 ///
@@ -67,7 +73,8 @@ pub struct Modules {
 /// The modules of a login at work.
 pub(super) struct AtWork {
     modules: Modules,
-    began: Timestamp,
+    /// When to read the direct chats again, if that did not work.
+    read_again: Timestamp,
     /// What the direct chats go by.
     delivery: DeliveryConfig,
     chats: JoinHandle<()>,
@@ -75,19 +82,23 @@ pub(super) struct AtWork {
     not_now: Arc<Notify>,
     turn: Turn,
     others: JoinSet<()>,
-    /// Ends once the direct chats have saved what the last sync brought, or
-    /// have ended.
-    chats_saved: Option<BoxFuture<'static, ()>>,
-    identity: Outbox,
-    communities: Outbox,
+    unstored: Arc<Unstored>,
+    to_identity: Outbox<Arc<[SyncItem]>>,
+    to_chats: Outbox<Saved>,
+    to_communities: Outbox<Arc<[SyncItem]>>,
     connected: Arc<Notify>,
     clock: Arc<dyn Clock>,
 }
 
+/// The direct chats get from the device itself what the syncs bring. This
+/// says whether they have stored it, and `false` when they ended before that.
+type Saved = BoxFuture<'static, bool>;
+
 impl AtWork {
     /// Puts them together for `session`, before a sync brings something for
-    /// them. Fails when the device is not logged in any more.
-    pub(super) async fn begin(session: &Session, work: &Work) -> Result<Self> {
+    /// them, and gives them what the ones before had not stored. Fails when
+    /// the device is not logged in any more.
+    pub(super) async fn begin(session: &Session, work: &Work, course: &Course) -> Result<Self> {
         let Session {
             user_id,
             login,
@@ -155,11 +166,14 @@ impl AtWork {
             account: work.account.states(),
             device: login.device_id.clone(),
         };
-        let (to_identity, for_identity) = queue();
-        let (to_communities, for_communities) = queue();
+        let unstored = course.unstored.clone();
+        let (to_identity, for_identity) = queue(&unstored, Keeper::Identity);
+        let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
+        let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
         let (connected, not_now) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let mut others = JoinSet::new();
-        others.spawn(keep_identity(identity.clone(), for_identity));
+        others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
+        others.spawn(wait_for_chats(for_chats));
         others.spawn({
             let driver = communities::Driver::new(communities.clone(), &login, work);
             let turn = turn.clone();
@@ -177,16 +191,18 @@ impl AtWork {
             work.account.clone(),
             clock.clone(),
         ));
-        Ok(Self {
-            began: clock.now(),
+        let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
+        let mut at_work = Self {
+            read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
             delivery,
             chats: tokio::spawn(run_chats(runner, turn.clone(), not_now.clone())),
             not_now,
             turn,
             others,
-            chats_saved: None,
-            identity: to_identity,
-            communities: to_communities,
+            unstored,
+            to_identity,
+            to_chats,
+            to_communities,
             connected,
             clock: clock.clone(),
             modules: Modules {
@@ -198,20 +214,38 @@ impl AtWork {
                 chats,
                 communities,
             },
-        })
+        };
+        at_work.catch_up();
+        Ok(at_work)
     }
 
     pub(super) fn modules(&self) -> &Modules {
         &self.modules
     }
 
+    /// Gives them what the ones before had not stored.
+    fn catch_up(&mut self) {
+        for Batch { position, items } in self.unstored.by(Keeper::Identity) {
+            self.to_identity.send(position, items);
+        }
+        for Batch { position, items } in self.unstored.by(Keeper::Chats) {
+            self.modules.login.device.matrix.repeat(&items);
+            self.to_chats.send(position, self.modules.chats.synced().boxed());
+        }
+        for Batch { position, items } in self.unstored.by(Keeper::Communities) {
+            self.to_communities.send(position, items);
+        }
+    }
+
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
-        // They have got theirs from the device itself.
-        self.chats_saved = Some(self.modules.chats.synced().map(drop).boxed());
-        let items: Arc<[SyncItem]> = items.into();
-        self.identity.send(items.clone());
-        self.communities.send(items);
+        // They want to know of every one.
+        let saved = self.modules.chats.synced().boxed();
+        if let Some(Batch { position, items }) = self.unstored.add(items) {
+            self.to_identity.send(position, items.clone());
+            self.to_chats.send(position, saved);
+            self.to_communities.send(position, items);
+        }
     }
 
     /// The server is there: what waits for that can go on.
@@ -222,20 +256,21 @@ impl AtWork {
     /// Whether they have to be made anew: the direct chats could not be read,
     /// or go by what the server has changed since.
     pub(super) fn is_over(&self) -> bool {
-        let read_again = self.began.saturating_add(READ_AGAIN);
-        let is_unread = self.chats.is_finished() && self.clock.now() >= read_again;
+        let is_unread = self.chats_are_unread() && self.clock.now() >= self.read_again;
         is_unread || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
     }
 
-    /// Waits until they are done with all that the syncs have brought.
+    /// Whether the direct chats could not be read.
+    pub(super) fn chats_are_unread(&self) -> bool {
+        self.chats.is_finished()
+    }
+
+    /// Waits until they have stored all that the syncs have brought.
     pub(super) async fn settled(&mut self) {
-        self.identity.settled().await;
+        self.to_identity.settled().await;
         if self.turn.has_come() {
-            self.communities.settled().await;
-            if let Some(saved) = &mut self.chats_saved {
-                saved.await;
-                self.chats_saved = None;
-            }
+            self.to_communities.settled().await;
+            self.to_chats.settled().await;
         }
     }
 
@@ -306,11 +341,19 @@ async fn run_chats(runner: Runner, turn: Turn, not_now: Arc<Notify>) {
 }
 
 /// Tells who the account is what the syncs bring.
-async fn keep_identity(identity: Arc<DeviceIdentity>, mut items: Inbox) {
+async fn keep_identity(identity: Arc<DeviceIdentity>, mut items: Inbox<Arc<[SyncItem]>>, clock: Arc<dyn Clock>) {
     while let Some(items) = items.next().await {
         for item in &*items {
             // What is lost with that comes another way.
-            let _ = identity.handle(item).await;
+            let _ = insist(&*clock, || identity.handle(item)).await;
+        }
+    }
+}
+
+async fn wait_for_chats(mut saved: Inbox<Saved>) {
+    while let Some(saved) = saved.next().await {
+        if !saved.await {
+            return;
         }
     }
 }
@@ -332,59 +375,5 @@ impl DirectContacts for Contacts {
         let blocks = self.0.blocks().next().await;
         let blocks = blocks.ok_or_else(|| UsirError::closed("the direct chats have ended"))?;
         Ok(blocks.iter().any(|block| block.user == *user))
-    }
-}
-
-/// What the syncs bring, each at once, on its way to a module.
-fn queue() -> (Outbox, Inbox) {
-    let (to, items) = mpsc::unbounded_channel();
-    let (done, is_done) = watch::channel(0);
-    let outbox = Outbox { to, sent: 0, is_done };
-    let inbox = Inbox {
-        items,
-        has_one: false,
-        done,
-    };
-    (outbox, inbox)
-}
-
-struct Outbox {
-    to: mpsc::UnboundedSender<Arc<[SyncItem]>>,
-    sent: u64,
-    is_done: watch::Receiver<u64>,
-}
-
-impl Outbox {
-    fn send(&mut self, items: Arc<[SyncItem]>) {
-        // A module that has ended needs none.
-        let _ = self.to.send(items);
-        self.sent += 1;
-    }
-
-    /// Waits until the module is done with all of them, or has ended.
-    async fn settled(&mut self) {
-        let sent = self.sent;
-        let _ = self.is_done.wait_for(|done| *done == sent).await;
-    }
-}
-
-pub(super) struct Inbox {
-    items: mpsc::UnboundedReceiver<Arc<[SyncItem]>>,
-    /// Whether the module is at the items of a sync.
-    has_one: bool,
-    /// How many syncs it is done with.
-    done: watch::Sender<u64>,
-}
-
-impl Inbox {
-    /// What the next sync brings; `None` when there is none any more. Whoever
-    /// asks is done with the one before.
-    pub(super) async fn next(&mut self) -> Option<Arc<[SyncItem]>> {
-        if std::mem::take(&mut self.has_one) {
-            self.done.send_modify(|done| *done += 1);
-        }
-        let items = self.items.recv().await?;
-        self.has_one = true;
-        Some(items)
     }
 }

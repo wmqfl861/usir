@@ -13,10 +13,11 @@ use futures::channel::mpsc;
 use futures::stream::BoxStream;
 use tokio::sync::{Notify, watch};
 use usir_community::{Engine, Update};
+use usir_types::matrix::SyncItem;
 use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, Timestamp, UsirError};
 
 use super::Work;
-use super::modules::Inbox;
+use super::unstored::{Inbox, insist};
 use crate::account::{Account, Login};
 use crate::host::Host;
 
@@ -123,7 +124,7 @@ impl Driver {
         }
     }
 
-    pub(super) async fn run(self, items: Inbox) {
+    pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
         while let Err(e) = self.begin().await {
             self.refused(&e).await;
             self.clock.sleep(READ_AGAIN).await;
@@ -145,12 +146,12 @@ impl Driver {
     }
 
     /// Gives it what the syncs bring.
-    async fn hear(&self, mut items: Inbox) {
+    async fn hear(&self, mut items: Inbox<Arc<[SyncItem]>>) {
         while let Some(items) = items.next().await {
             for item in &*items {
-                match self.engine().handle(item).await {
+                match insist(&*self.clock, || self.engine().handle(item)).await {
                     Ok(updates) => self.communities.tell(updates),
-                    // It makes up for that when it is due.
+                    // It asks again for some of it when it is due.
                     Err(e) => self.refused(&e).await,
                 }
             }
