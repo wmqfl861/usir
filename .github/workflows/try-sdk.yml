@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A trial, never merged: matrix-sdk 0.21.0 with the pipelines of the core library alone.
+name: try-sdk
+
+on:
+  push:
+    branches: [claude/wp0-try-sdk-021-1798056187]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    uses: ./.github/workflows/core.yml
+  integration:
+    uses: ./.github/workflows/integration.yml
