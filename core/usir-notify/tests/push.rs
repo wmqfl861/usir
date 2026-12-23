@@ -329,7 +329,16 @@ impl App {
         app
     }
 
+    /// Until the account is here for good. Right after a logout the server may
+    /// still have the login before, and then that takes a moment.
     fn log_in(&self) {
+        self.enter();
+        let mut states = self.account.states();
+        let here = states.wait_for(|state| state.phase == Phase::SignedIn);
+        self.runtime.block_on(here).expect("the account is open");
+    }
+
+    fn enter(&self) {
         let server = ServerAddress {
             name: SERVER.to_owned(),
             url: format!("https://{SERVER}"),
@@ -518,7 +527,7 @@ fn an_account_on_another_phone_stays_there_until_it_has_moved() {
     app.set_target(Some(apple(b"token", false)));
     // The other phone.
     block_on(app.matrix.logged_in_client("alice"));
-    app.log_in();
+    app.enter();
     assert_eq!(app.account.state().phase, Phase::TakeoverPending);
     assert_eq!(app.settle(), TO_APPLE);
     assert_eq!(app.asked(), 0);
