@@ -31,6 +31,9 @@ DEFAULT_HOME=/opt/usir
 DEFAULT_INVITES=5
 INVITE_DAYS=30
 LINK_MINUTES=15
+# The number of the newest release, which a server compares with its own once a
+# day (docs/adr/0019-newer-versions.md): the file on the default branch.
+RELEASE_FILE=server/synapse-modules/usir_synapse/release.json
 # How long to wait for another program that is installing packages.
 APT_WAIT_S=900
 # Fixed by the images: Synapse's user, postgres in postgres:*-alpine, nogroup
@@ -76,6 +79,9 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
+  --operator-email EMAIL  有安全更新时，服务器给这个地址发一封邮件。要有 --smtp-host；给空的值（""）就去掉
+  --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检里提示，默认 yes。
+                          不发送这台服务器的任何信息，也不自动升级
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
   --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
@@ -178,7 +184,7 @@ parse_args() {
         --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
         --sms-signature | --directory-url | --directory-admin | --push-domain | --push-app-id | \
         --push-fcm-key-file | --push-apns-key-file | --push-apns-key-id | --push-apns-team-id | \
-        --push-endpoints | --push-contact)
+        --push-endpoints | --push-contact | --operator-email | --update-check)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -349,8 +355,26 @@ load_settings() {
   if [ -n "$SMTP_PASSWORD_FILE" ] && [ ! -s "$SMTP_PASSWORD_FILE" ]; then
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
+  load_update_settings
   load_official_settings
   load_push_settings
+}
+
+email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
+
+# Whether the server looks for newer versions, and whom it writes to about a
+# security update.
+load_update_settings() {
+  UPDATE_CHECK=$(pick --update-check USIR_UPDATE_CHECK yes)
+  OPERATOR_EMAIL=$(pick --operator-email USIR_OPERATOR_EMAIL)
+  case $UPDATE_CHECK in yes | no) ;; *) die "--update-check 只能是 yes 或 no" 2 ;; esac
+  [ -z "$OPERATOR_EMAIL" ] || email_address "$OPERATOR_EMAIL" ||
+    die "--operator-email 要是一个邮箱地址：$OPERATOR_EMAIL" 2
+  if [ -z "$SMTP_HOST" ] || [ "$UPDATE_CHECK" = no ]; then
+    [ -z "${ARG[--operator-email]:-}" ] ||
+      die "--operator-email 要有发邮件的服务器（--smtp-host），也不能关掉 --update-check" 2
+    OPERATOR_EMAIL=""
+  fi
 }
 
 # An https URL with a host name, a port and a path at most. No secret belongs in
@@ -479,7 +503,7 @@ load_push_settings() {
     die "--push-app-id 要是 App 的标识，比如 $DEFAULT_PUSH_APP_ID：$PUSH_APP_ID" 2
   push_endpoints "${PUSH_ENDPOINTS:-$DEFAULT_PUSH_ENDPOINTS}" ||
     die "--push-endpoints 要是推送服务的主机名，用逗号分开，可以带端口，*. 只能放在开头，不能是 IP 地址：$PUSH_ENDPOINTS" 2
-  [[ ${PUSH_CONTACT:-postmaster@$DOMAIN} =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]] ||
+  email_address "${PUSH_CONTACT:-postmaster@$DOMAIN}" ||
     die "--push-contact 要是一个邮箱地址：$PUSH_CONTACT" 2
 
   if [ -n "${ARG[--push-fcm-key-file]:-}" ]; then
@@ -959,7 +983,7 @@ RESTORE_MARK=.restore-unfinished
 # and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
 # builds and writes anew: until write_env, a docker compose run by hand in the
 # home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1160,7 +1184,7 @@ renew_identity() {
 }
 
 write_server_yaml() {
-  local email="" sms="" google="" apple="" directory="" directory_admin="" old_keys
+  local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1199,6 +1223,17 @@ write_server_yaml() {
     apple="
         apple:
           client_ids: [\"${APPLE_CLIENT_IDS//,/\", \"}\"]"
+  fi
+  if [ "$UPDATE_CHECK" = yes ]; then
+    updates="
+        # Once a day: is there a newer version? One GET, which says nothing about
+        # this server (install.sh --update-check no turns it off).
+        updates:
+          url: \"https://raw.githubusercontent.com/$REPOSITORY/$DEFAULT_REF/$RELEASE_FILE\""
+    if [ -n "$OPERATOR_EMAIL" ]; then
+      updates+="
+          email: \"$OPERATOR_EMAIL\""
+    fi
   fi
   if [ -n "$DIRECTORY_URL" ]; then
     directory="
@@ -1252,7 +1287,7 @@ modules:
         auth.invite_code_required: true
       auth:
         identity_key_path: /run/usir/identity_key
-        admin_link_key_path: /run/usir/admin_link_key$email$sms$google$apple
+        admin_link_key_path: /run/usir/admin_link_key$email$sms$google$apple$updates
       # Temporary credentials for this server's coturn (shared secret), and each
       # account's daily traffic cap: coturn's reports come through its
       # statistics, sessions over the cap end through its command line
@@ -1392,6 +1427,8 @@ write_env() {
     printf "USIR_SMTP_SECURITY='%s'\n" "$SMTP_SECURITY"
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
+    printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
+    printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
     printf "USIR_GOOGLE_CLIENT_IDS='%s'\n" "$GOOGLE_CLIENT_IDS"
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
@@ -1646,6 +1683,15 @@ summary() {
   fi
   if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
+  if [ "$UPDATE_CHECK" = no ]; then
+    echo "  新版本：不查（--update-check yes 可以打开）。请自己留意安全更新"
+  elif [ -n "$OPERATOR_EMAIL" ]; then
+    echo "  新版本：每天查一次，在自检里提示，有安全更新时给 $OPERATOR_EMAIL 发邮件"
+  elif [ -n "$SMTP_HOST" ]; then
+    echo "  新版本：每天查一次，在自检里提示。有安全更新时想收到邮件，加上 --operator-email"
+  else
+    echo "  新版本：每天查一次，在自检里提示"
+  fi
   if [ -n "$FIRST_INVITES" ]; then
     echo
     echo "第一批邀请码，每个能用 1 次，$INVITE_DAYS 天内有效。只显示这一次："

@@ -109,10 +109,10 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountServerInviteFree => '不要邀请码';
 
   @override
-  String get accountServerPrivateDays => '私聊消息在服务器上保留';
+  String get accountServerPrivateDays => '私聊消息';
 
   @override
-  String get accountServerCommunityDays => '社群消息在服务器上保留';
+  String get accountServerCommunityDays => '社群消息';
 
   @override
   String accountServerCommunityDaysHint(int min, int max) {
@@ -381,9 +381,6 @@ class AccountLocalizationsZh extends AccountLocalizations {
       '本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。';
 
   @override
-  String get accountNewGo => '开始使用';
-
-  @override
   String get accountWithKey => '用密钥身份继续';
 
   @override
@@ -449,4 +446,11 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountServiceOtherWay => '换一种方式';
+
+  @override
+  String get accountServerKeeps => '消息在服务器上保留多久';
+
+  @override
+  String get accountServerKeepsText =>
+      '到期以后，这台服务器把自己那一份删掉，手机上的聊天记录不受影响。对方在别的服务器上的话，那台服务器按自己的期限删。';
 }

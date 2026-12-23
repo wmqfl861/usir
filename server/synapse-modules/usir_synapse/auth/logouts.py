@@ -9,7 +9,8 @@ What Synapse creates later is logged out
 
 - as soon as it is there: Synapse tells the modules before it hands the token out
   (``AuthService.on_user_login``), and what is noted by then goes (``catch_up``). The note
-  of a device is kept for a day, longer than any login takes, however slow the database is;
+  of a device is kept for a day, longer than any login takes, however slow the database is.
+  It cannot hit the next login of the same phone: each login gets a new device ID (logins.py);
 - by every sweep until a minute has passed, and for as long as the logout fails.
 
 Noted are

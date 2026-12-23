@@ -21918,8 +21918,9 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
   /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
   /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
-  /// key, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a key identity
-  /// that is not registered waits on this phone.
+  /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
+  /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
+  /// while a key identity that is not registered waits on this phone.
   Future<void> logInWithMnemonic({
     required String server,
     required String mnemonic,
@@ -22282,7 +22283,8 @@ class BackupFileImpl extends RustOpaque implements BackupFile {
   /// is on. The app first shows the account and warns: whoever gave the
   /// user this file can read everything they write in that account. After
   /// it, the app offers to import the rest of the file, if there is more
-  /// in it.
+  /// in it. The messages of the account that are on this phone go on where
+  /// they stopped.
   ///
   /// Fails like `AuthApi::log_in_with_mnemonic`, and with
   /// `USIR_BACKUP_NO_KEY` when there is no key in it.

@@ -475,6 +475,8 @@ async fn refused_servers_keywords_and_categories() {
     for bad in [
         json!({"v": 1, "items": ["not a server"]}),
         json!({"v": 1, "items": ["Spam.example"]}),
+        json!({"v": 1, "items": ["spam.example:8448"]}),
+        json!({"v": 1, "items": ["spam.example", "*."]}),
         json!({"v": 1, "items": [1]}),
         json!({"v": 1, "items": HS2}),
         json!({"v": 1}),
@@ -594,6 +596,263 @@ async fn refused_servers_keywords_and_categories() {
             pair("categories.set", &set["version"].to_string()),
         ]
     );
+    dir.finish().await;
+}
+
+/// An entry of the refused servers works as one of a server's own block list: on every
+/// port, or for every name below a domain. Otherwise whoever was refused would be back
+/// under another port or subdomain in a minute.
+#[tokio::test]
+async fn a_refused_server_does_not_come_back_under_another_name() {
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let port = FakeHomeserver::start("hs2.usir.test:8448").await;
+    let below = FakeHomeserver::start("a.hs2.usir.test").await;
+    let other = FakeHomeserver::start("noths2.usir.test").await;
+    let dir =
+        TestDirectory::with_homeservers(&[&hs2, &port, &below, &other], &admin_config()).await;
+    let mut spaces = Vec::new();
+    for (seed, hs) in [&hs2, &port, &below, &other].into_iter().enumerate() {
+        let s = space(&hs.server_name, 10 + seed as i64);
+        hs.list(&s, card(&s, "夜跑团", "", "sports", &["跑步"], 4));
+        assert_eq!(dir.submit(&hs.server_name, &s.id).await.0, 202);
+        spaces.push(s);
+    }
+    let refuse = async |items: &[&str]| {
+        let body = json!({"v": 1, "items": items});
+        let (status, list) = dir
+            .admin("PUT", "/admin/v1/rejected_servers", Some(body))
+            .await;
+        assert_eq!(status, 200);
+        list["items"].clone()
+    };
+    let statuses = async || {
+        let mut found = Vec::new();
+        for s in &spaces {
+            found.push(dir.status(&s.server_name, &s.id).await.expect("entry"));
+        }
+        found
+    };
+    let (out, listed) = ("rejected_server", "listed");
+    assert_eq!(statuses().await, [listed; 4]);
+    for (items, expected) in [
+        (["hs2.usir.test"], [out, out, listed, listed]),
+        (["*.hs2.usir.test"], [listed, listed, out, listed]),
+        (["*.usir.test"], [out, out, out, out]),
+        (["usir.test"], [listed; 4]),
+    ] {
+        assert_eq!(refuse(&items).await, json!(items));
+        dir.advance(1).await;
+        assert_eq!(statuses().await, expected, "{items:?}");
+        for (s, expected) in spaces.iter().zip(expected) {
+            let (status, answer) = dir.submit(&s.server_name, &s.id).await;
+            if expected == out {
+                assert_eq!(
+                    (status, answer["reason"].as_str()),
+                    (403, Some("server_rejected"))
+                );
+            } else {
+                assert_eq!(status, 202);
+            }
+        }
+    }
+    // An IPv6 address has many spellings and one entry.
+    assert_eq!(
+        refuse(&["[2001:db8:0:0::1]", "[2001:db8::1]"]).await,
+        json!(["[2001:db8::1]"])
+    );
+    let (status, answer) = dir
+        .submit("[2001:db8:0::1]:8448", &space("x.test", 1).id)
+        .await;
+    assert_eq!(
+        (status, answer["reason"].as_str()),
+        (403, Some("server_rejected"))
+    );
+    dir.finish().await;
+}
+
+/// What an operator removed stays removed when its server is refused and let in again.
+#[tokio::test]
+async fn a_removed_community_stays_removed_when_its_server_is_let_in_again() {
+    let (_hs1, _hs2, dir, listed) = setup().await;
+    let path = format!("/admin/v1/listings/{HS2}/{}", listed.id);
+    let change = |listed: bool, note: &str| json!({"v": 1, "listed": listed, "note": note});
+    let refuse = async |items: Value| {
+        let body = json!({"v": 1, "items": items});
+        dir.admin("PUT", "/admin/v1/rejected_servers", Some(body))
+            .await
+    };
+    // While its server is refused, a community takes notes like any other.
+    assert_eq!(refuse(json!([HS2])).await.0, 200);
+    let (status, entry) = dir
+        .admin("PATCH", &path, Some(change(true, "先记一笔")))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (entry["status"].as_str(), entry["note"].as_str()),
+        (Some("rejected_server"), Some("先记一笔"))
+    );
+    // Removed before or while the server is refused.
+    for refused_first in [true, false] {
+        if refused_first {
+            assert_eq!(refuse(json!([HS2])).await.0, 200);
+        }
+        let removed = dir.admin("PATCH", &path, Some(change(false, "冒用"))).await;
+        assert_eq!(removed.1["status"], json!("removed"));
+        assert_eq!(refuse(json!([HS2])).await.0, 200);
+        let (status, answer) = dir.submit(HS2, &listed.id).await;
+        assert_eq!(
+            (status, answer["reason"].as_str()),
+            (403, Some("server_rejected"))
+        );
+        assert_eq!(refuse(json!([])).await.0, 200);
+        dir.advance(1).await;
+        let (status, answer) = dir.submit(HS2, &listed.id).await;
+        assert_eq!((status, answer["reason"].as_str()), (403, Some("removed")));
+        assert!(dir.search(&[("q", "夜跑")]).await.is_empty());
+        let restored = dir.admin("PATCH", &path, Some(change(true, "恢复"))).await;
+        assert_eq!(restored.0, 200);
+        dir.advance(1).await;
+        assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+    }
+    // Restored while its server is refused, it comes back with the server.
+    assert_eq!(
+        dir.admin("PATCH", &path, Some(change(false, "冒用")))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(refuse(json!([HS2])).await.0, 200);
+    let restored = dir.admin("PATCH", &path, Some(change(true, "恢复"))).await;
+    assert_eq!(restored.1["status"], json!("rejected_server"));
+    dir.advance(1).await;
+    assert!(dir.search(&[("q", "夜跑")]).await.is_empty());
+    assert_eq!(refuse(json!([])).await.0, 200);
+    dir.advance(1).await;
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+    dir.finish().await;
+}
+
+/// No change without its record: the directory's log is how the project finds out what
+/// a session did.
+#[tokio::test]
+async fn a_change_that_cannot_be_recorded_is_not_made() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    let copy = handed_over(&report_id(1), HS1, &listed, BOB);
+    hs1.offer(&report_id(1), &token(1), Answer::Json(copy));
+    assert_eq!(dir.announce(HS1, &report_id(1), &token(1)).await.0, 202);
+    dir.pick_up().await;
+    let (_, page) = dir.admin("GET", "/admin/v1/reports", None).await;
+    let report = page["items"][0]["id"].as_str().expect("id").to_owned();
+    let lists = [
+        "/admin/v1/listings",
+        "/admin/v1/rejected_servers",
+        "/admin/v1/keywords",
+        "/admin/v1/categories",
+        "/admin/v1/reports",
+    ];
+    let state = async || {
+        let mut all = Vec::new();
+        for path in lists {
+            all.push(dir.admin("GET", path, None).await);
+        }
+        all
+    };
+    let before = state().await;
+
+    sqlx::raw_sql("ALTER TABLE admin_actions ADD CONSTRAINT full_disk CHECK (false) NOT VALID")
+        .execute(dir.store.pool())
+        .await
+        .expect("constraint");
+    let categories = json!([{"key": "games", "names": {"zh-Hans": "游戏", "en": "Games"}}]);
+    let changes = [
+        (
+            "PATCH",
+            format!("/admin/v1/listings/{HS2}/{}", listed.id),
+            json!({"v": 1, "listed": false}),
+        ),
+        (
+            "PUT",
+            "/admin/v1/rejected_servers".into(),
+            json!({"v": 1, "items": [HS2]}),
+        ),
+        (
+            "PUT",
+            "/admin/v1/keywords".into(),
+            json!({"v": 1, "items": ["夜跑"]}),
+        ),
+        (
+            "PUT",
+            "/admin/v1/categories".into(),
+            json!({"v": 1, "version": 1, "categories": categories}),
+        ),
+        (
+            "PUT",
+            format!("/admin/v1/reports/{report}"),
+            json!({"v": 1, "state": "resolved"}),
+        ),
+    ];
+    for (method, path, body) in &changes {
+        let (status, got) = dir.admin(method, path, Some(body.clone())).await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (503, Some("USIR_DIRECTORY_UNAVAILABLE")),
+            "{path}"
+        );
+    }
+    assert_eq!(state().await, before);
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+
+    sqlx::raw_sql("ALTER TABLE admin_actions DROP CONSTRAINT full_disk")
+        .execute(dir.store.pool())
+        .await
+        .expect("constraint");
+    for (method, path, body) in &changes {
+        let (status, _) = dir.admin(method, path, Some(body.clone())).await;
+        assert_eq!(status, 200, "{path}");
+    }
+    assert_eq!(actions(&dir).await.len(), changes.len());
+    dir.finish().await;
+}
+
+/// Reports can have megabytes. A page of the queue ends before it gets too large to
+/// open, and the next one goes on from there.
+#[tokio::test]
+async fn a_page_of_large_reports_has_fewer_of_them() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    // 900 KB each, but the third with 3.6 MB.
+    for seed in 1..=6 {
+        let mut copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        let long = json!({"msgtype": "m.text", "body": "x".repeat(180_000)});
+        let mut entry = copy["report"]["evidence"][0].clone();
+        entry["content"] = long;
+        let entries = if seed == 3 { 20 } else { 5 };
+        copy["report"]["evidence"] = json!(vec![entry; entries]);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+        assert_eq!(
+            dir.announce(HS1, &report_id(seed), &token(seed)).await.0,
+            202
+        );
+        dir.pick_up().await;
+        dir.clock.advance(1000);
+    }
+    let mut seen = Vec::new();
+    let mut path = "/admin/v1/reports?state=open".to_owned();
+    loop {
+        let (status, page) = dir.admin("GET", &path, None).await;
+        assert_eq!(status, 200);
+        let items = page["items"].as_array().expect("items");
+        let of_page: Vec<String> = items
+            .iter()
+            .map(|r| r["report"]["report_id"].as_str().expect("id").to_owned())
+            .collect();
+        seen.push(of_page);
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            break;
+        };
+        path = format!("/admin/v1/reports?state=open&cursor={cursor}");
+    }
+    let page = |seeds: &[u8]| seeds.iter().map(|s| report_id(*s)).collect::<Vec<_>>();
+    assert_eq!(seen, [page(&[6, 5]), page(&[4]), page(&[3]), page(&[2, 1])]);
     dir.finish().await;
 }
 

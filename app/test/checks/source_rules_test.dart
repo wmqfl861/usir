@@ -30,6 +30,7 @@ const _direct = {
   'intl': 'formats dates and numbers',
   'material_ui': 'the widgets',
   'path_provider': 'asks the system for directories',
+  'qr': 'works out the squares of a QR code',
   'usir_rust_builder': 'builds the core library into the app',
 };
 

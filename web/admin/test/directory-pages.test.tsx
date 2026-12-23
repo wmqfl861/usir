@@ -385,26 +385,29 @@ describe("refused servers and keywords", () => {
     server.queue(
       "PUT",
       LIST,
-      { status: 200, body: { v: 1, items: ["bad.example", "spam.example:8448"] } },
-      { status: 200, body: { v: 1, items: ["spam.example:8448"] } },
+      { status: 200, body: { v: 1, items: ["*.spam.example", "bad.example"] } },
+      { status: 200, body: { v: 1, items: ["*.spam.example"] } },
     );
     show("directory/servers", server);
     await shows("bad.example");
+    expect(root.textContent).toContain(D.serverHint);
     const field = () => root.querySelector("form.add input");
 
-    type(field(), "not a server!");
-    click(button(D.add));
-    await shows(D.badServer);
+    for (const none of ["not a server!", "spam.example:8448"]) {
+      type(field(), none);
+      click(button(D.add));
+      await shows(D.badServer);
+    }
     type(field(), "Bad.Example");
     click(button(D.add));
     await shows(D.duplicate);
     expect(server.callsTo("PUT", LIST)).toHaveLength(0);
 
-    type(field(), " Spam.Example:8448 ");
+    type(field(), " *.Spam.Example ");
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({
       v: 1,
-      items: ["bad.example", "spam.example:8448"],
+      items: ["bad.example", "*.spam.example"],
     });
     await shows(D.saved);
     expect(root.querySelector("[role=alert]")).toBeNull();
@@ -413,7 +416,7 @@ describe("refused servers and keywords", () => {
       li.textContent?.startsWith("bad.example"),
     );
     click(button(D.delete, row as Element));
-    expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["spam.example:8448"] });
+    expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["*.spam.example"] });
   });
 
   it("include keywords, kept the same way", async () => {
@@ -429,6 +432,7 @@ describe("refused servers and keywords", () => {
     show("directory/keywords", server);
     await shows(D.empty);
 
+    expect(root.textContent).not.toContain(D.serverHint);
     type(root.querySelector("form.add input"), "   ");
     click(button(D.add));
     await shows(D.badKeyword);

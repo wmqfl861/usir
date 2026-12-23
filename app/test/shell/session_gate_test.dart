@@ -18,6 +18,7 @@ import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
 import 'package:usir_app/features/account/takeover_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../features/account/pages.dart';
@@ -55,7 +56,7 @@ void main() {
   pageGolden(
     'new_account',
     opened: false,
-    page: () => NewAccountPage(onDone: () {}),
+    page: () => NewAccountPage(onNext: () {}),
   );
 
   pageGolden('takeover', opened: false, page: () => const TakeoverPage());
@@ -94,8 +95,8 @@ void main() {
     auth.answer.complete();
     await settle(tester);
     expect(find.byType(NewAccountPage), findsOneWidget);
-    await tapOn(tester, key('newAccount.go'));
-    expect(find.byType(HomeTabs), findsOneWidget);
+    await tapOn(tester, key('newAccount.next'));
+    expect(find.byType(RecoveryPage), findsOneWidget);
   });
 
   testWidgets('pages close when what they are about is over', (tester) async {

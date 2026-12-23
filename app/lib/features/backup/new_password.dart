@@ -6,6 +6,7 @@ import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../common/common.dart';
 import 'l10n/backup_localizations.dart';
+import 'made_up_secret.dart';
 
 /// A new password for a file, or for getting the account's keys back: one
 /// that the user makes up and types twice, or one that the app makes up. A
@@ -23,9 +24,6 @@ class NewPassword extends ChangeNotifier {
   /// so that it is not lost with the page. Not needed where they type all
   /// of it later on.
   final bool asksBack;
-
-  /// How much of it that is.
-  static const askedBack = 4;
 
   /// What the user types as the password.
   final typed = TextEditingController();
@@ -63,7 +61,7 @@ class NewPassword extends ChangeNotifier {
 
   String get _expected => switch (_generated) {
     null => typed.text.trim(),
-    final password => password.substring(password.length - askedBack),
+    final password => TypeBackField.endOf(password),
   };
 
   /// The password, once it will do and the user has shown that they have
@@ -89,11 +87,15 @@ class NewPasswordFields extends StatelessWidget {
   const NewPasswordFields({
     super.key,
     required this.password,
+    this.offersOne = true,
     this.enabled = true,
   });
 
   /// The password.
   final NewPassword password;
+
+  /// Whether the user can have the app make one up.
+  final bool offersOne;
 
   /// Whether it can be changed now.
   final bool enabled;
@@ -134,13 +136,14 @@ class NewPasswordFields extends StatelessWidget {
           error: password.differs ? texts.backupNewPasswordDiffers : null,
           enabled: enabled,
         ),
-        UsirButton(
-          key: const Key('newPassword.generate'),
-          label: texts.backupGenerate,
-          rank: ButtonRank.plain,
-          expand: false,
-          onPressed: enabled ? password.generate : null,
-        ),
+        if (offersOne)
+          UsirButton(
+            key: const Key('newPassword.generate'),
+            label: texts.backupGenerate,
+            rank: ButtonRank.plain,
+            expand: false,
+            onPressed: enabled ? password.generate : null,
+          ),
       ],
     );
   }
@@ -154,22 +157,19 @@ class NewPasswordFields extends StatelessWidget {
         Section(
           title: texts.backupGeneratedTitle,
           footer: texts.backupGeneratedHint,
-          children: [_MadeUp(password: generated)],
+          children: [
+            MadeUpSecret(
+              key: const Key('newPassword.madeUp'),
+              secret: generated,
+            ),
+          ],
         ),
         if (password.asksBack)
-          TextField(
+          TypeBackField(
             key: const Key('newPassword.again'),
             controller: password.again,
+            secret: generated,
             enabled: enabled,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            decoration: InputDecoration(
-              labelText: texts.backupTypeBack(NewPassword.askedBack),
-              errorText: password.differs
-                  ? texts.backupNewPasswordDiffers
-                  : null,
-            ),
           ),
         Wrap(
           spacing: Gaps.l,
@@ -193,35 +193,4 @@ class NewPasswordFields extends StatelessWidget {
       ],
     );
   }
-}
-
-/// The password that the app has made up, which a tap copies: into a
-/// password manager for example. It goes nowhere on its own.
-class _MadeUp extends StatelessWidget {
-  const _MadeUp({required this.password});
-
-  final String password;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsetsDirectional.only(start: Gaps.l, end: Gaps.xs),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text.rich(
-            // Read out letter by letter.
-            TextSpan(text: password, spellOut: true),
-            key: const Key('newPassword.madeUp'),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-        ),
-        IconButton(
-          key: const Key('newPassword.copy'),
-          tooltip: MaterialLocalizations.of(context).copyButtonLabel,
-          icon: Icon(Icons.copy, color: UsirColors.of(context).accent),
-          onPressed: () => copyText(context, password),
-        ),
-      ],
-    ),
-  );
 }

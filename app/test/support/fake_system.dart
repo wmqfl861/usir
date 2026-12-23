@@ -44,6 +44,9 @@ class FakeSystem implements SystemServices {
   /// What hiding the screen waits for, if anything.
   Completer<void>? holdHide;
 
+  /// The last secret that the user copied.
+  String? copiedSecret;
+
   /// The files in the app's cache, by path.
   final Map<String, MockBackup> files;
 
@@ -101,6 +104,9 @@ class FakeSystem implements SystemServices {
     await holdHide?.future;
     screenHidden = hide;
   }
+
+  @override
+  Future<void> copySecret(String text) async => copiedSecret = text;
 
   @override
   Future<String> newFile() async => '/cache/${++_newFiles}';

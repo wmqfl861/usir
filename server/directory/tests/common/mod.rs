@@ -23,6 +23,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use url::Url;
 
 use base64::Engine;
@@ -38,7 +39,7 @@ use usir_directory::event::room_id_of_create_event;
 use usir_directory::fetch::ListingFetcher;
 use usir_directory::net::{Dns, HttpFetcher, StaticDns};
 use usir_directory::reports::{Inbox, ReportFetcher, Taken};
-use usir_directory::store::Store;
+use usir_directory::store::{Operator, Store};
 use usir_directory::worker::Worker;
 
 /// 2025-12-16, so that timestamps look real.
@@ -103,12 +104,43 @@ impl TestDb {
 /// How a fake homeserver answers for one space.
 #[derive(Clone)]
 pub enum Answer {
+    /// Nothing until the gate opens, then the other answer.
+    Held(Gate, Box<Answer>),
     Json(Value),
     /// As Synapse writes JSON: characters other than ASCII as `\u` escapes.
     Escaped(Value),
     Status(u16),
     Slow(Duration, Value),
     Bytes(usize),
+}
+
+/// Holds [`Answer::Held`] back until it is opened.
+#[derive(Clone)]
+pub struct Gate(Arc<watch::Sender<bool>>);
+
+impl Gate {
+    pub fn closed() -> Gate {
+        Gate(Arc::new(watch::channel(false).0))
+    }
+
+    pub fn open(&self) {
+        self.0.send_replace(true);
+    }
+
+    pub fn hold(&self, answer: Answer) -> Answer {
+        Answer::Held(self.clone(), Box::new(answer))
+    }
+}
+
+/// Waits until `check` holds, and fails after ten seconds.
+pub async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
+    for _ in 0..500 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("not within ten seconds: {what}");
 }
 
 #[derive(Default)]
@@ -206,6 +238,10 @@ async fn pickup(
 
 async fn respond(answer: Answer) -> Response {
     match answer {
+        Answer::Held(gate, then) => {
+            let _ = gate.0.subscribe().wait_for(|open| *open).await;
+            Box::pin(respond(*then)).await
+        }
         Answer::Json(v) => axum::Json(v).into_response(),
         Answer::Escaped(v) => {
             let json = [("content-type", "application/json")];
@@ -298,11 +334,13 @@ impl FakeHomeserver {
 
     /// Lists a community: serves its card and create event.
     pub fn list(&self, space: &Space, card: Value) {
-        self.answer(
-            &space.id,
-            Answer::Json(json!({"v": 1, "card": card, "create_event": space.create_event})),
-        );
+        self.answer(&space.id, listed(space, card));
     }
+}
+
+/// The answer for a listed community.
+pub fn listed(space: &Space, card: Value) -> Answer {
+    Answer::Json(json!({"v": 1, "card": card, "create_event": space.create_event}))
 }
 
 /// A space and its create event.
@@ -361,6 +399,9 @@ pub fn card(
         "updated_ts": START_MS,
     })
 }
+
+/// Configuration of a directory behind one proxy, which tells it the callers.
+pub const BEHIND_PROXY: &str = "[server]\ntrusted_proxy_hops = 1\n";
 
 /// A running directory with a manual clock.
 pub struct TestDirectory {
@@ -499,6 +540,31 @@ impl TestDirectory {
             "pickup_token": token,
         });
         self.post("/v1/reports", body).await
+    }
+
+    /// `POST` from a caller at `ip`, as the proxy in front reports it: only with
+    /// [`BEHIND_PROXY`].
+    pub async fn post_from(&self, ip: &str, path: &str, body: Value) -> (u16, Value) {
+        let headers = [("x-forwarded-for", ip)];
+        let (status, body, _) = self.request("POST", path, &headers, Some(body)).await;
+        (status, body)
+    }
+
+    /// [`TestDirectory::submit`] from a caller at `ip`.
+    pub async fn submit_from(&self, ip: &str, server_name: &str, space_id: &str) -> (u16, Value) {
+        let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
+        self.post_from(ip, "/v1/submit", body).await
+    }
+
+    /// Announces the report `seed` of `from_server` from a caller at `ip`.
+    pub async fn announce_from(&self, ip: &str, from_server: &str, seed: u8) -> (u16, Value) {
+        let body = json!({
+            "v": 1,
+            "from_server": from_server,
+            "report_id": report_id(seed),
+            "pickup_token": token(seed),
+        });
+        self.post_from(ip, "/v1/reports", body).await
     }
 
     /// Runs the pickups of the waiting announcements.
@@ -666,6 +732,14 @@ pub fn report_id(seed: u8) -> String {
 /// A pickup token, unique per `seed`.
 pub fn token(seed: u8) -> String {
     format!("{}{}", char::from(b'a' + seed % 26), "t".repeat(42))
+}
+
+/// An operator's change at the start of a test, made without the admin API.
+pub fn by_operator() -> Operator<'static> {
+    Operator {
+        session_id: ADMIN_SESSION,
+        now: START_MS,
+    }
 }
 
 pub fn ip(s: &str) -> IpAddr {

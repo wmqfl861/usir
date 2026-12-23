@@ -1,0 +1,15 @@
+U社 服务器有安全更新
+
+${server_name} 上的 U社 服务器缺一个安全更新。漏洞怎么回事已经公开，升级之前，别人可能用它攻击这台服务器。
+
+登录到服务器上，再运行一次安装脚本，不用带选项：
+
+curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
+sudo bash install.sh
+
+安装时用 --home 换过目录的，这次也要带上。脚本先做一次备份；数据和设置不变，服务中断不到一分钟。
+
+每个版本改了什么：
+https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md
+
+这封邮件是这台服务器自己发的，每个安全更新一封。

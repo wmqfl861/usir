@@ -603,6 +603,10 @@ impl IdentityProvider for Network {
         unused()
     }
 
+    async fn discard_unreadable_key_identity(&self) -> Result<()> {
+        unused()
+    }
+
     async fn sign_key_login(&self, _: &[u8; 32]) -> Result<Value> {
         unused()
     }

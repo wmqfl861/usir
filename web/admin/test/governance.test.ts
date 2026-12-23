@@ -2,13 +2,7 @@
 // The checks the governance pages make before they send anything, against the patterns of
 // common.yaml and admin-governance.yaml, and how sizes are written.
 import { describe, expect, it } from "vitest";
-import {
-  asServerName,
-  blockedServerEntry,
-  parseMxc,
-  validRoomId,
-  validUserId,
-} from "../src/governance.ts";
+import { blockedServerEntry, parseMxc, validRoomId, validUserId } from "../src/governance.ts";
 import { formatSize } from "../src/strings.ts";
 
 describe("account IDs", () => {
@@ -52,35 +46,28 @@ describe("room IDs", () => {
   );
 });
 
-describe("server names", () => {
-  it("are kept in lower case, without the spaces around them", () => {
-    expect(asServerName(" Spam.Example:8448 ")).toBe("spam.example:8448");
-    expect(asServerName("[2001:DB8::1]:8448")).toBe("[2001:db8::1]:8448");
-    expect(asServerName("127.0.0.1")).toBe("127.0.0.1");
-    expect(asServerName("X".repeat(255))).toBe("x".repeat(255));
-  });
-
-  it.each(["", "not a server!", "*.example", "a_b.example", "a.example:", "x".repeat(256)])(
-    "are not %j",
-    (value) => {
-      expect(asServerName(value)).toBeNull();
-    },
-  );
-});
-
-describe("entries of the list of blocked servers", () => {
+describe("entries of the lists of blocked and refused servers", () => {
   it("are kept in lower case, without the spaces around them", () => {
     expect(blockedServerEntry(" Spam.Example ")).toBe("spam.example");
     expect(blockedServerEntry("*.Spam.Example")).toBe("*.spam.example");
     expect(blockedServerEntry("[2001:DB8::1]")).toBe("[2001:db8::1]");
+    expect(blockedServerEntry("127.0.0.1")).toBe("127.0.0.1");
+    expect(blockedServerEntry("X".repeat(255))).toBe("x".repeat(255));
   });
 
-  it.each(["spam.example:8448", "*.", "*", "a.*.example", "spam example", "", "x".repeat(256)])(
-    "are not %j",
-    (value) => {
-      expect(blockedServerEntry(value)).toBeNull();
-    },
-  );
+  it.each([
+    "spam.example:8448",
+    "[2001:db8::1]:8448",
+    "*.",
+    "*",
+    "a.*.example",
+    "a_b.example",
+    "spam example",
+    "",
+    "x".repeat(256),
+  ])("are not %j", (value) => {
+    expect(blockedServerEntry(value)).toBeNull();
+  });
 });
 
 describe("mxc addresses", () => {

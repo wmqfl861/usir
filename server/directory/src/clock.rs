@@ -48,5 +48,7 @@ impl Clock for ManualClock {
     }
 }
 
+/// One hour in milliseconds.
+pub const HOUR_MS: i64 = 60 * 60 * 1000;
 /// One day in milliseconds.
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;

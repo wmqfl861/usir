@@ -23,7 +23,9 @@ prints one line per check and exits 1 if any failed. It prints no secret.
 What the server was set up to use elsewhere (Google, Apple, a community directory:
 install.sh) is asked once, the way the module does it. No answer is a note, not a
 failure: this server is not at fault, and what needs the other one works again when it
-is back.
+is back. The project is asked for its newest release, unless the server is not to look
+for one; an older one here is a note as well, for an operator may be installing it on
+purpose.
 
 The push gateway of the official server (ADR 0012) is asked with notifications that make
 it send nothing. Whether Apple and Google take its keys shows only on a real phone.
@@ -103,6 +105,11 @@ def report(ok: bool, text: str) -> None:
 
 def note(text: str) -> None:
     print("      " + text, flush=True)
+
+
+def mention(text: str) -> None:
+    """What the operator should know and what is no fault of this server."""
+    print("注意  " + text, flush=True)
 
 
 # ---- HTTPS through the ingress proxy ------------------------------------------------
@@ -306,20 +313,31 @@ def module_settings() -> dict[str, Any]:
     return settings
 
 
-def outside(url: str, member: str) -> str | None:
-    """Why ``url`` did not answer a JSON object with ``member``, or None. Without a proxy
-    and with the system's CAs, like the module's own requests."""
+class Unanswered(Exception):
+    """Why there is no answer from outside, in a word."""
+
+
+def ask(url: str) -> bytes:
+    """What ``url`` answers. Without a proxy and with the system's CAs, like the module's own
+    requests."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url, timeout=OUTSIDE_TIMEOUT_S) as response:
-            raw = response.read(OUTSIDE_MAX_BYTES)
+            return bytes(response.read(OUTSIDE_MAX_BYTES))
     except urllib.error.HTTPError as e:
-        return str(e.code)
+        raise Unanswered(str(e.code)) from None
     except (OSError, http.client.HTTPException) as e:
         reason = getattr(e, "reason", None)
-        return type(reason if isinstance(reason, Exception) else e).__name__
+        name = type(reason if isinstance(reason, Exception) else e).__name__
+        raise Unanswered(name) from None
+
+
+def outside(url: str, member: str) -> str | None:
+    """Why ``url`` did not answer a JSON object with ``member``, or None."""
     try:
-        answer = json.loads(raw)
+        answer = json.loads(ask(url))
+    except Unanswered as e:
+        return str(e)
     except ValueError:
         answer = None
     return None if isinstance(answer, dict) and answer.get(member) else "应答不对"
@@ -342,7 +360,30 @@ def outside_checks(settings: dict[str, Any]) -> None:
         if problem is None:
             report(True, f"连得上{what}")
         else:
-            print(f"注意  现在连不上{what}（{problem}）：{effect}", flush=True)
+            mention(f"现在连不上{what}（{problem}）：{effect}")
+
+
+def release_check(settings: dict[str, Any]) -> None:
+    """Whether there is a newer version (auth.updates, docs/adr/0019-newer-versions.md)."""
+    from usir_synapse.auth.updates import installed_release, parse_release
+
+    own = installed_release()
+    here = f"第 {own.release} 版（{own.date}）"
+    if "updates" not in settings["auth"]:
+        mention(f"这台是{here}。每天查新版本是关着的，请自己留意安全更新")
+        return
+    try:
+        latest = parse_release(ask(settings["auth"]["updates"]["url"]))
+    except (Unanswered, ValueError) as e:
+        problem = str(e) if isinstance(e, Unanswered) else "应答不对"
+        mention(f"查不到有没有新版本（{problem}）。这台是{here}")
+        return
+    if latest.release <= own.release:
+        report(True, f"版本：{here}，是最新的")
+        return
+    what = "有安全更新" if latest.security > own.release else "有新版本"
+    newest = f"第 {latest.release} 版（{latest.date}）"
+    mention(f"{what}：{newest}，这台是{here}。升级：再运行一次 install.sh")
 
 
 # ---- the push gateway -----------------------------------------------------------------
@@ -382,7 +423,7 @@ def push_checks() -> None:
     )
     problem = push_unreachable()
     if problem is not None:
-        print(f"注意  这台服务器自己推不到推送网关（{problem}）：它上面的人收不到推送", flush=True)
+        mention(f"这台服务器自己推不到推送网关（{problem}）：它上面的人收不到推送")
 
 
 def push_unreachable() -> str | None:
@@ -1048,7 +1089,9 @@ def main(argv: list[str]) -> int:
             push_checks()
         except (OSError, http.client.HTTPException) as e:
             report(False, f"对推送网关的请求出错：{type(e).__name__}: {e}")
-    outside_checks(module_settings())
+    settings = module_settings()
+    outside_checks(settings)
+    release_check(settings)
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
     turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)

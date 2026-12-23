@@ -2,7 +2,7 @@
 
 U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-version`（3.50.3，Dart 3.14.3），核心库 `core/usir-ffi` 经 flutter_rust_bridge 2.13.0 接入，打包时由 `rust_builder/` 里的 cargokit 从源码编译进安装包，做法见 `docs/adr/0006-three-target-build.md`。
 
-现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对，为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)；还有对着 Mock 核心的消息页，以及首次启动里选服务器、用邮箱、手机号和密钥身份登录的几页。做到哪里见各工作包的进度页 `docs/status/`。
+现在有界面底座：设计规范和通用组件，消息、社群、我的三个底部页面的外壳，装满数据的 Mock 核心，截图比对，为什么这样做见 [ADR 0017](../docs/adr/0017-app-ui-foundation.md)；还有对着 Mock 核心的消息页、首次启动里注册和登录的几页，以及“我的”页里的资料、二维码和设置。做到哪里见各工作包的进度页 `docs/status/`。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -10,7 +10,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main_mock.dart` | 用 Mock 核心和场景数据启动，不用服务器，也不用编译核心库 |
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、选文件和存文件、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`OpenedLinks` 把在 App 外面点开的链接交给核心库 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、复制密码、选文件和存文件、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`OpenedLinks` 把在 App 外面点开的链接交给核心库；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
@@ -27,8 +27,11 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
 - **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
 - **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
+- **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。
+- **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。
+- **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。
 - **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`。
-- **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。
+- **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。App 生成的密码和密钥用 `MadeUpSecret` 显示，它的复制按钮走 `SystemServices.copySecret`；再用 `TypeBackField` 让用户把结尾输回来，记下了才能继续。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。

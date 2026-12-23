@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C3: /_usir/admin/v1 endpoints owned by WP1 (session, invite codes, tunables, login passphrases).
+# C3: /_usir/admin/v1 endpoints owned by WP1 (session, invite codes, tunables, login passphrases,
+# newer versions).
 openapi: 3.1.0
 info:
-  title: U社 admin API - session, invite codes, configuration and login passphrases
-  version: 0.3.1
+  title: U社 admin API - session, invite codes, configuration, login passphrases and updates
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -312,6 +313,25 @@ paths:
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/updates:
+    get:
+      operationId: getUpdates
+      summary: The version this server runs, and whether there is a newer one
+      description: >
+        Nobody else tells the operator of a self-hosted server that a hole was closed
+        (docs/adr/0019-newer-versions.md), so the backend shows it on every page while
+        newer.security is true, together with how to upgrade: run install.sh again. It
+        may show any other newer version less prominently. The server asks once a day, so
+        the answer is up to a day old, and it does not ask again because of this call.
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: Known so far.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Updates'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:
   securitySchemes:
     adminSession: {$ref: 'common.yaml#/components/securitySchemes/adminSession'}
@@ -322,6 +342,43 @@ components:
         application/json:
           schema: {$ref: 'common.yaml#/components/schemas/Error'}
   schemas:
+    Release:
+      type: integer
+      minimum: 1
+      maximum: 1000000
+      description: Counts the versions that operators should install (server/deploy/RELEASES.md).
+    Updates:
+      type: object
+      required: [v, release, date, checking]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        release: {$ref: '#/components/schemas/Release'}
+        date:
+          type: string
+          format: date
+          description: The day of the release this server runs.
+          examples: ['2026-12-23']
+        checking:
+          type: boolean
+          description: >
+            Whether the server looks for newer versions. If not (install.sh --update-check no),
+            checked_ts and newer are never there.
+        checked_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: >
+            When the server last got an answer; absent before the first. It asks once a day,
+            so when this is several days ago, it cannot reach the project's file, and a
+            missing newer means nothing.
+        newer:
+          type: object
+          description: Absent while this server runs the newest version it knows of.
+          required: [release, date, security]
+          properties:
+            release: {$ref: '#/components/schemas/Release'}
+            date: {type: string, format: date, description: The day of that release.}
+            security:
+              type: boolean
+              description: Whether that version, or one between the two, closed a hole that this server still has.
     InviteCode:
       type: object
       required: [v, code, uses, created_ts]

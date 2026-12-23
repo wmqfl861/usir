@@ -1844,6 +1844,162 @@ def sealed_sealed() -> dict[str, Any]:
     )
 
 
+# ---------------------------------------------------------------------------
+# sealed/record-key.json
+
+
+def sealed_record_key() -> dict[str, Any]:
+    # The record key of the other examples, bytes 0 to 31, and one with - and _ in its text.
+    key, second_key = bytes(range(32)), _test_bytes("sealed record key 2")
+    master, second_master = MASTER.public, OTHER_MASTER.public
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    def keys_of(got: tuple[bytes, bytes]) -> dict[str, str]:
+        return {"record_key_hex": got[0].hex(), "master_key_hex": got[1].hex()}
+
+    def noted(case_id: str, note: str | None) -> dict[str, Any]:
+        return {"id": case_id, "note": note} if note else {"id": case_id}
+
+    write = []
+    for case_id, record_key, master_key, note in [
+        ("the-examples", key, master, "The examples of record-key-secret.schema.json and org.usir.device.record_key."),
+        ("another-pair", second_key, second_master, None),
+    ]:
+        case = noted(case_id, note)
+        case.update(keys_of((record_key, master_key)))
+        case["secret"] = sref.record_key_secret(record_key, master_key)
+        case["message"] = sref.record_key_message(record_key, master_key)
+        write.append(case)
+
+    fields = sref.record_key_message(key, master)
+    good = sref.record_key_secret(key, master)
+    key_text, master_text = fields["record_key"], fields["master_key"]
+    second_text = ref.b64url(second_key)
+    assert set("-_") & set(second_text) and "/" in master_text, "texts that tell the two alphabets apart"
+
+    def secret(**changes: Any) -> str:
+        return _canonical_text({**fields, **changes})
+
+    def without(field: str) -> dict[str, Any]:
+        return {name: value for name, value in fields.items() if name != field}
+
+    def trailing(text: str) -> str:
+        """An unused bit of the last character set: 32 bytes leave two of them."""
+        in_url = text[-1].replace("-", "+").replace("_", "/")
+        return text[:-1] + alphabet[alphabet.index(in_url) + 1].replace("+", "-").replace("/", "_")
+
+    def text_with(old: str, replacement: str) -> str:
+        assert good.count(old) == 1, old
+        return good.replace(old, replacement)
+
+    # (id, text, note)
+    texts: list[tuple[str, str, str | None]] = [
+        ("canonical", good, None),
+        ("not-in-canonical-form", json.dumps(fields, indent=1), "Written as canonical JSON, read in any form."),
+        ("escaped-slashes", good.replace("/", "\\/"), "Another way to write the same string."),
+        ("of-another-master-key", sref.record_key_secret(second_key, second_master),
+         "Reads like any other. Whether its master key is the account's is for the device to tell: one that holds "
+         "another counts this as no record key."),
+        ("master-key-off-the-curve", secret(master_key=sref.master_key_text(bytes([2]) + bytes(31))),
+         "No point of the curve. The master key is only compared, byte by byte."),
+        # 1. malformed: not a JSON object within the limits of canonical JSON
+        ("the-bare-record-key", key_text, "The value before the master key was added: it counts as none, and is written anew."),
+        ("empty-text", "", None),
+        ("not-json", good[:-1], None),
+        ("trailing-text", good + "x", None),
+        ("not-an-object", _canonical_text([fields]), None),
+        ("duplicate-record-key", text_with('"record_key":', f'"record_key":"{second_text}","record_key":'),
+         "A parser that keeps the last value would see a valid secret."),
+        ("duplicate-master-key", text_with('"record_key":', f'"master_key":"{master_text}","record_key":'),
+         "The same value twice."),
+        ("v-float", text_with('"v":1', '"v":1.0'), None),
+        ("version-2-float", text_with('"v":1', '"v":2.0'), "No integer of canonical JSON, so no later version."),
+        ("version-out-of-range", text_with('"v":1', '"v":9007199254740992'),
+         "Outside the limits of canonical JSON: no later version."),
+        ("lone-surrogate", text_with('"v":1', '"v":2,"note":"\\ud800"'), None),
+        # 2. unsupported_version
+        ("version-2", secret(v=2), None),
+        ("version-2-other-fields", _canonical_text({"v": 2, "keys": []}), "A later version, whatever it holds."),
+        # 3. malformed: not the fields of this version
+        ("version-0", secret(v=0), None),
+        ("version-true", secret(v=True), "true is not 1."),
+        ("version-a-string", secret(v="2"), None),
+        ("missing-v", _canonical_text(without("v")), None),
+        ("missing-master-key", _canonical_text(without("master_key")), None),
+        ("missing-record-key", _canonical_text(without("record_key")), None),
+        ("extra-field", secret(kid="x"), None),
+        ("master-key-null", secret(master_key=None), None),
+        ("record-key-an-array", secret(record_key=list(key)), None),
+        ("extra-field-and-bad-encoding", secret(kid="x", record_key=""), "The fields come before their encodings."),
+        # 4. bad_encoding
+        ("record-key-empty", secret(record_key=""), None),
+        ("record-key-31-bytes", secret(record_key=ref.b64url(key[:31])), None),
+        ("record-key-33-bytes", secret(record_key=ref.b64url(key + b"\x20")), None),
+        ("record-key-padded", secret(record_key=key_text + "="), None),
+        ("record-key-standard-base64", secret(record_key=second_text.replace("-", "+").replace("_", "/")), None),
+        ("record-key-trailing-bits", secret(record_key=trailing(key_text)),
+         "The unused bits of the last character are not zero."),
+        ("master-key-empty", secret(master_key=""), None),
+        ("master-key-31-bytes", secret(master_key=sref.master_key_text(master[:31])), None),
+        ("master-key-33-bytes", secret(master_key=sref.master_key_text(master + b"\x20")), None),
+        ("master-key-padded", secret(master_key=master_text + "="), "Matrix writes public keys without padding."),
+        ("master-key-base64url", secret(master_key=ref.b64url(master)), None),
+        ("master-key-trailing-bits", secret(master_key=trailing(ref.b64url(master)).replace("-", "+").replace("_", "/")), None),
+    ]
+    secrets = []
+    for case_id, text, note in texts:
+        case = noted(case_id, note)
+        got = sref.read_record_key_secret(text)
+        case.update({"text": text, "result": got if isinstance(got, str) else "valid"})
+        if not isinstance(got, str):
+            case.update(keys_of(got))
+        secrets.append(case)
+
+    # (id, content, note)
+    contents: list[tuple[str, Any, str | None]] = [
+        ("handed-over", fields, None),
+        ("more-fields", {**fields, "note": "of a later app"}, "Read leniently, as every event."),
+        ("of-another-master-key", sref.record_key_message(second_key, second_master),
+         "The device compares it with the master key it holds and with the one that signed the sender's device."),
+        ("without-the-master-key", without("master_key"), "The message before the master key was added."),
+        ("without-the-record-key", without("record_key"), None),
+        ("without-v", without("v"), None),
+        ("version-2", {**fields, "v": 2}, None),
+        ("version-true", {**fields, "v": True}, None),
+        ("version-a-string", {**fields, "v": "1"}, None),
+        ("master-key-null", {**fields, "master_key": None}, None),
+        ("master-key-padded", {**fields, "master_key": master_text + "="}, None),
+        ("master-key-base64url", {**fields, "master_key": ref.b64url(master)}, None),
+        ("record-key-31-bytes", {**fields, "record_key": ref.b64url(key[:31])}, None),
+        ("record-key-padded", {**fields, "record_key": key_text + "="}, None),
+        ("record-key-standard-base64", {**fields, "record_key": second_text.replace("-", "+").replace("_", "/")}, None),
+        ("empty", {}, None),
+        ("not-an-object", [fields], None),
+    ]
+    messages = []
+    for case_id, content, note in contents:
+        case = noted(case_id, note)
+        got_keys = sref.read_record_key_message(content)
+        case.update({"content": content, "result": "ignored" if got_keys is None else "valid"})
+        if got_keys is not None:
+            case.update(keys_of(got_keys))
+        messages.append(case)
+
+    return vector_file(
+        "sealed/record-key",
+        "contracts/formats/sealed-record.md",
+        "The record key with the account's cross-signing master key it belongs to. write: the value of the secret "
+        "org.usir.record_key and the content of the message org.usir.device.record_key for a pair of keys. secrets: "
+        "JSON text of the secret, already decrypted, with the reason code of the first check that fails or, when "
+        "valid, the two keys. Any result but valid means there is no such secret, but one with unsupported_version is "
+        "not rewritten. messages: contents of the message, valid or ignored. Whether the master key is the one that "
+        "the device holds comes afterwards and is not part of these cases. Public test values only.",
+        write=write,
+        secrets=secrets,
+        messages=messages,
+    )
+
+
 GENERATORS = {
     "identity/mnemonic.json": identity_mnemonic,
     "identity/derive.json": identity_derive,
@@ -1856,5 +2012,6 @@ GENERATORS = {
     "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
     "sealed/sealed.json": sealed_sealed,
+    "sealed/record-key.json": sealed_record_key,
     **backup_vectors.GENERATORS,
 }

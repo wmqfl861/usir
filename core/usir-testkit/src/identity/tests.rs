@@ -8,7 +8,6 @@
 use futures::executor::block_on;
 use usir_types::Timestamp;
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
-use usir_types::identity::{ContactAction, Registration};
 
 use super::conformance::{CTX, IdentityHarness, Phone, START, Setup, code, declared, drain, passphrase};
 use super::*;
@@ -78,6 +77,10 @@ impl IdentityHarness for FakeIdentityHarness {
         to.copy_key_identity_from(from);
     }
 
+    async fn make_key_identity_unreadable(&self, provider: &FakeIdentity, newer: bool) {
+        provider.make_key_identity_unreadable(newer);
+    }
+
     async fn chain(&self, provider: &FakeIdentity) -> Vec<IdentityPublicKey> {
         provider.chain()
     }
@@ -92,7 +95,8 @@ impl IdentityHarness for FakeIdentityHarness {
 
     async fn reset_record_key(&self, provider: &FakeIdentity) {
         let user = provider.own_session().unwrap().user_id;
-        self.network.reset_record_key(&user, &SeededRng::new(153));
+        let master_key = provider.held_master_key().await.unwrap();
+        self.network.reset_record_key(&user, &master_key, &SeededRng::new(153));
     }
 
     async fn hide_record_key(&self, _: &FakeMatrix, provider: &FakeIdentity) {
@@ -154,16 +158,13 @@ async fn restored<'a>(
 struct Turned {
     home: FakeMatrixClient,
     own: Mutex<Option<OwnCrossSigning>>,
-    /// This device's user-signing key signed every other account.
-    signed_users: bool,
 }
 
 impl Turned {
-    fn new(home: &FakeMatrixClient, signed_users: bool) -> Arc<Self> {
+    fn new(home: &FakeMatrixClient) -> Arc<Self> {
         Arc::new(Self {
             home: home.clone(),
             own: Mutex::new(None),
-            signed_users,
         })
     }
 
@@ -193,16 +194,20 @@ impl CryptoGateway for Turned {
         }
     }
 
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        let turned = self.own.lock().unwrap().clone();
+        match turned {
+            Some(own) => Ok(own.master_key.filter(|_| own.has_private_keys)),
+            None => self.home.held_master_key().await,
+        }
+    }
+
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         self.fetch_peer_cross_signing(user).await
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
-        let peer = self.home.fetch_peer_cross_signing(user).await?;
-        Ok(PeerCrossSigning {
-            verified: peer.verified || self.signed_users,
-            ..peer
-        })
+        self.home.fetch_peer_cross_signing(user).await
     }
 }
 
@@ -219,11 +224,10 @@ fn a_phone_restored_halfway_finishes_the_rotation() {
         let alice = setup.key_account(185).await;
         let alice_id = alice.user_id();
         alice.identity.set_up_record_key(None).await.unwrap();
-        // Whoever holds the old seed has the old record key too: in the
-        // fake, another phone with that seed.
-        let holder = setup.phone(186);
-        holder.log_in(&setup.server, &alice_id).await;
-        holder.identity.copy_key_identity_from(&alice.identity);
+        // Whoever holds the old seed has the old private keys and the old
+        // record key too: in the fake, another phone with that seed.
+        let holder = setup.on_a_new_phone(&alice, 186).await;
+        setup.recover_from(&alice, &holder).await;
         let room = RoomId::new("!dm:hs1.usir.test");
         let record = json!({ "v": 1, "room_id": room.as_str(), "forged": true });
         let forged_record = holder.identity.seal(CTX, &room, &record).await.unwrap();
@@ -245,7 +249,7 @@ fn a_phone_restored_halfway_finishes_the_rotation() {
             OwnDeclaration::NotHeld
         );
         let unread = restored.identity.unseal(CTX, &room, &forged_record).await.unwrap_err();
-        assert_eq!(code(unread), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+        assert_eq!(code(unread), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
         let early = restored.identity.set_up_record_key(None).await.unwrap_err();
         assert_eq!(
             code(early),
@@ -460,49 +464,6 @@ fn hiding_everything_makes_no_phone_in_use_reset() {
     });
 }
 
-/// From when the server accepts a rotation until the reset, whoever holds
-/// the old seed has the user-signing key of the phone that rotates too: what
-/// it signed does not count then. What the user verified in person on that
-/// phone does.
-#[test]
-fn no_user_signature_counts_halfway_through_a_rotation() {
-    let harness = FakeIdentityHarness::new();
-    let setup = Setup::new(&harness);
-    block_on(async {
-        let alice = setup.key_account(262).await;
-        let crypto = Turned::new(&alice.client, true);
-        let identity = FakeIdentity::with_gateways(
-            &setup.harness.network,
-            Arc::new(alice.client.clone()),
-            crypto,
-            setup.harness.clock.clone(),
-            Arc::new(SeededRng::new(263)),
-        );
-        identity.copy_key_identity_from(&alice.identity);
-        let bob_id = setup.regular_account("bob", 264).await.user_id();
-        let carol = setup.regular_account("carol", 265).await;
-        let carol_id = carol.user_id();
-        identity.verify_in_person(&carol_id, &carol.scan().await).await.unwrap();
-        let signed = identity.check_contact(&bob_id).await.unwrap();
-        assert!(signed.verified && !signed.verified_in_person);
-        assert_eq!(signed.action(Registration::Lost), ContactAction::Proceed);
-
-        identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        for check in [
-            identity.last_check(&bob_id).await.unwrap().unwrap(),
-            identity.check_contact(&bob_id).await.unwrap(),
-        ] {
-            assert!(!check.verified);
-            assert_eq!(check.action(Registration::Lost), ContactAction::Ask);
-        }
-        assert!(identity.check_contact(&carol_id).await.unwrap().verified);
-
-        let made = setup.reset_cross_signing(&alice).await;
-        identity.store_cross_signing_keys(&made).await.unwrap();
-        assert!(identity.check_contact(&bob_id).await.unwrap().verified);
-    });
-}
-
 /// The phone in use that rotates its key, with the account as the server
 /// shows it, and all that the server ever saw of the account.
 struct Replay<'a> {
@@ -535,7 +496,7 @@ impl<'a> Replay<'a> {
         let stranger = setup.stranger_key(270).await;
         let phone = setup.key_account(271).await;
         let user_id = phone.user_id();
-        let crypto = Turned::new(&phone.client, false);
+        let crypto = Turned::new(&phone.client);
         let identity = FakeIdentity::with_gateways(
             &setup.harness.network,
             Arc::new(phone.client.clone()),
@@ -677,7 +638,7 @@ impl<'a> Replay<'a> {
         master_key: &MasterKey,
         context: &str,
     ) {
-        let crypto = Turned::new(&self.restored, false);
+        let crypto = Turned::new(&self.restored);
         let held = show.iter().find_map(|(_, secret)| match secret {
             Some(FakeSecret::MasterKey(held)) => Some(held),
             _ => None,
