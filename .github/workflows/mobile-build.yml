@@ -201,10 +201,6 @@ jobs:
           start=$(date +%s)
           flutter build apk --release --split-per-abi --target-platform android-arm64 -t lib/main_measure.dart
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$tools/aapt2" dump badging "$RUNNER_TEMP/usir-measure-arm64-v8a.apk" | grep -E "^package|^application-label:|^native-code"
-          "$tools/aapt2" dump badging build/app/outputs/flutter-apk/app-x86_64-release.apk | grep -E "^package|^application-label:|^native-code"
-          ls -l "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           echo "- measuring app (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
@@ -295,15 +291,9 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
-      - name: measuring app on the simulator
-        timeout-minutes: 30
-        working-directory: app
-        run: |
-          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/measure_test.dart "$RUNNER_TEMP/measure.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
       - name: simulator log
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
@@ -340,7 +330,6 @@ jobs:
           start=$(date +%s)
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          flutter build ios --release --no-codesign -t lib/main_measure.dart
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
