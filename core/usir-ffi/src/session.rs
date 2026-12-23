@@ -222,6 +222,7 @@ mod tests {
     use std::sync::Mutex;
 
     use tempfile::TempDir;
+    use usir_core::SystemClock;
     use usir_core::account::Parts;
     use usir_testkit::clock::ManualClock;
     use usir_testkit::matrix::{FakeDevices, FakeMatrix};
@@ -229,7 +230,7 @@ mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{ErrorKind, Timestamp};
+    use usir_types::{Clock, ErrorKind, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
@@ -302,13 +303,14 @@ mod tests {
     }
 
     impl Phone {
-        /// Waits until the app has heard that the session is `state`.
+        /// Waits until the app has heard that the session is `state`. Files
+        /// are written before it does.
         async fn hears(&self, state: SessionState) {
-            for _ in 0..1000 {
+            for _ in 0..2000 {
                 if self.heard.lock().unwrap().last() == Some(&state) {
                     return;
                 }
-                tokio::task::yield_now().await;
+                SystemClock.sleep(Duration::from_millis(5)).await;
             }
             panic!("{state:?} is not the last of {:?}", self.heard.lock().unwrap());
         }
