@@ -4,9 +4,11 @@
 
 use std::time::Duration;
 
+use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
-use usir_types::{ErrorKind, Result, Rng, UsirError};
+use usir_types::{ErrorKind, Result, Rng, Timestamp, UsirError};
 
+use super::modules::AtWork;
 use super::new_phone::Lookout;
 use super::signals::Stand;
 use super::{Connection, Work};
@@ -25,24 +27,56 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// The longest that a server is left alone when it asks for that.
 const LONGEST_ASKED_WAIT: Duration = Duration::from_secs(600);
 
+/// How long to catch up with the server before everything rests.
+const CATCH_UP: Duration = Duration::from_secs(10);
+
+/// How long the modules have for what the syncs have brought before others
+/// take their place.
+const SETTLED_WITHIN: Duration = Duration::from_secs(5);
+
+/// How far the syncs for a login have come.
+pub(super) struct Course {
+    /// Everything is here up to the last sync, so that the next one waits for
+    /// news.
+    up_to_date: bool,
+    /// How many failed in a row. One that asks for what is there does not end
+    /// the row: a server that breaks every connection still answers those.
+    failures: u32,
+    lookout: Lookout,
+}
+
+impl Course {
+    pub(super) fn new(now: Timestamp) -> Self {
+        Self {
+            up_to_date: false,
+            failures: 0,
+            lookout: Lookout::new(now),
+        }
+    }
+}
+
 impl Work {
-    /// Syncs for `login` until that is over or the app closes.
-    pub(super) async fn sync_for(&mut self, login: &Login) {
+    /// Goes on with the syncs for `login`, and gives `at_work` what they
+    /// bring, until the login is over, the app closes, everything is to rest
+    /// or `at_work` has to be made anew.
+    pub(super) async fn sync_for(&mut self, login: &Login, course: &mut Course, at_work: &mut AtWork) {
         let device = &login.device_id;
-        // Whether everything is here up to the last sync, so that the next
-        // one waits for news.
-        let mut up_to_date = false;
-        // In a row, a sync that asked for what is there not counted: a server
-        // that breaks every connection still answers those.
-        let mut failures = 0;
-        let mut lookout = Lookout::new(self.clock.now());
+        let Course {
+            up_to_date,
+            failures,
+            lookout,
+        } = course;
         loop {
+            if at_work.is_over() {
+                return self.settle(at_work, SETTLED_WITHIN).await;
+            }
             let changed = self.signals.take_change();
             if changed {
-                (up_to_date, failures) = (false, 0);
+                (*up_to_date, *failures) = (false, 0);
             }
             match self.signals.stand(device) {
                 Stand::Over => return,
+                Stand::Resting => return self.catch_up(login, at_work).await,
                 Stand::Ready => {}
                 stand => {
                     self.show(stand.connection());
@@ -54,12 +88,12 @@ impl Work {
                 self.account.wake();
                 lookout.look_at(self.clock.now());
             }
-            if !up_to_date && failures == 0 {
+            if !*up_to_date && *failures == 0 {
                 self.show(Connection::Connecting);
             }
 
             let started = self.clock.now();
-            let news_within = if up_to_date { NEWS_WITHIN } else { Duration::ZERO };
+            let news_within = if *up_to_date { NEWS_WITHIN } else { Duration::ZERO };
             let synced = self.sync(login, news_within).await;
             if let Err(e) = &synced {
                 self.account.refused(device, e).await;
@@ -70,32 +104,34 @@ impl Work {
                     if items.contains(&SyncItem::OwnDevices) {
                         lookout.look_at(self.clock.now());
                     }
+                    at_work.take(items);
                     if !disturbed {
-                        if up_to_date {
-                            failures = 0;
+                        if *up_to_date {
+                            *failures = 0;
                         }
-                        up_to_date = true;
+                        *up_to_date = true;
                         self.show(Connection::Connected);
-                        self.look_for_new_phone(login, &mut lookout).await;
+                        at_work.connected();
+                        self.look_for_new_phone(login, lookout).await;
                     }
                 }
                 // After a change of the phone a failure says nothing, and
                 // neither does it when somebody else ended the sync.
                 Err(e) if disturbed || e.kind == ErrorKind::Cancelled => {}
                 Err(e) => {
-                    let connected = std::mem::take(&mut up_to_date);
-                    failures += 1;
+                    let connected = std::mem::take(up_to_date);
+                    *failures += 1;
                     self.show(match e.kind {
                         ErrorKind::Network | ErrorKind::Unavailable if !connected => Connection::ServerUnreachable,
                         _ => Connection::Connecting,
                     });
                     // A connection that broke while it waited for news is
                     // tried again at once.
-                    let since = match failures {
+                    let since = match *failures {
                         1 => self.clock.now().saturating_duration_since(started),
                         _ => Duration::ZERO,
                     };
-                    let wait = wait_after(failures, &*self.rng).saturating_sub(since);
+                    let wait = wait_after(*failures, &*self.rng).saturating_sub(since);
                     tokio::select! {
                         () = self.clock.sleep(wait.max(asked_wait(&e))) => {}
                         () = self.signals.change(device) => {}
@@ -103,6 +139,33 @@ impl Work {
                 }
             }
         }
+    }
+
+    /// Asks for what is there a last time, before everything rests.
+    async fn catch_up(&mut self, login: &Login, at_work: &mut AtWork) {
+        let until = self.clock.now().saturating_add(CATCH_UP);
+        if self.signals.has_network() {
+            let matrix = &login.device.matrix;
+            let mut syncing = matrix.sync_once(Duration::ZERO);
+            let synced = tokio::select! {
+                biased;
+                synced = &mut syncing => synced,
+                () = self.clock.sleep(CATCH_UP) => {
+                    matrix.interrupt_sync();
+                    syncing.await
+                }
+            };
+            if let Ok(items) = synced {
+                at_work.take(items);
+            }
+        }
+        let left = until.saturating_duration_since(self.clock.now());
+        self.settle(at_work, left).await;
+    }
+
+    /// Lets `at_work` finish what the syncs have brought, for a while.
+    async fn settle(&self, at_work: &mut AtWork, within: Duration) {
+        let _ = timeout(&*self.clock, within, at_work.settled()).await;
     }
 
     /// One sync. When the phone changes meanwhile it need not go on for that:

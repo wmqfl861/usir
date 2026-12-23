@@ -11,9 +11,10 @@
 //! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
-//! account on this phone ([`account`]); the login ([`login`]); and the sync
-//! loop ([`online`]), which goes by what the app says about the phone
-//! ([`Host`]). The modules of the private chats and the communities follow.
+//! account on this phone ([`account`]); the login ([`login`]); and what goes
+//! on while somebody is logged in ([`online`]): the sync loop, which goes by
+//! what the app says about the phone ([`Host`]), the private chats and the
+//! communities.
 
 pub mod account;
 mod devices;

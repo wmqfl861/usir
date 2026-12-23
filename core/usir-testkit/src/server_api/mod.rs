@@ -334,7 +334,7 @@ impl FakeServer {
             login_methods: LoginMethod::ALL.to_vec(),
             invite_code_required: false,
             retention: ServerRetention {
-                dm_days: Some(30),
+                dm_days: Some(3),
                 community_days_default: Some(90),
                 community_days_min: Some(1),
                 community_days_max: Some(365),

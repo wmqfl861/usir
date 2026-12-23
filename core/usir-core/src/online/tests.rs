@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod modules;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

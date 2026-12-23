@@ -107,6 +107,8 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "device/", false),
     record("community", "report/", true),
     record("community", "space/", true),
+    // The account's server (WP3).
+    record("server", "info", false),
 ];
 
 /// The row of [`RECORD_KINDS`] for the record `key` of `module`.

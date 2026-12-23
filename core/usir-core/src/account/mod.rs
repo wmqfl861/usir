@@ -341,6 +341,11 @@ impl Account {
         self.inner.state.borrow().clone()
     }
 
+    /// The phone's secure storage.
+    pub(crate) fn secrets(&self) -> Arc<dyn SecretStore> {
+        self.inner.secrets.clone()
+    }
+
     /// Follows the account: the state now, and every later one.
     pub fn states(&self) -> watch::Receiver<State> {
         self.inner.state.subscribe()

@@ -13,8 +13,9 @@
 //! are written as Matrix writes them: base58 of a prefix, the key and a
 //! parity byte, in groups of four characters. SipHash stands in for PBKDF2,
 //! AES and HMAC: checked like the real ones, but no protection at all. The
-//! private cross-signing keys are made up from the public master key, so
-//! that a recovery tells the account's current keys from others.
+//! master keys are real, so that whoever checks a signature of one checks a
+//! real one. The other private cross-signing keys are made up from the public
+//! master key: a recovery tells the account's current keys from others.
 //!
 //! The key backup has versions numbered per account 1, 2, 3 and so on, as
 //! Synapse numbers them, never the same number twice; the highest version
@@ -42,6 +43,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
+use ed25519_dalek::SigningKey;
 use serde_json::{Map, Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
@@ -386,18 +388,32 @@ fn check_value(material: &[u8; 32], iv: &[u8]) -> [u8; 32] {
     digest(&[b"check", material, iv])
 }
 
-/// The private cross-signing key `name` of the identity with `master_key`.
+/// The master key whose private key is `private`.
+fn public_master_key(private: &[u8; 32]) -> MasterKey {
+    MasterKey::new(b64(SigningKey::from_bytes(private).verifying_key().as_bytes()))
+}
+
+/// The private cross-signing key `name` of the identity with `master_key`,
+/// other than its master key.
 fn private_key(master_key: &MasterKey, name: &str) -> String {
     b64(&digest(&[b"private", master_key.as_str().as_bytes(), name.as_bytes()]))
+}
+
+/// Whether `key` is the private cross-signing key `name` of the identity with
+/// `master_key`.
+fn is_private_key_of(master_key: &MasterKey, name: &str, key: &str) -> bool {
+    if name != MASTER {
+        return private_key(master_key, name) == key;
+    }
+    let private = unb64(key).and_then(|private| private.try_into().ok());
+    private.is_some_and(|private| public_master_key(&private) == *master_key)
 }
 
 /// Whether `keys` (master, self-signing, user-signing) are the private keys
 /// of the identity with `master_key`.
 fn are_private_keys_of(master_key: &MasterKey, keys: &[String]) -> bool {
-    CROSS_SIGNING
-        .iter()
-        .zip(keys)
-        .all(|(name, key)| private_key(master_key, name) == *key)
+    let mut keys = CROSS_SIGNING.iter().zip(keys);
+    keys.all(|(name, key)| is_private_key_of(master_key, name, key))
 }
 
 /// The public key of the backup key `private_key`.
@@ -813,12 +829,25 @@ impl Server {
     fn held_cross_signing_keys(&self, user: &UserId, device: &DeviceId) -> Option<Vec<String>> {
         let master_key = self.master_key(user)?;
         let held = self.accounts.get(user)?.devices.get(device)?.private_keys.as_ref()?;
-        (*held == master_key).then(|| {
-            CROSS_SIGNING
-                .iter()
-                .map(|name| private_key(&master_key, name))
-                .collect()
-        })
+        if *held != master_key {
+            return None;
+        }
+        // Every identity that a device holds was made by one.
+        let master = self.master_keys.get(&master_key)?;
+        let key_of = |name: &&str| match *name {
+            MASTER => b64(master),
+            name => private_key(&master_key, name),
+        };
+        Some(CROSS_SIGNING.iter().map(key_of).collect())
+    }
+
+    /// The master key of a new identity, which a device makes.
+    pub(super) fn new_master_key(&mut self) -> MasterKey {
+        let n = self.next();
+        let private = digest(&[b"master key", self.name.as_bytes(), &n.to_le_bytes()]);
+        let master_key = public_master_key(&private);
+        self.master_keys.insert(master_key.clone(), private);
+        master_key
     }
 
     /// The three private cross-signing keys under `vault`, whoever they
@@ -1902,8 +1931,10 @@ impl Server {
         let Some(value) = vault.decrypt(MASTER, &copies)? else {
             return Ok(None);
         };
-        let current = self.master_key(user).map(|master_key| private_key(&master_key, MASTER));
-        if current.as_deref().map(str::as_bytes) != Some(value.as_slice()) || self.shows_replaced(user, device) {
+        let key = str::from_utf8(&value).unwrap_or_default();
+        let current = self.master_key(user);
+        let is_current = current.is_some_and(|master_key| is_private_key_of(&master_key, MASTER, key));
+        if !is_current || self.shows_replaced(user, device) {
             return Err(mismatch());
         }
         Ok(Some(SecretBytes::new(value)))

@@ -9,8 +9,8 @@ use usir_types::{AppLifecycle, Connectivity, LifecycleState, NetworkState};
 
 /// The real [`AppLifecycle`] and [`Connectivity`]. The app says how both are
 /// when it opens the core library, and every change from then on (C1
-/// `HostServices`).
-#[derive(Debug)]
+/// `HostServices`). A clone is the same phone.
+#[derive(Clone, Debug)]
 pub struct Host {
     lifecycle: watch::Sender<LifecycleState>,
     network: watch::Sender<NetworkState>,

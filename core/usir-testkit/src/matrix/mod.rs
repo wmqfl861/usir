@@ -291,6 +291,9 @@ struct Server {
     /// Unused credentials of second verifications, with the account and
     /// the UIA session each is for.
     reauth_credentials: HashMap<String, (UserId, String)>,
+    /// The private key of every master key that a device has made. The server
+    /// has none of them: this is for the devices that hold one.
+    master_keys: HashMap<MasterKey, [u8; 32]>,
     /// Test control: accounts that are not told when a knock of theirs is
     /// refused.
     remote_applicants: BTreeSet<UserId>,
@@ -1930,6 +1933,7 @@ impl FakeMatrix {
                 rooms: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
+                master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
@@ -2066,11 +2070,10 @@ impl FakeMatrix {
         let session = {
             let mut server = self.lock();
             server.account(user)?;
-            let n = server.next();
+            let master_key = server.new_master_key();
             let device_id = server.new_device_id();
             let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
-            let master_key = MasterKey::new(format!("fakemasterkey{n}"));
             account.show_identity(master_key.clone());
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
@@ -3151,8 +3154,7 @@ impl CryptoGateway for FakeMatrixClient {
         if server.account(&me)?.identity.is_some() {
             return Ok(());
         }
-        let n = server.next();
-        let master_key = MasterKey::new(format!("fakemasterkey{n}"));
+        let master_key = server.new_master_key();
         let account = server.accounts.get_mut(&me).expect("account exists");
         account.show_identity(master_key.clone());
         if let Some(device) = account.devices.get_mut(&device) {
@@ -3408,7 +3410,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        let master_key = MasterKey::new(format!("fakemasterkey{}", server.next()));
+        let master_key = server.new_master_key();
         server.note_reset(&me, &device, &master_key)?;
         self.lock().pending_reset = Some(PendingReset {
             master_key: master_key.clone(),

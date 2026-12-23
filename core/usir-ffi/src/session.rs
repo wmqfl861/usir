@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(info.login_methods.len(), 5);
         assert_eq!(
             (info.retention.private_days, info.limits.members),
-            (Some(30), Some(5000))
+            (Some(3), Some(5000))
         );
         assert_eq!(info.relay_max_file_bytes, None);
         assert_eq!(
