@@ -98,6 +98,7 @@
 mod client;
 mod convert;
 mod error;
+mod held;
 mod history;
 mod key_rules;
 mod pause;

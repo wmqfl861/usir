@@ -79,6 +79,10 @@ pub mod codes {
     /// message index than the event's, so it cannot give the key of
     /// that message ([`crate::CryptoGateway::message_keys`]).
     pub const ROOM_KEY_INDEX_UNAVAILABLE: &str = "USIR_MATRIX_ROOM_KEY_INDEX_UNAVAILABLE";
+    /// The server's copy of an event is not the message the caller shows, or
+    /// this device cannot decrypt it, so its key is not given out
+    /// ([`crate::CryptoGateway::message_keys`]).
+    pub const EVENT_NOT_AS_SHOWN: &str = "USIR_MATRIX_EVENT_NOT_AS_SHOWN";
 
     /// The account has no secret storage that this app can use
     /// ([`crate::crypto::RecoveryState::Disabled`]).
@@ -100,9 +104,10 @@ pub mod codes {
     /// This device does not hold the account's current private
     /// cross-signing keys.
     pub const CROSS_SIGNING_KEYS_MISSING: &str = "USIR_MATRIX_CROSS_SIGNING_KEYS_MISSING";
-    /// The private cross-signing keys in secret storage are not those of
-    /// the account's current keys on the server: left from an earlier
-    /// identity, or the server shows keys of its own.
+    /// The private cross-signing keys in secret storage, or in a file, are
+    /// not those of the account's current keys on the server: left from an
+    /// earlier identity, or the server shows keys of its own. Also when the
+    /// server shows an identity again that this device knows to be replaced.
     pub const CROSS_SIGNING_MISMATCH: &str = "USIR_MATRIX_CROSS_SIGNING_MISMATCH";
     /// No reset of cross-signing waits
     /// ([`crate::CryptoGateway::submit_cross_signing_reset`],
@@ -132,10 +137,10 @@ pub mod codes {
     pub const NOT_SYNCED: &str = "USIR_MATRIX_NOT_SYNCED";
     /// This device holds the key of the server's current key backup version
     /// but does not upload its room keys there
-    /// ([`crate::CryptoGateway::finish_key_rotation`]): it restored the
-    /// key with [`crate::CryptoGateway::recover`] while it was uploading to
-    /// an earlier version, or an upload to the earlier version reached the
-    /// server after the new version. Running `recover` again with the
+    /// ([`crate::CryptoGateway::finish_key_rotation`]): the server has
+    /// refused an upload because another version was the current one, for
+    /// example one to the earlier version that reached the server after the
+    /// new version. Running [`crate::CryptoGateway::recover`] again with the
     /// current secret, or opening the client again, resumes the upload;
     /// then run the call again.
     pub const BACKUP_UPLOAD_STOPPED: &str = "USIR_MATRIX_BACKUP_UPLOAD_STOPPED";
@@ -164,6 +169,7 @@ pub mod codes {
         RESTRICTED_JOIN_DENIED,
         GAP_REFUSED,
         ROOM_KEY_INDEX_UNAVAILABLE,
+        EVENT_NOT_AS_SHOWN,
         RECOVERY_DISABLED,
         RECOVERY_PARAMS_REJECTED,
         RECOVERY_SECRET_WRONG,

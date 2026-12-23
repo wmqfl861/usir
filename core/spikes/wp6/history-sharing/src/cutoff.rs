@@ -179,7 +179,7 @@ impl Phone {
     /// session as seen used: this reads the event raw.
     async fn holds_key_of(&self, room: &RoomId, event: &EventId) -> bool {
         self.client
-            .message_keys(room, std::slice::from_ref(event))
+            .message_keys(room, std::slice::from_ref(event), &|_| true)
             .await
             .is_ok()
     }

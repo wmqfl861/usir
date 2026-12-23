@@ -272,14 +272,18 @@ struct Device {
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
     /// The master key whose private cross-signing keys the device holds:
-    /// it set them up, or restored them from secret storage.
+    /// it set them up, or took them from secret storage or a file. Gone
+    /// once the server shows another identity of the account.
     private_keys: Option<MasterKey>,
+    /// The identities of the account whose private keys the device has held,
+    /// the one held last at the end.
+    held_identities: Vec<MasterKey>,
     /// The key backup version whose key the device stores, with that key.
     backup_key: Option<secrets::BackupKey>,
     /// The key backup version the device uploads to, as the real client
-    /// keeps it in memory: the one it started, or that of the key it
-    /// restored when it uploaded nowhere; none once the server refused an
-    /// upload there, which happens when another version is current.
+    /// keeps it in memory: the one it started, or that of the key it took
+    /// last; none once the server refused an upload there, which happens
+    /// when another version is current.
     uploading: Option<u64>,
     /// The sessions the device counts as backed up, with the first message
     /// index it had then; like the real client's store, without a version.
@@ -623,9 +627,38 @@ impl Gap {
     }
 }
 
+impl Account {
+    /// The server shows `master_key` as the account's identity from now on.
+    /// It has signed no device yet, and the devices that hold the private
+    /// keys of another one drop them, as matrix-sdk does once it sees that.
+    fn show_identity(&mut self, master_key: MasterKey) {
+        for device in self.devices.values_mut() {
+            device.signed = false;
+            device.private_keys.take_if(|held| *held != master_key);
+        }
+        self.identity = Some(Identity { master_key });
+    }
+}
+
 impl Device {
     fn key(&self) -> DeviceKey {
         DeviceKey::new(base64_unpadded(&self.public_key))
+    }
+
+    /// The device takes the private keys of the account's identity
+    /// `master_key`, with which it signs itself.
+    fn hold_identity(&mut self, master_key: MasterKey) {
+        if !self.held_identities.contains(&master_key) {
+            self.held_identities.push(master_key.clone());
+        }
+        self.private_keys = Some(master_key);
+        self.signed = true;
+    }
+
+    /// Whether the device knows that the account has replaced the identity
+    /// `master_key`: it has held a later one since.
+    fn knows_replaced(&self, master_key: &MasterKey) -> bool {
+        self.held_identities.last() != Some(master_key) && self.held_identities.contains(master_key)
     }
 }
 
@@ -850,19 +883,13 @@ impl Server {
     fn upload_identity(&mut self, user: &UserId, device: &DeviceId, master_key: &MasterKey) -> Result<()> {
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
         if account.identity.as_ref().map(|identity| &identity.master_key) != Some(master_key) {
-            account.identity = Some(Identity {
-                master_key: master_key.clone(),
-            });
-            for held in account.devices.values_mut() {
-                held.signed = false;
-            }
+            account.show_identity(master_key.clone());
         }
         if std::mem::take(&mut account.lose_next_identity_answer) {
             return Err(UsirError::network("upload the new cross-signing keys: no answer"));
         }
         let uploader = account.devices.get_mut(device).ok_or_else(unknown_token)?;
-        uploader.signed = true;
-        uploader.private_keys = Some(master_key.clone());
+        uploader.hold_identity(master_key.clone());
         Ok(())
     }
 
@@ -1689,20 +1716,35 @@ impl FakeMatrix {
             let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
             let master_key = MasterKey::new(format!("fakemasterkey{n}"));
+            account.show_identity(master_key.clone());
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
-                device.signed = impostor;
                 device.hidden = !impostor;
                 if impostor {
-                    device.private_keys = Some(master_key.clone());
+                    device.hold_identity(master_key.clone());
                 }
             }
-            account.identity = Some(Identity { master_key });
             session
         };
         let client = self.client();
         client.lock().session = Some(session);
         Ok(client)
+    }
+
+    /// The master key of the identity of `user` that the server shows, if it
+    /// shows one.
+    pub fn shown_identity(&self, user: &UserId) -> Option<MasterKey> {
+        self.lock().master_key(user)
+    }
+
+    /// Test control: the server shows `master_key` as the identity of `user`,
+    /// one that the account had before for example, as a dishonest server
+    /// could. The signatures of its devices do not come back with it.
+    pub fn show_identity(&self, user: &UserId, master_key: &MasterKey) -> Result<()> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.show_identity(master_key.clone());
+        Ok(())
     }
 
     /// Test control: `user` passes the second verification of C3 for the
@@ -2656,11 +2698,10 @@ impl CryptoGateway for FakeMatrixClient {
         let n = server.next();
         let master_key = MasterKey::new(format!("fakemasterkey{n}"));
         let account = server.accounts.get_mut(&me).expect("account exists");
+        account.show_identity(master_key.clone());
         if let Some(device) = account.devices.get_mut(&device) {
-            device.signed = true;
-            device.private_keys = Some(master_key.clone());
+            device.hold_identity(master_key);
         }
-        account.identity = Some(Identity { master_key });
         Ok(())
     }
 
@@ -2684,13 +2725,25 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(own.master_key.filter(|_| own.has_private_keys))
     }
 
-    async fn message_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<MessageKey>> {
+    async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        let server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        let device = server.account(&me)?.devices.get(&device);
+        Ok(device.and_then(|device| device.held_identities.last().cloned()))
+    }
+
+    async fn message_keys(
+        &self,
+        room: &RoomId,
+        events: &[EventId],
+        is_shown: &(dyn for<'e> Fn(&'e RoomEvent) -> bool + Send + Sync),
+    ) -> Result<Vec<MessageKey>> {
         let server = self.server.lock();
         let holder = self.me(&server)?;
         let mut keys = Vec::with_capacity(events.len());
         for event in events {
-            let (room, megolm) = server.megolm_of(&holder.0, room, event)?;
-            let session = &room.sessions[megolm.session];
+            let (stored, megolm) = server.megolm_of(&holder.0, room, event)?;
+            let session = &stored.sessions[megolm.session];
             match session.holders.get(&holder) {
                 None => return Err(not_found("this device does not know the session of the event")),
                 Some(first) if *first > megolm.index => {
@@ -2700,11 +2753,21 @@ impl CryptoGateway for FakeMatrixClient {
                         "this device knows the session only from a later message",
                     ));
                 }
-                Some(_) => keys.push(MessageKey {
-                    event_id: event.clone(),
-                    key: session.message_key(megolm.index),
-                }),
+                Some(_) => {}
             }
+            let mut copy = stored.event_for(room, stored.positions[event], &holder);
+            server.name_sender(&holder, &mut copy);
+            if !is_shown(&copy) {
+                return Err(UsirError::new(
+                    ErrorKind::Conflict,
+                    matrix_codes::EVENT_NOT_AS_SHOWN,
+                    "the server's copy of the event is not the message shown",
+                ));
+            }
+            keys.push(MessageKey {
+                event_id: event.clone(),
+                key: session.message_key(megolm.index),
+            });
         }
         Ok(keys)
     }
@@ -2813,8 +2876,8 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        server.master_secret(&me, recovery)
+        let (me, device) = self.me(&server)?;
+        server.master_secret(&me, &device, recovery)
     }
 
     async fn prepare_key_rotation(
@@ -3174,6 +3237,22 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
 
     async fn new_reauth_account(&self) -> conformance::TestAccount {
         self.new_account().await
+    }
+
+    async fn new_deceivable_account(&self) -> conformance::TestAccount {
+        self.new_account().await
+    }
+
+    async fn shown_identity(&self, account: &conformance::TestAccount) -> Value {
+        let master_key = self.server.shown_identity(&account.user_id);
+        json!(master_key.expect("the account has cross-signing").as_str())
+    }
+
+    async fn show_identity(&self, account: &conformance::TestAccount, identity: &Value) {
+        let master_key = MasterKey::new(identity.as_str().expect("an answer of shown_identity"));
+        self.server
+            .show_identity(&account.user_id, &master_key)
+            .expect("the account exists");
     }
 
     async fn reauth_credential(&self, account: &conformance::TestAccount, uia_session: &str) -> ReauthCredential {

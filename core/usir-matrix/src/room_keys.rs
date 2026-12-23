@@ -11,6 +11,8 @@ use matrix_sdk_base::BaseClient;
 use matrix_sdk_base::crypto::RoomKeyImportResult;
 use matrix_sdk_base::crypto::olm::{ExportedRoomKey, InboundGroupSession};
 use matrix_sdk_base::crypto::store::DynCryptoStore;
+use matrix_sdk_base::crypto::vodozemac::Ed25519PublicKey;
+use matrix_sdk_base::crypto::vodozemac::megolm::ExportedSessionKey;
 use serde_json::Value;
 use sha2::Sha256;
 use usir_types::crypto::RoomKeysImported;
@@ -21,10 +23,26 @@ use zeroize::Zeroizing;
 use crate::history;
 use crate::recovery::store_error;
 
-/// Where an exported session has its message index and its ratchet: after
-/// the version byte, and before the public key of the session.
+/// Where an exported session has its message index, its ratchet and its
+/// public key: after the version byte, one after the other.
 const INDEX: std::ops::Range<usize> = 1..5;
 const RATCHET: std::ops::Range<usize> = 5..133;
+const PUBLIC_KEY: std::ops::RangeFrom<usize> = 133..;
+
+/// Whether `session_id` is the ID of the session with the key `session_key`:
+/// the public key that signs its messages, in unpadded base64.
+///
+/// matrix-sdk stores a room key from a file, a key backup or a key bundle
+/// under whatever ID that gives. One under the ID of another session would
+/// keep the real key of that session out for good, wherever it came from
+/// later, and its messages could never be read.
+pub(crate) fn is_its_id(session_id: &str, session_key: &ExportedSessionKey) -> bool {
+    let export = Zeroizing::new(session_key.to_bytes());
+    let public_key = export.get(PUBLIC_KEY).and_then(|key| <&[u8; 32]>::try_from(key).ok());
+    public_key
+        .and_then(|key| Ed25519PublicKey::from_slice(key).ok())
+        .is_some_and(|key| key.to_base64() == session_id)
+}
 
 /// The key of the message that `session` encrypted at `index`
 /// ([`usir_types::crypto::MessageKey::key`]): what Megolm's HKDF extracts from
@@ -69,6 +87,7 @@ pub(crate) async fn import_all(base: &BaseClient, room_keys: Vec<Value>) -> Resu
     let read: Vec<ExportedRoomKey> = room_keys
         .into_iter()
         .filter_map(|room_key| serde_json::from_value(room_key).ok())
+        .filter(|room_key: &ExportedRoomKey| is_its_id(&room_key.session_id, &room_key.session_key))
         .collect();
     let result = import(base, read).await?;
     let count = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
@@ -130,6 +149,18 @@ mod tests {
             let key = message_key(&session, index).await.unwrap();
             let key = URL_SAFE_NO_PAD.encode(key.expose());
             assert_eq!(key, message["message_key"].as_str().unwrap(), "at index {index}");
+        }
+    }
+
+    #[test]
+    fn the_id_of_a_session_is_its_public_key() {
+        let made = GroupSession::default();
+        let session = VodozemacSession::new(&made.session_key(), SessionConfig::version_1());
+        let key = session.export_at_first_known_index();
+        assert!(is_its_id(&made.session_id(), &key));
+        let padded = format!("{}=", made.session_id());
+        for other in ["", &padded, &GroupSession::default().session_id()] {
+            assert!(!is_its_id(other, &key), "{other}");
         }
     }
 

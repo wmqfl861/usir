@@ -77,6 +77,7 @@ use usir_types::{Clock, ErrorKind, MasterKey, Result, SecretBytes, UsirError};
 use zeroize::Zeroizing;
 
 use crate::error::{http_error, sdk};
+use crate::held::{self, HeldIdentities};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
 use crate::stores::HandedOut;
@@ -612,6 +613,15 @@ async fn belongs_to(private: &PrivateCrossSigningIdentity, public: &OwnUserIdent
         && private.user_signing_public_key().await.as_ref() == Some(public.user_signing_key())
 }
 
+/// The master key of `private`; `None` unless it has all three private keys.
+async fn master_key_if_complete(private: &PrivateCrossSigningIdentity) -> Option<MasterKey> {
+    if !private.status().await.is_complete() {
+        return None;
+    }
+    let key = private.master_public_key().await?.get_first_key()?;
+    Some(MasterKey::new(key.to_base64()))
+}
+
 /// The three private keys (master, self-signing, user-signing) of `private`
 /// as secret storage holds them.
 async fn private_texts(private: &PrivateCrossSigningIdentity) -> Option<Vec<Zeroizing<String>>> {
@@ -661,6 +671,7 @@ pub(crate) struct Recovery<'a> {
     /// What `store` says is backed up is reset through this.
     pub(crate) handed_out: &'a HandedOut,
     pub(crate) pause: &'a RotationPause,
+    pub(crate) held: &'a HeldIdentities,
     pub(crate) user: OwnedUserId,
 }
 
@@ -762,8 +773,13 @@ impl Recovery<'_> {
             _ => false,
         };
         let identity = public.map(UserIdentityData::Own);
+        let master_key = identity.as_ref().and_then(master_key_of);
+        if let Some(master_key) = master_key.as_ref().filter(|_| has_private_keys) {
+            // Makes up for a stop right after the set-up.
+            self.held.note(self.store, master_key).await?;
+        }
         Ok(OwnCrossSigning {
-            master_key: identity.as_ref().and_then(master_key_of),
+            master_key,
             has_private_keys,
             device_signed: device
                 .zip(identity)
@@ -774,10 +790,55 @@ impl Recovery<'_> {
     /// Whether the public master key of `private` is the account's current
     /// one, as this device last fetched it.
     async fn is_current_master(&self, private: &PrivateCrossSigningIdentity) -> Result<bool> {
-        let Some(public) = self.own_public_keys().await? else {
+        let Some(public) = self.current_identity().await? else {
             return Ok(false);
         };
         Ok(private.master_public_key().await.as_ref() == Some(public.master_key()))
+    }
+
+    /// The master keys of the identities whose private keys this device has
+    /// held, the last one at the end ([`crate::held`]).
+    async fn held_master_keys(&self) -> Result<Vec<MasterKey>> {
+        let mut keys = held::load(self.store).await?;
+        if let Some(master_key) = self.stored_master_key().await?
+            && !keys.contains(&master_key)
+        {
+            keys.push(master_key);
+        }
+        Ok(keys)
+    }
+
+    /// The master key of the private cross-signing keys in this device's
+    /// store, if they are all there.
+    async fn stored_master_key(&self) -> Result<Option<MasterKey>> {
+        Ok(match self.own_private_keys().await? {
+            Some(private) => master_key_if_complete(&private).await,
+            None => None,
+        })
+    }
+
+    /// Notes the identity whose private keys are in this device's store, for
+    /// when matrix-sdk drops them because the server shows another one.
+    pub(crate) async fn note_held_identity(&self) -> Result<()> {
+        match self.stored_master_key().await? {
+            Some(master_key) => self.held.note(self.store, &master_key).await,
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        Ok(self.held_master_keys().await?.pop())
+    }
+
+    /// The account's identity, as this device last fetched it, unless this
+    /// device knows that the account has replaced it: a server that shows it
+    /// again would undo the reset.
+    async fn current_identity(&self) -> Result<Option<OwnUserIdentityData>> {
+        let public = self.own_public_keys().await?;
+        let master_key = self.master_key().await?;
+        let held = self.held_master_keys().await?;
+        let replaced = master_key.is_some_and(|master_key| held::is_replaced(&held, &master_key));
+        Ok(public.filter(|_| !replaced))
     }
 
     pub(crate) async fn fetch_own_identity(&self) -> Result<()> {
@@ -831,7 +892,7 @@ impl Recovery<'_> {
     /// Whether `keys` (master, self-signing, user-signing) are the account's
     /// current ones, as this device last fetched them.
     async fn are_current(&self, keys: &[Zeroizing<String>]) -> Result<bool> {
-        Ok(match self.own_public_keys().await? {
+        Ok(match self.current_identity().await? {
             Some(public) => self.belong_to(keys, &public).await,
             None => false,
         })
@@ -846,14 +907,29 @@ impl Recovery<'_> {
     /// Whether `keys` (master, self-signing, user-signing) are the private
     /// keys of `public`.
     async fn belong_to(&self, keys: &[Zeroizing<String>], public: &OwnUserIdentityData) -> bool {
+        match self.read_private_keys(keys).await {
+            Some(private) => belongs_to(&private, public).await,
+            None => false,
+        }
+    }
+
+    /// `keys` (master, self-signing, user-signing), if they are private
+    /// keys.
+    async fn read_private_keys(&self, keys: &[Zeroizing<String>]) -> Option<PrivateCrossSigningIdentity> {
         let [master, self_signing, user_signing] = keys else {
-            return false;
+            return None;
         };
         let private = PrivateCrossSigningIdentity::empty(&self.user);
         let read = private
             .import_secrets_unchecked(Some(master), Some(self_signing), Some(user_signing))
             .await;
-        read.is_ok() && belongs_to(&private, public).await
+        read.is_ok().then_some(private)
+    }
+
+    /// The master key of `keys` (master, self-signing, user-signing), if
+    /// they are private keys.
+    async fn master_key_of(&self, keys: &[Zeroizing<String>]) -> Option<MasterKey> {
+        master_key_if_complete(&self.read_private_keys(keys).await?).await
     }
 
     /// The server's current key backup version; `None` without a key
@@ -967,6 +1043,15 @@ impl Recovery<'_> {
         };
 
         let held_cross_signing = self.held_cross_signing_keys().await?;
+        // Without them those in secret storage go under the new key as they
+        // are, but not when the server shows an identity that the account has
+        // replaced, together with the secret storage of that time.
+        if held_cross_signing.is_none()
+            && self.current_identity().await?.is_none()
+            && self.master_key().await?.is_some()
+        {
+            return Err(mismatch());
+        }
         let backup = self.current_backup().await?;
         let held_backup = self.held_backup_key(backup.as_ref()).await?;
         let mut values = Vec::new();
@@ -1163,10 +1248,14 @@ impl Recovery<'_> {
     pub(crate) async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
         self.check_not_paused()?;
         let cross_signing = match &keys.cross_signing {
-            Some(keys) => [&keys.master, &keys.self_signing, &keys.user_signing]
-                .into_iter()
-                .map(|key| text(key.expose()).ok_or_else(mismatch))
-                .collect::<Result<_>>()?,
+            Some(keys) => {
+                let given: Vec<_> = [&keys.master, &keys.self_signing, &keys.user_signing]
+                    .into_iter()
+                    .map(|key| text(key.expose()).ok_or_else(mismatch))
+                    .collect::<Result<_>>()?;
+                self.check_same_identity(&given).await?;
+                given
+            }
             None => self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?.private,
         };
         let given = keys.key_backup.as_ref().and_then(|backup| text(backup.key.expose()));
@@ -1181,6 +1270,20 @@ impl Recovery<'_> {
         self.take_current(&cross_signing, &backup_keys).await
     }
 
+    /// Fails unless `keys` (master, self-signing, user-signing), which come
+    /// from a file, are those of the identity whose private keys this device
+    /// held last, or it has held none yet. Asks no server: one that wants to
+    /// undo a reset shows the identity of the user's own old file.
+    ///
+    /// Unlike a file, secret storage opens with what the user knows now, so
+    /// [`Self::recover`] can bring a new identity from another phone.
+    async fn check_same_identity(&self, keys: &[Zeroizing<String>]) -> Result<()> {
+        match self.last_held_master_key().await? {
+            Some(last) if self.master_key_of(keys).await.as_ref() != Some(&last) => Err(mismatch()),
+            _ => Ok(()),
+        }
+    }
+
     /// Takes `keys`, the private cross-signing keys (master, self-signing,
     /// user-signing) that secret storage or a file holds, when they are the
     /// account's current ones on the server, with the first of `backup_keys`
@@ -1191,7 +1294,9 @@ impl Recovery<'_> {
         backup_keys: &[Zeroizing<String>],
     ) -> Result<RecoveryOutcome> {
         // The import below trusts the keys: they must be the account's
-        // current ones on the server.
+        // current ones on the server, and not of an identity that this device
+        // knows to be replaced.
+        let master_key = self.master_key_of(keys).await.ok_or_else(mismatch)?;
         self.fetch_own_identity().await?;
         if !self.are_current(keys).await? {
             return Err(mismatch());
@@ -1214,20 +1319,19 @@ impl Recovery<'_> {
             // the import below keeps the flags: for another version than
             // this device backed up to they would claim room keys that are
             // not there, and a deletion would not wait for them (ADR 0010).
+            // The upload to the earlier version has to end here as well:
+            // matrix-sdk goes on with the version it has in memory.
             if held.backup_version.as_ref() != Some(version) {
-                // First let the upload round end. The version this device
-                // uploads to is not the current one any more, so the server
-                // refuses every request from now on; one with room keys in
-                // it stops the upload, which the import below then resumes
-                // with this version. As in `reset_backup`, the start-up task
-                // first.
+                // First let the upload round end, whose answer would count
+                // room keys as backed up. As in `reset_backup`, the start-up
+                // task first.
                 let encryption = self.client.encryption();
                 encryption.wait_for_e2ee_initialization_tasks().await;
                 let backups = encryption.backups();
                 if backups.are_enabled().await {
                     let _ = backups.wait_for_steady_state().await;
                 }
-                self.reset_backup_state().await?;
+                self.stop_backup().await?;
             }
         }
         let backup = backup.map(|(key, backup_version)| {
@@ -1249,14 +1353,16 @@ impl Recovery<'_> {
             },
             backup,
         };
-        self.take_keys(&bundle).await?;
+        self.take_keys(&bundle, &master_key).await?;
         self.fetch_own_identity().await?;
         Ok(outcome)
     }
 
-    /// Takes the private cross-signing keys of `bundle`, the account's
-    /// current ones on the server, instead of those this device had, with
-    /// the backup key when there is one, and signs this device.
+    /// Takes the private cross-signing keys of `bundle`, those of
+    /// `master_key` and the account's current ones on the server, instead of
+    /// those this device had, with the backup key when there is one, and
+    /// signs this device. Notes the identity first ([`crate::held`]), so that
+    /// no stop in between lets the earlier one come back.
     ///
     /// matrix-sdk hands these keys to every device of the account that it
     /// trusts and that asks for them, and takes a backup key from it. So the
@@ -1270,7 +1376,9 @@ impl Recovery<'_> {
     /// The keys this device holds already are taken in the same way, which
     /// makes up for a stop halfway: a device that the user verified under
     /// them has their signature and does not need the other trust.
-    pub(crate) async fn take_keys(&self, bundle: &SecretsBundle) -> Result<()> {
+    pub(crate) async fn take_keys(&self, bundle: &SecretsBundle, master_key: &MasterKey) -> Result<()> {
+        self.note_held_identity().await?;
+        self.held.note(self.store, master_key).await?;
         self.distrust_other_devices().await?;
         let inbox = self.pause.close_inbox();
         import(self.client, bundle).await?;
@@ -1541,6 +1649,26 @@ impl Recovery<'_> {
             }
         }
         Ok(u64::try_from(restored).unwrap_or(u64::MAX))
+    }
+
+    /// Ends the upload to the key backup on this device: matrix-sdk forgets
+    /// the version it uploads to, and with it a request it would send again,
+    /// and counts no room key as backed up any more. The key in the store and
+    /// the version on the server stay as they are.
+    ///
+    /// Without this a device that has nothing left to upload when it takes
+    /// the key of another version goes on with the earlier one: no request is
+    /// refused, which would have ended it, and the next room key goes to a
+    /// version that takes none any more.
+    async fn stop_backup(&self) -> Result<()> {
+        match self.base.olm_machine().await.as_ref() {
+            Some(machine) => machine
+                .backup_machine()
+                .disable_backup()
+                .await
+                .map_err(|e| store_error("stop the upload of room keys", e)),
+            None => self.reset_backup_state().await,
+        }
     }
 
     /// Counts no room key of this device as backed up any more, so that the

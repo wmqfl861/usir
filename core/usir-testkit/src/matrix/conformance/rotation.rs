@@ -62,7 +62,7 @@ async fn set_up_secrets(account: &TestAccount) -> RecoverySecret {
 
 /// The account of `phone` gets new cross-signing keys with a second
 /// verification; answers their master key.
-async fn reset_cross_signing(harness: &dyn MatrixHarness, phone: &TestAccount) -> MasterKey {
+pub(super) async fn reset_cross_signing(harness: &dyn MatrixHarness, phone: &TestAccount) -> MasterKey {
     let made = phone.crypto.start_cross_signing_reset().await.expect("make the keys");
     finish_started_reset(harness, phone).await;
     made
@@ -909,13 +909,11 @@ pub async fn a_default_key_can_be_made_anew(harness: &dyn MatrixHarness) {
     );
 }
 
-/// A device that restores the key of a newer key backup version while it
-/// uploads to an earlier one goes on with the earlier version, which the
-/// server refuses: the end of a rotation answers
-/// `USIR_MATRIX_BACKUP_UPLOAD_STOPPED` there and takes nothing away, instead
-/// of counting its room keys as backed up in the new version. Once it
-/// recovers again it uploads them there, and the end goes ahead: a third
-/// device reads its message from the current version.
+/// The end of a rotation waits until all room keys of this device are in the
+/// current version of the key backup. A device that had uploaded them to an
+/// earlier version, and takes the key of the current one, uploads them all
+/// again, instead of counting them as backed up there: a third device reads
+/// its message from the current version.
 pub async fn rotations_end_only_once_this_devices_room_keys_are_backed_up(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let key = new_recovery_key(&alice);
@@ -938,16 +936,6 @@ pub async fn rotations_end_only_once_this_devices_room_keys_are_backed_up(harnes
 
     assert_eq!(
         second.crypto.recover(&key).await.expect("recover the new key"),
-        RecoveryOutcome::Complete
-    );
-    assert_refused(
-        second.crypto.finish_key_rotation(&key).await,
-        ErrorKind::Conflict,
-        codes::BACKUP_UPLOAD_STOPPED,
-        "while the upload goes to the earlier version",
-    );
-    assert_eq!(
-        second.crypto.recover(&key).await.expect("recover again"),
         RecoveryOutcome::Complete
     );
     assert_eq!(
@@ -1005,9 +993,6 @@ pub async fn later_copies_replace_no_restored_room_keys(harness: &dyn MatrixHarn
         tablet.crypto.recover(&new).await.expect("recover on the tablet"),
         RecoveryOutcome::Complete
     );
-    // It has uploaded to the old key backup until now, and goes on with the
-    // new one once it starts again.
-    let tablet = harness.restart(tablet).await;
     register_peer(harness, &tablet, &bob, &room).await;
     // Its own session shows when its upload is there.
     send_text(&tablet, &room, "from the tablet").await;

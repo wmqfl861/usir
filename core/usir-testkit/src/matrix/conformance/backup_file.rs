@@ -10,7 +10,7 @@ use usir_types::crypto::{PrivateKeys, RoomKeysImported};
 use super::*;
 
 /// The private keys that `account` holds.
-async fn private_keys(account: &TestAccount) -> PrivateKeys {
+pub(super) async fn private_keys(account: &TestAccount) -> PrivateKeys {
     account
         .crypto
         .export_private_keys()
@@ -150,6 +150,44 @@ pub async fn backup_keys_need_the_current_key_backup(harness: &dyn MatrixHarness
     }
 }
 
+/// A device that takes the key of the next version of the key backup, from a
+/// file or from secret storage, uploads to that one from then on: all the
+/// room keys it has, and those it gets later. The server refuses the version
+/// before, which a device with nothing left to upload does not notice.
+pub async fn room_keys_go_to_the_key_backup_taken_last(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let phone = cross_signed_account(harness).await;
+    let recovery = new_recovery_key(&phone);
+    phone.crypto.enable_recovery(&recovery).await.expect("enable recovery");
+    phone.crypto.reset_key_backup(&recovery).await.expect("a key backup");
+    let room = encrypted_room(harness, &operator, &[&phone]).await;
+    let next = recovered_device(harness, &phone, &recovery).await;
+    set_rule(harness, &next, &room, KeyRule::Community).await;
+
+    // In the first round it has no room key at all, in the second one it has
+    // uploaded all of them. The phone, which does not sync again, has none.
+    for (room_keys, from_a_file) in [(1, true), (2, false)] {
+        let before = harness.key_backup(&next, None).await.expect("a key backup");
+        phone
+            .crypto
+            .reset_key_backup(&recovery)
+            .await
+            .expect("the next version");
+        let outcome = if from_a_file {
+            next.crypto.import_private_keys(&private_keys(&phone).await).await
+        } else {
+            next.crypto.recover(&recovery).await
+        };
+        assert_eq!(outcome.expect("take the keys"), RecoveryOutcome::Complete);
+
+        next.crypto.discard_outbound_room_keys().await.expect("a new session");
+        send_text(&next, &room, "in the next version").await;
+        let current = backed_up(harness, &next, room_keys).await;
+        assert_ne!(current.version, before.version);
+        assert_eq!(current.count, room_keys);
+    }
+}
+
 /// Room keys go to the account's next phone in a backup file, in the format
 /// of the Matrix specification. It then reads the messages from before it
 /// logged in, for whose senders nobody vouches. What it cannot read is
@@ -182,7 +220,16 @@ pub async fn room_keys_go_to_another_phone(harness: &dyn MatrixHarness) {
     other_algorithm["algorithm"] = json!("org.usir.test.algorithm");
     let mut cut_short = exported[0].clone();
     cut_short["session_key"] = json!("AQAAAAA");
-    let mut given = vec![json!({}), json!("a room key"), other_algorithm, cut_short];
+    // Taken, it would keep the real key of that session out for good.
+    let mut under_another_id = exported[0].clone();
+    under_another_id["session_id"] = exported[1]["session_id"].clone();
+    let mut given = vec![
+        json!({}),
+        json!("a room key"),
+        other_algorithm,
+        cut_short,
+        under_another_id,
+    ];
     let unreadable = u64::try_from(given.len()).expect("a count");
     given.extend(exported.iter().cloned());
     let imported = next.crypto.import_room_keys(given).await.expect("take the room keys");

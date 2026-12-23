@@ -66,14 +66,14 @@ use usir_types::{
     UsirError,
 };
 
-use super::base64_unpadded;
-
 mod backup_file;
 mod gaps;
+mod replaced_identity;
 mod rotation;
 
 pub use backup_file::*;
 pub use gaps::*;
+pub use replaced_identity::*;
 pub use rotation::*;
 
 /// One logged-in device of a test account.
@@ -211,6 +211,20 @@ pub trait MatrixHarness: Send + Sync {
     /// `uia_session` of a reset of cross-signing (purpose `matrix_uia`).
     async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential;
 
+    /// A new account like [`Self::new_reauth_account`] whose server can lie
+    /// to it about its identity ([`Self::show_identity`]).
+    async fn new_deceivable_account(&self) -> TestAccount;
+
+    /// The cross-signing identity of `account`, which must have one, as the
+    /// server shows it to the account's devices: its public keys, for
+    /// [`Self::show_identity`].
+    async fn shown_identity(&self, account: &TestAccount) -> Value;
+
+    /// From now on the server shows `identity`, an earlier answer of
+    /// [`Self::shown_identity`], to every device of `account`, one of
+    /// [`Self::new_deceivable_account`], as a dishonest one could.
+    async fn show_identity(&self, account: &TestAccount, identity: &Value);
+
     /// The server deletes `room` with everyone in it and tells nobody, as it
     /// does with the channels of a dissolved community. `member` is in it.
     async fn delete_room(&self, member: &TestAccount, room: &RoomId);
@@ -313,8 +327,11 @@ macro_rules! matrix_conformance_tests {
             private_keys_go_to_another_phone,
             private_keys_need_the_accounts_identity,
             backup_keys_need_the_current_key_backup,
+            room_keys_go_to_the_key_backup_taken_last,
             room_keys_go_to_another_phone,
             imported_room_keys_are_backed_up_but_not_handed_over,
+            replaced_identities_do_not_come_back,
+            backup_files_bring_no_other_identity,
             recovery_restores_cross_signing_on_a_new_device,
             recovery_keys_open_secret_storage,
             secret_storage_needs_the_app_parameters,
@@ -2600,22 +2617,35 @@ pub async fn history_invites_go_only_to_the_expected_identity(harness: &dyn Matr
     fetches(&dave, &room, &earlier, "before the invite").await;
 }
 
+/// Says of a server's copy, as the app does before it reports a message,
+/// whether it is one of `shown`: from the same sender, with the same type and
+/// content.
+fn is_one_of(shown: &[RoomEvent]) -> impl Fn(&RoomEvent) -> bool + Send + Sync {
+    |copy| {
+        shown.iter().any(|event| {
+            (&event.event_id, &event.sender) == (&copy.event_id, &copy.sender)
+                && (&event.event_type, &event.content) == (&copy.event_type, &copy.content)
+        })
+    }
+}
+
 /// The keys of reported messages (ADR 0003): one for each, in the order
 /// given. Each opens its own message and none of the others, in the same
-/// session as well, whichever device gives it.
+/// session as well, whichever device gives it. A device gives none when the
+/// server's copy of one is another message than the user chose.
 pub async fn reported_messages_open_with_their_own_keys(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let first = send_text(&alice, &room, "first").await;
     let second = send_text(&alice, &room, "second").await;
     let third = send_text(&alice, &room, "third").await;
-    sees_all(harness, &bob, &[&first, &second, &third]).await;
+    let shown = sees_all(harness, &bob, &[&first, &second, &third]).await;
     let sessions = session_count(harness, &bob, &room, &[&first, &second, &third]).await;
     assert_eq!(sessions, 1, "the three messages are in one session");
 
     let events = [second.clone(), first.clone()];
     let keys = bob
         .crypto
-        .message_keys(&room, &events)
+        .message_keys(&room, &events, &is_one_of(&shown))
         .await
         .expect("the keys of two messages");
     let of: Vec<&EventId> = keys.iter().map(|key| &key.event_id).collect();
@@ -2630,8 +2660,21 @@ pub async fn reported_messages_open_with_their_own_keys(harness: &dyn MatrixHarn
             );
         }
     }
-    let own = alice.crypto.message_keys(&room, &events).await;
+    let own = alice.crypto.message_keys(&room, &events, &is_one_of(&shown)).await;
     assert_eq!(own.expect("the sender has its own keys"), keys);
+
+    let mut others = shown.clone();
+    for event in &mut others {
+        if event.event_id == first {
+            event.content["body"] = json!("another text");
+        }
+    }
+    assert_refused(
+        bob.crypto.message_keys(&room, &events, &is_one_of(&others)).await,
+        ErrorKind::Conflict,
+        codes::EVENT_NOT_AS_SHOWN,
+        "another message than the one shown",
+    );
 
     let state = alice
         .matrix
@@ -2640,13 +2683,13 @@ pub async fn reported_messages_open_with_their_own_keys(harness: &dyn MatrixHarn
         .expect("a state event");
     let refused = bob
         .crypto
-        .message_keys(&room, &[first.clone(), state])
+        .message_keys(&room, &[first.clone(), state], &|_| true)
         .await
         .expect_err("a state event is not encrypted");
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
     let refused = bob
         .crypto
-        .message_keys(&room, &[EventId::new("$not-an-event-of-this-room")])
+        .message_keys(&room, &[EventId::new("$not-an-event-of-this-room")], &|_| true)
         .await
         .expect_err("an unknown event");
     assert_eq!(refused.kind, ErrorKind::NotFound);
@@ -2689,20 +2732,20 @@ pub async fn reported_messages_need_a_session_known_from_there(harness: &dyn Mat
     for events in [&both[..1], &both[..]] {
         let refused = carol
             .crypto
-            .message_keys(&room, events)
+            .message_keys(&room, events, &|_| true)
             .await
             .expect_err("carol has the session only from the later message");
         assert_eq!(refused.code, codes::ROOM_KEY_INDEX_UNAVAILABLE);
     }
-    let bobs = bob.crypto.message_keys(&room, &both).await;
+    let bobs = bob.crypto.message_keys(&room, &both, &|_| true).await;
     let bobs = bobs.expect("bob has the session from the start");
-    let carols = carol.crypto.message_keys(&room, &both[1..]).await;
+    let carols = carol.crypto.message_keys(&room, &both[1..], &|_| true).await;
     assert_eq!(carols.expect("the later message"), bobs[1..]);
 
     let room_keys = bob.crypto.export_room_keys().await.expect("export the room keys");
     let imported = carol.crypto.import_room_keys(room_keys.collect().await).await;
     assert_eq!(imported.expect("take the room keys").taken, 1, "from the start on");
-    let carols = carol.crypto.message_keys(&room, &both).await;
+    let carols = carol.crypto.message_keys(&room, &both, &|_| true).await;
     assert_eq!(carols.expect("both messages"), bobs);
 
     // After an invite of its own, the client loads the whole member list
