@@ -118,14 +118,16 @@ def server_of(user_id: str) -> str:
 
 
 async def creator_of(api: ModuleApi, room_id: str) -> str:
-    """Who created a room for which ``GET /rooms`` names nobody; "" if this server does not
-    know either.
+    """Who created a room of a community; "" if this server does not know.
 
-    Synapse 1.167 notes the creator of a room when it creates the room or one of its users
-    joins it. When it first hears of the room through an invitation, it notes that nobody
-    did, and leaves it at that when the user joins. The room tells: the ID of a room of
-    version 12, as all rooms of communities are, is that of the event that created it. Not
-    part of the module API: pinned together with Synapse (requirements-dev.txt)."""
+    The room ID tells: that of a room of version 12, as all rooms of communities are, is
+    the hash of the event that created it. The creator in ``GET /rooms`` can be wrong for a
+    room of another server. Synapse 1.167 notes it once, when it first hears of the room:
+    nobody for an invitation, and for a join whoever is named by the server that it goes
+    through, before it checks the answer and also when the join then fails. So any server
+    that a user here tries to join a room through can put its own user there.
+
+    Not part of the module API: pinned together with Synapse (requirements-dev.txt)."""
     created = await api._hs.get_datastores().main.get_event(
         "$" + room_id[1:], check_room_id=room_id, allow_none=True
     )
@@ -291,9 +293,9 @@ class Purger:
         room_id = summary.room_id
         room, keep = await self._policies.keep_ms(room_id)
         space_id: str | None = None
-        creator = summary.creator
-        if creator == "" and (room.kind in COMMUNITY_KINDS or room_id in state.copies):
-            creator = await self._creator_of(room_id)
+        creator = ""
+        if room.kind in COMMUNITY_KINDS or room_id in state.copies:
+            creator = await self._creator_of(room_id)  # not ``summary.creator``
         if creator != "" and server_of(creator) != self._server:
             if room.kind in COMMUNITY_KINDS and room.space_id is not None:
                 space_id = room.space_id

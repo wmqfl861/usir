@@ -366,9 +366,10 @@ class RoomServer(FakeModuleApi):
         self.stored_events: dict[str, FakeEvent] = {}
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
-        #: Rooms this server first heard of through an invitation: Synapse lists them
-        #: without their creator, also once users of this server have joined.
-        self.invited_to: set[str] = set()
+        #: Rooms of other servers that Synapse lists with a creator who is not theirs, also
+        #: once users of this server have joined (``retention.purger.creator_of``): nobody
+        #: ("") when it first heard of them through an invitation.
+        self.noted_creators: dict[str, str] = {}
         #: Exceptions the next membership calls raise, consumed in order, for calls
         #: matching the predicate (sender, target, room_id, membership).
         self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
@@ -740,7 +741,7 @@ def _answer(status: int, body: Any) -> HttpResponse:
 class RoomAdminApi(FakeAdminApi):
     """``FakeAdminApi`` with the room endpoints of retention, on ``RoomServer``'s rooms.
 
-    - ``GET /v1/rooms``: every room by room ID, with its creator (``invited_to``) and the
+    - ``GET /v1/rooms``: every room by room ID, with its creator (``noted_creators``) and the
       number of this server's joined members, in pages of offsets.
     - ``POST /v1/purge_history``: like Synapse with ``purge_up_to_ts`` (the fake uses
       ``origin_server_ts`` for the time Synapse received an event): the last event
@@ -775,7 +776,7 @@ class RoomAdminApi(FakeAdminApi):
                 rooms.append(
                     {
                         "room_id": room_id,
-                        "creator": "" if room_id in api.invited_to else api.rooms[room_id].creator,
+                        "creator": api.noted_creators.get(room_id, api.rooms[room_id].creator),
                         "joined_local_members": api.joined_local(room_id),
                     }
                 )
@@ -889,7 +890,7 @@ class Server:
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media
-        api.invited_to = self.api.invited_to
+        api.noted_creators = self.api.noted_creators
         for call in self.api.delayed_calls:
             if call.active():
                 call.cancel()
