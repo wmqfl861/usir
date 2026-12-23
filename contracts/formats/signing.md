@@ -1,6 +1,6 @@
 # 签名的通用做法
 
-U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对：身份声明、更换密钥的声明和持有证明、密钥登录和二次验证的签名、安卓版本清单、目录的身份断言。
+U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对：身份声明、更换密钥的声明和持有证明、密钥登录和二次验证的签名、安卓版本清单、服务器版本清单、目录的身份断言。
 
 ## 规范 JSON
 
@@ -58,6 +58,8 @@ U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对
 | `usir:key-reauth:v1` | 二次验证时对 `reauth_id` 和用途的签名，见 [identity.md](identity.md) | WP4 |
 | `usir:android-release:v1` | 安卓版本清单，见 [android-release.md](android-release.md) | WP9 |
 | `usir:release-key-rotation:v1` | 安卓发布密钥的更换，见 [android-release.md](android-release.md) | WP9 |
+| `usir:server-release:v1` | 服务器版本清单，见 [server-release.md](server-release.md) | WP1 |
+| `usir:server-release-keys:v1` | 服务器发布密钥的更换，见 [server-release.md](server-release.md) | WP1 |
 | `usir:directory-assertion:v1` | 官方服务器签给治理后台、用于登录目录管理接口的身份断言 | WP10 |
 | `usir:dm-peer:v1` | 私聊的对方记录，加密记录的附加数据，不是签名，见 [sealed-record.md](sealed-record.md) | WP5 |
 | `usir:test:v1` | 只用于测试向量 | WP0 |

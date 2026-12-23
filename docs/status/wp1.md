@@ -148,6 +148,7 @@
 10. 登录保护口令的 App 部分：WP3 的客户端步骤（登录和注销时遇到 `USIR_AUTH_LOGIN_GUARD_REQUIRED` 就问口令，把同一个请求带上它再发），WP7 的设置页和登录时的输入，旧手机上“另一台设备正在登录”旁边给出设口令的入口；WP10 的网页注销入口同样要问口令，后台的账号页可以加一个“关掉登录保护口令”的按钮（现在用命令行）。
 
 11. 升级 Synapse 或别的固定的组件时，照 `server/deploy/RELEASES.md` 加一版，别的服务器的运营者才会知道。每次升级 Synapse 还要看的事，测试查不到或者只查得到一部分：
+12. 给服务器的每一版签名（R32，正式发布以前必须做完；做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，清单的格式见 C7 `contracts/formats/server-release.md`）：格式和测试向量有了，WP0 的打包脚本、签名的网页和 CI 的检查照它写。WP1 接着做安装脚本（下载前核对签名、`sudo usir-admin upgrade`）和每天查新版本的一边。
     - 不能退回 1.167.1 之前的版本：别的服务器的房间，模块在邀请时只粗筛，加入后才按房间的状态认，靠的是 Synapse 把别的服务器送来的事件核对对了，1.167.1 修的正是这一层（威胁模型 [wp1-dm](../threat-models/wp1-dm.md) 的 T8）。
     - 它的数据库变更里有没有重建用户目录（报告 14 的发现 1）。
     - `common/room_state.py` 换掉了 Synapse 的两个内部方法，对着 1.167.1 写；`tests/common/test_room_state.py` 逐项对照 Synapse 自己的版本。
@@ -214,4 +215,4 @@
 
 ## 需要的真实凭据
 
-暂时没有。推送网关要两份密钥：Firebase 项目的服务账号密钥（JSON 文件），苹果开发者账号的推送密钥（`.p8` 文件，连同 Key ID 和 Team ID）。它们只交给安装脚本（`--push-fcm-key-file`、`--push-apns-key-file`），留在官方服务器的 `secrets/push/` 里，不进仓库和流水线。第一批到达率要用短信服务商的账号，它用安装脚本的 `--sms-url` 和 `--sms-token-file` 配在公网测试环境的服务器上，不进仓库和流水线；开户的事见上一节。Google 和 Apple 登录只用公开的客户端 ID 核对令牌，不需要任何密钥：要在真机上确认网页流程（Apple 的 Services ID、回调域名和回传方式）时，需要项目方以运营主体的名义开好 Google Cloud 项目的 OAuth 客户端（Android、iOS 和网页各一个）和 Apple 开发者账号里的 Sign in with Apple（App ID 和 Services ID），并把官网的回调地址 `https://<官网域名>/oidc` 登记上；这些 ID 是公开值，定下后用安装脚本的 `--google-client-ids` 和 `--apple-client-ids` 配到服务器上，App 用的写进 `contracts/constants.yaml`。
+暂时没有。正式发布以前，项目方要生成两把发布密钥，自己保管，不交给任何线程，公钥写进 `contracts/constants.yaml`（ADR 0022，工具由 WP0 做）。推送网关要两份密钥：Firebase 项目的服务账号密钥（JSON 文件），苹果开发者账号的推送密钥（`.p8` 文件，连同 Key ID 和 Team ID）。它们只交给安装脚本（`--push-fcm-key-file`、`--push-apns-key-file`），留在官方服务器的 `secrets/push/` 里，不进仓库和流水线。第一批到达率要用短信服务商的账号，它用安装脚本的 `--sms-url` 和 `--sms-token-file` 配在公网测试环境的服务器上，不进仓库和流水线；开户的事见上一节。Google 和 Apple 登录只用公开的客户端 ID 核对令牌，不需要任何密钥：要在真机上确认网页流程（Apple 的 Services ID、回调域名和回传方式）时，需要项目方以运营主体的名义开好 Google Cloud 项目的 OAuth 客户端（Android、iOS 和网页各一个）和 Apple 开发者账号里的 Sign in with Apple（App ID 和 Services ID），并把官网的回调地址 `https://<官网域名>/oidc` 登记上；这些 ID 是公开值，定下后用安装脚本的 `--google-client-ids` 和 `--apple-client-ids` 配到服务器上，App 用的写进 `contracts/constants.yaml`。
