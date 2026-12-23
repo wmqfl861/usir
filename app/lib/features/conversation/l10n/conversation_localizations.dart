@@ -573,6 +573,30 @@ abstract class ConversationLocalizations {
   /// **'语音，{length}'**
   String conversationVoiceLabel(String length);
 
+  /// What a tap on a voice message does, for screen readers, which say it after their own words for the tap: Double tap to play.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放'**
+  String get conversationVoicePlay;
+
+  /// What a tap on a voice message does while it plays, as conversationVoicePlay.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停'**
+  String get conversationVoicePause;
+
+  /// On a voice message that is neither on the phone nor anywhere else.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音已经不在了'**
+  String get conversationVoiceGone;
+
+  /// On a voice message that the phone cannot play.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条语音放不出来'**
+  String get conversationVoiceBroken;
+
   /// Stands for the name of a file that has none.
   ///
   /// In zh, this message translates to:
@@ -680,6 +704,84 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'键盘'**
   String get conversationKeyboard;
+
+  /// Button beside the field for writing, a microphone: a bar to hold down while speaking takes the place of the field.
+  ///
+  /// In zh, this message translates to:
+  /// **'发语音'**
+  String get conversationSpeak;
+
+  /// On the bar in place of the field for writing. The user holds it down while they speak.
+  ///
+  /// In zh, this message translates to:
+  /// **'按住说话'**
+  String get conversationVoiceHold;
+
+  /// For screen readers in place of conversationVoiceHold: a tap starts the recording.
+  ///
+  /// In zh, this message translates to:
+  /// **'录语音'**
+  String get conversationVoiceRecord;
+
+  /// While the user holds the bar down and speaks.
+  ///
+  /// In zh, this message translates to:
+  /// **'松开发送，上滑取消'**
+  String get conversationVoiceReleaseSend;
+
+  /// While the user holds the bar down and has slid their finger up.
+  ///
+  /// In zh, this message translates to:
+  /// **'松开取消'**
+  String get conversationVoiceReleaseDiscard;
+
+  /// While the phone records without a finger on the bar.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在录音'**
+  String get conversationVoiceRecording;
+
+  /// In the last seconds before a voice message is as long as it can be.
+  ///
+  /// In zh, this message translates to:
+  /// **'还能说 {seconds} 秒'**
+  String conversationVoiceLeft(int seconds);
+
+  /// A voice message is as long as it can be, and the recording has stopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'录满 {seconds} 秒了'**
+  String conversationVoiceFull(int seconds);
+
+  /// The phone ended the recording, because a call came in for example. The user can still send it.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音断了，前面录的还在'**
+  String get conversationVoiceBrokenOff;
+
+  /// Title of a dialog, when the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'U社 还不能使用麦克风'**
+  String get conversationMicrophoneNotAllowed;
+
+  /// Below conversationMicrophoneNotAllowed, above a button that opens the settings.
+  ///
+  /// In zh, this message translates to:
+  /// **'录语音要用麦克风，请在手机的设置里允许。录下来的，发送之前只在这台手机里。'**
+  String get conversationMicrophoneNotAllowedText;
+
+  /// When the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机没有能用的麦克风'**
+  String get conversationMicrophoneMissing;
+
+  /// When the user wants to record a voice message.
+  ///
+  /// In zh, this message translates to:
+  /// **'麦克风打不开。可能有别的 App 正在用它，比如正在通话。等它用完再试一次。'**
+  String get conversationMicrophoneBusy;
 
   /// Button beside the field for writing, a plus sign: what the user can send besides text.
   ///

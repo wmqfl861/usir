@@ -274,6 +274,18 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String get conversationVoicePlay => '播放';
+
+  @override
+  String get conversationVoicePause => '暂停';
+
+  @override
+  String get conversationVoiceGone => '语音已经不在了';
+
+  @override
+  String get conversationVoiceBroken => '这条语音放不出来';
+
+  @override
   String get conversationFileNameless => '没有名字的文件';
 
   @override
@@ -352,6 +364,51 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationKeyboard => '键盘';
+
+  @override
+  String get conversationSpeak => '发语音';
+
+  @override
+  String get conversationVoiceHold => '按住说话';
+
+  @override
+  String get conversationVoiceRecord => '录语音';
+
+  @override
+  String get conversationVoiceReleaseSend => '松开发送，上滑取消';
+
+  @override
+  String get conversationVoiceReleaseDiscard => '松开取消';
+
+  @override
+  String get conversationVoiceRecording => '正在录音';
+
+  @override
+  String conversationVoiceLeft(int seconds) {
+    return '还能说 $seconds 秒';
+  }
+
+  @override
+  String conversationVoiceFull(int seconds) {
+    return '录满 $seconds 秒了';
+  }
+
+  @override
+  String get conversationVoiceBrokenOff => '录音断了，前面录的还在';
+
+  @override
+  String get conversationMicrophoneNotAllowed => 'U社 还不能使用麦克风';
+
+  @override
+  String get conversationMicrophoneNotAllowedText =>
+      '录语音要用麦克风，请在手机的设置里允许。录下来的，发送之前只在这台手机里。';
+
+  @override
+  String get conversationMicrophoneMissing => '这台手机没有能用的麦克风';
+
+  @override
+  String get conversationMicrophoneBusy =>
+      '麦克风打不开。可能有别的 App 正在用它，比如正在通话。等它用完再试一次。';
 
   @override
   String get conversationAttach => '图片和文件';

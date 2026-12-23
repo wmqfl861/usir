@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
+import 'voice_playback.dart';
 
 /// Messages that a page shows and that change meanwhile.
 abstract interface class ShownMessages implements Listenable {
@@ -42,6 +43,12 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Shows an image as large as the screen.
   void openImage(MessageView message);
+
+  /// What the user listens to.
+  VoicePlayback get voices;
+
+  /// Plays a voice message, or pauses it when it plays.
+  void playVoice(MessageView message);
 
   /// Shows all of a very long text.
   void openText(MessageView message);

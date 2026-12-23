@@ -8,11 +8,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/task.dart';
 import '../../design/design.dart';
+import '../../shell/voice.dart';
 import '../common/common.dart';
+import 'attachments.dart';
 import 'conversation_host.dart';
 import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
 import 'thumbnail.dart';
+import 'waveform.dart';
 
 /// The image of a message: a small version, which a tap makes large.
 class MessageImage extends StatefulWidget {
@@ -203,82 +206,162 @@ class TransferWheel extends StatelessWidget {
   );
 }
 
-/// A voice message: how loud it is over its length, and how long.
+/// A voice message: how loud it is over its length, and how long. A tap plays
+/// it, and another one pauses it.
 class MessageVoice extends StatelessWidget {
-  const MessageVoice({super.key, required this.content});
+  const MessageVoice({
+    super.key,
+    required this.message,
+    required this.content,
+    required this.host,
+  });
 
-  /// The content of the message.
+  /// The message.
+  final MessageView message;
+
+  /// Its content.
   final MessageContent_Voice content;
 
+  /// The page around it.
+  final ConversationHost host;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: host.voices,
+    builder: (context, _) {
+      final voices = host.voices;
+      final heard = voices.messageId == message.messageId;
+      return switch (voices.player) {
+        final player? when heard => ValueListenableBuilder(
+          valueListenable: player.position,
+          builder: (context, position, _) =>
+              _shown(context, player.state.value, position, player.length),
+        ),
+        // It plays as soon as it is here.
+        null when heard => _shown(context, VoicePlayerState.preparing),
+        _ => _shown(context, null),
+      };
+    },
+  );
+
+  Widget _shown(
+    BuildContext context,
+    VoicePlayerState? player, [
+    Duration position = Duration.zero,
+    Duration? length,
+  ]) {
+    final texts = ConversationLocalizations.of(context);
     final colors = UsirColors.of(context);
-    final length = voiceLength(content.durationMs);
-    return Semantics(
-      label: ConversationLocalizations.of(context)
-          .conversationVoiceLabel(length),
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: Gaps.s,
-        children: [
-          Icon(Icons.mic_none, color: colors.accent),
-          Flexible(
-            child: CustomPaint(
-              size: const Size(140, 28),
-              painter: _Waveform(content.waveform, colors.accent),
+    final theme = Theme.of(context).textTheme;
+    final state = stateHere(message, content.file);
+    final gone = state is AttachmentState_Gone;
+    final comes =
+        state is AttachmentState_Transferring ||
+        player == VoicePlayerState.preparing;
+    final begun =
+        player == VoicePlayerState.playing || player == VoicePlayerState.paused;
+    final playing = player == VoicePlayerState.playing;
+    final milliseconds = length?.inMilliseconds ?? content.durationMs;
+    final (String? problem, bool bad) = switch (state) {
+      _ when player == VoicePlayerState.failed => (
+        texts.conversationVoiceBroken,
+        true,
+      ),
+      AttachmentState_Gone() => (texts.conversationVoiceGone, false),
+      AttachmentState_Paused() => (texts.conversationPaused, false),
+      AttachmentState_Failed() when !comes => (
+        texts.conversationDownloadFailed,
+        true,
+      ),
+      _ => (null, false),
+    };
+    return MergeSemantics(
+      child: Semantics(
+        button: !gone,
+        label: texts.conversationVoiceLabel(voiceLength(content.durationMs)),
+        onTapHint: gone
+            ? null
+            : playing
+            ? texts.conversationVoicePause
+            : texts.conversationVoicePlay,
+        child: InkWell(
+          key: const Key('message.voice'),
+          onTap: gone ? null : () => host.playVoice(message),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: minTapHeight),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: Gaps.s,
+                    children: [
+                      if (comes)
+                        const SizedBox.square(
+                          dimension: 24,
+                          child: Padding(
+                            padding: EdgeInsets.all(2),
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      else
+                        Icon(
+                          gone
+                              ? Icons.mic_off_outlined
+                              : playing
+                              ? Icons.pause
+                              : Icons.play_arrow,
+                          color: gone ? colors.muted : colors.accent,
+                        ),
+                      Flexible(
+                        child: Waveform(
+                          values: content.waveform,
+                          ink: gone ? colors.outline : colors.accent,
+                          rest: colors.outline,
+                          part: begun && milliseconds != null
+                              ? position.inMilliseconds /
+                                    math.max(1, milliseconds)
+                              : 1,
+                        ),
+                      ),
+                      Text(
+                        voiceLength(
+                          begun ? position.inMilliseconds : milliseconds,
+                          begun: begun,
+                        ),
+                        style: theme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                if (problem != null)
+                  Text(
+                    problem,
+                    style: theme.bodySmall!.copyWith(
+                      color: bad ? colors.danger : colors.muted,
+                    ),
+                  ),
+              ],
             ),
           ),
-          Text(length, style: Theme.of(context).textTheme.bodyMedium),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// The length of a voice message, such as 1:05.
-String voiceLength(int? milliseconds) {
+/// The length of a voice message, such as 1:05, or how much of it has gone by
+/// once it has [begun].
+String voiceLength(int? milliseconds, {bool begun = false}) {
   if (milliseconds == null) return '–:––';
-  // Half a second is not nothing.
-  final seconds = math.max(1, (milliseconds / 1000).round());
+  final seconds = begun
+      ? milliseconds ~/ 1000
+      // Half a second is not nothing.
+      : math.max(1, (milliseconds / 1000).round());
   return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
-}
-
-class _Waveform extends CustomPainter {
-  const _Waveform(this.values, this.ink);
-
-  /// From 0 to 100.
-  final Uint8List values;
-  final Color ink;
-
-  static const _bar = 2.5;
-  static const _step = 4.0;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = ink
-      ..strokeWidth = _bar
-      ..strokeCap = StrokeCap.round;
-    final bars = size.width ~/ _step;
-    for (var bar = 0; bar < bars; bar++) {
-      final value = values.isEmpty ? 0 : values[bar * values.length ~/ bars];
-      final height = math.max(
-        1.0,
-        math.min(value, 100) / 100 * (size.height - _bar),
-      );
-      final x = bar * _step + _bar / 2;
-      canvas.drawLine(
-        Offset(x, (size.height - height) / 2),
-        Offset(x, (size.height + height) / 2),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Waveform old) =>
-      old.ink != ink || !listEquals(old.values, values);
 }
 
 /// A file: its name and size, how far it is, and what the user can do.
@@ -310,7 +393,9 @@ class MessageFile extends StatelessWidget {
       size == null ? '' : byteSize(context, size.toInt()),
       style: small,
     );
-    final incoming = !message.outgoing;
+    // The user stops one that leaves by recalling it, and the message says
+    // why it did not go.
+    final leaving = isLeaving(message);
     final (Widget below, Widget? button) = switch (file.state) {
       AttachmentState_Remote() => (sizeText, _download(texts)),
       AttachmentState_Transferring() => (
@@ -320,14 +405,14 @@ class MessageFile extends StatelessWidget {
           builder: (context, progress) =>
               TransferLine(progress: progress, style: small),
         ),
-        // The user stops an own one by recalling it.
-        incoming ? _cancel(texts) : null,
+        leaving ? null : _cancel(texts),
       ),
       AttachmentState_Paused() => (
         Text(texts.conversationPaused, style: small),
-        incoming ? _cancel(texts) : null,
+        leaving ? null : _cancel(texts),
       ),
       AttachmentState_Local() => (sizeText, null),
+      AttachmentState_Failed() when leaving => (sizeText, null),
       AttachmentState_Failed() => (
         Text(
           texts.conversationDownloadFailed,

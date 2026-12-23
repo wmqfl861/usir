@@ -10,30 +10,32 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
 
 import 'conversations.dart';
 
-/// A conversation with one image that is as far as [state].
-MockConversation _conversation(AttachmentState state) =>
-    MockConversation(
-        'images',
-        items: [
-          item(
-            incoming(
-              'image',
-              '',
-              content: MessageContent.image(
-                file: AttachmentInfo(state: state),
-                width: 480,
-                height: 360,
-              ),
-            ),
-          ),
-        ],
-      )
-      ..thumbnailBytes['image'] = demoPicture
-      ..mediaBytes['image'] = demoPicture;
+/// A conversation with one image that is as far as [state]. The user sends
+/// it when it has an own state, [sending].
+MockConversation _conversation(AttachmentState state, {SendState? sending}) {
+  final content = MessageContent.image(
+    file: AttachmentInfo(state: state),
+    width: 480,
+    height: 360,
+  );
+  return MockConversation(
+      'images',
+      items: [
+        item(
+          sending == null
+              ? incoming('image', '', content: content)
+              : outgoing('image', '', content: content, sending: sending),
+        ),
+      ],
+    )
+    ..thumbnailBytes['image'] = demoPicture
+    ..mediaBytes['image'] = demoPicture;
+}
 
 /// Taps the image on the page of the conversation.
 Future<void> _open(WidgetTester tester) async {
@@ -124,6 +126,28 @@ void main() {
     await loadImages(tester);
     expect(_whole, findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('shows one that the user sends before it has left', (
+    tester,
+  ) async {
+    for (final (state, sending) in [
+      (const AttachmentState.transferring(), const SendState.sending()),
+      (
+        const AttachmentState.paused(),
+        const SendState.waiting(reason: WaitReason.peerChoice),
+      ),
+      (
+        const AttachmentState.failed(error: offline),
+        const SendState.failed(error: offline),
+      ),
+    ]) {
+      final conversation = _conversation(state, sending: sending);
+      await pumpPage(tester, conversationPage(conversation));
+      await _open(tester);
+      expect(_whole, findsOneWidget);
+      expect(find.byType(NoticeCard), findsNothing);
+    }
   });
 
   testWidgets('one that did not come can be fetched again', (tester) async {
