@@ -108,7 +108,7 @@ abstract class MeasureLocalizations {
   /// Explains the measuring app to a tester, at the top of its first page.
   ///
   /// In zh, this message translates to:
-  /// **'这个 App 只用来测量，不能聊天。结果只留在这部手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。'**
+  /// **'这个 App 只用来测量，不能聊天。结果只留在这台手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。'**
   String get measureAbout;
 
   /// Heading above the measurements.
@@ -138,7 +138,7 @@ abstract class MeasureLocalizations {
   /// What the measurement of the archive is for.
   ///
   /// In zh, this message translates to:
-  /// **'存有一百万条消息时，这部手机打开和翻看有多快。约 15 分钟'**
+  /// **'存有一百万条消息时，这台手机打开和翻看有多快。约 15 分钟'**
   String get measureArchiveAbout;
 
   /// A measurement: how smoothly a conversation of ten thousand messages scrolls.
@@ -174,7 +174,7 @@ abstract class MeasureLocalizations {
   /// Heading above the model and the system of the phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机'**
+  /// **'这台手机'**
   String get measurePhone;
 
   /// Name of the row with the model of the phone.

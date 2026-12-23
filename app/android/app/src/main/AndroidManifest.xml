@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- For the core library, which connects to the servers. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- To learn which network the phone uses, and to ask whose phone it is. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <application
         android:label="${label}"
         android:name="${applicationName}"
@@ -25,9 +28,46 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Links come through LinkActivity. Flutter would take any address
+                 that another app starts this activity with for a page. -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false"
+              />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- The links to this app, contracts/formats/links.md: those that only
+             it opens, and those of the website, whose assetlinks.json says that
+             they are for it. -->
+        <activity
+            android:name=".LinkActivity"
+            android:enabled="${opensLinks}"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="usir"/>
+                <data android:host="u"/>
+                <data android:host="c"/>
+                <data android:host="m"/>
+                <data android:host="oidc"/>
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>
+                <data android:host="${website}"/>
+                <data android:path="/u"/>
+                <data android:path="/c"/>
+                <data android:path="/oidc"/>
             </intent-filter>
         </activity>
         <provider

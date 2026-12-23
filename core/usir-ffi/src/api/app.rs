@@ -19,6 +19,7 @@ use crate::api::communities::CommunitiesApi;
 use crate::api::diagnostics::DiagnosticsApi;
 use crate::api::directory::DirectoryApi;
 use crate::api::push::PushApi;
+use crate::api::reports::ReportsApi;
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::core::Core;
@@ -194,6 +195,11 @@ pub enum NoticeKind {
     JoinRequest,
     /// A report in a community the account manages.
     Report,
+    /// A report of the user's to the owner and admins of a community, which
+    /// no app of theirs confirmed for a week
+    /// (`SentReportState::Unanswered`). The notice goes with the report
+    /// (`Community::dismiss_report`).
+    ReportUnanswered,
     /// The identity of a contact changed.
     IdentityChanged,
     /// An announcement of the server's operator.
@@ -543,6 +549,12 @@ impl UsirApp {
     #[frb(sync)]
     pub fn backup(&self) -> BackupApi {
         BackupApi::new(self.core.clone())
+    }
+
+    /// Reports to the operators of servers.
+    #[frb(sync)]
+    pub fn reports(&self) -> ReportsApi {
+        ReportsApi::new(self.core.clone())
     }
 
     /// Push registration.

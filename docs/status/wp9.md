@@ -37,7 +37,7 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
 
 - `core/usir-matrix` 的 `MatrixReader`（C2 的 `EventReader`）：推送说了是哪个房间的哪一条，它向服务器取回、解密。App 开着、关着都行，手机上的数据库和服务器给 App 留着的消息都不改，所以 App 以后收到时和没有人读过一样。
-- 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。iOS 的通知扩展大约有 24 MB。
+- 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。在 iOS 模拟器上，通知扩展最多用到 17.5 MB，App 同时开着、同步着也是，上限大约是 24 MB；数字在 ADR 0023 的“验证”里。
 - 测试：`core/usir-matrix/tests/reader.rs` 对着一台小的测试服务器，核对它发哪些请求、不读哪些数据库；`tests/devserver/reader.rs` 在开发服务器上，核对通知和 App 先后读、同时读都不出错。
 
 App 没有打开时，手机也问得到核心库推送说的是什么消息了，做法和理由见 [ADR 0023](../adr/0023-notification-extension.md)。还没有接上登录，所以现在答的都是“没有设置好”，通知照推送自带的文字显示。
@@ -57,12 +57,24 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 - 界面和原生代码用 C1 的 `PushApi`，假的在 `app/lib/core_api/mock/mock_push.dart`。真的能登记、取消、看登记到哪一步；App 开着时来的推送要不要显示、点了提醒去哪个会话，等 WP3 的同步和 WP5、WP6 的列表。
 - 测试：`core/usir-notify/tests/push.rs` 用假服务器，`tests/devserver.rs` 在开发服务器上从登记一直到推送到达网关的替身。
 
+App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
+
+- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 现在只接 `usir://`，官网的链接等有了域名和苹果的开发者账号再登记。
+- 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
+- 登录网页：iOS 用系统的登录窗口，用户关掉时知道。Android 用浏览器的标签页，用户关掉时没有人告诉 App。
+- 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密，什么时候清掉由系统定。
+- 存取文件：Android 边读边写，超过上限就停，出错时删掉写了一半的。iOS 由系统复制，同一部手机里复制多大的文件都是一下子的事，也不多占地方。文件名可能是别人起的，存之前去掉里面的“/”这一类字符，写不到别的目录去。
+- 选图：用手机自己的选图界面，App 不要相册权限，只看得到用户选的。Android 13 之前的手机没有这个界面时，用系统选文件的界面。头像拿到的是原来的文件。发图片时一次选几张，每张复制一份放进缓存目录：JPEG、PNG、WebP、GIF 原样复制，别的格式（iPhone 的 HEIC）转成 JPEG，Android 9 起才能转；读不出的只报数目。
+- 网络：没有网络、Wi-Fi、移动网络这几种变化报给核心库。从一个 Wi-Fi 换到另一个、开关 VPN 时种类没有变，就先报一次“没有网络”再报新的，核心库才知道原来的连接断了（ADR 0028）。
+- 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、看截屏和最近任务、输密码、存取文件、选图、断网，每次手机编译都跑；`app/test/platform/phone_services_test.dart` 是 Dart 的一半。
+- 还没有：扫码的相机，录音和放语音，用别的 App 打开文件，谷歌和苹果登录的系统组件，Android 上把登录结果直接还给 App 的 Auth Tab。现在都答“没有”，页面会给出别的办法。
+
 ## 下一步
 
-1. 在 iOS 模拟器上量通知扩展取回并解密一条消息用多少内存，App 开着时两边同时读写。iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
+1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
 2. 安卓手机收推送的那一半：向谷歌服务和 UnifiedPush 的分发应用登记，收到以后问核心库是什么消息，显示通知。写好以后在模拟器上补量“App 被系统结束以后收不收得到”。再做 App 自己保持连接。
 3. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里，在国内的安卓手机上量三条路，写验证报告 12。
-4. `SystemServices` 的实现和网络变化的监听（见下面和 WP7 商定的），赶在 WP7 做完用到它们的页面之前。
+4. 扫码的相机，录音和放语音，用别的 App 打开文件，iOS 模拟器上对手机功能的测试。
 5. 安卓安装包的发布：给安装包和版本清单签名的流水线（先跑 `tools/gen_constants.py --release`，还有占位的常量就不发），`contracts/constants.yaml` 里的三个常量（安卓发布公钥、安装包的证书指纹、苹果的 Team ID），换签名密钥的测试向量。WP10 的官网下载页（#638）等着用，不急。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
@@ -75,7 +87,7 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 - 系统交给 App 的链接，调用 `open_link` 时入口填 `Opened`；当面核对和迁移的页面只用相机，从图片里认出来的码按 `Scan` 交（#608、#629）。
 - 没有设 App 锁的，要先过锁的操作用手机自己的解锁来验证（#629），见下面和 WP7 商定的 `confirmOwner`。
 
-App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.dart` 的 `SystemServices`（WP7 定义），由 WP9 在 `app/lib/platform/` 里实现，2026-12-23 商定：
+App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.dart` 的 `SystemServices`（WP7 定义），由 WP9 在 `app/lib/platform/` 里实现，2026-12-23 商定，除了登录的组件、相机和语音都照做了：
 
 - `hideScreen`：不让截屏，也不让多任务界面里看到内容。进出的次数由 WP7 的页面数，这里不数。
 - 文件：选来的文件边读边复制，超过上限就停；另存只有完整写完才算成功，出错时删掉写了一半的。

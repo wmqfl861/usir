@@ -82,6 +82,7 @@ pub mod diagnostics;
 pub mod directory;
 pub mod error;
 pub mod push;
+pub mod reports;
 pub mod security;
 pub mod selfcheck;
 pub mod settings;

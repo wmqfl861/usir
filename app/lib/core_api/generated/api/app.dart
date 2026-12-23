@@ -18,6 +18,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
 import 'push.dart';
+import 'reports.dart';
 import 'security.dart';
 import 'settings.dart';
 part 'app.freezed.dart';
@@ -109,6 +110,9 @@ abstract class UsirApp implements RustOpaqueInterface {
 
   /// Push registration.
   PushApi push();
+
+  /// Reports to the operators of servers.
+  ReportsApi reports();
 
   /// Devices, verification, recovery and identity changes.
   SecurityApi security();
@@ -444,6 +448,12 @@ enum NoticeKind {
 
   /// A report in a community the account manages.
   report,
+
+  /// A report of the user's to the owner and admins of a community, which
+  /// no app of theirs confirmed for a week
+  /// (`SentReportState::Unanswered`). The notice goes with the report
+  /// (`Community::dismiss_report`).
+  reportUnanswered,
 
   /// The identity of a contact changed.
   identityChanged,

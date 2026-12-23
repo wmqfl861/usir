@@ -49,6 +49,7 @@ class NoticeEntry {
       NoticeKind.dmRequest => texts.messagesNoticeRequest,
       NoticeKind.joinRequest => texts.messagesNoticeApplication,
       NoticeKind.report => texts.messagesNoticeReport,
+      NoticeKind.reportUnanswered => texts.messagesNoticeReportUnanswered,
       NoticeKind.identityChanged => texts.messagesNoticeIdentity,
       NoticeKind.operatorAnnouncement => texts.messagesNoticeAnnouncement,
     };

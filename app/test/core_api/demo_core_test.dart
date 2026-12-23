@@ -127,7 +127,9 @@ void main() {
       switch (notice.kind) {
         case NoticeKind.dmRequest || NoticeKind.identityChanged:
           expect(chats, contains(notice.subjectId));
-        case NoticeKind.joinRequest || NoticeKind.report:
+        case NoticeKind.joinRequest ||
+            NoticeKind.report ||
+            NoticeKind.reportUnanswered:
           expect(
             DemoCommunity.values.map((community) => community.id),
             contains(notice.subjectId),

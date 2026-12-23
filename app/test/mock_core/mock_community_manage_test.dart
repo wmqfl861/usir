@@ -170,6 +170,17 @@ void main() {
       expect(view().description, null);
     }
 
+    const picture = CommunityChange.picture(path: '/picture.jpg');
+    await _apply(community, picture);
+    final first = view().avatar;
+    expect(first, startsWith('mxc://usir.test/'));
+    await _apply(community, picture);
+    expect(view().avatar, isNot(first));
+    for (final _ in [1, 2]) {
+      await _apply(community, const CommunityChange.picture());
+      expect(view().avatar, isNull);
+    }
+
     expect(view().settings, MockCommunity.defaultSettings);
     await _apply(community, const CommunityChange.retention(days: 30));
     expect(view().settings!.retentionDays, 30);
@@ -410,6 +421,18 @@ void main() {
         throwsA(MockCommunityErrors.overLimit('retention_days', 365)),
       );
     }
+    community.unsupportedPictures.add('/notes.txt');
+    // The phone sees that by itself, whether the server answers or not.
+    for (final confirms in [true, false]) {
+      community.confirmsChanges = confirms;
+      await expectLater(
+        community.change(
+          change: const CommunityChange.picture(path: '/notes.txt'),
+        ),
+        throwsA(MockCommunityErrors.pictureUnsupported),
+      );
+    }
+    expect(community.unconfirmed, isEmpty);
     expect(community.current, same(before));
   });
 
@@ -532,6 +555,7 @@ void main() {
     const owners = [
       CommunityChange.name(name: '新的名字'),
       CommunityChange.description(),
+      CommunityChange.picture(path: '/picture.jpg'),
       CommunityChange.joinMode(joinMode: JoinMode.invite),
       CommunityChange.retention(days: 30),
       CommunityChange.historyVisible(visible: false),

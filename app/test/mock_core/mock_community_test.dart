@@ -383,6 +383,66 @@ void main() {
     );
   });
 
+  test(
+    'a picture in the community takes the place of the global one',
+    () async {
+      const global = 'mxc://usir.test/global';
+      final community = MockCommunity(
+        _view(CommunityRole.member),
+        members: [
+          for (final member in _members)
+            member.userId == _me
+                ? MockCommunity.copyMember(member, avatar: () => global)
+                : member,
+        ],
+      );
+      String? shown() =>
+          community.memberList.singleWhere((m) => m.userId == _me).avatar;
+      expect(community.current.ownAvatar, isNull);
+
+      await community.setAvatar(path: '/first.jpg');
+      final first = community.current.ownAvatar;
+      expect(first, startsWith('mxc://usir.test/'));
+      expect(shown(), first);
+      await community.setAvatar(path: '/second.jpg');
+      expect(community.current.ownAvatar, isNot(first));
+      expect(shown(), community.current.ownAvatar);
+      await community.setAvatar();
+      expect(community.current.ownAvatar, isNull);
+      expect(shown(), global);
+      // The name has nothing to do with it.
+      expect(community.current.nickname, isNull);
+
+      await community.setAvatar(path: '/first.jpg');
+      final kept = community.current.ownAvatar;
+      community.unsupportedPictures.add('/notes.txt');
+      await expectLater(
+        community.setAvatar(path: '/notes.txt'),
+        _throwsUsir(
+          'USIR_COMMUNITY_PICTURE_UNSUPPORTED',
+          ErrorKind.invalidInput,
+        ),
+      );
+      community.changeError = MockCommunityErrors.noFileSpace(
+        scope: 'community',
+        limitBytes: 100,
+        usedBytes: 100,
+      );
+      await expectLater(
+        community.setAvatar(path: '/second.jpg'),
+        _throwsUsir('USIR_MEDIA_QUOTA_EXCEEDED', ErrorKind.forbidden),
+      );
+      community.changeError = null;
+      community.out(const CommunityState.left());
+      await expectLater(
+        community.setAvatar(),
+        _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+      );
+      expect(community.current.ownAvatar, kept);
+      expect(shown(), kept);
+    },
+  );
+
   test('those invited come after the members until they join', () async {
     final asMember = MockCommunity(
       _view(CommunityRole.member),

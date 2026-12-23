@@ -16,8 +16,8 @@ import 'private_chat_page.dart';
 import 'request_page.dart';
 
 /// What waits for the user, the latest first: requests for private chats,
-/// applications and reports in the communities they manage, changed
-/// identities, and announcements.
+/// applications and reports in the communities they manage, reports of
+/// theirs that nobody confirmed, changed identities, and announcements.
 class NoticesPage extends StatelessWidget {
   const NoticesPage({super.key});
 
@@ -69,7 +69,7 @@ class _NoticeRow extends StatelessWidget {
         NoticeKind.joinRequest => const RowIcon(
           icon: Icons.person_add_alt_outlined,
         ),
-        NoticeKind.report => const RowIcon(
+        NoticeKind.report || NoticeKind.reportUnanswered => const RowIcon(
           icon: Icons.flag_outlined,
           tone: Tone.warning,
         ),
@@ -108,8 +108,10 @@ class _NoticeRow extends StatelessWidget {
           context,
           const OwnAnnouncementsPage(),
         ),
-        // The page with the reports of a community comes later.
-        NoticeKind.identityChanged || NoticeKind.report => null,
+        // The pages with the reports of a community come later.
+        NoticeKind.identityChanged ||
+        NoticeKind.report ||
+        NoticeKind.reportUnanswered => null,
       },
     );
   }

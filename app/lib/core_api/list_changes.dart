@@ -10,6 +10,7 @@ import 'generated/api/chats.dart';
 import 'generated/api/communities.dart';
 import 'generated/api/community.dart';
 import 'generated/api/conversation.dart';
+import 'generated/api/reports.dart';
 
 /// Applies a change of `ChatsApi.chatList`.
 void applyChatChange(List<ChatSummary> items, ChatListDiff change) {
@@ -108,6 +109,23 @@ void applyGroupFileChange(List<MessageView> items, GroupFileListDiff change) {
     case GroupFileListDiff_Update(:final index, :final item):
       items[index] = item;
     case GroupFileListDiff_Remove(:final index):
+      items.removeAt(index);
+  }
+}
+
+/// Applies a change of `Community.receivedReports`.
+void applyReceivedReportChange(
+  List<ReceivedReport> items,
+  ReceivedReportListDiff change,
+) {
+  switch (change) {
+    case ReceivedReportListDiff_Reset(items: final all):
+      _reset(items, all);
+    case ReceivedReportListDiff_Insert(:final index, :final item):
+      items.insert(index, item);
+    case ReceivedReportListDiff_Update(:final index, :final item):
+      items[index] = item;
+    case ReceivedReportListDiff_Remove(:final index):
       items.removeAt(index);
   }
 }

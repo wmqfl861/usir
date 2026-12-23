@@ -16,7 +16,7 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
 
   @override
   String get measureAbout =>
-      '这个 App 只用来测量，不能聊天。结果只留在这部手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。';
+      '这个 App 只用来测量，不能聊天。结果只留在这台手机上，由你自己分享出去，里面没有消息内容、账号和 IP 地址。';
 
   @override
   String get measureTests => '测什么';
@@ -31,7 +31,7 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measureArchive => '手机上的聊天记录';
 
   @override
-  String get measureArchiveAbout => '存有一百万条消息时，这部手机打开和翻看有多快。约 15 分钟';
+  String get measureArchiveAbout => '存有一百万条消息时，这台手机打开和翻看有多快。约 15 分钟';
 
   @override
   String get measureScrolling => '滚动很长的聊天';
@@ -51,7 +51,7 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   }
 
   @override
-  String get measurePhone => '这部手机';
+  String get measurePhone => '这台手机';
 
   @override
   String get measureModel => '型号';

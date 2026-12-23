@@ -294,6 +294,8 @@ paths:
     owner: wp6
   - pattern: core/usir-ffi/src/api/directory.rs
     owner: wp6
+  - pattern: core/usir-ffi/src/api/reports.rs
+    owner: wp6
   - pattern: core/usir-ffi/src/api/security.rs
     owner: wp4
   - pattern: core/usir-ffi/src/api/backup.rs
@@ -417,6 +419,8 @@ paths:
     owner: wp6
   - pattern: app/lib/core_api/mock/mock_directory.dart
     owner: wp6
+  - pattern: app/lib/core_api/mock/mock_reports.dart
+    owner: wp6
   - pattern: app/lib/core_api/mock/mock_security.dart
     owner: wp4
   - pattern: app/lib/core_api/mock/mock_backup.dart
@@ -434,6 +438,8 @@ paths:
   - pattern: app/test/mock_core/mock_communit*
     owner: wp6
   - pattern: app/test/mock_core/mock_directory*
+    owner: wp6
+  - pattern: app/test/mock_core/mock_reports*
     owner: wp6
   - pattern: app/test/mock_core/mock_security*
     owner: wp4
@@ -453,6 +459,8 @@ paths:
     owner: wp6
   - pattern: app/test/host_core/directory_test.dart
     owner: wp6
+  - pattern: app/test/host_core/reports_test.dart
+    owner: wp6
   - pattern: app/test/host_core/security_test.dart
     owner: wp4
   - pattern: app/test/host_core/backup_test.dart
@@ -470,6 +478,12 @@ paths:
   - pattern: app/integration_test/measure_test.dart
     owner: wp9
     note: 模拟器上打开测量 App，两种测量各跑一遍
+  - pattern: app/integration_test/system_test.dart
+    owner: wp9
+    note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑
+  - pattern: app/test/platform/
+    owner: wp9
+    note: app/lib/platform/ 的测试
   - pattern: app/android/
     owner: wp9
   - pattern: app/ios/

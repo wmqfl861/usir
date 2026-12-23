@@ -651,7 +651,7 @@ def step_first(state: dict[str, Any]) -> None:
     query = f"server_name={q(hs1.name)}&space_id={q(space)}"
     preview = bob.ok("GET", f"/_usir/client/v1/communities/preview?{query}")
     check(preview["name"] == "两台服务器", "经自己的服务器预览另一台上的社群，名字不对")
-    channel = first_channel(alice, space)
+    channel = chat_channel(alice, space)
     bob.join(space, hs1.name)
     bob.join(channel, hs1.name)
     exchange(alice, bob, channel, "社群", "first")
@@ -704,21 +704,21 @@ def step_first(state: dict[str, Any]) -> None:
     state.update(spaces=spaces, cookie=cookies[0])
 
 
-def first_channel(owner: Phone, space: str) -> str:
-    """The room of the first channel that the server makes for a new community."""
+def chat_channel(owner: Phone, space: str) -> str:
+    """The room of the chat channel that the server makes for a new community. It makes two
+    more, for announcements, where members cannot write, and for files, and Synapse lists
+    the rooms of a space in no particular order."""
     deadline = time.monotonic() + WAIT_S
     while time.monotonic() < deadline:
-        rooms = [
-            event["state_key"]
-            for event in owner.ok("GET", f"/_matrix/client/v3/rooms/{q(space)}/state")
-            if event["type"] == "m.space.child" and event["content"].get("via")
-        ]
         joined = owner.ok("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"]
-        for room in rooms:
-            if room in joined:
-                return str(room)
+        for event in owner.ok("GET", f"/_matrix/client/v3/rooms/{q(space)}/state"):
+            room = str(event["state_key"])
+            if event["type"] == "m.space.child" and event["content"].get("via") and room in joined:
+                path = f"/_matrix/client/v3/rooms/{q(room)}/state/org.usir.channel"
+                if owner.ok("GET", path)["kind"] == "chat":
+                    return room
         time.sleep(0.5)
-    sys.exit("没通过 新的社群没有频道")
+    sys.exit("没通过 新的社群没有聊天频道")
 
 
 def step_other(_: dict[str, Any]) -> None:

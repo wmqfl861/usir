@@ -17,6 +17,7 @@ import 'features/measure/measure_kit.dart';
 import 'features/measure/measure_page.dart';
 import 'main.dart' show openCore;
 import 'platform/data_directory.dart';
+import 'platform/phone_services.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
 
@@ -30,6 +31,7 @@ Future<void> main() async {
   runApp(
     StartUp(
       open: openCore,
+      system: PhoneServices(),
       home: MeasurePage(kit: kit),
     ),
   );

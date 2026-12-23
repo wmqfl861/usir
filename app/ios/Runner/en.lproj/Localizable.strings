@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Instead of a page with a secret. */
+"SCREEN_IS_RECORDED" = "The screen is being recorded or shared, so this page is hidden. It comes back when that stops.";
