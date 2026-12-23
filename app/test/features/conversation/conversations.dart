@@ -2,9 +2,6 @@
 
 // What the tests of the conversation share.
 
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +17,8 @@ import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/page_goldens.dart';
+
+export 'package:usir_app/core_api/demo/demo_chats.dart' show demoPicture;
 
 export '../../support/page_goldens.dart';
 
@@ -214,15 +213,3 @@ Future<void> loadImages(WidgetTester tester) async {
   });
   await tester.pump();
 }
-
-/// A picture of a landscape, 160 by 120 pixels.
-final Uint8List landscape = base64Decode(_landscape);
-const _landscape =
-    'iVBORw0KGgoAAAANSUhEUgAAAKAAAAB4CAMAAABCfAldAAAAFVBMVEWfyei01u7M5PTm8vr/02'
-    'ZfmmI/eksEqx5HAAABR0lEQVR42u3WQW4DMQxDUbmxeP8jd1MgCTCZGduSzBT8awl4S5oppZRS'
-    'SimlXurPyHmUxN65hb1zC3ufELa6+nHnT7bddyEU8Np3LhRQQAEFFFDAbwFqLPz/PfhB2IiAbd'
-    'xXDGzDvmpgG/WVA9+Id87thzwBBRRQQAEFFPAbgH4YB9DP2wv0e20C+kj1QB+uEuhzVQF9vgqg'
-    'L5YL9IiCgY9nHtUjMEvwhRItgxdJtBxenNCSeGFES+MFES3TF0E0d25hOnCVWABcI5YAnR64QK'
-    'wCThPrgE4PnCOWAmeIxUDnAeJTBEBctw+I+20AYrRSIOYqAmKldCDWywQipiQgIosHIrpQIHKK'
-    'AiKvCCByWwUivwUgqpoDorJxIKobAmJPxs27CcTGjJt3DcTujFp3CgRHRq07BoIqI7b9AcGdQU'
-    'ABBRRQQOp+ATbY41ARPkHeAAAAAElFTkSuQmCC';

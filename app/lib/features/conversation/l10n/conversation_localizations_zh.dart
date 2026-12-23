@@ -258,6 +258,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationImageFailed => '没有取到图片，点这里再试';
 
   @override
+  String get conversationImageBroken => '这张图片打不开';
+
+  @override
   String get conversationImageGone => '图片已经不在了';
 
   @override

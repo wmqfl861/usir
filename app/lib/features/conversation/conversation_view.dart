@@ -16,6 +16,7 @@ import '../common/common.dart';
 import 'anchored_list.dart';
 import 'composer.dart';
 import 'conversation_host.dart';
+import 'image_page.dart';
 import 'input_bar.dart';
 import 'l10n/conversation_localizations.dart';
 import 'loaded_window.dart';
@@ -399,7 +400,14 @@ class _OpenedState extends State<_Opened>
       openPage<void>(context, MessageTextPage(message: message));
 
   @override
-  void openImage(MessageView message) {}
+  void openImage(MessageView message) {
+    final window = _window;
+    if (window == null) return;
+    openPage<void>(
+      context,
+      MessageImagePage(message: message, window: window, host: this),
+    );
+  }
 
   // What it looks like.
 
@@ -708,12 +716,15 @@ class _JumpButton extends StatelessWidget {
   }
 }
 
-/// A line in place of the field for writing.
+/// What a page shows in place of the field for writing.
 class ClosedPanel extends StatelessWidget {
-  const ClosedPanel({super.key, required this.text});
+  const ClosedPanel({super.key, required this.text, this.children = const []});
 
   /// Why the user cannot write.
   final String text;
+
+  /// What they can do about it.
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
@@ -725,12 +736,20 @@ class ClosedPanel extends StatelessWidget {
         child: ContentWidth(
           child: Padding(
             padding: const EdgeInsets.all(Gaps.l),
-            child: Text(
-              text,
-              key: const Key('conversation.closed'),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium!
-                  .copyWith(color: colors.muted),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: Gaps.m,
+              children: [
+                Text(
+                  text,
+                  key: const Key('conversation.closed'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium!
+                      .copyWith(color: colors.muted),
+                ),
+                ...children,
+              ],
             ),
           ),
         ),

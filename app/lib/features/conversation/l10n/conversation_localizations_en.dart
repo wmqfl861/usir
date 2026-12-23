@@ -281,6 +281,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The image did not load. Tap to try again';
 
   @override
+  String get conversationImageBroken => 'This image cannot be opened';
+
+  @override
   String get conversationImageGone => 'The image is gone';
 
   @override

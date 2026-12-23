@@ -75,6 +75,7 @@
   "conversationNotReceivedText": "They did not fetch it before the server’s retention period ended, and the server deleted it. It goes again by itself once they open the app.",
   "conversationImageLabel": "Image",
   "conversationImageFailed": "The image did not load. Tap to try again",
+  "conversationImageBroken": "This image cannot be opened",
   "conversationImageGone": "The image is gone",
   "conversationVoiceLabel": "Voice message, {length}",
   "conversationFileNameless": "File without a name",

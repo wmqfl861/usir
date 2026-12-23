@@ -549,6 +549,12 @@ abstract class ConversationLocalizations {
   /// **'没有取到图片，点这里再试'**
   String get conversationImageFailed;
 
+  /// In place of an image whose file is damaged or of an unknown kind.
+  ///
+  /// In zh, this message translates to:
+  /// **'这张图片打不开'**
+  String get conversationImageBroken;
+
   /// In place of an image that nobody has any more.
   ///
   /// In zh, this message translates to:

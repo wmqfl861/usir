@@ -190,6 +190,8 @@ class _Side extends StatelessWidget {
                 container: true,
                 // The name above is read already.
                 label: named && row.leads ? null : who,
+                onLongPressHint: ConversationLocalizations.of(context)
+                    .conversationMenu,
                 child: GestureDetector(
                   key: Key('bubble.${message.messageId}'),
                   behavior: HitTestBehavior.opaque,

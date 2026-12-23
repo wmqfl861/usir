@@ -28,15 +28,28 @@ class ChatInfoPage extends StatefulWidget {
 }
 
 class _ChatInfoPageState extends State<ChatInfoPage> {
+  final _mute = UserAction();
   final _settings = UserAction();
   final _chat = UserAction();
 
   @override
   void dispose() {
+    _mute.dispose();
     _settings.dispose();
     _chat.dispose();
     super.dispose();
   }
+
+  Future<void> _setMuted(bool muted) => _mute.run(() async {
+    final conversation = await CoreScope.of(context)
+        .chats()
+        .openConversation(chatId: widget.chatId);
+    try {
+      await conversation.setMuted(muted: muted);
+    } finally {
+      conversation.dispose();
+    }
+  });
 
   Future<void> _onDelete(ChatSummary chat) async {
     final deleted = await deleteChat(context, _chat, chat);
@@ -118,8 +131,26 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
           Section(
             children: [CopyRow(title: texts.messagesAccountId, value: id)],
           ),
-        // The settings are about sending, which only an active chat does.
-        if (chat.state == ChatState.active)
+        // Nothing comes or goes in any other chat.
+        if (chat.state == ChatState.active) ...[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: Gaps.m,
+            children: [
+              Section(
+                children: [
+                  SwitchRow(
+                    key: const Key('info.mute'),
+                    title: texts.messagesMute,
+                    subtitle: texts.messagesMuteText,
+                    value: chat.muted,
+                    onChanged: readOnly ? null : _setMuted,
+                  ),
+                ],
+              ),
+              ActionError(action: _mute, describe: chatErrorText),
+            ],
+          ),
           CoreValue(
             arguments: [chat.chatId],
             stream: (core) => core.chats().chatSettings(chatId: chat.chatId),
@@ -127,6 +158,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
                 ? const SizedBox.shrink()
                 : _delivery(context, chat, settings, readOnly: readOnly),
           ),
+        ],
         Column(
           spacing: Gaps.m,
           children: [

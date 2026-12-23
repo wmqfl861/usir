@@ -348,6 +348,10 @@
   "@conversationImageFailed": {
     "description": "In place of an image."
   },
+  "conversationImageBroken": "这张图片打不开",
+  "@conversationImageBroken": {
+    "description": "In place of an image whose file is damaged or of an unknown kind."
+  },
   "conversationImageGone": "图片已经不在了",
   "@conversationImageGone": {
     "description": "In place of an image that nobody has any more."

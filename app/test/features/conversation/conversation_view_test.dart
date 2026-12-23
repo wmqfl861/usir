@@ -856,7 +856,7 @@ void main() {
         fetch: () async {
           if (broken) throw offline;
         },
-      )..thumbnailBytes['image'] = landscape;
+      )..thumbnailBytes['image'] = demoPicture;
       await pumpPage(tester, conversationPage(conversation));
       expect(find.text('没有取到图片，点这里再试'), findsOneWidget);
       final place = tester.getRect(bubble('image'));

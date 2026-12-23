@@ -100,7 +100,7 @@ class _MessageImageState extends State<MessageImage> {
                         conversation: host.conversation,
                         messageId: widget.message.messageId,
                         builder: (context, progress) =>
-                            _Wheel(value: _fraction(progress)),
+                            TransferWheel(progress: progress),
                       ),
                     ),
                   ),
@@ -178,11 +178,12 @@ class _Failed extends StatelessWidget {
   }
 }
 
-/// How far an image is, above it.
-class _Wheel extends StatelessWidget {
-  const _Wheel({required this.value});
+/// How far an image is on its way, for above it.
+class TransferWheel extends StatelessWidget {
+  const TransferWheel({super.key, required this.progress});
 
-  final double? value;
+  /// The latest progress; null while nobody knows.
+  final TaskProgress? progress;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -194,7 +195,7 @@ class _Wheel extends StatelessWidget {
       shape: BoxShape.circle,
     ),
     child: CircularProgressIndicator(
-      value: value,
+      value: _fraction(progress),
       strokeWidth: 3,
       color: Colors.white,
     ),

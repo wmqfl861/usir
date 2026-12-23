@@ -105,6 +105,16 @@ void main() {
     expect(find.text('跟随默认：开'), findsOneWidget);
   });
 
+  testWidgets('mutes and unmutes', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('info.mute'));
+    expect(chats.chats.single.muted, isTrue);
+    expect(chats.conversations['chat']!.isDisposed, isTrue);
+    await tapOn(tester, key('info.mute'));
+    expect(chats.chats.single.muted, isFalse);
+  });
+
   testWidgets('without a relay "hide IP" cannot be turned on', (tester) async {
     final chats = MockChatsApi(chats: [chatWith()], relayAvailable: false);
     await pumpPage(tester, signedIn(chats), _page);

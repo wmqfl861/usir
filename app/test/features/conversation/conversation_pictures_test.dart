@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Pictures of the conversation in every state.
+@TestOn('linux')
+library;
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -16,6 +18,7 @@ import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
+import 'package:usir_app/features/conversation/text_page.dart';
 
 import 'conversations.dart';
 
@@ -39,6 +42,8 @@ MessageContent _image(AttachmentState state) => MessageContent.image(
   width: 1600,
   height: 1200,
 );
+
+final _long = '登山之前请每个人把装备再检查一遍。' * 200;
 
 void main() {
   setUpGoldens();
@@ -324,7 +329,7 @@ void main() {
           ),
         ],
       );
-      conversation.thumbnailBytes['image'] = landscape;
+      conversation.thumbnailBytes['image'] = demoPicture;
       unawaited(conversation.download(messageId: 'coming'));
       conversation.reportTransfer(
         'coming',
@@ -338,6 +343,65 @@ void main() {
     },
     act: loadImages,
     size: const Size(360, 1080),
+  );
+
+  // What the app cannot be sure of or has not got, in a channel where the
+  // user cannot write.
+  pageGolden(
+    'conversation_doubts',
+    page: () => conversationPage(
+      channel: true,
+      MockConversation(
+        'channel',
+        items: [
+          item(
+            incoming(
+              'old',
+              '老地方见。',
+              ago: _hour * 5,
+              sender: cleo,
+              unproven: UnprovenReason.oldBackup,
+            ),
+          ),
+          TimelineItem.gap(
+            id: 'lost',
+            state: const GapState.failed(error: offline),
+          ),
+          item(
+            incoming(
+              'unvouched',
+              '',
+              ago: _hour * 2,
+              content: const MessageContent.unvouched(
+                reason: UnvouchedReason.notEncrypted,
+                text: '集合地点改到东门。',
+              ),
+            ),
+          ),
+          item(incoming('last', '没有改，还是南门。', ago: _hour)),
+        ],
+        state: closed(
+          NoSendReason.muted(
+            untilMs: pictureTime.add(_hour * 20).millisecondsSinceEpoch,
+          ),
+        ),
+      ),
+    ),
+    act: (tester) => tester.tap(key('message.showAnyway')),
+  );
+
+  // Longer than a message can be, below one that shows only its start.
+  pageGolden(
+    'conversation_long',
+    page: () => conversationPage(
+      MockConversation('chat', items: [item(incoming('1', _long))]),
+    ),
+    act: (tester) => tester.enterText(find.byType(TextField), '很长。' * 3400),
+  );
+
+  pageGolden(
+    'message_text',
+    page: () => MessageTextPage(message: incoming('1', _long)),
   );
 
   pageGolden(
