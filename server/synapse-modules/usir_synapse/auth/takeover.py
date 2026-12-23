@@ -97,6 +97,18 @@ class Takeovers:
             )
         )
 
+    async def device_logged_out(self, user_id: str, device_id: str) -> None:
+        """A device of the account logged out (``on_logged_out``). If it was the new device
+        of a pending takeover, that takeover is over at once, without waiting for the idle
+        deadline, so the old device stops showing it. Any other device is not one the
+        account waits on, so a row about a different device stays. The device is already
+        logged out, so there is nothing to log out here."""
+        dropped = await self._db.run_db_interaction(
+            "usir_auth_takeover_device_gone", _cancel_txn, user_id, device_id
+        )
+        if dropped:
+            logger.info("a pending takeover ended: its new device logged out")
+
     async def pending(self, user_id: str) -> Takeover | None:
         takeover = await self._db.run_db_interaction("usir_auth_takeover_get", _get_txn, user_id)
         if takeover is None or takeover.deadline_ts <= self._clock_ms():
