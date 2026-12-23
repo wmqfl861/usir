@@ -34,8 +34,8 @@
 //!   wrote one (`backup.md`).
 //!
 //! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
-//! signed-in device; [`stored_key`] is about its key where there is no such
-//! device.
+//! signed-in device. [`stored_key`] tells without one whose key is on the
+//! phone, and deletes it.
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,

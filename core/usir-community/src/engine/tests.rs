@@ -45,6 +45,7 @@ mod gone;
 mod identity;
 mod manage;
 mod outside;
+mod pins;
 mod profile;
 
 const SERVER: &str = "hs1.usir.test";
@@ -2855,6 +2856,49 @@ async fn ordinary_members_get_handles_and_no_account_ids() {
     owner.engine.adopt(c.here()).await.unwrap();
     let list = owner.engine.members(&c.space).unwrap();
     assert!(list.iter().all(|m| m.user_id.is_some()));
+}
+
+#[tokio::test]
+async fn who_sent_a_message_keeps_their_handle_after_they_left() {
+    let c = Community::new("open").await;
+    let alice = c.member("alice").await;
+    let bob = c.member("bob").await;
+    for m in [&alice, &bob] {
+        m.engine.join(c.here()).await.unwrap();
+    }
+    let shown = RoomProfile {
+        displayname: Some("Bob".into()),
+        avatar_url: Some("mxc://hs1.usir.test/bob".into()),
+    };
+    bob.client.set_own_room_profile(&c.space, &shown).await.unwrap();
+    let dave = c.member("dave").await;
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    alice.settle().await;
+    let sender = |user: &UserId| alice.engine.sender(&c.space, user).unwrap();
+    let before = sender(&bob.id);
+    assert_eq!(
+        (&before.display_name, &before.avatar),
+        (&shown.displayname, &shown.avatar_url)
+    );
+    assert_eq!(before.role, Some(Role::Member));
+    // Invited is not in yet.
+    assert_eq!(sender(&dave.id).role, None);
+    let listed = alice.engine.members(&c.space).unwrap();
+    assert!(listed.iter().any(|m| m.handle == before.handle));
+    assert_eq!(sender(&user("owner")).role, Some(Role::Owner));
+
+    c.service.kick(&c.space, &bob.id, None).await.unwrap();
+    alice.settle().await;
+    let after = sender(&bob.id);
+    assert_eq!((after.handle.as_str(), after.role), (before.handle.as_str(), None));
+    assert_eq!(after.display_name.as_deref(), Some("Bob"));
+    assert_eq!(alice.engine.member(&c.space, &after.handle), Some(bob.id.clone()));
+
+    // One who left before this phone was there has a handle as well.
+    let carol = sender(&user("carol"));
+    assert_eq!((carol.display_name, carol.role), (None, None));
+    assert_eq!(alice.engine.member(&c.space, &carol.handle), Some(user("carol")));
+    assert_eq!(alice.engine.sender(&RoomId::new("!other"), &bob.id), None);
 }
 
 #[tokio::test]

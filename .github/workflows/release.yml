@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for what the project's releases are signed with (tools/release/).
+# Called from ci.yml.
+#
+#   page       the signing page in a browser: it makes keys and signs there, and
+#              the results agree with the vectors of contracts/testvectors/
+#   elsewhere  the same on Windows and macOS, where the page is used. By hand,
+#              before its owner gets a changed page: machines with macOS are often
+#              not to be had.
+
+name: release
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    name: signing page (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The image comes with Chrome.
+          - browser: chromium
+          - browser: firefox
+            install: firefox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps: &page_steps
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/release/requirements.txt
+      - if: matrix.install
+        run: python -m playwright install ${{ matrix.install }}
+      # With -s it names the browser's version.
+      - run: python -m pytest -q -s -p no:cacheprovider tools/release
+        env:
+          USIR_BROWSERS: ${{ matrix.browser }}
+          PYTHONUTF8: "1"
+
+  elsewhere:
+    name: signing page (${{ matrix.browser }} on ${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The image comes with Chrome and Edge.
+          - {os: windows-2025, browser: chromium}
+          - {os: windows-2025, browser: msedge}
+          - {os: windows-2025, browser: firefox, install: firefox}
+          # Safari's engine.
+          - {os: macos-15, browser: webkit, install: webkit}
+          - {os: macos-15, browser: firefox, install: firefox}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps: *page_steps

@@ -86,6 +86,30 @@ abstract final class MockCommunityErrors {
     message: 'the daily budget of system files is spent (mock core)',
   );
 
+  /// As many announcements are pinned as there can be.
+  static const tooManyPinned = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_TOO_MANY_PINNED',
+    message: 'too many announcements are pinned (mock core)',
+  );
+
+  /// A file has no room ([UsirError.params]): [scope] says whose space is
+  /// used up, `community`, `member` or `account`.
+  static UsirError noFileSpace({
+    required String scope,
+    required int limitBytes,
+    required int usedBytes,
+  }) => UsirError(
+    kind: ErrorKind.forbidden,
+    code: UsirErrorCodes.mediaQuotaExceeded,
+    message: 'no space left for files (mock core)',
+    params: ErrorParams(
+      scope: scope,
+      limitBytes: limitBytes,
+      usedBytes: usedBytes,
+    ),
+  );
+
   /// The account to invite is a member already.
   static const alreadyMember = UsirError(
     kind: ErrorKind.conflict,
@@ -217,6 +241,34 @@ class MockDiffList<T, D> {
   void removeAt(int index) {
     _items.removeAt(index);
     _tell([remove(index)]);
+  }
+
+  /// Makes the list [items], with the changes that lead there in one batch.
+  /// [key] tells which items are the same one.
+  void become(List<T> items, Object Function(T item) key) {
+    final batch = <D>[];
+    final stay = {for (final item in items) key(item)};
+    for (var index = _items.length - 1; index >= 0; index--) {
+      if (stay.contains(key(_items[index]))) continue;
+      _items.removeAt(index);
+      batch.add(remove(index));
+    }
+    for (final (index, item) in items.indexed) {
+      final from = _items.indexWhere((old) => key(old) == key(item), index);
+      if (from == index) {
+        if (identical(_items[index], item)) continue;
+        _items[index] = item;
+        batch.add(update(index, item));
+        continue;
+      }
+      if (from >= 0) {
+        _items.removeAt(from);
+        batch.add(remove(from));
+      }
+      _items.insert(index, item);
+      batch.add(insert(index, item));
+    }
+    if (batch.isNotEmpty) _tell(batch);
   }
 
   /// Puts [item], new or replacing the one at [from], where [before] sorts
@@ -367,6 +419,12 @@ class MockInviteTask with MockOpaque implements InviteTask {
 /// gives. [changeError] makes the server refuse them; while
 /// [confirmsChanges] is off it says nothing, and they wait until the test
 /// calls [applyUnconfirmed] or [rejectUnconfirmed].
+///
+/// The group files and the pinned announcements are messages of the
+/// conversations in [channels]: tests put the conversation of a channel
+/// there before the app opens it, or open it and let messages come in.
+/// [olderFiles], [fileSpaceLimit] and [setOtherFiles] say the rest about the
+/// files, and [pinned] is what the owner and admins pinned.
 class MockCommunity with MockOpaque implements Community {
   MockCommunity(
     CommunityView view, {
@@ -523,6 +581,25 @@ class MockCommunity with MockOpaque implements Community {
   int _lastHandle = 0;
   int _lastChannel = 0;
 
+  /// The kinds of channels that the app asked for a list of.
+  final Set<ChannelKind> _listed = {};
+  final _files = MockDiffList<MessageView, GroupFileListDiff>(
+    const [],
+    reset: (items) => GroupFileListDiff.reset(items: items),
+    insert: (index, item) => GroupFileListDiff.insert(index: index, item: item),
+    update: (index, item) => GroupFileListDiff.update(index: index, item: item),
+    remove: (index) => GroupFileListDiff.remove(index: index),
+  );
+  late final _filesState = MockValue(_filesStateNow);
+  OlderFiles _olderFiles = const OlderFiles.complete();
+  int? _fileSpaceLimit = 2 * 1024 * 1024 * 1024;
+  final Map<String, int> _otherFiles = {};
+  final _pinned = MockValue<List<MessageView>>(const []);
+  List<String> _pinnedIds = const [];
+
+  /// Those who left, by handle: their files stay.
+  final Map<String, MemberEntry> _gone = {};
+
   /// What the member list calls the user without a nickname: the name of
   /// the global profile.
   String? _globalName;
@@ -543,6 +620,8 @@ class MockCommunity with MockOpaque implements Community {
         if (channel.current.mute != mute) channel.showMute(mute);
       }
     }
+    // The server may have created the channel only now.
+    if (_listed.isNotEmpty) _showMessages();
     onViewChanged?.call(this);
   }
 
@@ -1365,7 +1444,7 @@ class MockCommunity with MockOpaque implements Community {
   /// [user] is out of the community, with what waited for them.
   void _takeOut(String user) {
     final member = _members.indexWhere((m) => m.userId == user);
-    if (member >= 0) _members.removeAt(member);
+    if (member >= 0) _isGone(member);
     if (_waitingAll.any((w) => w.userId == user)) _replaceWaiting(user, null);
     _unsent.remove(user);
     final application = _applications.indexWhere((a) => a.userId == user);
@@ -1396,6 +1475,214 @@ class MockCommunity with MockOpaque implements Community {
       current = copyView(current, mute: () => mute);
     });
     return conversation;
+  }
+
+  // Group files and pinned announcements.
+
+  /// How many announcements can be pinned.
+  static const maxPinned = 10;
+
+  /// How far back the list of group files goes.
+  OlderFiles get olderFiles => _olderFiles;
+  set olderFiles(OlderFiles older) {
+    _olderFiles = older;
+    _filesState.value = _filesStateNow;
+  }
+
+  /// The file space of the community on the server of the user's account, in
+  /// bytes; `null` while that server has not said.
+  int? get fileSpaceLimit => _fileSpaceLimit;
+  set fileSpaceLimit(int? limit) {
+    _fileSpaceLimit = limit;
+    _filesState.value = _filesStateNow;
+  }
+
+  /// What the member [handle] takes of that space besides the group files:
+  /// what they sent in chat channels, in [bytes].
+  void setOtherFiles(String handle, int bytes) {
+    _otherFiles[handle] = bytes;
+    _filesState.value = _filesStateNow;
+  }
+
+  /// What [fileUsage] fails with, for example [MockErrors.offline]; `null` to
+  /// answer.
+  UsirError? fileUsageError;
+
+  /// The IDs of the pinned announcements, the one pinned last first. Setting
+  /// them is what another admin did.
+  List<String> get pinned => _pinnedIds;
+  set pinned(List<String> messageIds) {
+    _pinnedIds = List.unmodifiable(messageIds);
+    _showMessages();
+  }
+
+  @override
+  Stream<List<GroupFileListDiff>> groupFiles() {
+    _list(ChannelKind.files);
+    return _files.stream();
+  }
+
+  @override
+  Stream<GroupFilesState> groupFilesState() {
+    _list(ChannelKind.files);
+    return _filesState.stream();
+  }
+
+  @override
+  Future<List<MemberFileUsage>> fileUsage() async {
+    if (!_may(CommunityAction.manageFiles)) throw MockCommunityErrors.forbidden;
+    if (fileUsageError case final error?) throw error;
+    _list(ChannelKind.files);
+    final usage = [
+      for (final MapEntry(key: handle, value: bytes) in _fileBytes().entries)
+        if (_whoHas(handle) case final entry? when bytes > 0)
+          MemberFileUsage(
+            handle: handle,
+            userId: entry.userId!,
+            displayName: entry.displayName,
+            usedBytes: BigInt.from(bytes),
+          ),
+    ];
+    return usage..sort((a, b) => b.usedBytes.compareTo(a.usedBytes));
+  }
+
+  @override
+  Stream<List<MessageView>> pinnedAnnouncements() {
+    _list(ChannelKind.announcement);
+    return _pinned.stream();
+  }
+
+  @override
+  Future<void> pinAnnouncement({required String messageId}) async {
+    _checkPinning();
+    _list(ChannelKind.announcement);
+    final message = _only(ChannelKind.announcement)?.message(messageId);
+    if (message == null || !_isThere(message)) throw MockErrors.notFound;
+    if (_pinnedIds.contains(messageId)) return;
+    if (_pinned.value.length >= maxPinned) {
+      throw MockCommunityErrors.tooManyPinned;
+    }
+    pinned = [messageId, ..._pinnedIds];
+  }
+
+  @override
+  Future<void> unpinAnnouncement({required String messageId}) async {
+    _checkPinning();
+    pinned = [..._pinnedIds.where((id) => id != messageId)];
+  }
+
+  void _checkPinning() {
+    if (!_may(CommunityAction.postAnnouncement)) {
+      throw MockCommunityErrors.forbidden;
+    }
+    if (changeError case final error?) throw error;
+  }
+
+  /// The app asks for what the channel of [kind] has.
+  void _list(ChannelKind kind) {
+    if (_listed.add(kind)) _showMessages();
+  }
+
+  /// The conversation of the channel of [kind], of which there is one;
+  /// `null` while the server has not created it.
+  MockConversation? _only(ChannelKind kind) {
+    for (final ChannelView(:key, kind: its, :roomId) in current.channels) {
+      if (its != kind || roomId == null) continue;
+      return channels.putIfAbsent(key, () => _conversation(roomId))
+        ..onChanged = _showMessages;
+    }
+    return null;
+  }
+
+  /// The group files and the pinned announcements become what the channels
+  /// have now.
+  void _showMessages() {
+    if (_listed.contains(ChannelKind.files)) {
+      final items = _only(ChannelKind.files)?.items ?? const [];
+      final files = [
+        for (final item in items.reversed)
+          if (item case TimelineItem_Message(:final message)
+              when _isFile(message.content))
+            message,
+      ];
+      _files.become(files, (file) => file.messageId);
+      _filesState.value = _filesStateNow;
+    }
+    if (_listed.contains(ChannelKind.announcement)) {
+      final announcements = _only(ChannelKind.announcement);
+      _pinned.value = [
+        for (final id in _pinnedIds)
+          if (announcements?.message(id) case final message?
+              when _isThere(message))
+            message,
+      ];
+    }
+  }
+
+  /// Whether the servers have [message]: it left this phone and was not
+  /// taken back or deleted.
+  static bool _isThere(MessageView message) =>
+      message.content is! MessageContent_Recalled &&
+      switch (message.sending) {
+        SendState_Sending() ||
+        SendState_Waiting() ||
+        SendState_AsksForServer() ||
+        SendState_Failed() => false,
+        SendState_Sent() ||
+        SendState_Delivered() ||
+        SendState_NotReceived() ||
+        null => true,
+      };
+
+  static bool _isFile(MessageContent content) => switch (content) {
+    MessageContent_File() ||
+    MessageContent_Image() ||
+    MessageContent_Voice() ||
+    MessageContent_Unreadable() ||
+    MessageContent_Unvouched() => true,
+    MessageContent_Text() ||
+    MessageContent_Recalled() ||
+    MessageContent_Unknown() => false,
+  };
+
+  GroupFilesState get _filesStateNow => GroupFilesState(
+    older: _olderFiles,
+    space: switch (_fileSpaceLimit) {
+      null => null,
+      final limit => FileSpace(
+        usedBytes: BigInt.from(_fileBytes().values.fold(0, (a, b) => a + b)),
+        limitBytes: BigInt.from(limit),
+      ),
+    },
+  );
+
+  /// What each member takes of the file space, by handle: only those whose
+  /// account is on the server of the user's.
+  Map<String, int> _fileBytes() {
+    final bytes = {..._otherFiles};
+    for (final file in _files.items) {
+      final size = switch (file.content) {
+        MessageContent_File(:final file) ||
+        MessageContent_Image(:final file) ||
+        MessageContent_Voice(:final file) => file.size?.toInt() ?? 0,
+        _ => 0,
+      };
+      final handle = file.outgoing ? _ownHandle : file.sender?.memberId;
+      if (handle == null || !_isThere(file)) continue;
+      bytes.update(handle, (before) => before + size, ifAbsent: () => size);
+    }
+    final here = userId.substring(userId.indexOf(':'));
+    return bytes..removeWhere(
+      (handle, _) => !(_whoHas(handle)?.userId?.endsWith(here) ?? false),
+    );
+  }
+
+  String? get _ownHandle => _entry(userId)?.handle;
+
+  /// The member with [handle], also of those who left.
+  MemberEntry? _whoHas(String handle) {
+    final index = _members.indexWhere((m) => m.handle == handle);
+    return index < 0 ? _gone[handle] : _members.items[index];
   }
 
   @override
@@ -1499,6 +1786,13 @@ class MockCommunity with MockOpaque implements Community {
   void memberLeft(String handle) {
     final index = _members.indexWhere((m) => m.handle == handle);
     if (index < 0) throw MockErrors.notFound;
+    _isGone(index);
+  }
+
+  /// The one at [index] of the member list is no longer in the community.
+  void _isGone(int index) {
+    final entry = _members.items[index];
+    _gone[entry.handle] = entry;
     _members.removeAt(index);
   }
 

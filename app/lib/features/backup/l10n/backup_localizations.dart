@@ -227,6 +227,12 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'这个文件读不出来。它要是在网盘里，先下载到手机上再选。'**
   String get backupErrorUnreadable;
+
+  /// The new recovery password is the one that the account has now
+  ///
+  /// In zh, this message translates to:
+  /// **'这是现在用着的恢复密码，要换一个新的。'**
+  String get backupErrorSecretReused;
 }
 
 class _BackupLocalizationsDelegate

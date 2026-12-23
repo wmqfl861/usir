@@ -71,6 +71,9 @@ class ChannelRow:
         return self.ended_ts is not None or self.deleted_ts is not None
 
 
+#: How long, at least, a request to create a community can be sent again.
+REQUESTS_KEPT_MS = 86_400_000
+
 _SPACE_COLUMNS = "space_id, owner, state, encrypted, created_ts"
 _CHANNEL_COLUMNS = (
     "channel_id, space_id, channel_key, kind, room_id, created_by, created_ts, removed_ts,"
@@ -125,8 +128,11 @@ class Store:
 
         return await self._db.run_db_interaction("usir_community_space", txn)
 
-    async def add_space(self, space_id: str, owner: str, encrypted: bool, now: int) -> None:
-        """Record a community being created. Repeating it changes nothing."""
+    async def add_space(
+        self, space_id: str, owner: str, encrypted: bool, now: int, request_id: str | None = None
+    ) -> None:
+        """Record a community being created. Repeating it changes nothing. ``request_id``: the
+        number that the app gave the request, for ``created_with``."""
 
         def txn(t: Any) -> None:
             t.execute(
@@ -135,8 +141,35 @@ class Store:
                 " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (space_id) DO NOTHING",
                 (space_id, owner, CREATING, encrypted, now, now),
             )
+            t.execute(
+                "DELETE FROM usir_community_requests WHERE created_ts <= ?",
+                (now - REQUESTS_KEPT_MS,),
+            )
+            if request_id is not None:
+                t.execute(
+                    "INSERT INTO usir_community_requests"
+                    " (user_id, request_id, space_id, created_ts) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT (user_id, request_id) DO UPDATE"
+                    " SET space_id = excluded.space_id, created_ts = excluded.created_ts",
+                    (owner, request_id, space_id, now),
+                )
 
         await self._db.run_db_interaction("usir_community_add_space", txn)
+
+    async def created_with(self, user_id: str, request_id: str) -> SpaceRow | None:
+        """The community that came of an account's request with this number."""
+
+        def txn(t: Any) -> SpaceRow | None:
+            t.execute(
+                f"SELECT {_SPACE_COLUMNS} FROM usir_community_spaces WHERE space_id ="  # noqa: S608
+                " (SELECT space_id FROM usir_community_requests"
+                " WHERE user_id = ? AND request_id = ?)",
+                (user_id, request_id),
+            )
+            row = t.fetchone()
+            return _space(row) if row else None
+
+        return await self._db.run_db_interaction("usir_community_created_with", txn)
 
     async def update_space(
         self,
@@ -197,7 +230,7 @@ class Store:
         return await self._db.run_db_interaction("usir_community_pending_spaces", txn)
 
     async def forget_space(self, space_id: str) -> None:
-        """A community whose space was never created: drop every row of it."""
+        """A community whose space was never finished: drop every row of it."""
 
         def txn(t: Any) -> None:
             for table in (
@@ -206,6 +239,7 @@ class Store:
                 "usir_community_rejected",
                 "usir_community_channels",
                 "usir_community_joined",
+                "usir_community_requests",
             ):
                 t.execute(f"DELETE FROM {table} WHERE space_id = ?", (space_id,))  # noqa: S608
 

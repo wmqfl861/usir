@@ -5,6 +5,7 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/list_changes.dart';
 
 /// Checks [apply] with the four changes that the list's own type makes.
@@ -109,5 +110,26 @@ void main() {
     insert: (index, item) => BannedListDiff.insert(index: index, item: item),
     update: (index, item) => BannedListDiff.update(index: index, item: item),
     remove: (index) => BannedListDiff.remove(index: index),
+  );
+  _checks(
+    'group files',
+    applyGroupFileChange,
+    samples: [
+      for (final id in ['a', 'b', 'c'])
+        MessageView(
+          messageId: id,
+          outgoing: false,
+          sentAtMs: 0,
+          content: const MessageContent.file(
+            file: AttachmentInfo(state: AttachmentState.remote()),
+          ),
+          mentionsMe: false,
+          actions: const [],
+        ),
+    ],
+    reset: (items) => GroupFileListDiff.reset(items: items),
+    insert: (index, item) => GroupFileListDiff.insert(index: index, item: item),
+    update: (index, item) => GroupFileListDiff.update(index: index, item: item),
+    remove: (index) => GroupFileListDiff.remove(index: index),
   );
 }

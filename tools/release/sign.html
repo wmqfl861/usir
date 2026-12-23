@@ -1,0 +1,568 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!--
+  The page with which the project owner signs releases: it makes the keys, opens a key
+  file with its passphrase and signs one JSON object as contracts/formats/signing.md says.
+  README.md next to it says how to use it and what is in a key file.
+
+  The owner keeps a copy on their own computer and opens that one. Do not serve it from
+  anywhere: whoever can change the page that is opened gets the key.
+
+  It is one file without dependencies, so that all of it can be read before a new copy is
+  taken. The policy below allows this script and these styles only, and no requests.
+  test_sign_page.py says which hashes belong there after a change.
+-->
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N9FY+zwrmPY2KobRhGpVssprQyYOwExwHe/ZNA4FgWI='; style-src 'sha256-14u54Z4EkqMQWMNPK7RFjGkIYzKxAEW49kfsRtEMv7o='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<meta name="viewport" content="width=device-width">
+<title>U社 发布签名</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#ccc, #555); --bad: light-dark(#b3261e, #ff8a80); --good: light-dark(#14653a, #7bd8a0); }
+body { font: 16px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; margin-top: 2.2rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+label { display: block; margin: .8rem 0 .2rem; font-weight: 600; }
+fieldset { border: 0; padding: 0; margin: .8rem 0; }
+fieldset label { display: inline; font-weight: normal; margin-right: 1.2rem; }
+legend { font-weight: 600; padding: 0; }
+input[type="password"], input[type="text"], textarea { font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace; width: 100%; box-sizing: border-box; padding: .5rem; }
+textarea { min-height: 6rem; overflow-wrap: anywhere; }
+button { font: inherit; padding: .4rem 1.1rem; margin: .8rem .6rem 0 0; }
+table { border-collapse: collapse; width: 100%; margin-top: .8rem; }
+th, td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; vertical-align: top; }
+th { width: 11rem; font-weight: normal; }
+td { white-space: pre-wrap; overflow-wrap: anywhere; }
+summary { font-weight: 600; font-size: 1.15rem; cursor: pointer; }
+details { margin-top: 2.2rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+output { display: block; margin-top: .8rem; overflow-wrap: anywhere; }
+.bad { color: var(--bad); font-weight: 600; }
+.good { color: var(--good); font-weight: 600; }
+footer { margin-top: 2.2rem; border-top: 1px solid var(--line); font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>U社 发布签名</h1>
+<p>这个网页只在这台电脑上运行，不联网，用完就关掉。只签项目的线程发给你、你也同意发布的内容。</p>
+
+<h2>1. 打开密钥</h2>
+<label for="key-file">密钥文件</label>
+<input type="file" id="key-file">
+<label for="passphrase">口令</label>
+<input type="password" id="passphrase" autocomplete="off">
+<button type="button" id="open">打开</button>
+<output id="opened"></output>
+<div id="public" hidden>
+  <label for="public-key">公钥：可以公开，新建以后发到项目里</label>
+  <input type="text" id="public-key" readonly>
+  <button type="button" id="copy-key">复制</button>
+</div>
+
+<h2>2. 签名</h2>
+<label for="object">要签名的内容：把项目里发给你的那一行整个粘贴进来</label>
+<textarea id="object" spellcheck="false"></textarea>
+<div id="review"></div>
+<label for="check-code">核对码：安全评审在它自己的线程里写下的那一串，不要用别处的</label>
+<input type="text" id="check-code" autocomplete="off" spellcheck="false">
+<output id="compared"></output>
+<button type="button" id="sign" disabled>签名</button>
+<output id="outcome"></output>
+<div id="result" hidden>
+  <label for="signed">签好的内容：复制下来，发回项目里</label>
+  <textarea id="signed" readonly spellcheck="false"></textarea>
+  <button type="button" id="copy-signed">复制</button>
+</div>
+
+<details>
+  <summary>新建密钥</summary>
+  <p>每一种要两把：平时用的一把，备用的一把。备用的存在 U 盘里，和这台电脑分开放，平时的那把丢了或者泄露了才用。</p>
+  <fieldset>
+    <legend>签什么</legend>
+    <label><input type="radio" name="purpose" value="server" checked> 服务器的版本</label>
+    <label><input type="radio" name="purpose" value="android"> 安卓 App 的版本</label>
+  </fieldset>
+  <fieldset>
+    <legend>哪一把</legend>
+    <label><input type="radio" name="spare" value="no" checked> 平时用的</label>
+    <label><input type="radio" name="spare" value="yes"> 备用的</label>
+  </fieldset>
+  <label for="new-passphrase">口令：抄在纸上，和密钥文件分开放。忘了就再也打不开</label>
+  <input type="text" id="new-passphrase" autocomplete="off" spellcheck="false">
+  <button type="button" id="create">新建，保存密钥文件</button>
+  <output id="created"></output>
+</details>
+
+<footer><p>网页的版本：1</p></footer>
+
+<script>
+"use strict";
+
+/** What went wrong, in words for the person at the page. */
+class Refused extends Error {}
+
+const utf8 = (text) => new TextEncoder().encode(text);
+
+function toBase64url(bytes) {
+  const binary = String.fromCharCode(...new Uint8Array(bytes));
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function fromBase64url(text) {
+  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+// ---- JSON as contracts/formats/signing.md signs it -----------------------------------
+// The same rules as web/site/tools/signed.ts, tested with the same vectors.
+
+const MAX_DEPTH = 128;
+
+/** One token after white space: punctuation, a string, an integer or a word. */
+const TOKEN =
+  /[ \t\n\r]*(?:([{}[\],:])|("(?:[^"\\\p{Cc}]|[\u007f-\u009f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")|(-?(?:0|[1-9][0-9]*)(?![0-9.eE]))|(true|false|null)(?![A-Za-z]))/uy;
+
+/** The value of a JSON text, objects as Maps; what canonical JSON does not allow is refused. */
+function parse(text) {
+  let at = 0;
+  const next = () => {
+    TOKEN.lastIndex = at;
+    const token = TOKEN.exec(text);
+    if (!token) throw new Refused(`从第 ${at + 1} 个字起读不懂，可能没有整行复制`);
+    at = TOKEN.lastIndex;
+    return token;
+  };
+  const punctuation = (allowed) => {
+    const mark = next()[1];
+    if (!mark || !allowed.includes(mark)) throw new Refused(`第 ${at} 个字不对，可能没有整行复制`);
+    return mark;
+  };
+  const follows = (mark) => {
+    const before = at;
+    if (next()[1] === mark) return true;
+    at = before;
+    return false;
+  };
+  const string = (token) => {
+    if (token[2] === undefined) throw new Refused(`第 ${at} 个字不对，可能没有整行复制`);
+    const value = JSON.parse(token[2]);
+    if (/\p{Surrogate}/u.test(value)) throw new Refused("里面有不是文字的字符");
+    return value;
+  };
+  const value = (token, depth) => {
+    if ((token[1] === "{" || token[1] === "[") && depth === MAX_DEPTH) throw new Refused("嵌套得太深");
+    if (token[1] === "{") {
+      const object = new Map();
+      if (follows("}")) return object;
+      do {
+        const name = string(next());
+        if (object.has(name)) throw new Refused(`同一项写了两次：${name}`);
+        punctuation(":");
+        object.set(name, value(next(), depth + 1));
+      } while (punctuation(",}") === ",");
+      return object;
+    }
+    if (token[1] === "[") {
+      const list = [];
+      if (follows("]")) return list;
+      do list.push(value(next(), depth + 1));
+      while (punctuation(",]") === ",");
+      return list;
+    }
+    if (token[3] !== undefined) {
+      const number = Number(token[3]);
+      if (!Number.isSafeInteger(number)) throw new Refused("有一个数太大");
+      return number;
+    }
+    return token[4] === undefined ? string(token) : JSON.parse(token[4]);
+  };
+  const parsed = value(next(), 0);
+  if (/[^ \t\n\r]/.test(text.slice(at))) throw new Refused(`第 ${at + 1} 个字起是多出来的`);
+  return parsed;
+}
+
+function byCodePoints(a, b) {
+  const [x, y] = [[...a], [...b]];
+  const at = x.findIndex((c, i) => c !== y[i]);
+  if (at < 0 || at >= y.length) return x.length - y.length;
+  return x[at].codePointAt(0) - y[at].codePointAt(0);
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (!(value instanceof Map)) return JSON.stringify(value);
+  const names = [...value.keys()].sort(byCodePoints);
+  return `{${names.map((name) => `${JSON.stringify(name)}:${canonical(value.get(name))}`).join(",")}}`;
+}
+
+// ---- The key file (README.md says what is in it) -------------------------------------
+
+const PURPOSES = { server: "服务器的版本", android: "安卓 App 的版本" };
+const KEY_FILE = "usir-signing-key-v1";
+const ROUNDS = 2_000_000;
+const PROBE = utf8("usir signing key");
+
+/** What is typed from paper: white space around it and the form of accents do not count. */
+const typed = (passphrase) => passphrase.trim().normalize("NFC");
+
+async function sealingKey(passphrase, salt, iterations) {
+  const secret = await crypto.subtle.importKey("raw", utf8(typed(passphrase)), "PBKDF2", false, ["deriveKey"]);
+  const method = { name: "PBKDF2", hash: "SHA-256", salt, iterations };
+  return crypto.subtle.deriveKey(method, secret, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+/** The text of a new key file. The rest of the file is bound to the sealed key. */
+async function newKeyFile(purpose, spare, passphrase, created) {
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const [salt, nonce] = [16, 12].map((length) => crypto.getRandomValues(new Uint8Array(length)));
+  const file = new Map(Object.entries({
+    format: KEY_FILE,
+    purpose,
+    spare,
+    created,
+    public_key: toBase64url(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    kdf: "PBKDF2-HMAC-SHA256",
+    rounds: ROUNDS,
+    salt: toBase64url(salt),
+    cipher: "AES-256-GCM",
+    nonce: toBase64url(nonce),
+  }));
+  const sealed = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: utf8(canonical(file)) },
+    await sealingKey(passphrase, salt, ROUNDS),
+    await crypto.subtle.exportKey("pkcs8", pair.privateKey),
+  );
+  file.set("private_key", toBase64url(sealed));
+  return canonical(file);
+}
+
+async function openKeyFile(text, passphrase) {
+  let file;
+  try {
+    file = parse(text);
+  } catch {
+    file = null;
+  }
+  if (!(file instanceof Map) || file.get("format") !== KEY_FILE) throw new Refused("这不是密钥文件");
+  const sealed = file.get("private_key");
+  const rest = new Map([...file].filter(([name]) => name !== "private_key"));
+  let pkcs8;
+  try {
+    pkcs8 = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromBase64url(file.get("nonce")), additionalData: utf8(canonical(rest)) },
+      await sealingKey(passphrase, fromBase64url(file.get("salt")), file.get("rounds")),
+      fromBase64url(sealed),
+    );
+  } catch {
+    throw new Refused("打不开：口令不对（分大小写），或者密钥文件坏了");
+  }
+  const key = {
+    purpose: file.get("purpose"),
+    spare: file.get("spare"),
+    created: file.get("created"),
+    publicKey: file.get("public_key"),
+    signing: await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", false, ["sign"]),
+    checking: await crypto.subtle.importKey("raw", fromBase64url(file.get("public_key")), "Ed25519", false, ["verify"]),
+  };
+  await signature(key, PROBE);
+  return key;
+}
+
+/** Signs, and checks the signature with the public key before anybody gets to see it. */
+async function signature(key, input) {
+  const bytes = await crypto.subtle.sign("Ed25519", key.signing, input);
+  if (!(await crypto.subtle.verify("Ed25519", key.checking, bytes, input))) {
+    throw new Refused("签出来的核对不过，这把密钥不能用");
+  }
+  return toBase64url(bytes);
+}
+
+// ---- What this page signs ------------------------------------------------------------
+
+const time = (ms) => (Number.isInteger(ms) ? new Date(ms).toLocaleString("zh-CN") : null);
+
+/** For each purpose of signing.md that a release key signs for: whose key it takes, a line
+ *  that says what it is, and names for the fields. All but the `optional` ones have to be
+ *  there; one that this page does not know is shown under the name that it has. */
+const KINDS = new Map(Object.entries({
+  "usir:server-release:v1": {
+    purpose: "server",
+    title: (o) => `服务器第 ${o.get("release")} 版${o.get("release") === o.get("security") ? "，安全更新" : ""}`,
+    fields: {
+      release: "编号",
+      security: "最近修好漏洞的是第几版",
+      date: "日期",
+      commit: "从哪个提交打的包",
+      archive_sha256: "代码包的 SHA-256",
+      archive_size: "代码包的字节数",
+      install_sha256: "安装脚本的 SHA-256",
+      next_keys: "换过的密钥",
+    },
+    optional: ["next_keys"],
+  },
+  "usir:server-release-keys:v1": {
+    purpose: "server",
+    warning: "签了以后，每一台服务器改认下面这两把新的公钥，现在的两把都作废。说好要换密钥时才签。",
+    title: () => "更换签服务器版本的密钥",
+    fields: { keys: "新的两把公钥" },
+    optional: [],
+  },
+  "usir:android-release:v1": {
+    purpose: "android",
+    title: (o) => `安卓 App ${o.get("version_name")}（版本号 ${o.get("version_code")}）`,
+    fields: {
+      version_name: "版本",
+      version_code: "版本号",
+      min_version_code: "低于这个版本号的必须更新",
+      url: "安装包的地址",
+      sha256: "安装包的 SHA-256",
+      size: "安装包的字节数",
+      notes: "更新说明",
+      ts: "发布时间",
+      next_keys: "换过的密钥",
+    },
+    optional: ["next_keys"],
+  },
+  "usir:release-key-rotation:v1": {
+    purpose: "android",
+    warning: "签了以后，安卓 App 改认下面这把新的公钥。说好要换密钥时才签。",
+    title: () => "更换签安卓 App 的密钥",
+    fields: { public_key: "新的公钥", ts: "更换的时间" },
+    optional: [],
+  },
+}));
+
+function kindOf(object) {
+  if (!(object instanceof Map)) throw new Refused("这不是能签名的内容");
+  const kind = KINDS.get(object.get("ctx"));
+  if (!kind) throw new Refused("这个网页不签这一种内容，也可能要换新的网页");
+  const missing = Object.keys(kind.fields).filter((name) => !object.has(name) && !kind.optional.includes(name));
+  if (missing.length) throw new Refused(`少了几项：${missing.map((name) => kind.fields[name]).join("、")}`);
+  return kind;
+}
+
+const unsigned = (object) => new Map([...object].filter(([name]) => name !== "sig"));
+
+/** The SHA-256 of what is signed. Whoever has looked at a release writes it down, and the
+ *  owner compares: the object comes from one side, its check code from another. */
+async function checkCode(object) {
+  const digest = await crypto.subtle.digest("SHA-256", utf8(canonical(unsigned(object))));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The signed object as one line: a signature that it already has is replaced. */
+async function signObject(key, object) {
+  const { purpose } = kindOf(object);
+  if (key.purpose !== purpose) {
+    throw new Refused(`要用签“${PURPOSES[purpose]}”的密钥，打开的是签“${PURPOSES[key.purpose]}”的`);
+  }
+  const signed = unsigned(object);
+  signed.set("sig", await signature(key, utf8(canonical(signed))));
+  return canonical(signed);
+}
+
+/** Every field, so that nothing is signed that the page did not show: first those that it
+ *  knows, in the order of `fields`. */
+function rows(object, { fields }) {
+  const labels = { ...fields, ctx: "用途", v: "格式的版本", sig: "现在的签名，会换掉" };
+  const names = [...Object.keys(labels).filter((name) => object.has(name)),
+    ...[...object.keys()].filter((name) => !Object.hasOwn(labels, name))];
+  return names.map((name) => {
+    const value = object.get(name);
+    const label = Object.hasOwn(labels, name) ? `${labels[name]}（${name}）` : name;
+    if (name === "ts" && time(value)) return [label, `${time(value)}（${value}）`];
+    if (name === "keys" && Array.isArray(value)) return [label, value.map(canonical).join("\n")];
+    if (name === "notes" && value instanceof Map) {
+      return [label, [...value].map(([lang, text]) => `[${lang}]\n${text}`).join("\n\n")];
+    }
+    return [label, typeof value === "string" ? value : canonical(value)];
+  });
+}
+
+// ---- The page ------------------------------------------------------------------------
+
+const $ = (id) => document.getElementById(id);
+const chosen = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+
+/** An element with this text or these children. Nothing here is ever read as HTML. */
+function element(tag, content, className = "") {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...[content].flat());
+  return node;
+}
+
+function say(id, content, className) {
+  $(id).replaceChildren(element("span", content, className));
+}
+
+/** Runs `work` for a button, which cannot be pressed again meanwhile. */
+function onClick(id, where, work) {
+  $(id).addEventListener("click", async () => {
+    $(id).disabled = true;
+    say(where, "请稍等……", "");
+    try {
+      await work();
+    } catch (e) {
+      say(where, e instanceof Refused ? e.message : `出错了：${e}`, "bad");
+    }
+    $(id).disabled = false;
+    refresh();
+  });
+}
+
+let opened = null;
+/** What is to be signed, with its check code. */
+let asked = null;
+
+/** Whether the code that the owner entered is that of `asked`. */
+function compare() {
+  const entered = $("check-code").value.replace(/\s/g, "").toLowerCase();
+  if (!asked || !entered) {
+    $("compared").replaceChildren();
+    return false;
+  }
+  if (entered === asked.code) {
+    say("compared", "对得上：要签的就是安全评审看过的那一份。", "good");
+    return true;
+  }
+  say("compared", "对不上：要签的不是安全评审看过的那一份。先不要签，告诉项目里的线程。", "bad");
+  return false;
+}
+
+function refresh() {
+  $("sign").disabled = !(compare() && opened);
+}
+
+const PASSPHRASE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"; // none that look alike
+
+/** Four groups of four: 79 bits. */
+function newPassphrase() {
+  let letters = "";
+  while (letters.length < 16) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < 248) letters += PASSPHRASE_LETTERS[byte % 31];
+  }
+  return letters.match(/.{4}/g).join("-");
+}
+
+function save(name, text) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = name;
+  link.click();
+}
+
+/** Makes a button copy a field, or select it where the browser does not let a page copy. */
+function copies(id, field) {
+  $(id).addEventListener("click", async () => {
+    $(field).select();
+    try {
+      await navigator.clipboard.writeText($(field).value);
+      $(id).textContent = "已复制";
+    } catch {
+      $(id).textContent = "已选中，按 Ctrl+C（苹果电脑是 ⌘C）";
+    }
+    setTimeout(() => { $(id).textContent = "复制"; }, 3000);
+  });
+}
+
+onClick("open", "opened", async () => {
+  opened = null;
+  $("public").hidden = true;
+  const [file] = $("key-file").files;
+  if (!file) throw new Refused("先选密钥文件");
+  opened = await openKeyFile(await file.text(), $("passphrase").value);
+  $("passphrase").value = "";
+  const which = opened.spare ? "备用的一把" : "平时用的一把";
+  say("opened", `打开了：签${PURPOSES[opened.purpose]}，${which}，${opened.created} 新建。`, "good");
+  $("public-key").value = opened.publicKey;
+  $("public").hidden = false;
+});
+
+$("passphrase").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("open").click();
+});
+
+/** Shows what is asked for. Returns the object, or null when it cannot be signed. */
+function review(text) {
+  $("review").replaceChildren();
+  if (!text.trim()) return null;
+  try {
+    const object = parse(text);
+    const kind = kindOf(object);
+    const table = element("table", rows(object, kind).map(([label, value]) =>
+      element("tr", [element("th", label), element("td", value)])));
+    $("review").append(element("p", kind.title(object), "good"));
+    if (kind.warning) $("review").append(element("p", kind.warning, "bad"));
+    $("review").append(table);
+    return object;
+  } catch (e) {
+    $("review").append(element("p", e instanceof Refused ? e.message : `出错了：${e}`, "bad"));
+    return null;
+  }
+}
+
+$("object").addEventListener("input", async () => {
+  asked = null;
+  $("outcome").replaceChildren();
+  $("result").hidden = true;
+  refresh();
+  const text = $("object").value;
+  const object = review(text);
+  if (!object) return;
+  const code = await checkCode(object);
+  if ($("object").value !== text) return; // more was typed meanwhile
+  asked = { object, code };
+  refresh();
+});
+
+$("check-code").addEventListener("input", refresh);
+
+onClick("sign", "outcome", async () => {
+  $("result").hidden = true;
+  const { object, code } = asked;
+  const text = await signObject(opened, object);
+  if (asked?.code !== code || !compare()) throw new Refused("内容变了，请再看一遍、再签一次");
+  $("signed").value = text;
+  $("result").hidden = false;
+  say("outcome", "签好了，已经用公钥核对过。", "good");
+});
+
+copies("copy-key", "public-key");
+copies("copy-signed", "signed");
+
+onClick("create", "created", async () => {
+  const passphrase = $("new-passphrase").value;
+  if (typed(passphrase).length < 12) throw new Refused("口令至少 12 个字");
+  const now = new Date();
+  const created = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const [purpose, spare] = [chosen("purpose"), chosen("spare") === "yes"];
+  const text = await newKeyFile(purpose, spare, passphrase, created);
+  const name = `usir-${purpose}-${spare ? "spare" : "main"}-${created}.json`;
+  save(name, text);
+  say("created", `存成了 ${name}。现在到上面第 1 步，选这个文件，照着纸上的口令打开一次：打得开，再把显示的公钥发到项目里。`, "good");
+});
+
+for (const choice of document.querySelectorAll('input[type="radio"]')) {
+  choice.addEventListener("change", () => {
+    $("new-passphrase").value = newPassphrase();
+    $("created").replaceChildren();
+  });
+}
+
+function stop(message) {
+  document.body.replaceChildren(element("p", message, "bad"));
+}
+
+if (location.protocol !== "file:") {
+  stop("请先把这个网页存到自己的电脑上，再打开存下来的文件。");
+} else {
+  $("new-passphrase").value = newPassphrase();
+  crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]).catch(() => {
+    stop("这个浏览器太旧，不会这种签名。请更新，或者换成最新的 Chrome、Edge、Safari 或 Firefox。");
+  });
+}
+</script>
+</body>
+</html>

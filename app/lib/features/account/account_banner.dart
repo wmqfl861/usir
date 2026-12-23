@@ -9,15 +9,22 @@ import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../keys/replace_key_page.dart';
+import '../security/alert_page.dart';
+import '../security/security_alerts.dart';
 import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
-/// matters: that this phone can only read now, which leads to why and to
-/// what helps, that its key is only half replaced, which leads on, or that
-/// messages do not go through. Nothing while all is well.
+/// matters, for the one thing that counts most now: that this phone can only
+/// read, that its key is only half replaced, what has happened to the
+/// security of the account, or that messages do not go through. A tap leads
+/// to what helps. Nothing while all is well.
 class AccountBanner extends StatelessWidget {
-  const AccountBanner({super.key});
+  const AccountBanner({super.key, this.withAlerts = true});
+
+  /// Whether the user learns of [SecurityState.alerts] here; the page that
+  /// lists all of them says no.
+  final bool withAlerts;
 
   @override
   Widget build(BuildContext context) => CoreValue(
@@ -28,7 +35,7 @@ class AccountBanner extends StatelessWidget {
     ),
   );
 
-  static Widget _of(
+  Widget _of(
     BuildContext context,
     SessionState? session,
     SecurityState? security,
@@ -55,6 +62,13 @@ class AccountBanner extends StatelessWidget {
         onTap: () => openPage<void>(context, const ReplaceKeyPage()),
       );
     }
+    final alerts = withAlerts
+        ? security?.alerts ?? const <SecurityAlert>[]
+        : const <SecurityAlert>[];
+    // The most urgent one is the first. What is only good to know waits
+    // until messages go through.
+    final urgent = alerts.where((alert) => alertTone(alert) != Tone.info);
+    if (urgent.firstOrNull case final alert?) return _alert(context, alert);
     return switch (ConnectionWatch.gapOf(context)) {
       Connection.noNetwork => StatusBanner(
         key: const Key('banner.connection'),
@@ -69,7 +83,18 @@ class AccountBanner extends StatelessWidget {
         tone: Tone.info,
         text: texts.accountConnecting,
       ),
-      _ => const SizedBox.shrink(),
+      _ => switch (alerts.firstOrNull) {
+        final alert? => _alert(context, alert),
+        null => const SizedBox.shrink(),
+      },
     };
   }
+
+  static Widget _alert(BuildContext context, SecurityAlert alert) =>
+      StatusBanner(
+        key: const Key('banner.alert'),
+        tone: alertTone(alert),
+        text: alertTitle(context, alert),
+        onTap: () => openPage<void>(context, AlertPage(alert: alert)),
+      );
 }

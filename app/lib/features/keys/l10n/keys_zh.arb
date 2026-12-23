@@ -424,15 +424,15 @@
   "@keysBackupNext": {
     "description": "The user’s backup is right, and it is the one of the new key, which has not replaced the old one yet."
   },
-  "keysBackupEarlier": "这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份；找不到的话，就在这部手机上再存一份密钥文件。",
+  "keysBackupEarlier": "这份备份已经作废：它是更换密钥以前做的，什么也打不开了，请把它销毁。用更换密钥时做的那一份。",
   "@keysBackupEarlier": {
     "description": "The user’s backup is of a key that the account has replaced."
   },
-  "keysBackupOtherWords": "这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。对的那一份找不到了，就在这部手机上再存一份密钥文件。",
+  "keysBackupOtherWords": "这 12 个词是另一个密钥身份的，打不开这个账号。请再核对一遍。",
   "@keysBackupOtherWords": {
     "description": "The 12 words are right and belong to another account."
   },
-  "keysBackupOtherFile": "这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。对的那一份找不到了，就在这部手机上再存一份。",
+  "keysBackupOtherFile": "这个文件里是另一个密钥身份的密钥，打不开这个账号。请换一个文件。",
   "@keysBackupOtherFile": {
     "description": "The key file opens and belongs to another account."
   },
@@ -675,5 +675,9 @@
   "keysReplaceRowHalf": "换到一半",
   "@keysReplaceRowHalf": {
     "description": "Beside keysReplace: it has stopped half way"
+  },
+  "keysBackupSaveAnother": "对的那一份找不到了，就在这台手机上再存一份密钥文件。",
+  "@keysBackupSaveAnother": {
+    "description": "After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key."
   }
 }

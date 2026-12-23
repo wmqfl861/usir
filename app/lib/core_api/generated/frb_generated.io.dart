@@ -580,6 +580,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_conversation_state_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<GroupFilesState> dco_decode_StreamSink_group_files_state_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<List<ApplicationListDiff>>
   dco_decode_StreamSink_list_application_list_diff_Sse(dynamic raw);
 
@@ -600,8 +605,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_list_community_list_diff_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<List<GroupFileListDiff>>
+  dco_decode_StreamSink_list_group_file_list_diff_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<MemberListDiff>>
   dco_decode_StreamSink_list_member_list_diff_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<MessageView>> dco_decode_StreamSink_list_message_view_Sse(
+    dynamic raw,
+  );
 
   @protected
   RustStreamSink<List<Notice>> dco_decode_StreamSink_list_notice_Sse(
@@ -793,6 +807,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Draft dco_decode_box_autoadd_draft(dynamic raw);
+
+  @protected
+  FileSpace dco_decode_box_autoadd_file_space(dynamic raw);
 
   @protected
   ForwardTarget dco_decode_box_autoadd_forward_target(dynamic raw);
@@ -1059,6 +1076,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileRoute dco_decode_file_route(dynamic raw);
 
   @protected
+  FileSpace dco_decode_file_space(dynamic raw);
+
+  @protected
   FileUploaders dco_decode_file_uploaders(dynamic raw);
 
   @protected
@@ -1066,6 +1086,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GapState dco_decode_gap_state(dynamic raw);
+
+  @protected
+  GroupFileListDiff dco_decode_group_file_list_diff(dynamic raw);
+
+  @protected
+  GroupFilesState dco_decode_group_files_state(dynamic raw);
 
   @protected
   HistoryAccess dco_decode_history_access(dynamic raw);
@@ -1176,6 +1202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DirectoryCategory> dco_decode_list_directory_category(dynamic raw);
 
   @protected
+  List<GroupFileListDiff> dco_decode_list_group_file_list_diff(dynamic raw);
+
+  @protected
   List<InviteBatch> dco_decode_list_invite_batch(dynamic raw);
 
   @protected
@@ -1191,6 +1220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemberEntry> dco_decode_list_member_entry(dynamic raw);
 
   @protected
+  List<MemberFileUsage> dco_decode_list_member_file_usage(dynamic raw);
+
+  @protected
   List<MemberListDiff> dco_decode_list_member_list_diff(dynamic raw);
 
   @protected
@@ -1198,6 +1230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MessageAction> dco_decode_list_message_action(dynamic raw);
+
+  @protected
+  List<MessageView> dco_decode_list_message_view(dynamic raw);
 
   @protected
   List<MnemonicWord> dco_decode_list_mnemonic_word(dynamic raw);
@@ -1261,6 +1296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemberEntry dco_decode_member_entry(dynamic raw);
+
+  @protected
+  MemberFileUsage dco_decode_member_file_usage(dynamic raw);
 
   @protected
   MemberListDiff dco_decode_member_list_diff(dynamic raw);
@@ -1341,6 +1379,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NotificationContent dco_decode_notification_content(dynamic raw);
 
   @protected
+  OlderFiles dco_decode_older_files(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -1384,6 +1425,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Draft? dco_decode_opt_box_autoadd_draft(dynamic raw);
+
+  @protected
+  FileSpace? dco_decode_opt_box_autoadd_file_space(dynamic raw);
 
   @protected
   HistoryStart? dco_decode_opt_box_autoadd_history_start(dynamic raw);
@@ -2047,6 +2091,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_StreamSink_conversation_state_Sse(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<GroupFilesState> sse_decode_StreamSink_group_files_state_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<ApplicationListDiff>>
   sse_decode_StreamSink_list_application_list_diff_Sse(
     SseDeserializer deserializer,
@@ -2071,8 +2120,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<List<GroupFileListDiff>>
+  sse_decode_StreamSink_list_group_file_list_diff_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<MemberListDiff>>
   sse_decode_StreamSink_list_member_list_diff_Sse(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<List<MessageView>> sse_decode_StreamSink_list_message_view_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RustStreamSink<List<Notice>> sse_decode_StreamSink_list_notice_Sse(
@@ -2300,6 +2360,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Draft sse_decode_box_autoadd_draft(SseDeserializer deserializer);
+
+  @protected
+  FileSpace sse_decode_box_autoadd_file_space(SseDeserializer deserializer);
 
   @protected
   ForwardTarget sse_decode_box_autoadd_forward_target(
@@ -2612,6 +2675,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileRoute sse_decode_file_route(SseDeserializer deserializer);
 
   @protected
+  FileSpace sse_decode_file_space(SseDeserializer deserializer);
+
+  @protected
   FileUploaders sse_decode_file_uploaders(SseDeserializer deserializer);
 
   @protected
@@ -2619,6 +2685,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GapState sse_decode_gap_state(SseDeserializer deserializer);
+
+  @protected
+  GroupFileListDiff sse_decode_group_file_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GroupFilesState sse_decode_group_files_state(SseDeserializer deserializer);
 
   @protected
   HistoryAccess sse_decode_history_access(SseDeserializer deserializer);
@@ -2759,6 +2833,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<GroupFileListDiff> sse_decode_list_group_file_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<InviteBatch> sse_decode_list_invite_batch(SseDeserializer deserializer);
 
   @protected
@@ -2778,6 +2857,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemberEntry> sse_decode_list_member_entry(SseDeserializer deserializer);
 
   @protected
+  List<MemberFileUsage> sse_decode_list_member_file_usage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MemberListDiff> sse_decode_list_member_list_diff(
     SseDeserializer deserializer,
   );
@@ -2789,6 +2873,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MessageAction> sse_decode_list_message_action(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<MessageView> sse_decode_list_message_view(SseDeserializer deserializer);
 
   @protected
   List<MnemonicWord> sse_decode_list_mnemonic_word(
@@ -2868,6 +2955,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemberEntry sse_decode_member_entry(SseDeserializer deserializer);
+
+  @protected
+  MemberFileUsage sse_decode_member_file_usage(SseDeserializer deserializer);
 
   @protected
   MemberListDiff sse_decode_member_list_diff(SseDeserializer deserializer);
@@ -2950,6 +3040,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OlderFiles sse_decode_older_files(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -3009,6 +3102,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Draft? sse_decode_opt_box_autoadd_draft(SseDeserializer deserializer);
+
+  @protected
+  FileSpace? sse_decode_opt_box_autoadd_file_space(
+    SseDeserializer deserializer,
+  );
 
   @protected
   HistoryStart? sse_decode_opt_box_autoadd_history_start(
@@ -3785,6 +3883,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_group_files_state_Sse(
+    RustStreamSink<GroupFilesState> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_application_list_diff_Sse(
     RustStreamSink<List<ApplicationListDiff>> self,
     SseSerializer serializer,
@@ -3815,8 +3919,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_list_group_file_list_diff_Sse(
+    RustStreamSink<List<GroupFileListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_member_list_diff_Sse(
     RustStreamSink<List<MemberListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_message_view_Sse(
+    RustStreamSink<List<MessageView>> self,
     SseSerializer serializer,
   );
 
@@ -4112,6 +4228,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_draft(Draft self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_file_space(
+    FileSpace self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_forward_target(
@@ -4540,6 +4662,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_route(FileRoute self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_space(FileSpace self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_uploaders(FileUploaders self, SseSerializer serializer);
 
   @protected
@@ -4547,6 +4672,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_gap_state(GapState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_file_list_diff(
+    GroupFileListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_group_files_state(
+    GroupFilesState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_history_access(HistoryAccess self, SseSerializer serializer);
@@ -4726,6 +4863,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_group_file_list_diff(
+    List<GroupFileListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_invite_batch(
     List<InviteBatch> self,
     SseSerializer serializer,
@@ -4756,6 +4899,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_member_file_usage(
+    List<MemberFileUsage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_member_list_diff(
     List<MemberListDiff> self,
     SseSerializer serializer,
@@ -4767,6 +4916,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_message_action(
     List<MessageAction> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_message_view(
+    List<MessageView> self,
     SseSerializer serializer,
   );
 
@@ -4865,6 +5020,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_member_entry(MemberEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_member_file_usage(
+    MemberFileUsage self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_member_list_diff(
@@ -4969,6 +5130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_older_files(OlderFiles self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -5038,6 +5202,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_draft(Draft? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_file_space(
+    FileSpace? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_history_start(
