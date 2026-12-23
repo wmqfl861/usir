@@ -165,5 +165,6 @@
   "securityIntruderLogin": "{method, select, google{Change the password of your Google account} apple{Change the password of your Apple account} guard{Change the login passphrase} other{Set a login passphrase}}",
   "securityIntruderLoginText": "{method, select, google{They can log in with your Google account.} apple{They can log in with your Apple account.} email{They can see the codes in your mailbox. Change its password, too.} phone{They get your text messages. Also ask your carrier whether somebody has got a new SIM card for your number.} other{Or they will log in again.}}",
   "securityIntruderResetText": "Then the encryption keys that they put there are worth nothing.",
-  "securityIntruderKeyText": "They have your 12 words or a key file, and only a new key keeps them out."
+  "securityIntruderKeyText": "They have your 12 words or a key file, and only a new key keeps them out.",
+  "securityAlertRecovery": "No recovery key: if this phone is lost, so are your messages"
 }

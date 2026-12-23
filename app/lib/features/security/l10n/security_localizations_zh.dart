@@ -604,4 +604,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityIntruderKeyText => '他手里有你的 12 个词或者密钥文件，换了才挡得住他。';
+
+  @override
+  String get securityAlertRecovery => '没有恢复密钥，手机丢了就找不回记录';
 }

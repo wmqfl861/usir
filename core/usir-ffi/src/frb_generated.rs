@@ -13913,6 +13913,7 @@ impl SseDecode for crate::api::security::SecurityAlert {
             5 => crate::api::security::SecurityAlert::KeyHistoryMissing,
             6 => crate::api::security::SecurityAlert::KeyUnreadable,
             7 => crate::api::security::SecurityAlert::UpdateNeeded,
+            8 => crate::api::security::SecurityAlert::RecoveryMissing,
             _ => unreachable!("Invalid variant for SecurityAlert: {}", inner),
         };
     }
@@ -18073,6 +18074,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::SecurityAlert {
             Self::KeyHistoryMissing => 5.into_dart(),
             Self::KeyUnreadable => 6.into_dart(),
             Self::UpdateNeeded => 7.into_dart(),
+            Self::RecoveryMissing => 8.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -22641,6 +22643,7 @@ impl SseEncode for crate::api::security::SecurityAlert {
                 crate::api::security::SecurityAlert::KeyHistoryMissing => 5,
                 crate::api::security::SecurityAlert::KeyUnreadable => 6,
                 crate::api::security::SecurityAlert::UpdateNeeded => 7,
+                crate::api::security::SecurityAlert::RecoveryMissing => 8,
                 _ => {
                     unimplemented!("");
                 }
