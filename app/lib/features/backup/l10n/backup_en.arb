@@ -128,5 +128,6 @@
   "backupOpenWelcome": "Open a backup file (no login needed)",
   "backupKeyFileHistory": "It is a key file of this account. Import it to complete the record of how your key was replaced.",
   "backupImportedPart": "The file is damaged: nothing after the damaged part was imported.",
-  "backupUnknownDeleted": "This account was deleted, so there is nowhere to import its messages."
+  "backupUnknownDeleted": "This account was deleted, so there is nowhere to import its messages.",
+  "backupBringOver": "From a backup file or from the server"
 }

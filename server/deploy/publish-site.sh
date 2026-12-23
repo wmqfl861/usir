@@ -185,6 +185,12 @@ build() {
     options+=(-v "$given/android:/given:ro" -e USIR_SITE_ANDROID_RELEASE=/given/release.json)
     options+=(-e USIR_SITE_ANDROID_PACKAGE=/given/package.apk)
   fi
+  # Which release this is, when the project has signed it: the guide for people with a
+  # server of their own says what install.sh of it has to be.
+  if [ -f "$HOME_DIR/signed-release.json" ]; then
+    options+=(-v "$HOME_DIR/signed-release.json:/release.json:ro")
+    options+=(-e USIR_SITE_SERVER_RELEASE=/release.json)
+  fi
   for file in "${OTHER_TEXTS[@]}"; do
     options+=(-v "$given/text/$file:/src/site/content/$file:ro")
   done

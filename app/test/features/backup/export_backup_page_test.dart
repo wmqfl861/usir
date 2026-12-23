@@ -248,6 +248,7 @@ void main() {
     final task = core.backupApi.transfers.single..report(progressOf(120));
     await settle(tester);
     expect(find.text('120 MB，共 340 MB'), findsOneWidget);
+    expect(system.screenStaysOn, isTrue);
     // But not by going back, which would lose it without a word.
     expect(find.byType(BackButton).hitTestable(), findsNothing);
     await tester.binding.handlePopRoute();
@@ -260,6 +261,7 @@ void main() {
     await settle(tester);
     expect(canTap(tester, key('export.go')), isTrue);
     expect(system.files, isEmpty);
+    expect(system.screenStaysOn, isFalse);
   });
 
   testWidgets('says why it does not work', (tester) async {

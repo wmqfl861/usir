@@ -19,11 +19,18 @@
 //   USIR_SITE_GOOGLE_PLAY        "yes" once the app is on Google Play
 //   USIR_SITE_ANDROID_RELEASE    a file: the signed list of versions (tools/release.ts)
 //   USIR_SITE_ANDROID_PACKAGE    a file: the package that the list names
+//
+// And so does what the guide for people with a server of their own says about checking
+// the installer; without it, that part is not there:
+//
+//   USIR_SITE_SERVER_RELEASE     a file: the signed list of the release of the server that
+//                                this website comes with (tools/server-release.ts)
 
 import { APP_ID, OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
 import { isServerName } from "../src/links.ts";
 import type { Provider, ProviderConfig } from "../src/reauth.ts";
 import { type AndroidFiles, readAndroidFiles } from "./release.ts";
+import { readServerReleaseFile, type ServerRelease } from "./server-release.ts";
 
 export interface SiteConfig {
   serverName: string;
@@ -33,6 +40,8 @@ export interface SiteConfig {
   apple?: ProviderConfig;
   /** What the download page offers; nothing yet without it. */
   downloads?: Downloads;
+  /** The signed release of the server that install.sh can be compared with. */
+  serverRelease?: ServerRelease;
 }
 
 export interface Downloads {
@@ -151,6 +160,21 @@ export async function androidFromEnv(
     throw new ConfigError("contracts/constants.yaml has no android_release_key to check the list");
   }
   return readAndroidFiles(list, file, releaseKey);
+}
+
+/** The release of the server, checked with the project's keys; null without its list. */
+export async function serverReleaseFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  releaseKeys: unknown,
+): Promise<ServerRelease | null> {
+  const list = read(env, "USIR_SITE_SERVER_RELEASE");
+  if (list === null) {
+    return null;
+  }
+  if (!Array.isArray(releaseKeys) || releaseKeys.length === 0) {
+    throw new ConfigError("contracts/constants.yaml has no server_release_keys to check the list");
+  }
+  return readServerReleaseFile(list, releaseKeys);
 }
 
 /** The official website, before any value is set. */

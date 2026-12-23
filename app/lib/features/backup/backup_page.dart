@@ -7,6 +7,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../moving/bring_over_page.dart';
 import '../moving/l10n/moving_localizations.dart';
+import '../moving/send_page.dart';
 import 'backup_file_page.dart';
 import 'export_backup_page.dart';
 import 'export_contacts_page.dart';
@@ -53,10 +54,18 @@ class BackupPage extends StatelessWidget {
               footer: movingTexts.movingPhonesText,
               children: [
                 SectionRow(
+                  key: const Key('backup.send'),
+                  leading: const Icon(Icons.phonelink_ring_outlined),
+                  title: movingTexts.movingSend,
+                  subtitle: movingTexts.movingSendText,
+                  onTap: () =>
+                      openPage<void>(context, const SendPage(), modal: true),
+                ),
+                SectionRow(
                   key: const Key('backup.bringOver'),
                   leading: const Icon(Icons.move_down),
                   title: movingTexts.movingTitle,
-                  subtitle: movingTexts.movingMore,
+                  subtitle: texts.backupBringOver,
                   onTap: () => openPage<void>(context, const BringOverPage()),
                 ),
               ],
