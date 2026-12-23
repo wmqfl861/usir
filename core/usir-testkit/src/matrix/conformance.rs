@@ -77,12 +77,14 @@ mod community;
 mod gaps;
 mod replaced_identity;
 mod rotation;
+mod syncs;
 
 pub use backup_file::*;
 pub use community::*;
 pub use gaps::*;
 pub use replaced_identity::*;
 pub use rotation::*;
+pub use syncs::*;
 
 /// One logged-in device of a test account.
 pub struct TestAccount {
@@ -294,6 +296,8 @@ macro_rules! matrix_conformance_tests {
         $crate::matrix_conformance_tests!(@cases $harness;
             login_gives_a_session,
             logged_in_devices_are_listed_until_they_log_out,
+            other_devices_of_the_account_are_noticed,
+            waiting_syncs_can_be_given_up,
             cross_signing_is_set_up_once,
             peers_see_the_master_key,
             encrypted_room_messages_both_ways,

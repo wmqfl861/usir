@@ -918,6 +918,12 @@ pub enum SyncItem {
         /// The new content.
         content: Value,
     },
+    /// Another device of the logged-in account came or went since the last
+    /// sync. The first sync of a new device brings this when the account has
+    /// others. Only devices that show encryption keys count, which an app does
+    /// soon after its login; [`MatrixGateway::logged_in_devices`] has the
+    /// others as well.
+    OwnDevices,
     /// A decrypted to-device message for this device.
     ToDevice(ToDeviceEvent),
     /// A key rule guarded against something; comes after the other items of

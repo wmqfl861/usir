@@ -39,7 +39,7 @@ impl Core {
             SyncItem::Gap { room_id, .. } => self.chats.contains_key(&Chat::id_of(room_id)),
             SyncItem::ToDevice(event) => matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY),
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
-            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } => false,
+            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } | SyncItem::OwnDevices => false,
         }
     }
 
@@ -72,6 +72,7 @@ impl Core {
             | SyncItem::Knocked { .. }
             | SyncItem::State(_)
             | SyncItem::RoomAccountData { .. }
+            | SyncItem::OwnDevices
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
         }
     }

@@ -202,7 +202,7 @@ pub struct MatrixClient {
     device_display_name: Option<String>,
     clock: Option<Arc<dyn Clock>>,
     /// Held during a sync: one at a time.
-    room_list: AsyncMutex<RoomListCheck>,
+    last_sync: AsyncMutex<LastSync>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
@@ -216,6 +216,16 @@ pub struct MatrixClient {
     pending_reset: AsyncMutex<Option<PendingReset>>,
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
+}
+
+/// What a sync has to know of the one before it. Whoever syncs holds it.
+#[derive(Default)]
+struct LastSync {
+    /// When the server's list of the account's rooms was asked for.
+    room_list: RoomListCheck,
+    /// The other devices of the account; `None` until the first sync since
+    /// the start.
+    other_devices: Option<BTreeSet<OwnedDeviceId>>,
 }
 
 impl MatrixClient {
@@ -264,7 +274,7 @@ impl MatrixClient {
             key_recipients: config.key_recipients,
             device_display_name: config.device_display_name,
             clock: config.clock,
-            room_list: AsyncMutex::new(RoomListCheck::default()),
+            last_sync: AsyncMutex::default(),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
             outsiders: Mutex::default(),
@@ -321,6 +331,14 @@ impl MatrixClient {
             .user_id()
             .map(ToOwned::to_owned)
             .ok_or_else(UsirError::no_session)
+    }
+
+    /// The other devices of the account that show encryption keys.
+    async fn other_devices(&self, own_user: &OwnedUserId) -> Result<BTreeSet<OwnedDeviceId>> {
+        let devices = self.crypto_store.get_user_devices(own_user).await;
+        let devices = devices.map_err(|e| UsirError::internal(format!("read the own devices: {e}")))?;
+        let this = self.client.device_id();
+        Ok(devices.into_keys().filter(|device| Some(&**device) != this).collect())
     }
 
     fn room(&self, room: &RoomId) -> Result<Room> {
@@ -1147,7 +1165,10 @@ impl MatrixGateway for MatrixClient {
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
         let attempt = self.waiting.begin();
-        let mut room_list = self.room_list.lock().await;
+        let mut last = self.last_sync.lock().await;
+        if last.other_devices.is_none() {
+            last.other_devices = Some(self.other_devices(&own_user).await?);
+        }
         let since = self.sync_token().await?;
         let followed: HashSet<OwnedRoomId> = self
             .client
@@ -1156,7 +1177,7 @@ impl MatrixGateway for MatrixClient {
             .filter(|room| room.is_state_fully_synced())
             .map(|room| room.room_id().to_owned())
             .collect();
-        let compares = room_list.is_due(self.now());
+        let compares = last.room_list.is_due(self.now());
         let answered = attempt.run(async {
             let unlisted = if compares {
                 self.unlisted_rooms(&followed).await
@@ -1197,6 +1218,11 @@ impl MatrixGateway for MatrixClient {
             SyncItem::Timeline(event) | SyncItem::State(event) => self.shows(event, &own_user),
             _ => true,
         });
+        let other_devices = Some(self.other_devices(&own_user).await?);
+        if last.other_devices != other_devices {
+            last.other_devices = other_devices;
+            items.push(SyncItem::OwnDevices);
+        }
         for room in unlisted.iter().flatten() {
             if rooms.iter_all_room_ids().any(|known| known == room) {
                 continue;
@@ -1208,7 +1234,7 @@ impl MatrixGateway for MatrixClient {
             let room_id = RoomId::new(room.as_str());
             items.push(SyncItem::Gone { room_id });
         }
-        room_list.synced(self.now(), unlisted.is_some());
+        last.room_list.synced(self.now(), unlisted.is_some());
         items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
