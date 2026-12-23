@@ -88,26 +88,6 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then create=(--create); else create=(); fi
           python3 tools/ci/upstreams.py check --repo "$GITHUB_REPOSITORY" "${create[@]}"
 
-  probe:
-    name: probe
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: does OSV know Synapse at all
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for v in 1.167.0 1.157.1 1.152.0 1.120.0; do
-            echo "== OSV matrix-synapse $v"
-            curl -sS --retry 3 --retry-all-errors -X POST https://api.osv.dev/v1/query -d "{\"version\":\"$v\",\"package\":{\"name\":\"matrix-synapse\",\"ecosystem\":\"PyPI\"}}" | jq -r '(.vulns//[])[] | [.id, .published, (.aliases//[]|join(","))] | @tsv'
-          done
-          for t in reviewed unreviewed; do
-            echo "== GitHub's database, $t"
-            for g in GHSA-8rmq-64fp-85fp GHSA-gww6-985p-v6q7 GHSA-x5rg-w87j-96q7 GHSA-85qm-j8xp-c5c8 GHSA-5932-7xvf-gh5q GHSA-g6m5-2jr6-xcjx GHSA-hgcg-p9gx-fq5f GHSA-fp53-rw9v-hcf9; do
-              echo "$g: $(gh api "/advisories?type=$t&ghsa_id=$g" --jq 'length')"
-            done
-          done
-
   report:
     name: report
     needs: [rust, servers]
