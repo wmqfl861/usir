@@ -31,7 +31,7 @@ it could not get otherwise.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
 from typing import Any
 
@@ -105,6 +105,11 @@ def initial_state(raw: Any) -> dict[StateKey, Mapping[str, Any]] | None:
     return state
 
 
+def _among(value: Any, texts: Set[str]) -> bool:
+    """Whether a value of any type is one of the texts: a list cannot be looked up in a set."""
+    return isinstance(value, str) and value in texts
+
+
 def request_problem(config: Mapping[str, Any], creator: str) -> str | None:
     """What keeps a ``/createRoom`` body from being the DM template, by the name of
     the field; None when it is one. A developer message: never log it with the account."""
@@ -118,7 +123,7 @@ def request_problem(config: Mapping[str, Any], creator: str) -> str | None:
         return "invite"
     if config.get("invite_3pid"):
         return "invite_3pid"
-    if "preset" in config and config["preset"] not in PRESETS:
+    if "preset" in config and not _among(config["preset"], PRESETS):
         return "preset"
     if config.get("visibility", "private") != "private":
         return "visibility"
@@ -128,7 +133,9 @@ def request_problem(config: Mapping[str, Any], creator: str) -> str | None:
     if not isinstance(creation, Mapping) or "type" in creation:
         return "creation_content"
     creators = creation.get("additional_creators")
-    if creators is not None and (not isinstance(creators, list) or not set(creators) <= {*invite}):
+    if creators is None:
+        creators = []
+    if not isinstance(creators, list) or not all(_among(c, {*invite}) for c in creators):
         return "creation_content"
     state = initial_state(config.get("initial_state", []))
     if state is None:

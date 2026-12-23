@@ -10,6 +10,8 @@
 # updates the user directory, the event cache is ten times as large, and another
 # server's requests queue up to 1000 before they are refused.
 # Version 3 (WP1, third phase): copies of other servers' files expire.
+# Version 4 (WP1, fourth phase): one account can be invited into three communities
+# of 30 channels in a row, not into one.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -60,7 +62,7 @@ url_preview_enabled: false
 # ---- Rate limits ---------------------------------------------------------------
 # Synapse's defaults suit an ordinary chat server and break the batch work of
 # communities. Where the baseline loosens a limit, the module's own usage limits
-# take over. The defaults are those of Synapse 1.167.0. Invites are limited on
+# take over. The defaults are those of Synapse 1.167. Invites are limited on
 # the sending and on the receiving server, so every federating U社 server needs
 # this baseline.
 rc_login:
@@ -70,9 +72,11 @@ rc_login:
   # /auth/ instead.
   address: {per_second: 1000, burst_count: 1000}
 rc_invites:
-  # Default 0.003/s, burst 5. Approving one member sends 31 invites: the space
-  # and 30 channels.
-  per_user: {per_second: 0.1, burst_count: 40}
+  # Default 0.003/s, burst 5. Getting into a community takes 31 invites: the space
+  # and 30 channels. Three communities in a row fit. The invitee's own server
+  # counts, also what other servers send: they try a refused invite four times
+  # within six seconds and then give it up.
+  per_user: {per_second: 0.1, burst_count: 100}
   # Default 0.3/s, burst 10. A reviewer approving 10 people in a row sends 310
   # invites. Spam invites are stopped by "accept only channel invites listed by
   # the space" and the DM request limits.

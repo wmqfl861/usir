@@ -47,6 +47,22 @@ def start(api: FakeModuleApi) -> tuple[ServiceAccount, SynapseAdminClient]:
     return service, client
 
 
+@pytest.mark.parametrize(
+    ("path", "shown"),
+    [
+        ("/v2/users/%40alice%3Ahs1.usir.test/devices", "/v2/users/<id>/devices"),
+        ("/v1/deactivate/%40alice%3Ahs1.usir.test", "/v1/deactivate/<id>"),
+        ("/v1/rooms/%21room%3Ahs1.usir.test/context/%24event", "/v1/rooms/<id>/context/<id>"),
+        ("/v1/rooms", "/v1/rooms"),
+        ("/v1/media/hs1.usir.test/abc", "/v1/media/hs1.usir.test/abc"),
+    ],
+)
+def test_an_error_names_no_account_and_no_room(path: str, shown: str) -> None:
+    """Its text ends up in the log."""
+    error = AdminApiError(500, "M_UNKNOWN", path)
+    assert str(error) == f"Synapse admin API {shown} answered 500 M_UNKNOWN"
+
+
 def test_ensure_creates_an_admin_account(api: FakeModuleApi) -> None:
     service = service_for(api)
     assert service.user_id == SERVICE and service.is_service(SERVICE)

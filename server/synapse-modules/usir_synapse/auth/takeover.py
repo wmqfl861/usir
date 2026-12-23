@@ -15,17 +15,22 @@ on the old device. A later login replaces a pending takeover, and the device of 
 replaced one is logged out: there is never more than one device waiting. Setting a login
 passphrase on the old device ends a pending takeover (``stop_txn``, login_guard.py).
 
-The table holds one row per account with a pending takeover. Completing and expiring
-change it with conditional statements, so the two can never both win.
+The table holds one row per account with a pending takeover. The login check writes it in
+the transaction that uses the login's grant up (``begin_txn``, logins.py), so whatever
+ends the logins so far finds one of the two. Each ending is one transaction as well: it
+takes the row away and notes the devices that lost, which are then logged out, for a
+minute, because Synapse creates the device of a login only after the check (logouts.py).
+So a takeover ends once, one way, and no device it logs out comes back.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from usir_synapse.auth.logouts import Logouts, end_txn
 from usir_synapse.common.error_codes import USIR_AUTH_TAKEOVER_NOT_FOUND
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.migrations import DatabaseRunner
@@ -61,28 +66,22 @@ class Takeovers:
         self,
         db: DatabaseRunner,
         admin: SynapseAdminClient,
+        logouts: Logouts,
         clock_ms: Callable[[], int],
         idle_ms: Callable[[], int],
     ) -> None:
         self._db = db
         self._admin = admin
+        self._logouts = logouts
         self._clock_ms = clock_ms
         self._idle_ms = idle_ms
 
-    async def begin(self, user_id: str, new_device_id: str) -> None:
-        """A device is logging in to an account that has devices: start (or replace) it."""
-        now = self._clock_ms()
-        replaced = await self._db.run_db_interaction(
-            "usir_auth_takeover_begin",
-            _begin_txn,
-            Takeover(user_id, new_device_id, now, now + self._idle_ms()),
-        )
-        if replaced is not None and replaced != new_device_id:
-            logger.info("takeover of %s replaced by a newer login", user_id)
-            await self._admin.logout_devices(user_id, [replaced])
+    def deadline(self, now: int) -> int:
+        """When a takeover times out whose new device was last heard of at ``now``."""
+        return now + self._idle_ms()
 
     async def forget(self, user_id: str) -> None:
-        """The account has no other device: whatever was pending is moot."""
+        """The account is gone: whatever was pending is moot."""
         await self._db.run_db_interaction("usir_auth_takeover_forget", _forget_txn, user_id)
 
     async def cancel(self, user_id: str, *, unless: Collection[str] = ()) -> bool:
@@ -117,50 +116,36 @@ class Takeovers:
             user_id,
             device_id,
             now,
-            now + self._idle_ms(),
+            self.deadline(now),
         )
         if takeover is None:
             raise UsirError(USIR_AUTH_TAKEOVER_NOT_FOUND)
         return takeover.body()
 
     async def complete(self, user_id: str, device_id: str | None) -> None:
-        """The new device is done: log every other device out."""
-        now = self._clock_ms()
-        # Renew first, so that the sweep cannot log this device out meanwhile.
-        takeover = await self._db.run_db_interaction(
-            "usir_auth_takeover_claim",
-            _renew_txn,
-            user_id,
-            device_id,
-            now,
-            now + self._idle_ms(),
-        )
-        if takeover is None or device_id is None:
+        """The new device is done: every other device is over."""
+        takeover = await self.pending(user_id)
+        if takeover is None or takeover.new_device_id != device_id:
             raise UsirError(USIR_AUTH_TAKEOVER_NOT_FOUND)
         others = [d for d in await self._admin.list_devices(user_id) if d != device_id]
-        await self._admin.logout_devices(user_id, others)
-        await self._db.run_db_interaction("usir_auth_takeover_done", _done_txn, user_id, device_id)
-        logger.info("takeover of %s completed, %d device(s) logged out", user_id, len(others))
+        done = await self._db.run_db_interaction(
+            "usir_auth_takeover_complete", _complete_txn, takeover, others, self._clock_ms()
+        )
+        if not done:  # it timed out or a newer login replaced it meanwhile
+            raise UsirError(USIR_AUTH_TAKEOVER_NOT_FOUND)
+        logger.info("a takeover was completed; %d device(s) to log out", len(others))
+        await self._logouts.log_out(user_id, others)
 
     async def sweep(self) -> int:
-        """Log out the new devices whose deadline passed. Returns how many."""
-        now = self._clock_ms()
-        expired = await self._db.run_db_interaction("usir_auth_takeover_expired", _expired_txn, now)
-        count = 0
+        """End the takeovers whose deadline passed. Returns how many."""
+        expired = await self._db.run_db_interaction(
+            "usir_auth_takeover_expire", _expire_txn, self._clock_ms()
+        )
         for takeover in expired:
-            # Log out first: if that fails the row stays, and the next sweep retries.
-            await self._admin.logout_devices(takeover.user_id, [takeover.new_device_id])
-            removed = await self._db.run_db_interaction(
-                "usir_auth_takeover_expire",
-                _expire_txn,
-                takeover.user_id,
-                takeover.new_device_id,
-                now,
-            )
-            count += removed
-        if count:
-            logger.info("%d takeover(s) timed out; their new devices are logged out", count)
-        return count
+            await self._logouts.log_out(takeover.user_id, [takeover.new_device_id])
+        if expired:
+            logger.info("%d takeover(s) timed out", len(expired))
+        return len(expired)
 
 
 _COLUMNS = "user_id, new_device_id, started_ts, deadline_ts"
@@ -177,14 +162,30 @@ def _get_txn(txn: Any, user_id: str) -> Takeover | None:
     return _row(txn.fetchone())
 
 
-def _begin_txn(txn: Any, takeover: Takeover) -> str | None:
-    previous = _get_txn(txn, takeover.user_id)
-    txn.execute("DELETE FROM usir_auth_takeovers WHERE user_id = ?", (takeover.user_id,))
-    txn.execute(
-        f"INSERT INTO usir_auth_takeovers ({_COLUMNS}) VALUES (?, ?, ?, ?)",  # noqa: S608
-        (takeover.user_id, takeover.new_device_id, takeover.started_ts, takeover.deadline_ts),
-    )
-    return previous.new_device_id if previous is not None else None
+def begin_txn(
+    txn: Any, user_id: str, device_id: str, now: int, deadline_ts: int | None
+) -> str | None:
+    """A device is logging in. With a ``deadline_ts`` the account has other devices, and a
+    takeover begins; with ``None`` it has none, and there is nothing to take over. A
+    takeover that another device had begun is over either way: returns that device for the
+    caller to log out (``Logouts.log_out``).
+
+    One statement writes the row, so of two logins at the same moment PostgreSQL makes
+    one run again (Synapse does so for it), which then finds the other's row."""
+    previous = _get_txn(txn, user_id)
+    if deadline_ts is None:
+        _forget_txn(txn, user_id)
+    else:
+        txn.execute(
+            f"INSERT INTO usir_auth_takeovers ({_COLUMNS}) VALUES (?, ?, ?, ?)"  # noqa: S608
+            " ON CONFLICT (user_id) DO UPDATE SET new_device_id = excluded.new_device_id,"
+            " started_ts = excluded.started_ts, deadline_ts = excluded.deadline_ts",
+            (user_id, device_id, now, deadline_ts),
+        )
+    if previous is None or previous.new_device_id == device_id:
+        return None
+    end_txn(txn, user_id, [previous.new_device_id], now)
+    return previous.new_device_id
 
 
 def _forget_txn(txn: Any, user_id: str) -> None:
@@ -206,44 +207,40 @@ def _renew_txn(
     return _get_txn(txn, user_id)
 
 
-def _done_txn(txn: Any, user_id: str, device_id: str) -> None:
+def _complete_txn(txn: Any, takeover: Takeover, others: Sequence[str], now: int) -> bool:
     txn.execute(
-        "DELETE FROM usir_auth_takeovers WHERE user_id = ? AND new_device_id = ?",
-        (user_id, device_id),
+        "DELETE FROM usir_auth_takeovers"
+        " WHERE user_id = ? AND new_device_id = ? AND deadline_ts > ?",
+        (takeover.user_id, takeover.new_device_id, now),
     )
+    if int(txn.rowcount) != 1:
+        return False
+    end_txn(txn, takeover.user_id, others, now)
+    return True
 
 
-def _expired_txn(txn: Any, now: int) -> list[Takeover]:
+def _expire_txn(txn: Any, now: int) -> list[Takeover]:
     txn.execute(
         f"SELECT {_COLUMNS} FROM usir_auth_takeovers WHERE deadline_ts <= ?"  # noqa: S608
         " ORDER BY deadline_ts LIMIT 100",
         (now,),
     )
-    return [t for t in (_row(r) for r in txn.fetchall()) if t is not None]
-
-
-def _expire_txn(txn: Any, user_id: str, device_id: str, now: int) -> int:
-    txn.execute(
-        "DELETE FROM usir_auth_takeovers"
-        " WHERE user_id = ? AND new_device_id = ? AND deadline_ts <= ?",
-        (user_id, device_id, now),
-    )
-    return int(txn.rowcount)
+    expired = [t for t in (_row(r) for r in txn.fetchall()) if t is not None]
+    for takeover in expired:
+        _cancel_txn(txn, takeover.user_id, takeover.new_device_id)
+        end_txn(txn, takeover.user_id, [takeover.new_device_id], now)
+    return expired
 
 
 def stop_txn(txn: Any, user_id: str, by_device: str | None, now: int) -> str | None:
     """End the pending takeover, unless it is ``by_device``'s own: its new device can
-    neither go on nor complete any more. Returns that device, for the caller to log out
-    right away. The sweep does it once more, for a login that was let through just before
-    but whose device Synapse creates only now."""
+    neither go on nor complete any more. Returns that device for the caller to log out
+    (``Logouts.log_out``)."""
     takeover = _get_txn(txn, user_id)
     if takeover is None or takeover.new_device_id == by_device:
         return None
-    txn.execute(
-        "UPDATE usir_auth_takeovers SET deadline_ts = ?"
-        " WHERE user_id = ? AND new_device_id = ? AND deadline_ts > ?",
-        (now, user_id, takeover.new_device_id, now),
-    )
+    _cancel_txn(txn, user_id, takeover.new_device_id)
+    end_txn(txn, user_id, [takeover.new_device_id], now)
     return takeover.new_device_id
 
 

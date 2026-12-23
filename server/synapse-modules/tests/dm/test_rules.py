@@ -506,6 +506,36 @@ def test_the_devices_of_the_other_are_asked_for_anew(server: Server) -> None:
     assert lists.current == {ERIN}
 
 
+def test_they_are_marked_before_the_invite_is_made(server: Server) -> None:
+    """Synapse answers the app without waiting for ``on_new_event``."""
+    lists = server.api.device_lists
+    lists.current = {BOB}
+    server.api.module_callbacks["on_new_event"].clear()
+    room_id = dm(server)
+    assert lists.current == set()
+    lists.current = {BOB, ERIN}
+    assert server.invite(ALICE, BOB, room_id) == NOT_SPAM  # asks again
+    assert lists.current == {ERIN}
+    # A refused invite marks nobody.
+    assert server.invite(ALICE, ERIN, room_id) == refused("USIR_DM_THIRD_ACCOUNT")
+    server.checker.refusing["dm.request"] = 1000  # type: ignore[attr-defined]
+    lists.current = {BOB, ERIN}
+    assert server.invite(ALICE, BOB, room_id) != NOT_SPAM
+    assert lists.current == {BOB, ERIN}
+
+
+def test_whom_another_server_invites_is_not_asked_for(server: Server) -> None:
+    """Else an account here, in a DM with its own account elsewhere, could have this
+    server ask anyone's: one question per invite."""
+    lists = server.api.device_lists
+    room_id = dm(server)
+    server.remote(joins(BOB, room_id))
+    lists.current = {BOB, ERIN}
+    event = FakeEvent(room_id, "m.room.member", BOB, {"membership": "invite"}, ERIN)
+    server.remote(event)  # BOB's server lets it out
+    assert lists.current == {ERIN}
+
+
 def test_so_are_those_of_who_started_a_dm_from_elsewhere(server: Server) -> None:
     lists = server.api.device_lists
     lists.current = {BOB, ERIN}
@@ -541,6 +571,10 @@ def test_a_join_is_checked_also_when_the_devices_cannot_be(
     assert server.membership(CAROL, crowded) == "leave"  # the third account
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert errors == ["could not recheck the devices of a DM: RuntimeError"]
+    caplog.clear()
+    assert server.membership(BOB, dm(server)) == "invite"  # an invite goes out as well
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert set(errors) == {"could not recheck the devices of a DM: RuntimeError"}
 
 
 # -- with WP10's usage check --------------------------------------------------------------

@@ -57,6 +57,7 @@ from synapse.logging.context import PreserveLoggingContext
 from synapse.module_api import (
     DirectServeJsonResource,
     ModuleApi,
+    Requester,
     SynapseRequest,
     make_deferred_yieldable,
 )
@@ -345,7 +346,7 @@ class Router:
             await self.gate.wait()
         call = Call(request=request, params=params, _address=self.address_policy.resolve(request))
         if route.access is Access.USER:
-            requester = await self._api.get_user_by_req(request)
+            requester = await self._requester(request)
             call.user_id = requester.user.to_string()
             call.device_id = requester.device_id
         elif route.access is Access.ADMIN:
@@ -354,6 +355,13 @@ class Router:
         elif route.access is Access.ADMIN_LOGIN:
             self._check_admin_request(request, method)
         return await route.handler(call)
+
+    async def _requester(self, request: SynapseRequest) -> Requester:
+        try:
+            return await self._api.get_user_by_req(request)
+        except UnicodeDecodeError:
+            # Synapse reads the token as ASCII before it looks for it, and would answer 500.
+            raise SynapseError(401, "Unrecognised access token", Codes.UNKNOWN_TOKEN) from None
 
     async def _admin_session(self, request: SynapseRequest) -> AdminSession:
         cookie = request.getCookie(ADMIN_SESSION_COOKIE.encode("ascii"))
