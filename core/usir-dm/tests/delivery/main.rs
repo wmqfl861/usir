@@ -555,7 +555,8 @@ fn coverage() {
 
     // The operations of each property, and who keeps their messages off the
     // server when they begin.
-    let suites: [(&str, BoxedStrategy<Op>, BoxedStrategy<[bool; 2]>); 4] = [
+    type Suite = (&'static str, BoxedStrategy<Op>, BoxedStrategy<[bool; 2]>);
+    let suites: [Suite; 4] = [
         ("without restores", op(false, false).boxed(), never().boxed()),
         ("with restores", op(true, false).boxed(), never().boxed()),
         ("epoch changes", op(false, true).boxed(), Just(NOBODY).boxed()),

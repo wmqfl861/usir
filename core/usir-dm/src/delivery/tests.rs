@@ -1279,7 +1279,8 @@ fn what_came_through_the_server_gets_its_receipt_there() {
         );
         bob.set_server_use(ServerUse::Nothing);
         assert_eq!(bob.owed_receipt(), None, "there is no way now");
-        assert_eq!(to_device_acks(&bob.set_server_use(server)), [receipt.clone()]);
+        let again = to_device_acks(&bob.set_server_use(server));
+        assert_eq!(again, std::slice::from_ref(&receipt));
         bob.receipt_sent(&receipt);
         assert_eq!(bob.owed_receipt(), None);
     }

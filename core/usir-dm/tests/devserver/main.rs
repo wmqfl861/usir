@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use serde_json::{Map, Value, json};
-use usir_dm::delivery::{Action, Chat, Delivery, DeliveryConfig, MAX_CONTENT_LEN, MSG};
+use usir_dm::delivery::{Action, Chat, Delivery, DeliveryConfig, MAX_CONTENT_LEN, MSG, ServerUse};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
