@@ -831,8 +831,8 @@ pub struct GapPage {
 ///
 /// The items of a room come in the order in which things happened to the
 /// account there: what it still saw as a member ([`SyncItem::Gap`],
-/// [`SyncItem::State`], then [`SyncItem::Timeline`]), then the invite or the
-/// knock that followed.
+/// [`SyncItem::State`], then [`SyncItem::Timeline`], and once more
+/// [`SyncItem::State`]), then the invite or the knock that followed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
@@ -873,7 +873,10 @@ pub enum SyncItem {
     },
     /// A state event that a sync left out of the room's timeline
     /// ([`SyncItem::Gap`]), ahead of it: of each type and state key that the
-    /// timeline has no event of, the last one.
+    /// timeline has no event of, the last one. After the timeline come those
+    /// that are the room's state although the timeline ends with another
+    /// event of their type and state key: of two changes at the same time the
+    /// servers keep one, and the other can be the later one in the timeline.
     /// State events of both kinds together, taken in order, lead to the
     /// room's current state.
     ///

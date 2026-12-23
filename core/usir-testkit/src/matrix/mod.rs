@@ -104,11 +104,13 @@
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
 //! their server and a directory.
 
+mod communities;
 pub mod conformance;
 mod devices;
 mod logins;
 mod secrets;
 
+pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1503,6 +1505,48 @@ impl Server {
         }
     }
 
+    /// Creates a room for `user`, who asks from `device` unless it is the
+    /// server itself.
+    fn create_room(&mut self, user: &UserId, device: Option<&DeviceId>, request: CreateRoom) -> Result<RoomId> {
+        for invitee in &request.invite {
+            self.account(invitee)?;
+        }
+        let mut creation = request.creation_content;
+        creation.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
+        let creation = Value::Object(creation);
+        let (room_id, created) = self.new_room_id(user, &creation)?;
+        let members = BTreeMap::from([(user.clone(), Membership::Join)]);
+        let room = Room::new(created, request.is_direct, members);
+        self.rooms.insert(room_id.clone(), room);
+        let creator = self.member_content(user, Membership::Join, &RoomProfile::default());
+        let mut initial = vec![
+            StateEvent::new("m.room.create", creation),
+            StateEvent::with_key("m.room.member", user.as_str(), creator),
+        ];
+        if request.encrypted {
+            initial.push(StateEvent::new("m.room.encryption", json!({ "algorithm": MEGOLM })));
+        }
+        if let Some(name) = &request.name {
+            initial.push(StateEvent::new("m.room.name", json!({ "name": name })));
+        }
+        initial.extend(request.initial_state);
+        for event in initial {
+            if event.event_type == "m.room.encryption" {
+                self.room_mut(&room_id)?.encrypted = true;
+            }
+            let outgoing = Outgoing {
+                event_type: &event.event_type,
+                state_key: Some(&event.state_key),
+                content: event.content,
+            };
+            self.send_event(&room_id, user, device, outgoing, None)?;
+        }
+        for invitee in &request.invite {
+            self.set_membership(&room_id, invitee, user, Membership::Invite)?;
+        }
+        Ok(room_id)
+    }
+
     /// `device` knows `room` from now on, as the real client does after
     /// creating, joining or knocking on it.
     fn know_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
@@ -2288,8 +2332,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn log_out(&self) -> Result<()> {
         let session = self.session().ok_or_else(UsirError::no_session)?;
-        // A token that has ended is still good for this. A takeover that the
-        // device was at stays until its time is over, as on the server.
+        // A token that has ended is still good for this.
         self.server.over_network(|| {
             let mut server = self.server.lock();
             server.log_out(&session.user_id, |device| *device == session.device_id);
@@ -2379,42 +2422,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
         let mut server = self.server.lock();
         let (user, device) = self.me(&server)?;
-        for invitee in &request.invite {
-            server.account(invitee)?;
-        }
-        let mut creation = request.creation_content;
-        creation.insert("room_version".to_owned(), json!(PROVABLE_VERSION));
-        let creation = Value::Object(creation);
-        let (room_id, created) = server.new_room_id(&user, &creation)?;
-        let members = BTreeMap::from([(user.clone(), Membership::Join)]);
-        let room = Room::new(created, request.is_direct, members);
-        server.rooms.insert(room_id.clone(), room);
-        let creator = server.member_content(&user, Membership::Join, &RoomProfile::default());
-        let mut initial = vec![
-            StateEvent::new("m.room.create", creation),
-            StateEvent::with_key("m.room.member", user.as_str(), creator),
-        ];
-        if request.encrypted {
-            initial.push(StateEvent::new("m.room.encryption", json!({ "algorithm": MEGOLM })));
-        }
-        if let Some(name) = &request.name {
-            initial.push(StateEvent::new("m.room.name", json!({ "name": name })));
-        }
-        initial.extend(request.initial_state);
-        for event in initial {
-            if event.event_type == "m.room.encryption" {
-                server.room_mut(&room_id)?.encrypted = true;
-            }
-            let outgoing = Outgoing {
-                event_type: &event.event_type,
-                state_key: Some(&event.state_key),
-                content: event.content,
-            };
-            server.send_event(&room_id, &user, Some(&device), outgoing, None)?;
-        }
-        for invitee in &request.invite {
-            server.set_membership(&room_id, invitee, &user, Membership::Invite)?;
-        }
+        let room_id = server.create_room(&user, Some(&device), request)?;
         server.know_room(&room_id, &(user, device));
         Ok(room_id)
     }

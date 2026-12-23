@@ -6,9 +6,11 @@
 //! server (C3, `contracts/http/client-*.yaml`). [`Servers`] finds a server by
 //! its name, and [`ServerApi`] talks to that one. Here are the calls of
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
-//! verification, and the relay. Those of the other files follow with the
-//! modules that need them. The real implementation is `usir_core::server`,
-//! the fake `usir_testkit::server_api`.
+//! verification, and the relay; and those about communities, how much their
+//! files take, the directory and other servers ([`communities`]). Declaring
+//! files and reports to the operator follow with the modules that need them.
+//! The real implementation is `usir_core::server`, the fake
+//! `usir_testkit::server_api`.
 //!
 //! # Names
 //!
@@ -39,6 +41,8 @@
 //!
 //! `Debug` hides what must not get into a log: tokens, codes, addresses.
 
+pub mod communities;
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,7 +53,12 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
-use crate::{DeviceId, Result, Timestamp, UserId, UsirError};
+use crate::{CommunityRef, DeviceId, Result, Timestamp, UserId, UsirError};
+
+pub use communities::{
+    CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
+    MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -214,11 +223,10 @@ pub trait ServerApi: Send + Sync {
     /// `USIR_AUTH_KEY_SUPERSEDED`, `USIR_AUTH_KEY_NOT_REGISTERED` (with
     /// `login_only`) and `M_USER_DEACTIVATED`. For a new account also with
     /// `USIR_AUTH_METHOD_DISABLED`, `USIR_AUTH_CHALLENGE_REQUIRED`,
-    /// `USIR_AUTH_INVITE_CODE_REQUIRED` and `USIR_AUTH_INVITE_CODE_INVALID`:
-    /// the server looks at these before it uses the signature up, so the same
-    /// one can be sent again with what was missing. It looks at the answer to
-    /// the puzzle after that: `USIR_AUTH_CHALLENGE_INVALID` takes another
-    /// [`Self::key_challenge`] and signature as well as another puzzle.
+    /// `USIR_AUTH_CHALLENGE_INVALID`, `USIR_AUTH_INVITE_CODE_REQUIRED` and
+    /// `USIR_AUTH_INVITE_CODE_INVALID`. The server looks at these before it
+    /// uses the signature up, so the same one can be sent again with what
+    /// was missing or wrong.
     async fn verify_key(&self, login: &KeyLogin) -> Result<LoginResult> {
         let _ = login;
         Err(UsirError::unsupported("verify_key"))
@@ -286,7 +294,8 @@ pub trait ServerApi: Send + Sync {
     }
 
     /// The takeover of the account that is under way: this device is logging
-    /// in, or another one is. Needs a login.
+    /// in, or another one is. It is over at once when the new device logs
+    /// out. Needs a login.
     async fn takeover(&self) -> Result<Option<Takeover>> {
         Err(UsirError::unsupported("takeover"))
     }
@@ -350,6 +359,92 @@ pub trait ServerApi: Send + Sync {
     /// `USIR_USAGE_LIMIT_EXCEEDED`. Needs a login.
     async fn relay_credentials(&self) -> Result<RelayCredentials> {
         Err(UsirError::unsupported("relay_credentials"))
+    }
+
+    /// What `community` shows to somebody who is not in it, as for its link.
+    /// When it was created on another server, this one asks that one.
+    ///
+    /// Fails with `USIR_COMMUNITY_NOT_FOUND`, `USIR_COMMUNITY_DISSOLVED`,
+    /// `USIR_COMMUNITY_REMOTE_UNREACHABLE` when the community's server does
+    /// not answer, and with `USIR_GOVERNANCE_SERVER_BLOCKED` and
+    /// `USIR_GOVERNANCE_COMMUNITY_BLOCKED` when this server does not deal
+    /// with that one or with the community. Needs a login.
+    async fn preview_community(&self, community: &CommunityRef) -> Result<CommunityPreview> {
+        let _ = community;
+        Err(UsirError::unsupported("preview_community"))
+    }
+
+    /// Creates a community on this server with the account as its owner. The
+    /// account is in it afterwards, and it has a chat channel, the
+    /// announcements and the group files.
+    ///
+    /// Whoever gets no answer (`Network`), or only one of what stands before
+    /// the server (`Unavailable`), does not know whether there is a community
+    /// now, and asks once more with the same `request_id`: when one came of
+    /// the first request, the answer is that one, for at least 24 hours and
+    /// whatever `new` says by then. So the ID is made when the user sets out
+    /// to create a community, at random, and kept until the server has
+    /// created it or refused to: 1 to 64 visible ASCII characters.
+    ///
+    /// Fails with `USIR_COMMUNITY_LIMIT_EXCEEDED`, whose `limit` is
+    /// `owned_communities`, `joined_communities` or `retention_days` (`max`);
+    /// with `USIR_USAGE_LIMIT_EXCEEDED`; with `InvalidInput`
+    /// `M_INVALID_PARAM` when something in `new` is not as it says there; and
+    /// with `RateLimited` while another community of the account is being
+    /// created. Needs a login.
+    async fn create_community(&self, new: &NewCommunity, request_id: &str) -> Result<CommunityRef> {
+        let _ = (new, request_id);
+        Err(UsirError::unsupported("create_community"))
+    }
+
+    /// The interest categories of the directory, at most an hour old.
+    ///
+    /// Fails with `USIR_DIRECTORY_UNAVAILABLE` when this server has no
+    /// directory ([`ServerInfo::directory`]) or could never reach it. Needs a
+    /// login.
+    async fn directory_categories(&self) -> Result<Vec<DirectoryCategory>> {
+        Err(UsirError::unsupported("directory_categories"))
+    }
+
+    /// Looks for communities in the directory. This server asks it, without
+    /// saying for whom.
+    ///
+    /// Fails with `USIR_DIRECTORY_UNAVAILABLE` when it does not answer or
+    /// this server has none, and with `InvalidInput` `M_INVALID_PARAM` for a
+    /// query that is not as [`DirectoryQuery`] says or whose cursor does not
+    /// count any more. Needs a login.
+    async fn search_directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage> {
+        let _ = query;
+        Err(UsirError::unsupported("search_directory"))
+    }
+
+    /// How much the files of the account take on this server, and those in
+    /// `community`. Needs a login.
+    async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
+        let _ = community;
+        Err(UsirError::unsupported("media_usage"))
+    }
+
+    /// The files that this server keeps for `community`, a page at a time,
+    /// and how much those of each account take. `cursor` is
+    /// [`CommunityMedia::next_cursor`] of the page before.
+    ///
+    /// Fails with `M_FORBIDDEN` for everybody but the owner and the admins.
+    /// Needs a login.
+    async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
+        let _ = (community, cursor);
+        Err(UsirError::unsupported("community_media"))
+    }
+
+    /// Whether this server could reach the one called `server_name` lately:
+    /// it tries at most once a minute, and an answer can take as long as
+    /// such a try.
+    ///
+    /// Fails with `USIR_GOVERNANCE_SERVER_BLOCKED` when this server does not
+    /// deal with that one. Needs a login.
+    async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
+        let _ = server_name;
+        Err(UsirError::unsupported("server_reachability"))
     }
 }
 

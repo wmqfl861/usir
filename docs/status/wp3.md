@@ -5,6 +5,14 @@
 
 ## 做到哪一步
 
+社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
+
+- 接口（C2，`core/usir-types/src/server_api.rs`、`server_api/communities.rs`）：`ServerApi` 加了 `client-community.yaml` 里 App 要用的七个，举报和上传文件前的登记由后面的 PR 加。建立社群带一个编号，没有收到回答就用同一个编号再发一次，不会建出两个。`CommunityRef` 和 `JoinMode` 放进了 `usir-types`。
+- 真实实现（`core/usir-core/src/server/`、`server/wire/communities.rs`）：社群的名字、简介、入群问题都是别人写的，去掉控制字符和会让旁边的文字倒着显示的字符，截到约定的长度；目录和文件列表里坏的一项丢掉，不会让整页打不开；服务器名和空间 ID 放进网址前转义；文件列表带着全部成员的用量，所以单独放宽到 2 MiB，别的回答照旧最多 256 KiB。
+- 假服务器（`core/usir-testkit/src/server_api/communities.rs`、`matrix/communities.rs`）建的社群是 `FakeMatrix` 里真的房间：空间、综合聊天、群公告、群文件和频道列表，群主已经在里面。群主把社群列进目录，搜索就找得到。
+- 同步（`core/usir-matrix/src/convert.rs`）：时间线末尾的状态排在时间线后面交给调用方，以服务器给的为准。
+- 测试：一致性测试多 9 组（`core/usir-testkit/src/server_api/conformance/communities.rs`、`conformance.rs`），假服务器和本地的两台开发服务器都跑；服务器不守约定时怎样做，另有 9 个单元测试（`core/usir-core/src/server/tests/communities.rs`）。
+
 手机上的账号和登录（PR #780）：App 用邮箱或手机号注册、登录、换手机、退出，走的是真实的核心库。
 
 - `usir_core::Account`（`core/usir-core/src/account/`）：手机上是哪个账号，处在哪种状态（C1 `SessionPhase`），登录、完成接管、退出、登录失效。数据目录里的 `account.json` 说了算；每个存档、每台设备各有一个目录和一个秘密，写全了才换过去，停在哪一步都不会留下半个登录。服务器说的话只让登录结束，不删消息；用户退出时，密钥身份的钥匙一定离开手机（WP4 的 `usir_security::stored_key`）。做法和理由见 [ADR 0026](../adr/0026-account-on-the-phone.md)。
