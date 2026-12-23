@@ -52,6 +52,11 @@ impl Core {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The account on this phone, if any, logged in or not.
+    pub(crate) fn user_id(&self) -> Option<String> {
+        self.lock().session.user_id.clone()
+    }
+
     /// Sends the current session state, then every change. A sink whose
     /// listener is gone is dropped.
     pub(crate) fn subscribe_session(&self, sink: StreamSink<SessionState>) {

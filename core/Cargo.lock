@@ -4944,13 +4944,16 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "tokio",
+ "usir-community",
  "usir-core",
  "usir-matrix",
  "usir-p2p",
  "usir-platform",
+ "usir-security",
  "usir-store",
  "usir-testkit",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]
@@ -5032,6 +5035,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "unicode-normalization",
+ "url",
  "usir-matrix",
  "usir-testkit",
  "usir-types",

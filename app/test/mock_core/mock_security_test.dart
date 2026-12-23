@@ -6,6 +6,7 @@
 // identities of contacts, and replacing the key of a key identity.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
@@ -118,6 +119,7 @@ void main() {
     expect(check('  short       '), NewPasswordCheck.tooShort);
     expect(check('12345678901'), NewPasswordCheck.tooShort);
     expect(check('123456789012'), NewPasswordCheck.tooSimple);
+    expect(check('٢٠٢٦١٢٢٣٠٩٣٠'), NewPasswordCheck.tooSimple);
     expect(check('abababababab'), NewPasswordCheck.tooSimple);
     expect(check('abababababac'), NewPasswordCheck.fine);
     expect(check('一二三四五六七八九十百千'), NewPasswordCheck.fine);
@@ -402,6 +404,44 @@ void main() {
     expect(await mismatch(null), isFalse);
     expect(await mismatch('new link'), isFalse);
     expect(await mismatch('old link'), isTrue);
+  });
+
+  test('an app that is too old verifies nobody in person', () async {
+    const chat = ContactRef.chat(chatId: 'chat-1');
+    ContactIdentity warning(WarningReason reason) => ContactIdentity(
+      userId: _bob,
+      kind: AccountKind.keyIdentity,
+      state: ContactIdentityState.warning(reason: reason),
+      verifiedInPerson: false,
+      linkMismatch: false,
+    );
+    final core = MockUsirApp(
+      phone: MockPhone.regular(),
+      security: MockSecurityApi(
+        contacts: {chat: warning(WarningReason.updateNeeded)},
+      ),
+      links: {
+        'usir://u#bob': const LinkTarget.user(
+          userId: _bob,
+          serverName: 'usir.test',
+          askFirst: false,
+        ),
+      },
+    );
+    Future<LinkTarget> scan() => core.openLink(
+      link: 'usir://u#bob',
+      entry: const LinkEntry.inPersonScan(contact: chat),
+    );
+    await expectLater(
+      scan(),
+      _throwsUsir('USIR_LINK_NEWER_VERSION', ErrorKind.unsupported),
+    );
+    expect(core.securityApi.contacts[chat]!.verifiedInPerson, isFalse);
+
+    // The updated app reads what the servers show.
+    core.securityApi.contacts[chat] = warning(WarningReason.keyLeaked);
+    await scan();
+    expect(core.securityApi.contacts[chat]!.verifiedInPerson, isTrue);
   });
 
   test('checks the backups of the key', () async {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Passwords that people choose for a file (contracts/formats/backup.md).
+//! Passwords that people choose, for a file (contracts/formats/backup.md) or
+//! to restore a regular account with.
 //!
 //! The same password typed with another input method can be other bytes, so a
 //! password is normalized first: NFKC, then no white space at both ends.
@@ -11,11 +12,30 @@ use std::fmt;
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use unicode_normalization::UnicodeNormalization as _;
+use usir_types::Rng;
 use zeroize::{Zeroize as _, Zeroizing};
 
-/// The least a new file's password has, in Unicode scalar values after
+/// The least a new password has, in Unicode scalar values after
 /// normalization. Reading a file does not look at the length.
 pub const MIN_CHARS: usize = 12;
+
+/// The groups of a generated password, and the letters of each.
+const GROUPS: usize = 4;
+const GROUP_LETTERS: usize = 5;
+/// What a generated password is made of: small letters, which every keyboard
+/// has on its first page, without the ones that look like others or like
+/// digits, and without vowels, so that they spell nothing.
+const LETTERS: &[u8; 20] = b"bcdfghjkmnpqrstvwxyz";
+
+/// Why a password will not do as a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weakness {
+    /// It has fewer than [`MIN_CHARS`] characters.
+    TooShort,
+    /// It has digits only, of whatever script, or one or two different
+    /// characters: whoever tries passwords tries these first.
+    TooSimple,
+}
 
 /// Bytes of a salt.
 pub const SALT_BYTES: usize = 16;
@@ -34,9 +54,49 @@ impl Password {
         Self(Zeroizing::new(normalized.trim().to_owned()))
     }
 
-    /// Whether it is long enough for a new file.
-    pub fn is_long_enough(&self) -> bool {
-        self.0.chars().nth(MIN_CHARS - 1).is_some()
+    /// A new random one: four groups of five letters with hyphens between
+    /// them, 86 bits. Hyphens, because a space inside a password counts, and
+    /// people leave it out or type two. `rng` must be a secure random source.
+    pub fn generate(rng: &dyn Rng) -> Self {
+        // The largest multiple of their number that a byte can be below:
+        // with the bytes above, some letters would come more often.
+        const LIMIT: u8 = 240;
+        let mut text = Zeroizing::new(String::with_capacity(GROUPS * (GROUP_LETTERS + 1) - 1));
+        let mut byte = Zeroizing::new([0u8; 1]);
+        for group in 0..GROUPS {
+            if group > 0 {
+                text.push('-');
+            }
+            for _ in 0..GROUP_LETTERS {
+                rng.fill_bytes(byte.as_mut());
+                while byte[0] >= LIMIT {
+                    rng.fill_bytes(byte.as_mut());
+                }
+                text.push(char::from(LETTERS[usize::from(byte[0]) % LETTERS.len()]));
+            }
+        }
+        Self(text)
+    }
+
+    /// Why it will not do as a new one, for a file or to restore an account
+    /// with; `None` when it will. Never asked of a password that something
+    /// was made with already.
+    pub fn weakness(&self) -> Option<Weakness> {
+        if self.0.chars().nth(MIN_CHARS - 1).is_none() {
+            return Some(Weakness::TooShort);
+        }
+        let digits_only = self.0.chars().all(char::is_numeric);
+        let mut chars = self.0.chars();
+        let first = chars.next();
+        let second = chars.find(|c| Some(*c) != first);
+        let two_at_most = chars.all(|c| Some(c) == first || Some(c) == second);
+        (digits_only || two_at_most).then_some(Weakness::TooSimple)
+    }
+
+    /// The password itself, to show a generated one. Keep the borrow short
+    /// and never log it.
+    pub fn text(&self) -> &str {
+        &self.0
     }
 
     /// The bytes that Argon2id gets. Keep the borrow short and never log them.
@@ -130,16 +190,67 @@ impl KdfParams {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
     use super::*;
 
     #[test]
     fn a_password_is_normalized_and_counted_in_scalar_values() {
         assert_eq!(Password::new("\u{3000}ｐａｓｓ\u{a0}ｗｏｒｄ\n").expose(), b"pass word");
-        assert!(!Password::new("password-12").is_long_enough());
-        assert!(!Password::new(" password-12 ").is_long_enough());
-        assert!(Password::new("password-123").is_long_enough());
-        assert!(Password::new("一二三四五六七八九十一二").is_long_enough());
+        assert_eq!(Password::new("password-12").weakness(), Some(Weakness::TooShort));
+        assert_eq!(Password::new(" password-12 ").weakness(), Some(Weakness::TooShort));
+        assert_eq!(Password::new("password-123").weakness(), None);
+        assert_eq!(Password::new("一二三四五六七八九十一二").weakness(), None);
         assert_eq!(format!("{:?}", Password::new("password-123")), "Password(..)");
+    }
+
+    #[test]
+    fn digits_alone_or_two_characters_are_too_simple() {
+        for simple in [
+            "123456789012",
+            "１２３４５６７８９０１２",
+            "٠١٢٣٤٥٦٧٨٩٠١",
+            "aaaaaaaaaaaa",
+            "abbbbbbbbbbb",
+            "abababababab",
+            "一一一一一一一一一一一二",
+        ] {
+            assert_eq!(Password::new(simple).weakness(), Some(Weakness::TooSimple), "{simple}");
+        }
+        for fine in ["12345678901a", "123456 789012", "abababababac", "caaaaaaaaaab"] {
+            assert_eq!(Password::new(fine).weakness(), None, "{fine}");
+        }
+        // Length comes first.
+        for short in ["", "1234", "aaaaaaaaaaa"] {
+            assert_eq!(Password::new(short).weakness(), Some(Weakness::TooShort), "{short}");
+        }
+    }
+
+    /// Every byte in turn, and again from the first.
+    struct EveryByte(AtomicU8);
+
+    impl Rng for EveryByte {
+        fn fill_bytes(&self, dest: &mut [u8]) {
+            for byte in dest {
+                *byte = self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[test]
+    fn a_generated_password_has_every_letter_as_likely_as_the_others() {
+        let rng = EveryByte(0.into());
+        // The bytes below 240 make twelve passwords. The sixteen above are
+        // passed over, and the thirteenth begins with the first byte again.
+        for _ in 0..13 {
+            assert_eq!(Password::generate(&rng).text(), "bcdfg-hjkmn-pqrst-vwxyz");
+        }
+        assert_eq!(rng.0.load(Ordering::Relaxed), 20);
+
+        let made = Password::generate(&rng);
+        assert_eq!(made.weakness(), None);
+        // Typed as it is shown, it is the same one.
+        assert_eq!(Password::new(made.text()).expose(), made.expose());
     }
 
     #[test]

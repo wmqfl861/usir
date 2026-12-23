@@ -530,7 +530,8 @@ pub enum IdentityVerdict {
     /// declaration fails, its chain is shorter or forked, its chain is
     /// extended with the accepted master key, it shows an old declaration
     /// again, or it is missing although the root ID is known. Only verifying
-    /// in person ends it.
+    /// in person ends it, and where the declaration fails or is missing, the
+    /// contact's app has to publish it again first.
     Warning,
 }
 

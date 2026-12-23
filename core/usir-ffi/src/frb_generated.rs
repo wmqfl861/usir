@@ -84,7 +84,7 @@ fn wire__crate__api__auth__AuthApi_check_mnemonic_impl(
                 );
             let api_text = <String>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, crate::api::error::UsirError>((move || {
+            transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
                 let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
                     flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
@@ -96,7 +96,7 @@ fn wire__crate__api__auth__AuthApi_check_mnemonic_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::auth::AuthApi::check_mnemonic(&*api_that_guard, api_text)?;
+                let output_ok = Ok::<_, ()>(crate::api::auth::AuthApi::check_mnemonic(&*api_that_guard, api_text))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -124,7 +124,7 @@ fn wire__crate__api__auth__AuthApi_complete_mnemonic_word_impl(
                 );
             let api_prefix = <String>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, crate::api::error::UsirError>((move || {
+            transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
                 let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
                     flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
@@ -136,7 +136,10 @@ fn wire__crate__api__auth__AuthApi_complete_mnemonic_word_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::auth::AuthApi::complete_mnemonic_word(&*api_that_guard, api_prefix)?;
+                let output_ok = Ok::<_, ()>(crate::api::auth::AuthApi::complete_mnemonic_word(
+                    &*api_that_guard,
+                    api_prefix,
+                ))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -6097,7 +6100,7 @@ fn wire__crate__api__security__SecurityApi_check_new_password_impl(
                 );
             let api_password = <String>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, crate::api::error::UsirError>((move || {
+            transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
                 let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
                     flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
@@ -6109,7 +6112,10 @@ fn wire__crate__api__security__SecurityApi_check_new_password_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::security::SecurityApi::check_new_password(&*api_that_guard, api_password)?;
+                let output_ok = Ok::<_, ()>(crate::api::security::SecurityApi::check_new_password(
+                    &*api_that_guard,
+                    api_password,
+                ))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -6425,7 +6431,7 @@ fn wire__crate__api__security__SecurityApi_generate_password_impl(
                     &mut deserializer,
                 );
             deserializer.end();
-            transform_result_sse::<_, crate::api::error::UsirError>((move || {
+            transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
                 let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
                     flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
@@ -6437,7 +6443,7 @@ fn wire__crate__api__security__SecurityApi_generate_password_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::security::SecurityApi::generate_password(&*api_that_guard)?;
+                let output_ok = Ok::<_, ()>(crate::api::security::SecurityApi::generate_password(&*api_that_guard))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -6464,7 +6470,7 @@ fn wire__crate__api__security__SecurityApi_generate_recovery_key_impl(
                     &mut deserializer,
                 );
             deserializer.end();
-            transform_result_sse::<_, crate::api::error::UsirError>((move || {
+            transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
                 let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
                     flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
@@ -6476,7 +6482,9 @@ fn wire__crate__api__security__SecurityApi_generate_recovery_key_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::security::SecurityApi::generate_recovery_key(&*api_that_guard)?;
+                let output_ok = Ok::<_, ()>(crate::api::security::SecurityApi::generate_recovery_key(
+                    &*api_that_guard,
+                ))?;
                 std::result::Result::Ok(output_ok)
             })())
         },

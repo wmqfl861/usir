@@ -45,7 +45,7 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
-| T1 | 猜密码 | J | 密码至少 12 个字符，按规范化之后的数；导出的页面给一个“替我生成”；Argon2id 用 128 MiB 内存、3 轮，每个文件一份新的盐。剩下的是 R1 | `password.json`（`export`、`eleven`、`twelve`、`eleven-and-spaces`）；Rust `a_new_file_needs_a_long_password_and_gets_a_new_salt`、`an_export_uses_parameters_that_a_reader_accepts` |
+| T1 | 猜密码 | J | 密码至少 12 个字符，按规范化之后的数，全是数字和只有一两种字符的不接受；导出的页面给一个“替我生成”，生成的密码有 86 位；Argon2id 用 128 MiB 内存、3 轮，每个文件一份新的盐。剩下的是 R1 | `password.json`（`export`、`eleven`、`twelve`、`eleven-and-spaces`、`digits-only`、`two-characters` 等）；Rust `a_new_file_needs_a_good_password_and_gets_a_new_salt`、`a_generated_password_has_every_letter_as_likely_as_the_others`、`an_export_uses_parameters_that_a_reader_accepts` |
 | T2 | 改文件的内容，截断，调换、重复或者拼接几份文件里的块，让用户收下假的或者残缺的内容 | J | 每一块都认证，随机数里有序号和“是不是最后一块”，每个文件的密钥不同；先认证再用；文件头由校验值认证；没有读到最后一块就不算完整，App 先把整个文件读一遍再开始导入 | `file.json` 的 `changed-*`、`cut-*`、`chunks-swapped`、`chunk-twice`、`first-chunk-missing`、`header-of-another-file`、`byte-after-the-end`、`last-chunk-empty` |
 | T3 | 一个文件用两个密码打开，得到两份不同的内容；或者用一个特别构造的文件，一次试很多个密码 | E | ChaCha20-Poly1305 自己不保证一份密文只对应一把密钥，所以文件头里放校验值：由密码和文件头的前 39 个字节派生，对不上就不往下读 | `changed-check-value`、`changed-last-byte-of-the-check-value`、`another-password` |
 | T4 | 文件头里写很大的 Argon2id 参数，把手机的内存或者时间耗尽 | E | 先查范围再算，内存、轮数和两者的积都有上限；内存要不到时报错，不崩溃 | `memory-too-large`、`memory-of-32-bits`、`too-much-work`、`work-over-32-bits`；Rust `parameters_outside_the_range_are_refused` |
@@ -56,8 +56,8 @@ Rust 的测试在 `core/usir-security`：`tests/backup.rs` 用全部样例，`sr
 | T9 | 正文写得不合规矩，让两个读取程序得出不同的内容，或者把文件写到不该写的地方：绝对路径、`..`、链接、重名、补零里藏内容、大小写成负数 | E | tar 只有一种写法：读的一方照名字和大小把头重写一遍，逐字节比较；名字的字符有限；认识的几项按固定的顺序各出现一次；读出来的内容只进存档，不按名字写文件。清单、种子和密钥按严格的规范 JSON 读 | `tar.json` 的 `refuse` 57 条；`body.json` 的 `manifest-twice`、`secrets-before-identity`、`archive-number-*`、`manifest-duplicate-key`；Python `test_the_tar_files_of_backups_agree_with_a_second_reader_and_tarfile` |
 | T10 | 用很大的一项或者很多不认识的名字占满内存 | E | 不压缩，读出来的不会比文件大；认识的一项最多 8 MiB，看到大小就拒绝；不认识的边读边丢，名字最多记 100 个 | `item-of-8-mib`、`item-over-8-mib`、`unknown-item-over-8-mib`；Rust `the_size_of_an_item_is_checked_before_its_content`、`changed_bodies_are_read_or_refused`（4000 份随机改过的正文，不崩溃） |
 | T11 | 拿着解了锁的手机导出一份，自己定密码 | F | 设了 App 锁的先过 App 锁，没有设的用手机自己的解锁验证，再选密码；另存密钥文件、查看或者准备新的密钥同样（C1 `security.rs` 的“The app lock”列出了全部） | 界面由 WP7 测 |
-| T12 | 用户拿别人给的文件登录，登进的是别人的账号，以后写的话对方都看得到 | E | 登录之前显示是哪个账号，写明别人给的文件不要用来登录；登录以后服务器答的账号要和清单里的一样 | 界面由 WP7 测；账号的比较随 C1 的登录补 |
-| T13 | 从文件看出是谁的、什么时候导出的：密钥文件常常放在网盘和邮箱里 | J | 文件头里没有账号 ID 和时间，默认的文件名里也没有；看得到的只有大小，密钥文件只有几 KB，看得出它是密钥文件 | 文件头的写法由 `seal` 的 4 条逐字节定住；默认的文件名由 WP7 测 |
+| T12 | 用户拿别人给的文件登录，登进的是别人的账号，以后写的话对方都看得到 | E | 登录之前显示是哪个账号，写明别人给的文件不要用来登录；登录以后服务器答的账号要和清单里的一样 | `app/test/features/keys/key_file_test.dart`（“shows whose account it is first”）；账号的比较随 C1 的登录补 |
+| T13 | 从文件看出是谁的、什么时候导出的：密钥文件常常放在网盘和邮箱里 | J | 文件头里没有账号 ID 和时间，默认的文件名里也没有；看得到的只有大小，密钥文件只有几 KB，看得出它是密钥文件 | 文件头的写法由 `seal` 的 4 条逐字节定住；默认的文件名：`app/test/features/keys/key_file_test.dart`（“is a backup once it has been read back”） |
 | T14 | 更新的 App 写的文件，旧 App 当成坏文件，用户就把它删了；或者悄悄漏掉读不懂的部分 | — | `newer_format` 和 `unsupported_version` 单独报，请用户更新 App；不认识的项、种类和秘密跳过，导入之后告诉用户更新了再导入一次，重复导入不会重复 | `version-10`、`version-2`、`unknown-items`、`unknown-kinds`、`unknown-secret` |
 | T15 | 自己的旧备份里有还没送达的消息，换了手机自己发出去，对方收到半年前的话，或者后来删掉的话 | — | 从备份文件来的待发消息停在“待发送”，用户点了才发；面对面迁移是现状，照旧自动发（WP5，第三阶段） | 随 WP5 的私聊引擎补 |
 | T16 | 只读打开别人给的文件时联网：取里面写的图片地址、做链接预览，对方就知道是谁、什么时候打开的 | E | 只读存档不联网 | 随 WP3 的只读打开和界面补：打开和列表归 WP7，会话的页面归 WP8 |
