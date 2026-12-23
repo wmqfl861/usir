@@ -16,6 +16,9 @@
 //!   whole time limit. So new submissions and the daily pulls have places of their
 //!   own, and among each kind those go first that have not failed yet: a flood of
 //!   the one does not hold up the other.
+//! - A server says so when it is asked too often. What is due for it is spread then:
+//!   after a day without the directory, all communities of a large server are due at
+//!   once, and most of them would go on being turned away, hour after hour.
 //! - Time comes from a [`Clock`], so the seven days can be compressed in
 //!   tests.
 
@@ -27,7 +30,7 @@ use tokio::task::JoinSet;
 
 use crate::clock::Clock;
 use crate::config::RecheckConfig;
-use crate::fetch::{ListingOutcome, ListingSource, ServerCheck};
+use crate::fetch::{ASKED_TOO_OFTEN, ListingOutcome, ListingSource, ServerCheck};
 use crate::store::{self, Claimed, Due, FetchUpdate, Status, Store};
 use crate::text::KeywordFilter;
 
@@ -62,6 +65,11 @@ pub const REASON_UNREACHABLE: &str = "unreachable";
 /// Reason of the refusal when `GET /_usir/public/v1/version` does not show a
 /// U社 server that serves listings.
 pub const REASON_NOT_USIR_SERVER: &str = "not_usir_server";
+
+/// How far apart the due pulls of a server go that says it is asked too often. A
+/// server takes one a second from one address (`LISTING_LIMIT` in
+/// server/synapse-modules/usir_synapse/directory/listing.py).
+const SPREAD_MS: i64 = 2_000;
 
 /// Decides what to write for one pull. Pure, so the state machine can be
 /// tested without a database or a network.
@@ -263,6 +271,11 @@ impl Worker {
             ListingOutcome::Unreachable(r) => Some(r.clone()),
             _ => None,
         };
+        if detail.as_deref() == Some(ASKED_TOO_OFTEN) {
+            self.store
+                .spread_due(&claimed.server_name, now, SPREAD_MS)
+                .await?;
+        }
         let (update, processed) = decide(&claimed, outcome, &filter, now, &self.config);
         let after = status_after(&update, claimed.status);
         self.store

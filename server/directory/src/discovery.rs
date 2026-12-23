@@ -15,6 +15,9 @@
 //! target only decides where the connection goes. U社's module serves
 //! `/_usir/public/v1` on every listener, so the federation endpoint found
 //! here serves it too.
+//!
+//! The server on the same machine as the directory is the exception: the
+//! configuration names it and the way to it, and nothing is looked up.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -24,11 +27,13 @@ use serde_json::Value;
 use url::Url;
 
 use crate::clock::Clock;
+use crate::config::OwnServer;
 use crate::ids::{Host, ServerName};
-use crate::net::{DnsError, HttpFetcher, SrvRecord};
+use crate::net::{ConnectTo, DnsError, HttpFetcher, SrvRecord};
 
 /// Default federation port.
 pub const DEFAULT_PORT: u16 = 8448;
+const HTTPS_PORT: u16 = 443;
 /// Successful lookups are cached for a day, as the specification recommends.
 pub const CACHE_MS: i64 = 24 * 60 * 60 * 1000;
 /// Results reached after a failed well-known lookup are cached for an hour.
@@ -40,9 +45,8 @@ const MAX_CACHE_ENTRIES: usize = 10_000;
 pub struct Endpoint {
     /// Scheme, host and port. The host is the name TLS and Host use.
     pub base: Url,
-    /// Addresses of an SRV target, to connect to instead of resolving the
-    /// base URL's host.
-    pub connect_to: Option<Vec<IpAddr>>,
+    /// Where to connect to instead of resolving the base URL's host.
+    pub connect_to: Option<ConnectTo>,
 }
 
 impl Endpoint {
@@ -91,6 +95,7 @@ pub struct Discovery {
     fetcher: HttpFetcher,
     well_known: Arc<dyn WellKnown>,
     static_hosts: BTreeMap<String, Url>,
+    own_server: Option<OwnServer>,
     clock: Arc<dyn Clock>,
     cache: Mutex<HashMap<String, (Endpoint, i64)>>,
 }
@@ -106,9 +111,15 @@ impl Discovery {
             fetcher,
             well_known,
             static_hosts,
+            own_server: None,
             clock,
             cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The same with a server on the same machine, reached as the configuration says.
+    pub fn with_own_server(self, own_server: Option<OwnServer>) -> Self {
+        Discovery { own_server, ..self }
     }
 
     pub fn fetcher(&self) -> &HttpFetcher {
@@ -122,6 +133,9 @@ impl Discovery {
                 base: base.clone(),
                 connect_to: None,
             });
+        }
+        if let Some(own) = self.own_server.as_ref().filter(|o| o.name == server_name) {
+            return self.own_endpoint(own).await;
         }
         let now = self.clock.now_ms();
         if let Some((endpoint, expires)) = self.cache_get(server_name)
@@ -157,6 +171,25 @@ impl Discovery {
         Ok(endpoint)
     }
 
+    /// Port 443 of the server on the same machine: what its installer puts everything
+    /// on, and what its `.well-known` file names.
+    async fn own_endpoint(&self, own: &OwnServer) -> Result<Endpoint, DiscoveryError> {
+        let ips = match ServerName::parse(&own.via).map(|via| via.host) {
+            Some(Host::Ip(ip)) => vec![ip],
+            Some(Host::Dns(host)) => match self.fetcher.dns().lookup_ip(&host).await {
+                Ok(ips) => ips,
+                Err(DnsError::NotFound) => {
+                    return Err(DiscoveryError::Dns(format!("no address for {host}")));
+                }
+                Err(DnsError::Failed(e)) => return Err(DiscoveryError::Dns(e)),
+            },
+            None => return Err(DiscoveryError::InvalidName),
+        };
+        let mut endpoint = host_endpoint(&own.name, HTTPS_PORT)?;
+        endpoint.connect_to = Some(ConnectTo::Configured(ips));
+        Ok(endpoint)
+    }
+
     async fn srv_or_default(&self, host: &str) -> Result<Endpoint, DiscoveryError> {
         for prefix in ["_matrix-fed._tcp", "_matrix._tcp"] {
             let name = format!("{prefix}.{host}");
@@ -169,7 +202,7 @@ impl Discovery {
                             Err(DnsError::Failed(e)) => return Err(DiscoveryError::Dns(e)),
                         };
                         let mut endpoint = host_endpoint(host, best.port)?;
-                        endpoint.connect_to = Some(ips);
+                        endpoint.connect_to = Some(ConnectTo::Found(ips));
                         return Ok(endpoint);
                     }
                 }
@@ -312,7 +345,7 @@ mod tests {
         assert_eq!(b.base.as_str(), "https://matrix.example.org:8449/");
         assert_eq!(
             b.connect_to,
-            Some(vec!["93.184.216.34".parse().expect("ip")])
+            Some(ConnectTo::Found(vec!["93.184.216.34".parse().expect("ip")]))
         );
         assert_eq!(
             d.resolve("c.example.org").await.expect("c").base.as_str(),
@@ -353,7 +386,7 @@ mod tests {
         assert_eq!(e.base.as_str(), "https://example.com:2/");
         assert_eq!(
             e.connect_to,
-            Some(vec!["93.184.216.35".parse().expect("ip")])
+            Some(ConnectTo::Found(vec!["93.184.216.35".parse().expect("ip")]))
         );
         assert_eq!(
             d.resolve("legacy.example.com")
@@ -380,6 +413,44 @@ mod tests {
             "https://bad.example.com:8448/"
         );
         assert!(d.resolve("not a name").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_server_on_the_same_machine() {
+        let gateway: IpAddr = "172.17.0.1".parse().expect("ip");
+        let mut dns = StaticDns::default();
+        dns.hosts
+            .insert("host.docker.internal".into(), vec![gateway]);
+        // What everybody else sees of it does not matter here.
+        let d = discovery(dns, &[("usir.example", "elsewhere.example:8448")]);
+        let own = |via: &str| {
+            Some(OwnServer {
+                name: "usir.example".into(),
+                via: via.into(),
+            })
+        };
+        let d = d.with_own_server(own("host.docker.internal"));
+        let e = d.resolve("usir.example").await.expect("own server");
+        assert_eq!(e.base.as_str(), "https://usir.example/");
+        assert_eq!(e.connect_to, Some(ConnectTo::Configured(vec![gateway])));
+        // Only this name: with a port it is another server, and so are those below it.
+        for other in ["usir.example:443", "a.usir.example", "host.docker.internal"] {
+            let e = d.resolve(other).await.expect(other);
+            assert_eq!(e.connect_to, None, "{other}");
+        }
+
+        let d = d.with_own_server(own("[fd00::1]"));
+        let e = d.resolve("usir.example").await.expect("an address");
+        assert_eq!(
+            e.connect_to,
+            Some(ConnectTo::Configured(vec!["fd00::1".parse().expect("ip")]))
+        );
+        let d = d.with_own_server(own("gone.example"));
+        let e = d.resolve("usir.example").await.expect_err("no such name");
+        assert_eq!(
+            e.to_string(),
+            "DNS lookup failed: no address for gone.example"
+        );
     }
 
     #[tokio::test]
