@@ -34,7 +34,9 @@
 2. 由 `governance` 子包在 `/admin/` 提供网页（`usir_synapse/governance/console.py`），只在配置了 `governance: {admin_ui_dir: <目录>}` 时提供，不配就是 404：
    - 启动时把目录里的文件读进内存，只认构建会产生的文件类型，跳过隐藏文件和符号链接，单个文件不超过 5 MiB、合计不超过 20 MiB。没有 `index.html` 就启动失败，提示先构建。
    - `/admin/` 和 `/admin/` 下其他不是文件的路径都答 `index.html`；`assets/` 下找不到的文件答 404；`/admin` 用 308 转到 `/admin/`。
-   - 每个应答都带安全头：`Content-Security-Policy`（`default-src 'none'`，脚本、样式、字体、连接、清单只许本站，图片另许 `data:` 和网页自己内存里的 `blob:`，声音和视频只许 `blob:`（第 7 条），官方服务器的连接另许目录的来源（第 6 条），`base-uri`、`form-action` 是 `'none'`，`frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy` 和 `Cross-Origin-Resource-Policy` 都是 `same-origin`，还有关掉摄像头、麦克风、定位和支付的 `Permissions-Policy`。
+   - 每个应答都带安全头：`Content-Security-Policy`（`default-src 'none'`，脚本、样式、字体、连接、清单只许本站，图片另许 `data:` 和网页自己内存里的 `blob:`，声音和视频只许 `blob:`（第 7 条），官方服务器的连接另许目录的来源（第 6 条），`base-uri`、`form-action` 是 `'none'`，`frame-ancestors 'none'`，`require-trusted-types-for 'script'` 和 `trusted-types 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy` 和 `Cross-Origin-Resource-Policy` 都是 `same-origin`，还有关掉摄像头、麦克风、定位和支付的 `Permissions-Policy`。
+   - 策略的最后两项（Trusted Types，2026-12-23 加）让浏览器拒绝 `innerHTML` 这一类把文字当网页的写法。页面上有很多别人写的文字，代码里本来就没有这种写法，以后哪个改动或者依赖带进来了，也不起作用。
+   - 服务器的 `public_baseurl` 是 https 时，每个应答另带 `Strict-Transport-Security: max-age=31536000`（2026-12-23 加）：打开过后台的浏览器一年内对这个名字只用 HTTPS，证书不对时也不让人点过去。不带 `includeSubDomains`，这个名字下面的别的名字不受影响；同一个名字的别的端口也只能用 HTTPS 了，官网的自建服务器一页写明这一点。
    - `index.html` 不缓存（`no-store`），`assets/` 下的文件缓存一年（`immutable`），其余 `no-cache`。
 3. 登录的顺序：网页读到 `#link=` 后先用 `history.replaceState` 去掉它，不论格式对不对；格式不对的不发请求，直接提示链接无效。格式对的交给 `POST /session`，然后读 `GET /session` 显示操作人和到期时间。Cookie 是 HttpOnly，网页拿不到任何凭据，也不往 `localStorage` 写东西。会话到期时网页自己切回登录提示，任何接口答 401 时也一样。
 4. 构建和部署：
@@ -52,6 +54,7 @@
    - 详情（`GET /reports/{id}`）只有核对结果。内容要运营者点“查看证据内容”、读过“会记进治理日志”的说明并确认以后才取（`POST .../decrypt`），模块记下时间和操作人。
    - 取到的内容只放在这一条举报的页面状态里，收起详情就丢掉；再看要再取一次，也再记一次。
    - 举报人的说明、消息的正文和完整内容都按文本显示：正文是引用，完整内容是 JSON 文本。不渲染 `formatted_body` 这类 HTML。
+   - 夹在页面自己的话中间的外来文字（2026-12-23 加，`web/admin/src/foreign.tsx`）：发送人、消息类型和地址，社群的名称、标签和简介，文件名。每一段都在自己的元素里，影响不到后面的话的方向；看不见的字符和改变方向的字符写成编号，例如 `[U+202E]`，完整内容的 JSON 里写成 `\u202e`。账号、类型和地址只该有 ASCII 的可见字符，别的都写成编号，长得像的字母也就冒充不了另一个账号。写表情和一些文字要用的连接符、变体选择符照常显示。
    - 消息里的图片、语音和文件（R10-05，2026-12-23 加，原来只看得到地址）：
      - 证据下面列出消息指着的每个文件，缩略图和编辑后的也算；一条消息两种写法都写了（加密的 `file` 和不加密的 `url`）就两个都列。读得至少和 App 一样宽，免得有人发一张大家都看得到、运营者却看不到的图。发送人写的名字、类型和大小标明是他写的。
      - 点了“查看内容”才取（`viewMedia`），每次都记进治理日志，隔离了的也看得到。本服务器没有存的，再点一次才向文件所在的服务器取，页面先说明：那台服务器会知道有人来取；没有加密的文件，它给的是不是当初那个，核对不了。
@@ -106,4 +109,4 @@ Node 26 而不是 22：26 在 2026 年 10 月成为长期支持版，支持到 2
 - WP10：`web/admin` 和 `console.py` 归本工作包。举报、账号、社群、文件和屏蔽名单几页已经按 `admin-governance.yaml` 做好（第 7、8 条），文件的字节由 `usir_synapse/governance/files.py` 从 Synapse 的媒体库里读，概况、邀请码和可调数值几页按 WP1 的 `admin-auth.yaml` 做好（第 9 条），公告页和治理日志页按 `admin-governance.yaml` 做好（第 10、11 条）。浏览器里的检查在 `tests/e2e/wp10/browser/`：登录流程 `console.mjs`、目录的几页 `directory.mjs`、治理的几页 `governance.mjs`、自建服务器的几页和公告页 `settings.mjs`。
 - WP0：`web.yml` 读 `.nvmrc`，跑上面五个脚本；开发环境加 `admin-ui` 服务和命名卷，`compose.build-ca.yaml` 扩到它；冒烟测试经入口代理取 `/admin/`，核对 200、`text/html` 和安全头；`web/admin/` 改动时也触发 server 流水线；开发环境的模块经内部网络到达目录，所以两台服务器要配上 `directory_console_url`，写目录在本机的地址。ADR 索引的 0007 一行由 WP0 换成正式的一行。
 - WP1：`install.sh` 和 Synapse 镜像带上网页，`server.yaml` 配 `admin_ui_dir`。后台会话的限速说明由 WP1 改成如实的说法：标准入口下 `/_usir/admin/v1/session` 不带客户端地址，所有被拒的尝试共用一个限额；正确的链接从不限速，令牌也猜不出来。
-- 风险：安装要构建网页，多了 Node 镜像的下载和一次构建；发布流水线出预构建镜像以后就没有了。模块启动时读文件，换了网页要重启 Synapse，网页和模块一起发布，所以没有影响。内容安全策略不许内联脚本，Vite 的配置已经关掉内联资源和预加载的内联补丁，以后加依赖时要注意。
+- 风险：安装要构建网页，多了 Node 镜像的下载和一次构建；发布流水线出预构建镜像以后就没有了。模块启动时读文件，换了网页要重启 Synapse，网页和模块一起发布，所以没有影响。内容安全策略不许内联脚本，也不许把文字当网页写进去，Vite 的配置已经关掉内联资源和预加载的内联补丁，以后加依赖时要注意。

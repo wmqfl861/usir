@@ -115,6 +115,8 @@ If the console says that a link is invalid or already used, although it is less 
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
 
+A browser that has opened the console uses only HTTPS for this server name for a year, on every port. If the machine also has pages that work over plain HTTP only, open those under another domain name or by the IP address.
+
 ### Sign-ups and invite codes {#invites}
 
 A self-hosted server is not open for sign-up by default: new users need an invite code. Invite codes are issued and revoked on the console's invite code page, or on the command line:

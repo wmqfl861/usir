@@ -260,6 +260,22 @@ describe("the communities the directory knows", () => {
     expect(root.querySelector("img")).toBeNull();
     expect(root.querySelector("b")).toBeNull();
   });
+
+  it("show what a name, a tag or a description hides", async () => {
+    const server = new FakeServer();
+    const base = entry();
+    const card = {
+      ...base.card,
+      name: "赌\u200B博",
+      tags: ["\u202E游桌", "周末"],
+      description: "快\u3164来",
+    };
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items: [{ ...base, card }] });
+    show("directory", server);
+    await shows("赌[U+200B]博");
+    expect(root.querySelector("article .meta")?.textContent).toContain(" · [U+202E]游桌、周末 · ");
+    expect(root.querySelector("article .description")?.textContent).toBe("快[U+3164]来");
+  });
 });
 
 function report(overrides: Partial<DirectoryReport> = {}): DirectoryReport {

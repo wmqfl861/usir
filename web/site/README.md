@@ -111,11 +111,11 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 任何静态文件服务器都行，但要照 `tools/rules.ts` 的规则，`npm run serve` 和测试用的就是它：
 
 - 地址和文件一一对应，见上表。`/u`、`/c`、`/oidc`、`/download` 这些地址直接给出对应的 `.html`，不跳转到带斜杠或带 `.html` 的地址（App 登记的是 `/u`、`/c`、`/oidc` 这三个整段路径）；`/u/`、`/u.html`、`/index` 都是 404。`/en` 和 `/en/` 都给 `en/index.html`。
-- 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
+- 每个响应都带：`Strict-Transport-Security: max-age=31536000`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
 - `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应另外带 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
 - `/android/release.json` 按 `application/json` 给出，带 `Cache-Control: no-cache`，免得 App 拿到旧的清单；安装包按 `application/vnd.android.package-archive` 给出。先传安装包，再换清单，这样谁也不会按新的清单去下载一个还不在的文件。
-- 不设 Cookie。HTTPS 和 HSTS 由前面的 TLS 入口负责。
+- 不设 Cookie。HTTPS 由前面的 TLS 入口负责，80 端口只转到同一个地址的 https。`Strict-Transport-Security` 让来过一次的浏览器一年内只用 HTTPS 打开官网，中途的人没有机会在 80 端口上替它回答；不带 `includeSubDomains`，这个域名下面的别的名字由各自的服务决定。
 
 ## 应用关联文件
 
