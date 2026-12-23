@@ -9,8 +9,8 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
-import '../account/code_reauth_page.dart';
 import '../account/login_texts.dart';
+import '../account/reauth.dart';
 import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import 'l10n/security_localizations.dart';
@@ -56,10 +56,10 @@ class _SetLoginGuardPageState extends State<SetLoginGuardPage> {
     );
     if (!accepted || !mounted) return;
     if (reauth case final reauth?) {
-      final isSet = await openPage<bool>(
+      final isSet = await verifyAgain(
         context,
-        CodeReauthPage(
-          reauth: reauth,
+        reauth: reauth,
+        texts: ReauthTexts(
           heading: texts.securityGuardChangeHeading,
           intro: texts.securityGuardChangeText,
           action: texts.securityGuardChange,
@@ -67,7 +67,7 @@ class _SetLoginGuardPageState extends State<SetLoginGuardPage> {
               _isWeak(error) ? texts.securityGuardWeak : null,
         ),
       );
-      if (isSet != true || !mounted) return;
+      if (!isSet || !mounted) return;
     }
     closePage(context, true);
   }

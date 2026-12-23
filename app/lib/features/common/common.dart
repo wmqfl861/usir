@@ -9,6 +9,7 @@ export 'copy_row.dart';
 export 'error_text.dart';
 export 'fields.dart';
 export 'formats.dart';
+export 'names.dart';
 export 'l10n/common_localizations.dart';
 export 'page_states.dart';
 export 'step_page.dart';

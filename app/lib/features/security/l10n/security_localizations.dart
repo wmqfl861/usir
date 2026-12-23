@@ -380,6 +380,120 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'手机丢了，就靠它登录，找回服务器上还留着的消息。隔一段时间核对一次，看看备份还在不在、对不对。'**
   String get securityIdentityBackupText;
+
+  /// Page with the phones that are logged in to the account, and the row that opens it
+  ///
+  /// In zh, this message translates to:
+  /// **'登录设备'**
+  String get securityDevices;
+
+  /// Heading above the phone that the app runs on, in the list of devices
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机'**
+  String get securityThisPhone;
+
+  /// Heading above the other phones that are logged in to the account
+  ///
+  /// In zh, this message translates to:
+  /// **'其他设备'**
+  String get securityOtherDevices;
+
+  /// Below this phone, when no other one is logged in to the account
+  ///
+  /// In zh, this message translates to:
+  /// **'没有别的设备登录着这个账号。'**
+  String get securityDevicesNone;
+
+  /// Below the other phones that are logged in to the account
+  ///
+  /// In zh, this message translates to:
+  /// **'名字是那台设备登录的时候自己报的，不一定是真的。点一台设备，可以移除它。'**
+  String get securityDevicesNote;
+
+  /// In place of the name of a device that has none
+  ///
+  /// In zh, this message translates to:
+  /// **'没有名字的设备'**
+  String get securityDeviceNoName;
+
+  /// Below the name of a new phone that is logging in to the account right now
+  ///
+  /// In zh, this message translates to:
+  /// **'正在登录这个账号'**
+  String get securityDeviceTakingOver;
+
+  /// Below the name of a device: when the server last heard from it
+  ///
+  /// In zh, this message translates to:
+  /// **'最近在线：{time}'**
+  String securityDeviceSeen(String time);
+
+  /// Label of the time when the server last heard from a device
+  ///
+  /// In zh, this message translates to:
+  /// **'最近在线'**
+  String get securityDeviceSeenTitle;
+
+  /// In place of the time, when the server does not know when a device was online
+  ///
+  /// In zh, this message translates to:
+  /// **'没有记录'**
+  String get securityDeviceNeverSeen;
+
+  /// Label of whether the account has verified a device
+  ///
+  /// In zh, this message translates to:
+  /// **'验证'**
+  String get securityDeviceVerification;
+
+  /// The account has verified this device: it can read encrypted messages
+  ///
+  /// In zh, this message translates to:
+  /// **'验证过'**
+  String get securityDeviceVerified;
+
+  /// The account has not verified this device: a new phone, or that of somebody else
+  ///
+  /// In zh, this message translates to:
+  /// **'没有验证过'**
+  String get securityDeviceUnverified;
+
+  /// About a device that the account has not verified: a new phone of the user, or that of somebody who got into the account. For a key identity (kind is key) that somebody has the key
+  ///
+  /// In zh, this message translates to:
+  /// **'它读不了加密的消息。是你自己正在登录的新手机，就去那台手机上继续。{kind, select, key{不是的话，有人拿到了你的 12 个词或者密钥文件：先移除它，再更换密钥。} other{不是的话，有人登进了你的账号：先移除它，再换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  String securityDeviceWarning(String kind);
+
+  /// Heading and button: log another device out of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'移除这台设备'**
+  String get securityDeviceRemove;
+
+  /// What removing a device does, and what it does not. On the phone of a key identity (kind is key) the key stays, too
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{它会马上退出这个账号。它上面的聊天记录和密钥还留在它那里：拿着它的人看得到记录，也能用密钥再登录。手机丢了或者被人拿走了，移除之后还要更换密钥。} other{它会马上退出这个账号。它上面已经有的聊天记录还留在它那里，拿着它的人照样看得到。}}'**
+  String securityDeviceRemoveText(String kind);
+
+  /// Button: remove the device now
+  ///
+  /// In zh, this message translates to:
+  /// **'移除'**
+  String get securityDeviceRemoveGo;
+
+  /// Shown for a moment after a device was removed
+  ///
+  /// In zh, this message translates to:
+  /// **'设备已经移除'**
+  String get securityDeviceRemoved;
+
+  /// The device that the user wants to remove is not logged in any more
+  ///
+  /// In zh, this message translates to:
+  /// **'这台设备已经不在这个账号里了。'**
+  String get securityDeviceGone;
 }
 
 class _SecurityLocalizationsDelegate

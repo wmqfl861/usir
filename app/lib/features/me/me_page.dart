@@ -13,6 +13,7 @@ import '../common/common.dart';
 import '../messages/l10n/messages_localizations.dart';
 import '../security/account_and_backup_page.dart';
 import '../security/app_lock_switch.dart';
+import '../security/devices_page.dart';
 import '../security/l10n/security_localizations.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
@@ -52,6 +53,13 @@ class MePage extends StatelessWidget {
                 onTap: () => openPage<void>(context, const OwnCodePage()),
               ),
               _AccountRow(readOnly: readOnly),
+              if (!readOnly)
+                SectionRow(
+                  key: const Key('me.devices'),
+                  leading: const Icon(Icons.devices_outlined),
+                  title: SecurityLocalizations.of(context).securityDevices,
+                  onTap: () => openPage<void>(context, const DevicesPage()),
+                ),
             ],
           ),
           CoreValue(

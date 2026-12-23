@@ -47,7 +47,7 @@ MockUsirApp demoCore() => MockUsirApp(
   communities: demoCommunitiesApi(),
   directory: demoDirectoryApi(),
   settings: demoSettingsApi(),
-  security: MockSecurityApi(contacts: demoContacts()),
+  security: MockSecurityApi(contacts: demoContacts(), devices: demoDevices()),
 );
 
 /// A notice of every kind, the latest first.
