@@ -187,12 +187,12 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String reportsSeesServer(String server, String own) {
-    return '$server. Can only see that it comes from $own.';
+    return '$server. Can only see that it comes from $own. If few people use that server, they can guess that it was you.';
   }
 
   @override
   String reportsProjectText(String own) {
-    return 'The community is listed in the public directory, and the project can take it off. Can only see that it comes from $own.';
+    return 'The community is listed in the public directory, and the project can take it off. Can only see that it comes from $own. If few people use that server, they can guess that it was you.';
   }
 
   @override

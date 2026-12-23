@@ -399,16 +399,16 @@ abstract class ReportsLocalizations {
   /// **'U社 的项目方'**
   String get reportsProject;
 
-  /// Below reportsCommunityOperator: that operator does not learn who reported.
+  /// Below reportsCommunityOperator: that operator is not told who reported, but sees the members of the community, and with them who has an account on the other server.
   ///
   /// In zh, this message translates to:
-  /// **'{server}。只看得到举报来自 {own}。'**
+  /// **'{server}。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。'**
   String reportsSeesServer(String server, String own);
 
-  /// Below reportsProject.
+  /// Below reportsProject. What the project learns is as in reportsSeesServer.
   ///
   /// In zh, this message translates to:
-  /// **'这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。'**
+  /// **'这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。'**
   String reportsProjectText(String own);
 
   /// Switch on the page that reports a community: whether the operator of its server gets the report, too.

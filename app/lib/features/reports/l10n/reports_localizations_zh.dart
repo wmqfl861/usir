@@ -176,12 +176,12 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String reportsSeesServer(String server, String own) {
-    return '$server。只看得到举报来自 $own。';
+    return '$server。只看得到举报来自 $own。那里没有几个人的话，猜得出是你。';
   }
 
   @override
   String reportsProjectText(String own) {
-    return '这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 $own。';
+    return '这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 $own。那里没有几个人的话，猜得出是你。';
   }
 
   @override

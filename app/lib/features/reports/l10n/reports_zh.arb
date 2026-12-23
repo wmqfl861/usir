@@ -236,9 +236,9 @@
   "@reportsProject": {
     "description": "Somebody who gets a report: those who run the public directory of communities."
   },
-  "reportsSeesServer": "{server}。只看得到举报来自 {own}。",
+  "reportsSeesServer": "{server}。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。",
   "@reportsSeesServer": {
-    "description": "Below reportsCommunityOperator: that operator does not learn who reported.",
+    "description": "Below reportsCommunityOperator: that operator is not told who reported, but sees the members of the community, and with them who has an account on the other server.",
     "placeholders": {
       "server": {
         "type": "String",
@@ -250,9 +250,9 @@
       }
     }
   },
-  "reportsProjectText": "这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。",
+  "reportsProjectText": "这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 {own}。那里没有几个人的话，猜得出是你。",
   "@reportsProjectText": {
-    "description": "Below reportsProject.",
+    "description": "Below reportsProject. What the project learns is as in reportsSeesServer.",
     "placeholders": {
       "own": {
         "type": "String",
