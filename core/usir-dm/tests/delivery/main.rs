@@ -260,7 +260,10 @@ fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: 
             }
             let arrived = world.arrival_paths(y, id);
             let used = world.traffic.paths.get(id).cloned().unwrap_or_default();
-            prop_assert!(!arrived.is_empty(), "message {} has no path record", id);
+            // The peer may only know that it was taken back, which this phone
+            // forgot when it moved to an older backup.
+            let taken_back = timelines[y].iter().any(|m| m.id == *id && m.recalled_by().is_some());
+            prop_assert!(taken_back || !arrived.is_empty(), "message {} has no path record", id);
             prop_assert!(
                 arrived.is_subset(&used),
                 "message {} arrived on {:?}, sent on {:?}",
@@ -537,6 +540,29 @@ fn a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one() {
     ];
     check(NOBODY, true, [0, 0], 3, &ops).unwrap();
     check(NOBODY, false, [0, 0], 3, &ops).unwrap();
+}
+
+/// Found by the properties: phone 1 loses the message and hears only that it
+/// was taken back; then phone 0 moves to a backup from before that. It shows
+/// the message again, and phone 1 the recall, with no way on which the
+/// message came.
+#[test]
+fn the_peer_keeps_a_recall_that_an_older_backup_does_not_know() {
+    use Op::*;
+    let ops = [
+        Send(0),
+        Settle(false),
+        Backup(0),
+        Restore(1, true),
+        Recall(0, 0, false),
+        Settle(false),
+        Restore(0, true),
+    ];
+    for channel in [true, false] {
+        let world = check_world(NOBODY, channel, [0, 0], 0, &ops).unwrap();
+        let recalled = [0, 1].map(|i| world.timeline(i)[0].recalled_by());
+        assert_eq!(recalled, [None, Some(RecalledBy::Sender)]);
+    }
 }
 
 /// Found by the properties: the peer's summary arrives on a new channel

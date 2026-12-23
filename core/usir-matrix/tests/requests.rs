@@ -666,6 +666,50 @@ fn a_repeated_deletion_is_the_same_one() {
     });
 }
 
+/// Every nudge is one of its own: with the same name, the server would take it
+/// for the one before. It goes out in the clear, without a key rule. One that
+/// found no connection was not sent.
+#[test]
+fn every_nudge_is_another_one() {
+    usir_testkit::block_on(async {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&asked);
+        let answers = move |request: &str| {
+            if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
+            } else if request.contains("/send/") {
+                requests.lock().expect("requests").push(request.to_owned());
+                (200, r#"{"event_id":"$nudge"}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let mut server = TestServer::new(Arc::new(answers), "/send/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = RoomId::new("!room:example.org");
+        client.join(&room).await.expect("join the room");
+        for _ in 0..2 {
+            assert_eq!(client.nudge(&room).await, Ok(()));
+        }
+        {
+            let asked = asked.lock().expect("requests");
+            let [first, second] = asked.as_slice() else {
+                panic!("two requests expected: {asked:?}");
+            };
+            assert!(first.contains("/send/org.usir.dm.nudge/"), "{first}");
+            assert_ne!(first, second);
+        }
+        server.stop();
+        let refused = client.nudge(&room).await.expect_err("nobody listens");
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Network, codes::NOT_SENT)
+        );
+        assert_eq!(server.requests(), 2);
+    });
+}
+
 /// The request the self-check of an app build makes to check HTTPS on the
 /// device. An error says what is wrong, also from below the SDK.
 #[tokio::test]
