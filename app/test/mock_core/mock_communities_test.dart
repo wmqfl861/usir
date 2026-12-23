@@ -21,10 +21,10 @@ Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
       .having((e) => e.kind, 'kind', kind),
 );
 
-/// Fails with a [UsirError] of [code], whatever its kind: for codes whose
-/// kind is open.
-Matcher _throwsCode(String code) =>
-    throwsA(isA<UsirError>().having((e) => e.code, 'code', code));
+final _isDissolved = _throwsUsir(
+  'USIR_COMMUNITY_DISSOLVED',
+  ErrorKind.notFound,
+);
 
 CommunityView _view(
   String id,
@@ -60,11 +60,15 @@ CommunityView _view(
   hints: const [],
 );
 
+/// The picture of the communities of [_preview].
+const _picture = 'mxc://hs2.usir.test/picture';
+
 CommunityPreview _preview(String id, String name, JoinMode mode) =>
     CommunityPreview(
       communityId: id,
       serverName: 'hs2.usir.test',
       name: name,
+      avatar: _picture,
       memberCount: 42,
       maxMembers: 5000,
       joinMode: mode,
@@ -170,7 +174,7 @@ void main() {
       api.createCommunity(
         community: const NewCommunity(name: '第二个', joinMode: JoinMode.open),
       ),
-      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+      throwsA(MockCommunityErrors.overLimit('owned_communities', 1)),
     );
 
     final community = await api.openCommunity(communityId: id);
@@ -237,7 +241,7 @@ void main() {
       api.createCommunity(
         community: const NewCommunity(name: '第三个', joinMode: JoinMode.open),
       ),
-      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+      throwsA(MockCommunityErrors.overLimit('owned_communities', 1)),
     );
   });
 
@@ -257,10 +261,7 @@ void main() {
       _throwsUsir('USIR_COMMUNITY_REMOTE_UNREACHABLE', ErrorKind.unavailable),
     );
     // The code only: its kind is open (communities.rs).
-    await expectLater(
-      api.previewCommunity(communityId: 'gone'),
-      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
-    );
+    await expectLater(api.previewCommunity(communityId: 'gone'), _isDissolved);
     await expectLater(
       api.previewCommunity(communityId: 'nope'),
       _throwsUsir('USIR_COMMUNITY_NOT_FOUND', ErrorKind.notFound),
@@ -323,6 +324,17 @@ void main() {
       expect([upload, post].where(actions.contains), allowed);
       expect(actions, contains(CommunityAction.leave));
     }
+  });
+
+  test('a nickname is back after leaving and joining again', () async {
+    final community = MockCommunity(
+      _view('o', 'O', const CommunityState.member()),
+    );
+    final api = MockCommunitiesApi(communities: [community]);
+    await community.setNickname(nickname: '小雨');
+    await api.leaveCommunity(communityId: 'o');
+    await api.joinCommunity(communityId: 'o');
+    expect(community.current.nickname, '小雨');
   });
 
   test('joining an open community, and again', () async {
@@ -620,6 +632,7 @@ void main() {
       expect(view.state, const CommunityState.invited());
       expect((view.name, view.joinMode), ('登山', JoinMode.approval));
       expect(view.serverName, 'hs2.usir.test');
+      expect(view.avatar, isNull);
       expect(view.sinceMs, isNull);
       expect(view.channels, isEmpty);
       expect(view.actions, isEmpty);
@@ -647,14 +660,20 @@ void main() {
     await subscription.cancel();
   });
 
-  test('accepting an invitation brings the channels', () async {
+  test('accepting an invitation brings the channels and the picture', () async {
     final api = MockCommunitiesApi(
       previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
     );
+    // Whoever applied saw the picture before; an invitation gives none.
+    await api.applyToCommunity(communityId: 'hike');
+    expect(api.communities.single.avatar, _picture);
+    await api.leaveCommunity(communityId: 'hike');
     api.receiveInvitation('hike');
+    expect(api.communities.single.avatar, isNull);
     await api.joinCommunity(communityId: 'hike');
     final view = api.communities.single;
     expect(view.state, const CommunityState.member());
+    expect(view.avatar, _picture);
     expect(view.channels, hasLength(3));
     for (final channel in view.channels) {
       expect(channel.access, isA<ChannelAccess_Joined>());
@@ -671,15 +690,20 @@ void main() {
     expect(community.current.sinceMs, isNotNull);
     community.current = MockCommunity.copyView(
       community.current,
+      avatar: () => _picture,
       reason: () => '名额满了',
     );
     api.receiveInvitation('a');
     final view = api.communities.single;
     expect(view.state, const CommunityState.invited());
     expect((view.sinceMs, view.reason), (null, null));
+    expect(view.avatar, _picture);
     await api.leaveCommunity(communityId: 'a');
     expect(api.communities.single.state, const CommunityState.left());
     expect(api.communities.single.channels, hasLength(1));
+    api.receiveInvitation('a');
+    await api.joinCommunity(communityId: 'a');
+    expect(api.communities.single.avatar, _picture);
   });
 
   test('a dissolved community stays in the list as it was', () async {
@@ -687,14 +711,8 @@ void main() {
       _view('old', '旧社群', const CommunityState.dissolved(atMs: 1000)),
     );
     final api = MockCommunitiesApi(communities: [dissolved]);
-    await expectLater(
-      api.joinCommunity(communityId: 'old'),
-      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
-    );
-    await expectLater(
-      api.previewCommunity(communityId: 'old'),
-      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
-    );
+    await expectLater(api.joinCommunity(communityId: 'old'), _isDissolved);
+    await expectLater(api.previewCommunity(communityId: 'old'), _isDissolved);
     await api.leaveCommunity(communityId: 'old');
     expect(() => api.receiveInvitation('old'), throwsStateError);
     expect(

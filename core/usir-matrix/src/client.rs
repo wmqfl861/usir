@@ -26,7 +26,7 @@ use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
-use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events};
+use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events, send_state_event};
 use matrix_sdk::ruma::events::room::encryption::{
     PossiblyRedactedRoomEncryptionEventContent, RoomEncryptionEventContent,
 };
@@ -63,8 +63,8 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable,
-    codes as matrix_codes, target_account,
+    RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport,
+    check_encryptable, codes as matrix_codes, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes,
@@ -1589,6 +1589,46 @@ impl MatrixGateway for MatrixClient {
             .send(request)
             .await
             .map_err(|e| http_error("write account data", &e))?;
+        Ok(())
+    }
+
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        const STEP: &str = "set the profile in a room";
+        let own_user = self.own_user()?;
+        let room_id = parse_room(room)?;
+        // Asked of the server: this device may not have heard yet that the
+        // account is out, and what is written here is a join then.
+        let member = get_state_event_for_key::v3::Request::new(
+            room_id.clone(),
+            StateEventType::RoomMember,
+            own_user.to_string(),
+        );
+        let member = self.client.send(member).await.map_err(|e| http_error(STEP, &e))?;
+        let member: Value = member
+            .into_content()
+            .deserialize_as_unchecked()
+            .map_err(|_| UsirError::internal(format!("{STEP}: the server sent a member event that cannot be read")))?;
+        if member["membership"] != "join" {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::M_FORBIDDEN,
+                format!("{STEP}: the account is not in it"),
+            ));
+        }
+        // Synapse fills in what is missing from the global profile.
+        let mut content = json!({ "membership": "join" });
+        if let Some(name) = &profile.displayname {
+            content["displayname"] = json!(name);
+        }
+        if let Some(picture) = &profile.avatar_url {
+            content["avatar_url"] = json!(picture);
+        }
+        let content = Raw::new(&content)
+            .map_err(|e| UsirError::invalid_input(format!("{STEP}: {e}")))?
+            .cast_unchecked();
+        let request =
+            send_state_event::v3::Request::new_raw(room_id, StateEventType::RoomMember, own_user.to_string(), content);
+        self.client.send(request).await.map_err(|e| http_error(STEP, &e))?;
         Ok(())
     }
 

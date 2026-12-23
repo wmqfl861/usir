@@ -139,6 +139,36 @@ abstract class Community implements RustOpaqueInterface {
   /// offered.
   Future<void> removeMember({required String userId, String? reason});
 
+  /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
+  /// of any channel does. Fails with `USIR_CLIENT_UNSUPPORTED` in an
+  /// encrypted community, where there is no such choice, and with
+  /// `M_FORBIDDEN` for somebody who is not a member.
+  Future<void> setMentionAlerts({required bool enabled});
+
+  /// Turns the notifications of the community off or on. It is one setting
+  /// for all its channels, the same that [`Conversation::set_muted`] of any
+  /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
+  /// member.
+  Future<void> setMuted({required bool muted});
+
+  /// Gives the user a nickname in this community, 1 to 64 characters, or
+  /// takes it away for `None`: they then show with the name of their
+  /// global profile again. That profile and the other communities stay as
+  /// they are.
+  ///
+  /// Returns once the server keeps it, with the account: the other devices
+  /// of the account know it as well, and it is back when the user leaves
+  /// the community and returns. The view and the member list have it by
+  /// then, unless the network failed in between; the channels follow
+  /// within seconds, one after the other. When the user changes the name
+  /// in the global profile or gets into a channel, that name shows there
+  /// first, for some seconds.
+  ///
+  /// Fails with `USIR_CLIENT_INVALID_INPUT` for a nickname that is blank
+  /// or too long, and with `M_FORBIDDEN` for somebody who is not a member;
+  /// see [`CommunityAction::SetCommunityProfile`].
+  Future<void> setNickname({String? nickname});
+
   /// Lifts a ban: the account may join, apply or be invited again. For
   /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
   /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
@@ -488,7 +518,8 @@ enum CommunityAction {
   /// Post in chat channels.
   postInChat,
 
-  /// Set one's nickname and picture in this community.
+  /// Set one's nickname in this community ([`Community::set_nickname`]),
+  /// and later one's picture.
   setCommunityProfile,
 
   /// Report a member or a message to the owner and admins.
@@ -858,8 +889,10 @@ sealed class CommunityState with _$CommunityState {
 /// in, the server name, the name, the picture, the description and the
 /// settings are what came along with that. Nobody signed it: the servers it
 /// passed through, among them that of whoever sent the invitation, can have
-/// made it up. The app says so where the user decides about an invitation.
-/// Once the user is in, the community itself says what it is.
+/// made it up. The app says so where the user decides about an invitation,
+/// and gets no picture with one: the server that has it would learn that
+/// somebody looks at it. Once the user is in, the community itself says
+/// what it is.
 class CommunityView {
   /// The community; opaque, stable.
   final String communityId;
@@ -870,7 +903,8 @@ class CommunityView {
   /// Its name.
   final String name;
 
-  /// Its picture, an `mxc://` URI.
+  /// Its picture, an `mxc://` URI; `None` without one, and for a community
+  /// that the user is invited to and was never in.
   final String? avatar;
 
   /// Its description.
@@ -894,6 +928,11 @@ class CommunityView {
   /// The current user's role.
   final CommunityRole role;
 
+  /// The nickname the current user set for this community, which its
+  /// members see instead of the name in the user's global profile; `None`
+  /// without one, and until the device knows.
+  final String? nickname;
+
   /// How people join; `None` until the settings are known.
   final JoinMode? joinMode;
 
@@ -905,6 +944,10 @@ class CommunityView {
 
   /// Unread messages over the channels the user is in.
   final int unread;
+
+  /// The notifications of the community, all its channels together; `None`
+  /// for somebody who is not a member.
+  final MuteState? mute;
 
   /// What the user may do now; empty unless a member.
   final List<CommunityAction> actions;
@@ -925,10 +968,12 @@ class CommunityView {
     this.sinceMs,
     this.reason,
     required this.role,
+    this.nickname,
     this.joinMode,
     this.settings,
     required this.channels,
     required this.unread,
+    this.mute,
     required this.actions,
     required this.applications,
     required this.hints,
@@ -945,10 +990,12 @@ class CommunityView {
       sinceMs.hashCode ^
       reason.hashCode ^
       role.hashCode ^
+      nickname.hashCode ^
       joinMode.hashCode ^
       settings.hashCode ^
       channels.hashCode ^
       unread.hashCode ^
+      mute.hashCode ^
       actions.hashCode ^
       applications.hashCode ^
       hints.hashCode;
@@ -967,10 +1014,12 @@ class CommunityView {
           sinceMs == other.sinceMs &&
           reason == other.reason &&
           role == other.role &&
+          nickname == other.nickname &&
           joinMode == other.joinMode &&
           settings == other.settings &&
           channels == other.channels &&
           unread == other.unread &&
+          mute == other.mute &&
           actions == other.actions &&
           applications == other.applications &&
           hints == other.hints;

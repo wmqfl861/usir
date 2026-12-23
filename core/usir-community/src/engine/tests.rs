@@ -43,6 +43,7 @@ use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 mod identity;
 mod manage;
 mod outside;
+mod profile;
 
 const SERVER: &str = "hs1.usir.test";
 const ELSEWHERE: &str = "hs2.usir.test";
@@ -635,6 +636,15 @@ struct Knobs {
     creator: Arc<std::sync::Mutex<Option<UserId>>>,
     /// The same for single rooms.
     creator_of: Arc<std::sync::Mutex<BTreeMap<RoomId, UserId>>>,
+    /// Names set in rooms that go through before the device loses the
+    /// network for them, counting down; `u32::MAX`: it keeps it.
+    names_until_offline: Arc<AtomicU32>,
+    /// The device has no network for account data.
+    account_data_offline: Arc<AtomicBool>,
+    /// Rooms in which the device tried to set a name, in order.
+    names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
+    /// Requests for account data.
+    account_data_read: Arc<AtomicU32>,
 }
 
 impl Default for Knobs {
@@ -662,6 +672,10 @@ impl Default for Knobs {
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
             creator_of: Arc::default(),
+            names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
+            account_data_offline: Arc::default(),
+            names_set: Arc::default(),
+            account_data_read: Arc::default(),
         }
     }
 }
@@ -744,6 +758,13 @@ impl Flaky {
                 "USIR_COMMUNITY_LIMIT_EXCEEDED",
                 "HTTP 403",
             ));
+        }
+        Ok(())
+    }
+
+    fn account_data(&self) -> usir_types::Result<()> {
+        if self.knobs.account_data_offline.load(Ordering::SeqCst) {
+            return Err(usir_types::UsirError::network("account data: connection reset"));
         }
         Ok(())
     }
@@ -927,10 +948,22 @@ impl MatrixGateway for Flaky {
         self.inner.send_to_device(event_type, targets, signed_by, content).await
     }
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Option<Value>> {
+        self.knobs.account_data_read.fetch_add(1, Ordering::SeqCst);
+        self.account_data()?;
         self.inner.room_account_data(room, event_type).await
     }
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<()> {
+        self.account_data()?;
         self.inner.set_room_account_data(room, event_type, content).await
+    }
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> usir_types::Result<()> {
+        self.knobs.names_set.lock().unwrap().push(room.clone());
+        let offline = self.knobs.names_until_offline.load(Ordering::SeqCst) != u32::MAX
+            && !count_down(&self.knobs.names_until_offline);
+        if offline {
+            return Err(usir_types::UsirError::network("set a name: connection reset"));
+        }
+        self.inner.set_own_room_profile(room, profile).await
     }
     async fn profile_field(&self, user: &UserId, field: &str) -> usir_types::Result<Option<Value>> {
         self.inner.profile_field(user, field).await
