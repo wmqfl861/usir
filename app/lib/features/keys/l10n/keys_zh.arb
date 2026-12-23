@@ -364,10 +364,6 @@
   "@keysFileLogInIntro": {
     "description": "Below that heading"
   },
-  "keysFileOpen": "打开",
-  "@keysFileOpen": {
-    "description": "Button: opens the file with the password"
-  },
   "keysFileAccountHeading": "登录这个账号？",
   "@keysFileAccountHeading": {
     "description": "Heading of the page that shows whose account a file is of"

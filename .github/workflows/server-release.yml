@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Puts the package of a new server release on a page of GitHub, and opens an issue
+# for what comes next: two people compare it, the project owner signs
+# (tools/release/README.md, ADR 0022). A release is a new number in release.json.
+#
+# Nothing here is trusted by a server. It takes what is signed, and the key is not
+# on GitHub.
+
+name: server-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/synapse-modules/usir_synapse/release.json
+      # When it is signed, its page is no longer a pre-release.
+      - server/deploy/signed-release.json
+      # Before the project has its keys (server_release_keys) this does nothing.
+      - contracts/constants.yaml
+  # Makes up for a run that failed, and reminds of a release that is not signed.
+  schedule:
+    - cron: "17 2 * * *" # 10:17 China Standard Time
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: server-release
+
+jobs:
+  publish:
+    name: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the page and its tag
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # To find the commit that added the release.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - run: python3 tools/release/server_release.py publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: github.event_name == 'schedule'
+        run: python3 tools/release/server_release.py remind
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  report:
+    name: report
+    needs: publish
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open an issue for the on-call
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='服务器的新版本没有放上 GitHub'
+          titles=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=wp0&per_page=100" --jq '.[].title')
+          if grep -qxF -- "$title" <<<"$titles"; then
+            echo "already open: $title"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues" --jq .html_url -f title="$title" -f "labels[]=wp0" \
+            -f body="工作流 server-release 失败了，加上的那一版还不能签，服务器也就装不到它。每天会再试一次；修好以后在 main 上手动触发也行。运行记录：$RUN_URL"

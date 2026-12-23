@@ -307,9 +307,6 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'Choose the key file that you saved and enter its password. A backup file of a key identity works, too.';
 
   @override
-  String get keysFileOpen => 'Open';
-
-  @override
   String get keysFileAccountHeading => 'Log in to this account?';
 
   @override

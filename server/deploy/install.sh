@@ -105,6 +105,10 @@ usage() {
   --directory-domain NAME 社群目录的域名，比如 directory.example.org，也要解析到这台服务器。给了就在这台服务器
                           上装目录，由它的后台管理，不用再给 --directory-url。别的服务器用 --directory-url 连它
   --directory-admin yes|no  目录不在这台服务器上时，这里的后台也管理 --directory-url 的目录，默认 no
+  --site-domain NAME      官网的域名，比如 www.example.org，也要解析到这台服务器；和服务器名同一个也行。
+                          给了就在这台服务器上装官网
+  --site-google-client-id ID  官网的注销账号页用的 Google 客户端 ID，--google-client-ids 里的一个
+  --site-apple-client-id ID   官网的注销账号页用的 Services ID，--apple-client-ids 里的一个
   --push-domain NAME      推送网关的域名，比如 push.example.org，也要解析到这台服务器。给了就装推送网关
   --push-app-id ID        推送网关给哪个 App 推送，默认 org.usir.app
   --push-fcm-key-file F   谷歌推送的密钥：Firebase 项目的服务账号，下载的 JSON 文件
@@ -115,8 +119,8 @@ usage() {
                           默认是几家公开的，给空的值就用默认的
   --push-contact EMAIL    推送服务找推送网关的运营者用的邮箱，默认 postmaster@<服务器名>
 
---directory-url、--directory-domain、--google-client-ids、--apple-client-ids、--sms-url、--push-domain
-和推送的两个密钥文件，给空的值（""）就去掉以前设置的。
+--directory-url、--directory-domain、--google-client-ids、--apple-client-ids、--sms-url、--push-domain、
+推送的两个密钥文件和官网的三个选项，给空的值（""）就去掉以前设置的。
 EOF
 }
 
@@ -186,6 +190,7 @@ parse_args() {
       --domain | --tls | --public-ip | --invites | --smtp-host | --smtp-port | --smtp-security | \
         --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
         --sms-signature | --directory-url | --directory-domain | --directory-admin | \
+        --site-domain | --site-google-client-id | --site-apple-client-id | \
         --push-domain | --push-app-id | --push-fcm-key-file | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
         --operator-email | --update-check)
@@ -363,6 +368,7 @@ load_settings() {
   load_official_settings
   load_push_settings
   load_directory_settings
+  load_site_settings
 }
 
 email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
@@ -555,6 +561,29 @@ load_directory_settings() {
   fi
 }
 
+# The website (docs/adr/0025-official-website.md), under a name of its own or the
+# server's. On its page for deleting an account people sign in with Google and Apple as
+# these clients, two of those whose tokens this server takes. An empty value given now
+# removes what was set before.
+load_site_settings() {
+  SITE_DOMAIN=$(pick --site-domain USIR_SITE_DOMAIN)
+  SITE_DOMAIN=${SITE_DOMAIN,,}
+  SITE_GOOGLE_CLIENT_ID="" SITE_APPLE_CLIENT_ID=""
+  [ -n "$SITE_DOMAIN" ] || return 0
+  domain_name "$SITE_DOMAIN" && [ "$SITE_DOMAIN" != "$PUSH_DOMAIN" ] &&
+    [ "$SITE_DOMAIN" != "$DIRECTORY_DOMAIN" ] ||
+    die "--site-domain 要是一个域名，和推送网关、社群目录的域名都不同，比如 www.$DOMAIN 或者 $DOMAIN：$SITE_DOMAIN" 2
+  SITE_GOOGLE_CLIENT_ID=$(pick --site-google-client-id USIR_SITE_GOOGLE_CLIENT_ID)
+  SITE_APPLE_CLIENT_ID=$(pick --site-apple-client-id USIR_SITE_APPLE_CLIENT_ID)
+  one_of "$SITE_GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_IDS" ||
+    die "--site-google-client-id 要是 --google-client-ids 里的一个：$SITE_GOOGLE_CLIENT_ID" 2
+  one_of "$SITE_APPLE_CLIENT_ID" "$APPLE_CLIENT_IDS" ||
+    die "--site-apple-client-id 要是 --apple-client-ids 里的一个：$SITE_APPLE_CLIENT_ID" 2
+}
+
+# one_of ID IDS: nothing, or an entry of a list with commas.
+one_of() { [ -z "$1" ] || [[ $1 != *,* && ",$2," == *",$1,"* ]]; }
+
 # ---- The machine ----------------------------------------------------------------
 
 check_machine() {
@@ -707,7 +736,8 @@ find_addresses() {
     PUBLIC_IP=${PUBLIC_IP:-127.0.0.1}
   fi
   check_dns "$DOMAIN" "$resolved"
-  for name in ${PUSH_DOMAIN:+"$PUSH_DOMAIN"} ${DIRECTORY_DOMAIN:+"$DIRECTORY_DOMAIN"}; do
+  for name in "$PUSH_DOMAIN" "$DIRECTORY_DOMAIN" "$SITE_DOMAIN"; do
+    [ -n "$name" ] && [ "$name" != "$DOMAIN" ] || continue
     resolved=$(dns_ipv4s "$name")
     [ -n "$resolved" ] || [ "$TLS" != acme ] ||
       die "域名 $name 还没有 A 记录。先把它也解析到 $PUBLIC_IP，等几分钟再运行"
@@ -780,6 +810,8 @@ prepare_home() {
   if [ -n "$DIRECTORY_DOMAIN" ]; then
     install -d -m 0700 -o "$POSTGRES_UID" -g "$POSTGRES_UID" "$HOME_DIR/data/directory-db"
   fi
+  # Empty without a website: compose.yaml shows it to the ingress proxy on every server.
+  install -d -m 0755 "$HOME_DIR/data/site" "$HOME_DIR/data/site/www"
 }
 
 new_base64_key() { head -c 32 /dev/urandom | base64 -w0 && echo; }
@@ -973,9 +1005,11 @@ backup_before_upgrade() {
   UPGRADE_FROM=$installed
   # The version installed so far can restore this backup, made by this version,
   # if it put backup.sh into bin/ and reads the same format (in backup.sh: FORMAT,
-  # FORMAT_DIRECTORY for a server with the community directory).
+  # FORMAT_OFFICIAL for a server with the community directory or the website).
   local format line=FORMAT
-  if [ -n "$(stored USIR_DIRECTORY_DOMAIN)" ]; then line=FORMAT_DIRECTORY; fi
+  if [ -n "$(stored USIR_DIRECTORY_DOMAIN)$(stored USIR_SITE_DOMAIN)" ]; then
+    line=FORMAT_OFFICIAL
+  fi
   format=$(grep -m 1 "^$line=" "$here/backup.sh" || true)
   if [ -x "$HOME_DIR/bin/backup" ] && [ -n "$format" ] &&
     [ "$(grep -m 1 "^$line=" "$HOME_DIR/bin/backup" || true)" = "$format" ]; then
@@ -1013,10 +1047,10 @@ RESTORED=""
 RESTORE_MARK=.restore-unfinished
 # What a restore takes from the backup's .env: what write_env writes, but the
 # old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here,
-# and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_REVISION),
-# which this run builds and writes anew: until write_env, a docker compose run by hand
-# in the home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
+# and the images and version (USIR_SYNAPSE_IMAGE, USIR_DIRECTORY_IMAGE, USIR_SITE_IMAGE,
+# USIR_REVISION), which this run builds and writes anew: until write_env, a docker compose
+# run by hand in the home finds no image to start, rather than one the backup names.
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM OPERATOR_EMAIL UPDATE_CHECK GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_DOMAIN DIRECTORY_ADMIN SITE_DOMAIN SITE_GOOGLE_CLIENT_ID SITE_APPLE_CLIENT_ID PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -1091,7 +1125,7 @@ unpack_backup() {
   rm -f "$RESTORE_DIR/.env"
   mv "$RESTORE_DIR/secrets" "$HOME_DIR/secrets"
   install -d -m 0755 "$HOME_DIR/data"
-  for part in synapse caddy; do
+  for part in synapse caddy site; do
     if [ -d "$RESTORE_DIR/data/$part" ]; then
       mv "$RESTORE_DIR/data/$part" "$HOME_DIR/data/$part"
     fi
@@ -1181,6 +1215,7 @@ copy_files() {
   install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
   install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
+  install -m 0755 "$here/publish-site.sh" "$HOME_DIR/bin/publish-site"
 }
 
 # The keys this server signed with before --new-secrets, one a line, public
@@ -1484,6 +1519,22 @@ EOF
   mv "$file.new" "$file"
 }
 
+# The website for the ingress proxy: how it is served, and its site where it has a name of
+# its own. Without a website there is nothing in the file, as for the push gateway.
+write_site_config() {
+  local file=$HOME_DIR/config/site.caddy
+  if [ -z "$SITE_DOMAIN" ]; then
+    echo "# No website on this server (install.sh --site-domain)." >"$file.new"
+  else
+    cat "$here/ingress/website.caddy" >"$file.new"
+    if [ "$SITE_DOMAIN" != "$DOMAIN" ]; then
+      echo
+      cat "$here/ingress/site.caddy"
+    fi >>"$file.new"
+  fi
+  mv "$file.new" "$file"
+}
+
 write_turn_config() {
   local file=$HOME_DIR/secrets/turnserver.conf
   {
@@ -1528,7 +1579,8 @@ write_stats_config() {
 
 write_env() {
   local file=$HOME_DIR/.env profiles=${PUSH_DOMAIN:+,push}${DIRECTORY_DOMAIN:+,directory}
-  local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN
+  local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN site_here=no
+  if [ "$SITE_DOMAIN" = "$DOMAIN" ]; then site_here=yes; fi
   # With a directory on this server both follow from its name, and go with it.
   if [ -n "$DIRECTORY_DOMAIN" ]; then directory_url="" directory_admin=no; fi
   {
@@ -1555,6 +1607,12 @@ write_env() {
     printf "USIR_DIRECTORY_ADMIN='%s'\n" "$directory_admin"
     printf "USIR_DIRECTORY_DOMAIN='%s'\n" "$DIRECTORY_DOMAIN"
     printf "USIR_DIRECTORY_IMAGE='%s'\n" "$DIRECTORY_IMAGE"
+    printf "USIR_SITE_DOMAIN='%s'\n" "$SITE_DOMAIN"
+    # Whether that is the server's own name: what the Caddyfile then does.
+    printf "USIR_SITE_HERE='%s'\n" "$site_here"
+    printf "USIR_SITE_GOOGLE_CLIENT_ID='%s'\n" "$SITE_GOOGLE_CLIENT_ID"
+    printf "USIR_SITE_APPLE_CLIENT_ID='%s'\n" "$SITE_APPLE_CLIENT_ID"
+    printf "USIR_SITE_IMAGE='%s'\n" "$SITE_IMAGE"
     printf "USIR_PUSH_DOMAIN='%s'\n" "$PUSH_DOMAIN"
     printf "USIR_PUSH_APP_ID='%s'\n" "$PUSH_APP_ID"
     printf "USIR_PUSH_ENDPOINTS='%s'\n" "$PUSH_ENDPOINTS"
@@ -1598,7 +1656,7 @@ source_revision() {
   if command -v git >/dev/null && "${git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
     revision=$("${git[@]}" rev-parse HEAD)
     if [ -n "$("${git[@]}" status --porcelain -- server/deploy server/synapse-modules/usir_synapse \
-      server/directory core/usir-types web/admin web/shared)" ]; then
+      server/directory core/usir-types web/admin web/shared web/site)" ]; then
       revision+=-modified
     fi
     echo "$revision"
@@ -1666,17 +1724,25 @@ build_image() {
   rm -rf "$context"
 }
 
-# directory_revision: twelve digits that change with anything the directory's image is
-# built from, which is what its Dockerfile.dockerignore lets through.
-directory_revision() {
-  local own=server/directory shared=core/usir-types/src
-  (cd "$root" && find "$own"/{Dockerfile,Dockerfile.dockerignore,rust-toolchain.toml} \
-    "$own"/{Cargo.toml,Cargo.lock,migrations,src} "$shared"/{error_codes,constants}.rs \
-    -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c 1-12)
+# fingerprint PATH...: twelve digits that change with any file of the source under these.
+# An image is named after the fingerprint of what its Dockerfile.dockerignore lets through,
+# so the one of the same source is used again: most versions of the server change neither
+# the directory nor the website.
+fingerprint() {
+  (cd "$root" && find "$@" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum |
+    sha256sum | cut -c 1-12)
 }
 
-# The community directory, compiled here. It takes minutes, so the image of the same
-# source is used again: most versions of the server do not change the directory.
+directory_revision() {
+  local own=server/directory shared=core/usir-types/src
+  fingerprint "$own"/{Dockerfile,Dockerfile.dockerignore,rust-toolchain.toml} \
+    "$own"/{Cargo.toml,Cargo.lock,migrations,src} "$shared"/{error_codes,constants}.rs
+}
+
+# What compiling the directory takes, with the server running beside it.
+DIRECTORY_BUILD_MB=3800
+
+# The community directory, compiled here, which takes minutes.
 DIRECTORY_IMAGE=""
 
 build_directory_image() {
@@ -1684,8 +1750,51 @@ build_directory_image() {
   DIRECTORY_IMAGE=usir-directory:$(directory_revision)
   if docker image inspect "$DIRECTORY_IMAGE" >/dev/null 2>&1; then return 0; fi
   say "编译社群目录，镜像是 $DIRECTORY_IMAGE。第一次要几分钟"
+  local memory
+  memory=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+  if [ "${memory:-0}" -lt "$DIRECTORY_BUILD_MB" ]; then
+    warn "这台机器只有 ${memory:-0} MB 内存，编译目录要 4 GB 左右。内存不够时系统会停掉占得最多的程序，可能是正在跑的 Synapse 或者数据库"
+  fi
   docker build --quiet "${BUILD_PROXY[@]}" -f "$root/server/directory/Dockerfile" \
     -t "$DIRECTORY_IMAGE" "$root" >/dev/null || die "社群目录的镜像构建失败，原因见上面。$NO_DOWNLOAD"
+}
+
+site_revision() {
+  local own=web/site
+  fingerprint "$own"/{Dockerfile,Dockerfile.dockerignore,.nvmrc,package.json} \
+    "$own"/{package-lock.json,content,src,tools} web/shared/{constants,error_codes}.ts
+}
+
+# What builds the website's pages, for bin/publish-site. No container of compose.yaml is
+# made from it, and no server waits for its website: when it cannot be built, that is said,
+# and the one of the version before goes on building the pages, if there is one.
+SITE_IMAGE=""
+
+build_site_image() {
+  [ -n "$SITE_DOMAIN" ] || return 0
+  SITE_IMAGE=usir-site:$(site_revision)
+  if docker image inspect "$SITE_IMAGE" >/dev/null 2>&1; then return 0; fi
+  say "准备构建官网用的镜像 $SITE_IMAGE"
+  if docker build --quiet "${BUILD_PROXY[@]}" -f "$root/web/site/Dockerfile" \
+    -t "$SITE_IMAGE" "$root/web" >/dev/null; then return 0; fi
+  SITE_IMAGE=$(stored USIR_SITE_IMAGE)
+  if ! docker image inspect "$SITE_IMAGE" >/dev/null 2>&1; then SITE_IMAGE=""; fi
+  warn "官网的镜像构建失败，原因见上面，服务器照常装${SITE_IMAGE:+，官网先用以前那一版的}。$NO_DOWNLOAD"
+}
+
+# The website's pages, by this version and these settings. When they cannot be built, for
+# a text that bin/publish-site was given before, say, that keeps no server from an upgrade
+# or a restore: the pages stay as they are, and the self-check says where there are none.
+publish_site() {
+  if [ -z "$SITE_DOMAIN" ]; then
+    # What bin/publish-site was given stays, for when the option comes back.
+    find "${HOME_DIR:?}/data/site/www" -mindepth 1 -delete
+    return 0
+  fi
+  # build_site_image has said why there is nothing to build them with.
+  [ -n "$SITE_IMAGE" ] || return 0
+  "$HOME_DIR/bin/publish-site" ||
+    warn "官网的页面没有换成新的，原因见上面，服务器照常装。改好以后运行 $HOME_DIR/bin/publish-site"
 }
 
 compose() {
@@ -1743,9 +1852,10 @@ remove_old_images() {
   {
     docker image ls --format '{{.Repository}}:{{.Tag}}' usir-synapse
     docker image ls --format '{{.Repository}}:{{.Tag}}' usir-directory
+    docker image ls --format '{{.Repository}}:{{.Tag}}' usir-site
     echo "$OLD_IMAGES"
   } | while read -r image; do
-    if [ -n "$image" ] && ! grep -Fqx -- "$image" <<<"$now"; then
+    if [ -n "$image" ] && ! grep -Fqx -- "$image" <<<"$now"$'\n'"$SITE_IMAGE"; then
       docker image rm "$image" >/dev/null 2>&1 || true
     fi
   done
@@ -1772,6 +1882,21 @@ issue_first_access() {
   # error is left out: nobody could tell there which link is meant.
   FIRST_LINK=$("$HOME_DIR/bin/usir-admin" link --name install --minutes "$LINK_MINUTES" 2>/dev/null) ||
     warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
+}
+
+site_summary() {
+  local built_in missing=""
+  echo "  官网：https://$SITE_DOMAIN/。放上 App 的新版本、改上面的文字：$HOME_DIR/bin/publish-site --help"
+  if [ -n "$GOOGLE_CLIENT_IDS" ] && [ -z "$SITE_GOOGLE_CLIENT_ID" ]; then missing+="、Google"; fi
+  if [ -n "$APPLE_CLIENT_IDS" ] && [ -z "$SITE_APPLE_CLIENT_ID" ]; then missing+="、Apple"; fi
+  if [ -n "$missing" ]; then
+    echo "    用 ${missing#、} 注册的人现在不能在官网上注销账号，只能在 App 里：--site-google-client-id、--site-apple-client-id"
+  fi
+  # The app's links lead to the name that is built into it (contracts/constants.yaml).
+  built_in=$(sed -n 's/^export const WEBSITE_DOMAIN = "\(.*\)";$/\1/p' "$root/web/shared/constants.ts")
+  if [ "$SITE_DOMAIN" != "$built_in" ]; then
+    echo "    App 里写的官网是 $built_in，和这里的不同：App 给出的链接到不了这个官网"
+  fi
 }
 
 # What the app's configuration says about the push gateway. No secret.
@@ -1822,6 +1947,7 @@ summary() {
       directory_admin_section "$(admin_key_line)" | sed 's/^/    /'
     fi
   fi
+  if [ -n "$SITE_DOMAIN" ]; then site_summary; fi
   if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
   if [ "$UPDATE_CHECK" = no ]; then
@@ -1929,16 +2055,19 @@ main() {
   set_build_proxy
   build_image
   build_directory_image
+  build_site_image
   write_server_yaml
   write_turn_config
   write_stats_config
   write_push_config
   write_directory_config
+  write_site_config
   write_env
   write_admin_command
   if [ -n "$RESTORE_FILE" ]; then
     restore_database
   fi
+  publish_site
   renew_identity
   pull_images
   start

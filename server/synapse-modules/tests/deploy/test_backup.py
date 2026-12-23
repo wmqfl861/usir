@@ -36,6 +36,7 @@ from tests.deploy.scripts import DEPLOY, NO_OFFICIAL_SETTINGS, bash, constants, 
 TAR = shutil.which("tar") or "tar"
 DOMAIN = "hs1.example.org"
 DIRECTORY = "directory.example.org"
+SITE = "www.example.org"
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +165,16 @@ def test_a_backups_listing_passes() -> None:
     assert done.stdout == "10\n"  # regular files
 
 
+def test_what_the_website_was_given_passes_too() -> None:
+    given = """\
+drwxr-xr-x 0/0               0 2026-12-17 05:45 data/site/given/
+-rw-r--r-- 0/0              42 2026-12-17 05:45 data/site/given/settings
+-rw-r--r-- 0/0         5000000 2026-12-17 05:45 data/site/given/android/package.apk
+"""
+    done = check_listing(LISTING + given)
+    assert (done.returncode, done.stdout) == (0, "12\n"), done.stderr
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -178,6 +189,8 @@ def test_a_backups_listing_passes() -> None:
         "-rw-r--r-- 70/70 1 2026-12-17 05:45 data/postgres/18/docker/PG_VERSION",
         "-rw-r--r-- 0/0 1 2026-12-17 05:45 config/server.yaml",
         "-rw-r--r-- 0/0 1 2026-12-17 05:45 bin/backup",
+        "-rw-r--r-- 0/0 1 2026-12-17 05:45 data/site/www/20261217T054500Z/index.html",
+        "lrwxrwxrwx 0/0 0 2026-12-17 05:45 data/site/given/text -> /etc",
         "drwx------ 0/0 0 2026-12-17 05:45 MANIFEST/",
         "-r-------- 0/0 184 2026-12-17 05:45 secrets/backup_key",
         "-r-------- 0/0 184 2026-12-17 05:45 secrets/backup_key.new",
@@ -369,7 +382,7 @@ def test_the_archive_holds_the_dump_settings_secrets_and_files_but_not_the_backu
         "backup.sh",
         ("set_parts", "archive"),
         f'set_parts\narchive >"{tarball}"',
-        env={"HOME_DIR": str(home), "STAGE": str(stage), "DIRECTORY": ""},
+        env={"HOME_DIR": str(home), "STAGE": str(stage), "DIRECTORY": "", "SITE": ""},
     )
     assert done.returncode == 0, done.stderr
     assert_a_backups_members(members(tarball))
@@ -549,6 +562,34 @@ def test_the_directorys_database_goes_in_as_well(
     done, into = unpack(tmp_path, fake_age, new)
     assert done.returncode == 0, done.stderr
     assert (into / "directory.dump").read_text() == "PGDMP fake directory"
+
+
+def test_what_the_website_was_given_goes_in_as_well(tmp_path: Path, fake_age: Path) -> None:
+    """Not its pages: install.sh makes them again."""
+    home = tmp_path / "usir"
+    make_install(home)
+    with (home / ".env").open("a", encoding="utf-8") as env:
+        env.write(f"USIR_SITE_DOMAIN='{SITE}'\n")
+    given = {"settings": "APP_STORE_ID=''\n", "android/package.apk": "apk", "text/zh/x.md": "# x\n"}
+    for name, content in given.items():
+        file = home / "data/site/given" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+    pages = home / "data/site/www/20261217T054500Z"
+    pages.mkdir(parents=True)
+    (pages / "index.html").write_text("page")
+    (home / "data/site/www/current").symlink_to(pages.name)
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    new = made(home / "backups")[-1]
+    names = [name for name in members(new) if name.startswith("data/site")]
+    assert {f"data/site/given/{name}" for name in given} < set(names)
+    assert not [name for name in names if not name.startswith("data/site/given")]
+    done, into = unpack(tmp_path, fake_age, new)
+    assert done.returncode == 0, done.stderr
+    assert (into / "MANIFEST").read_text().startswith("format=usir-server-backup-2\n")
+    for name, content in given.items():
+        assert (into / "data/site/given" / name).read_text() == content
 
 
 def test_a_failed_dump_leaves_nothing_behind(tmp_path: Path, fake_age: Path) -> None:
@@ -1220,6 +1261,7 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
         f'set_parts\nwrite_archive "{backup}"',
         env={
             "DIRECTORY": "",
+            "SITE": "",
             "HOME_DIR": str(home),
             "STAGE": str(stage),
             "RECIPIENTS": str(recipient),
@@ -1356,7 +1398,7 @@ def test_backup_wants_an_installed_server(tmp_path: Path) -> None:
 FAKE_BACKUP = """#!/usr/bin/env bash
 # Stands in for backup.sh: records its arguments and writes one backup.
 FORMAT=usir-server-backup-1
-FORMAT_DIRECTORY=usir-server-backup-2
+FORMAT_OFFICIAL=usir-server-backup-2
 printf '%s\\n' "$*" >>"$CALLS"
 while [ $# -gt 0 ]; do
   case $1 in --to) to=$2 ;; esac
@@ -1448,7 +1490,7 @@ def upgrade(
 OLD = "a" * 40
 NEW = "b" * 40
 FORMAT = "usir-server-backup-1"
-FORMAT_DIRECTORY = "usir-server-backup-2"
+FORMAT_OFFICIAL = "usir-server-backup-2"
 
 
 @pytest.mark.parametrize(
@@ -1475,19 +1517,20 @@ def test_an_upgrade_to_another_version_backs_up_first(
     assert "aaaaaaaaaaaa → bbbbbbbbbbbb" in done.stdout
 
 
+@pytest.mark.parametrize("part", ["DIRECTORY", "SITE"])
 @pytest.mark.parametrize(
-    ("directory_format", "can_restore"),
-    [(FORMAT_DIRECTORY, True), ("usir-server-backup-3", False), (None, False)],
+    ("official_format", "can_restore"),
+    [(FORMAT_OFFICIAL, True), ("usir-server-backup-3", False), (None, False)],
 )
-def test_the_way_back_with_the_directory_compares_its_own_format(
-    tmp_path: Path, directory_format: str | None, can_restore: bool
+def test_the_way_back_with_the_directory_or_the_website_compares_their_format(
+    tmp_path: Path, part: str, official_format: str | None, can_restore: bool
 ) -> None:
     home, here = install_for_upgrade(tmp_path, installed=OLD)
     with (home / ".env").open("a") as env:
-        env.write(f"USIR_DIRECTORY_DOMAIN='{DIRECTORY}'\n")
-    if directory_format is not None:
+        env.write(f"USIR_{part}_DOMAIN='name.example.org'\n")
+    if official_format is not None:
         with (home / "bin" / "backup").open("a") as script:
-            script.write(f"FORMAT_DIRECTORY={directory_format}\n")
+            script.write(f"FORMAT_OFFICIAL={official_format}\n")
     done, _ = run_upgrade(tmp_path, home, here, revision=NEW)
     assert done.returncode == 0, done.stderr
     assert f"can_restore={int(can_restore)}" in done.stdout
@@ -1497,13 +1540,13 @@ def test_the_format_the_way_back_compares_is_the_one_backups_carry() -> None:
     backup = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
     line = re.search(r"^FORMAT=(\S+)$", backup, re.M)
     assert line is not None and line.group(1) == FORMAT
-    line = re.search(r"^FORMAT_DIRECTORY=(\S+)$", backup, re.M)
-    assert line is not None and line.group(1) == FORMAT_DIRECTORY
+    line = re.search(r"^FORMAT_OFFICIAL=(\S+)$", backup, re.M)
+    assert line is not None and line.group(1) == FORMAT_OFFICIAL
     manifest = functions("backup.sh", "write_manifest")
     assert "format=$FORMAT\n" in manifest and 'echo "format=$format"' in manifest
-    assert 'if [ -n "$DIRECTORY" ]; then format=$FORMAT_DIRECTORY; fi' in manifest
+    assert 'if [ -n "$DIRECTORY$SITE" ]; then format=$FORMAT_OFFICIAL; fi' in manifest
     check = functions("backup.sh", "check_manifest")
-    assert '-e "format=$FORMAT" -e "format=$FORMAT_DIRECTORY"' in check
+    assert '-e "format=$FORMAT" -e "format=$FORMAT_OFFICIAL"' in check
 
 
 @pytest.mark.parametrize(
@@ -1910,6 +1953,8 @@ def test_a_restore_keeps_every_setting_but_the_addresses_images_and_version() ->
     kept = set(line.group(1).split())
     assert kept <= written
     anew = {"PUBLIC_IP", "RELAY_IP", "SYNAPSE_IMAGE", "DIRECTORY_IMAGE", "REVISION"}
+    # What follows from the names of the server and of the website, too.
+    anew |= {"SITE_IMAGE", "SITE_HERE"}
     assert written - kept == anew
 
 

@@ -264,12 +264,19 @@ check_tools() {
 
 check_release() {
   local missing
-  missing=$(first_missing pytest playwright cryptography nacl)
+  missing=$(first_missing pytest yaml nacl)
   if [ -n "$missing" ]; then
-    skip release "pip install -r tools/release/requirements.txt (no module $missing)"
+    skip release "pip install -r tools/requirements.txt (no module $missing)"
     return
   fi
-  step "signing page" python3 -m pytest -q -p no:cacheprovider tools/release
+  step "server releases" python3 -m pytest -q -p no:cacheprovider tools/release/test_server_release.py
+  step "signed manifest" python3 tools/release/server_release.py verify
+  missing=$(first_missing playwright cryptography)
+  if [ -n "$missing" ]; then
+    skip "signing page" "pip install -r tools/release/requirements.txt (no module $missing)"
+    return
+  fi
+  step "signing page" python3 -m pytest -q -p no:cacheprovider tools/release/test_sign_page.py
 }
 
 if ! py_has yaml; then

@@ -207,6 +207,7 @@ SOUND: dict[str, tuple[int, dict[str, str], Any]] = {
     "/_usir/client/v1/auth/dev/login": (404, {}, {}),
     "/_usir/client/v1/auth/dev/dm_rules": (404, {}, {}),
     "/_synapse/admin/v1/server_version": (404, {}, {}),
+    "/_synapse/admin/v1/rooms/..%2f..%2f..%2f..%2fx": (404, {}, {}),
     "/_usir/internal/v1/federation_check": (404, {}, {}),
     "/_matrix/client/v3/register": (403, {}, {}),
     "/_matrix/client/v3/login": (200, {}, {"flows": [{"type": "m.login.token"}]}),
@@ -218,6 +219,11 @@ SOUND: dict[str, tuple[int, dict[str, str], Any]] = {
     [
         ("", 0, []),
         ("/_synapse/admin/v1/server_version", 200, ["Synapse 的管理接口不对外（200）"]),
+        (
+            "/_synapse/admin/v1/rooms/..%2f..%2f..%2f..%2fx",
+            401,
+            ["路径里带 .. 的请求不往里转（401）"],
+        ),
         ("/_usir/internal/v1/federation_check", 200, ["只给入口代理问的接口不对外（200）"]),
         ("/_usir/internal/v1/federation_check", 403, ["只给入口代理问的接口不对外（403）"]),
         # Refused or out of service: the module and the proxy do not fit together.
@@ -1259,3 +1265,96 @@ def test_the_directory_gets_made_up_addresses_and_answers_on_127_0_0_1_only(
 def len5(call: tuple[Any, ...]) -> bool:
     """To another name than the server's: with the domain."""
     return len(call) == 5
+
+
+# -- the website on this server ---------------------------------------------------------
+
+SITE = "www.example.org"
+
+
+class Website:
+    """The pages of the website of the server HERE behind the ingress proxy."""
+
+    def __init__(self, sc: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.headers = {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "frame-ancestors 'none'",
+        }
+        self.pages = dict.fromkeys(sc.SITE_PAGES, "<!doctype html>")
+        self.pages["/delete-account"] = f'<main data-server="{HERE}">'
+        monkeypatch.setattr(sc, "DOMAIN", HERE)
+        monkeypatch.setattr(sc, "SITE_DOMAIN", SITE)
+        monkeypatch.setattr(sc, "fetch", self.fetch)
+
+    def fetch(
+        self, method: str, path: str, _data: Any = None, _extra: Any = None, domain: str = ""
+    ) -> Any:
+        assert (method, domain) == ("GET", SITE)
+        page = self.pages.get(path)
+        return (200, self.headers, page.encode()) if page else (404, self.headers, b"none")
+
+
+def test_the_website_answers_at_the_addresses_of_the_app(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    website = Website(sc, monkeypatch)
+    sc.site_checks()
+    assert failures == []
+    # An address that leads on to another one: the app is not opened then.
+    del website.pages["/u"]
+    sc.site_checks()
+    assert len(failures) == 1 and "/u 404" in failures[0]
+    # The home page for whatever is asked for.
+    website.pages["/u"] = website.pages["/u/"] = "<!doctype html>"
+    sc.site_checks()
+    assert len(failures) == 2 and "没有的地址" in failures[1]
+
+
+def test_the_website_of_another_server_or_without_its_headers_is_not_right(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    website = Website(sc, monkeypatch)
+    website.pages["/delete-account"] = '<main data-server="usir.example">'
+    sc.site_checks()
+    assert len(failures) == 1 and "注销页" in failures[0]
+    website.headers["content-security-policy"] = ""
+    website.pages["/delete-account"] = f'<main data-server="{HERE}">'
+    sc.site_checks()
+    assert len(failures) == 2 and "页面打得开" in failures[1]
+
+
+def test_a_website_without_pages_says_how_to_find_out_why(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Website(sc, monkeypatch).pages.clear()
+    sc.site_checks()
+    assert "运行 bin/publish-site" in failures[0]
+
+
+def test_the_certificate_of_the_website_is_waited_for_once(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It may be the server's own."""
+    asked = []
+    monkeypatch.setattr(sc, "DOMAIN", HERE)
+    monkeypatch.setattr(sc, "PUSH_DOMAIN", "")
+    monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", "")
+    monkeypatch.setattr(sc, "request", lambda *_, domain: asked.append(domain))
+    for site, names in ((SITE, [HERE, SITE]), (HERE, [HERE]), ("", [HERE])):
+        asked.clear()
+        monkeypatch.setattr(sc, "SITE_DOMAIN", site)
+        assert sc.wait_for_certificates()
+        assert asked == names
+
+
+def test_the_website_gets_made_up_addresses(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    monkeypatch.setattr(sc, "wait_for_certificates", lambda: True)
+    monkeypatch.setattr(sc, "fetch", lambda *args: sent.append(args))
+    monkeypatch.setattr(sc, "SITE_DOMAIN", SITE)
+    assert sc.plant() == 0
+    visits = [(headers, domain) for _, _, _, headers, domain in filter(len5, sent)]
+    assert [domain for _, domain in visits] == [SITE] * len(sc.PLANTED)
+    assert [headers["X-Forwarded-For"] for headers, _ in visits] == list(sc.PLANTED)

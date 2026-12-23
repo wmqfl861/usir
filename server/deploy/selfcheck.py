@@ -15,6 +15,8 @@
     USIR_CHECK_DIRECTORY_DOMAIN, USIR_CHECK_DIRECTORY_PROBLEM
                           where the community directory is on this server: its name, and
                           what it says when it finds no listings of this server
+    USIR_CHECK_SITE_DOMAIN
+                          where the website is on this server: its name
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -34,7 +36,8 @@ purpose.
 The push gateway of the official server (ADR 0012) is asked with notifications that make
 it send nothing. Whether Apple and Google take its keys shows only on a real phone. The
 community directory there (ADR 0024) must take what this server's backend signs, and only
-that, and must find this server's listings.
+that, and must find this server's listings. The website there (ADR 0025) must answer at
+the addresses that the app registers, and be about this server.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line, the push gateway, the directory) must answer on
@@ -104,6 +107,7 @@ PUSH_PATH = "/_matrix/push/v1/notify"
 DIRECTORY_DOMAIN = os.environ.get("USIR_CHECK_DIRECTORY_DOMAIN", "")
 DIRECTORY_PROBLEM = os.environ.get("USIR_CHECK_DIRECTORY_PROBLEM", "")
 DIRECTORY_PORT = 8090
+SITE_DOMAIN = os.environ.get("USIR_CHECK_SITE_DOMAIN", "")
 
 failures: list[str] = []
 
@@ -208,7 +212,10 @@ def wait_for_certificates() -> bool:
     """Whether the ingress proxy has its certificates, after CERTIFICATE_WAIT_S at most.
     Whoever watches the install sees what is waited for, and at once what the CA refused."""
     deadline = time.monotonic() + CERTIFICATE_WAIT_S
-    for domain in filter(None, (DOMAIN, PUSH_DOMAIN, DIRECTORY_DOMAIN)):
+    # The website may have the server's own name.
+    for domain in dict.fromkeys((DOMAIN, PUSH_DOMAIN, DIRECTORY_DOMAIN, SITE_DOMAIN)):
+        if not domain:
+            continue
         told = False
         while True:
             try:
@@ -300,6 +307,9 @@ def http_checks() -> None:
 
     status, _ = request("GET", "/_synapse/admin/v1/server_version")
     report(status == 404, f"Synapse 的管理接口不对外（{status}）")
+    # Synapse would take the dots for the name of a room, and ask for a login: 401.
+    status, _ = request("GET", "/_synapse/admin/v1/rooms/..%2f..%2f..%2f..%2fx")
+    report(status == 404, f"路径里带 .. 的请求不往里转（{status}）")
     status, _ = request("GET", "/_usir/internal/v1/federation_check")
     report(status == 404, f"只给入口代理问的接口不对外（{status}）")
 
@@ -496,6 +506,33 @@ def directory_assertion(settings: dict[str, Any]) -> str:
     return key.assertion(DOMAIN, DIRECTORY_DOMAIN, session, now, now + 60_000)
 
 
+# ---- the website on this server ---------------------------------------------------------
+
+#: The home page, those that work with the app, at the addresses it registers, and the two
+#: that the app stores want.
+SITE_PAGES = ("/", "/en/", "/u", "/c", "/oidc", "/privacy", "/delete-account")
+
+
+def site_checks() -> None:
+    if first_answer("/", SITE_DOMAIN) is None:
+        return
+    answers = {path: fetch("GET", path, domain=SITE_DOMAIN) for path in SITE_PAGES}
+    good = all(
+        status == 200
+        and headers.get("content-type", "").startswith("text/html")
+        and "frame-ancestors 'none'" in headers.get("content-security-policy", "")
+        for status, headers, _ in answers.values()
+    )
+    seen = "、".join(f"{path} {status}" for path, (status, _, _) in answers.items())
+    none = "：还没有构建成过，运行 bin/publish-site 看原因" if answers["/"][0] == 404 else ""
+    report(good, f"官网的证书有效，页面打得开，不跳转（{seen}）{none}")
+    status, headers, _ = fetch("GET", "/u/", domain=SITE_DOMAIN)
+    missing = status == 404 and headers.get("content-type", "").startswith("text/html")
+    report(missing, f"官网上没有的地址说找不到（{status}）")
+    page = answers["/delete-account"][2].decode(errors="replace")
+    report(f'data-server="{DOMAIN}"' in page, "官网的注销页管的是这台服务器的账号")
+
+
 def image_checks() -> None:
     absent = importlib.util.find_spec("usir_synapse_dev") is None
     report(absent, "镜像里没有开发登录的包 usir_synapse_dev")
@@ -639,7 +676,11 @@ def plant() -> int:
                 sent += 1
             except (OSError, http.client.HTTPException):
                 pass
-        for domain, path in ((PUSH_DOMAIN, PUSH_PATH), (DIRECTORY_DOMAIN, "/v1/search")):
+        for domain, path in (
+            (PUSH_DOMAIN, PUSH_PATH),
+            (DIRECTORY_DOMAIN, "/v1/search"),
+            (SITE_DOMAIN, "/u"),
+        ):
             if not domain:
                 continue
             try:
@@ -1189,6 +1230,11 @@ def main(argv: list[str]) -> int:
             directory_checks(settings)
         except (OSError, http.client.HTTPException) as e:
             report(False, f"对社群目录的请求出错：{type(e).__name__}: {e}")
+    if SITE_DOMAIN:
+        try:
+            site_checks()
+        except (OSError, http.client.HTTPException) as e:
+            report(False, f"对官网的请求出错：{type(e).__name__}: {e}")
     outside_checks(settings)
     release_check(settings)
     relay_checks()

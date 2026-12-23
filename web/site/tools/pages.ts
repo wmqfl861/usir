@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROVIDERS, type Provider } from "../src/reauth.ts";
 import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
-import { DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
+import type { SiteConfig } from "./config.ts";
 import { downloadContent, downloadTitle } from "./download.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, markdown } from "./markdown.ts";
@@ -169,34 +169,28 @@ export function readText(language: Language, name: ContentName): Document {
   return markdown(source, `content/${language}/${name}.md`);
 }
 
-const TEXTS: Readonly<Record<Language, Readonly<Record<TextPage, Document>>>> = {
-  zh: Object.fromEntries(TEXT_PAGES.map((name) => [name, readText("zh", name)])) as Record<
-    TextPage,
-    Document
-  >,
-  en: Object.fromEntries(TEXT_PAGES.map((name) => [name, readText("en", name)])) as Record<
-    TextPage,
-    Document
-  >,
-};
+const texts = new Map<string, Document>();
 
-const HOMES: Readonly<Record<Language, Document>> = {
-  zh: readText("zh", HOME_PAGE),
-  en: readText("en", HOME_PAGE),
-};
+/** The same, read once: every page names all of them. */
+function textOf(language: Language, name: ContentName): Document {
+  const key = `${language}/${name}`;
+  const text = texts.get(key) ?? readText(language, name);
+  texts.set(key, text);
+  return text;
+}
 
 function frame(language: Language, path: string, content: Html): Html {
   const site = SITE[language];
   const other = html`<a href="${counterpart(language, path)}" lang="${site.other.lang}" hreflang="${site.other.lang}">${site.other.name}</a>`;
-  const texts = TEXT_PAGES.map(
-    (name) => html`<a href="${site.prefix}/${name}">${TEXTS[language][name].title}</a>`,
+  const links = TEXT_PAGES.map(
+    (name) => html`<a href="${site.prefix}/${name}">${textOf(language, name).title}</a>`,
   );
   const deletion = html`<a href="${site.prefix}/${DELETION_PAGE}">${DELETION[language].title}</a>`;
   return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
 <main>
 ${content}
 </main>
-<footer class="foot"><nav>${texts}${deletion}</nav><p>U社</p></footer>`;
+<footer class="foot"><nav>${links}${deletion}</nav><p>U社</p></footer>`;
 }
 
 /** A list of the sections, on a page with this many of them or more. */
@@ -204,7 +198,7 @@ const CONTENTS_FROM = 5;
 
 function textPage(language: Language, name: TextPage): Page {
   const site = SITE[language];
-  const text = TEXTS[language][name];
+  const text = textOf(language, name);
   const path = `${site.prefix}/${name}`;
   const sections = text.headings.filter((h) => h.level === 2);
   const contents =
@@ -266,7 +260,7 @@ const oidcPage: Page = {
 /** The home page: its text, then the way to the download page. */
 function homePage(language: Language): Page {
   const site = SITE[language];
-  const text = HOMES[language];
+  const text = textOf(language, HOME_PAGE);
   const path = `${site.prefix}/`;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
   const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${downloadTitle(language)}</a></p>`;
@@ -419,6 +413,3 @@ export function sitePages(config: SiteConfig): readonly Page[] {
     notFound,
   ];
 }
-
-/** The pages of the official website, before any value is set. */
-export const PAGES: readonly Page[] = sitePages(DEFAULT_CONFIG);

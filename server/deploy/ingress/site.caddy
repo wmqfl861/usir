@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The website under a name of its own, USIR_SITE_DOMAIN (website.caddy says how it is
+# served and when this file is used).
+http://{$USIR_SITE_DOMAIN} {
+	import to_https
+}
+
+{$USIR_SITE_DOMAIN} {
+	import port443
+	import tls_{$USIR_TLS}
+	import website
+}

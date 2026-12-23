@@ -6,6 +6,8 @@ import '../../core_api/generated/api/task.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../backup/export_backup_page.dart';
+import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import 'l10n/keys_localizations.dart';
 
@@ -78,6 +80,7 @@ class ReplacingKeyPage extends StatelessWidget {
     return PopScope(
       canPop: false,
       child: StepPage(
+        canLeave: false,
         heading: texts.keysReplacing,
         intro: texts.keysReplacingText,
         actions: [
@@ -126,9 +129,11 @@ class KeyReplacedPage extends StatelessWidget {
               subtitle: texts.keysReplacedOldText,
             ),
             SectionRow(
+              key: const Key('replaceKey.export'),
               leading: const Icon(Icons.save_alt),
               title: texts.keysReplacedFile,
               subtitle: texts.keysReplacedFileText,
+              onTap: () => openPage<void>(context, const ExportBackupPage()),
             ),
             SectionRow(
               leading: const Icon(Icons.qr_code_scanner),
@@ -154,6 +159,12 @@ class AccountTakenPage extends StatelessWidget {
       intro: texts.keysReplaceConflictText,
       actions: [
         _CloseButton(label: MaterialLocalizations.of(context).okButtonLabel),
+        UsirButton(
+          key: const Key('replaceKey.export'),
+          label: BackupLocalizations.of(context).backupExport,
+          rank: ButtonRank.secondary,
+          onPressed: () => openPage<void>(context, const ExportBackupPage()),
+        ),
       ],
       children: [
         NoticeCard(

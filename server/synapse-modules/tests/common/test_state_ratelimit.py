@@ -99,11 +99,36 @@ def test_limiter_raises_429_with_retry_after() -> None:
     # Another address, and another kind of action, have their own buckets.
     resolve(limiter.check("auth.code", "198.51.100.8", limit))
     resolve(limiter.check("public.lookup", "198.51.100.7", limit))
-    # A reset forgets the count.
-    resolve(limiter.reset("auth.code", "198.51.100.7"))
-    resolve(limiter.check("auth.code", "198.51.100.7", limit))
     clock.advance(1000)
     resolve(limiter.check("auth.code", "198.51.100.7", limit))
+
+
+def test_a_whole_48_has_a_limit_of_its_own() -> None:
+    clock = FakeClock(0)
+    limiter = AddressRateLimiter(MemoryStateStore(), lambda: clock.now_ms)
+    limit = Limit(per_second=1.0, burst=2)
+
+    def accepted(address: str, times: int) -> int:
+        count = 0
+        for _ in range(times):
+            try:
+                resolve(limiter.check("auth.register", address, limit))
+            except RateLimitedError:
+                continue
+            count += 1
+        return count
+
+    # However often the first is refused, the others keep what is theirs.
+    assert accepted("2001:db8:1::1", 100) == 2
+    assert [accepted(f"2001:db8:1:{n:x}::1", 3) for n in range(1, 16)] == [2] * 15
+    assert accepted("2001:db8:1:ffff::1", 3) == 0
+    # Another /48, IPv4, and another kind of action are not concerned.
+    assert accepted("2001:db8:2:ffff::1", 3) == 2
+    assert accepted("198.51.100.7", 3) == 2
+    resolve(limiter.check("auth.code", "2001:db8:1:ffff::1", limit))
+    # It fills up again as fast as sixteen of them.
+    clock.advance(1000)
+    assert sum(accepted(f"2001:db8:1:{n:x}::1", 1) for n in range(1, 40)) == 16
 
 
 def test_addresses_are_not_kept_as_such() -> None:

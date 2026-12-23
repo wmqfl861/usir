@@ -1,14 +1,17 @@
 // @vitest-environment node
 // SPDX-License-Identifier: AGPL-3.0-only
 // Which file answers which address, and the headers of every answer: the rules of
-// tools/rules.ts, and tools/serve.ts following them.
+// tools/rules.ts, and tools/serve.ts and the ingress proxy of the official server
+// following them.
 
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  type Answer,
   HEADERS,
   HTML_TYPE,
   headersOf,
@@ -36,6 +39,32 @@ const FILES = [
   "android/usir-1.2.0.apk",
 ];
 const has = (file: string) => FILES.includes(file);
+
+const NOTHING_THERE = [
+  "/android",
+  "/android/",
+  "/android/release",
+  "/android/usir-1.1.0.apk",
+  "/android/../android/usir-1.2.0.apk",
+  "/android/usir-..apk",
+  "/en/android/release.json",
+  "/u/",
+  "/u.html",
+  "/U",
+  "/index",
+  "/index.html",
+  "/404",
+  "/en/index",
+  "/en/404",
+  "/en/u",
+  "/%75",
+  "/../u",
+  "/u/../c",
+  "//u",
+  "/.well-known/",
+  "/.well-known/other.json",
+  "/nothing",
+];
 
 describe("resolve", () => {
   it.each([
@@ -70,30 +99,7 @@ describe("resolve", () => {
     });
   });
 
-  it.each([
-    "/android",
-    "/android/",
-    "/android/release",
-    "/android/usir-1.1.0.apk",
-    "/android/../android/usir-1.2.0.apk",
-    "/android/usir-..apk",
-    "/en/android/release.json",
-    "/u/",
-    "/u.html",
-    "/U",
-    "/index",
-    "/index.html",
-    "/404",
-    "/en/index",
-    "/en/u",
-    "/%75",
-    "/../u",
-    "/u/../c",
-    "//u",
-    "/.well-known/",
-    "/.well-known/other.json",
-    "/nothing",
-  ])("%s is not found", (path) => {
+  it.each(NOTHING_THERE)("%s is not found", (path) => {
     expect(resolve(path, has)).toEqual(NOT_FOUND);
   });
 
@@ -103,22 +109,16 @@ describe("resolve", () => {
 });
 
 describe("headersOf", () => {
-  it.each(FILES.filter((f) => !/oidc|delete-account|release\.json/.test(f)))(
-    "%s: the common headers",
-    (file) => {
-      expect(headersOf({ status: 200, file, type: HTML_TYPE })).toEqual(HEADERS);
-    },
-  );
+  it.each(FILES.filter((f) => !/oidc|delete-account/.test(f)))("%s: the common headers", (file) => {
+    expect(headersOf({ status: 200, file, type: HTML_TYPE })).toEqual(HEADERS);
+  });
 
   it("after a visit only HTTPS will do, for a year, on this name and none below it", () => {
     expect(HEADERS["Strict-Transport-Security"]).toBe(`max-age=${365 * 24 * 60 * 60}`);
   });
 
-  it("the version list is asked for anew each time", () => {
-    expect(headersOf(resolve("/android/release.json", has))).toEqual({
-      ...HEADERS,
-      "Cache-Control": "no-cache",
-    });
+  it("a browser and the app ask each time whether there is something new", () => {
+    expect(HEADERS["Cache-Control"]).toBe("no-cache");
   });
 
   it.each(["/oidc", "/delete-account", "/en/delete-account"])(
@@ -173,7 +173,7 @@ describe("serve", () => {
     response: Response,
     headers: Readonly<Record<string, string>> = HEADERS,
   ): void {
-    for (const [name, value] of Object.entries({ "Cache-Control": "no-cache", ...headers })) {
+    for (const [name, value] of Object.entries(headers)) {
       expect(response.headers.get(name)).toBe(value);
     }
     expect(response.headers.has("set-cookie")).toBe(false);
@@ -223,5 +223,71 @@ describe("serve", () => {
     const response = await fetch(`${base}/.well-known/apple-app-site-association`);
     expect(response.headers.get("content-type")).toBe(JSON_TYPE);
     expectHeaders(response);
+  });
+});
+
+// What Caddy makes of the file is seen for real in tests/e2e/wp1/two_servers.sh. Here the
+// file is read, and what it says is compared with tools/rules.ts.
+describe("the ingress proxy (server/deploy/ingress/website.caddy)", () => {
+  const caddy = readFileSync(
+    join(import.meta.dirname, "../../../server/deploy/ingress/website.caddy"),
+    "utf8",
+  );
+  const words = (line: string) =>
+    [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? "");
+
+  /** The lines of the block that starts with `opening`. */
+  function block(opening: string): string[] {
+    const start = caddy.indexOf(`${opening} {\n`);
+    expect(start).toBeGreaterThan(0);
+    const lines = caddy.slice(start).split("\n").slice(1);
+    return lines.slice(
+      0,
+      lines.findIndex((line) => line.trim() === "}"),
+    );
+  }
+
+  const table = block("map {uri} {website_file} {website_type}").map(words);
+
+  /** As Caddy reads the table: the first line that fits, then whether the file is there. */
+  function answer(uri: string): Answer {
+    for (const [pattern = "", file = "", type = ""] of table) {
+      const match = pattern === "default" ? [] : new RegExp(pattern.slice(1)).exec(uri);
+      if (match !== null) {
+        const name = file.replace(/\$\{1\}/, match[1] ?? "");
+        return has(name) ? { status: 200, file: name, type } : NOT_FOUND;
+      }
+    }
+    return NOT_FOUND;
+  }
+
+  const addresses = FILES.map((file) => `/${file.replace(/\.html$/, "")}`);
+
+  it.each(["/", "/en", "/en/", ...addresses, ...NOTHING_THERE])("answers %s the same", (path) => {
+    expect(answer(path)).toEqual(resolve(path, has));
+    expect(answer(`${path}?x=/u`)).toEqual(resolve(path, has));
+  });
+
+  it("sends the same headers", () => {
+    const common = Object.fromEntries(block("\t\theader").map(words));
+    expect(common).toEqual(HEADERS);
+    // The names of the pages that have others, and those headers.
+    const pages = new Map(
+      [...caddy.matchAll(/@(\w+) vars \{website_file\} (.+)$/gm)].map((m) => [
+        m[1],
+        words(m[2] ?? ""),
+      ]),
+    );
+    const others = [...caddy.matchAll(/header @(\w+) (.+)$/gm)].filter((m) => pages.has(m[1]));
+    for (const file of FILES) {
+      const headers = { ...common };
+      for (const [, name, header] of others) {
+        const [key = "", value = ""] = words(header ?? "");
+        if (pages.get(name)?.includes(file)) {
+          headers[key] = value;
+        }
+      }
+      expect(headers).toEqual(headersOf({ status: 200, file, type: HTML_TYPE }));
+    }
   });
 });

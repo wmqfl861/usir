@@ -24,9 +24,11 @@
 #   secrets/        every secret but the backup key
 #   data/synapse/   Synapse's media and signing key
 #   data/caddy/     the certificates and the ACME account
+#   data/site/given/  what the website is built from besides this version (publish-site),
+#                   only where the server has the website (install.sh --site-domain)
 #
-# PostgreSQL's own files are not in it (the dumps replace them), nor config/,
-# which install.sh writes again. A backup holds directories and regular files
+# PostgreSQL's own files are not in it (the dumps replace them), nor config/ and the
+# website's pages, which install.sh writes again. A backup holds directories and regular files
 # only, which is what --unpack takes: a symbolic link (data on another disk
 # linked into place), a FIFO or a device file in the install stops the backup
 # before the dump, and what went into the archive is checked by the same rule
@@ -53,9 +55,9 @@ umask 077
 # otherwise (a new part or path, another kind of entry, another layout) needs a
 # new FORMAT, and check_manifest then has to accept the formats before it too.
 FORMAT=usir-server-backup-1
-# With directory.dump, for servers that have the community directory; all others stay
-# with the format that versions before it read too.
-FORMAT_DIRECTORY=usir-server-backup-2
+# With directory.dump or data/site/given, for servers that have the community directory
+# or the website; all others stay with the format that versions before it read too.
+FORMAT_OFFICIAL=usir-server-backup-2
 # Room left on a disk after the dump or the backup, in KiB.
 MARGIN_KB=102400
 # How long a backup waits for another one to finish, in seconds.
@@ -81,8 +83,8 @@ usage() {
 用法：sudo /opt/usir/bin/backup [--to DIR] [--keep N]
       /opt/usir/bin/backup --verify FILE [--key KEYFILE]
 
-把这台 U社 服务器备份成一个加密的文件：数据库（装了社群目录的，还有目录的数据库）、密钥、
-Synapse 的文件和证书。服务器不用停。
+把这台 U社 服务器备份成一个加密的文件：数据库、密钥、Synapse 的文件和证书，装了社群目录的还有
+目录的数据库，装了官网的还有给过 publish-site 的东西。服务器不用停。
 备份用 secrets/backup_recipient 加密，只有 secrets/backup_key 解得开。这个密钥不在备份里：
 另外存一份，恢复时要用。
 
@@ -193,9 +195,10 @@ one_per_line() {
 }
 
 # check_entries: "type name" lines on standard input. Only directories and
-# regular files, under the names a backup has (and data/, which unpacking
-# makes), never the backup key, and the files a restore cannot do without;
-# prints how many files there are. Only those files' names are kept in memory.
+# regular files, under the names a backup has (and data/ and data/site/, which
+# unpacking makes), never the backup key, and the files a restore cannot do
+# without; prints how many files there are. Only those files' names are kept in
+# memory.
 check_entries() {
   awk '
     BEGIN {
@@ -211,7 +214,7 @@ check_entries() {
         next
       }
       if (name ~ /^\// || name ~ /(^|\/)\.\.(\/|$)/ || name ~ /^secrets\/backup_key/ ||
-          name !~ /^(MANIFEST|db\.dump|directory\.dump|\.env|\.first-invites-issued|secrets\/.*|data\/|data\/synapse\/.*|data\/caddy\/.*)$/) {
+          name !~ /^(MANIFEST|db\.dump|directory\.dump|\.env|\.first-invites-issued|secrets\/.*|data\/(site\/)?|data\/(synapse|caddy|site\/given)\/.*)$/) {
         print "备份文件里有不该有的内容：" name > "/dev/stderr"
         bad = 1
         next
@@ -242,8 +245,8 @@ manifest_value() {
 check_manifest() {
   local manifest domain
   manifest=$(cat)
-  grep -qx -e "format=$FORMAT" -e "format=$FORMAT_DIRECTORY" <<<"$manifest" ||
-    die "不认识这个备份的格式（要 $FORMAT 或者 $FORMAT_DIRECTORY）"
+  grep -qx -e "format=$FORMAT" -e "format=$FORMAT_OFFICIAL" <<<"$manifest" ||
+    die "不认识这个备份的格式（要 $FORMAT 或者 $FORMAT_OFFICIAL）"
   domain=$(manifest_value domain "$manifest")
   [ -n "$domain" ] || die "备份的 MANIFEST 里没有服务器名"
   [[ $domain =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "备份的 MANIFEST 里的服务器名不是一个域名"
@@ -506,7 +509,7 @@ check_room_for_dump() {
 write_manifest() {
   local version format=$FORMAT
   version=$(psql_value 'SHOW server_version') || die "读不到数据库的版本"
-  if [ -n "$DIRECTORY" ]; then format=$FORMAT_DIRECTORY; fi
+  if [ -n "$DIRECTORY$SITE" ]; then format=$FORMAT_OFFICIAL; fi
   {
     echo "format=$format"
     echo "domain=$DOMAIN"
@@ -542,6 +545,8 @@ dump_directory() {
 set_parts() {
   PARTS=(.env secrets data/synapse data/caddy)
   if [ -e "$HOME_DIR/.first-invites-issued" ]; then PARTS+=(.first-invites-issued); fi
+  # There from the first time that the website could be built.
+  if [ -n "$SITE" ] && [ -e "$HOME_DIR/data/site/given" ]; then PARTS+=(data/site/given); fi
 }
 
 # What goes into a backup is what --unpack takes (check_entries): directories
@@ -621,8 +626,9 @@ backup() {
     die "$HOME_DIR 里上次从备份恢复还没有做完（有 $RESTORE_MARK），数据库还没有恢复，现在做的备份里没有数据。先把恢复做完：用同样的 install.sh --restore 和 --backup-key 再运行一次，然后再备份" 2
   DOMAIN=$(setting USIR_DOMAIN)
   [ -n "$DOMAIN" ] || die "$HOME_DIR/.env 里没有服务器名"
-  # The community directory's name, "" where the server has none.
+  # The names of the community directory and the website, "" where the server has none.
   DIRECTORY=$(setting USIR_DIRECTORY_DOMAIN)
+  SITE=$(setting USIR_SITE_DOMAIN)
   RECIPIENTS=$HOME_DIR/secrets/backup_recipient
   [ -s "$RECIPIENTS" ] || die "没有备份用的公钥 $RECIPIENTS：先用新版本的 install.sh 再运行一次"
   local own=$HOME_DIR/backups

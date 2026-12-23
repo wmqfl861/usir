@@ -52,6 +52,12 @@
   - 移除之前写明它上面已有的聊天记录还留在那里，密钥身份的手机上还留着密钥。密钥身份确认一次就移除，其他账号要再验证一次身份。
   - 移除之后接着问它是不是丢了，或者根本不认识（`device_removed.dart`）：密钥身份给出更换密钥；常规账号的那台设备拿到过加密密钥的，给出重新设置加密，没有拿到过的，说明怎样不让那个人再登录，给出设登录保护口令。设备在自己手里的，点一下就回到名单。
 - “存储空间”页，从“我的”进入，`app/lib/features/me/storage_page.dart`：聊天记录、图片和文件、缓存各占多少，各个聊天的图片和文件占多少，多的在前。清理在 `clear_files_page.dart`：选图片和视频、其他文件，一个聊天或者所有聊天；清理之前写明两台手机直接传的、服务器已经删掉的以后找不回来，再问一次。清理时有进度，可以停下。消息本身不动。
+- “聊天记录和换手机”页，从“我的”进入，在 `app/lib/features/backup/`。现在有备份文件，换手机的几种办法接着做：
+  - 导出备份文件（`export_backup_page.dart`）：先确认是机主本人，再设密码（至少 12 个字符）或者让 App 生成一个，抄下来以后把结尾输回来。写明文件和密码都不要给别人、忘了密码谁也打不开、密码被人知道以后只能换密钥或者重新设置加密。写文件时有进度，可以停下。写好以后还要用户选地方存下来，没有存就离开的先问一次。存好以后写明里面有多少条、有几条读不出来，提醒别只存在这台手机里。手机上没有账号的加密密钥时，先写明这份文件以后只能看，不能导入；更换密钥做到一半时要先做完。
+  - 打开备份文件（`backup_file_page.dart`）：选文件、输密码，先写明是哪个账号、什么时候导出的，再选导入到这个账号，还是只打开来看。写明只导入自己导出的文件，密码是别人告诉的就只打开来看。更换密钥以前导出的只收聊天记录，写明证明不了是谁发的；别的账号的、里面的密钥不是现在这把的，写明为什么不能导入。文件坏了的先问，前面好的部分照样能导入。导入以后写明有几条没有收进来、有没有这一版读不了的内容、有几条消息还没有发出去。导入可以停下，再来一次就补上缺的。
+  - 只读存档（`archive_page.dart`）：不用登录，登录着别的账号也行，从欢迎页也能进。列出里面的聊天、社群和频道，点开是 WP8 的会话页面，不能写。写明内容和自己的账号分开、不联网，写文件的人可以随便写，所以证明不了消息是谁发的。可以另设密码再导出一份，写明原来的文件不要删。
+  - 联系人和社群的清单（`export_contacts_page.dart`）写成一份文本，每个都带链接。写明它不加密。
+  - 要用到备份文件的地方都有入口：账号只能看的时候、退出登录、注销账号和从手机上删掉账号之前、换好密钥以后、账号被人抢先换了密钥、几种安全提醒。
 - 退出登录和注销账号，从“我的”进入，在 `app/lib/features/security/`：
   - 退出登录（`log_out_page.dart`）：先选这台手机上的聊天记录留着还是全部删掉，默认留着，只能看。密钥身份写明退出以后密钥不留在手机上，先去核对备份；常规账号没有恢复密钥的，先去设一个。会丢东西的再问一次。
   - 注销账号（`delete_account_page.dart`）：名下还有社群时列出来，处理完之前不能继续；写明退出哪些地方、发过的消息和别的服务器上的副本删不掉、账号 ID 不能再注册；同样选聊天记录的去留。常规账号再验证一次身份，设了登录保护口令的还要口令；密钥身份先确认是机主本人，再问最后一次。
@@ -73,10 +79,10 @@
 
 ## 下一步
 
-- 换手机时把聊天记录带过来的几种办法：旧手机当面传，备份文件，从服务器恢复。
-- “我的”页的其余部分：备份文件，头像。有了导出备份的页面以后，退出登录和注销账号的两页加上“先导出一份备份”。
-- 安全提醒里要用到上面那几页的两处：加密是自己在别处重新设置的，把新的加密密钥带过来；联系人核对不了这个账号时，导入密钥文件或者备份文件。现在只写了说明，还没有按钮。
-- 面对面迁移的六位数字。当面核对、联系人的身份页和警告由 WP8 写（2026-12-23 商定）。
+- 在新手机上登录以后把聊天记录带过来：选用旧手机当面传、备份文件还是从服务器恢复，带完再让旧手机退出。旧手机不在时也走得完。
+- 从服务器恢复，用恢复密钥、恢复密码，或者在旧手机上点一下、两边比对表情。安全提醒里“加密是自己在别处重新设置的”那一种，到时候接到这里，现在只写了说明。
+- 面对面迁移，包括六位数字。当面核对、联系人的身份页和警告由 WP8 写（2026-12-23 商定）。
+- “我的”页的头像。
 
 ## 已经达到的验收标准
 
@@ -84,7 +90,7 @@
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
 - 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页，两边都跑；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面，先只对着 Mock 核心，等 WP3 和 WP4 实现之后两边都跑。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
-- 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`。备份文件的导出用同一组输入框，写到时补测试。
+- 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`；备份文件的密码也一样：`app/test/features/backup/export_backup_page_test.dart`。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。
 - 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。真机上的组件和网页随 WP9 的实现再测。
 - 在新设备上登录要输入登录保护口令，不对时不能继续；忘了口令时说明两种办法：`app/test/features/account/code_page_test.dart`。
@@ -93,6 +99,9 @@
 - 旧手机退出以后只能看，可以在原处重新登录；登录保护口令在这里同样要输入：`app/test/features/account/read_only_page_test.dart`。
 - 接管期间，旧手机上显示“另一台手机正在登录”，旁边可以设登录保护口令、移除那台手机：`app/test/shell/new_phone_strip_test.dart`、`app/test/features/security/new_phone_page_test.dart`，对着 Mock 核心。旧手机不参与时新手机上的流程，随换手机的页面做。
 - 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`。
+- 备份文件：手机上还没有加密密钥时，先说明导出的文件以后只能看，`app/test/features/backup/export_backup_page_test.dart`；自己的备份导入到账号里，密码是别人给的、别的账号的只能打开来看，坏了的导入好的部分，`app/test/features/backup/backup_file_page_test.dart`，对着 Mock 核心。
+- 没有登录，或者登录着另一个账号时，可以把备份文件当作只读存档打开，看里面的聊天，再导出一份：`app/test/features/backup/archive_page_test.dart`，对着 Mock 核心。
+- 账号只能看以后，照样导得出聊天记录，以及联系人和社群的清单：`app/test/features/backup/backup_page_test.dart`、`app/test/features/account/read_only_page_test.dart`，对着 Mock 核心。
 - 更换密钥的页面写明两点：拿到旧密钥的人可能抢先更换，账号收不回来；他还能到别的服务器上注册出同样的身份，见过新密钥的联系人会看到警告，没见过的分辨不出来。新密钥的备份核对过才能换上：`app/test/features/keys/replace_key_page_test.dart`，对着 Mock 核心。
 - 移除丢了的手机以后，接着更换密钥或者重新设置加密；重新设置加密之前写明后果，常规账号要再验证一次身份：`app/test/features/security/devices_page_test.dart`、`app/test/features/recovery/reset_identity_page_test.dart`，对着 Mock 核心。
 - 核心库报出来的八种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // How a web server serves dist/: which file answers which address, and the headers of
-// every answer. tools/serve.ts follows these rules; a server in production must follow
-// the same ones (README.md, "上线"), and test/rules.test.ts pins them down.
+// every answer. tools/serve.ts follows these rules, and so does the ingress proxy of the
+// official server (server/deploy/ingress/website.caddy); test/rules.test.ts pins them
+// down and compares the two.
 //
 // The pages that work with the app are answered at their exact paths, /u, /c and
 // /oidc, with no redirect to another spelling: the app registers these paths and the
@@ -12,6 +13,8 @@
  * Headers of every answer. The pages carry the rest of their policy themselves. A browser
  * that has been here does not ask over plain HTTP again for a year, where anybody on the
  * way could answer; over plain HTTP, as on a developer's machine, it ignores that header.
+ * It asks each time whether a page has changed: who opens the rules or the announcements
+ * sees them as they are now, and the app gets the list of versions of now.
  */
 export const HEADERS: Readonly<Record<string, string>> = {
   "Strict-Transport-Security": "max-age=31536000",
@@ -19,6 +22,7 @@ export const HEADERS: Readonly<Record<string, string>> = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "Cross-Origin-Opener-Policy": "same-origin",
+  "Cache-Control": "no-cache",
 };
 
 /**
@@ -40,8 +44,6 @@ const PAGE_HEADERS: Readonly<Record<string, Readonly<Record<string, string>>>> =
   },
   "delete-account.html": { "Cache-Control": "no-store" },
   "en/delete-account.html": { "Cache-Control": "no-store" },
-  // The app that looks for a new version asks for this one, never for a copy.
-  "android/release.json": { "Cache-Control": "no-cache" },
 };
 
 export const HTML_TYPE = "text/html; charset=utf-8";

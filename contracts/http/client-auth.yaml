@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.4
+  version: 0.5.5
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -15,9 +15,10 @@ info:
     issues a one-time login token with a device ID; the app logs in with m.login.token
     and that device ID; the module's login check rejects every login it did not allow
     (LoginResult in common.yaml). Endpoints before login are not authenticated and are
-    rate limited per client address, IPv6 by /64 (the entry proxy forwards the address
-    only for /auth/ and /_usir/public/): too many requests get the standard 429
-    M_LIMIT_EXCEEDED. Registrations have their own, tunable, limit per address. Request
+    rate limited per client address, IPv6 by /64, and a whole /48 gets as much as
+    sixteen of them (the entry proxy forwards the address only for /auth/ and
+    /_usir/public/): too many requests get the standard 429 M_LIMIT_EXCEEDED.
+    Registrations have their own, tunable, limit per address. Request
     bodies are JSON objects with v = 1. Text with U+0000 or half a surrogate pair
     cannot be stored: 400 M_INVALID_PARAM, as for any other invalid field.
 

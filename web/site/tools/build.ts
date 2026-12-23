@@ -12,14 +12,26 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import * as constants from "../../shared/constants.ts";
-import { androidFromEnv, configFromEnv, DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
+import {
+  androidFromEnv,
+  ConfigError,
+  configFromEnv,
+  DEFAULT_CONFIG,
+  type SiteConfig,
+} from "./config.ts";
+import { MarkdownError } from "./markdown.ts";
 import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
+import { ReleaseError } from "./release.ts";
 import { LIST_FILE } from "./rules.ts";
+import { SignedError } from "./signed.ts";
 import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
 
 export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 const SCRIPTS: readonly ScriptName[] = ["landing", "oidc", "delete-account"];
+
+/** What a build says about the values, the version list and the texts it was given. */
+const GIVEN = [ConfigError, ReleaseError, SignedError, MarkdownError];
 
 /** One script of src/entries/, bundled and minified into a single function. */
 export async function bundleScript(name: ScriptName): Promise<string> {
@@ -90,7 +102,7 @@ export async function buildSite(
   return built.sort();
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function main(): Promise<void> {
   const outDir = resolve(process.argv[2] ?? join(SITE_DIR, "dist"));
   const config = configFromEnv(process.env);
   const releaseKey = (constants as Readonly<Record<string, unknown>>).ANDROID_RELEASE_KEY;
@@ -100,4 +112,17 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   }
   const files = await buildSite(outDir, associationFromConstants(constants), config);
   console.log(`built ${files.length} files into ${outDir}: ${files.join(", ")}`);
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    // Something wrong with what was given: say what, not where in this code it was seen.
+    if (!GIVEN.some((kind) => error instanceof kind)) {
+      throw error;
+    }
+    console.error((error as Error).message);
+    process.exitCode = 1;
+  }
 }

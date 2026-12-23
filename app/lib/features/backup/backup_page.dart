@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../design/design.dart';
+import '../../shell/core_values.dart';
+import '../../shell/navigation.dart';
+import 'backup_file_page.dart';
+import 'export_backup_page.dart';
+import 'export_contacts_page.dart';
+import 'l10n/backup_localizations.dart';
+
+/// Everything that takes the messages of the account out of this phone, or
+/// brings them in.
+class BackupPage extends StatelessWidget {
+  const BackupPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = BackupLocalizations.of(context);
+    return ReadOnlyValue(
+      builder: (context, readOnly) => UsirPage(
+        title: texts.backupTitle,
+        children: [
+          Section(
+            title: texts.backupFiles,
+            footer: texts.backupFilesText,
+            children: [
+              SectionRow(
+                key: const Key('backup.export'),
+                leading: const Icon(Icons.save_alt),
+                title: texts.backupExport,
+                onTap: () => openPage<void>(context, const ExportBackupPage()),
+              ),
+              SectionRow(
+                key: const Key('backup.open'),
+                leading: const Icon(Icons.folder_open_outlined),
+                title: texts.backupOpen,
+                subtitle: readOnly
+                    ? texts.backupOpenReadText
+                    : texts.backupOpenRowText,
+                onTap: () => openPage<void>(context, const OpenBackupPage()),
+              ),
+            ],
+          ),
+          Section(
+            title: texts.backupLists,
+            children: [
+              SectionRow(
+                key: const Key('backup.contacts'),
+                leading: const Icon(Icons.contacts_outlined),
+                title: texts.backupContacts,
+                subtitle: texts.backupContactsRowText,
+                onTap: () =>
+                    openPage<void>(context, const ExportContactsPage()),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
