@@ -43,6 +43,14 @@ const VALUES: Record<string, Tunable> = {
     min: 1,
     max: 3650,
   },
+  "community.dissolved_days": {
+    value: 7,
+    default: 7,
+    type: "integer",
+    description: "How long the space of a dissolved community stays on this server, in days.",
+    min: 0,
+    max: 3650,
+  },
   "community.retention_max_days": {
     value: 365,
     default: 365,
@@ -124,6 +132,7 @@ describe("the settings page", () => {
 
     expect(keys()).toEqual([
       "auth.invite_code_required",
+      "community.dissolved_days",
       "community.retention_max_days",
       "governance.appeal_period_days",
       "media.account_bytes",
@@ -160,6 +169,7 @@ describe("the settings page", () => {
 
     const label = (key: string) => row(key).querySelector(".description")?.textContent;
     expect(label("retention.dm_days")).toBe(TUNABLE_LABELS["retention.dm_days"]);
+    expect(label("community.dissolved_days")).toBe(TUNABLE_LABELS["community.dissolved_days"]);
     expect(label("media.account_bytes")).toBe(TUNABLE_LABELS["media.account_bytes"]);
     expect(label("governance.appeal_period_days")).toBe("账号被暂停后的申诉期");
   });
@@ -357,7 +367,11 @@ describe("the self-hosted server's pages", () => {
     show(new FakeServer(), RetentionPage);
     await loaded();
 
-    expect(keys()).toEqual(["retention.dm_days", "community.retention_max_days"]);
+    expect(keys()).toEqual([
+      "retention.dm_days",
+      "community.retention_max_days",
+      "community.dissolved_days",
+    ]);
     expect(root.querySelectorAll("section.tunables h3")).toHaveLength(0);
     expect(root.textContent).toContain(T.retentionIntro);
   });

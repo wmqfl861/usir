@@ -33,6 +33,16 @@ def version(body: dict[str, Any]) -> None:
         raise invalid("v")
 
 
+def is_text(value: str) -> bool:
+    """JSON's ``\\u`` escapes can write two things that no keyboard gives and nothing after
+    here can take: half of a surrogate pair, which UTF-8 cannot carry, and U+0000, which
+    PostgreSQL refuses to store and even to compare."""
+    try:
+        return b"\x00" not in value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+
+
 def string(
     body: dict[str, Any], name: str, *, required: bool = False, max_length: int = MAX_STRING
 ) -> str | None:
@@ -41,7 +51,7 @@ def string(
             raise missing(name)
         return None
     value = body[name]
-    if not isinstance(value, str) or not value or len(value) > max_length:
+    if not isinstance(value, str) or not value or len(value) > max_length or not is_text(value):
         raise invalid(name)
     return value
 
@@ -76,13 +86,13 @@ def b64url_field(body: dict[str, Any], name: str, *, length: int) -> bytes:
 
 def passphrase(body: dict[str, Any], name: str) -> str | None:
     """A login passphrase (login_guard.py) in the form it is compared in: normalized to
-    NFKC, without white space at either end. Control characters and halves of surrogate
-    pairs, which no keyboard gives, are invalid."""
+    NFKC, without white space at either end. Control characters, which no keyboard gives,
+    are invalid."""
     given = string(body, name, max_length=MAX_PASSPHRASE)
     if given is None:
         return None
     text = unicodedata.normalize("NFKC", given).strip()
-    if any(unicodedata.category(char) in ("Cc", "Cs") for char in text):
+    if any(unicodedata.category(char) == "Cc" for char in text):
         raise invalid(name)
     return text
 

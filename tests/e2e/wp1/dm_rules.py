@@ -18,7 +18,11 @@ The acceptance criteria of the DM rules (WP1, phase 2), with accounts on hs1 and
 4. limits: the fourth nudge to the same account within an hour is refused
    (``USIR_DM_NUDGE_LIMIT_EXCEEDED`` with ``retry_in_ms``), and with the loose rate
    limits the 31st DM request of a day too (``USIR_DM_REQUEST_LIMIT_EXCEEDED``); the
-   baseline's limit on creating rooms comes first there, so that part is skipped.
+   baseline's limit on creating rooms comes first there, so that part is skipped;
+5. a list of the other one's devices that misses a new phone does not get into a DM: both
+   servers ask for the devices anew at the invite and at the join. Such lists are left
+   where the two servers deleted the rooms of a community at different times; here one is
+   made by taking a device out of what the server remembers.
 
 The development package's switch (``/_usir/client/v1/auth/dev/dm_rules``) turns both
 rules on for the run and puts back what it found afterwards, also when a step fails.
@@ -106,6 +110,7 @@ def wait_for[T](what: str, probe: Callable[[], T | None], timeout_s: float = 30)
 class Account:
     name: str
     user_id: str
+    device_id: str
     token: str
     base: str
     txn: int = 0
@@ -143,6 +148,19 @@ class Account:
         path = f"/_matrix/client/v3/rooms/{q(room_id)}/send/{event_type}/dm{self.txn}"
         return self.call("PUT", path, content)
 
+    def upload_keys(self) -> None:
+        """The keys of this device. Synapse keeps them as they are."""
+        kinds = ("curve25519", "ed25519")
+        keys = {f"{kind}:{self.device_id}": secrets.token_urlsafe(32) for kind in kinds}
+        device = {"user_id": self.user_id, "device_id": self.device_id, "keys": keys}
+        device |= {"algorithms": [MEGOLM], "signatures": {}}
+        self.must("POST", "/_matrix/client/v3/keys/upload", {"device_keys": device})
+
+    def devices_of(self, other: Account) -> set[str]:
+        body = {"device_keys": {other.user_id: []}}
+        answer = self.must("POST", "/_matrix/client/v3/keys/query", body)
+        return set(answer["device_keys"].get(other.user_id, {}))
+
     def joined(self) -> set[str]:
         return set(self.must("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"])
 
@@ -179,7 +197,7 @@ def login(server_name: str, localpart: str) -> Account:
     body = {"type": "m.login.token", "token": answer["login_token"]}
     status, answer = http(base, "POST", "/_matrix/client/v3/login", body)
     check(status == 200, f"token login on {server_name}: {status} {answer}")
-    return Account(localpart, answer["user_id"], answer["access_token"], base)
+    return Account(localpart, answer["user_id"], answer["device_id"], answer["access_token"], base)
 
 
 def refused(answer: tuple[int, Any], errcode: str, what: str) -> dict[str, Any]:
@@ -191,17 +209,23 @@ def refused(answer: tuple[int, Any], errcode: str, what: str) -> dict[str, Any]:
     return dict(body)
 
 
-def limits_mode() -> str:
-    """The rate-limit file hs1 was started with: baseline or loose."""
+def inside(service: str, *command: str, given: str = "") -> bytes:
+    """Runs a command in a container of the development environment."""
     compose = ["docker", "compose", "-f", str(COMPOSE)]
     result = subprocess.run(  # noqa: S603
-        [*compose, "exec", "-T", "hs1", "cat", "/proc/1/cmdline"],
+        [*compose, "exec", "-T", service, *command],
+        input=given.encode(),
         capture_output=True,
         check=False,
         timeout=60,
     )
-    check(result.returncode == 0, f"cannot inspect hs1: {result.stderr.decode()[-500:]}")
-    for arg in result.stdout.split(b"\0"):
+    check(result.returncode == 0, f"{service}: {command[0]}: {result.stderr.decode()[-500:]}")
+    return result.stdout
+
+
+def limits_mode() -> str:
+    """The rate-limit file hs1 was started with: baseline or loose."""
+    for arg in inside("hs1", "cat", "/proc/1/cmdline").split(b"\0"):
         if arg.startswith(b"/config/limits-") and arg.endswith(b".yaml"):
             return arg.decode()[len("/config/limits-") : -len(".yaml")]
     raise E2EError("hs1 was started without a limits file")
@@ -341,6 +365,53 @@ def limits(room_id: str, alice: Account, requester: Account, carol: Account, mod
     ok(f"DM request {DM_REQUESTS_PER_DAY + 1} of the day is refused, retry in {retry_s} s")
 
 
+def miss(asking: Account, other: Account, new_phone: Account) -> None:
+    """Has the server of ``asking`` miss the new phone: its list is without it, and it takes
+    the list for current. The list must be fresh from the other server, not yet read again:
+    then it is only in the database."""
+    psql = ("psql", "-qX", "-U", "synapse", "-d", "synapse", "-v", "ON_ERROR_STOP=1")
+    inside(
+        {SERVERS[HS1]: "hs1-db", SERVERS[HS2]: "hs2-db"}[asking.base],
+        *(*psql, "-v", f"user={other.user_id}", "-v", f"device={new_phone.device_id}"),
+        given="DELETE FROM device_lists_remote_cache"
+        " WHERE user_id = :'user' AND device_id = :'device';",
+    )
+    seen = asking.devices_of(other)
+    check(seen == {other.device_id}, f"{asking.name}'s server does not miss the new phone")
+
+
+def new_phones(suffix: str) -> None:
+    frank, franks_new = (login(HS1, f"dm-frank-{suffix}") for _ in range(2))
+    grace, graces_new = (login(HS2, f"dm-grace-{suffix}") for _ in range(2))
+    for device in (frank, franks_new, grace, graces_new):
+        device.upload_keys()
+
+    def met(moment: str) -> None:
+        for asking, other, new in ((frank, grace, graces_new), (grace, frank, franks_new)):
+            missing = {other.device_id, new.device_id} - asking.devices_of(other)
+            check(not missing, f"{moment}: {asking.name}'s server still misses the new phone")
+
+    # The room they share already, as the channel that one server has not deleted yet.
+    shared = frank.dm(grace)
+    check(grace.join(shared, via=HS1)[0] == 200, "hs2 joins the first DM")
+    members = f"/_matrix/client/v3/rooms/{q(shared)}/joined_members"
+    wait_for("hs1 to see the join", lambda: len(frank.must("GET", members)["joined"]) == 2 or None)
+
+    met("in the first DM")
+    miss(frank, grace, graces_new)
+    miss(grace, frank, franks_new)
+    room_id = frank.dm(grace)
+    wait_for("the invite", lambda: room_id in grace.invited() or None)
+    met("after the invite")
+    miss(frank, grace, graces_new)
+    miss(grace, frank, franks_new)
+    check(grace.join(room_id, via=HS1)[0] == 200, "hs2 joins the second DM")
+    members = f"/_matrix/client/v3/rooms/{q(room_id)}/joined_members"
+    wait_for("hs1 to see the join", lambda: len(frank.must("GET", members)["joined"]) == 2 or None)
+    met("after the join")
+    ok("both servers ask for the devices anew at the invite and at the join of a DM")
+
+
 def main() -> int:
     suffix = secrets.token_hex(3)
     alice, carol, dave, requester = (
@@ -358,6 +429,7 @@ def main() -> int:
         room_id = templates(alice, bob)
         third_accounts(room_id, alice, bob, carol, erin, switches)
         room_kinds(dave, erin, switches)
+        new_phones(suffix)
         limits(room_id, alice, requester, carol, mode)
     except E2EError as e:
         print(f"FAIL {e}", flush=True)

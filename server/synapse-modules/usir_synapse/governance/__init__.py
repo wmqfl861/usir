@@ -62,6 +62,7 @@ Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (s
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -91,7 +92,7 @@ from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
-from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.guard import ServerGuard, creator_of
 from usir_synapse.governance.handover import ANNOUNCE_ROUTE as REPORT_ANNOUNCE_ROUTE
 from usir_synapse.governance.handover import PICKUP_ROUTE as REPORT_PICKUP_ROUTE
 from usir_synapse.governance.handover import TASK as HANDOVER_TASK
@@ -111,6 +112,7 @@ from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_IN
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
 from usir_synapse.governance.reports import Reports, ReportsApi, ReportStore, Targets
 from usir_synapse.governance.reports import define_tunables as define_report_tunables
+from usir_synapse.governance.seen import SeenRooms
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     VERSION_PATH,
@@ -286,6 +288,7 @@ class Governance:
         self.actions_admin = ActionsAdmin(self.log)
         self.sweep = Sweep(
             ctx.admin,
+            functools.partial(creator_of, ctx.api),
             self._leave,
             ctx.api.is_mine,
             self.servers.is_blocked,
@@ -310,10 +313,12 @@ class Governance:
             ctx.clock_ms,
             on_blocked=self._start_sweep,
         )
+        seen = SeenRooms(ctx.api)
+        targets = Targets(seen, ctx.rooms, ctx.api.server_name, ctx.service.user_id)
         self.reports = Reports(
             ctx.api.server_name,
             ReportStore(ctx.api),
-            Targets(ctx.api, ctx.rooms, ctx.api.server_name, ctx.service.user_id),
+            targets,
             ctx.admin,
             evidence_key,
             limiter=ctx.limiter,
@@ -345,8 +350,8 @@ class Governance:
             self.reports,
             federation,
             self.servers,
-            ctx.rooms,
-            ctx.api,
+            targets,
+            seen,
             ctx.admin,
             is_mine=ctx.api.is_mine,
             limiter=ctx.limiter,

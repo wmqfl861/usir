@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.5.1
+  version: 0.6.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -90,6 +90,7 @@ paths:
                       The m.room.create event of the space in federation format, exactly
                       as stored, with hashes and signatures (Synapse's get_pdu_json).
                     additionalProperties: true
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_DIRECTORY_NOT_LISTED]
@@ -112,13 +113,18 @@ paths:
         waiting. Rate limited per client address and per from_server.
 
         After the fetch, this server keeps the report only if it concerns this server: a
-        community created here (target.community.server_name), or a DM whose user_id is
-        an account here, in a room this server has. It checks the evidence again
-        against its own copy, megolm with the handed-over message_key and room as
-        stored, and records itself as verified_by; the message keys are deleted after
-        the check. megolm evidence without a message_key keeps the reporting server's
-        result, with verified_by from_server; direct evidence stays unverified. The
-        report is listed with origin inbound (admin-governance.yaml).
+        community created here (target.community.server_name), a dissolved one while its
+        space is here, or a DM whose user_id is an account here that is or was in that
+        room. It drops one with evidence from a room that is not of the target, or with
+        direct evidence about a community: the reporting server has to refuse those
+        (submitReport in client-governance.yaml). It checks the evidence again against its
+        own copy, megolm with the handed-over message_key and room as stored, and records
+        itself as verified_by; the message keys are deleted after the check. megolm
+        evidence without a message_key, and evidence from a room that was deleted here (the
+        channels of a dissolved community go first on its own server), keep the reporting
+        server's result, with verified_by from_server; direct evidence stays unverified.
+        The report is listed
+        with origin inbound (admin-governance.yaml).
       security: []
       requestBody:
         required: true
@@ -140,6 +146,7 @@ paths:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
   /_usir/public/v1/reports/{report_id}/pickup:
@@ -189,6 +196,7 @@ paths:
                   report: {$ref: '#/components/schemas/HandedOverReport'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_PICKUP_TOKEN_INVALID]
 components:
@@ -234,7 +242,8 @@ components:
           description: >
             verified: the content is what the sender sent. failed: the key does not fit the
             ciphertext or a check failed. not_found: the server does not have the event
-            (never had it, or retention removed it). unverified: direct messages.
+            (never had it, or removed it by retention or with its room). unverified:
+            direct messages.
           enum: [verified, failed, not_found, unverified]
         verified_by:
           description: The server that checked it; absent for direct messages.

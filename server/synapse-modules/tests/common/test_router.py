@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from ipaddress import ip_network
 from typing import Any
+from urllib.parse import unquote_to_bytes
 
 import pytest
 from synapse.module_api.errors import SynapseError
@@ -161,8 +162,23 @@ def test_path_parameters_are_percent_decoded(router: Router) -> None:
     status, body = dispatch(router, Group.CLIENT, FakeRequest("GET", path))
     assert status == 200
     assert body["params"] == {"room_id": "!abc:hs1.usir.test", "key": "中"}
-    e = error(router, Group.CLIENT, FakeRequest("GET", f"{CLIENT}/rooms/%FF/x/y"))
-    assert (e.code, e.errcode) == (400, "M_INVALID_PARAM")
+
+
+#: No text: bytes that are not UTF-8 (the last is half of a surrogate pair), and U+0000,
+#: which PostgreSQL refuses even to compare.
+NO_TEXT = ("%FF", "a%00", "%ED%A0%80")
+
+
+@pytest.mark.parametrize("odd", NO_TEXT)
+def test_path_parameters_that_are_no_text(router: Router, odd: str) -> None:
+    handler = Recorder()
+    router.add(
+        Group.CLIENT, "GET", "/rooms/{room_id}/x/{key}", handler, access=Access.NONE, owner="wp2"
+    )
+    for path, name in ((f"/rooms/{odd}/x/y", "room_id"), (f"/rooms/r/x/{odd}", "key")):
+        e = error(router, Group.CLIENT, FakeRequest("GET", CLIENT + path))
+        assert (e.code, e.errcode, e.msg) == (400, "M_INVALID_PARAM", f"{name} is invalid")
+    assert handler.calls == []
 
 
 def test_query_parameters(router: Router) -> None:
@@ -171,6 +187,18 @@ def test_query_parameters(router: Router) -> None:
     dispatch(router, Group.PUBLIC, FakeRequest("GET", f"{PUBLIC}/search", query={"q": "猫"}))
     assert handler.calls[0].query("q") == "猫"
     assert handler.calls[0].query("missing") is None
+
+
+@pytest.mark.parametrize("odd", NO_TEXT)
+def test_query_parameters_that_are_no_text(router: Router, odd: str) -> None:
+    async def search(call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, {"q": call.query("q")}
+
+    router.add(Group.PUBLIC, "GET", "/search", search, access=Access.NONE, owner="wp10")
+    request = FakeRequest("GET", f"{PUBLIC}/search")
+    request.args = {b"q": [unquote_to_bytes(odd)]}
+    e = error(router, Group.PUBLIC, request)
+    assert (e.code, e.errcode, e.msg) == (400, "M_INVALID_PARAM", "q is invalid")
 
 
 def test_request_metrics_are_named_by_route(router: Router) -> None:

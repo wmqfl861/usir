@@ -39,6 +39,10 @@ the other account. WP10's usage check counts them; over the limit the answer is
 ``retry_in_ms``: from the check, or else the whole window, after which the count has
 started again for sure. A suspended account gets ``M_USER_SUSPENDED`` from the check.
 
+Devices (always): when the two of a DM meet, by the invite or by a join, this server
+checks what it remembers of the devices of the one from another server
+(``common.devices``).
+
 The service account is never limited. A development server can turn either rule off
 (``usir_synapse_dev``, ``registry.DM_RULES``), for tests that play a malicious operator
 or that need rooms of any kind; a release server has no such switch. Logs carry no
@@ -54,6 +58,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common import registry
+from usir_synapse.common.devices import recheck_devices
 from usir_synapse.common.error_codes import (
     USIR_DM_NUDGE_LIMIT_EXCEEDED,
     USIR_DM_REQUEST_LIMIT_EXCEEDED,
@@ -148,6 +153,8 @@ class DmRules:
         if cached is not None and cached[0] > now:
             return DM_CLASS if cached[1] else None
         state = await self._api.get_room_state(room_id, list(KIND_STATE))
+        if not state:
+            return None  # unknown here, which the next join can change at any moment
         dm = template.is_dm(template.entries(state), self._service_localpart)
         self._kinds[room_id] = (now + (KNOWN_MS if dm else UNKNOWN_MS), dm)
         self._kinds.move_to_end(room_id)
@@ -276,16 +283,33 @@ class DmRules:
         room_id = str(event.room_id)
         if event.is_state() and (event.type, event.state_key) in KIND_STATE:
             self._kinds.pop(room_id, None)
-        if event.type != MEMBER or event.content.get("membership") != "join":
+        membership = event.content.get("membership") if event.type == MEMBER else None
+        if membership not in ("invite", "join"):
             return
+        # Synapse shows the event to the apps after this; they then ask for the devices.
+        await self._recheck_devices(event, room_id)
         key = (str(event.state_key), room_id)
-        if key not in self._unchecked:
+        if membership != "join" or key not in self._unchecked:
             return
         del self._unchecked[key]
         self._kinds.pop(room_id, None)
         self._to_check.add(key)
         # One task for all joins: task names end up in Synapse's metrics labels.
         self._ctx.tasks.later(CHECK_TASK, 0, self._check_joins)
+
+    async def _recheck_devices(self, event: Any, room_id: str) -> None:
+        people = {str(event.sender), str(event.state_key)}
+        try:
+            if await self.classify(room_id) is not None:
+                state = await self._api.get_room_state(room_id, [(CREATE, "")])
+                people |= {entry.sender for entry in template.entries(state).values()}
+            elif not template.is_dm(
+                template.stripped_entries(template.invite_state(event)), self._service_localpart
+            ):
+                return
+            await recheck_devices(self._api, people)
+        except Exception as e:  # the type only, as in _log_failed_check
+            logger.error("could not recheck the devices of a DM: %s", type(e).__name__)
 
     # -- after the join ---------------------------------------------------------
 

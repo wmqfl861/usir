@@ -18,6 +18,7 @@ from wp10_report_fakes import (
     HERE,
     LOCAL_SPACE,
     OPEN,
+    OTHER_ROOM,
     SOME_KEY,
     SPACE,
     THERE,
@@ -171,6 +172,42 @@ def test_the_other_accounts_server_gets_a_private_chat_report(net: Any) -> None:
     _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
     assert shown["evidence"][1]["content"] == {"body": "等着瞧"}
     assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+
+
+def test_an_account_that_left_the_chat_since_is_still_reported_to_its_server(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    hs2.api.member(DM_CAROL, CAROL, "leave")
+    assert DM_CAROL not in hs2.api.state  # both are out: hs2 has forgotten the room's state
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    [summary] = inbound(hs2)
+    [evidence] = details(hs2, summary["report_id"])["evidence"]
+    assert (evidence["status"], evidence["verified_by"]) == ("verified", THERE)
+
+
+def test_a_dissolved_communitys_server_takes_reports_while_its_space_is_there(net: Any) -> None:
+    """It deletes the channels some minutes after the end, the space some days later. The
+    other servers still have the messages, and their check counts for what is gone."""
+    hs1, hs2, network, _ = net
+    hs2.dissolve(SPACE)
+    hs2.api.purge(OPEN)
+    body = report_body(community(), megolm("$a3"), room(OPEN, "$spam", "$gone"))
+    report_id = submit(hs1, body)
+    network.settle()
+    [summary] = inbound(hs2)
+    report = details(hs2, summary["report_id"])
+    assert [(e["event_id"], e["status"], e["verified_by"]) for e in report["evidence"]] == [
+        ("$a3", "verified", THERE),
+        ("$spam", "verified", HERE),
+        ("$gone", "not_found", HERE),
+    ]
+    _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
+    assert shown["evidence"][1]["content"] == {"msgtype": "m.text", "body": "加我领红包"}
+    assert ("community_server", THERE, "picked_up") in handed_over(hs1, report_id)
+    hs2.api.purge(SPACE)
+    submit(hs1, body)
+    network.settle()
+    assert len(inbound(hs2)) == 1  # nothing of it is left there
 
 
 def test_not_forwarded_neither_server_gets_it_the_directory_still_does(net: Any) -> None:
@@ -609,6 +646,35 @@ def test_reports_that_do_not_concern_this_server_are_dropped(
     assert inbound(hs2) == []
 
 
+def of_room(room_id: str, event_id: str) -> dict[str, Any]:
+    return {"type": "room", "status": "verified", "room_id": room_id, "event_id": event_id}
+
+
+@pytest.mark.parametrize(
+    ("target", "evidence"),
+    [
+        (community(), of_room(DM_CAROL, "$carol")),  # a private chat
+        (community(), of_room(OTHER_ROOM, "$other")),  # another community's
+        (community(), {"type": "direct", "status": "unverified", "from": "reported", "ts": 1}),
+        (dm(), of_room(OPEN, "$spam")),  # not the reported chat
+    ],
+)
+def test_a_report_whose_evidence_is_from_elsewhere_is_dropped(
+    net: Any, caplog: pytest.LogCaptureFixture, target: dict[str, Any], evidence: dict[str, Any]
+) -> None:
+    """Its server had to refuse that. This one would find the message in its own copy, and
+    so tell the operator that it was said where the report says."""
+    _, hs2, _, _ = net
+    report_id = new_report_id()
+    hs2.governance.inbound.federation = Canned(
+        copy_of(report_id, target=target, evidence=[evidence])
+    )
+    with caplog.at_level(logging.INFO):
+        assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token())) is None
+    assert inbound(hs2) == []
+    assert "dropped: its evidence is not from what it reports" in caplog.text
+
+
 def test_the_receiving_server_trusts_its_own_copy(net: Any) -> None:
     hs1, hs2, network, _ = net
     del hs2.api.events["$spam"]  # hs2 never got it
@@ -627,7 +693,7 @@ def test_a_stored_copy_keeps_the_results_of_the_other_server_it_cannot_check(net
             "type": "megolm",
             "status": "failed",
             "verified_by": "elsewhere.example",
-            "room_id": SPACE,
+            "room_id": DM_CAROL,
             "event_id": "$x",
             "failure": "bad_mac",
         },

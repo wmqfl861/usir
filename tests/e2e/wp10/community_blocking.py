@@ -15,12 +15,14 @@ leaves its rooms and cannot join them again, bob cannot invite dave of hs1 into 
 and a search through hs1 no longer finds 甲. hs2 is not affected: carol of hs2 still
 joins, a search through hs2 still finds it. 乙 is untouched. Lifting the block does
 not bring alice back, but she can join again. At the end 乙 is blocked, too, with a
-U+0000 in its name.
+U+0000 in its name, and made-up communities by two operators at the same moment.
 """
 
 import atexit
 import datetime
+import functools
 import re
+import secrets
 import sys
 import time
 
@@ -30,6 +32,7 @@ from devenv import (
     HS2,
     Results,
     admin_session,
+    at_once,
     community,
     compose,
     join,
@@ -227,6 +230,17 @@ check(
 )
 seen = membership_becomes(HS1, alice, space_b, alice_id, "leave")
 check("alice leaves 乙's space", seen == "leave", seen)
+
+# Two operators, or one who presses the button twice.
+answers = []
+for made_up in ("!" + secrets.token_urlsafe(32) for _ in range(3)):
+    atexit.register(admin, "DELETE", f"/blocked_communities/{q(made_up)}")
+    answers += at_once(*[functools.partial(block, made_up)] * 2)
+check(
+    "two at the same moment block the same community: both are told that it is blocked",
+    [st for st, _ in answers] == [200] * 6,
+    [got(st, res) for st, res in answers],
+)
 
 out = logs("hs1", started)
 check("hs1's log has the block", f"community.block {space_a}" in out)

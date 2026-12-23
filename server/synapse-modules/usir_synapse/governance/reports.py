@@ -6,11 +6,16 @@ report from a user of this server. Before it answers, the module
 
 - checks the target (``Targets``): a community this server knows is a space created
   on the named server; a community this server has none of is taken as named, and its
-  server decides when the report reaches it. A private chat is a room of exactly the
-  reporter and the other account, outside every community. Otherwise 400
-  ``USIR_GOVERNANCE_TARGET_INVALID``;
+  server decides when the report reaches it. A private chat is a room of the reporter
+  and the other account, outside every community; an invite to one counts. Otherwise
+  400 ``USIR_GOVERNANCE_TARGET_INVALID``. Nobody gets out of a report by what they do
+  to the room afterwards: whoever left, was put out or declined reports it as it was
+  then (``seen``), a third account in it changes nothing, and a dissolved community can
+  be reported as long as its space is here;
 - checks that the cited rooms belong to the target, then every cited event against its
-  own copy (``evidence``); the message keys the reporter hands over serve only that
+  own copy (``evidence``); events of rooms that are gone here are not found. A room is a
+  community's only if whoever made the space made it, too: what is said elsewhere cannot
+  be passed off as said there. The message keys the reporter hands over serve only that
   check;
 - keeps the report in ``usir_governance_reports``: the check results in the clear, what
   they revealed sealed with the evidence key (``evidence.EvidenceKey``). Without a
@@ -68,7 +73,6 @@ from usir_synapse.governance.admin import (
     check_version,
     invalid,
     note_in,
-    query_of,
 )
 from usir_synapse.governance.blocked_communities import (
     CHANNEL_MARKER,
@@ -90,7 +94,8 @@ from usir_synapse.governance.evidence import (
     evidence_invalid,
     parse_evidence,
 )
-from usir_synapse.governance.guard import CREATE, MEMBER, server_of
+from usir_synapse.governance.guard import CREATE, MEMBER, localpart_of, server_of
+from usir_synapse.governance.seen import SeenRooms, State
 from usir_synapse.governance.servers import valid_server_name
 from usir_synapse.governance.texts import can_store
 
@@ -131,9 +136,6 @@ SETTINGS = "org.usir.community"
 LISTING = "org.usir.community.listing"
 DISSOLVED = "org.usir.community.dissolved"
 LISTABLE_JOIN_MODES = frozenset({"open", "approval"})
-#: Memberships that make an account one of a private chat's two.
-DM_MEMBERSHIPS = frozenset({"join", "invite", "leave", "ban", "knock"})
-REPORTER_MEMBERSHIPS = frozenset({"join", "leave"})
 
 
 def define_tunables(tunables: Tunables) -> None:
@@ -229,19 +231,20 @@ def parse_target(raw: Any) -> Target:
     raise invalid("target")
 
 
-class StateReader(Protocol):
-    async def get_room_state(
-        self, room_id: str, event_filter: Iterable[tuple[str, str | None]] | None = None
-    ) -> Mapping[tuple[str, str], Any]: ...
-
-
 class RoomClassifier(Protocol):
     async def classify(self, room_id: str, *, remote: bool = False) -> RoomClass: ...
 
 
-def _content(state: Mapping[tuple[str, str], Any], event_type: str) -> Mapping[str, Any]:
-    content = getattr(state.get((event_type, "")), "content", None)
+def _content(
+    state: Mapping[tuple[str, str], Any], event_type: str, state_key: str = ""
+) -> Mapping[str, Any]:
+    content = getattr(state.get((event_type, state_key)), "content", None)
     return content if isinstance(content, Mapping) else {}
+
+
+def _creator(state: State) -> str | None:
+    create = state.get((CREATE, ""))
+    return None if create is None else str(getattr(create, "sender", ""))
 
 
 def is_listed(state: Mapping[tuple[str, str], Any]) -> bool:
@@ -255,96 +258,124 @@ def is_listed(state: Mapping[tuple[str, str], Any]) -> bool:
 
 
 class Targets:
-    """What a report is about, and which rooms belong to it, from this server's copy."""
+    """What a report is about, and which rooms belong to it, from this server's copy: the
+    rooms as the reporter knew them (``seen``)."""
 
     def __init__(
         self,
-        state: StateReader,
+        seen: SeenRooms,
         rooms: RoomClassifier,
         server_name: str,
         service_user_id: str,
     ) -> None:
-        self._state = state
+        self._seen = seen
         self._rooms = rooms
         self._server_name = server_name
         self._service = service_user_id
 
-    async def community(self, target: CommunityTarget) -> bool | None:
+    async def created_here(self, space_id: str) -> bool:
+        """Whether it is a community of this server. A dissolved one, which WP2 no longer
+        classes, is one until its space is deleted some days later: what happened in a
+        community is often reported once its owner is gone."""
+        if (await self._rooms.classify(space_id)).kind is RoomKind.SPACE:
+            return True
+        state = await self._seen.state(self._service, space_id, [(DISSOLVED, "")])
+        return (DISSOLVED, "") in state and _creator(state) == self._service
+
+    async def community(self, target: CommunityTarget, reporter: str) -> bool | None:
         """Whether the community is listed; None when this server has none of it."""
         local = target.server_name == self._server_name
-        here = await self._rooms.classify(target.space_id)
-        if here.kind is RoomKind.SPACE:
-            if not local:
-                raise target_invalid("the community was created on this server")
-        elif here.kind is not RoomKind.NONE or local:
-            raise target_invalid("no such community")
-        state = await self._state.get_room_state(
-            target.space_id, [(CREATE, ""), (SETTINGS, ""), (LISTING, ""), (DISSOLVED, "")]
+        if local is not await self.created_here(target.space_id):
+            raise target_invalid("no such community on that server")
+        state = await self._seen.state(
+            reporter, target.space_id, [(SETTINGS, ""), (LISTING, ""), (DISSOLVED, "")]
         )
-        create = state.get((CREATE, ""))
-        if create is None:
-            if local:
-                raise target_invalid("no such community")
+        creator = _creator(state)
+        if creator is None:
             return None  # its server decides when the report reaches it
-        if not local:
-            content = getattr(create, "content", None)
-            space = isinstance(content, Mapping) and content.get("type") == SPACE_TYPE
-            if not space or server_of(str(getattr(create, "sender", ""))) != target.server_name:
-                raise target_invalid("no such community on that server")
+        space = _content(state, CREATE).get("type") == SPACE_TYPE
+        if not space or server_of(creator) != target.server_name:
+            raise target_invalid("no such community on that server")
         return is_listed(state)
 
+    def _is_community_room(self, state: State) -> bool:
+        """A space or channel of another server's community, which its service account
+        made. Without that, whoever wrote to somebody could give the room of their chat
+        a channel's marker and so keep it from being reported."""
+        if localpart_of(_creator(state) or "") != localpart_of(self._service):
+            return False
+        return (CHANNEL_MARKER, "") in state or _content(state, CREATE).get("type") == SPACE_TYPE
+
     async def dm(self, target: DmTarget, reporter: str) -> None:
-        """The room holds the reporter and the other account, nobody else."""
+        """Both accounts are or were in the room, or the other one invited the reporter
+        to it. It can hold more: only two belong into a private chat, and whoever let a
+        third one in is not to get out of a report by that."""
         if target.user_id == reporter:
             raise target_invalid("the other account is the reporter")
-        kind = await self._rooms.classify(target.room_id, remote=True)
+        kind = await self._rooms.classify(target.room_id)
         if kind.kind not in (RoomKind.DM, RoomKind.NONE):
             raise target_invalid("not a private chat")
-        state = await self._state.get_room_state(target.room_id, [(MEMBER, None)])
-        memberships: dict[str, Any] = {}
-        for key, event in state.items():
-            content = getattr(event, "content", None)
-            membership = content.get("membership") if isinstance(content, Mapping) else None
-            if key[0] == MEMBER and membership in DM_MEMBERSHIPS and key[1] != self._service:
-                memberships[key[1]] = membership
-        if set(memberships) != {reporter, target.user_id}:
-            raise target_invalid("not a private chat of the reporter and that account")
-        if memberships[reporter] not in REPORTER_MEMBERSHIPS:
+        state = await self._seen.state(
+            reporter, target.room_id, [(MEMBER, None), (CHANNEL_MARKER, "")]
+        )
+        if self._is_community_room(state):
+            raise target_invalid("not a private chat")
+        if (MEMBER, reporter) in state and (MEMBER, target.user_id) in state:
+            return
+        if target.user_id not in await self._seen.inviters(reporter, target.room_id):
             raise target_invalid("not a private chat of the reporter and that account")
 
-    async def check_rooms(self, entries: Iterable[Submission], target: Target) -> None:
-        """Evidence comes from the reported chat or from rooms of the reported community
-        that this server has; direct messages only from a private chat."""
+    async def check_rooms(
+        self, entries: Iterable[Submission], target: Target, reporter: str | None
+    ) -> frozenset[str]:
+        """Evidence comes from the reported chat or from rooms of the reported community;
+        direct messages only from a private chat. Returns the cited rooms this server has
+        nothing of, or nothing that the reporter saw: deleted since, for example.
+        ``reporter`` is None for a report another server handed over, about a community of
+        this one."""
         rooms = sorted({e.room_id for e in entries if isinstance(e, EventsSubmission)})
         if isinstance(target, DmTarget):
             if any(room_id != target.room_id for room_id in rooms):
                 raise evidence_invalid("a cited room is not the reported chat")
-            return
+            return frozenset()
         if any(isinstance(e, DirectSubmission) for e in entries):
             raise evidence_invalid("direct messages are evidence of private chats only")
+        unknown = set()
         for room_id in rooms:
-            if not await self._in_community(room_id, target):
+            belongs = await self._in_community(room_id, target, reporter or self._service)
+            if belongs is None:
+                unknown.add(room_id)
+            elif not belongs:
                 raise evidence_invalid("a cited room is not part of the reported community")
+        return frozenset(unknown)
 
-    async def _in_community(self, room_id: str, target: CommunityTarget) -> bool:
-        state = await self._state.get_room_state(
-            room_id, [(CREATE, ""), (CHANNEL_MARKER, ""), (SPACE_PARENT, target.space_id)]
+    async def _in_community(
+        self, room_id: str, target: CommunityTarget, seen_by: str
+    ) -> bool | None:
+        """Whether the room is the community's space, or one that the space's creator made
+        and that names the space or is listed by it; None when this server has nothing of
+        it. Anybody can write a channel's marker into a room of their own: by that alone,
+        two could say in a chat what is to have somebody else's community closed. The app
+        goes by the creator as well (field.org.usir.origin.schema.json)."""
+        state = await self._seen.state(
+            seen_by, room_id, [(CHANNEL_MARKER, ""), (SPACE_PARENT, target.space_id)]
         )
-        if (CREATE, "") not in state:
-            return False  # this server has none of the room, so none of its events
+        creator = _creator(state)
+        if creator is None:
+            return None
         if room_id == target.space_id:
             return True
-        if target.server_name == self._server_name:
-            # This server's own communities: WP2's classes decide.
-            return (await self._rooms.classify(room_id)).space_id == target.space_id
-        kind = await self._rooms.classify(room_id, remote=True)
-        if kind.kind is not RoomKind.NONE:
-            return kind.space_id == target.space_id
+        space = await self._seen.state(seen_by, target.space_id, [(SPACE_CHILD, room_id)])
+        owner = _creator(space)
+        if owner is None:  # nothing of the space is here: its server will decide
+            if server_of(creator) != target.server_name:
+                return False
+        elif creator != owner:
+            return False
         named = ((key[0], key[1], getattr(event, "content", None)) for key, event in state.items())
-        if names_space(named, {target.space_id}):
-            return True
-        children = await self._state.get_room_state(target.space_id, [(SPACE_CHILD, room_id)])
-        return linked(getattr(children.get((SPACE_CHILD, room_id)), "content", None))
+        return names_space(named, {target.space_id}) or linked(
+            _content(space, SPACE_CHILD, room_id)
+        )
 
 
 # ---- Stored reports ----------------------------------------------------------------------
@@ -742,9 +773,13 @@ class Reports:
         await self._usage.check(reporter, "governance.report")
         await self._limiter.check("governance.report", reporter, self._limit())
         listed = await self._check_target(target, reporter)
-        await self._targets.check_rooms(entries, target)
+        unknown = await self._targets.check_rooms(entries, target, reporter)
         checked = await check_evidence(
-            entries, self._events, reporter=reporter, server_name=self._server_name
+            entries,
+            self._events,
+            reporter=reporter,
+            server_name=self._server_name,
+            unknown_rooms=unknown,
         )
         report_id = new_report_id()
         now = self._clock_ms()
@@ -828,7 +863,7 @@ class Reports:
         """``Targets``' checks; whether a community is listed (None for a private chat
         and for a community this server has none of)."""
         if isinstance(target, CommunityTarget):
-            return await self._targets.community(target)
+            return await self._targets.community(target, reporter)
         await self._targets.dm(target, reporter)
         return None
 
@@ -924,12 +959,12 @@ class ReportsApi:
             router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        state, origin = query_of(call, "state"), query_of(call, "origin")
+        state, origin = call.query("state"), call.query("origin")
         if state is not None and state not in STATES:
             raise invalid("state")
         if origin is not None and origin not in ORIGINS:
             raise invalid("origin")
-        cursor = query_of(call, "cursor")
+        cursor = call.query("cursor")
         after = decode_cursor(cursor) if cursor is not None else None
         rows = await self._reports.store.page(state, origin, after, PAGE_SIZE + 1)
         body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}
