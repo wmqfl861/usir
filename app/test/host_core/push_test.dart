@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // PushApi against the core library built for this machine (`cargo build -p
-// usir-ffi` in core/ first): the streams give what holds without push, and
-// the other functions are not implemented yet and say so.
+// usir-ffi` in core/ first), without an account: the core library keeps where
+// the phone is reached. What needs messages and conversations is not
+// implemented yet and says so.
 @Tags(['host-core'])
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -40,16 +42,45 @@ void main() {
     addTearDown(push.dispose);
   });
 
-  test('nothing comes yet, and nothing is unread', () async {
-    expect(await push.state().toList(), const [PushState(registered: false)]);
-    expect(await push.badge().toList(), [0]);
+  test('says by which way notices are to come', () async {
+    final states = StreamIterator(push.state());
+    addTearDown(states.cancel);
+    Future<PushState> next() async {
+      expect(await states.moveNext(), isTrue);
+      return states.current;
+    }
+
+    expect(await next(), const PushState(registered: false));
+    await push.register(
+      target: const PushTarget.webPush(endpoint: 'https://ntfy.sh/up'),
+    );
+    const way = PushWay.unifiedPush(service: 'ntfy.sh');
+    // No server knows it before somebody has logged in.
+    expect(await next(), const PushState(way: way, registered: false));
+
+    // It stays when the next one cannot be used.
+    await expectLater(
+      push.register(
+        target: const PushTarget.webPush(endpoint: 'https://a.example/up'),
+      ),
+      throwsA(
+        isA<UsirError>().having(
+          (e) => e.code,
+          'code',
+          'USIR_PUSH_SERVICE_NOT_SUPPORTED',
+        ),
+      ),
+    );
+    await push.unregister();
+    expect(await next(), const PushState(registered: false));
+  });
+
+  test('nothing is unread', () async {
+    expect(await push.badge().first, 0);
   });
 
   test('the rest is not implemented yet', () async {
-    const target = PushTarget.webPush(endpoint: 'https://ntfy.sh/up');
     for (final call in <Future<Object?> Function()>[
-      () => push.register(target: target),
-      push.unregister,
       () => push.received(roomId: '!room:usir.test', eventId: r'$event'),
       () => push.placeOf(roomId: '!room:usir.test'),
     ]) {
