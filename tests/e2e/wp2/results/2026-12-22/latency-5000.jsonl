@@ -1,0 +1,6 @@
+{"name": "environment", "scenario": "latency", "limits": "loose", "communities_on_hs1": 213, "started": "2026-12-22T16:35:38Z"}
+{"name": "latency.random_page_cost_1.1.big_room", "members": 4995, "send_median_ms": 416.0, "send_p90_ms": 497.6, "delivered": 20, "delivery_median_ms": 431.9, "delivery_p90_ms": 510.2}
+{"name": "latency.random_page_cost_1.1.small_room", "members": 3, "send_median_ms": 51.7, "send_p90_ms": 76.9, "delivered": 20, "delivery_median_ms": 61.8, "delivery_p90_ms": 88.4}
+{"name": "environment", "scenario": "latency", "limits": "loose", "communities_on_hs1": 214, "started": "2026-12-22T16:36:26Z"}
+{"name": "latency.random_page_cost_4.big_room", "members": 4995, "send_median_ms": 425.9, "send_p90_ms": 461.7, "delivered": 20, "delivery_median_ms": 440.8, "delivery_p90_ms": 475.8}
+{"name": "latency.random_page_cost_4.small_room", "members": 3, "send_median_ms": 51.5, "send_p90_ms": 70.2, "delivered": 20, "delivery_median_ms": 63.1, "delivery_p90_ms": 81.4}

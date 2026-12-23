@@ -1,0 +1,12 @@
+{"version": "before", "started": "12:50:53", "communities": 190, "all_ms": 54328, "slowest_ms": 19469}
+{"version": "first step (#495)", "started": "13:09:35", "communities": 190, "all_ms": 36012, "slowest_ms": 1825}
+{"version": "first step (#495)", "started": "13:11:20", "communities": 192, "all_ms": 32530, "slowest_ms": 1146}
+{"version": "both steps (#511)", "started": "13:16:53", "communities": 192, "all_ms": 36785, "slowest_ms": 1719}
+{"version": "both steps (#511)", "started": "13:24:13", "communities": 192, "all_ms": 32384, "slowest_ms": 1253}
+{"version": "first step (#495)", "started": "13:25:49", "communities": 192, "all_ms": 30625, "slowest_ms": 1535}
+{"version": "before", "started": "13:30:12", "communities": 192, "all_ms": 56240, "slowest_ms": 20475}
+{"version": "both steps (#511)", "started": "13:35:08", "communities": 192, "all_ms": 33113, "slowest_ms": 1464}
+{"version": "both steps (#511)", "started": "13:41:04", "communities": 192, "all_ms": 34918, "slowest_ms": 1475}
+{"version": "both steps (#511)", "started": "14:16:12", "communities": 213, "all_ms": 36912, "slowest_ms": 1241}
+{"version": "invitations", "started": "16:14:53", "communities": 213, "all_ms": 30888, "slowest_ms": 1105}
+{"version": "invitations", "random_page_cost": 1.1, "started": "16:27:25", "communities": 213, "all_ms": 26832, "slowest_ms": 997}
