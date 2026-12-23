@@ -294,11 +294,12 @@ in_source_tree() {
 }
 
 bootstrap() {
-  local ref="" from="" previous="" arg
+  local ref="" from="" home="$DEFAULT_HOME" previous="" arg
   for arg in "$@"; do
     case $previous in
       --ref) ref=$arg ;;
       --from) from=$arg ;;
+      --home) home=$arg ;;
     esac
     previous=$arg
   done
@@ -309,7 +310,7 @@ bootstrap() {
     warn "按 --ref 装的是没有签名的版本（$ref），只给开发和测试用"
     bootstrap_ref "$ref" "$@"
   elif [ -n "$from" ] || [ "${#RELEASE_KEYS[@]}" -gt 0 ]; then
-    bootstrap_signed "$from" "$@"
+    bootstrap_signed "$from" "$home" "$@"
   else
     bootstrap_ref "$DEFAULT_REF" "$@"
   fi
@@ -336,8 +337,8 @@ bootstrap_ref() {
 # --from), checks the signature and the package SHA-256, and runs the package's install.sh,
 # which keeps the manifest at $HOME_DIR/signed-release.json (ADR 0022, item 3).
 bootstrap_signed() {
-  local from=$1 tmp m release want got src url
-  shift
+  local from=$1 home=$2 tmp m release want got src url installed
+  shift 2
   [ "${#RELEASE_KEYS[@]}" -gt 0 ] ||
     die "这个版本还没有发布公钥，核对不了签名。要装没有签名的提交：--ref <提交>，风险自负" 2
   tmp=$(mktemp -d)
@@ -355,6 +356,13 @@ bootstrap_signed() {
   m=$(cat "$tmp/signed-release.json")
   verify_manifest "$m" || die "发布清单的签名核对不通过，没有安装"
   release=$(release_int "$m" release)
+  # Never go back to a release older than the one already installed (ADR 0022, item 4). The
+  # installed manifest was verified when it was written; here it is only read for its number.
+  if [ -f "$home/signed-release.json" ]; then
+    installed=$(release_int "$(cat "$home/signed-release.json")" release)
+    [ -z "$installed" ] || [ "$release" -ge "$installed" ] ||
+      die "装着的已经是第 $installed 版，不会退回更旧的第 $release 版"
+  fi
   want=$(release_hex "$m" archive_sha256)
   if [ -z "$from" ]; then
     url="https://github.com/$REPOSITORY/releases/download/server-v$release/usir-server-$release.tar.gz"
@@ -1430,6 +1438,10 @@ copy_files() {
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
   install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
   install -m 0755 "$here/publish-site.sh" "$HOME_DIR/bin/publish-site"
+  # The very script that installed this server, kept as bin/upgrade so `usir-admin upgrade`
+  # can fetch and verify a newer signed release with the keys baked into it, then run that
+  # release's installer (ADR 0022, item 4).
+  install -m 0755 "$here/install.sh" "$HOME_DIR/bin/upgrade"
 }
 
 # The keys this server signed with before --new-secrets, one a line, public
@@ -1849,7 +1861,13 @@ write_admin_command() {
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Written by U社 install.sh: the back end of the server in $HOME_DIR on the
-# command line (usir-admin --help), run inside its Synapse container.
+# command line (usir-admin --help), run inside its Synapse container — except
+# \`upgrade\`, which runs on the host to reinstall from a newer signed release with
+# bin/upgrade (ADR 0022, item 4).
+if [ "\$1" = upgrade ]; then
+  shift
+  exec '$HOME_DIR/bin/upgrade' --home '$HOME_DIR' "\$@"
+fi
 exec docker compose --project-directory '$HOME_DIR' -f '$HOME_DIR/compose.yaml' \\
   exec -T -u $SYNAPSE_UID:$SYNAPSE_UID synapse \\
   usir-admin -c /config/baseline.yaml -c /config/production.yaml -c /config/server.yaml "\$@"

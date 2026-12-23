@@ -9,6 +9,7 @@ install.sh need only agree on accept/reject; the exact reason is the module's to
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -143,3 +144,103 @@ def test_release_keys_match_across_installsh_yaml_and_the_module() -> None:
     from_yaml = list(cfg.get("server_release_keys") or [])
     from_module = list(getattr(module_constants, "SERVER_RELEASE_KEYS", ()) or [])
     assert from_sh == from_yaml == from_module
+
+
+# ---- usir-admin upgrade and bin/upgrade (ADR 0022, item 4) ------------------------
+
+
+def test_home_reaches_the_signed_bootstrap() -> None:
+    """--home tells the signed bootstrap where the server is, for the downgrade check and
+    the reinstall; the usir-admin wrapper passes it when it runs `upgrade`."""
+    result = bash(
+        "install.sh",
+        ("bootstrap",),
+        "RELEASE_KEYS=('key')\n"
+        'bootstrap_signed() { echo "home=$2"; exit 0; }\n'
+        "bootstrap --home /opt/here --domain x",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "home=/opt/here"
+
+
+def test_home_defaults_to_the_install_location() -> None:
+    result = bash(
+        "install.sh",
+        ("bootstrap",),
+        "RELEASE_KEYS=('key')\n"
+        'bootstrap_signed() { echo "home=$2"; exit 0; }\n'
+        "bootstrap --domain x",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "home=/opt/usir"
+
+
+def _signed_from(
+    installed: int | None, new: int, tmp_path: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run bootstrap_signed from a local release numbered ``new``, with ``installed`` (or
+    nothing) already at home. verify_manifest is stubbed; the signature is tested above."""
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    (rel / "signed-release.json").write_text(f'{{"release":{new}}}\n', encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    if installed is not None:
+        (home / "signed-release.json").write_text(f'{{"release":{installed}}}\n', encoding="utf-8")
+    return bash(
+        "install.sh",
+        ("bootstrap_signed", "release_int", "release_hex"),
+        "RELEASE_KEYS=('key')\nverify_manifest() { return 0; }\n"
+        f'bootstrap_signed "{rel}" "{home}"\n',
+    )
+
+
+def test_upgrade_refuses_a_release_older_than_the_one_installed(tmp_path: Path) -> None:
+    result = _signed_from(5, 3, tmp_path)
+    assert result.returncode != 0
+    assert "第 5 版" in result.stderr and "第 3 版" in result.stderr, result.stderr
+
+
+def test_upgrade_allows_a_newer_release(tmp_path: Path) -> None:
+    # Past the guard it dies only because the local release carries no package here.
+    result = _signed_from(3, 5, tmp_path)
+    assert result.returncode != 0
+    assert "退回" not in result.stderr, result.stderr
+    assert "usir-server-5.tar.gz" in result.stderr, result.stderr
+
+
+def test_a_first_install_has_no_release_to_compare(tmp_path: Path) -> None:
+    result = _signed_from(None, 5, tmp_path)
+    assert result.returncode != 0
+    assert "退回" not in result.stderr, result.stderr
+    assert "usir-server-5.tar.gz" in result.stderr, result.stderr
+
+
+def test_usir_admin_runs_upgrade_on_the_host(tmp_path: Path) -> None:
+    """The wrapper sends `upgrade` to bin/upgrade on the host; every other command goes
+    into the Synapse container."""
+    home = tmp_path / "home"
+    (home / "bin").mkdir(parents=True)
+    (home / "bin" / "upgrade").write_text('#!/bin/sh\necho "UPGRADE $*"\n', encoding="utf-8")
+    (home / "bin" / "upgrade").chmod(0o755)
+    binpath = tmp_path / "binpath"
+    binpath.mkdir()
+    (binpath / "docker").write_text('#!/bin/sh\necho "DOCKER $*"\n', encoding="utf-8")
+    (binpath / "docker").chmod(0o755)
+    result = bash(
+        "install.sh",
+        ("write_admin_command",),
+        "ln() { :; }\nwrite_admin_command\n"
+        f'PATH="{binpath}:$PATH" sh "{home}/bin/usir-admin" upgrade --from /x\n'
+        f'PATH="{binpath}:$PATH" sh "{home}/bin/usir-admin" link\n',
+        env={"HOME_DIR": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"UPGRADE --home {home} --from /x" in result.stdout, result.stdout
+    assert "DOCKER compose" in result.stdout, result.stdout
+    assert result.stdout.count("UPGRADE") == 1 and result.stdout.count("DOCKER") == 1
+
+
+def test_copy_files_keeps_the_installer_as_bin_upgrade() -> None:
+    text = (ROOT / "server" / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert 'install -m 0755 "$here/install.sh" "$HOME_DIR/bin/upgrade"' in text

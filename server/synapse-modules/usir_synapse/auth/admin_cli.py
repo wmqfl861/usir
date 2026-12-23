@@ -503,6 +503,11 @@ def build_parser() -> argparse.ArgumentParser:
     call.add_argument("path", help="/_usir/admin/v1 之后的部分，比如 /reports")
     call.add_argument("body", nargs="?", help="JSON 请求体；写 - 就从标准输入读")
     call.set_defaults(run=run_call, prepare=prepare_call)
+
+    # Handled on the host by the usir-admin wrapper, which reinstalls from a newer signed
+    # release; declared here only so `usir-admin --help` lists it. main() stops it if it is
+    # ever reached inside the container.
+    commands.add_parser("upgrade", help="升级到更新的一版（在主机上运行：sudo usir-admin upgrade）")
     return parser
 
 
@@ -520,6 +525,9 @@ def main(
 ) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     args = build_parser().parse_args(argv)
+    if args.command == "upgrade":  # the host-side usir-admin wrapper handles this
+        print("usir-admin：升级要在主机上运行：sudo usir-admin upgrade", file=err)
+        return 2
     clock = clock_ms or _now_ms
     try:
         paths = args.config or (
