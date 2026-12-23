@@ -152,6 +152,20 @@ void main() {
     expect(find.text('最近在线：没有记录\n没有验证过'), findsOneWidget);
   });
 
+  testWidgets('a name cannot say more than a name', (tester) async {
+    const stranger = AccountDevice(
+      deviceId: 'STRANGER',
+      name: 'Pixel 9\n最近在线：2026年7月1日 14:30\u202e',
+      thisPhone: false,
+      takingOver: false,
+      verified: false,
+    );
+    await _start(tester, _core(others: [stranger]));
+    expect(find.text('Pixel 9 最近在线：2026年7月1日 14:30'), findsOneWidget);
+    await tapOn(tester, _row(stranger));
+    expect(find.text('Pixel 9 最近在线：2026年7月1日 14:30'), findsOneWidget);
+  });
+
   testWidgets('one is removed after the user gives a code', (tester) async {
     final core = _core(others: [_new, _old]);
     await _start(tester, core);

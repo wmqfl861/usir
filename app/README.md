@@ -38,6 +38,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **再验证一次身份**：核心库的函数给出 `Reauth` 时，操作还没有做，要用户再证明一次账号是自己的。用 `verifyAgain`（`lib/features/account/reauth.dart`），给它这个对象，和写明要确认什么、会怎样的文字：用邮箱和手机号登录的账号收一次验证码，用 Google 和 Apple 登录的去那边登录一次。它给出 `true` 才算做成了。密钥身份没有这一步，核心库直接就做，所以先用 `confirm` 问清楚。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
+- **别人起的名字**：设备、账号和社群的名字没有人核实过，可以带换行、改变文字方向的字符和看不见的字符，冒充页面上的另一行字。显示之前过一遍 `nameLine`（`lib/features/common/names.dart`），它只留一行看得见的字，太长的截短。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。
 - **时间**：现在几点用 `clock.now()`，不用 `DateTime.now()`，测试才能让它停住。
 - **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、对比度和小屏幕大字体。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。

@@ -16,7 +16,8 @@ import 'l10n/security_localizations.dart';
 
 /// The name of [device], which whoever logged in on it chose.
 String deviceName(BuildContext context, AccountDevice device) =>
-    device.name ?? SecurityLocalizations.of(context).securityDeviceNoName;
+    nameLine(device.name) ??
+    SecurityLocalizations.of(context).securityDeviceNoName;
 
 /// When the server last heard from [device].
 String lastOnline(BuildContext context, AccountDevice device) =>
