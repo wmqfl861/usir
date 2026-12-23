@@ -32,7 +32,7 @@ Future<FakeSystem> _start(
   OwnerCheck owner = OwnerCheck.confirmed,
   Completer<void>? dialog,
 }) async {
-  final core = demoCore();
+  final core = demoCore(hasNews: false);
   await core.settingsApi.setAppLock(value: true);
   final system = FakeSystem(core)
     ..owner = owner
@@ -170,7 +170,7 @@ void main() {
   });
 
   testWidgets('a phone without the lock never asks', (tester) async {
-    final core = demoCore();
+    final core = demoCore(hasNews: false);
     final system = FakeSystem(core);
     await startApp(tester, core, system: system);
     _expectOpen();

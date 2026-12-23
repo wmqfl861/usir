@@ -387,4 +387,75 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityDone => '知道了';
+
+  @override
+  String get securityNewPhoneStrip => '另一台手机正在登录你的账号';
+
+  @override
+  String get securityNewPhone => '另一台手机正在登录';
+
+  @override
+  String get securityNewPhoneText => '登录做完以后，账号换到那台手机上用，这台手机会退出登录。';
+
+  @override
+  String get securityNewPhoneNameNote => '名字是它自己报的，不能当真。';
+
+  @override
+  String get securityNewPhoneYou => '是你自己？';
+
+  @override
+  String get securityNewPhoneYouText => '去那台手机上接着做就行，这里什么都不用点。';
+
+  @override
+  String get securityNewPhoneNotYou => '不是你？';
+
+  @override
+  String securityNewPhoneNotYouText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'email': '那就有人看得到你邮箱里的验证码。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后换掉邮箱的密码。',
+      'emailGuard': '那就有人看得到你邮箱里的验证码，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后换掉邮箱的密码。',
+      'phone': '那就有人收得到你的短信。马上设一个登录保护口令：那台手机会退出，以后登录也要用它。然后问问运营商，号码是不是被人补办了。',
+      'phoneGuard':
+          '那就有人收得到你的短信，还知道登录保护口令。马上换一个口令，那台手机就会退出。然后问问运营商，号码是不是被人补办了。',
+      'google': '那就有人进了你的 Google 账号。马上移除那台手机，然后换掉 Google 账号的密码。',
+      'apple': '那就有人进了你的 Apple 账号。马上移除那台手机，然后换掉 Apple 账号的密码。',
+      'key': '那就有人拿到了你的 12 个词或者密钥文件。马上移除那台手机，然后更换密钥。',
+      'other': '马上移除那台手机。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get securityNewPhoneSetGuard => '不是我，设登录保护口令';
+
+  @override
+  String get securityNewPhoneChangeGuard => '不是我，换登录保护口令';
+
+  @override
+  String get securityNewPhoneRemove => '不是我，移除那台手机';
+
+  @override
+  String get securityNewPhoneOnlyRemove => '只移除那台手机';
+
+  @override
+  String get securityNewPhoneOver => '那台手机不再登录了';
+
+  @override
+  String get securityNewPhoneOverText => '账号还在这台手机上，和原来一样。';
+
+  @override
+  String get securityNewPhoneAfter => '刚才不是你的话';
+
+  @override
+  String securityNewPhoneAfterText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'email': '还没有换邮箱密码的，现在就换：有人看得到里面的验证码。',
+      'phone': '问问运营商，号码是不是被人补办了：有人收得到你的短信。',
+      'google': '还没有换 Google 账号密码的，现在就换：有人进得去。',
+      'apple': '还没有换 Apple 账号密码的，现在就换：有人进得去。',
+      'key': '更换密钥：那个人手里有你的 12 个词或者密钥文件，随时能再登录。',
+      'other': '看看“登录设备”里还有没有不认识的。',
+    });
+    return '$_temp0';
+  }
 }

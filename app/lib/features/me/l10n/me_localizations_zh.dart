@@ -203,4 +203,12 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get meLicences => '用到的开源软件';
+
+  @override
+  String meNewAnnouncementsIntro(String server) {
+    return '$server 的运营者发来的。以后想再看，在“我的”里的“服务器公告”。';
+  }
+
+  @override
+  String get meNewAnnouncementsSeen => '知道了';
 }

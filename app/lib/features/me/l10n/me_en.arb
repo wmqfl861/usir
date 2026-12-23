@@ -58,5 +58,7 @@
   "meServerUnknown": "This phone hasn’t reached the server yet. How long it keeps messages and its limits appear here once it has.",
   "meCoreVersion": "Core library {version}",
   "meOpenSource": "U社 is open source. Its code is available under the AGPL-3.0 licence.",
-  "meLicences": "Open-source software in this app"
+  "meLicences": "Open-source software in this app",
+  "meNewAnnouncementsIntro": "From the operator of {server}. You find it again on the Me tab, under “Server announcements”.",
+  "meNewAnnouncementsSeen": "Got it"
 }

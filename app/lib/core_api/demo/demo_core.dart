@@ -26,8 +26,13 @@ export 'demo_people.dart';
 /// demo data here, from the work package that builds the pages for it.
 /// Everything is invented. Letters beyond those of the test font show up as
 /// boxes in the pictures (`test/fonts/README.md`).
-MockUsirApp demoCore() => MockUsirApp(
-  phone: demoPhone(),
+///
+/// One announcement of the server is new to the user, so the app shows it
+/// before the tabs; without [hasNews] they have seen that, too.
+MockUsirApp demoCore({bool hasNews = true}) => MockUsirApp(
+  phone: hasNews
+      ? demoPhone()
+      : (demoPhone()..ownServer!.markRead((_) => true)),
   notices: demoNotices(),
   links: {
     for (final person in DemoPerson.values)

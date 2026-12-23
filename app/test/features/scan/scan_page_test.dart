@@ -93,7 +93,7 @@ void main() {
   );
 
   testWidgets('opens from the tabs', (tester) async {
-    await startApp(tester, demoCore());
+    await startApp(tester, demoCore(hasNews: false));
     for (final tab in ['messages', 'communities']) {
       await tapOn(tester, key('tab.$tab'));
       await tapOn(tester, key('scan.open'));

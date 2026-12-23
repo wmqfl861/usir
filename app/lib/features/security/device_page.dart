@@ -2,17 +2,14 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/auth.dart';
-import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
-import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
-import '../account/reauth.dart';
 import '../common/common.dart';
 import 'l10n/security_localizations.dart';
+import 'remove_device.dart';
 
 /// The name of [device], which whoever logged in on it chose.
 String deviceName(BuildContext context, AccountDevice device) =>
@@ -48,51 +45,14 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   Future<void> _onRemove(SecurityState state) async {
-    final texts = SecurityLocalizations.of(context);
-    final security = CoreScope.of(context).security();
-    final about = texts.securityDeviceRemoveText(_kind(state));
-    // Its key vouches for a key identity, so nothing else asks.
-    if (state.keyIdentity) {
-      final sure = await confirm(
-        context,
-        title: texts.securityDeviceRemove,
-        text: about,
-        confirmLabel: texts.securityDeviceRemoveGo,
-        danger: true,
-      );
-      if (!sure || !mounted) return;
-    }
-    Reauth? reauth;
-    final went = await _remove.run(
-      () async => reauth = await security.removeDevice(
-        deviceId: widget.device.deviceId,
-      ),
+    final isRemoved = await removeDevice(
+      context,
+      deviceId: widget.device.deviceId,
+      isKeyIdentity: state.keyIdentity,
+      action: _remove,
     );
-    if (!went || !mounted) return;
-    if (reauth case final reauth?) {
-      final isRemoved = await verifyAgain(
-        context,
-        reauth: reauth,
-        texts: ReauthTexts(
-          heading: texts.securityDeviceRemove,
-          intro: about,
-          action: texts.securityDeviceRemoveGo,
-          describe: _describe,
-        ),
-      );
-      if (!isRemoved || !mounted) return;
-    }
-    closePageOf(context, true);
+    if (isRemoved && mounted) closePageOf(context, true);
   }
-
-  /// Whose devices these are, for the texts.
-  static String _kind(SecurityState state) =>
-      state.keyIdentity ? 'key' : 'other';
-
-  static String? _describe(BuildContext context, UsirError error) =>
-      error.kind == ErrorKind.notFound
-      ? SecurityLocalizations.of(context).securityDeviceGone
-      : null;
 
   @override
   Widget build(BuildContext context) {
@@ -134,10 +94,15 @@ class _DevicePageState extends State<DevicePage> {
                 title: device.takingOver
                     ? texts.securityDeviceTakingOver
                     : null,
-                text: texts.securityDeviceWarning(_kind(state)),
+                text: texts.securityDeviceWarning(
+                  state.keyIdentity ? 'key' : 'other',
+                ),
               ),
             if (_remove.error case final error?)
-              ErrorNotice(error: error, text: _describe(context, error)),
+              ErrorNotice(
+                error: error,
+                text: removeDeviceErrorText(context, error),
+              ),
           ],
         ),
       ),
