@@ -13,7 +13,7 @@
 //! - what is remembered about contacts, the last check of each, the
 //!   declaration this device signed last and the record key it keeps are
 //!   records of the module `identity` in the local [`Archive`]. Every change
-//!   reads, decides ([`contacts`](crate::contacts)) and writes in one
+//!   reads, decides (`contacts.rs`) and writes in one
 //!   transaction, one after the other;
 //! - declarations are profile fields ([`MatrixGateway::profile_field`]), and
 //!   master keys, secret storage and user signatures come from the
@@ -28,7 +28,7 @@
 //! devices; and [`IdentityEvent::DevicesChanged`], which C2 does not report
 //! yet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -40,47 +40,43 @@ use futures::lock::Mutex as AsyncMutex;
 use futures::stream::{BoxStream, StreamExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use usir_types::archive::Mutation;
-use usir_types::crypto::{OwnCrossSigning, RecoverySecret, RecoveryState};
+use usir_types::crypto::{OwnCrossSigning, RecoverySecret};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, IdentityProvider, IdentityPublicKey, IdentityVerdict, Mnemonic, MnemonicLanguage,
     NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity, ScannedIdentity,
     ShownIdentity, Unsealed, codes,
 };
-use usir_types::matrix::{DeviceTarget, SyncItem, ToDeviceEvent, codes as matrix_codes};
+use usir_types::matrix::{SyncItem, codes as matrix_codes};
 use usir_types::{
     Archive, Clock, CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, Rng, RoomId, SecretBytes, SecretStore,
     Timestamp, UserId, UsirError,
 };
-use zeroize::Zeroizing;
 
 use crate::canonical_json::Value;
-use crate::contacts::{self, Contact, Declared, Fetched};
+use crate::contacts::{self, Contact, Declared, Fetched, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey};
 use crate::mnemonic::{self, Language, MnemonicError};
 use crate::own::{self, Own, OwnKey};
 use crate::own_chain::{IDENTITY_CHAIN_SECRET, read_identity_chain};
-use crate::sealed::{self, KID_BYTES, OpenError, RECORD_KEY_BYTES, RecordKey, SealError};
+use crate::record_key::RECORD_KEY_MESSAGE;
+use crate::sealed::{self, KID_BYTES, OpenError, SealError};
 use crate::seed::IdentitySeed;
 use crate::signing::PublicKey;
 use crate::{b64, key_login, key_reauth};
 
+mod record_key;
+
+use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
+
 /// The profile field that holds an account's identity declaration.
 const DECLARATION_FIELD: &str = "org.usir.identity";
-/// The secret of Matrix secret storage that holds the record key.
-const RECORD_KEY_SECRET: &str = "org.usir.record_key";
-/// The to-device message that hands the record key to another device of the
-/// account.
-const RECORD_KEY_MESSAGE: &str = "org.usir.device.record_key";
 /// The module of this crate's records in the archive.
 const MODULE: &str = "identity";
 /// The record of the declaration this device signed last, as canonical JSON.
 const DECLARATION_RECORD: &str = "declaration";
-/// The most other record keys that secret storage is read again for in one
-/// run: a server can make up as many as it likes.
-const MAX_OTHER_KEYS: usize = 16;
 
 /// The [`IdentityProvider`] of one device.
 pub struct DeviceIdentity {
@@ -103,48 +99,6 @@ pub struct DeviceIdentity {
     /// Held while the record key is read or changes.
     record_key: AsyncMutex<RecordKeyMemory>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
-}
-
-/// What this run of the app knows about the record key in the archive.
-#[derive(Default)]
-struct RecordKeyMemory {
-    /// The key identity's account and current key that the record key in the
-    /// archive was read for from the account's current secret storage.
-    /// Opening secret storage takes a phone up to a second, so it is read
-    /// once, and again when a record names another key.
-    current_for: Option<Owner>,
-    /// The IDs of other record keys that records name and that secret
-    /// storage did not have when it was read because of them: not read again
-    /// for the same. At most [`MAX_OTHER_KEYS`].
-    others: HashSet<[u8; KID_BYTES]>,
-}
-
-/// The account a record key belongs to and, on the device of a key identity,
-/// its current key (`sealed-record.md`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Owner {
-    user: UserId,
-    current_key: Option<IdentityPublicKey>,
-}
-
-/// The record key to seal and open with.
-struct RecordKeyInUse {
-    user: UserId,
-    key: RecordKey,
-    /// It is the one in the account's current secret storage; otherwise it
-    /// may be out of date.
-    current: bool,
-}
-
-/// What secret storage says about the record key.
-enum StoredRecordKey {
-    Key(RecordKey),
-    /// The account has none, or no secret storage.
-    None,
-    /// This device's seed does not open it.
-    NotOpened,
-    /// It could not be read now.
-    Failed(UsirError),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -180,15 +134,17 @@ impl DeviceIdentity {
     }
 
     /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over. Everything else is ignored.
+    /// the account hands over. Any other item is only the occasion to look
+    /// whether one that came too early can be used by now: call this with
+    /// every item.
     ///
-    /// Fails when the account's cross-signing cannot be asked for or the
-    /// archive cannot be written; the item is lost then, and the record key
-    /// comes with the recovery key or the recovery password.
+    /// Fails when the device's storage cannot be read or written; the item
+    /// is lost then, and the record key comes with the recovery key or the
+    /// recovery password.
     pub async fn handle(&self, item: &SyncItem) -> Result<()> {
         match item {
             SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => self.on_record_key(event).await,
-            _ => Ok(()),
+            _ => self.take_offered().await,
         }
     }
 
@@ -225,6 +181,16 @@ impl DeviceIdentity {
             .map(drop)
     }
 
+    /// The identity of the logged-in account whose user signatures count on
+    /// this device: the one whose private keys it holds. `None` when it
+    /// holds none, or is logged out.
+    async fn signer(&self) -> Result<Option<Signer>> {
+        if self.matrix.session().is_none() {
+            return Ok(None);
+        }
+        Ok(self.account().await?.signer())
+    }
+
     /// Everything remembered about `user`.
     async fn contact(&self, user: &UserId) -> Result<Contact> {
         let mut contact = Contact::new(user.clone());
@@ -236,6 +202,7 @@ impl DeviceIdentity {
         }
         contact.in_person = self.stored(&in_person_record(user)).await?;
         contact.last = self.stored(&check_record(user)).await?;
+        contact.signer = self.signer().await?;
         Ok(contact)
     }
 
@@ -481,6 +448,9 @@ impl DeviceIdentity {
 
     /// Fetches what a check of `user` needs.
     async fn fetch(&self, user: &UserId, others_rechecked: bool) -> Result<Fetched> {
+        // The user signature counts as that of the identity held before. A
+        // reset of the own one in between is seen when the check is read.
+        let signer = self.signer().await?;
         // The master key first: a contact that resets cross-signing changes
         // it before the declaration.
         let mut peer = self.crypto.fetch_peer_cross_signing(user).await?;
@@ -497,7 +467,7 @@ impl DeviceIdentity {
         }
         Ok(Fetched {
             master_key: peer.master_key,
-            verified: peer.verified,
+            verified_by: signer.filter(|_| peer.verified),
             declaration,
             others_rechecked,
         })
@@ -509,184 +479,6 @@ impl DeviceIdentity {
         let _one = one.lock().await;
         let fetched = self.fetch(user, others_rechecked).await?;
         self.remember(user, |contact| Ok(contact.check(fetched))).await
-    }
-
-    // -----------------------------------------------------------------------
-    // The record key
-
-    /// The logged-in account and, when it is this device's key identity, its
-    /// public part.
-    async fn record_key_owner(&self) -> Result<(Owner, Option<Arc<Own>>)> {
-        let user = self.session_user()?;
-        let own = self.own().await?.filter(|own| own.user_id == user);
-        let current_key = own.as_ref().map(|own| own.current_key());
-        Ok((Owner { user, current_key }, own))
-    }
-
-    /// The record key in the archive, when it belongs to `owner`: after a
-    /// rotation it does not.
-    async fn kept_record_key(&self, owner: &Owner) -> Result<Option<RecordKey>> {
-        let Some(bytes) = self.archive.record(MODULE, &record_key_record(&owner.user)).await? else {
-            return Ok(None);
-        };
-        let bytes = Zeroizing::new(bytes);
-        let current_key = owner.current_key.as_ref().map_or("", |key| key.as_str());
-        Ok(bytes
-            .split_first_chunk::<RECORD_KEY_BYTES>()
-            .filter(|(_, of)| *of == current_key.as_bytes())
-            .map(|(key, _)| RecordKey::from_bytes(key)))
-    }
-
-    /// Keeps `key` for `owner` in the archive.
-    async fn keep_record_key(&self, owner: &Owner, key: &RecordKey) -> Result<()> {
-        let kept = self.kept_record_key(owner).await?;
-        if kept.is_some_and(|kept| kept.key_id() == key.key_id()) {
-            return Ok(());
-        }
-        let secret = key.to_bytes();
-        let current_key = owner.current_key.as_ref().map_or("", |key| key.as_str());
-        let value = [secret.as_slice(), current_key.as_bytes()].concat();
-        self.write_record(record_key_record(&owner.user), Some(value)).await
-    }
-
-    /// The record key in secret storage under the key that `recovery` opens.
-    async fn stored_record_key(&self, recovery: &RecoverySecret) -> Result<Option<RecordKey>> {
-        let secret = self.crypto.secret(recovery, RECORD_KEY_SECRET).await?;
-        Ok(secret
-            .as_ref()
-            .and_then(|secret| std::str::from_utf8(secret.expose()).ok())
-            .and_then(RecordKey::from_secret))
-    }
-
-    /// The record key in the secret storage that this device's seed opens.
-    async fn own_stored_record_key(&self) -> Result<StoredRecordKey> {
-        let recovery = self.recovery_secret().await?;
-        Ok(match self.stored_record_key(&recovery).await {
-            Ok(Some(key)) => StoredRecordKey::Key(key),
-            Ok(None) => StoredRecordKey::None,
-            Err(error) if error.code == matrix_codes::RECOVERY_DISABLED => StoredRecordKey::None,
-            Err(error) if is_not_readable(&error) => StoredRecordKey::NotOpened,
-            Err(error) => StoredRecordKey::Failed(error),
-        })
-    }
-
-    /// The record key to use: for a key identity the one in the account's
-    /// current secret storage, which this device then keeps, and when it
-    /// cannot be read the one kept; for a regular account always the one
-    /// kept, since only what the user types opens its secret storage.
-    /// `other` is the key ID a record names when the one used so far is
-    /// another: secret storage is then read again, once for each.
-    async fn record_key(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
-        let mut memory = self.record_key.lock().await;
-        let (owner, own) = self.record_key_owner().await?;
-        let user = owner.user.clone();
-        let kept = self.kept_record_key(&owner).await?;
-        let pending = || {
-            UsirError::new(
-                ErrorKind::NotFound,
-                codes::RECORD_KEY_PENDING,
-                "this device has not received the record key yet",
-            )
-        };
-        if own.is_none() {
-            let current = false;
-            return match kept {
-                Some(key) => Ok(RecordKeyInUse { user, key, current }),
-                None if self.crypto.recovery_state().await? == RecoveryState::Disabled => Err(no_record_key()),
-                None => Err(pending()),
-            };
-        }
-        let known = memory.current_for.as_ref() == Some(&owner);
-        let again = other.filter(|kid| !memory.others.contains(kid));
-        let kept = match kept {
-            Some(key) if known && again.is_none() => {
-                let current = true;
-                return Ok(RecordKeyInUse { user, key, current });
-            }
-            // Too many: it cannot be told whether the one kept is current.
-            Some(key) if known && memory.others.len() >= MAX_OTHER_KEYS => {
-                let current = false;
-                return Ok(RecordKeyInUse { user, key, current });
-            }
-            kept => kept,
-        };
-        let failed = match self.own_stored_record_key().await? {
-            StoredRecordKey::Key(key) => {
-                self.keep_record_key(&owner, &key).await?;
-                memory.current_for = Some(owner);
-                memory.others.extend(again.filter(|kid| *kid != key.key_id()));
-                let current = true;
-                return Ok(RecordKeyInUse { user, key, current });
-            }
-            StoredRecordKey::None => return Err(no_record_key()),
-            StoredRecordKey::NotOpened => pending(),
-            StoredRecordKey::Failed(error) => error,
-        };
-        let current = false;
-        kept.map(|key| RecordKeyInUse { user, key, current }).ok_or(failed)
-    }
-
-    /// The account's master key, when this device holds its private keys.
-    /// Without them it only knows the master key that the server shows.
-    async fn held_identity(&self) -> Result<Option<MasterKey>> {
-        let own = self.crypto.own_cross_signing().await?;
-        Ok(held_master_key(&own).ok().and(own.master_key))
-    }
-
-    /// Hands the record key just stored to the account's other devices that
-    /// its identity signed. One that misses it takes the key from secret
-    /// storage.
-    async fn hand_over_record_key(&self, user: &UserId, key: &RecordKey) -> Result<()> {
-        let Some(master_key) = self.held_identity().await? else {
-            return Ok(());
-        };
-        let this = self.matrix.session().map(|session| session.device_id);
-        let targets: Vec<DeviceTarget> = self
-            .matrix
-            .devices(user)
-            .await?
-            .into_iter()
-            .filter(|device| device.signed_by.as_ref() == Some(&master_key) && Some(&device.device_id) != this.as_ref())
-            .map(|device| DeviceTarget {
-                user_id: device.user_id,
-                device_id: device.device_id,
-            })
-            .collect();
-        if targets.is_empty() {
-            return Ok(());
-        }
-        let content = json!({ "v": 1, "record_key": key.to_secret().as_str() });
-        self.matrix
-            .send_to_device(RECORD_KEY_MESSAGE, &targets, &master_key, content)
-            .await
-            .map(drop)
-    }
-
-    /// Another device of the account hands over the record key: only one may
-    /// that the account's identity signed, whose private keys this device
-    /// holds. The server can show another identity, and give the ID of a
-    /// real device to one of its own. A key identity's device takes the key
-    /// from secret storage only, which it reads again.
-    async fn on_record_key(&self, event: &ToDeviceEvent) -> Result<()> {
-        let key = event
-            .content
-            .as_object()
-            .filter(|content| content.get("v").and_then(Json::as_i64) == Some(1))
-            .and_then(|content| content.get("record_key")?.as_str())
-            .and_then(RecordKey::from_secret);
-        let (Some(key), Some(signed_by)) = (key, &event.sender_master_key) else {
-            return Ok(());
-        };
-        let (owner, own) = self.record_key_owner().await?;
-        if owner.user != event.sender || self.held_identity().await?.as_ref() != Some(signed_by) {
-            return Ok(());
-        }
-        let mut memory = self.record_key.lock().await;
-        if own.is_some() {
-            memory.current_for = None;
-            return Ok(());
-        }
-        self.keep_record_key(&owner, &key).await
     }
 }
 
@@ -755,10 +547,29 @@ impl IdentityProvider for DeviceIdentity {
         }
         // The seed last: a call that failed halfway can be repeated as long
         // as it is there.
-        self.write_record(DECLARATION_RECORD.to_owned(), None).await?;
-        self.write_record(record_key_record(&own.user_id), None).await?;
+        for key in [
+            DECLARATION_RECORD.to_owned(),
+            record_key_record(&own.user_id),
+            offered_record(&own.user_id),
+        ] {
+            self.write_record(key, None).await?;
+        }
         *known = None;
         self.secrets.delete(own::SECRET_NAME).await
+    }
+
+    async fn discard_unreadable_key_identity(&self) -> Result<()> {
+        let mut known = self.own.lock().await;
+        // What is stored now, whatever was read before.
+        match self.read_own_key().await {
+            Ok(None) => Ok(()),
+            Ok(Some(_)) => Err(key_identity_exists()),
+            Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => {
+                *known = None;
+                self.secrets.delete(own::SECRET_NAME).await
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn sign_key_login(&self, challenge: &[u8; 32]) -> Result<Json> {
@@ -869,7 +680,8 @@ impl IdentityProvider for DeviceIdentity {
         let checks = join_all(others.iter().map(|other| self.check_account(other, true))).await;
         let mut rechecked = checks.iter().all(Result::is_ok);
         for other in &others {
-            let check = self.last_check(other).await?;
+            // What cannot be read of another account does not stop this one.
+            let check = self.last_check(other).await.ok().flatten();
             rechecked &= check.is_some_and(|check| check.verdict() != IdentityVerdict::Warning);
         }
         self.check_account(user, rechecked).await
@@ -919,56 +731,11 @@ impl IdentityProvider for DeviceIdentity {
     }
 
     async fn set_up_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()> {
-        let mut memory = self.record_key.lock().await;
-        let (owner, own) = self.record_key_owner().await?;
-        let of_the_seed;
-        let recovery = match (&own, recovery) {
-            (Some(_), _) => {
-                of_the_seed = self.recovery_secret().await?;
-                &of_the_seed
-            }
-            (None, Some(recovery)) => recovery,
-            (None, None) => {
-                return Err(UsirError::invalid_input(
-                    "only a key identity's device opens secret storage itself",
-                ));
-            }
-        };
-        if let Some(key) = self.stored_record_key(recovery).await? {
-            self.keep_record_key(&owner, &key).await?;
-            memory.current_for = Some(owner);
-            return Ok(());
-        }
-        if own.is_some_and(|own| own.is_rotated()) {
-            let master_key = self.crypto.own_cross_signing().await?.master_key;
-            let master_key = master_key.as_ref().and_then(master_key_bytes).ok_or_else(not_reset)?;
-            if self.master_signing_key(recovery, &master_key).await?.is_none() {
-                return Err(not_reset());
-            }
-        }
-        let kept = self.kept_record_key(&owner).await?;
-        let key = kept.unwrap_or_else(|| RecordKey::generate(&*self.rng));
-        // Kept first: a new key that is stored but not kept here would be
-        // one more that this device does not have.
-        self.keep_record_key(&owner, &key).await?;
-        let mut secret = key.to_secret();
-        let secret = SecretBytes::new(std::mem::take(&mut *secret).into_bytes());
-        self.crypto.set_secret(recovery, RECORD_KEY_SECRET, &secret).await?;
-        // The account has its record key now. A device that misses the
-        // message takes the key from secret storage, so this does not fail
-        // when the message is not sent.
-        let _ = self.hand_over_record_key(&owner.user, &key).await;
-        memory.current_for = Some(owner);
-        Ok(())
+        self.make_record_key(recovery).await
     }
 
     async fn receive_record_key(&self, recovery: &RecoverySecret) -> Result<()> {
-        let mut memory = self.record_key.lock().await;
-        let (owner, _) = self.record_key_owner().await?;
-        let key = self.stored_record_key(recovery).await?.ok_or_else(no_record_key)?;
-        self.keep_record_key(&owner, &key).await?;
-        memory.current_for = Some(owner);
-        Ok(())
+        self.read_record_key(recovery).await
     }
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Json) -> Result<Json> {
@@ -1029,10 +796,6 @@ fn accepted_record(user: &UserId) -> String {
 
 fn check_record(user: &UserId) -> String {
     format!("check/{user}")
-}
-
-fn record_key_record(user: &UserId) -> String {
-    format!("record_key/{user}")
 }
 
 /// Writes `after` when it is not `before`.
@@ -1156,14 +919,6 @@ fn not_reset() -> UsirError {
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_NOT_RESET,
         "the master key's private key is not under the current seed's key",
-    )
-}
-
-fn no_record_key() -> UsirError {
-    UsirError::new(
-        ErrorKind::NotFound,
-        codes::NO_RECORD_KEY,
-        "the account has no record key",
     )
 }
 

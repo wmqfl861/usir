@@ -16,6 +16,10 @@
   "@conversationBeginning": {
     "description": "Above the first message of a conversation."
   },
+  "conversationEmpty": "还没有消息",
+  "@conversationEmpty": {
+    "description": "In place of the messages of a conversation without any."
+  },
   "conversationHistoryDeleted": "更早的消息过了保留期，服务器上已经没有了",
   "@conversationHistoryDeleted": {
     "description": "Above the oldest message that is left."
@@ -320,6 +324,10 @@
   "@conversationAllow": {
     "description": "Button that lets one message go through the server."
   },
+  "conversationAllowServer": "允许这一条经服务器",
+  "@conversationAllowServer": {
+    "description": "Button and menu entry of a message that waits because the user chose never to use the server: an exception for this one."
+  },
   "conversationKeepWaiting": "继续等",
   "@conversationKeepWaiting": {
     "description": "Button that keeps one message on the phone until the other phone can be reached."
@@ -339,6 +347,10 @@
   "conversationImageFailed": "没有取到图片，点这里再试",
   "@conversationImageFailed": {
     "description": "In place of an image."
+  },
+  "conversationImageBroken": "这张图片打不开",
+  "@conversationImageBroken": {
+    "description": "In place of an image whose file is damaged or of an unknown kind."
   },
   "conversationImageGone": "图片已经不在了",
   "@conversationImageGone": {
@@ -416,6 +428,30 @@
   "@conversationBackspace": {
     "description": "Button that deletes the character before the cursor."
   },
+  "conversationEmojiFaces": "表情和手势",
+  "@conversationEmojiFaces": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiNature": "动物和自然",
+  "@conversationEmojiNature": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiFood": "食物和饮料",
+  "@conversationEmojiFood": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiActivity": "活动和出行",
+  "@conversationEmojiActivity": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiObjects": "物品",
+  "@conversationEmojiObjects": {
+    "description": "Name of a group of emoji."
+  },
+  "conversationEmojiSymbols": "符号",
+  "@conversationEmojiSymbols": {
+    "description": "Name of a group of emoji."
+  },
   "conversationTooLong": "最多 {max} 个字，现在多了 {over} 个。",
   "@conversationTooLong": {
     "description": "Above the field for writing, when the text is too long to send.",
@@ -440,13 +476,13 @@
       }
     }
   },
-  "conversationReplyToPeer": "回复对方",
-  "@conversationReplyToPeer": {
-    "description": "Above the field for writing, in a private chat: the user answers a message of the other one."
-  },
   "conversationReplyToSelf": "回复自己",
   "@conversationReplyToSelf": {
     "description": "Above the field for writing: the user answers an own message."
+  },
+  "conversationReplyToUnknown": "回复一条消息",
+  "@conversationReplyToUnknown": {
+    "description": "Above the field for writing: the user answers a message that is not loaded."
   },
   "conversationReplyCancel": "不引用",
   "@conversationReplyCancel": {
@@ -458,7 +494,7 @@
   },
   "conversationPeer": "对方",
   "@conversationPeer": {
-    "description": "In place of the name of the other one in a private chat, above a quoted message."
+    "description": "In place of the name of the other one in a private chat who has none."
   },
   "conversationCopy": "复制",
   "@conversationCopy": {
@@ -547,5 +583,181 @@
   "conversationClosed": "现在不能在这里发消息。",
   "@conversationClosed": {
     "description": "In place of the field for writing."
+  },
+  "conversationScrollTest": "长列表测试",
+  "@conversationScrollTest": {
+    "description": "Title of a page for testers, which measures how smoothly a long conversation scrolls."
+  },
+  "conversationScrollTestText": "App 会自己滚动一段有 {count} 条消息的会话，量出每一帧要多久。大约 {minutes} 分钟。消息都是编造的。",
+  "@conversationScrollTestText": {
+    "description": "Explains conversationScrollTest.",
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "10,000"
+      },
+      "minutes": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationScrollTestBefore": "开始之前，请把手机自动锁屏的时间调到 5 分钟以上，并且关掉省电模式。滚动的时候不要切到别的 App。",
+  "@conversationScrollTestBefore": {
+    "description": "What to prepare for conversationScrollTest."
+  },
+  "conversationScrollTestDebug": "这是调试用的版本，比正式的版本慢很多，量出来的数不能算。",
+  "@conversationScrollTestDebug": {
+    "description": "Warning on the page of conversationScrollTest."
+  },
+  "conversationScrollTestStart": "开始",
+  "@conversationScrollTestStart": {
+    "description": "Button that starts conversationScrollTest."
+  },
+  "conversationScrollTestStop": "停止",
+  "@conversationScrollTestStop": {
+    "description": "Button that stops conversationScrollTest."
+  },
+  "conversationScrollTestAgain": "再测一次",
+  "@conversationScrollTestAgain": {
+    "description": "Button that starts conversationScrollTest once more."
+  },
+  "conversationScrollTestCopy": "复制结果",
+  "@conversationScrollTestCopy": {
+    "description": "Button that copies the numbers of conversationScrollTest."
+  },
+  "conversationScrollTestPassed": "通过",
+  "@conversationScrollTestPassed": {
+    "description": "The result of conversationScrollTest."
+  },
+  "conversationScrollTestPassedText": "超时的帧占 {share}，没有超过 {limit}。",
+  "@conversationScrollTestPassedText": {
+    "description": "Below conversationScrollTestPassed.",
+    "placeholders": {
+      "share": {
+        "type": "String",
+        "example": "0.4%"
+      },
+      "limit": {
+        "type": "String",
+        "example": "1%"
+      }
+    }
+  },
+  "conversationScrollTestFailed": "没有通过",
+  "@conversationScrollTestFailed": {
+    "description": "The result of conversationScrollTest."
+  },
+  "conversationScrollTestFailedText": "超时的帧占 {share}，超过了 {limit}。",
+  "@conversationScrollTestFailedText": {
+    "description": "Below conversationScrollTestFailed.",
+    "placeholders": {
+      "share": {
+        "type": "String",
+        "example": "2.4%"
+      },
+      "limit": {
+        "type": "String",
+        "example": "1%"
+      }
+    }
+  },
+  "conversationScrollTestUnfinished": "没有测完",
+  "@conversationScrollTestUnfinished": {
+    "description": "In place of the result of conversationScrollTest."
+  },
+  "conversationScrollTestUnfinishedText": "中途停下了，所以没有结果。",
+  "@conversationScrollTestUnfinishedText": {
+    "description": "Below conversationScrollTestUnfinished."
+  },
+  "conversationScrollTestFrames": "帧数",
+  "@conversationScrollTestFrames": {
+    "description": "How many frames conversationScrollTest measured."
+  },
+  "conversationScrollTestLate": "超过 {milliseconds} 毫秒的帧",
+  "@conversationScrollTestLate": {
+    "description": "How many frames were late.",
+    "placeholders": {
+      "milliseconds": {
+        "type": "String",
+        "example": "16.7"
+      }
+    }
+  },
+  "conversationScrollTestPrepare": "准备一帧",
+  "@conversationScrollTestPrepare": {
+    "description": "How long it takes; conversationScrollTestSpread is the value."
+  },
+  "conversationScrollTestDraw": "画出一帧",
+  "@conversationScrollTestDraw": {
+    "description": "How long it takes; conversationScrollTestSpread is the value."
+  },
+  "conversationScrollTestSpread": "一半在 {median} 毫秒以内，99% 在 {p99} 毫秒以内，最长 {worst} 毫秒",
+  "@conversationScrollTestSpread": {
+    "description": "How long the frames took.",
+    "placeholders": {
+      "median": {
+        "type": "String",
+        "example": "3.1"
+      },
+      "p99": {
+        "type": "String",
+        "example": "9.8"
+      },
+      "worst": {
+        "type": "String",
+        "example": "21.4"
+      }
+    }
+  },
+  "conversationScrollTestScreen": "屏幕刷新率",
+  "@conversationScrollTestScreen": {
+    "description": "conversationScrollTestHertz is the value."
+  },
+  "conversationScrollTestHertz": "{rate} Hz",
+  "@conversationScrollTestHertz": {
+    "description": "How often the screen shows a new frame.",
+    "placeholders": {
+      "rate": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "conversationScrollTestTime": "用时",
+  "@conversationScrollTestTime": {
+    "description": "How long conversationScrollTest took."
+  },
+  "conversationScrollTestSeconds": "{seconds} 秒",
+  "@conversationScrollTestSeconds": {
+    "description": "How long conversationScrollTest took.",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "184"
+      }
+    }
+  },
+  "conversationScrollTestMemory": "占用的内存",
+  "@conversationScrollTestMemory": {
+    "description": "conversationScrollTestMemoryText is the value."
+  },
+  "conversationScrollTestMemoryText": "开始 {before}，最高 {most}，结束 {after}",
+  "@conversationScrollTestMemoryText": {
+    "description": "How much memory the app used.",
+    "placeholders": {
+      "before": {
+        "type": "String",
+        "example": "210 MB"
+      },
+      "most": {
+        "type": "String",
+        "example": "265 MB"
+      },
+      "after": {
+        "type": "String",
+        "example": "240 MB"
+      }
+    }
   }
 }

@@ -3,10 +3,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
+import '../../core_api/generated/api/auth.dart';
+import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../keys/key_texts.dart';
+import '../keys/l10n/keys_localizations.dart';
 import 'l10n/account_localizations.dart';
 
 /// Instead of the app when the message history on this phone cannot be
@@ -23,60 +27,104 @@ class ArchiveUnavailablePage extends StatefulWidget {
 }
 
 class _ArchiveUnavailablePageState extends State<ArchiveUnavailablePage> {
+  final _logIn = UserAction();
   final _startOver = UserAction();
+  AuthApi? _auth;
+
+  /// Whether the key of a key identity is still on this phone. It is not in
+  /// the history, and may be all the user has of the account.
+  bool _hasKey = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_auth == null) _lookForKey(_auth = CoreScope.of(context).auth());
+  }
+
+  Future<void> _lookForKey(AuthApi auth) async {
+    try {
+      final identity = await auth.loginIdentity();
+      if (mounted) setState(() => _hasKey = identity is LoginIdentity_Key);
+    } on UsirError {
+      // Then the page offers what is always there.
+    }
+  }
 
   @override
   void dispose() {
+    _logIn.dispose();
     _startOver.dispose();
     super.dispose();
   }
 
   Future<void> _onStartOver() async {
     final texts = AccountLocalizations.of(context);
-    final auth = CoreScope.of(context).auth();
+    final lost = _hasKey
+        ? KeysLocalizations.of(context).keysArchiveStartOver
+        : texts.accountArchiveStartOverKey;
     final sure = await confirm(
       context,
       title: texts.accountArchiveStartOverTitle,
-      text:
-          '${texts.accountArchiveStartOverHint}\n\n'
-          '${texts.accountArchiveStartOverKey}',
+      text: '${texts.accountArchiveStartOverHint}\n\n$lost',
       confirmLabel: texts.accountArchiveStartOver,
       danger: true,
     );
-    if (sure) await _startOver.run(() => auth.logOut(keepMessages: false));
+    if (sure) await _startOver.run(() => _auth!.logOut(keepMessages: false));
   }
 
   @override
   Widget build(BuildContext context) {
     final texts = AccountLocalizations.of(context);
+    final keyTexts = KeysLocalizations.of(context);
     final reason = widget.reason;
     // Only a newer app can open the history of a newer app, and deleting it
     // would lose what an update brings back.
     final canStartOver = reason != SessionReason.archiveTooNew;
+    final canLogIn = canStartOver && _hasKey;
     return ListenableBuilder(
-      listenable: _startOver,
-      builder: (context, _) => StepPage(
-        heading: texts.accountArchiveHeading,
-        intro: switch (reason) {
-          SessionReason.archiveKeyMissing => texts.accountArchiveKeyMissing,
-          SessionReason.archiveTooNew => texts.accountArchiveTooNew,
-          _ => texts.accountArchiveDamaged,
-        },
-        actions: [
-          if (canStartOver)
-            UsirButton(
-              key: const Key('archive.startOver'),
-              label: texts.accountArchiveStartOver,
-              danger: true,
-              busy: _startOver.running,
-              onPressed: _onStartOver,
-            ),
-        ],
-        children: [
-          if (canStartOver) NoticeCard(text: texts.accountArchiveStartOverHint),
-          ActionError(action: _startOver),
-        ],
-      ),
+      listenable: Listenable.merge([_logIn, _startOver]),
+      builder: (context, _) {
+        final busy = _logIn.running || _startOver.running;
+        return StepPage(
+          heading: texts.accountArchiveHeading,
+          intro: switch (reason) {
+            SessionReason.archiveKeyMissing => texts.accountArchiveKeyMissing,
+            SessionReason.archiveTooNew => texts.accountArchiveTooNew,
+            _ => texts.accountArchiveDamaged,
+          },
+          actions: [
+            if (canLogIn)
+              UsirButton(
+                key: const Key('archive.logIn'),
+                label: keyTexts.keysArchiveLogIn,
+                busy: _logIn.running,
+                onPressed: busy
+                    ? null
+                    : () => _logIn.run(_auth!.logInAgainWithKey),
+              ),
+            if (canStartOver)
+              UsirButton(
+                key: const Key('archive.startOver'),
+                label: texts.accountArchiveStartOver,
+                rank: canLogIn ? ButtonRank.plain : ButtonRank.primary,
+                danger: true,
+                busy: _startOver.running,
+                onPressed: busy ? null : _onStartOver,
+              ),
+          ],
+          children: [
+            if (canLogIn)
+              NoticeCard(
+                title: keyTexts.keysArchiveTitle,
+                text: keyTexts.keysArchiveText,
+              )
+            else if (canStartOver)
+              NoticeCard(text: texts.accountArchiveStartOverHint),
+            ActionError(action: _logIn, describe: storedKeyErrorText),
+            ActionError(action: _startOver),
+          ],
+        );
+      },
     );
   }
 }

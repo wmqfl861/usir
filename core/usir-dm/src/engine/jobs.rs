@@ -58,8 +58,9 @@ pub(super) enum Finding {
     Joined(RoomId),
     /// `Task::CheckPeer`.
     Peer,
-    /// `Task::WriteRecord`: the record of this registration is written.
-    Record(Registration),
+    /// `Task::WriteRecord`: the record of this registration is written. The
+    /// number is `Core::record_keys` from before it was sealed.
+    Record(Registration, u64),
     /// `Task::Leave`: this account is out of the room.
     Left,
     /// `Task::FindPhones`.
@@ -201,11 +202,17 @@ impl Remote {
     }
 
     /// Writes `record`, the peer record of `registration`, to the server.
-    pub async fn write_record(self, room: RoomId, registration: Registration, record: Value) -> Outcome<Finding> {
+    pub async fn write_record(
+        self,
+        room: RoomId,
+        registration: Registration,
+        record: Value,
+        record_keys: u64,
+    ) -> Outcome<Finding> {
         unchecked(async {
             let sealed = self.identity.seal(PEER_RECORD_CTX, &room, &record).await?;
             self.matrix.set_room_account_data(&room, PEER_RECORD, sealed).await?;
-            Ok(Finding::Record(registration))
+            Ok(Finding::Record(registration, record_keys))
         })
         .await
     }

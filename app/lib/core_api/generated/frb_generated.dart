@@ -9757,6 +9757,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ErrorParams dco_decode_box_error_params(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_error_params(raw);
+  }
+
+  @protected
   CategoryName dco_decode_category_name(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -10410,6 +10416,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ErrorKind dco_decode_error_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ErrorKind.values[raw as int];
+  }
+
+  @protected
+  ErrorParams dco_decode_error_params(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return ErrorParams(
+      limit: dco_decode_opt_String(arr[0]),
+      max: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      attemptsLeft: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      count: dco_decode_opt_box_autoadd_i_64(arr[3]),
+      scope: dco_decode_opt_String(arr[4]),
+      limitBytes: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      usedBytes: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      maxBytes: dco_decode_opt_box_autoadd_i_64(arr[7]),
+    );
   }
 
   @protected
@@ -11584,6 +11608,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ErrorParams? dco_decode_opt_box_error_params(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_error_params(raw);
+  }
+
+  @protected
   OwnLink dco_decode_own_link(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -12011,13 +12041,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   UsirError dco_decode_usir_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return UsirError(
       kind: dco_decode_error_kind(arr[0]),
       code: dco_decode_String(arr[1]),
       message: dco_decode_String(arr[2]),
       retryAfterMs: dco_decode_opt_box_autoadd_u_64(arr[3]),
+      params: dco_decode_opt_box_error_params(arr[4]),
     );
   }
 
@@ -13891,6 +13922,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ErrorParams sse_decode_box_error_params(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_error_params(deserializer));
+  }
+
+  @protected
   CategoryName sse_decode_category_name(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_lang = sse_decode_String(deserializer);
@@ -14650,6 +14687,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return ErrorKind.values[inner];
+  }
+
+  @protected
+  ErrorParams sse_decode_error_params(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_limit = sse_decode_opt_String(deserializer);
+    var var_max = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_attemptsLeft = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_count = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_scope = sse_decode_opt_String(deserializer);
+    var var_limitBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_usedBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_maxBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    return ErrorParams(
+      limit: var_limit,
+      max: var_max,
+      attemptsLeft: var_attemptsLeft,
+      count: var_count,
+      scope: var_scope,
+      limitBytes: var_limitBytes,
+      usedBytes: var_usedBytes,
+      maxBytes: var_maxBytes,
+    );
   }
 
   @protected
@@ -16356,6 +16416,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ErrorParams? sse_decode_opt_box_error_params(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_error_params(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_link = sse_decode_opt_String(deserializer);
@@ -16813,11 +16884,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_code = sse_decode_String(deserializer);
     var var_message = sse_decode_String(deserializer);
     var var_retryAfterMs = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_params = sse_decode_opt_box_error_params(deserializer);
     return UsirError(
       kind: var_kind,
       code: var_code,
       message: var_message,
       retryAfterMs: var_retryAfterMs,
+      params: var_params,
     );
   }
 
@@ -19012,6 +19085,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_error_params(ErrorParams self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_error_params(self, serializer);
+  }
+
+  @protected
   void sse_encode_category_name(CategoryName self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.lang, serializer);
@@ -19614,6 +19693,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_error_params(ErrorParams self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.limit, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.max, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.attemptsLeft, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.count, serializer);
+    sse_encode_opt_String(self.scope, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.limitBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.usedBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.maxBytes, serializer);
   }
 
   @protected
@@ -21138,6 +21230,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_error_params(
+    ErrorParams? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_error_params(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_own_link(OwnLink self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.link, serializer);
@@ -21501,6 +21606,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.code, serializer);
     sse_encode_String(self.message, serializer);
     sse_encode_opt_box_autoadd_u_64(self.retryAfterMs, serializer);
+    sse_encode_opt_box_error_params(self.params, serializer);
   }
 
   @protected
@@ -21808,8 +21914,9 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
   /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
   /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
-  /// key, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a key identity
-  /// that is not registered waits on this phone.
+  /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
+  /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
+  /// while a key identity that is not registered waits on this phone.
   Future<void> logInWithMnemonic({
     required String server,
     required String mnemonic,
@@ -22172,7 +22279,8 @@ class BackupFileImpl extends RustOpaque implements BackupFile {
   /// is on. The app first shows the account and warns: whoever gave the
   /// user this file can read everything they write in that account. After
   /// it, the app offers to import the rest of the file, if there is more
-  /// in it.
+  /// in it. The messages of the account that are on this phone go on where
+  /// they stopped.
   ///
   /// Fails like `AuthApi::log_in_with_mnemonic`, and with
   /// `USIR_BACKUP_NO_KEY` when there is no key in it.

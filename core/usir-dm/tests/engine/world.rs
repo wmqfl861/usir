@@ -205,6 +205,20 @@ impl World {
         });
     }
 
+    /// The user of `phone` starts over with a new identity and a new recovery
+    /// key, as after losing what opened the old ones. The account has another
+    /// record key from then on.
+    pub fn start_over(&mut self, phone: &Phone) {
+        self.reset_identity(&phone.client);
+        let secret = RecoverySecret::Key(phone.client.generate_recovery_key().unwrap());
+        self.recovery.insert(phone.user.clone(), secret.clone());
+        let (client, identity) = (phone.client.clone(), phone.identity.clone());
+        self.call(async move {
+            client.enable_recovery(&secret).await.unwrap();
+            identity.set_up_record_key(Some(&secret)).await.unwrap();
+        });
+    }
+
     /// The phone of the account `name`, with the app open.
     pub fn phone(&mut self, name: &str) -> Phone {
         let client = self.device(name);
@@ -708,12 +722,18 @@ impl World {
         })
     }
 
-    /// The peer record of `chat` that the server keeps for `phone`, opened.
+    /// The peer record of `chat` that the server keeps for `phone`, as it is
+    /// there.
+    pub fn server_record(&mut self, phone: &Phone, chat: &ConversationId) -> Option<Value> {
+        let (client, room) = (phone.client.clone(), room_of(chat));
+        self.call(async move { client.room_account_data(&room, events::PEER_RECORD).await.unwrap() })
+    }
+
+    /// The same, opened.
     pub fn peer_record(&mut self, phone: &Phone, chat: &ConversationId) -> Option<Value> {
-        let (client, identity) = (phone.client.clone(), phone.identity.clone());
-        let room = room_of(chat);
+        let sealed = self.server_record(phone, chat)?;
+        let (identity, room) = (phone.identity.clone(), room_of(chat));
         self.call(async move {
-            let sealed = client.room_account_data(&room, events::PEER_RECORD).await.unwrap()?;
             match identity.unseal(events::PEER_RECORD_CTX, &room, &sealed).await.unwrap() {
                 Unsealed::Record(record) => Some(record),
                 other => panic!("the record does not open: {other:?}"),

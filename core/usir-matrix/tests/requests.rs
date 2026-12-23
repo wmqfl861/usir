@@ -2,9 +2,10 @@
 
 //! What the client makes of a homeserver's answers, against a small server
 //! in the test: no request is retried inside, errors keep the server's code,
-//! with a code of our own only for a refused restricted join, no message
-//! leaves in the clear because the server hides that a room is encrypted, and
-//! rooms that the server's list no longer has are gone.
+//! with a code of our own only for a refused restricted join, a login sends
+//! the client nowhere else, no message leaves in the clear because the server
+//! hides that a room is encrypted, and rooms that the server's list no longer
+//! has are gone.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -115,10 +116,15 @@ async fn client(server: &TestServer, dir: &tempfile::TempDir) -> MatrixClient {
     client_with(MatrixConfig::new(&server.url, dir.path())).await
 }
 
-async fn client_with(config: MatrixConfig) -> MatrixClient {
+/// A client without a session.
+async fn open(config: MatrixConfig) -> MatrixClient {
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).expect("random store key");
-    let client = MatrixClient::new(config, &key).await.expect("open the client");
+    MatrixClient::new(config, &key).await.expect("open the client")
+}
+
+async fn client_with(config: MatrixConfig) -> MatrixClient {
+    let client = open(config).await;
     let session = Session {
         user_id: UserId::new("@alice:example.org"),
         device_id: DeviceId::new("ALICEDEVICE"),
@@ -184,6 +190,41 @@ fn restricted_joins_have_their_own_code() {
         .await;
         assert_eq!(err.kind, ErrorKind::Forbidden);
         assert_eq!(err.code, M_FORBIDDEN);
+    });
+}
+
+/// The answer to a login may name an address of the homeserver. The client
+/// does not go there: nobody has checked it, and it can be one without TLS.
+#[test]
+fn logins_stay_at_the_given_address() {
+    usir_testkit::block_on(async {
+        let elsewhere = TestServer::answering(404, NOT_FOUND, "/");
+        let logged_in: &'static str = json!({
+            "user_id": "@alice:example.org",
+            "device_id": "ALICEDEVICE",
+            "access_token": "token",
+            "well_known": { "m.homeserver": { "base_url": elsewhere.url } },
+        })
+        .to_string()
+        .leak();
+        let answers = move |request: &str| {
+            if request.contains("/login") {
+                (200, logged_in)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let server = TestServer::new(Arc::new(answers), "/join");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = open(MatrixConfig::new(&server.url, dir.path())).await;
+        let session = client.login_with_token("a token", &DeviceId::new("ALICEDEVICE")).await;
+        assert_eq!(session.expect("log in").user_id.as_str(), "@alice:example.org");
+
+        let room = RoomId::new("!room:example.org");
+        let err = client.join_via(&room, &["example.org".to_owned()]).await;
+        assert_eq!(err.expect_err("no such room").kind, ErrorKind::NotFound);
+        assert_eq!(server.requests(), 1);
+        assert_eq!(elsewhere.requests(), 0);
     });
 }
 

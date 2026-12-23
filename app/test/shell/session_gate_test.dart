@@ -18,6 +18,7 @@ import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
 import 'package:usir_app/features/account/takeover_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../features/account/pages.dart';
@@ -25,6 +26,10 @@ import '../support/page_goldens.dart';
 import '../support/taps.dart';
 
 const _userId = '@umockaccountaaaa:$official';
+
+/// The phone of a key identity whose history cannot be opened.
+MockUsirApp _keyIdentity(SessionReason reason) =>
+    MockUsirApp(phone: MockPhone.keyIdentity()..endSession(reason));
 
 /// Logs in, and answers the app only when the test says so, after the
 /// session has changed.
@@ -51,7 +56,7 @@ void main() {
   pageGolden(
     'new_account',
     opened: false,
-    page: () => NewAccountPage(onDone: () {}),
+    page: () => NewAccountPage(onNext: () {}),
   );
 
   pageGolden('takeover', opened: false, page: () => const TakeoverPage());
@@ -66,6 +71,14 @@ void main() {
       page: () => ArchiveUnavailablePage(reason: reason),
     );
   }
+
+  pageGolden(
+    'archive_with_key',
+    opened: false,
+    core: () => _keyIdentity(SessionReason.archiveDamaged),
+    page: () =>
+        const ArchiveUnavailablePage(reason: SessionReason.archiveDamaged),
+  );
 
   testWidgets('a new account comes first after signing up', (tester) async {
     final auth = _SlowAnswer();
@@ -82,8 +95,8 @@ void main() {
     auth.answer.complete();
     await settle(tester);
     expect(find.byType(NewAccountPage), findsOneWidget);
-    await tapOn(tester, key('newAccount.go'));
-    expect(find.byType(HomeTabs), findsOneWidget);
+    await tapOn(tester, key('newAccount.next'));
+    expect(find.byType(RecoveryPage), findsOneWidget);
   });
 
   testWidgets('pages close when what they are about is over', (tester) async {
@@ -170,6 +183,7 @@ void main() {
 
     testWidgets('goes only when the user says so', (tester) async {
       final core = await start(tester, SessionReason.archiveDamaged);
+      expect(key('archive.logIn'), findsNothing);
       await tapOn(tester, key('archive.startOver'));
       expect(find.textContaining('助记词或者密钥文件'), findsOneWidget);
       await tapOn(tester, find.text('取消'));
@@ -182,6 +196,42 @@ void main() {
     testWidgets('of a newer app is not to be deleted', (tester) async {
       await start(tester, SessionReason.archiveTooNew);
       expect(find.textContaining('请更新 App'), findsOneWidget);
+      expect(key('archive.startOver'), findsNothing);
+    });
+
+    testWidgets('leaves the key of a key identity', (tester) async {
+      final core = _keyIdentity(SessionReason.archiveKeyMissing);
+      await startApp(tester, core);
+      core.phone.serverError = MockErrors.offline;
+      await tapOn(tester, key('archive.logIn'));
+      expect(find.textContaining('连不上服务器'), findsOneWidget);
+
+      // Starting over would take the key along, which the user learns first.
+      await tapOn(tester, key('archive.startOver'));
+      expect(find.textContaining('密钥也会一起删掉'), findsOneWidget);
+      await tapOn(tester, find.text('取消'));
+
+      core.phone.serverError = null;
+      await tapOn(tester, key('archive.logIn'));
+      expect(core.session.value.phase, SessionPhase.signedIn);
+      expect(find.byType(HomeTabs), findsOneWidget);
+    });
+
+    testWidgets('and the key damaged as well', (tester) async {
+      final core = _keyIdentity(SessionReason.archiveDamaged);
+      core.authApi.storedKeyError = MockSecurityErrors.keyIdentityUnreadable;
+      await startApp(tester, core);
+      await tapOn(tester, key('archive.logIn'));
+      expect(find.textContaining('密钥也坏了'), findsOneWidget);
+      await tapOn(tester, key('archive.startOver'));
+      await tapOn(tester, key('dialog.confirm'));
+      expect(find.byType(WelcomePage), findsOneWidget);
+    });
+
+    testWidgets('of a newer app keeps the key, too', (tester) async {
+      await startApp(tester, _keyIdentity(SessionReason.archiveTooNew));
+      expect(find.byType(ArchiveUnavailablePage), findsOneWidget);
+      expect(key('archive.logIn'), findsNothing);
       expect(key('archive.startOver'), findsNothing);
     });
   });

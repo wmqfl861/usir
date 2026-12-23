@@ -22,6 +22,10 @@ use std::thread;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use hkdf::Hkdf;
+use hkdf::hmac::{Hmac, KeyInit, Mac};
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
 use matrix_sdk::ruma::api::client::to_device::send_event_to_device;
 use matrix_sdk::ruma::events::EventContentFromType;
@@ -36,20 +40,28 @@ use matrix_sdk_base::crypto::store::{DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::{Curve25519PublicKey, Curve25519SecretKey};
 use matrix_sdk_base::crypto::{CollectStrategy, EncryptionSettings, LocalTrust, OlmMachine, OlmMachineBuilder};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
 use usir_types::clock::timeout;
-use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoverySecret};
-use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, SyncItem, TimelineGap, codes};
+use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoveryOutcome, RecoverySecret};
+use usir_types::matrix::{CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, SyncItem, TimelineGap, codes};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
-    canonical_json,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
+    UsirError, canonical_json,
 };
 
 /// The directory and the key of a client's stores.
 type Store = (PathBuf, [u8; 32]);
+
+/// A client of the server at `homeserver_url` whose stores live in
+/// `store_dir`, on the real clock like the server.
+async fn open_client(homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
+    let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(Arc::new(DevClock));
+    MatrixClient::new(config, store_key).await.expect("open the client")
+}
 
 struct SynapseHarness {
     server: DevServer,
@@ -59,6 +71,8 @@ struct SynapseHarness {
     stores: Mutex<HashMap<DeviceId, Store>>,
     /// The accounts of `new_reauth_account`, for their second verifications.
     google: Mutex<HashMap<UserId, GoogleAccount>>,
+    /// The ways to the server of the accounts of `new_deceivable_account`.
+    gateways: Mutex<HashMap<UserId, Gateway>>,
 }
 
 impl SynapseHarness {
@@ -73,20 +87,36 @@ impl SynapseHarness {
             next: AtomicU64::new(0),
             stores: Mutex::default(),
             google: Mutex::default(),
+            gateways: Mutex::default(),
         }
     }
 
     /// A client whose stores live in a new directory, with a random key,
     /// on the real clock like the server.
     async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
-        MatrixClient::new(config, store_key).await.expect("open the client")
+        open_client(self.server.homeserver_url(), store_dir, store_key).await
+    }
+
+    /// Where the devices of `user` reach the server: at the account's
+    /// [`Gateway`], if it has one.
+    fn homeserver_of(&self, user: &UserId) -> String {
+        let gateways = self.gateways.lock().expect("the gateways");
+        let gateway = gateways.get(user).map(|gateway| gateway.url.clone());
+        gateway.unwrap_or_else(|| self.server.homeserver_url().to_owned())
+    }
+
+    /// The server behind the [`Gateway`] of `account`, one of
+    /// `new_deceivable_account`, tells these `lies` from now on.
+    fn tell_lies(&self, account: &TestAccount, lies: Lies) {
+        let gateways = self.gateways.lock().expect("the gateways");
+        let gateway = gateways.get(&account.user_id).expect("an account to lie to");
+        *gateway.state.lies.lock().expect("the lies") = lies;
     }
 
     /// A client of a new device logged in with `login`.
     async fn logged_in(&self, login: &DevLogin) -> TestAccount {
         let (dir, key) = self.new_store();
-        let client = self.client_in(&dir, &key).await;
+        let client = open_client(&self.homeserver_of(&login.user_id), &dir, &key).await;
         let session = client
             .login_with_token(&login.login_token, &login.device_id)
             .await
@@ -97,6 +127,25 @@ impl SynapseHarness {
             .expect("the stores")
             .insert(session.device_id, (dir, key));
         TestAccount::new(Arc::new(client))
+    }
+
+    /// The first login of a new account that can pass second verifications.
+    async fn google_login(&self) -> DevLogin {
+        let (google, login) = self
+            .server
+            .google_login()
+            .await
+            .expect("registration with the Google stand-in of the development environment");
+        let mut accounts = self.google.lock().expect("the accounts");
+        accounts.insert(login.user_id.clone(), google);
+        login
+    }
+
+    /// What `account`, one of [`Self::google_login`], verifies with.
+    fn google_account(&self, account: &TestAccount) -> GoogleAccount {
+        let accounts = self.google.lock().expect("the accounts");
+        let google = accounts.get(&account.user_id).cloned();
+        google.expect("an account of new_reauth_account")
     }
 
     fn store_of(&self, account: &TestAccount) -> Store {
@@ -130,6 +179,18 @@ impl SynapseHarness {
         sync["to_device"]["events"].as_array().cloned().unwrap_or_default()
     }
 
+    /// The server's copy of `event` in `room`, as `reader` fetches it.
+    async fn stored_event(&self, reader: &TestAccount, room: &RoomId, event: &EventId) -> Value {
+        let token = reader.matrix.session().expect("session").access_token;
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/event/{}",
+            encode(room.as_str()),
+            encode(event.as_str())
+        );
+        let stored = self.server.get_json(&path, &token).await;
+        stored.expect("fetch the event from the server")
+    }
+
     fn new_store(&self) -> Store {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let mut key = [0u8; 32];
@@ -150,33 +211,51 @@ impl MatrixHarness for SynapseHarness {
     }
 
     async fn new_reauth_account(&self) -> TestAccount {
-        let (google, login) = self
-            .server
-            .google_login()
-            .await
-            .expect("registration with the Google stand-in of the development environment");
-        let account = self.logged_in(&login).await;
-        self.google
+        let login = self.google_login().await;
+        self.logged_in(&login).await
+    }
+
+    // The answer to the login names the address of the server itself, to
+    // which the client must not go.
+    async fn new_deceivable_account(&self) -> TestAccount {
+        let login = self.google_login().await;
+        let gateway = Gateway::to(self.server.homeserver_url(), "/room_keys/keys", Uploads::PassOn);
+        self.gateways
             .lock()
-            .expect("the accounts")
-            .insert(account.user_id.clone(), google);
-        account
+            .expect("the gateways")
+            .insert(login.user_id.clone(), gateway);
+        self.logged_in(&login).await
     }
 
     async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential {
-        let google = self
-            .google
-            .lock()
-            .expect("the accounts")
-            .get(&account.user_id)
-            .cloned()
-            .expect("an account of new_reauth_account");
         let credential = self
             .server
-            .google_reauth(&google, uia_session)
+            .google_reauth(&self.google_account(account), uia_session)
             .await
             .expect("a second verification by Google");
         ReauthCredential::new(credential)
+    }
+
+    async fn shown_identity(&self, account: &TestAccount) -> Value {
+        let token = account.matrix.session().expect("session").access_token;
+        let user = account.user_id.as_str();
+        let asked = json!({ "device_keys": { user: [] } });
+        let shown = DevServer::new(self.homeserver_of(&account.user_id))
+            .post_json("/_matrix/client/v3/keys/query", &token, &asked)
+            .await
+            .expect("ask for the keys of the account");
+        let mut identity = json!({});
+        for list in IDENTITY_KEYS {
+            let key = &shown[list][user];
+            assert!(key.is_object(), "the account has cross-signing: {list}");
+            identity[list] = key.clone();
+        }
+        identity
+    }
+
+    async fn show_identity(&self, account: &TestAccount, identity: &Value) {
+        let identity = Some((account.user_id.clone(), identity.clone()));
+        self.tell_lies(account, Lies { identity, event: None });
     }
 
     async fn delete_room(&self, member: &TestAccount, room: &RoomId) {
@@ -208,7 +287,7 @@ impl MatrixHarness for SynapseHarness {
         let session = account.matrix.session().expect("session");
         let (dir, key) = self.store_of(&account);
         drop(account);
-        let client = self.client_in(&dir, &key).await;
+        let client = open_client(&self.homeserver_of(&session.user_id), &dir, &key).await;
         client.restore_session(session).await.expect("restore the session");
         TestAccount::new(Arc::new(client))
     }
@@ -313,6 +392,18 @@ impl MatrixHarness for SynapseHarness {
             .expect("change the version");
     }
 
+    async fn session_of(&self, account: &TestAccount, room: &RoomId, event: &EventId) -> String {
+        let stored = self.stored_event(account, room, event).await;
+        let session = stored["content"]["session_id"].as_str();
+        session.expect("an encrypted event").to_owned()
+    }
+
+    async fn opens(&self, account: &TestAccount, room: &RoomId, event: &EventId, key: &SecretBytes) -> bool {
+        let stored = self.stored_event(account, room, event).await;
+        let ciphertext = stored["content"]["ciphertext"].as_str().expect("an encrypted event");
+        opens(ciphertext, key.expose())
+    }
+
     async fn send_plain_to_device(
         &self,
         sender: &TestAccount,
@@ -361,17 +452,7 @@ impl MatrixHarness for SynapseHarness {
     }
 
     async fn check_room_event_encrypted(&self, reader: &TestAccount, room: &RoomId, event: &EventId, plaintext: &str) {
-        let token = reader.matrix.session().expect("session").access_token;
-        let path = format!(
-            "/_matrix/client/v3/rooms/{}/event/{}",
-            encode(room.as_str()),
-            encode(event.as_str())
-        );
-        let stored = self
-            .server
-            .get_json(&path, &token)
-            .await
-            .expect("fetch the event from the server");
+        let stored = self.stored_event(reader, room, event).await;
         assert_eq!(
             stored["type"], "m.room.encrypted",
             "the server stores the event in the clear"
@@ -403,6 +484,24 @@ impl MatrixHarness for SynapseHarness {
             );
         }
     }
+}
+
+/// Whether `key` opens the Megolm message `ciphertext`, as the server tries
+/// the key of a reported one (C3 `MegolmMessageKey`): Megolm's HKDF expands it
+/// to the key of the message's MAC, among others. The MAC is the 8 bytes
+/// before the signature of 64, over all that comes before it.
+fn opens(ciphertext: &str, key: &[u8]) -> bool {
+    let message = STANDARD_NO_PAD.decode(ciphertext).expect("unpadded base64");
+    let (signed, _) = message.split_at(message.len() - 64);
+    let (body, tag) = signed.split_at(signed.len() - 8);
+    let mut keys = [0; 80];
+    Hkdf::<Sha256>::from_prk(key)
+        .expect("a key of 32 bytes")
+        .expand(b"MEGOLM_KEYS", &mut keys)
+        .expect("80 bytes");
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&keys[32..64]).expect("a key");
+    mac.update(body);
+    mac.finalize().as_bytes()[..8] == *tag
 }
 
 /// A device that a dishonest homeserver makes up under the account and the
@@ -729,12 +828,33 @@ enum Uploads {
     Hold,
     /// Answers that it failed.
     Refuse,
+    /// Answers that another version of the key backup is the current one.
+    WrongVersion,
     /// Answers that the server took it, which never hears of it.
     Swallow,
 }
 
+/// The lists of an answer to `POST /keys/query` that have the public
+/// cross-signing keys of an account.
+const IDENTITY_KEYS: [&str; 3] = ["master_keys", "self_signing_keys", "user_signing_keys"];
+
+/// What the server behind a [`Gateway`] says that is not true.
+#[derive(Clone, Default)]
+struct Lies {
+    /// The public cross-signing keys of an account, an answer of
+    /// [`MatrixHarness::shown_identity`].
+    identity: Option<(UserId, Value)>,
+    /// Whoever asks for the first event gets the second one, under the ID of
+    /// the first.
+    event: Option<(EventId, EventId)>,
+}
+
+/// What a [`Gateway`] makes of an answer of the server.
+type Rewrite = Box<dyn FnOnce(&mut Value)>;
+
 /// A way to the development server that passes every request on, except the
-/// uploads of room keys, with which it does as it is told.
+/// uploads of room keys, with which it does as it is told, and what gets
+/// [`Lies`] for an answer.
 struct Gateway {
     url: String,
     state: Arc<GatewayState>,
@@ -748,6 +868,7 @@ struct GatewayState {
     told: Condvar,
     /// How many uploads came that it did not pass on at once.
     caught: AtomicU64,
+    lies: Mutex<Lies>,
 }
 
 impl Gateway {
@@ -759,6 +880,7 @@ impl Gateway {
             uploads: Mutex::new(uploads),
             told: Condvar::new(),
             caught: AtomicU64::new(0),
+            lies: Mutex::default(),
         });
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let url = format!("http://{}", listener.local_addr().expect("address"));
@@ -790,6 +912,16 @@ impl Gateway {
     }
 }
 
+/// Sends the response `status` with the JSON body `answer` to `client`.
+fn respond(client: &mut TcpStream, status: &str, answer: &Value) -> io::Result<()> {
+    let answer = answer.to_string();
+    let length = answer.len();
+    write!(
+        client,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{answer}"
+    )
+}
+
 impl GatewayState {
     /// Answers the one request of the connection `client`.
     fn answer(&self, mut client: TcpStream) -> io::Result<()> {
@@ -797,6 +929,7 @@ impl GatewayState {
         let mut head = String::new();
         request.read_line(&mut head)?;
         let is_upload = head.contains(self.upload);
+        let rewrite = self.rewrite(&mut head);
         head.push_str("Connection: close\r\n");
         let mut length = 0;
         loop {
@@ -808,7 +941,7 @@ impl GatewayState {
             if let Some(value) = lower.strip_prefix("content-length:") {
                 length = value.trim().parse().unwrap_or(0);
             }
-            if !lower.starts_with("connection:") {
+            if !lower.starts_with("connection:") && !(rewrite.is_some() && lower.starts_with("accept-encoding:")) {
                 head.push_str(&header);
             }
             if header == "\r\n" {
@@ -821,21 +954,61 @@ impl GatewayState {
         let made_up = match uploads {
             Uploads::PassOn | Uploads::Hold => None,
             Uploads::Refuse => Some(("502 Bad Gateway", json!({ "errcode": "M_UNKNOWN", "error": "refused" }))),
+            Uploads::WrongVersion => Some((
+                "403 Forbidden",
+                json!({ "errcode": "M_WRONG_ROOM_KEYS_VERSION", "error": "refused", "current_version": "3" }),
+            )),
             Uploads::Swallow => Some(("200 OK", json!({ "etag": "1", "count": 1 }))),
         };
         if let Some((status, answer)) = made_up {
-            let answer = answer.to_string();
-            let length = answer.len();
-            return write!(
-                client,
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{answer}"
-            );
+            return respond(&mut client, status, &answer);
         }
         let mut server = TcpStream::connect(&self.server)?;
         server.write_all(head.as_bytes())?;
         server.write_all(&body)?;
-        io::copy(&mut server, &mut client)?;
-        Ok(())
+        let Some(rewrite) = rewrite else {
+            io::copy(&mut server, &mut client)?;
+            return Ok(());
+        };
+        let mut response = String::new();
+        server.read_to_string(&mut response)?;
+        let (head, answer) = response.split_once("\r\n\r\n").expect("an HTTP response");
+        let (_, status) = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_once(' '))
+            .expect("a status");
+        let mut answer: Value = serde_json::from_str(answer).expect("a JSON answer");
+        rewrite(&mut answer);
+        respond(&mut client, status, &answer)
+    }
+
+    /// What to make of the answer to the request with the first line `line`,
+    /// when it gets a lie. Changes the line to ask for what the lie is made
+    /// of, and for an answer in one piece.
+    fn rewrite(&self, line: &mut String) -> Option<Rewrite> {
+        let Lies { identity, event } = self.lies.lock().expect("the lies").clone();
+        let in_one_piece = |line: &str| line.replace("HTTP/1.1", "HTTP/1.0");
+        if let Some((user, identity)) = identity
+            && line.contains("/keys/query")
+        {
+            *line = in_one_piece(line);
+            return Some(Box::new(move |answer| {
+                for list in IDENTITY_KEYS {
+                    if let Some(key) = answer[list].get_mut(user.as_str()) {
+                        *key = identity[list].clone();
+                    }
+                }
+            }));
+        }
+        if let Some((asked, instead)) = event
+            && line.contains("/event/")
+            && line.contains(&asked.as_str()[1..])
+        {
+            *line = in_one_piece(line).replace(&asked.as_str()[1..], &instead.as_str()[1..]);
+            return Some(Box::new(move |answer| answer["event_id"] = json!(asked.as_str())));
+        }
+        None
     }
 
     /// What to do with an upload that came, once it is not to be held.
@@ -928,16 +1101,17 @@ impl EndingRotation {
             alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
         }
         // matrix-sdk starts new sessions until it has the room's members.
-        let mut first = send_text(&alice, &room, "before the phone").await;
+        let first = send_text(&alice, &room, "before the phone").await;
+        let mut session = harness.session_of(&alice, &room, &first).await;
         let mut sessions = 1;
         loop {
             alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
             let next = send_text(&alice, &room, "before the phone").await;
-            let keys = alice.crypto.export_room_keys(&room, &[first, next.clone()]).await;
-            first = next;
-            if keys.expect("the room keys").len() == 1 {
+            let next = harness.session_of(&alice, &room, &next).await;
+            if next == session {
                 break;
             }
+            session = next;
             sessions += 1;
         }
         while harness.key_backup(&alice, None).await.expect("the version").count < sessions {
@@ -1076,6 +1250,73 @@ fn a_rotation_does_not_end_while_the_server_loses_uploads() {
         let ended = ending.phone.finish_key_rotation(&ending.new).await;
         // The first try restored it on the phone.
         ending.is_over(ended, 0).await;
+    });
+}
+
+/// Once the server has refused an upload because another version of the key
+/// backup was the current one, matrix-sdk uploads nothing any more, although
+/// the phone holds the key of the current version. The end of a key rotation
+/// says so, and the old key backup stays; with the keys taken again it goes
+/// ahead.
+#[test]
+fn a_rotation_does_not_end_once_the_upload_has_stopped() {
+    usir_testkit::block_on(async {
+        let ending = EndingRotation::behind(Uploads::WrongVersion).await;
+        ending.gateway.tell(Uploads::PassOn);
+        let refused = ending.phone.finish_key_rotation(&ending.new).await;
+        let refused = refused.expect_err("the phone uploads nothing");
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Conflict, codes::BACKUP_UPLOAD_STOPPED)
+        );
+        let old = ending.harness.key_backup(&ending.alice, Some("1")).await;
+        assert_eq!(old.map(|backup| backup.count), Some(ending.sessions));
+        let outcome = ending.phone.recover(&ending.new).await.expect("recover again");
+        assert_eq!(outcome, RecoveryOutcome::Complete);
+        let ended = ending.phone.finish_key_rotation(&ending.new).await;
+        // The first try restored it on the phone.
+        ending.is_over(ended, 0).await;
+    });
+}
+
+/// A server that wants to read a message nobody reported answers with that
+/// one when the app asks for the reported message, whose key it is about to
+/// get. The phone decrypts what it got and sees that it is another message.
+#[test]
+fn swapped_messages_give_no_key() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let phone = harness.new_deceivable_account().await;
+        phone
+            .crypto
+            .bootstrap_cross_signing()
+            .await
+            .expect("set up cross-signing");
+        let room = phone.matrix.create_room(CreateRoom::default()).await;
+        let room = room.expect("create a room");
+        phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        let rule = phone.matrix.set_key_rule(&room, KeyRule::Community).await;
+        rule.expect("set the key rule");
+        let reported = send_text(&phone, &room, "the reported message").await;
+        let private = send_text(&phone, &room, "nobody reports this").await;
+        let shown = phone.matrix.event(&room, &reported).await.expect("the message");
+        let is_shown = |copy: &RoomEvent| copy.sender == shown.sender && copy.content == shown.content;
+        let ask = async || {
+            let events = std::slice::from_ref(&reported);
+            phone.crypto.message_keys(&room, events, &is_shown).await
+        };
+        let honest = ask().await.expect("the key of the message");
+        assert!(harness.opens(&phone, &room, &reported, &honest[0].key).await);
+
+        let event = Some((reported.clone(), private));
+        harness.tell_lies(&phone, Lies { identity: None, event });
+        let refused = ask().await.expect_err("another message");
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Conflict, codes::EVENT_NOT_AS_SHOWN)
+        );
+        harness.tell_lies(&phone, Lies::default());
+        assert_eq!(ask().await.expect("the key of the message"), honest);
     });
 }
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The smoke test of an app build on the Android emulator and the iOS
-// simulator: on the mock core, sign up and go through the three tabs, the
-// same scenario as in test/.
+// simulator: on the mock core, sign up in two ways and go through the three
+// tabs, the same scenarios as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/key_sign_up.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -26,5 +27,9 @@ void main() {
       address: 'me@example.org',
       code: () async => MockCodeCheck.code,
     );
+  });
+
+  testWidgets('signs up with a key identity', (tester) async {
+    await keySignUp(tester, MockUsirApp());
   });
 }

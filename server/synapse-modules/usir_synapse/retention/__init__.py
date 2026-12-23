@@ -33,7 +33,7 @@ from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
 from usir_synapse.retention.policy import DAY_MS, Days
-from usir_synapse.retention.purger import Dissolved, Purger, RoundStats
+from usir_synapse.retention.purger import Dissolved, Purger, RoundStats, creator_of
 from usir_synapse.retention.rooms import RoomPolicies
 from usir_synapse.retention.store import Store
 
@@ -117,6 +117,7 @@ class Retention:
             ctx.admin,
             self.policies,
             self.store,
+            creator_of=partial(creator_of, ctx.api),
             delete_room=partial(delete_room, ctx.api),
             dissolved=self.dissolved,
             on_dissolved=ctx.hooks.community_dissolved,

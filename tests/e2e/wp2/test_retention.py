@@ -32,6 +32,7 @@ from harness import (
     User,
     compose,
     downloadable,
+    invitations,
     now_ms,
     post_file,
     q,
@@ -82,6 +83,16 @@ def community(stamp: str, **fields: Any) -> tuple[User, str, dict[str, str]]:
 def join_everything(user: User, space_id: str, channels: dict[str, str]) -> None:
     for room_id in (space_id, *channels.values()):
         status, body = user.join(room_id, HS1.name)
+        assert status == 200, body
+
+
+def join_invited(user: User, room_ids: Iterable[str]) -> None:
+    """Join the rooms once the invitations are here. The user's server then first hears of
+    them through the invitations, and Synapse never notes who created them."""
+    rooms = set(room_ids)
+    wait_for("the invitations", lambda: rooms <= invitations(user), SETTLE_S)
+    for room_id in rooms:
+        status, body = user.join(room_id)
         assert status == 200, body
 
 
@@ -333,7 +344,8 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
     meanwhile learns from it that the community is over."""
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"leaver{stamp}")
-    join_everything(member, space_id, channels)
+    assert member.join(space_id, HS1.name)[0] == 200
+    join_invited(member, channels.values())
     known = [{new_device(user)} for user in (owner, member)]
     assert [devices(member, owner), devices(owner, member)] == known
     mxc = post_file(member, space_id, channels["files"], "files", b"d" * 500).mxc
@@ -370,15 +382,18 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
 
 def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:
     """Two communities on hs1 that hs2 cannot hear the end of: hs2 is down while they
-    are dissolved, and the only user of hs2 in the second one had left it before. hs1 is
-    restarted meanwhile and no longer has what it was going to send, as after an hour."""
+    are dissolved, and the only user of hs2 in the second one, which takes people by
+    invitation, had left it before. hs1 is restarted meanwhile and no longer has what it was
+    going to send, as after an hour."""
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"away{stamp}")
     join_everything(member, space_id, channels)
-    second_id = owner.create_community()
+    second_id = owner.create_community(join_mode="invite")
     second = owner.channels(second_id)
     former = HS2.login(f"former{stamp}")
-    join_everything(former, second_id, second)
+    for room_id in (second_id, *second.values()):
+        assert owner.act(room_id, "invite", former.user_id)[0] == 200
+    join_invited(former, (second_id, *second.values()))
     files = [
         post_file(member, space_id, channels["files"], "files", b"a" * 500).mxc,
         post_file(former, second_id, second["files"], "files", b"b" * 500).mxc,

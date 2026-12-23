@@ -48,44 +48,9 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   }
 
   @override
-  String get messagesDirect => 'Direct';
-
-  @override
-  String get messagesRelayed => 'Relayed';
-
-  @override
-  String get messagesViaServer => 'Via server';
-
-  @override
-  String get messagesWaiting => 'Waiting';
-
-  @override
   String messagesOwn(String text) {
     return 'You: $text';
   }
-
-  @override
-  String get messagesImage => '[Image]';
-
-  @override
-  String get messagesVoice => '[Voice message]';
-
-  @override
-  String get messagesVideo => '[Video]';
-
-  @override
-  String messagesFile(String name) {
-    return '[File] $name';
-  }
-
-  @override
-  String get messagesRecalledOwn => 'You recalled a message';
-
-  @override
-  String get messagesRecalledPeer => 'They recalled a message';
-
-  @override
-  String get messagesUnknownKind => '[Update the app to see this]';
 
   @override
   String get messagesRequested => 'Request sent, waiting for an answer';
@@ -103,6 +68,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesExtraAccount => 'Another account was added';
 
   @override
+  String messagesExtraAccountNamed(String account) {
+    return 'The server added another account to this chat: $account. It cannot read your messages.';
+  }
+
+  @override
   String get messagesExtraAccountText =>
       'Only a server can add another account. It cannot read your messages, and nothing it sends is shown. You can go on chatting.';
 
@@ -116,11 +86,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesIdentityUpdating =>
-      'They are updating; sending has to wait';
+      'They are changing their key; messages go a little later';
 
   @override
   String get messagesIdentityUpdatingText =>
-      'They are changing their identity key, which usually takes seconds. Nothing is sent to them meanwhile. It ends by itself, and there is nothing for you to do.';
+      'They are changing their identity key, which usually takes seconds. What you send meanwhile waits on your phone and goes by itself once they are done. There is nothing for you to do.';
 
   @override
   String get messagesIdentityRefused =>
@@ -365,6 +335,13 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesAccountId => 'Account ID';
+
+  @override
+  String get messagesMute => 'Mute';
+
+  @override
+  String get messagesMuteText =>
+      'No notifications for new messages. The number of unread ones still shows.';
 
   @override
   String get messagesDelivery => 'How messages travel';

@@ -23,7 +23,10 @@
 //!   nor shows a backup key that another device of the account sent;
 //! - [`KeyRuleCryptoStore`] marks a room key as backed up only while the copy
 //!   it has is the one that was uploaded ([`HandedOut`]), and hands every
-//!   room key out for upload as if its sender had given it to this device.
+//!   room key out for upload as if its sender had given it to this device;
+//! - [`KeyRuleCryptoStore`] leaves out of `save_inbound_group_sessions`, by
+//!   which room keys come from a key backup, a key bundle or a file, those
+//!   under the ID of another session ([`crate::room_keys::is_its_id`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -72,6 +75,7 @@ use zeroize::Zeroizing;
 use crate::history::{self, History};
 use crate::key_rules::KeyRules;
 use crate::pause::RotationPause;
+use crate::room_keys;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules.
 pub(crate) struct KeyRuleStateStore {
@@ -500,6 +504,18 @@ impl KeyRuleCryptoStore {
     }
 }
 
+/// Those of `sessions` that are under their own ID.
+async fn under_their_own_id(sessions: Vec<InboundGroupSession>) -> Vec<InboundGroupSession> {
+    let mut kept = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let export = session.export().await;
+        if room_keys::is_its_id(session.session_id(), &export.session_key) {
+            kept.push(session);
+        }
+    }
+    kept
+}
+
 /// The room and session ID of each session that came in a key bundle
 /// (MSC4268): the SDK sets `forwarder_data` only for those.
 fn bundled<'a>(sessions: impl IntoIterator<Item = &'a InboundGroupSession>) -> Vec<(OwnedRoomId, String)> {
@@ -568,7 +584,8 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.save_pending_changes(changes).await
     }
 
-    /// Saves imported sessions; those from a key bundle count as used now.
+    /// Saves imported sessions, without those under the ID of another
+    /// session; those from a key bundle count as used now.
     /// Sessions from the key backup come with the backup version: they
     /// count as used only once this device sees them used (ADR 0009). That
     /// covers a session from a key bundle that the backup gives an earlier
@@ -583,6 +600,7 @@ impl CryptoStore for KeyRuleCryptoStore {
         sessions: Vec<InboundGroupSession>,
         backed_up_to_version: Option<&str>,
     ) -> Result<(), Self::Error> {
+        let sessions = under_their_own_id(sessions).await;
         let bundled = match backed_up_to_version {
             Some(_) => Vec::new(),
             None if history::is_importing() => Vec::new(),
@@ -864,7 +882,7 @@ mod tests {
     use matrix_sdk::ruma::api::client::backup::add_backup_keys;
     use matrix_sdk::ruma::{device_id, owned_device_id, owned_room_id, owned_user_id, uint, user_id};
     use matrix_sdk_base::crypto::OlmMachineBuilder;
-    use matrix_sdk_base::crypto::olm::{ForwarderData, KnownSenderData, SenderData};
+    use matrix_sdk_base::crypto::olm::{ExportedRoomKey, ForwarderData, KnownSenderData, SenderData};
     use matrix_sdk_base::crypto::store::types::{BackupDecryptionKey, SecretsInboxItem};
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
     use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
@@ -901,6 +919,35 @@ mod tests {
     /// A crypto store on `inner` with no key rules.
     fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
         KeyRuleCryptoStore::new(Arc::clone(inner), Arc::default(), history, pause, Arc::default())
+    }
+
+    /// matrix-sdk keeps the session ID that came with a room key from a key
+    /// backup, a key bundle or a file. A key under the ID of another session
+    /// is left out: the real one could never replace it.
+    #[test]
+    fn room_keys_under_the_id_of_another_session_are_left_out() {
+        usir_testkit::block_on(async {
+            let inner = MemoryStore::new().into_crypto_store();
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+            let room = owned_room_id!("!room:hs1.usir.test");
+            let real = bundled_session(&room);
+            let mut other = bundled_session(&room).export().await;
+            other.session_id = real.session_id().to_owned();
+            let other = InboundGroupSession::try_from(&other).unwrap();
+            assert_eq!(other.session_id(), real.session_id());
+
+            for version in [None, Some("1")] {
+                let sessions = vec![other.clone()];
+                store.save_inbound_group_sessions(sessions, version).await.unwrap();
+                assert_eq!(inner.get_inbound_group_sessions().await.unwrap().len(), 0);
+            }
+            let sessions = vec![real.clone(), other];
+            store.save_inbound_group_sessions(sessions, None).await.unwrap();
+            let kept = inner.get_inbound_group_sessions().await.unwrap();
+            assert_eq!(kept.len(), 1);
+            let key = |session: ExportedRoomKey| session.session_key.to_base64();
+            assert_eq!(key(kept[0].export().await), key(real.export().await));
+        });
     }
 
     /// Sessions saved with a backup version come from the key backup: even

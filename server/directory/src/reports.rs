@@ -11,6 +11,12 @@
 //! directory knows. So an announcement in another server's name is dropped:
 //! that server knows no such token.
 //!
+//! Anyone can announce, in any server's name, and what a server hands over can be
+//! large and slow to come. So every caller has a share of its own of what the
+//! directory takes: of the announcements of a day, of the places where they wait and of
+//! the size of the reports it keeps ([`crate::ratelimit`]). Refused servers cannot
+//! announce at all.
+//!
 //! Tokens are held in memory only, until their pickup. The queue keeps the
 //! details field by field as the contract has them: message keys, which the
 //! copy for the directory never has, and anything else are left out. Nothing in
@@ -18,22 +24,28 @@
 //! and fixed words only, never a server name, a token or content.
 
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::StatusCode;
-use serde_json::{Map, Value, json};
+use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
 
-use crate::clock::Clock;
+use crate::clock::{Clock, DAY_MS, HOUR_MS};
 use crate::config::ReportsConfig;
 use crate::discovery::Discovery;
 use crate::fetch::{describe, endpoint_url};
 use crate::ids;
 use crate::net::BoxFuture;
-use crate::store::{NewReport, Store};
+use crate::ratelimit::{Caller, Place, Places, RateLimiter};
+use crate::store::{Inserted, NewReport, Store};
 
 /// Evidence entries of one report (EvidenceResult, at most 20).
 pub const MAX_EVIDENCE: usize = 20;
@@ -49,10 +61,6 @@ pub const MAX_CONTENT_BYTES: usize = 4 * 65_536;
 const MAX_TS: i64 = (1 << 53) - 1;
 /// Longest Matrix identifier and event type, in characters.
 const MAX_ID_LEN: usize = 255;
-
-const STATUSES: [&str; 4] = ["verified", "failed", "not_found", "unverified"];
-const UNVERIFIED: &str = "unverified";
-const DIRECT_SENDERS: [&str; 2] = ["reported", "reporter"];
 
 /// `ReportId` of public-governance.yaml: `r_` and 22 base64url characters.
 pub fn is_report_id(s: &str) -> bool {
@@ -103,8 +111,8 @@ fn is_user_id(s: &str) -> bool {
     s.chars().count() <= MAX_ID_LEN && ids::user_server_name(s).is_some()
 }
 
-fn is_ts(v: &Value) -> bool {
-    v.as_i64().is_some_and(|t| (0..=MAX_TS).contains(&t))
+fn is_ts(ts: i64) -> bool {
+    (0..=MAX_TS).contains(&ts)
 }
 
 /// The directory's own ID of a report: `dr_` and 16 random bytes.
@@ -130,7 +138,7 @@ pub async fn purge_resolved_once(
     now_ms: i64,
     keep_days: i64,
 ) -> Result<u64, sqlx::Error> {
-    let before = now_ms.saturating_sub(keep_days.saturating_mul(crate::clock::DAY_MS));
+    let before = now_ms.saturating_sub(keep_days.saturating_mul(DAY_MS));
     let deleted = store.delete_resolved_reports(before).await?;
     if deleted > 0 {
         tracing::info!(reports = deleted, "resolved reports left the queue");
@@ -145,7 +153,7 @@ pub async fn purge_resolved(
     keep_days: i64,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let interval = std::time::Duration::from_millis(PURGE_INTERVAL_MS);
+    let interval = Duration::from_millis(PURGE_INTERVAL_MS);
     loop {
         if *shutdown.borrow() {
             return;
@@ -162,6 +170,8 @@ pub async fn purge_resolved(
 
 /// How often resolved reports are looked for.
 const PURGE_INTERVAL_MS: u64 = 60 * 60 * 1000;
+/// When an announcement that finds no place may be tried again.
+const FULL_RETRY_MS: u64 = 60 * 1000;
 
 /// An announcement of `POST /v1/reports`, with checked fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,13 +246,13 @@ impl ReportSource for ReportFetcher {
 }
 
 /// A picked-up report as the queue keeps it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Details {
     /// The reported community.
     pub server_name: String,
     pub space_id: String,
     /// HandedOverReport with only the fields of the contract.
-    pub report: Value,
+    pub report: Box<RawValue>,
     pub evidence: usize,
     /// Session keys left out: the copy for the directory should have none.
     pub keys_left_out: usize,
@@ -250,215 +260,274 @@ pub struct Details {
     pub reporter_left_out: bool,
 }
 
+/// The body of a pickup.
+///
+/// Fields that the contract does not have are skipped, and what a message contains stays
+/// text until [`content_to_keep`] takes it apart by itself: as values in memory, JSON made
+/// for it needs a hundred times its size.
+#[derive(Deserialize)]
+struct Copy {
+    v: i64,
+    report: HandedOver,
+}
+
+/// `HandedOverReport` of the contract.
+#[derive(Deserialize, Serialize)]
+struct HandedOver {
+    report_id: String,
+    from_server: String,
+    created_ts: i64,
+    target: Target,
+    reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    listed: Option<bool>,
+    #[serde(deserialize_with = "evidence_list")]
+    evidence: Vec<Evidence>,
+    #[serde(skip_serializing)]
+    reporter: Option<IgnoredAny>,
+}
+
+/// `ReportTarget` of the contract, as far as the directory takes reports.
+#[derive(Deserialize, Serialize)]
+struct Target {
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    community: Option<Community>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Community {
+    server_name: String,
+    space_id: String,
+}
+
+/// `EvidenceResult` of the contract.
+#[derive(Default, Deserialize, Serialize)]
+struct Evidence {
+    r#type: String,
+    status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin_server_ts: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<Box<RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ts: Option<i64>,
+    #[serde(skip_serializing)]
+    message_key: Option<IgnoredAny>,
+}
+
+/// The evidence of a report, given up as soon as there is one entry too many: a long list
+/// of short ones needs many times its size in memory too.
+fn evidence_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Evidence>, D::Error> {
+    struct List;
+    impl<'de> Visitor<'de> for List {
+        type Value = Vec<Evidence>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "at most {MAX_EVIDENCE} entries")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+            let mut list = Vec::new();
+            while let Some(entry) = entries.next_element()? {
+                list.push(entry);
+                if list.len() > MAX_EVIDENCE {
+                    return Err(A::Error::invalid_length(list.len(), &self));
+                }
+            }
+            Ok(list)
+        }
+    }
+    deserializer.deserialize_seq(List)
+}
+
 /// Checks the body of a pickup field by field. The error is a fixed word.
 pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str> {
-    let root: Value = serde_json::from_slice(body).map_err(|_| "copy_not_json")?;
-    if !root
-        .get("v")
-        .and_then(Value::as_i64)
-        .is_some_and(|v| v >= 1)
-    {
+    let copy: Copy = serde_json::from_slice(body).map_err(|e| {
+        if e.is_data() {
+            "copy_invalid"
+        } else {
+            "copy_not_json"
+        }
+    })?;
+    if copy.v < 1 {
         return Err("copy_invalid");
     }
-    let report = root
-        .get("report")
-        .and_then(Value::as_object)
-        .ok_or("copy_invalid")?;
-    if report.get("report_id").and_then(Value::as_str) != Some(a.report_id.as_str())
-        || report.get("from_server").and_then(Value::as_str) != Some(a.from_server.as_str())
-    {
+    let mut report = copy.report;
+    if report.report_id != a.report_id || report.from_server != a.from_server {
         return Err("copy_other_report");
     }
-    let created_ts = report.get("created_ts").filter(|v| is_ts(v));
-    let created_ts = created_ts.ok_or("copy_created_ts")?;
-    let target = report
-        .get("target")
-        .and_then(Value::as_object)
-        .ok_or("copy_target")?;
-    match target.get("kind").and_then(Value::as_str) {
-        Some("community") => {}
-        Some(_) => return Err("not_a_community"),
-        None => return Err("copy_target"),
+    if !is_ts(report.created_ts) {
+        return Err("copy_created_ts");
     }
-    let community = target
-        .get("community")
-        .and_then(Value::as_object)
+    if report.target.kind != "community" {
+        return Err("not_a_community");
+    }
+    let community = report
+        .target
+        .community
+        .clone()
+        .filter(|c| ids::is_server_name(&c.server_name) && is_room_id(&c.space_id))
         .ok_or("copy_target")?;
-    let server_name = community
-        .get("server_name")
-        .and_then(Value::as_str)
-        .filter(|s| ids::is_server_name(s))
-        .ok_or("copy_target")?;
-    let space_id = community
-        .get("space_id")
-        .and_then(Value::as_str)
-        .filter(|s| is_room_id(s))
-        .ok_or("copy_target")?;
-    let reason = report
-        .get("reason")
-        .and_then(Value::as_str)
-        .filter(|s| is_word(s))
-        .ok_or("copy_reason")?;
-    let mut kept = Map::new();
-    kept.insert("report_id".into(), json!(a.report_id));
-    kept.insert("from_server".into(), json!(a.from_server));
-    kept.insert("created_ts".into(), created_ts.clone());
-    kept.insert(
-        "target".into(),
-        json!({"kind": "community", "community": {"server_name": server_name, "space_id": space_id}}),
-    );
-    kept.insert("reason".into(), json!(reason));
-    match report.get("comment") {
-        None => {}
-        Some(Value::String(c)) if c.chars().count() <= MAX_COMMENT_CHARS => {
-            kept.insert("comment".into(), json!(c));
+    if !is_word(&report.reason) {
+        return Err("copy_reason");
+    }
+    if let Some(comment) = &mut report.comment {
+        if comment.chars().count() > MAX_COMMENT_CHARS {
+            return Err("copy_comment");
         }
-        Some(_) => return Err("copy_comment"),
+        replace_nul(comment);
     }
-    match report.get("listed") {
-        None => {}
-        Some(Value::Bool(listed)) => {
-            kept.insert("listed".into(), json!(listed));
-        }
-        Some(_) => return Err("copy_listed"),
-    }
-    let evidence = report
-        .get("evidence")
-        .and_then(Value::as_array)
-        .filter(|e| e.len() <= MAX_EVIDENCE)
-        .ok_or("copy_evidence")?;
-    let mut results = Vec::with_capacity(evidence.len());
-    let mut keys_left_out = 0;
-    for item in evidence {
-        let item = item.as_object().ok_or("copy_evidence")?;
-        if item.contains_key("message_key") {
-            keys_left_out += 1;
-        }
-        results.push(Value::Object(check_result(item)?));
-    }
-    let count = results.len();
-    kept.insert("evidence".into(), Value::Array(results));
-    let mut kept = Value::Object(kept);
-    replace_nul(&mut kept);
+    let with_key = |e: &&Evidence| e.message_key.is_some();
+    let keys_left_out = report.evidence.iter().filter(with_key).count();
+    let evidence: Option<Vec<Evidence>> = std::mem::take(&mut report.evidence)
+        .into_iter()
+        .map(evidence_to_keep)
+        .collect();
+    report.evidence = evidence.ok_or("copy_evidence")?;
     Ok(Details {
-        server_name: server_name.to_owned(),
-        space_id: space_id.to_owned(),
-        report: kept,
-        evidence: count,
+        server_name: community.server_name,
+        space_id: community.space_id,
+        report: to_raw_value(&report).map_err(|_| "copy_invalid")?,
+        evidence: report.evidence.len(),
         keys_left_out,
-        reporter_left_out: report.contains_key("reporter"),
+        reporter_left_out: report.reporter.is_some(),
     })
 }
 
+/// An entry with the fields of its type and never a message key; None for one that the
+/// contract does not allow.
+fn evidence_to_keep(item: Evidence) -> Option<Evidence> {
+    let kept = Evidence {
+        r#type: item.r#type,
+        status: item.status,
+        ..Evidence::default()
+    };
+    match (kept.r#type.as_str(), kept.status.as_str()) {
+        ("direct", "unverified") => {
+            let content = match item.content {
+                None => None,
+                Some(content) => Some(direct_content(&content)?),
+            };
+            Some(Evidence {
+                from: Some(item.from.filter(|f| f == "reported" || f == "reporter")?),
+                ts: Some(item.ts.filter(|ts| is_ts(*ts))?),
+                content,
+                ..kept
+            })
+        }
+        ("megolm" | "room", "verified" | "failed" | "not_found") => {
+            let valid = item.room_id.as_deref().is_some_and(is_room_id)
+                && item.event_id.as_deref().is_some_and(is_event_id)
+                && item.verified_by.as_deref().is_none_or(ids::is_server_name)
+                && item.sender.as_deref().is_none_or(is_user_id)
+                && item.origin_server_ts.is_none_or(is_ts)
+                && item.event_type.as_deref().is_none_or(is_event_type)
+                && item.failure.as_deref().is_none_or(is_word)
+                && item.content.as_deref().is_none_or(is_object);
+            valid.then(|| Evidence {
+                room_id: item.room_id,
+                event_id: item.event_id,
+                verified_by: item.verified_by,
+                sender: item.sender.map(without_nul),
+                origin_server_ts: item.origin_server_ts,
+                event_type: item.event_type.map(without_nul),
+                failure: item.failure,
+                // One that the queue cannot keep is left out, not the report.
+                content: item.content.as_deref().and_then(content_to_keep),
+                ..kept
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The content of a direct message has its body and nothing else.
+fn direct_content(content: &RawValue) -> Option<Box<RawValue>> {
+    #[derive(Deserialize, Serialize)]
+    struct Body {
+        body: String,
+    }
+    let mut content: Body = serde_json::from_str(content.get()).ok()?;
+    if content.body.chars().count() > MAX_DIRECT_BODY_CHARS {
+        return None;
+    }
+    replace_nul(&mut content.body);
+    to_raw_value(&content).ok()
+}
+
+/// The content of an event as compact JSON that PostgreSQL keeps; None when it is too
+/// long or cannot be read.
+fn content_to_keep(content: &RawValue) -> Option<Box<RawValue>> {
+    // Compact JSON has as many of these, so that a content with more of them is too long.
+    // Any other has few enough values to be taken apart, which needs 45 MB at most.
+    let structure = |b: &u8| b",:[]{}".contains(b);
+    if content.get().bytes().filter(structure).count() > MAX_CONTENT_BYTES {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(content.get()).ok()?;
+    replace_nul_in(&mut value);
+    let kept = value.to_string();
+    if kept.len() > MAX_CONTENT_BYTES {
+        return None;
+    }
+    RawValue::from_string(kept).ok()
+}
+
+fn is_object(content: &RawValue) -> bool {
+    content.get().starts_with('{')
+}
+
+fn is_event_type(s: &str) -> bool {
+    (1..=MAX_ID_LEN).contains(&s.chars().count())
+}
+
 /// U+FFFD for every U+0000: PostgreSQL keeps none in JSON, and the sender of a
-/// message chose what is in it. `serde_json` read `value`, so it is at most 128
-/// levels deep.
-fn replace_nul(value: &mut Value) {
-    const REPLACEMENT: &str = "\u{fffd}";
+/// message chose what is in it.
+fn replace_nul(text: &mut String) {
+    if text.contains('\0') {
+        *text = text.replace('\0', "\u{fffd}");
+    }
+}
+
+fn without_nul(mut text: String) -> String {
+    replace_nul(&mut text);
+    text
+}
+
+/// [`replace_nul`] in all strings and names. `serde_json` read `value`, so it is at most
+/// 128 levels deep.
+fn replace_nul_in(value: &mut Value) {
     match value {
-        Value::String(s) if s.contains('\0') => *s = s.replace('\0', REPLACEMENT),
-        Value::Array(items) => items.iter_mut().for_each(replace_nul),
+        Value::String(text) => replace_nul(text),
+        Value::Array(items) => items.iter_mut().for_each(replace_nul_in),
         Value::Object(map) => {
             if map.keys().any(|key| key.contains('\0')) {
                 *map = std::mem::take(map)
                     .into_iter()
-                    .map(|(key, value)| (key.replace('\0', REPLACEMENT), value))
+                    .map(|(key, value)| (without_nul(key), value))
                     .collect();
             }
-            map.values_mut().for_each(replace_nul);
+            map.values_mut().for_each(replace_nul_in);
         }
         _ => {}
     }
-}
-
-/// A check of one optional field.
-type Check = fn(&Value) -> bool;
-
-/// One EvidenceResult, with the fields of the contract and never a message key.
-fn check_result(item: &Map<String, Value>) -> Result<Map<String, Value>, &'static str> {
-    const INVALID: &str = "copy_evidence";
-    let kind = item
-        .get("type")
-        .and_then(Value::as_str)
-        .filter(|k| ["megolm", "room", "direct"].contains(k))
-        .ok_or(INVALID)?;
-    let status = item
-        .get("status")
-        .and_then(Value::as_str)
-        .filter(|s| STATUSES.contains(s))
-        .ok_or(INVALID)?;
-    let mut out = Map::new();
-    out.insert("type".into(), json!(kind));
-    out.insert("status".into(), json!(status));
-    if kind == "direct" {
-        let from = item
-            .get("from")
-            .and_then(Value::as_str)
-            .filter(|f| DIRECT_SENDERS.contains(f));
-        let ts = item.get("ts").filter(|t| is_ts(t));
-        let (Some(from), Some(ts)) = (from, ts) else {
-            return Err(INVALID);
-        };
-        if status != UNVERIFIED {
-            return Err(INVALID);
-        }
-        out.insert("from".into(), json!(from));
-        out.insert("ts".into(), ts.clone());
-        if let Some(content) = item.get("content") {
-            let body = content
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|b| b.chars().count() <= MAX_DIRECT_BODY_CHARS)
-                .ok_or(INVALID)?;
-            out.insert("content".into(), json!({"body": body}));
-        }
-        return Ok(out);
-    }
-    if status == UNVERIFIED {
-        return Err(INVALID);
-    }
-    let room_id = item
-        .get("room_id")
-        .and_then(Value::as_str)
-        .filter(|r| is_room_id(r))
-        .ok_or(INVALID)?;
-    let event_id = item
-        .get("event_id")
-        .and_then(Value::as_str)
-        .filter(|e| is_event_id(e))
-        .ok_or(INVALID)?;
-    out.insert("room_id".into(), json!(room_id));
-    out.insert("event_id".into(), json!(event_id));
-    let optional: [(&str, Check); 5] = [
-        ("verified_by", |v| {
-            v.as_str().is_some_and(ids::is_server_name)
-        }),
-        ("sender", |v| v.as_str().is_some_and(is_user_id)),
-        ("origin_server_ts", is_ts),
-        ("failure", |v| v.as_str().is_some_and(is_word)),
-        ("event_type", |v| {
-            v.as_str()
-                .is_some_and(|t| (1..=MAX_ID_LEN).contains(&t.chars().count()))
-        }),
-    ];
-    for (name, valid) in optional {
-        if let Some(value) = item.get(name) {
-            if !valid(value) {
-                return Err(INVALID);
-            }
-            out.insert(name.into(), value.clone());
-        }
-    }
-    if let Some(content) = item.get("content") {
-        if !content.is_object() {
-            return Err(INVALID);
-        }
-        // A longer one is left out, not the report.
-        if content.to_string().len() <= MAX_CONTENT_BYTES {
-            out.insert("content".into(), content.clone());
-        }
-    }
-    Ok(out)
 }
 
 /// What became of an announcement.
@@ -468,8 +537,11 @@ pub enum Announced {
     Queued,
     /// The queue has the report already; nothing to fetch.
     Known,
-    /// Too many announcements are waiting.
-    Full,
+    /// The directory takes nothing from this server.
+    ServerRejected,
+    /// Too many are waiting, or the caller or the server had its share: again after so
+    /// many milliseconds.
+    Later(u64),
 }
 
 /// What a pickup came to.
@@ -483,12 +555,17 @@ pub enum Taken {
 
 type Key = (String, String);
 
-/// Announcements waiting for their pickup, oldest first, with the newest token
-/// announced for each.
+/// An announcement that waits: the newest token for it, and the place it takes.
+struct Entry {
+    token: String,
+    place: Place,
+}
+
+/// Announcements waiting for their pickup, oldest first.
 #[derive(Default)]
 struct Waiting {
     order: VecDeque<Key>,
-    tokens: HashMap<Key, String>,
+    entries: HashMap<Key, Entry>,
 }
 
 struct Inner {
@@ -497,8 +574,17 @@ struct Inner {
     clock: Arc<dyn Clock>,
     waiting: Mutex<Waiting>,
     notify: Notify,
-    waiting_max: usize,
+    /// The places of the announcements that wait or are being picked up.
+    places: Arc<Places>,
+    by_caller: RateLimiter,
+    by_server: RateLimiter,
+    /// How much of a caller's reports is kept.
+    bytes_by_caller: RateLimiter,
     concurrency: usize,
+    pickup_timeout: Duration,
+    /// Copies are taken apart and stored one at a time: even so, one made for it needs
+    /// several times its size in memory.
+    keeping: tokio::sync::Mutex<()>,
 }
 
 /// The announcements of `POST /v1/reports` and their pickups.
@@ -512,14 +598,21 @@ impl Inbox {
         clock: Arc<dyn Clock>,
         config: &ReportsConfig,
     ) -> Self {
+        let limiter =
+            |amount: u64, period_ms: i64| RateLimiter::new(amount, period_ms, Arc::clone(&clock));
         Inbox(Arc::new(Inner {
+            waiting: Mutex::new(Waiting::default()),
+            notify: Notify::new(),
+            places: Places::new(config.waiting_max, config.waiting_per_caller),
+            by_caller: limiter(config.per_caller_per_day.into(), DAY_MS),
+            by_server: limiter(config.per_server_per_hour.into(), HOUR_MS),
+            bytes_by_caller: limiter(config.bytes_per_caller_per_day, DAY_MS),
+            concurrency: config.concurrency,
+            pickup_timeout: Duration::from_millis(config.pickup_timeout_ms),
+            keeping: tokio::sync::Mutex::new(()),
             store,
             source,
             clock,
-            waiting: Mutex::new(Waiting::default()),
-            notify: Notify::new(),
-            waiting_max: config.waiting_max,
-            concurrency: config.concurrency,
         }))
     }
 
@@ -527,36 +620,53 @@ impl Inbox {
         self.0.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Takes an announcement. A newer announcement of one that is waiting
-    /// brings the token that works now.
-    pub async fn announce(&self, a: Announcement) -> Result<Announced, sqlx::Error> {
+    /// Takes an announcement from `caller`, None for one without limits of its own. A
+    /// newer announcement of one that is waiting brings the token that works now. Only
+    /// one that is new and finds a place counts towards the limits, so that a server
+    /// which has to ask again loses nothing by it.
+    pub async fn announce(
+        &self,
+        a: Announcement,
+        caller: Option<Caller>,
+    ) -> Result<Announced, sqlx::Error> {
+        let store = &self.0.store;
+        if store.is_refused(&a.from_server).await? {
+            return Ok(Announced::ServerRejected);
+        }
         let key = (a.from_server.clone(), a.report_id.clone());
-        if let Some(token) = self.waiting().tokens.get_mut(&key) {
-            token.clone_from(&a.pickup_token);
+        if let Some(entry) = self.waiting().entries.get_mut(&key) {
+            entry.token = a.pickup_token;
             return Ok(Announced::Queued);
         }
-        if self
-            .0
-            .store
-            .has_report(&a.from_server, &a.report_id)
-            .await?
-        {
+        if store.has_report(&a.from_server, &a.report_id).await? {
             return Ok(Announced::Known);
         }
         {
             let mut waiting = self.waiting();
-            if let Some(token) = waiting.tokens.get_mut(&key) {
-                token.clone_from(&a.pickup_token);
+            if let Some(entry) = waiting.entries.get_mut(&key) {
+                entry.token = a.pickup_token;
                 return Ok(Announced::Queued);
             }
-            if waiting.order.len() >= self.0.waiting_max {
-                return Ok(Announced::Full);
+            let Some(place) = self.0.places.take(caller) else {
+                return Ok(Announced::Later(FULL_RETRY_MS));
+            };
+            if let Err(retry_after_ms) = self.within_limits(caller, &a.from_server) {
+                return Ok(Announced::Later(retry_after_ms));
             }
             waiting.order.push_back(key.clone());
-            waiting.tokens.insert(key, a.pickup_token);
+            let token = a.pickup_token;
+            waiting.entries.insert(key, Entry { token, place });
         }
         self.0.notify.notify_one();
         Ok(Announced::Queued)
+    }
+
+    fn within_limits(&self, caller: Option<Caller>, from_server: &str) -> Result<(), u64> {
+        if let Some(caller) = caller {
+            self.0.bytes_by_caller.has_left(caller)?;
+            self.0.by_caller.check(caller)?;
+        }
+        self.0.by_server.check_name(from_server)
     }
 
     /// Announcements waiting now.
@@ -564,15 +674,16 @@ impl Inbox {
         self.waiting().order.len()
     }
 
-    fn next(&self) -> Option<Announcement> {
+    fn next(&self) -> Option<(Announcement, Place)> {
         let mut waiting = self.waiting();
         while let Some(key) = waiting.order.pop_front() {
-            if let Some(pickup_token) = waiting.tokens.remove(&key) {
-                return Some(Announcement {
+            if let Some(Entry { token, place }) = waiting.entries.remove(&key) {
+                let announcement = Announcement {
                     from_server: key.0,
                     report_id: key.1,
-                    pickup_token,
-                });
+                    pickup_token: token,
+                };
+                return Some((announcement, place));
             }
         }
         None
@@ -583,14 +694,14 @@ impl Inbox {
     pub async fn process_waiting(&self) -> Vec<Taken> {
         let permits = Arc::new(Semaphore::new(self.0.concurrency));
         let mut tasks = JoinSet::new();
-        while let Some(a) = self.next() {
+        while let Some((a, place)) = self.next() {
             let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
                 break;
             };
             let inbox = self.clone();
             tasks.spawn(async move {
                 let _permit = permit;
-                inbox.take(a).await
+                inbox.take(a, place).await
             });
         }
         let mut taken = Vec::new();
@@ -620,12 +731,12 @@ impl Inbox {
                 return;
             }
             match self.next() {
-                Some(a) => {
+                Some((a, place)) => {
                     if self.waiting_count() > 0 {
                         // One wakeup was stored for several announcements.
                         self.0.notify.notify_one();
                     }
-                    self.take(a).await;
+                    self.take(a, place).await;
                 }
                 None => {
                     tokio::select! {
@@ -637,9 +748,14 @@ impl Inbox {
         }
     }
 
-    /// Picks one report up, checks it and puts it into the queue.
-    async fn take(&self, a: Announcement) -> Taken {
-        match self.0.source.pickup(&a).await {
+    /// Picks one report up, checks it and puts it into the queue. The announcement
+    /// keeps its place until then.
+    async fn take(&self, a: Announcement, place: Place) -> Taken {
+        let pickup = tokio::time::timeout(self.0.pickup_timeout, self.0.source.pickup(&a));
+        match pickup
+            .await
+            .unwrap_or_else(|_| PickupOutcome::Unreachable("timeout".into()))
+        {
             PickupOutcome::Refused(status) => {
                 tracing::info!(status, "report announcement dropped: not handed over");
                 Taken::Dropped("refused")
@@ -651,11 +767,12 @@ impl Inbox {
                 );
                 Taken::Dropped("unreachable")
             }
-            PickupOutcome::Copy(body) => self.keep(&a, &body).await,
+            PickupOutcome::Copy(body) => self.keep(&a, &body, place.caller()).await,
         }
     }
 
-    async fn keep(&self, a: &Announcement, body: &[u8]) -> Taken {
+    async fn keep(&self, a: &Announcement, body: &[u8], caller: Option<Caller>) -> Taken {
+        let _turn = self.0.keeping.lock().await;
         let details = match check_copy(body, a) {
             Ok(details) => details,
             Err(reason) => {
@@ -694,12 +811,17 @@ impl Inbox {
             .insert_report(&new, self.0.clock.now_ms())
             .await
         {
-            Ok(true) => {}
-            Ok(false) => return Taken::Dropped("known"),
+            Ok(Inserted::Kept) => {}
+            Ok(Inserted::Known) => return Taken::Dropped("known"),
+            Ok(Inserted::ServerRejected) => return Taken::Dropped("server_rejected"),
             Err(e) => {
                 tracing::warn!(error = %e, "storing a report failed");
                 return Taken::Dropped("database");
             }
+        }
+        if let Some(caller) = caller {
+            let bytes = details.report.get().len() as u64;
+            self.0.bytes_by_caller.charge(caller, bytes);
         }
         tracing::info!(
             report = id.as_str(),
@@ -753,6 +875,10 @@ mod tests {
         check_copy(body.to_string().as_bytes(), &announcement())
     }
 
+    fn kept(details: &Details) -> Value {
+        serde_json::from_str(details.report.get()).expect("JSON")
+    }
+
     fn with(mut body: Value, pointer: &str, value: Value) -> Value {
         *body.pointer_mut(pointer).expect("field") = value;
         body
@@ -804,7 +930,7 @@ mod tests {
         assert_eq!(details.server_name, "hs2.usir.test");
         assert_eq!(details.space_id, SPACE);
         assert_eq!(details.evidence, 4);
-        assert_eq!(details.report, copy()["report"]);
+        assert_eq!(kept(&details), copy()["report"]);
         assert_eq!(
             (details.keys_left_out, details.reporter_left_out),
             (0, false)
@@ -818,13 +944,13 @@ mod tests {
         body = adding(body, "/report/evidence/1", "extra", json!(1));
         body = adding(body, "/report", "extra", json!({"x": 1}));
         let details = check(&body).expect("valid");
-        assert_eq!(details.report, copy()["report"]);
+        assert_eq!(kept(&details), copy()["report"]);
         assert_eq!(
             (details.keys_left_out, details.reporter_left_out),
             (1, true)
         );
-        let kept = details.report.to_string();
-        assert!(!kept.contains("a2V5") && !kept.contains("@alice"));
+        let text = details.report.get();
+        assert!(!text.contains("a2V5") && !text.contains("@alice"));
     }
 
     #[test]
@@ -844,14 +970,14 @@ mod tests {
                 with(copy(), "/report/from_server", json!("hs9.usir.test")),
                 "copy_other_report",
             ),
-            (without(copy(), "/report", "created_ts"), "copy_created_ts"),
+            (without(copy(), "/report", "created_ts"), "copy_invalid"),
             (
                 with(copy(), "/report/created_ts", json!(-1)),
                 "copy_created_ts",
             ),
             (
                 with(copy(), "/report/created_ts", json!(1.5)),
-                "copy_created_ts",
+                "copy_invalid",
             ),
             (
                 with(
@@ -861,7 +987,14 @@ mod tests {
                 ),
                 "not_a_community",
             ),
-            (with(copy(), "/report/target/kind", json!(1)), "copy_target"),
+            (
+                with(copy(), "/report/target/kind", json!(1)),
+                "copy_invalid",
+            ),
+            (
+                without(copy(), "/report/target", "community"),
+                "copy_target",
+            ),
             (
                 with(
                     copy(),
@@ -886,14 +1019,14 @@ mod tests {
                 with(copy(), "/report/comment", json!("长".repeat(1001))),
                 "copy_comment",
             ),
-            (with(copy(), "/report/listed", json!("yes")), "copy_listed"),
+            (with(copy(), "/report/listed", json!("yes")), "copy_invalid"),
             (
                 with(
                     copy(),
                     "/report/evidence",
-                    json!(vec![json!({"type": "direct"}); 21]),
+                    json!(vec![copy()["report"]["evidence"][0].clone(); 21]),
                 ),
-                "copy_evidence",
+                "copy_invalid",
             ),
             (
                 with(copy(), "/report/evidence/0/type", json!("photo")),
@@ -954,27 +1087,69 @@ mod tests {
             ),
         ];
         for (body, why) in bad {
-            assert_eq!(check(&body), Err(why), "{body}");
+            assert_eq!(check(&body).err(), Some(why), "{body}");
         }
-        assert_eq!(
-            check_copy(b"not json", &announcement()),
-            Err("copy_not_json")
-        );
+        let whole = copy().to_string();
+        let twice = whole.replacen('{', "{\"v\":1,", 1);
+        for (text, why) in [
+            ("not json", "copy_not_json"),
+            ("[1]", "copy_invalid"),
+            (whole.trim_end_matches('}'), "copy_not_json"),
+            (&twice, "copy_invalid"),
+        ] {
+            let checked = check_copy(text.as_bytes(), &announcement());
+            assert_eq!(checked.err(), Some(why), "{text}");
+        }
+    }
+
+    /// The first content of the evidence after a check of the whole copy, with `text`
+    /// for it as a server may write it.
+    fn first_content(text: &str) -> Option<Value> {
+        let marked = with(copy(), "/report/evidence/0/content", json!({"mark": 1}));
+        let body = marked.to_string().replace("{\"mark\":1}", text);
+        assert!(body.contains(text));
+        let details = check_copy(body.as_bytes(), &announcement()).expect("valid");
+        assert_eq!(details.evidence, 4);
+        kept(&details)["evidence"][0].get("content").cloned()
     }
 
     #[test]
     fn a_content_that_is_too_long_is_left_out_not_the_report() {
+        // As compact JSON, whatever it is made of and however it was written.
+        let longest = |unit: &str| {
+            let count = (MAX_CONTENT_BYTES - r#"{"a":[]}"#.len() + 1) / (unit.len() + 1);
+            format!(r#"{{"a":[{}]}}"#, vec![unit; count].join(","))
+        };
+        for unit in ["0", "[]", r#"{"":0}"#, "\"\\\"\"", "\",,,\""] {
+            let text = longest(unit);
+            let room = MAX_CONTENT_BYTES - text.len();
+            assert!(room <= unit.len(), "{unit}");
+            assert_eq!(
+                first_content(&text),
+                Some(serde_json::from_str(&text).expect("JSON")),
+                "{unit}"
+            );
+            let longer = text.replacen("[", &format!("[{unit},"), 1);
+            assert_eq!(first_content(&longer), None, "{unit}");
+        }
         // {"body":""} takes 11 bytes.
-        for (length, kept) in [
+        for (length, fits) in [
             (MAX_CONTENT_BYTES - 11, true),
             (MAX_CONTENT_BYTES - 10, false),
         ] {
-            let long = json!({"body": "x".repeat(length)});
-            let body = with(copy(), "/report/evidence/0/content", long.clone());
-            let details = check(&body).expect("valid");
-            assert_eq!(details.evidence, 4);
-            let content = details.report["evidence"][0].get("content");
-            assert_eq!(content, kept.then_some(&long), "{length}");
+            for written in ["x", "\\u0078", "\\u002c"] {
+                let text = format!(r#"{{ "body" : "{}" }}"#, written.repeat(length));
+                let content = first_content(&text);
+                assert_eq!(content.is_some(), fits, "{written} {length}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_content_that_cannot_be_read_is_left_out_not_the_report() {
+        let deep = format!(r#"{{"a":{}{}}}"#, "[".repeat(200), "]".repeat(200));
+        for text in [r#"{"body":"\ud800"}"#, r#"{"n":1e999}"#, &deep] {
+            assert_eq!(first_content(text), None, "{text}");
         }
     }
 
@@ -983,12 +1158,25 @@ mod tests {
         let odd = json!({"body": "a\0b", "\0": [{"k\0": ["\0"]}], "n": 1});
         let body = with(copy(), "/report/evidence/0/content", odd);
         let body = with(body, "/report/comment", json!("\0"));
+        let body = with(
+            body,
+            "/report/evidence/0/sender",
+            json!("@b\0b:hs2.usir.test"),
+        );
+        let body = with(body, "/report/evidence/0/event_type", json!("t\0"));
+        let body = with(body, "/report/evidence/3/content/body", json!("\0"));
         let details = check(&body).expect("valid");
+        let report = kept(&details);
+        let first = &report["evidence"][0];
         assert_eq!(
-            details.report["evidence"][0]["content"],
+            first["content"],
             json!({"body": "a\u{fffd}b", "\u{fffd}": [{"k\u{fffd}": ["\u{fffd}"]}], "n": 1})
         );
-        assert_eq!(details.report["comment"], json!("\u{fffd}"));
+        assert_eq!(first["sender"], json!("@b\u{fffd}b:hs2.usir.test"));
+        assert_eq!(first["event_type"], json!("t\u{fffd}"));
+        assert_eq!(report["evidence"][3]["content"]["body"], json!("\u{fffd}"));
+        assert_eq!(report["comment"], json!("\u{fffd}"));
+        assert!(!details.report.get().contains("\\u0000"));
     }
 
     #[test]
@@ -1000,7 +1188,7 @@ mod tests {
         );
         let details = check(&body).expect("valid");
         assert_eq!(
-            details.report["evidence"][3]["content"],
+            kept(&details)["evidence"][3]["content"],
             json!({"body": "等着"})
         );
     }

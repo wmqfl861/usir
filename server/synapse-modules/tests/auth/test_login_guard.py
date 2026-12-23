@@ -442,13 +442,47 @@ def test_changing_it_ends_a_takeover(server: Server) -> None:
     assert alice.state()["enabled"] is True
 
 
+def test_setting_it_ends_a_device_nobody_sees(server: Server) -> None:
+    """Two logins at the same moment, on an account without devices, are no takeover."""
+    alice = Account(server)
+    phone = set(server.api.devices(alice.user_id))
+
+    def another_device() -> str:
+        return str(resolve(server.api.register_device(alice.user_id, "OTHER"))[1])
+
+    other = another_device()
+    assert takeover(server, alice) == "none"
+    alice.set(PASSPHRASE)
+    assert other not in server.api.access_tokens
+    assert set(server.api.devices(alice.user_id)) == phone
+    # Changing it does as well, unless the change is refused.
+    other = another_device()
+    assert alice.refused("PUT", passphrase=OTHER) == REAUTH_INVALID
+    assert other in server.api.access_tokens
+    alice.set(OTHER, credential=alice.credential())
+    assert other not in server.api.access_tokens
+    assert set(server.api.devices(alice.user_id)) == phone
+
+
+def test_an_operator_who_sets_it_logs_nobody_out(server: Server) -> None:
+    """Synapse lets a server admin act as a user, with a token that has no device."""
+    alice = Account(server)
+    other = server.matrix_login(login(server, alice.code()))
+    phone, alice.token = alice.token, "of the operator"
+    server.api.access_tokens[alice.token] = (alice.user_id, None)
+    alice.set(PASSPHRASE)
+    # A takeover ends all the same.
+    assert phone in server.api.access_tokens and other not in server.api.access_tokens
+
+
 def test_the_new_device_of_a_takeover_can_set_it(server: Server) -> None:
+    """The old phone stays until then: the new one gets its keys and history from it."""
     alice = Account(server)
     result = login(server, alice.code())
     token = server.matrix_login(result)
     body = {"v": 1, "passphrase": PASSPHRASE}
     assert server.request("PUT", "/auth/login_guard", body, token=token) == (200, {"v": 1})
-    assert takeover(server, alice) == "pending"
+    assert takeover(server, alice) == "pending" and alice.state()["enabled"] is True
     assert server.post("/auth/takeover/complete", {"v": 1}, token=token) == {"v": 1}
     assert server.api.devices(alice.user_id) == {result["device_id"]}
 

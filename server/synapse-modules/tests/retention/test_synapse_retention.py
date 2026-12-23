@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The purge round inside a real Synapse 1.167.0, with days of one second.
+"""The purge round inside a real Synapse 1.167, with days of one second.
 
 Pins what the unit tests assume about Synapse's purge: ``purge_up_to_ts`` with
 ``delete_local_events`` takes this server's own messages, the last event before the

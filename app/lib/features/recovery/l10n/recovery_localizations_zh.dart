@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'recovery_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Chinese (`zh`).
+class RecoveryLocalizationsZh extends RecoveryLocalizations {
+  RecoveryLocalizationsZh([String locale = 'zh']) : super(locale);
+
+  @override
+  String get recoveryHeading => '留一把恢复密钥';
+
+  @override
+  String get recoveryIntro =>
+      '你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息。';
+
+  @override
+  String get recoveryWarningTitle => '丢了就没有别的办法';
+
+  @override
+  String get recoveryWarning =>
+      '手机丢了，又没有恢复密钥，也没有备份文件，聊天记录就找不回来了。服务器打不开它们，做这个 App 的人也没有办法替你恢复。';
+
+  @override
+  String get recoveryMakeKey => '生成恢复密钥';
+
+  @override
+  String get recoveryOwnPassword => '改用自己想的密码';
+
+  @override
+  String get recoveryLater => '以后再说';
+
+  @override
+  String get recoveryLaterTitle => '先不留恢复密钥？';
+
+  @override
+  String get recoveryLaterText => '以后可以在“我的”里补上。在那之前手机要是丢了，聊天记录就找不回来了。';
+
+  @override
+  String get recoveryKeyHeading => '你的恢复密钥';
+
+  @override
+  String get recoveryKeyIntro =>
+      '抄下来，或者存进密码管理器，放在没有这台手机也拿得到的地方。不要给别人：有了它又能登录你的账号的人，看得到你的消息。';
+
+  @override
+  String get recoveryKeyOnce => '离开这一页就看不到了。以后找不到了，只要这台手机还在，就能在“我的”里换一把新的。';
+
+  @override
+  String get recoveryPasswordHeading => '设一个恢复密码';
+
+  @override
+  String get recoveryPasswordIntro =>
+      '换手机时要输入它，所以要记得住。忘了的话，谁也帮不了你找回。几个不相干的词连起来就很好。';
+
+  @override
+  String get recoveryNotReady => '还在为这个账号准备加密，连上服务器就好。好了才能完成这一步。';
+
+  @override
+  String get recoveryKeySet => '恢复密钥设好了';
+
+  @override
+  String get recoveryPasswordSet => '恢复密码设好了';
+}

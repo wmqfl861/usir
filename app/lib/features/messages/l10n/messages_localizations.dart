@@ -153,77 +153,11 @@ abstract class MessagesLocalizations {
   /// **'{count} 条未读'**
   String messagesUnread(int count);
 
-  /// How a message travelled: straight from phone to phone. A word before the latest message of a chat.
-  ///
-  /// In zh, this message translates to:
-  /// **'直连'**
-  String get messagesDirect;
-
-  /// How a message travelled: through relays that keep nothing. A word before the latest message of a chat.
-  ///
-  /// In zh, this message translates to:
-  /// **'经中继'**
-  String get messagesRelayed;
-
-  /// How a message travelled: through the servers, which keep it encrypted. A word before the latest message of a chat.
-  ///
-  /// In zh, this message translates to:
-  /// **'经服务器'**
-  String get messagesViaServer;
-
-  /// The latest message of a chat waits on this phone until it can be sent. A word before the message.
-  ///
-  /// In zh, this message translates to:
-  /// **'待发送'**
-  String get messagesWaiting;
-
   /// The latest message of a chat, sent by the user.
   ///
   /// In zh, this message translates to:
   /// **'我：{text}'**
   String messagesOwn(String text);
-
-  /// The latest message of a chat is an image.
-  ///
-  /// In zh, this message translates to:
-  /// **'[图片]'**
-  String get messagesImage;
-
-  /// The latest message of a chat is a voice message.
-  ///
-  /// In zh, this message translates to:
-  /// **'[语音]'**
-  String get messagesVoice;
-
-  /// The latest message of a chat is a video.
-  ///
-  /// In zh, this message translates to:
-  /// **'[视频]'**
-  String get messagesVideo;
-
-  /// The latest message of a chat is a file.
-  ///
-  /// In zh, this message translates to:
-  /// **'[文件] {name}'**
-  String messagesFile(String name);
-
-  /// The latest message of a chat was recalled by the user.
-  ///
-  /// In zh, this message translates to:
-  /// **'你撤回了一条消息'**
-  String get messagesRecalledOwn;
-
-  /// The latest message of a chat was recalled by the peer.
-  ///
-  /// In zh, this message translates to:
-  /// **'对方撤回了一条消息'**
-  String get messagesRecalledPeer;
-
-  /// The latest message of a chat is of a kind that this version of the app does not know.
-  ///
-  /// In zh, this message translates to:
-  /// **'[更新 App 之后才能看]'**
-  String get messagesUnknownKind;
 
   /// State of a private chat in the list: the user's request has no answer yet.
   ///
@@ -255,6 +189,12 @@ abstract class MessagesLocalizations {
   /// **'多出了一个别的账号'**
   String get messagesExtraAccount;
 
+  /// Alert above the messages of a private chat: its room has a third account.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器把别的账号加进了这段私聊：{account}。它读不到你们的消息。'**
+  String messagesExtraAccountNamed(String account);
+
   /// Explains messagesExtraAccount on the page of the chat.
   ///
   /// In zh, this message translates to:
@@ -276,13 +216,13 @@ abstract class MessagesLocalizations {
   /// Short alert of a private chat: the peer is changing its identity key right now.
   ///
   /// In zh, this message translates to:
-  /// **'对方正在更新，暂时不能发送'**
+  /// **'对方正在更换密钥，消息会晚一点发出'**
   String get messagesIdentityUpdating;
 
   /// Explains messagesIdentityUpdating on the page of the chat.
   ///
   /// In zh, this message translates to:
-  /// **'对方正在更换身份密钥，一般几秒钟就好。这期间什么都不会发给对方，好了会自己恢复，不用你做什么。'**
+  /// **'对方正在更换身份密钥，一般几秒钟就好。这期间你发的消息先留在手机上，好了会自己发出，不用你做什么。'**
   String get messagesIdentityUpdatingText;
 
   /// Short alert of a private chat: the peer's identity fails its check.
@@ -680,6 +620,18 @@ abstract class MessagesLocalizations {
   /// In zh, this message translates to:
   /// **'账号 ID'**
   String get messagesAccountId;
+
+  /// Switch that turns the notifications of a chat off.
+  ///
+  /// In zh, this message translates to:
+  /// **'免打扰'**
+  String get messagesMute;
+
+  /// Explains messagesMute.
+  ///
+  /// In zh, this message translates to:
+  /// **'有新消息时不提醒，未读数照常显示。'**
+  String get messagesMuteText;
 
   /// Heading above the delivery settings of a chat.
   ///

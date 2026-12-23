@@ -20,6 +20,7 @@ use usir_security::key_reauth::{self, ReauthPurpose};
 use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
 use usir_security::mnemonic::{self, Language};
 use usir_security::own_chain::{self, OwnChain};
+use usir_security::record_key::BoundRecordKey;
 use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
@@ -869,7 +870,7 @@ fn links_read_as_the_vectors_show() {
 // sealed/
 
 fn record_key(data: &Json, name: &str) -> RecordKey {
-    RecordKey::from_secret(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
+    RecordKey::from_text(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
 }
 
 /// The nonce of a vector as the random source a record is sealed with:
@@ -949,4 +950,42 @@ fn sealed_records_read_from_their_text() {
         }
     }
     assert_eq!(valid, 1);
+}
+
+/// The two keys as a case of record-key.json has them.
+fn keys_in_hex(bound: &BoundRecordKey) -> [String; 2] {
+    [to_hex(bound.key.to_bytes().as_slice()), to_hex(&bound.master_key)]
+}
+
+fn expected_keys(case: &Json) -> [String; 2] {
+    ["record_key_hex", "master_key_hex"].map(|name| text(case, name).to_owned())
+}
+
+#[test]
+fn record_keys_with_their_master_key() {
+    let data = load("sealed/record-key.json");
+    for case in cases(&data, "write") {
+        let [key, master_key] = expected_keys(case).map(|key| <[u8; 32]>::try_from(hex(&key)).unwrap());
+        let key = RecordKey::from_bytes(&key);
+        let bound = BoundRecordKey { key, master_key };
+        assert_eq!(*bound.to_secret(), text(case, "secret"), "{}", id(case));
+        assert_eq!(bound.to_content(), case["message"], "{}", id(case));
+    }
+    let mut valid = 0;
+    for case in cases(&data, "secrets") {
+        match BoundRecordKey::read_secret(text(case, "text")) {
+            Ok(bound) => {
+                assert_eq!(text(case, "result"), "valid", "{}", id(case));
+                assert_eq!(keys_in_hex(&bound), expected_keys(case), "{}", id(case));
+                valid += 1;
+            }
+            Err(error) => assert_eq!(error.code(), text(case, "result"), "{}", id(case)),
+        }
+    }
+    assert_eq!(valid, 5);
+    for case in cases(&data, "messages") {
+        let keys = BoundRecordKey::from_content(&case["content"]);
+        let expected = (text(case, "result") == "valid").then(|| expected_keys(case));
+        assert_eq!(keys.as_ref().map(keys_in_hex), expected, "{}", id(case));
+    }
 }

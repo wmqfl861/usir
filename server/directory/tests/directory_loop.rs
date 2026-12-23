@@ -7,6 +7,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use usir_directory::store::SubmitResult;
 
 const HS1: &str = "hs1.usir.test";
 const HS2: &str = "hs2.usir.test";
@@ -386,7 +387,7 @@ async fn keyword_hits_go_to_review() {
     let hs1 = FakeHomeserver::start(HS1).await;
     let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
     dir.store
-        .set_keywords(&["赌博".to_owned(), "casino".to_owned()], START_MS)
+        .set_keywords(&["赌博".to_owned(), "casino".to_owned()], by_operator())
         .await
         .expect("keywords");
 
@@ -411,9 +412,10 @@ async fn keyword_hits_go_to_review() {
     // An operator approves it: listed, and it stays listed on recheck.
     assert!(
         dir.store
-            .set_listed(HS1, &bad.id, true, None, START_MS)
+            .set_listed(HS1, &bad.id, true, None, by_operator())
             .await
             .expect("approve")
+            .is_some()
     );
     assert_eq!(dir.search(&[("q", "好运")]).await, vec![bad.id.clone()]);
     dir.advance(DAY_MS).await;
@@ -442,7 +444,7 @@ async fn keyword_hits_go_to_review() {
     assert_eq!(dir.submit(HS1, &fine.id).await.0, 202);
     assert_eq!(dir.search(&[("q", "钓鱼")]).await, vec![fine.id.clone()]);
     dir.store
-        .set_keywords(&["水库".to_owned()], START_MS)
+        .set_keywords(&["水库".to_owned()], by_operator())
         .await
         .expect("keywords");
     assert!(dir.search(&[("q", "钓鱼")]).await.is_empty());
@@ -461,9 +463,10 @@ async fn removed_communities_and_refused_servers() {
     assert_eq!(dir.submit(HS1, &a.id).await.0, 202);
     assert!(
         dir.store
-            .set_listed(HS1, &a.id, false, Some("举报核实"), START_MS)
+            .set_listed(HS1, &a.id, false, Some("举报核实"), by_operator())
             .await
             .expect("remove")
+            .is_some()
     );
     assert!(dir.search(&[("q", "摄影")]).await.is_empty());
     let (status, body) = dir.submit(HS1, &a.id).await;
@@ -474,9 +477,10 @@ async fn removed_communities_and_refused_servers() {
     // Restored by an operator: pulled again and listed.
     assert!(
         dir.store
-            .set_listed(HS1, &a.id, true, None, START_MS)
+            .set_listed(HS1, &a.id, true, None, by_operator())
             .await
             .expect("restore")
+            .is_some()
     );
     dir.advance(1).await;
     assert_eq!(dir.search(&[("q", "摄影")]).await, vec![a.id.clone()]);
@@ -485,7 +489,7 @@ async fn removed_communities_and_refused_servers() {
     hs2.list(&b, card(&b, "摄影交流", "", "photography", &["数码"], 70));
     assert_eq!(dir.submit(HS2, &b.id).await.0, 202);
     dir.store
-        .set_rejected_servers(&[HS2.to_owned()], START_MS)
+        .set_rejected_servers(&[HS2.to_owned()], by_operator())
         .await
         .expect("refuse");
     assert_eq!(dir.search(&[("q", "摄影")]).await, vec![a.id.clone()]);
@@ -499,7 +503,7 @@ async fn removed_communities_and_refused_servers() {
     assert_eq!(dir.submit(HS2, &c.id).await.1["reason"], "server_rejected");
     // Taken off the list: its communities are pulled again.
     dir.store
-        .set_rejected_servers(&[], START_MS)
+        .set_rejected_servers(&[], by_operator())
         .await
         .expect("unrefuse");
     dir.advance(1).await;
@@ -507,6 +511,72 @@ async fn removed_communities_and_refused_servers() {
         dir.search(&[("q", "摄影")]).await,
         vec![b.id.clone(), a.id.clone()]
     );
+    dir.finish().await;
+}
+
+/// An operator's change counts at once, also for a submission that is on its way: one
+/// that was let in under the old list of refused servers is not listed after the new
+/// one, and one whose pull began before a keyword was added is held by it.
+#[tokio::test]
+async fn changes_reach_submissions_that_are_on_their_way() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+    let a = space(HS1, 45);
+    let waiting = async |locks: i64| {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(dir.store.pool())
+        .await
+        .expect("activity");
+        waiting == locks
+    };
+
+    // The submission has passed the check of the list and cannot write yet.
+    let mut tx = dir.store.pool().begin().await.expect("transaction");
+    sqlx::raw_sql("LOCK TABLE entries IN SHARE MODE")
+        .execute(&mut *tx)
+        .await
+        .expect("lock");
+    let (store, id) = (dir.store.clone(), a.id.clone());
+    let submission = tokio::spawn(async move { store.submit(HS1, &id, START_MS, 10).await });
+    eventually("the submission waits", async || waiting(1).await).await;
+    let store = dir.store.clone();
+    let refusal = tokio::spawn(async move {
+        store
+            .set_rejected_servers(&[HS1.to_owned()], by_operator())
+            .await
+    });
+    eventually("the refusal waits too", async || waiting(2).await).await;
+    tx.rollback().await.expect("rollback");
+    let submitted = submission.await.expect("joined").expect("submitted");
+    assert_eq!(submitted, SubmitResult::Queued);
+    refusal.await.expect("joined").expect("refused");
+    assert_eq!(
+        dir.status(HS1, &a.id).await.as_deref(),
+        Some("rejected_server")
+    );
+
+    dir.store
+        .set_rejected_servers(&[], by_operator())
+        .await
+        .expect("let in");
+    let gate = Gate::closed();
+    hs1.answer(
+        &a.id,
+        gate.hold(listed(&a, card(&a, "赌石交流", "", "other", &["玉"], 3))),
+    );
+    let worker = dir.worker.clone();
+    let round = tokio::spawn(async move { worker.run_once().await });
+    eventually("the pull has begun", async || hs1.requests() == 1).await;
+    dir.store
+        .set_keywords(&["赌石".to_owned()], by_operator())
+        .await
+        .expect("keywords");
+    gate.open();
+    round.await.expect("joined").expect("round");
+    assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("review"));
     dir.finish().await;
 }
 

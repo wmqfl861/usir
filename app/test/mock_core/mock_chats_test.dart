@@ -9,8 +9,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 const _me = '@me:usir.test';
@@ -928,5 +930,114 @@ void main() {
       api.openConversation(chatId: 'nope'),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
+  });
+
+  test('a conversation says what stops its chat', () async {
+    final api = MockChatsApi(chats: [_active('a', _alice)]);
+    await api.openConversation(chatId: 'a');
+    NoSendReason? reason() => api.conversations['a']!.current.noSend;
+    void alert(List<ChatAlert> alerts) {
+      final chat = api.chats.single;
+      api.updateChat(
+        ChatSummary(
+          chatId: chat.chatId,
+          peerUserId: chat.peerUserId,
+          state: chat.state,
+          lastMessage: chat.lastMessage,
+          unreadCount: chat.unreadCount,
+          muted: chat.muted,
+          blocked: chat.blocked,
+          alerts: alerts,
+        ),
+      );
+    }
+
+    expect(reason(), isNull);
+    // These two stop nothing.
+    alert([ChatAlert.extraAccount, ChatAlert.identityUpdating]);
+    expect(reason(), isNull);
+    alert([ChatAlert.extraAccount, ChatAlert.identityChanged]);
+    expect(
+      reason(),
+      const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
+    );
+    await api.blockPeer(chatId: 'a');
+    expect(reason(), const NoSendReason.peerBlocked());
+    await api.unblockPeer(chatId: 'a');
+    alert([]);
+    expect(reason(), isNull);
+    api.peerLeaves('a');
+    expect(reason(), const NoSendReason.chatNotActive());
+  });
+
+  test('a conversation keeps what has nothing to do with its chat', () async {
+    final api = MockChatsApi(chats: [_active('a', _alice)]);
+    const readOnly = ConversationState(
+      noSend: NoSendReason.accountReadOnly(),
+      unread: 0,
+      unreadMentions: 0,
+      mute: MuteState(muted: false),
+      mayMentionEveryone: false,
+      otherAccounts: [],
+    );
+    api.conversations['a'] = MockConversation('a', state: readOnly);
+    await api.openConversation(chatId: 'a');
+    api.peerLeaves('a');
+    expect(api.conversations['a']!.current, readOnly);
+  });
+
+  test('a conversation that no test filled begins as its chat is', () async {
+    final chat = _active('a', _alice);
+    final api = MockChatsApi(
+      chats: [
+        ChatSummary(
+          chatId: chat.chatId,
+          peerUserId: chat.peerUserId,
+          state: chat.state,
+          unreadCount: 3,
+          muted: true,
+          blocked: false,
+          alerts: const [],
+        ),
+      ],
+    );
+    final conversation = await api.openConversation(chatId: 'a');
+    await pumpEventQueue();
+    expect(api.conversations['a']!.current.unread, 3);
+    expect(api.chats.single.unreadCount, 3);
+    expect(api.chats.single.muted, isTrue);
+
+    await conversation.setMuted(muted: false);
+    await pumpEventQueue();
+    expect(api.chats.single.muted, isFalse);
+  });
+
+  test('the list shows what was read and muted in a conversation', () async {
+    final api = MockChatsApi(chats: [_active('a', _alice)]);
+    final conversation = await api.openConversation(chatId: 'a');
+    api.conversations['a']!.receive(
+      const MessageView(
+        messageId: 'm',
+        outgoing: false,
+        sentAtMs: 1,
+        content: MessageContent.text(text: 'hi', mentions: []),
+        mentionsMe: false,
+        actions: [],
+      ),
+    );
+    await pumpEventQueue();
+    // Two were there before.
+    expect(api.chats.single.unreadCount, 3);
+    await conversation.markRead(messageId: 'm');
+    await conversation.setMuted(muted: true);
+    await pumpEventQueue();
+    expect(api.chats.single.unreadCount, 0);
+    expect(api.chats.single.muted, isTrue);
+
+    // One that is gone changes nothing any more.
+    await api.deleteChat(chatId: 'a');
+    await conversation.setMuted(muted: false);
+    await pumpEventQueue();
+    expect(api.chats, isEmpty);
   });
 }

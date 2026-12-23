@@ -337,6 +337,7 @@ class AuthService:
         self.deactivation.setup()
         self.rotations.setup()
         self.logins.register_callbacks()
+        ctx.api.register_account_validity_callbacks(on_user_login=self.on_user_login)
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
@@ -407,6 +408,20 @@ class AuthService:
         if self.config.identity_key is not None:
             await self.identities.check_key(self.config.identity_key)
         await self.sms_budget.load()
+
+    async def on_user_login(
+        self, user_id: str, auth_provider_type: str | None, auth_provider_id: str | None
+    ) -> None:
+        """Synapse's ``on_user_login``: the device of a login is there, and nobody has its
+        token yet. What was ended since the login check let it through goes now, however
+        long Synapse took: it looks at the account before the check, and not again."""
+        info = await self.ctx.api.get_userinfo_by_id(user_id)
+        if info is not None and info.is_deactivated:
+            logger.info("refused a login whose account was deactivated meanwhile")
+            await self.logouts.log_out_everything(user_id)
+            raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
+        await self.logouts.catch_up(user_id)
+        await self.rotations.catch_up(user_id)
 
     async def sweep(self) -> None:
         """Every part by itself: one that keeps failing must not stop the others."""

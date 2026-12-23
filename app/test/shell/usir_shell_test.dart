@@ -13,6 +13,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
+import '../scenarios/key_sign_up.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 
@@ -34,6 +35,12 @@ void main() {
       address: 'me@example.org',
       code: () async => MockCodeCheck.code,
     );
+  });
+
+  testWidgets('signs up with a key identity and goes through the three tabs', (
+    tester,
+  ) async {
+    await keySignUp(tester, MockUsirApp());
   });
 
   testWidgets('the Me tab follows the session state', (tester) async {

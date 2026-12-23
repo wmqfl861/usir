@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What is in the conversations of the demo data, and one that is long enough
+// to measure how the list scrolls.
+
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:clock/clock.dart';
+
+import '../generated/api/chats.dart' show MessagePath;
+import '../generated/api/conversation.dart';
+import '../mock/mock_conversation.dart';
+
+/// A private chat of [length] messages and notes, up to now: texts of every
+/// length, pictures, voice messages, files and quotes, about sixty a day.
+/// The same ones every time.
+MockConversation demoLongConversation({int length = 10000}) {
+  final random = Random(1);
+  final items = <TimelineItem>[];
+  final pictures = <String>[];
+  // Backwards from now, so that the days end where they should.
+  final times = <int>[];
+  var time = clock.now().millisecondsSinceEpoch;
+  for (var index = 0; index < length; index++) {
+    times.add(time);
+    time -= switch (random.nextInt(60)) {
+      0 => const Duration(hours: 9),
+      < 6 => Duration(minutes: 20 + random.nextInt(120)),
+      _ => Duration(seconds: 5 + random.nextInt(240)),
+    }.inMilliseconds;
+  }
+  MessageView? last;
+  var mine = false;
+  for (var index = 0; index < length; index++) {
+    final at = times[length - 1 - index];
+    final id = 'long-$index';
+    if (random.nextInt(100) == 0) {
+      items.add(
+        TimelineItem.note(
+          id: id,
+          atMs: at,
+          note: random.nextBool()
+              ? const TimelineNote.peerConfirmed()
+              : const TimelineNote.encrypted(),
+        ),
+      );
+      continue;
+    }
+    if (random.nextInt(5) < 2) mine = !mine;
+    final content = _longContent(random);
+    if (content is MessageContent_Image) pictures.add(id);
+    final sending = mine ? const SendState.delivered() : null;
+    final message = MessageView(
+      messageId: id,
+      outgoing: mine,
+      sentAtMs: at,
+      content: content,
+      quote: last != null && random.nextInt(14) == 0
+          ? Quote(messageId: last.messageId, quoted: mockQuoted(last))
+          : null,
+      mentionsMe: false,
+      sending: sending,
+      path: MessagePath.values[random.nextInt(MessagePath.values.length)],
+      actions: sending != null
+          ? mockActions(sending)
+          : const [
+              MessageAction.quote,
+              MessageAction.forward,
+              MessageAction.report,
+            ],
+    );
+    items.add(TimelineItem.message(message: message));
+    last = message;
+  }
+  final conversation = MockConversation('demo-long', items: items);
+  for (final id in pictures) {
+    conversation.thumbnailBytes[id] = demoPicture;
+    conversation.mediaBytes[id] = demoPicture;
+  }
+  return conversation;
+}
+
+MessageContent _longContent(Random random) => switch (random.nextInt(100)) {
+  < 8 => demoImage(),
+  < 12 => demoVoice(seconds: 1 + random.nextInt(59)),
+  < 15 => demoFile(
+    '装备清单 ${random.nextInt(90)}.xlsx',
+    'application/vnd.ms-excel',
+    1000 + random.nextInt(40000000),
+  ),
+  15 => const MessageContent.recalled(by: RecalledBy.sender),
+  final kind => MessageContent.text(
+    text: [
+      for (
+        var left = switch (kind) {
+          < 70 => 1,
+          < 90 => 2 + random.nextInt(3),
+          < 99 => 5 + random.nextInt(8),
+          // Longer than a bubble shows.
+          _ => 120,
+        };
+        left > 0;
+        left--
+      )
+        _sentences[random.nextInt(_sentences.length)],
+    ].join(' '),
+    mentions: const [],
+  ),
+};
+
+const _sentences = [
+  '好',
+  '收到。',
+  '那就周六早上七点，南门集合。',
+  '哈哈哈😂',
+  '这次走北坡，风景更好，路也不难走。',
+  '我把上次拍的照片整理了一下，晚上发给你。',
+  '你到了说一声，我下楼接你。',
+  '天气预报说下午有雨，雨衣还是带上吧。',
+  '老顾开车，车上还有两个座位。',
+  '登山杖左边那根的锁扣有点松，出发之前再拧一次，别走到一半才发现。',
+  '不急，你慢慢看。',
+  '👍',
+  '如果高速堵车，我们就走国道，时间差不多，路上还能停下来吃个饭。',
+  '今天谢谢你！🎉',
+  'OK',
+  'See you tomorrow!',
+  'Did you get the tickets?',
+  'Row F, right in the middle. The seats are not great, but the sound is.',
+  'I am running about ten minutes late, sorry. Please go in without me.',
+  'https://usir.example/route/north-ridge',
+  'The bridge is closed until Monday, so we have to take the long way round.',
+];
+
+/// The content of a message with [demoPicture].
+MessageContent demoImage() => MessageContent.image(
+  file: AttachmentInfo(
+    name: 'IMG_0141.png',
+    size: BigInt.from(demoPicture.length),
+    mediaType: 'image/png',
+    state: const AttachmentState.local(),
+  ),
+  width: 480,
+  height: 360,
+);
+
+/// The content of a voice message.
+MessageContent demoVoice({required int seconds}) => MessageContent.voice(
+  file: AttachmentInfo(
+    size: BigInt.from(4000 * seconds),
+    mediaType: 'audio/ogg',
+    state: const AttachmentState.local(),
+  ),
+  durationMs: seconds * 1000,
+  waveform: Uint8List.fromList([
+    for (var bar = 0; bar < 60; bar++)
+      (30 + 25 * sin(bar / 3) + 30 * sin(bar * bar / 7).abs()).round(),
+  ]),
+);
+
+/// The content of a message with a file that is not on this phone yet.
+MessageContent demoFile(String name, String mediaType, int size) =>
+    MessageContent.file(
+      file: AttachmentInfo(
+        name: name,
+        size: BigInt.from(size),
+        mediaType: mediaType,
+        state: const AttachmentState.remote(),
+      ),
+    );
+
+/// A picture of a landscape, 480 by 360 pixels, as the bytes of a PNG file.
+final Uint8List demoPicture = base64Decode(_demoPicture);
+const _demoPicture =
+    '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'
+    'AAAElFTkSuQmCC';

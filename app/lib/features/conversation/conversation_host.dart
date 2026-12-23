@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/conversation.dart';
+import '../../core_api/generated/api/error.dart';
+
+/// What the messages of a conversation ask of the page around them.
+abstract interface class ConversationHost {
+  /// The conversation. It is there for as long as the messages are.
+  Conversation get conversation;
+
+  /// Names it among all conversations.
+  String get conversationId;
+
+  /// Whether each message says who sent it, as in a channel.
+  bool get showsSenders;
+
+  /// What to tell the user about an error.
+  String describe(BuildContext context, UsirError error);
+
+  /// Shows what the user can do with [message].
+  void openMenu(MessageView message);
+
+  /// Shows an image as large as the screen.
+  void openImage(MessageView message);
+
+  /// Shows all of a very long text.
+  void openText(MessageView message);
+
+  /// Goes to a message, wherever it is.
+  void goTo(String messageId);
+
+  /// Answers whether [message] may go through the server.
+  void answer(MessageView message, {required bool allow});
+
+  /// Sends a message that waits for the user, or failed.
+  void sendNow(MessageView message);
+
+  /// Fetches the file of [message].
+  void download(MessageView message);
+
+  /// Stops fetching it.
+  void cancelDownload(MessageView message);
+
+  /// Fetches the messages that are missing at a gap.
+  void fillGap(String gapId);
+}

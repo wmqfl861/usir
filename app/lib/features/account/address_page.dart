@@ -10,6 +10,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'code_page.dart';
 import 'human_check.dart';
+import 'invite_code_field.dart';
 import 'l10n/account_localizations.dart';
 import 'login_draft.dart';
 import 'login_texts.dart';
@@ -155,58 +156,13 @@ class _AddressPageState extends State<AddressPage> {
             if (_send.error case final error?)
               ErrorNotice(
                 error: error,
-                text: sendCodeErrorText(context, error, widget.method),
+                text: startErrorText(context, error, widget.method),
               ),
             if (_humanCheck?.done case final done? when _send.running)
               ProgressLine(label: texts.accountHumanCheck, value: done),
           ],
         );
       },
-    );
-  }
-}
-
-/// The field for the invite code, on the pages of every way to sign up at a
-/// server that asks for one.
-class InviteCodeField extends StatelessWidget {
-  const InviteCodeField({
-    super.key,
-    required this.draft,
-    this.enabled = true,
-    this.onChanged,
-    this.onSubmitted,
-  });
-
-  /// The login that keeps the code.
-  final LoginDraft draft;
-
-  /// Whether it can be changed now.
-  final bool enabled;
-
-  /// Called on every change.
-  final VoidCallback? onChanged;
-
-  /// Goes on when the user is done; without it the key on the keyboard only
-  /// puts it away.
-  final VoidCallback? onSubmitted;
-
-  @override
-  Widget build(BuildContext context) {
-    final texts = AccountLocalizations.of(context);
-    return TextField(
-      key: const Key('login.inviteCode'),
-      controller: draft.inviteCode,
-      enabled: enabled,
-      autocorrect: false,
-      enableSuggestions: false,
-      textInputAction: TextInputAction.done,
-      decoration: InputDecoration(
-        labelText: texts.accountInviteLabel,
-        helperText: texts.accountInviteHelper(draft.server.serverName),
-        helperMaxLines: 4,
-      ),
-      onChanged: (_) => onChanged?.call(),
-      onSubmitted: (_) => onSubmitted?.call(),
     );
   }
 }

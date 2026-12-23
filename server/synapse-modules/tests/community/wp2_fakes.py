@@ -18,13 +18,16 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+from synapse.api.errors import NotFoundError
 from synapse.module_api.errors import Codes, SynapseError
+from synapse.util.clock import Clock
+from twisted.internet import task
 
 from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
@@ -188,6 +191,18 @@ class FakeFederationSender:
         self.woken.append((destination, self._server._stored))
 
 
+class FakeFederationHandler:
+    """Synapse's ``FederationHandler.on_make_join_request``, by which another server asks
+    for a join of one of its users; ``RoomServer.remote`` then brings the join."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    async def on_make_join_request(self, origin: str, room_id: str, user_id: str) -> FakeEvent:
+        room = self._server.rooms[room_id]
+        return self._server._event(room, MEMBER, user_id, {"membership": "join"}, user_id)
+
+
 class FakeStateController:
     """Synapse's ``StateStorageController.get_current_hosts_in_room``."""
 
@@ -223,8 +238,15 @@ class FakeStore:
         shared = {user for room in self._server.rooms.values() for user in room.members()}
         self.unsubscribed |= user_ids - shared
 
-    async def get_event(self, event_id: str) -> FakeEvent:
-        return self._server.stored_events[event_id]
+    async def get_event(
+        self, event_id: str, check_room_id: str | None = None, allow_none: bool = False
+    ) -> FakeEvent | None:
+        event = self._server.stored_events.get(event_id)
+        if event is None or check_room_id not in (None, event.room_id):
+            if not allow_none:
+                raise NotFoundError(f"no event {event_id}")
+            return None
+        return event
 
     async def get_events(self, event_ids: Iterable[str]) -> dict[str, FakeEvent]:
         return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
@@ -279,6 +301,8 @@ class FakePaginationHandler:
 
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        self.clock = Clock(task.Clock(), server.server_name)  # type: ignore[arg-type]
         self.member_handler = FakeMemberHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
@@ -290,7 +314,16 @@ class FakeHomeServer:
         # on have tests of their own: the fake rooms check joins themselves, and nobody
         # here knocks on rooms of other servers.
         self.event_auth = SimpleNamespace(get_user_which_could_invite=None)
-        self.federation = SimpleNamespace()
+        self.federation = FakeFederationHandler(server)
+        # Nor does an invitation go through Synapse's requests here, see
+        # ``RoomServer.signature``.
+        self.transport = SimpleNamespace(send_invite_v2=None)
+
+    def is_mine(self, user: Any) -> bool:
+        return self._server.is_mine(user.to_string())
+
+    def get_clock(self) -> Clock:
+        return self.clock
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
@@ -316,11 +349,17 @@ class FakeHomeServer:
     def get_event_auth_handler(self) -> SimpleNamespace:
         return self.event_auth
 
-    def get_federation_handler(self) -> SimpleNamespace:
+    def get_federation_handler(self) -> FakeFederationHandler:
         return self.federation
 
     def get_federation_client(self) -> SimpleNamespace:
-        return self.federation
+        return SimpleNamespace()
+
+    def get_federation_transport_client(self) -> SimpleNamespace:
+        return self.transport
+
+    def get_profile_handler(self) -> SimpleNamespace:
+        return SimpleNamespace()
 
 
 class RoomServer(FakeModuleApi):
@@ -336,11 +375,17 @@ class RoomServer(FakeModuleApi):
         self.stored_events: dict[str, FakeEvent] = {}
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
+        #: Rooms of other servers that Synapse lists with a creator who is not theirs, also
+        #: once users of this server have joined (``retention.purger.creator_of``): nobody
+        #: ("") when it first heard of them through an invitation.
+        self.noted_creators: dict[str, str] = {}
         #: Exceptions the next membership calls raise, consumed in order, for calls
         #: matching the predicate (sender, target, room_id, membership).
         self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
         #: Membership calls, in order: (sender, target, room_id, membership).
         self.membership_calls: list[tuple[str, str, str, str]] = []
+        #: What an invitation of (user, room) waits for: the server of that user.
+        self.signature: Callable[[str, str], Awaitable[None]] | None = None
         self.state_calls: list[tuple[str, str, str]] = []
         #: user ID -> profile fields (avatar_url, displayname) of this server's users
         self.profiles: dict[str, dict[str, Any]] = {}
@@ -442,9 +487,9 @@ class RoomServer(FakeModuleApi):
             for e in config.get("initial_state", [])
         }
         try:
-            self._persist(
-                room, self._event(room, "m.room.create", user_id, creation, ""), local=True
-            )
+            create = self._event(room, "m.room.create", user_id, creation, "")
+            create.event_id = "$" + room.room_id[1:]
+            self._persist(room, create, local=True)
             self._persist(
                 room,
                 self._event(room, MEMBER, user_id, {"membership": "join"}, user_id),
@@ -523,6 +568,8 @@ class RoomServer(FakeModuleApi):
                 raise error
         if room_id not in self.rooms:
             raise SynapseError(404, "unknown room", Codes.NOT_FOUND)
+        if new_membership == "invite" and not self.is_mine(target) and self.signature is not None:
+            await self.signature(target, room_id)
         return self._membership(
             self.rooms[room_id], sender, target, new_membership, content or {}, local=True
         )
@@ -707,8 +754,8 @@ def _answer(status: int, body: Any) -> HttpResponse:
 class RoomAdminApi(FakeAdminApi):
     """``FakeAdminApi`` with the room endpoints of retention, on ``RoomServer``'s rooms.
 
-    - ``GET /v1/rooms``: every room by room ID, with its creator and the number of this
-      server's joined members, in pages of offsets.
+    - ``GET /v1/rooms``: every room by room ID, with its creator (``noted_creators``) and the
+      number of this server's joined members, in pages of offsets.
     - ``POST /v1/purge_history``: like Synapse with ``purge_up_to_ts`` (the fake uses
       ``origin_server_ts`` for the time Synapse received an event): the last event
       before the time is the cut and stays, every message before it goes (this
@@ -742,7 +789,7 @@ class RoomAdminApi(FakeAdminApi):
                 rooms.append(
                     {
                         "room_id": room_id,
-                        "creator": api.rooms[room_id].creator,
+                        "creator": api.noted_creators.get(room_id, api.rooms[room_id].creator),
                         "joined_local_members": api.joined_local(room_id),
                     }
                 )
@@ -856,6 +903,8 @@ class Server:
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media
+        api.noted_creators = self.api.noted_creators
+        api.signature = self.api.signature
         for call in self.api.delayed_calls:
             if call.active():
                 call.cancel()

@@ -18,6 +18,7 @@ import usir_ref as ref
 from generate import vector_file
 from wp4 import backup_ref as bref
 from wp4 import identity_ref as idref
+from wp4 import sealed_ref as sref
 
 SPEC = "contracts/formats/backup.md"
 T0 = 1797465600000  # 2026-12-17T00:00:00Z
@@ -303,7 +304,9 @@ SECRETS = {
     "m.cross_signing.self_signing": base64.b64encode(_test_bytes("backup self-signing", 32)).decode().rstrip("="),
     "m.cross_signing.user_signing": base64.b64encode(_test_bytes("backup user-signing", 32)).decode().rstrip("="),
     "m.megolm_backup.v1": base64.b64encode(_test_bytes("backup key backup", 32)).decode().rstrip("="),
-    "org.usir.record_key": ref.b64url(_test_bytes("backup record key", 32)),
+    "org.usir.record_key": sref.record_key_secret(
+        _test_bytes("backup record key", 32), ref.public_key(_test_bytes("backup master", 32))
+    ),
 }
 ROOM = "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
 ROOM_KEY = {

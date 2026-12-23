@@ -25,6 +25,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationBeginning => 'The conversation begins here';
 
   @override
+  String get conversationEmpty => 'No messages yet';
+
+  @override
   String get conversationHistoryDeleted =>
       'Older messages are past the retention period and gone from the server';
 
@@ -258,6 +261,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationAllow => 'Allow this one';
 
   @override
+  String get conversationAllowServer => 'Let this one go via the server';
+
+  @override
   String get conversationKeepWaiting => 'Keep waiting';
 
   @override
@@ -273,6 +279,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String get conversationImageFailed =>
       'The image did not load. Tap to try again';
+
+  @override
+  String get conversationImageBroken => 'This image cannot be opened';
 
   @override
   String get conversationImageGone => 'The image is gone';
@@ -325,6 +334,24 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationBackspace => 'Delete';
 
   @override
+  String get conversationEmojiFaces => 'Faces and hands';
+
+  @override
+  String get conversationEmojiNature => 'Animals and nature';
+
+  @override
+  String get conversationEmojiFood => 'Food and drink';
+
+  @override
+  String get conversationEmojiActivity => 'Activities and travel';
+
+  @override
+  String get conversationEmojiObjects => 'Objects';
+
+  @override
+  String get conversationEmojiSymbols => 'Symbols';
+
+  @override
   String conversationTooLong(int max, int over) {
     return 'At most $max characters. This is $over too many.';
   }
@@ -335,10 +362,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
-  String get conversationReplyToPeer => 'Reply';
+  String get conversationReplyToSelf => 'Reply to yourself';
 
   @override
-  String get conversationReplyToSelf => 'Reply to yourself';
+  String get conversationReplyToUnknown => 'Reply to a message';
 
   @override
   String get conversationReplyCancel => 'Remove the quote';
@@ -419,4 +446,102 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationClosed => 'You cannot write here now.';
+
+  @override
+  String get conversationScrollTest => 'Long list test';
+
+  @override
+  String conversationScrollTestText(String count, int minutes) {
+    return 'The app scrolls through a conversation of $count messages by itself and measures how long each frame takes. That is about $minutes minutes. The messages are made up.';
+  }
+
+  @override
+  String get conversationScrollTestBefore =>
+      'Before you start, let the screen stay on for more than 5 minutes and turn off power saving. Do not switch to another app while it scrolls.';
+
+  @override
+  String get conversationScrollTestDebug =>
+      'This is a debug build, which is much slower than the real app. Its numbers do not count.';
+
+  @override
+  String get conversationScrollTestStart => 'Start';
+
+  @override
+  String get conversationScrollTestStop => 'Stop';
+
+  @override
+  String get conversationScrollTestAgain => 'Test again';
+
+  @override
+  String get conversationScrollTestCopy => 'Copy the result';
+
+  @override
+  String get conversationScrollTestPassed => 'Passed';
+
+  @override
+  String conversationScrollTestPassedText(String share, String limit) {
+    return '$share of the frames were late, which is within $limit.';
+  }
+
+  @override
+  String get conversationScrollTestFailed => 'Not passed';
+
+  @override
+  String conversationScrollTestFailedText(String share, String limit) {
+    return '$share of the frames were late, which is more than $limit.';
+  }
+
+  @override
+  String get conversationScrollTestUnfinished => 'Not finished';
+
+  @override
+  String get conversationScrollTestUnfinishedText =>
+      'It stopped on the way, so there is no result.';
+
+  @override
+  String get conversationScrollTestFrames => 'Frames';
+
+  @override
+  String conversationScrollTestLate(String milliseconds) {
+    return 'Frames over $milliseconds ms';
+  }
+
+  @override
+  String get conversationScrollTestPrepare => 'Preparing a frame';
+
+  @override
+  String get conversationScrollTestDraw => 'Drawing a frame';
+
+  @override
+  String conversationScrollTestSpread(String median, String p99, String worst) {
+    return 'Half within $median ms, 99% within $p99 ms, $worst ms at most';
+  }
+
+  @override
+  String get conversationScrollTestScreen => 'Refresh rate of the screen';
+
+  @override
+  String conversationScrollTestHertz(int rate) {
+    return '$rate Hz';
+  }
+
+  @override
+  String get conversationScrollTestTime => 'Time';
+
+  @override
+  String conversationScrollTestSeconds(int seconds) {
+    return '$seconds s';
+  }
+
+  @override
+  String get conversationScrollTestMemory => 'Memory';
+
+  @override
+  String conversationScrollTestMemoryText(
+    String before,
+    String most,
+    String after,
+  ) {
+    return '$before at first, $most at most, $after at the end';
+  }
 }

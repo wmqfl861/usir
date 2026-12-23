@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/chats.dart';
 import '../../design/design.dart';
 import '../common/common.dart';
+import '../conversation/message_texts.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'list_row.dart';

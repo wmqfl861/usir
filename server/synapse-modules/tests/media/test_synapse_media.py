@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""File claims inside a real Synapse 1.167.0: reserve, declare, upload, confirm, expire.
+"""File claims inside a real Synapse 1.167: reserve, declare, upload, confirm, expire.
 
 Pins what the unit tests assume about Synapse: the admin API shows a reserved address
 without content (the declaration's check), ``is_user_allowed_to_upload_media_of_size``

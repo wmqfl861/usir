@@ -3,9 +3,13 @@
 //! The one error type of every interface.
 //!
 //! [`UsirError`] carries an open error code, a small closed [`ErrorKind`],
-//! debug information and the time after which retrying may succeed. The kind
-//! decides how the app retries and what it tells the user; the code says what
-//! exactly went wrong and selects the text. C1 mirrors this type for Dart.
+//! debug information, the time after which retrying may succeed and what the
+//! code comes with ([`ErrorParams`]). The kind decides how the app retries
+//! and what it tells the user; the code says what exactly went wrong and
+//! selects the text. C1 mirrors these types for Dart.
+//!
+//! [`UsirError::from_answer`] is the one place that turns a server's answer
+//! into an error.
 //!
 //! Error codes are strings:
 //! - server codes registered in `contracts/errors/` (generated into
@@ -20,6 +24,9 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::error_codes;
 
 /// Closed category of an error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,7 +63,8 @@ impl ErrorKind {
             400 | 413 | 422 => Self::InvalidInput,
             401 => Self::Unauthorized,
             403 => Self::Forbidden,
-            404 => Self::NotFound,
+            // 410: it was there, for example a dissolved community.
+            404 | 410 => Self::NotFound,
             409 => Self::Conflict,
             429 => Self::RateLimited,
             500..=599 => Self::Unavailable,
@@ -103,12 +111,71 @@ pub mod codes {
     /// See [`M_FORBIDDEN`]. Synapse answers with it (403) when a banned
     /// account is invited.
     pub const M_BAD_STATE: &str = "M_BAD_STATE";
+    /// See [`M_FORBIDDEN`]. Also for an answer without a code.
+    pub const M_UNKNOWN: &str = "M_UNKNOWN";
     /// See [`M_FORBIDDEN`].
     pub const M_INVALID_PARAM: &str = "M_INVALID_PARAM";
     /// See [`M_FORBIDDEN`]. A profile field name over 255 bytes.
     pub const M_KEY_TOO_LARGE: &str = "M_KEY_TOO_LARGE";
     /// See [`M_FORBIDDEN`]. A profile of more than 64 KiB as JSON.
     pub const M_PROFILE_TOO_LARGE: &str = "M_PROFILE_TOO_LARGE";
+}
+
+/// What some codes of the server come with, for the text that the app shows.
+/// The names are those of the registry (`params` in `contracts/errors/`),
+/// which says for each code what they mean; here are those that a text can
+/// use. The time to wait is [`UsirError::retry_after_ms`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ErrorParams {
+    /// Which limit was reached (`USIR_COMMUNITY_LIMIT_EXCEEDED`), for example
+    /// `members`. A newer server may name one that this version does not
+    /// know.
+    pub limit: Option<String>,
+    /// The limit that applies: how many there can be.
+    pub max: Option<i64>,
+    /// How many tries are left (`USIR_AUTH_CODE_INVALID`).
+    pub attempts_left: Option<i64>,
+    /// How many there are (`USIR_AUTH_OWNS_COMMUNITIES`).
+    pub count: Option<i64>,
+    /// Whose space for files is used up (`USIR_MEDIA_QUOTA_EXCEEDED`), for
+    /// example `account`.
+    pub scope: Option<String>,
+    /// How much space there is, in bytes.
+    pub limit_bytes: Option<i64>,
+    /// How much of it is taken, in bytes.
+    pub used_bytes: Option<i64>,
+    /// The largest file that the server takes (`USIR_MEDIA_TOO_LARGE`), in
+    /// bytes.
+    pub max_bytes: Option<i64>,
+}
+
+impl ErrorParams {
+    /// The parameters among the fields of a server's answer. One that is not
+    /// of its type is left out, as if the server had not given it.
+    pub fn from_fields(fields: &Map<String, Value>) -> Self {
+        let name = |key: &str| {
+            let name = fields.get(key)?.as_str()?;
+            is_name(name).then(|| name.to_owned())
+        };
+        let number = |key: &str| fields.get(key)?.as_i64().filter(|number| *number >= 0);
+        Self {
+            limit: name("limit"),
+            max: number("max"),
+            attempts_left: number("attempts_left"),
+            count: number("count"),
+            scope: name("scope"),
+            limit_bytes: number("limit_bytes"),
+            used_bytes: number("used_bytes"),
+            max_bytes: number("max_bytes"),
+        }
+    }
+}
+
+/// Whether `text` can be a code or the value of a parameter: a short word
+/// for programs. What a server sends instead must not get into a log.
+fn is_name(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
 /// The error type of every interface.
@@ -124,6 +191,9 @@ pub struct UsirError {
     pub message: String,
     /// Retrying may succeed after this many milliseconds.
     pub retry_after_ms: Option<u64>,
+    /// What the code comes with; `None` when that is nothing.
+    #[serde(default)]
+    pub params: Option<Box<ErrorParams>>,
 }
 
 impl UsirError {
@@ -134,6 +204,7 @@ impl UsirError {
             code: code.into(),
             message: message.into(),
             retry_after_ms: None,
+            params: None,
         }
     }
 
@@ -141,6 +212,43 @@ impl UsirError {
     pub fn with_retry_after_ms(mut self, retry_after_ms: u64) -> Self {
         self.retry_after_ms = Some(retry_after_ms);
         self
+    }
+
+    /// The same error with what its code comes with.
+    pub fn with_params(mut self, params: ErrorParams) -> Self {
+        self.params = (params != ErrorParams::default()).then(|| Box::new(params));
+        self
+    }
+
+    /// The error of a server that answered `status` during `step`, with
+    /// these fields in the JSON of its answer (`contracts/errors/README.md`):
+    /// `errcode`, when to try again and what the code comes with. Without a
+    /// code it is `M_UNKNOWN`. The server's own text is left out, so that the
+    /// message can go into a log.
+    ///
+    /// The kind follows the status. Refusals of Synapse's callbacks always
+    /// come with 403: a code that the registry has as one to try again later
+    /// is [`ErrorKind::RateLimited`] all the same.
+    pub fn from_answer(step: &str, status: u16, fields: &Map<String, Value>) -> Self {
+        let code = fields.get("errcode").and_then(Value::as_str);
+        let code = code.filter(|code| is_name(code)).unwrap_or(codes::M_UNKNOWN);
+        // Our own codes have a field of their own, which every client library
+        // leaves alone.
+        let retry = match code.starts_with("USIR_") {
+            true => "retry_in_ms",
+            false => "retry_after_ms",
+        };
+        let retry_after_ms = fields.get(retry).and_then(Value::as_u64);
+        let mut kind = ErrorKind::from_http_status(status);
+        let known = error_codes::ALL.iter().find(|info| info.code == code);
+        if status == 403 && known.is_some_and(|info| info.retry) {
+            kind = ErrorKind::RateLimited;
+        }
+        let error = Self {
+            retry_after_ms,
+            ..Self::new(kind, code, format!("{step}: HTTP {status} {code}"))
+        };
+        error.with_params(ErrorParams::from_fields(fields))
     }
 
     /// The implementation does not support this request.
@@ -197,6 +305,8 @@ pub type Result<T, E = UsirError> = std::result::Result<T, E>;
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -204,7 +314,127 @@ mod tests {
         assert_eq!(ErrorKind::from_http_status(429), ErrorKind::RateLimited);
         assert_eq!(ErrorKind::from_http_status(503), ErrorKind::Unavailable);
         assert_eq!(ErrorKind::from_http_status(403), ErrorKind::Forbidden);
+        assert_eq!(ErrorKind::from_http_status(410), ErrorKind::NotFound);
         assert_eq!(ErrorKind::from_http_status(418), ErrorKind::Internal);
+    }
+
+    fn answer(status: u16, fields: Value) -> UsirError {
+        UsirError::from_answer("test", status, fields.as_object().expect("an object"))
+    }
+
+    #[test]
+    fn answers_keep_the_code_the_wait_and_the_parameters() {
+        let full = answer(
+            403,
+            json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "error": "too many", "limit": "members", "max": 500 }),
+        );
+        assert_eq!(
+            (
+                full.kind,
+                full.code.as_str(),
+                full.message.as_str(),
+                full.retry_after_ms
+            ),
+            (
+                ErrorKind::Forbidden,
+                "USIR_COMMUNITY_LIMIT_EXCEEDED",
+                "test: HTTP 403 USIR_COMMUNITY_LIMIT_EXCEEDED",
+                None
+            )
+        );
+        let params = ErrorParams {
+            limit: Some("members".into()),
+            max: Some(500),
+            ..ErrorParams::default()
+        };
+        assert_eq!(full.params.as_deref(), Some(&params));
+
+        let code = answer(400, json!({ "errcode": "USIR_AUTH_CODE_INVALID", "attempts_left": 0 }));
+        assert_eq!(code.params.and_then(|params| params.attempts_left), Some(0));
+
+        // A code without parameters has none.
+        let gone = answer(410, json!({ "errcode": "USIR_COMMUNITY_DISSOLVED", "error": "gone" }));
+        assert_eq!((gone.kind, gone.params), (ErrorKind::NotFound, None));
+    }
+
+    #[test]
+    fn the_time_to_wait_has_two_names() {
+        let ours = answer(
+            429,
+            json!({ "errcode": "USIR_RELAY_QUOTA_EXCEEDED", "retry_in_ms": 5000 }),
+        );
+        assert_eq!((ours.kind, ours.retry_after_ms), (ErrorKind::RateLimited, Some(5000)));
+        let matrix = answer(429, json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 100 }));
+        assert_eq!(
+            (matrix.kind, matrix.retry_after_ms),
+            (ErrorKind::RateLimited, Some(100))
+        );
+        // A wrong login passphrase: the wait is about the next one, and
+        // trying the same one again does not help.
+        let guard = answer(
+            401,
+            json!({ "errcode": "USIR_AUTH_LOGIN_GUARD_INVALID", "retry_in_ms": 60000 }),
+        );
+        assert_eq!(
+            (guard.kind, guard.retry_after_ms),
+            (ErrorKind::Unauthorized, Some(60000))
+        );
+        // Callbacks answer 403 to everything.
+        let requests = answer(
+            403,
+            json!({ "errcode": "USIR_DM_REQUEST_LIMIT_EXCEEDED", "retry_in_ms": 21600000 }),
+        );
+        assert_eq!(
+            (requests.kind, requests.retry_after_ms),
+            (ErrorKind::RateLimited, Some(21_600_000))
+        );
+    }
+
+    #[test]
+    fn answers_that_are_not_as_agreed_do_no_harm() {
+        for errcode in [
+            json!(null),
+            json!(5),
+            json!(""),
+            json!("a user's words"),
+            json!("A".repeat(65)),
+        ] {
+            let error = answer(502, json!({ "errcode": errcode, "error": "a user's words" }));
+            assert_eq!((error.kind, error.code.as_str()), (ErrorKind::Unavailable, "M_UNKNOWN"));
+            assert_eq!(error.message, "test: HTTP 502 M_UNKNOWN");
+        }
+        let odd = answer(
+            403,
+            json!({
+                "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "retry_in_ms": -1,
+                "limit": "a user's words", "max": -1, "count": "7", "max_bytes": 1.5,
+            }),
+        );
+        assert_eq!(
+            (odd.kind, odd.retry_after_ms, odd.params),
+            (ErrorKind::Forbidden, None, None)
+        );
+    }
+
+    /// Every parameter of the registry has its place, or is one of those that
+    /// no text needs.
+    #[test]
+    fn the_parameters_of_the_registry_are_known() {
+        const ELSEWHERE: [&str; 6] = [
+            "retry_in_ms",
+            "method",
+            "action",
+            "event_type",
+            "reason",
+            "appeal_until_ts",
+        ];
+        let place = serde_json::to_value(ErrorParams::default()).unwrap();
+        for info in crate::error_codes::ALL {
+            for name in info.params {
+                let known = place.get(name).is_some() || ELSEWHERE.contains(name);
+                assert!(known, "{}: {name}", info.code);
+            }
+        }
     }
 
     #[test]

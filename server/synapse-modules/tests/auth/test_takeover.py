@@ -11,7 +11,6 @@ import pytest
 from synapse.module_api.errors import SynapseError
 
 from tests.auth.harness import Server, errcode
-from usir_synapse.auth.logouts import REPEAT_MS
 from usir_synapse.common.testing import resolve
 
 ALICE = "@alice:hs1.usir.test"
@@ -170,9 +169,6 @@ def test_a_device_replaced_before_synapse_created_it(server: Server) -> None:
     assert status(server, old)["new_device_id"] == second["device_id"]
     server.post("/auth/takeover/complete", {"v": 1}, token=newest)
     assert server.api.devices(ALICE) == {second["device_id"]}
-    server.api.clock.advance(REPEAT_MS)
-    server.run_sweep()
-    assert server.api.db.query("SELECT 1 FROM usir_auth_logouts") == []
 
 
 @contextmanager

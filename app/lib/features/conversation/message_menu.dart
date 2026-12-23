@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/conversation.dart';
+import '../../design/design.dart';
+import '../common/common.dart';
+import 'l10n/conversation_localizations.dart';
+
+/// What the user can do with a message.
+enum MessageChoice { copy, quote, sendNow, allowServer, recall, delete }
+
+/// Lets the user choose what to do with [message]; `null` when they choose
+/// nothing, and when there is nothing to choose.
+Future<MessageChoice?> chooseForMessage(
+  BuildContext context,
+  MessageView message,
+) async {
+  final texts = ConversationLocalizations.of(context);
+  final can = message.actions.contains;
+  final choices = [
+    if (message.content is MessageContent_Text)
+      Choice(
+        value: MessageChoice.copy,
+        label: texts.conversationCopy,
+        icon: Icons.copy,
+      ),
+    if (can(MessageAction.quote))
+      Choice(
+        value: MessageChoice.quote,
+        label: texts.conversationQuote,
+        icon: Icons.format_quote,
+      ),
+    if (can(MessageAction.sendNow))
+      Choice(
+        value: MessageChoice.sendNow,
+        label: message.sending is SendState_Failed
+            ? CommonLocalizations.of(context).commonRetry
+            : texts.conversationSendNow,
+        icon: Icons.send_outlined,
+      ),
+    if (can(MessageAction.allowServer))
+      Choice(
+        value: MessageChoice.allowServer,
+        label: texts.conversationAllowServer,
+        icon: Icons.cloud_upload_outlined,
+      ),
+    if (can(MessageAction.recall))
+      Choice(
+        value: MessageChoice.recall,
+        label: texts.conversationRecall,
+        icon: Icons.undo,
+      ),
+    if (can(MessageAction.delete))
+      Choice(
+        value: MessageChoice.delete,
+        label: texts.conversationDelete,
+        icon: Icons.delete_outline,
+        danger: true,
+      ),
+  ];
+  if (choices.isEmpty) return null;
+  return choose(context, choices: choices);
+}
+
+/// Asks whether to take [message] back. One that never left the phone goes
+/// without a question: nobody has it.
+Future<bool> confirmRecall(BuildContext context, MessageView message) async {
+  switch (message.sending) {
+    case SendState_Waiting() || SendState_AsksForServer() || SendState_Failed():
+      return true;
+    default:
+  }
+  final texts = ConversationLocalizations.of(context);
+  return confirm(
+    context,
+    title: texts.conversationRecallTitle,
+    text: texts.conversationRecallText,
+    confirmLabel: texts.conversationRecall,
+    danger: true,
+  );
+}
+
+/// Asks whether to delete a message for everyone.
+Future<bool> confirmDelete(BuildContext context) {
+  final texts = ConversationLocalizations.of(context);
+  return confirm(
+    context,
+    title: texts.conversationDeleteTitle,
+    text: texts.conversationRecallText,
+    confirmLabel: texts.conversationDelete,
+    danger: true,
+  );
+}

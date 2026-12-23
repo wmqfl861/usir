@@ -3,7 +3,6 @@
 // What the tests of the pages for private chats share.
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +15,9 @@ import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/page_goldens.dart';
+import '../../support/taps.dart';
+
+export '../../support/taps.dart';
 
 /// The account in these tests.
 const me = '@ume:usir.test';
@@ -98,32 +100,6 @@ Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
 /// The page below the one that [pumpPage] shows: it is there once that one
 /// is closed.
 final belowPage = find.text('below');
-
-/// Taps [target], after scrolling to it if need be, and lets the page do
-/// what it does then.
-Future<void> tapOn(WidgetTester tester, Finder target) async {
-  if (target.hitTestable().evaluate().isEmpty) {
-    // A long page builds its end only once it comes near.
-    final page = tester
-        .state<ScrollableState>(find.byType(Scrollable).first)
-        .position;
-    while (target.evaluate().isEmpty && page.extentAfter > 0) {
-      page.jumpTo(math.min(page.pixels + 100, page.maxScrollExtent));
-      await tester.pump();
-    }
-    await tester.ensureVisible(target);
-    await tester.pump();
-  }
-  await tester.tap(target);
-  await settle(tester);
-}
-
-/// Goes back with the arrow in the bar.
-Future<void> goBack(WidgetTester tester) =>
-    tapOn(tester, find.byTooltip('返回').last);
-
-/// Finds a widget by the text of its key.
-Finder key(String name) => find.byKey(Key(name));
 
 /// Finds widgets by how the text of their key starts, where the mock core
 /// numbers the rest as it likes.

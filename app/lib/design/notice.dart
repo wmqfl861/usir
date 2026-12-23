@@ -85,6 +85,8 @@ class _Actions extends StatelessWidget {
         minimumSize: const WidgetStatePropertyAll(
           Size(minTapHeight, minTapHeight),
         ),
+        // Short labels, too, are narrower than the button.
+        alignment: AlignmentDirectional.centerStart,
       ),
     ),
     child: Wrap(spacing: Gaps.l, runSpacing: Gaps.s, children: children),

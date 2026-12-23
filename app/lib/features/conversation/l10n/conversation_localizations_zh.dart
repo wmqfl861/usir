@@ -24,6 +24,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationBeginning => '会话从这里开始';
 
   @override
+  String get conversationEmpty => '还没有消息';
+
+  @override
   String get conversationHistoryDeleted => '更早的消息过了保留期，服务器上已经没有了';
 
   @override
@@ -236,6 +239,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationAllow => '允许这一条';
 
   @override
+  String get conversationAllowServer => '允许这一条经服务器';
+
+  @override
   String get conversationKeepWaiting => '继续等';
 
   @override
@@ -250,6 +256,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationImageFailed => '没有取到图片，点这里再试';
+
+  @override
+  String get conversationImageBroken => '这张图片打不开';
 
   @override
   String get conversationImageGone => '图片已经不在了';
@@ -301,6 +310,24 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationBackspace => '退格';
 
   @override
+  String get conversationEmojiFaces => '表情和手势';
+
+  @override
+  String get conversationEmojiNature => '动物和自然';
+
+  @override
+  String get conversationEmojiFood => '食物和饮料';
+
+  @override
+  String get conversationEmojiActivity => '活动和出行';
+
+  @override
+  String get conversationEmojiObjects => '物品';
+
+  @override
+  String get conversationEmojiSymbols => '符号';
+
+  @override
   String conversationTooLong(int max, int over) {
     return '最多 $max 个字，现在多了 $over 个。';
   }
@@ -311,10 +338,10 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
-  String get conversationReplyToPeer => '回复对方';
+  String get conversationReplyToSelf => '回复自己';
 
   @override
-  String get conversationReplyToSelf => '回复自己';
+  String get conversationReplyToUnknown => '回复一条消息';
 
   @override
   String get conversationReplyCancel => '不引用';
@@ -385,4 +412,100 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationClosed => '现在不能在这里发消息。';
+
+  @override
+  String get conversationScrollTest => '长列表测试';
+
+  @override
+  String conversationScrollTestText(String count, int minutes) {
+    return 'App 会自己滚动一段有 $count 条消息的会话，量出每一帧要多久。大约 $minutes 分钟。消息都是编造的。';
+  }
+
+  @override
+  String get conversationScrollTestBefore =>
+      '开始之前，请把手机自动锁屏的时间调到 5 分钟以上，并且关掉省电模式。滚动的时候不要切到别的 App。';
+
+  @override
+  String get conversationScrollTestDebug => '这是调试用的版本，比正式的版本慢很多，量出来的数不能算。';
+
+  @override
+  String get conversationScrollTestStart => '开始';
+
+  @override
+  String get conversationScrollTestStop => '停止';
+
+  @override
+  String get conversationScrollTestAgain => '再测一次';
+
+  @override
+  String get conversationScrollTestCopy => '复制结果';
+
+  @override
+  String get conversationScrollTestPassed => '通过';
+
+  @override
+  String conversationScrollTestPassedText(String share, String limit) {
+    return '超时的帧占 $share，没有超过 $limit。';
+  }
+
+  @override
+  String get conversationScrollTestFailed => '没有通过';
+
+  @override
+  String conversationScrollTestFailedText(String share, String limit) {
+    return '超时的帧占 $share，超过了 $limit。';
+  }
+
+  @override
+  String get conversationScrollTestUnfinished => '没有测完';
+
+  @override
+  String get conversationScrollTestUnfinishedText => '中途停下了，所以没有结果。';
+
+  @override
+  String get conversationScrollTestFrames => '帧数';
+
+  @override
+  String conversationScrollTestLate(String milliseconds) {
+    return '超过 $milliseconds 毫秒的帧';
+  }
+
+  @override
+  String get conversationScrollTestPrepare => '准备一帧';
+
+  @override
+  String get conversationScrollTestDraw => '画出一帧';
+
+  @override
+  String conversationScrollTestSpread(String median, String p99, String worst) {
+    return '一半在 $median 毫秒以内，99% 在 $p99 毫秒以内，最长 $worst 毫秒';
+  }
+
+  @override
+  String get conversationScrollTestScreen => '屏幕刷新率';
+
+  @override
+  String conversationScrollTestHertz(int rate) {
+    return '$rate Hz';
+  }
+
+  @override
+  String get conversationScrollTestTime => '用时';
+
+  @override
+  String conversationScrollTestSeconds(int seconds) {
+    return '$seconds 秒';
+  }
+
+  @override
+  String get conversationScrollTestMemory => '占用的内存';
+
+  @override
+  String conversationScrollTestMemoryText(
+    String before,
+    String most,
+    String after,
+  ) {
+    return '开始 $before，最高 $most，结束 $after';
+  }
 }

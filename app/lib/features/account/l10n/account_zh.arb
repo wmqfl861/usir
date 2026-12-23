@@ -376,13 +376,13 @@
       }
     }
   },
-  "accountErrorInviteRequired": "{method, select, email{这个邮箱} phone{这个手机号} google{这个 Google 账号} apple{这个 Apple 账号} other{它}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。",
+  "accountErrorInviteRequired": "{method, select, phone{这个手机号} other{这个邮箱}}在这台服务器上还没有账号，注册新账号要邀请码。请返回上一步填写。",
   "@accountErrorInviteRequired": {
     "description": "The code is right, there is no account, and a new one needs an invite code.",
     "placeholders": {
       "method": {
         "type": "String",
-        "description": "The way of logging in: email, phone, google, apple or key."
+        "description": "The way of logging in: email or phone."
       }
     }
   },
@@ -502,12 +502,116 @@
   "@accountNewIntro": {
     "description": "Below the heading after the login has made a new account."
   },
-  "accountNewUnexpected": "本来想登录原来的账号？那就是这次用的邮箱、手机号或者服务器和上次不一样。可以在“我的”里退出登录，再用原来的登录一次。",
+  "accountNewUnexpected": "本来想登录原来的账号？那就是上次用的是另一个邮箱、手机号、Google 或 Apple 账号，或者另一台服务器。可以在“我的”里退出登录，再用原来的登录一次。",
   "@accountNewUnexpected": {
     "description": "For whoever expected to get into their old account."
   },
-  "accountNewGo": "开始使用",
-  "@accountNewGo": {
-    "description": "Button: goes on to the app after signing up."
+  "accountWithKey": "用密钥身份继续",
+  "@accountWithKey": {
+    "description": "Button on the first page that signs up or logs in with a key identity."
+  },
+  "accountServiceGoogle": "Google",
+  "@accountServiceGoogle": {
+    "description": "The name of the login service Google."
+  },
+  "accountServiceApple": "Apple",
+  "@accountServiceApple": {
+    "description": "The name of the login service Apple."
+  },
+  "accountWithService": "用 {service} 账号继续",
+  "@accountWithService": {
+    "description": "Button on the first page, and the heading of the page after it: sign up or log in with an account of this service, Google or Apple.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountServiceIntro": "在 {service} 那里登录，由它告诉服务器你是谁。服务器不保存你的邮箱和名字，只保存由账号编号算出来的一个值，用来在登录时认出账号。{service} 会知道你登录了 U社。",
+  "@accountServiceIntro": {
+    "description": "What logging in with Google or Apple means, before the user goes there.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountServiceInBrowser": "请在打开的网页上登录 {service}，登录完会回到这里。网页关掉了或者打不开，可以再打开一次，也可以换一种方式。",
+  "@accountServiceInBrowser": {
+    "description": "While the login page of Google or Apple is open in the browser.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountServiceOpenAgain": "再打开一次登录页",
+  "@accountServiceOpenAgain": {
+    "description": "Button: opens the login page of Google or Apple in the browser once more."
+  },
+  "accountServiceAskHeading": "登录这个账号？",
+  "@accountServiceAskHeading": {
+    "description": "Heading once Google or Apple has answered in the browser: asks whether to go on with that account."
+  },
+  "accountServiceAsk": "不是你刚才登录的账号，就不要继续：登进去会是别人的账号，你在里面写的，那个人都看得到。",
+  "@accountServiceAsk": {
+    "description": "Below the email address of the Google account that the answer from the browser is for."
+  },
+  "accountServiceUnknown": "{service} 没有说是哪个账号。登录以后要是发现不是你的，就退出登录，换一种方式再试。",
+  "@accountServiceUnknown": {
+    "description": "Instead of accountServiceAsk when the service, Apple, gave no email address.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountServiceNotMine": "不是我的账号",
+  "@accountServiceNotMine": {
+    "description": "Button: the Google or Apple account is not the one of the user."
+  },
+  "accountServiceNoWay": "这台手机上用不了 {service} 登录，请换一种方式。",
+  "@accountServiceNoWay": {
+    "description": "This phone has no component for logging in with the service, and its page cannot be opened either.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountErrorServiceFailed": "{service} 没有让你登录，也可能是登录取消了。可以再试一次，或者返回换一种方式。",
+  "@accountErrorServiceFailed": {
+    "description": "The service sent the user back without letting them in.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountErrorServiceAnswer": "服务器不认 {service} 的答复。请再登录一次；还是不行的话，返回换一种方式。",
+  "@accountErrorServiceAnswer": {
+    "description": "The server refused the token of the service.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountErrorServiceExpired": "隔得太久，这次登录过期了。请再来一次。",
+  "@accountErrorServiceExpired": {
+    "description": "More than 10 minutes went by since the user started to log in with Google or Apple."
+  },
+  "accountErrorServiceInvite": "这个 {service} 账号在这台服务器上还没有账号。注册新账号要邀请码，请填好再继续。",
+  "@accountErrorServiceInvite": {
+    "description": "Signing up with this Google or Apple account needs an invite code; the field for it is on the same page.",
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "accountServiceOtherWay": "换一种方式",
+  "@accountServiceOtherWay": {
+    "description": "Button that goes back to the first page, where the user chooses how to log in."
   }
 }

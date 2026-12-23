@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core_api/generated/api/auth.dart';
+import '../core_api/generated/api/error.dart';
+import 'opened_links.dart';
 
 /// What the pages need from the phone, beyond what Flutter gives and the
 /// core library does on its own. WP9 implements it in `lib/platform/`; tests
@@ -13,6 +18,122 @@ abstract interface class SystemServices {
   /// Opens [url], an `https` address, in the user's browser. False when
   /// nothing on this phone opens it.
   Future<bool> openInBrowser(String url);
+
+  /// Lets the user log in to [service] with the component that this phone
+  /// has for it: for Apple on iOS, for Google on Android where there are
+  /// Google's services. [nonce] goes into the token as it is. Never fails:
+  /// when the component gives neither a token nor says that the user closed
+  /// it, that is [NoServiceComponent], whatever the reason, and the page
+  /// goes on with [openLoginPage].
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  });
+
+  /// Opens [url], the login page of a service, in the user's browser, in the
+  /// way that hands the answer to nobody but this app (contracts/formats/
+  /// links.md, "回调怎么回到 App"). The answer comes with [openedLinks],
+  /// whichever way that is.
+  ///
+  /// Where the system can tell when the user closes the page, this is done
+  /// only then, or after the answer has come; elsewhere it is done as soon
+  /// as the page is open, and nobody learns that the user closed it.
+  Future<LoginPage> openLoginPage(String url);
+
+  /// The links to this app that the user opened somewhere else, such as in
+  /// the browser, each once. What comes before anybody listens is kept,
+  /// first of all the link that started the app. The shell listens to it,
+  /// once ([OpenedLinks]).
+  Stream<String> get openedLinks;
+
+  /// Keeps what the screen shows out of screenshots, recordings and the
+  /// list of recent apps, or stops doing so, as far as the system lets an
+  /// app do that: iOS only lets it cover the screen while somebody records
+  /// or mirrors it, and in the list of recent apps. Done when it is in
+  /// effect; never fails. Pages use [SecretScreen] for this, which keeps
+  /// count of them.
+  Future<void> hideScreen({required bool hide});
+
+  /// Puts [text], a password or a key that the user wants in their password
+  /// manager, on the clipboard in the way that the system has for secrets:
+  /// Android does not show it while it is copied, iOS keeps it from the
+  /// user's other devices, and it goes away after a while where the system
+  /// can see to that. Never fails.
+  Future<void> copySecret(String text);
+
+  /// A path in the app's cache where there is no file yet, for the core
+  /// library to write one or [pickFile] to put one. The page deletes it
+  /// ([deleteFile]) as soon as it is done with it; what is left when the app
+  /// starts is deleted then.
+  Future<String> newFile();
+
+  /// Deletes the file at [path], from [newFile], if there is one. Never
+  /// fails: the next start tries again.
+  Future<void> deleteFile(String path);
+
+  /// Lets the user choose any file in the system's dialog and copies it to
+  /// [to], from [newFile]. Gives its name; `null` when they closed the
+  /// dialog. Fails with a [UsirError], and leaves nothing behind, when the
+  /// file has more than [limit] bytes ([SystemErrorCodes.fileTooLarge]),
+  /// when there is no room for the copy (`USIR_ARCHIVE_STORAGE_FULL`), and
+  /// when it cannot be read ([SystemErrorCodes.fileUnreadable]).
+  Future<String?> pickFile({required String to, int? limit});
+
+  /// Lets the user choose in the system's dialog where to keep a copy of
+  /// the file at [path], as [name] unless they change that. True once all of
+  /// it is written and the file is closed; false when they closed the
+  /// dialog. Fails with a [UsirError] when it could not be written, and then
+  /// deletes what there is of it.
+  Future<bool> keepFile(String path, {required String name});
+}
+
+/// What came of logging in to a service with the component of the phone
+/// ([SystemServices.logInToService]).
+sealed class ServiceAnswer {
+  const ServiceAnswer();
+}
+
+/// The user logged in.
+final class ServiceToken extends ServiceAnswer {
+  const ServiceToken(this.idToken);
+
+  /// The identity token, for the server of the account.
+  final String idToken;
+}
+
+/// The user closed it.
+final class ServiceClosed extends ServiceAnswer {
+  const ServiceClosed();
+}
+
+/// This phone has no component for the service, or it does not work here: the
+/// service's page in the browser is the way ([SystemServices.openLoginPage]).
+final class NoServiceComponent extends ServiceAnswer {
+  const NoServiceComponent();
+}
+
+/// What came of opening the login page of a service
+/// ([SystemServices.openLoginPage]).
+enum LoginPage {
+  /// It is open, or it has brought the answer.
+  opened,
+
+  /// The user closed it before there was an answer.
+  closed,
+
+  /// Nothing on this phone opens it.
+  noBrowser,
+}
+
+/// What the functions about files fail with, besides having no room
+/// (`USIR_ARCHIVE_STORAGE_FULL`).
+abstract final class SystemErrorCodes {
+  /// The file is larger than the page can use.
+  static const fileTooLarge = 'USIR_APP_FILE_TOO_LARGE';
+
+  /// The phone cannot read the file, for example because it is only in
+  /// cloud storage and there is no network.
+  static const fileUnreadable = 'USIR_APP_FILE_UNREADABLE';
 }
 
 /// A phone that has none of it.
@@ -21,6 +142,45 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<bool> openInBrowser(String url) async => false;
+
+  @override
+  Future<ServiceAnswer> logInToService(
+    LoginService service, {
+    required String nonce,
+  }) async => const NoServiceComponent();
+
+  @override
+  Future<LoginPage> openLoginPage(String url) async => LoginPage.noBrowser;
+
+  @override
+  Stream<String> get openedLinks => const Stream.empty();
+
+  @override
+  Future<void> hideScreen({required bool hide}) async {}
+
+  @override
+  Future<void> copySecret(String text) =>
+      Clipboard.setData(ClipboardData(text: text));
+
+  static const _noDialogs = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_CLIENT_UNSUPPORTED',
+    message: 'this phone has no dialog for files',
+  );
+
+  @override
+  Future<String> newFile() async => throw _noDialogs;
+
+  @override
+  Future<void> deleteFile(String path) async {}
+
+  @override
+  Future<String?> pickFile({required String to, int? limit}) async =>
+      throw _noDialogs;
+
+  @override
+  Future<bool> keepFile(String path, {required String name}) async =>
+      throw _noDialogs;
 }
 
 /// Hands the services of the phone to the widgets below.
@@ -40,4 +200,51 @@ class SystemScope extends InheritedWidget {
   @override
   bool updateShouldNotify(SystemScope oldWidget) =>
       !identical(system, oldWidget.system);
+}
+
+/// A page that shows or asks for something that must not leave the phone,
+/// such as the 12 words of a key: while it is open, the screen is hidden
+/// from screenshots and recordings ([SystemServices.hideScreen]), and the
+/// page appears once that is so. It stays hidden while another page is on
+/// top.
+class SecretScreen extends StatefulWidget {
+  const SecretScreen({super.key, required this.child});
+
+  /// The page.
+  final Widget child;
+
+  @override
+  State<SecretScreen> createState() => _SecretScreenState();
+}
+
+class _SecretScreenState extends State<SecretScreen> {
+  /// How many are open, as one can lead to the next.
+  static int _open = 0;
+
+  /// Hides the screen for all of them.
+  static Future<void>? _hiding;
+
+  SystemServices? _system;
+  bool _hidden = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_system != null) return;
+    final system = _system = SystemScope.of(context);
+    if (_open++ == 0) _hiding = system.hideScreen(hide: true);
+    _hiding!.then((_) {
+      if (mounted) setState(() => _hidden = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    if (--_open == 0) _system!.hideScreen(hide: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _hidden ? widget.child : const Scaffold();
 }

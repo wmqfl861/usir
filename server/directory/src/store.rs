@@ -2,16 +2,19 @@
 
 //! PostgreSQL storage.
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use serde_json::Value;
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::types::Json;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 
 use crate::canonical;
 use crate::card::Card;
+use crate::ids;
 use crate::text;
 
 /// Migrations, applied in order. Never edit one that has been released; add a
@@ -20,10 +23,15 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_reports.sql")),
     (3, include_str!("../migrations/0003_admin.sql")),
+    (4, include_str!("../migrations/0004_limits.sql")),
 ];
 
 /// Advisory lock key that serialises migrations between processes.
 const MIGRATION_LOCK: i64 = 0x7573_6972_6469_7231; // "usirdir1"
+/// Advisory lock key of the refused servers: what depends on them holds it shared
+/// until it is written, a change of the list takes it alone. So nothing that was
+/// checked against the old list appears after the change has gone through the entries.
+const REFUSED_LOCK: i64 = 0x7573_6972_6469_7232; // "usirdir2"
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -101,11 +109,45 @@ macro_rules! entry_columns {
     };
 }
 
+/// Claims fetches that are due and `$which`.
+macro_rules! claim_due {
+    ($which:literal) => {
+        concat!(
+            "UPDATE entries SET next_fetch_ts = $1 + $2 \
+             WHERE (server_name, space_id) IN ( \
+                 SELECT server_name, space_id FROM entries \
+                 WHERE next_fetch_ts IS NOT NULL AND next_fetch_ts <= $1 AND ",
+            $which,
+            " LIMIT $3 FOR UPDATE SKIP LOCKED) \
+             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, \
+                 approved_hash, last_ok_ts"
+        )
+    };
+}
+
 /// Columns read into a [`ReportRow`].
 macro_rules! report_columns {
     () => {
         "id, from_server, source_report_id, server_name, space_id, report, received_ts, state, \
          state_ts, note"
+    };
+}
+
+/// An operator's decision on a community: its status from then on, `$more` columns, and
+/// the note. The time of the status changes only with the status.
+macro_rules! decision {
+    ($status:literal, $more:literal) => {
+        concat!(
+            "UPDATE entries SET status = ",
+            $status,
+            ", status_ts = CASE WHEN status = ",
+            $status,
+            " THEN status_ts ELSE $3 END, ",
+            $more,
+            " admin_note = COALESCE($4, admin_note) \
+             WHERE server_name = $1 AND space_id = $2 RETURNING ",
+            entry_columns!()
+        )
     };
 }
 
@@ -212,6 +254,19 @@ pub fn card_tokens(card: &Card) -> (Vec<String>, Vec<String>) {
     (tokens, name_tokens)
 }
 
+/// The fetches that wait for the worker, in groups that do not hold each other up.
+/// Anyone can add to the second and the third: with submissions, and with
+/// communities whose server stops answering once they are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Listed or held communities whose server answered last time.
+    Answering,
+    /// Those whose server did not.
+    Failing,
+    /// New submissions, the ones not tried yet first.
+    Submitted,
+}
+
 /// A claimed fetch.
 #[derive(Debug, Clone)]
 pub struct Claimed {
@@ -256,6 +311,14 @@ impl Store {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    async fn change<'a>(&self, by: Operator<'a>) -> Result<Change<'a>, sqlx::Error> {
+        Ok(Change {
+            tx: self.pool.begin().await?,
+            by,
+            actions: Vec::new(),
+        })
     }
 
     /// Whether the database's own log takes values from the statements of this service.
@@ -321,13 +384,7 @@ impl Store {
         pending_limit: i64,
     ) -> Result<SubmitResult, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let rejected: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM rejected_servers WHERE server_name = $1)",
-        )
-        .bind(server_name)
-        .fetch_one(&mut *tx)
-        .await?;
-        if rejected {
+        if refused_until_commit(&mut tx, server_name).await? {
             return Ok(SubmitResult::ServerRejected);
         }
         let existing: Option<String> = sqlx::query_scalar(
@@ -390,23 +447,27 @@ impl Store {
         Ok(SubmitResult::Queued)
     }
 
-    /// Claims up to `limit` due fetches. A claim moves the next fetch time
-    /// `lease_ms` ahead, so a crashed worker's fetches are retried later.
+    /// Claims up to `limit` due fetches of one group, the longest due first. A claim
+    /// moves the next fetch time `lease_ms` ahead, so a crashed worker's fetches are
+    /// retried later.
     pub async fn claim_due(
         &self,
+        which: Due,
         now: i64,
         lease_ms: i64,
         limit: i64,
     ) -> Result<Vec<Claimed>, sqlx::Error> {
-        let rows = sqlx::query(
-            "UPDATE entries SET next_fetch_ts = $1 + $2 \
-             WHERE (server_name, space_id) IN ( \
-                 SELECT server_name, space_id FROM entries \
-                 WHERE next_fetch_ts IS NOT NULL AND next_fetch_ts <= $1 \
-                 ORDER BY next_fetch_ts LIMIT $3 FOR UPDATE SKIP LOCKED) \
-             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, approved_hash, \
-                 last_ok_ts",
-        )
+        let rows = sqlx::query(match which {
+            Due::Answering => claim_due!(
+                "status <> 'pending' AND unreachable_since_ts IS NULL ORDER BY next_fetch_ts"
+            ),
+            Due::Failing => claim_due!(
+                "status <> 'pending' AND unreachable_since_ts IS NOT NULL ORDER BY next_fetch_ts"
+            ),
+            Due::Submitted => {
+                claim_due!("status = 'pending' ORDER BY attempts, next_fetch_ts")
+            }
+        })
         .bind(now)
         .bind(lease_ms)
         .bind(limit)
@@ -573,17 +634,21 @@ impl Store {
         .await
     }
 
-    /// Puts a fetched report into the queue as open; `false` when the queue
-    /// already has it.
+    /// Puts a fetched report into the queue as open, unless the queue already has it
+    /// or its server has been refused since.
     pub async fn insert_report(
         &self,
         report: &NewReport<'_>,
         now: i64,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<Inserted, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if refused_until_commit(&mut tx, report.from_server).await? {
+            return Ok(Inserted::ServerRejected);
+        }
         let done = sqlx::query(
             "INSERT INTO reports (id, from_server, source_report_id, server_name, space_id, report, \
-             received_ts, state, state_ts) VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $7) \
-             ON CONFLICT DO NOTHING",
+             report_bytes, received_ts, state, state_ts) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', $8) ON CONFLICT DO NOTHING",
         )
         .bind(report.id)
         .bind(report.from_server)
@@ -591,31 +656,55 @@ impl Store {
         .bind(report.server_name)
         .bind(report.space_id)
         .bind(Json(report.report))
+        .bind(i64::try_from(report.report.get().len()).unwrap_or(i64::MAX))
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(done.rows_affected() == 1)
+        tx.commit().await?;
+        Ok(if done.rows_affected() == 1 {
+            Inserted::Kept
+        } else {
+            Inserted::Known
+        })
     }
 
-    /// The queue, newest first, optionally in one state.
+    /// The queue, newest first, optionally in one state: up to `limit` reports, and no
+    /// more than fit into `max_bytes`, but at least one. Also whether there are more.
     pub async fn list_reports(
         &self,
         state: Option<&str>,
         limit: i64,
+        max_bytes: i64,
         offset: i64,
-    ) -> Result<Vec<ReportRow>, sqlx::Error> {
-        let rows = sqlx::query(concat!(
-            "SELECT ",
-            report_columns!(),
-            " FROM reports WHERE ($1::text IS NULL OR state = $1) \
-             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3"
-        ))
+    ) -> Result<(Vec<ReportRow>, bool), sqlx::Error> {
+        let sizes = sqlx::query(
+            "SELECT id, report_bytes FROM reports WHERE ($1::text IS NULL OR state = $1) \
+             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3",
+        )
         .bind(state)
-        .bind(limit)
+        .bind(limit.saturating_add(1))
         .bind(offset)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(report_from_row).collect()
+        let mut ids: Vec<String> = Vec::new();
+        let mut bytes = 0i64;
+        for row in &sizes {
+            bytes = bytes.saturating_add(row.try_get("report_bytes")?);
+            if ids.len() as i64 >= limit || (bytes > max_bytes && !ids.is_empty()) {
+                break;
+            }
+            ids.push(row.try_get("id")?);
+        }
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            report_columns!(),
+            " FROM reports WHERE id = ANY($1) ORDER BY received_ts DESC, id"
+        ))
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let rows: Result<Vec<ReportRow>, _> = rows.iter().map(report_from_row).collect();
+        Ok((rows?, ids.len() < sizes.len()))
     }
 
     /// One report of the queue.
@@ -639,8 +728,17 @@ impl Store {
         id: &str,
         state: &str,
         note: Option<&str>,
-        now: i64,
+        by: Operator<'_>,
     ) -> Result<Option<ReportRow>, sqlx::Error> {
+        let mut change = self.change(by).await?;
+        let before: Option<String> =
+            sqlx::query_scalar("SELECT state FROM reports WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *change.tx)
+                .await?;
+        let Some(before) = before else {
+            return Ok(None);
+        };
         let row = sqlx::query(concat!(
             "UPDATE reports SET state_ts = CASE WHEN state = $2 THEN state_ts ELSE $3 END, \
              state = $2, note = COALESCE($4, note) WHERE id = $1 RETURNING ",
@@ -648,11 +746,19 @@ impl Store {
         ))
         .bind(id)
         .bind(state)
-        .bind(now)
+        .bind(by.now)
         .bind(note)
-        .fetch_optional(&self.pool)
+        .fetch_one(&mut *change.tx)
         .await?;
-        row.as_ref().map(report_from_row).transpose()
+        let row = report_from_row(&row)?;
+        let action = match (before.as_str(), state) {
+            ("open", "resolved") => "report.resolve",
+            ("resolved", "open") => "report.reopen",
+            _ => "report.note",
+        };
+        change.record(action, &[id]).await?;
+        change.commit().await?;
+        Ok(Some(row))
     }
 
     /// Deletes the reports resolved before `before`; how many there were.
@@ -662,26 +768,6 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(done.rows_affected())
-    }
-
-    /// Records what an operator did, for the directory's own log.
-    pub async fn record_admin_action(
-        &self,
-        session_id: &str,
-        action: &str,
-        target: &str,
-        now: i64,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO admin_actions (ts, session_id, action, target) VALUES ($1, $2, $3, $4)",
-        )
-        .bind(now)
-        .bind(session_id)
-        .bind(action)
-        .bind(target)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// The latest operator actions, newest first.
@@ -707,6 +793,11 @@ impl Store {
 
     /// Listed communities whose tokens contain all of `required`, communities
     /// whose name contains all of `name_tokens` first, then by member count.
+    ///
+    /// Each search is planned by itself. For a statement that is kept, PostgreSQL settles
+    /// on one plan after a while, and after a few searches for common words that is one
+    /// which sorts everything found: then the first page without a word takes 150 to
+    /// 300 ms instead of less than one, with 100,000 communities.
     pub async fn search(
         &self,
         required: &[String],
@@ -724,6 +815,7 @@ impl Store {
         .bind(name_tokens)
         .bind(limit)
         .bind(offset)
+        .persistent(false)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|c| c.0).collect())
@@ -738,13 +830,19 @@ impl Store {
     }
 
     /// Replaces the category list and bumps its version.
-    pub async fn set_categories(&self, body: &Value) -> Result<i32, sqlx::Error> {
-        sqlx::query_scalar(
+    pub async fn set_categories(&self, body: &Value, by: Operator<'_>) -> Result<i32, sqlx::Error> {
+        let mut change = self.change(by).await?;
+        let version: i32 = sqlx::query_scalar(
             "UPDATE categories SET version = version + 1, body = $1 RETURNING version",
         )
         .bind(Json(body))
-        .fetch_one(&self.pool)
-        .await
+        .fetch_one(&mut *change.tx)
+        .await?;
+        change
+            .record("categories.set", &[&version.to_string()])
+            .await?;
+        change.commit().await?;
+        Ok(version)
     }
 
     pub async fn keywords(&self) -> Result<Vec<String>, sqlx::Error> {
@@ -755,126 +853,189 @@ impl Store {
 
     /// Replaces the keywords. Listed communities that now match one move to
     /// review, unless an operator approved exactly their current content.
-    pub async fn set_keywords(&self, keywords: &[String], now: i64) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+    pub async fn set_keywords(
+        &self,
+        keywords: &[String],
+        by: Operator<'_>,
+    ) -> Result<(), sqlx::Error> {
+        let mut change = self.change(by).await?;
         sqlx::query("DELETE FROM keywords")
-            .execute(&mut *tx)
+            .execute(&mut *change.tx)
             .await?;
-        for k in keywords {
-            sqlx::query(
-                "INSERT INTO keywords (keyword, added_ts) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            )
-            .bind(k)
-            .bind(now)
-            .execute(&mut *tx)
+        sqlx::query(
+            "INSERT INTO keywords (keyword, added_ts) SELECT k, $2 FROM unnest($1::text[]) AS k \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(keywords)
+        .bind(by.now)
+        .execute(&mut *change.tx)
+        .await?;
+        refilter(&mut change.tx, keywords, by.now).await?;
+        change
+            .record("keywords.set", &[&keywords.len().to_string()])
             .await?;
-        }
-        refilter(&mut tx, keywords, now).await?;
-        tx.commit().await
+        change.commit().await
     }
 
+    /// The entries of the refused servers, as [`ids::server_entry`] has them.
     pub async fn rejected_servers(&self) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT server_name FROM rejected_servers ORDER BY server_name")
+        sqlx::query_scalar("SELECT entry FROM rejected_servers ORDER BY entry")
             .fetch_all(&self.pool)
             .await
     }
 
-    /// Replaces the refused servers. Their communities leave the index;
-    /// communities of servers taken off the list are pulled again.
+    /// Whether the directory refuses this server.
+    pub async fn is_refused(&self, server_name: &str) -> Result<bool, sqlx::Error> {
+        let mut connection = self.pool.acquire().await?;
+        refused(&mut connection, server_name).await
+    }
+
+    /// Replaces the refused servers. Their communities leave the index; communities
+    /// of servers that no entry refuses any more are pulled again. One that an
+    /// operator removed stays removed through both.
     pub async fn set_rejected_servers(
         &self,
-        servers: &[String],
-        now: i64,
+        entries: &[String],
+        by: Operator<'_>,
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM rejected_servers WHERE NOT (server_name = ANY($1))")
-            .bind(servers)
-            .execute(&mut *tx)
+        let mut change = self.change(by).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(REFUSED_LOCK)
+            .execute(&mut *change.tx)
             .await?;
-        for s in servers {
-            sqlx::query("INSERT INTO rejected_servers (server_name, added_ts) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(s)
-                .bind(now)
-                .execute(&mut *tx)
+        let before: BTreeSet<String> = sqlx::query_scalar("SELECT entry FROM rejected_servers")
+            .fetch_all(&mut *change.tx)
+            .await?
+            .into_iter()
+            .collect();
+        let after: BTreeSet<String> = entries.iter().cloned().collect();
+        sqlx::query("DELETE FROM rejected_servers WHERE NOT (entry = ANY($1))")
+            .bind(entries)
+            .execute(&mut *change.tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO rejected_servers (entry, added_ts) \
+             SELECT e, $2 FROM unnest($1::text[]) AS e ON CONFLICT DO NOTHING",
+        )
+        .bind(entries)
+        .bind(by.now)
+        .execute(&mut *change.tx)
+        .await?;
+        let mut refused: Vec<String> =
+            sqlx::query_scalar("SELECT DISTINCT server_name FROM entries")
+                .fetch_all(&mut *change.tx)
                 .await?;
-        }
+        refused.retain(|name| {
+            ids::matching_entries(name)
+                .iter()
+                .any(|e| after.contains(e))
+        });
         sqlx::query(
             "UPDATE entries SET status = 'rejected_server', status_ts = $2, next_fetch_ts = NULL, \
              tokens = '{}', name_tokens = '{}' \
-             WHERE server_name = ANY($1) AND status <> 'rejected_server'",
+             WHERE server_name = ANY($1) AND status NOT IN ('rejected_server', 'removed')",
         )
-        .bind(servers)
-        .bind(now)
-        .execute(&mut *tx)
+        .bind(&refused)
+        .bind(by.now)
+        .execute(&mut *change.tx)
         .await?;
         sqlx::query(
-            "UPDATE entries SET status = 'pending', status_ts = $2, next_fetch_ts = $2, attempts = 0 \
+            "UPDATE entries SET status = 'pending', status_ts = $2, next_fetch_ts = $2, \
+             attempts = 0, unreachable_since_ts = NULL \
              WHERE status = 'rejected_server' AND NOT (server_name = ANY($1))",
         )
-        .bind(servers)
-        .bind(now)
-        .execute(&mut *tx)
+        .bind(&refused)
+        .bind(by.now)
+        .execute(&mut *change.tx)
         .await?;
-        tx.commit().await
+        let added: Vec<&str> = after.difference(&before).map(String::as_str).collect();
+        change.record("rejected_server.add", &added).await?;
+        let removed: Vec<&str> = before.difference(&after).map(String::as_str).collect();
+        change.record("rejected_server.remove", &removed).await?;
+        change.commit().await
     }
 
     /// Operator decision on one community: `listed = false` removes it and
     /// keeps it out; `listed = true` restores a removed community or approves
     /// a held one (for its current content). A note alone leaves the status
-    /// and its time as they are.
+    /// and its time as they are. The entry as it is afterwards, or None when there
+    /// is none.
     pub async fn set_listed(
         &self,
         server_name: &str,
         space_id: &str,
         listed: bool,
         note: Option<&str>,
-        now: i64,
-    ) -> Result<bool, sqlx::Error> {
-        let result = if listed {
-            sqlx::query(
-                "UPDATE entries SET \
-                    status = CASE WHEN status = 'review' THEN 'listed' \
-                                  WHEN status = 'removed' THEN 'pending' ELSE status END, \
-                    approved_hash = CASE WHEN status = 'review' THEN content_hash ELSE approved_hash END, \
-                    review_reason = CASE WHEN status = 'review' THEN NULL ELSE review_reason END, \
-                    next_fetch_ts = CASE WHEN status = 'removed' THEN $3 ELSE next_fetch_ts END, \
-                    status_ts = CASE WHEN status IN ('review', 'removed') THEN $3 ELSE status_ts END, \
-                    admin_note = COALESCE($4, admin_note) \
-                 WHERE server_name = $1 AND space_id = $2 AND status <> 'rejected_server'",
-            )
-        } else {
-            sqlx::query(
-                "UPDATE entries SET status = 'removed', next_fetch_ts = NULL, \
-                    status_ts = CASE WHEN status = 'removed' THEN status_ts ELSE $3 END, \
-                    tokens = '{}', name_tokens = '{}', admin_note = COALESCE($4, admin_note) \
-                 WHERE server_name = $1 AND space_id = $2",
-            )
-        }
+        by: Operator<'_>,
+    ) -> Result<Option<Entry>, sqlx::Error> {
+        let mut change = self.change(by).await?;
+        let refused = refused_until_commit(&mut change.tx, server_name).await?;
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM entries WHERE server_name = $1 AND space_id = $2 FOR UPDATE",
+        )
         .bind(server_name)
         .bind(space_id)
-        .bind(now)
-        .bind(note)
-        .execute(&self.pool)
+        .fetch_optional(&mut *change.tx)
         .await?;
-        if listed {
-            // An approved listing gets its tokens back from the stored card.
-            if let Some(entry) = self.entry(server_name, space_id).await?
-                && entry.status == Status::Listed
-                && let Some(card) = entry.card
-            {
-                let (tokens, name_tokens) = card_tokens(&card);
-                sqlx::query(
-                    "UPDATE entries SET tokens = $3, name_tokens = $4 WHERE server_name = $1 AND space_id = $2",
-                )
-                .bind(server_name)
-                .bind(space_id)
-                .bind(&tokens)
-                .bind(&name_tokens)
-                .execute(&self.pool)
-                .await?;
+        let Some(before) = before else {
+            return Ok(None);
+        };
+        let (action, update) = match (listed, before.parse()?) {
+            (false, _) => (
+                "listing.remove",
+                decision!(
+                    "'removed'",
+                    "next_fetch_ts = NULL, tokens = '{}', name_tokens = '{}',"
+                ),
+            ),
+            (true, Status::Review) => (
+                "listing.approve",
+                decision!(
+                    "'listed'",
+                    "approved_hash = content_hash, review_reason = NULL,"
+                ),
+            ),
+            // Pulled once its server is let in again.
+            (true, Status::Removed) if refused => {
+                ("listing.restore", decision!("'rejected_server'", ""))
             }
+            (true, Status::Removed) => (
+                "listing.restore",
+                decision!(
+                    "'pending'",
+                    "next_fetch_ts = $3, attempts = 0, unreachable_since_ts = NULL,"
+                ),
+            ),
+            (true, _) => ("listing.note", decision!("status", "")),
+        };
+        let row = sqlx::query(update)
+            .bind(server_name)
+            .bind(space_id)
+            .bind(by.now)
+            .bind(note)
+            .fetch_one(&mut *change.tx)
+            .await?;
+        let entry = entry_from_row(&row)?;
+        if entry.status == Status::Listed
+            && let Some(card) = &entry.card
+        {
+            // An approved listing gets its tokens back from the stored card.
+            let (tokens, name_tokens) = card_tokens(card);
+            sqlx::query(
+                "UPDATE entries SET tokens = $3, name_tokens = $4 WHERE server_name = $1 AND space_id = $2",
+            )
+            .bind(server_name)
+            .bind(space_id)
+            .bind(&tokens)
+            .bind(&name_tokens)
+            .execute(&mut *change.tx)
+            .await?;
         }
-        Ok(result.rows_affected() > 0)
+        change
+            .record(action, &[&format!("{server_name} {space_id}")])
+            .await?;
+        change.commit().await?;
+        Ok(Some(entry))
     }
 
     /// Entries for the operator, newest status change first.
@@ -897,6 +1058,64 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(entry_from_row).collect()
+    }
+}
+
+/// Whether an entry of the list refuses this server.
+async fn refused(connection: &mut PgConnection, server_name: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rejected_servers WHERE entry = ANY($1))")
+        .bind(ids::matching_entries(server_name))
+        .fetch_one(connection)
+        .await
+}
+
+/// [`refused`], with an answer that holds until the transaction is over: a change of
+/// the list waits for it.
+async fn refused_until_commit(
+    tx: &mut Transaction<'_, Postgres>,
+    server_name: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(REFUSED_LOCK)
+        .execute(&mut **tx)
+        .await?;
+    refused(tx, server_name).await
+}
+
+/// A change that an operator makes. It is kept together with its entries in the
+/// directory's own log, or not at all.
+struct Change<'a> {
+    tx: Transaction<'static, Postgres>,
+    by: Operator<'a>,
+    actions: Vec<(&'static str, usize)>,
+}
+
+impl Change<'_> {
+    /// One entry of the log for each target.
+    async fn record(&mut self, action: &'static str, targets: &[&str]) -> Result<(), sqlx::Error> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "INSERT INTO admin_actions (ts, session_id, action, target) \
+             SELECT $1, $2, $3, t FROM unnest($4::text[]) AS t",
+        )
+        .bind(self.by.now)
+        .bind(self.by.session_id)
+        .bind(action)
+        .bind(targets)
+        .execute(&mut *self.tx)
+        .await?;
+        self.actions.push((action, targets.len()));
+        Ok(())
+    }
+
+    async fn commit(self) -> Result<(), sqlx::Error> {
+        self.tx.commit().await?;
+        for (action, count) in self.actions {
+            tracing::info!(action, count, "admin action");
+        }
+        Ok(())
     }
 }
 
@@ -939,7 +1158,24 @@ async fn refilter(
     Ok(())
 }
 
-/// The texts of a card that the keyword filter reads.
+/// Who makes a change through the admin API, and when.
+#[derive(Debug, Clone, Copy)]
+pub struct Operator<'a> {
+    /// The backend session, as its assertion names it: opaque.
+    pub session_id: &'a str,
+    pub now: i64,
+}
+
+/// What became of a fetched report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inserted {
+    Kept,
+    /// The queue has it already.
+    Known,
+    /// The server that announced it is refused.
+    ServerRejected,
+}
+
 /// A report fetched from the server that announced it.
 #[derive(Debug, Clone, Copy)]
 pub struct NewReport<'a> {
@@ -952,7 +1188,7 @@ pub struct NewReport<'a> {
     pub server_name: &'a str,
     pub space_id: &'a str,
     /// The details as kept: the reporting server's copy without message keys.
-    pub report: &'a Value,
+    pub report: &'a RawValue,
 }
 
 /// One entry of the operators' log.
@@ -965,14 +1201,16 @@ pub struct AdminAction {
 }
 
 /// A report in the queue.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ReportRow {
     pub id: String,
     pub from_server: String,
     pub source_report_id: String,
     pub server_name: String,
     pub space_id: String,
-    pub report: Value,
+    /// The details, as the text that the database has: only the backend takes them
+    /// apart. As values in memory they could need a hundred times as much.
+    pub report: Box<RawValue>,
     pub received_ts: i64,
     pub state: String,
     pub state_ts: i64,
@@ -986,7 +1224,7 @@ fn report_from_row(row: &PgRow) -> Result<ReportRow, sqlx::Error> {
         source_report_id: row.try_get("source_report_id")?,
         server_name: row.try_get("server_name")?,
         space_id: row.try_get("space_id")?,
-        report: row.try_get::<Json<Value>, _>("report")?.0,
+        report: row.try_get::<Json<Box<RawValue>>, _>("report")?.0,
         received_ts: row.try_get("received_ts")?,
         state: row.try_get("state")?,
         state_ts: row.try_get("state_ts")?,
@@ -994,6 +1232,7 @@ fn report_from_row(row: &PgRow) -> Result<ReportRow, sqlx::Error> {
     })
 }
 
+/// The texts of a card that the keyword filter reads.
 pub fn card_texts(card: &Card) -> Vec<&str> {
     let mut texts = vec![card.name.as_str()];
     if let Some(d) = &card.description {

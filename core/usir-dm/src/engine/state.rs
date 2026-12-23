@@ -160,6 +160,8 @@ pub(super) struct Core {
     /// The app is open.
     pub foreground: bool,
     pub network: NetworkState,
+    /// How often the account got another record key while the engine runs.
+    pub record_keys: u64,
 }
 
 impl Core {
@@ -201,6 +203,7 @@ impl Core {
             chat_watchers: Vec::new(),
             block_watchers: Vec::new(),
             shown: BTreeMap::new(),
+            record_keys: 0,
         }
     }
 
@@ -539,7 +542,12 @@ impl Core {
                 let chat = self.chats.get(id).filter(|chat| chat.record_due)?;
                 let record = chat.peer_record().to_value();
                 remote
-                    .write_record(chat.room_id.clone(), chat.registration.clone(), record)
+                    .write_record(
+                        chat.room_id.clone(),
+                        chat.registration.clone(),
+                        record,
+                        self.record_keys,
+                    )
                     .boxed()
             }
             Task::Leave(room) => {
@@ -658,9 +666,9 @@ impl Core {
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),
             // What the check found is all it was for.
             (Task::CheckPeer(_), Finding::Peer) => {}
-            (Task::WriteRecord(id), Finding::Record(registration)) => {
+            (Task::WriteRecord(id), Finding::Record(registration, record_keys)) => {
                 if let Some(chat) = self.chats.get_mut(id) {
-                    if chat.registration == registration {
+                    if chat.registration == registration && self.record_keys == record_keys {
                         chat.record_due = false;
                         self.unsaved.insert(Kept::Chat(id.clone()));
                     } else {

@@ -1,0 +1,18 @@
+{"version": "before", "name": "the only member of that server, who had left and comes back", "seconds": 184.78, "space_s": 0.35}
+{"version": "before", "name": "out of the 30 channels", "seconds": 22.21}
+{"version": "first step (#495)", "name": "the only member of that server, who had left and comes back", "seconds": 156.1, "space_s": 0.87}
+{"version": "first step (#495)", "name": "out of the 30 channels", "seconds": 19.44}
+{"version": "both steps (#511)", "name": "first member ever of that server", "seconds": 230.5, "space_s": 0.7, "refused_s": 0.0, "channels_joined": 30, "fastest": 0.6, "median": 8.3, "slowest": 14.5, "each": [0.6, 0.6, 1.0, 14.0, 6.1, 1.6, 8.4, 11.0, 3.4, 13.0, 8.3, 8.6, 7.6, 4.0, 13.0, 7.2, 9.3, 8.1, 8.7, 8.3, 3.6, 14.5, 7.3, 2.7, 12.7, 8.0, 8.5, 10.0, 9.3, 10.7]}
+{"version": "both steps (#511)", "name": "second member, right after the first", "seconds": 418.3, "space_s": 2.5, "refused_s": 353.9, "channels_joined": 10, "fastest": 6.5, "median": 6.7, "slowest": 355.5, "each": [355.5, 6.5, 6.9, 6.8, 6.6, 6.6, 6.8, 6.7, 6.7, 6.6]}
+{"version": "both steps (#511)", "name": "hs2 completes its copies", "seconds": 0.2}
+{"version": "both steps (#511)", "name": "the only member of that server, who had left and comes back", "seconds": 42.97, "space_s": 0.84}
+{"version": "both steps (#511)", "name": "out of the 30 channels", "seconds": 2.62}
+{"version": "both steps (#511)", "name": "the only member of that server, who had left and comes back", "seconds": 156.49, "space_s": 0.32}
+{"version": "both steps (#511)", "name": "out of the 30 channels", "seconds": 2.44}
+{"version": "invitations", "name": "first member ever of that server", "how": "by invitation", "seconds": 221.7, "seen_by_hs1_s": 222.2, "space_s": 0.7, "refused_s": 0.0, "invitations": 30, "first_invitation_s": 1.2, "last_invitation_s": 6.2, "fastest": 1.2, "median": 7.9, "slowest": 14.5, "each": [1.6, 1.2, 2.3, 5.4, 14.5, 5.5, 1.6, 6.8, 11.0, 7.4, 3.4, 12.7, 8.1, 3.2, 11.4, 8.1, 9.3, 6.8, 8.5, 7.0, 3.4, 12.2, 7.3, 8.5, 7.9, 8.8, 7.7, 9.8, 8.6, 9.9]}
+{"version": "invitations", "name": "second member, right after the first", "how": "by invitation", "seconds": 47.4, "seen_by_hs1_s": 47.8, "space_s": 6.6, "refused_s": 0.0, "invitations": 30, "first_invitation_s": 13.8, "last_invitation_s": 37.4, "fastest": 0.2, "median": 0.3, "slowest": 12.4, "each": [12.4, 1.5, 10.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.3, 0.4, 0.3, 0.4, 0.4, 0.3, 0.3, 0.3, 0.3, 0.4, 0.3, 0.3, 0.3, 0.3, 0.3, 0.4, 0.3, 0.3, 0.2, 0.2, 0.2, 0.2]}
+{"version": "invitations", "name": "hs2 completes its copies", "seconds": 0.2}
+{"version": "invitations", "name": "later member, that server idle", "how": "by invitation", "seconds": 15.8, "seen_by_hs1_s": 16.2, "space_s": 0.2, "refused_s": 0.0, "invitations": 30, "first_invitation_s": 1.1, "last_invitation_s": 9.9, "fastest": 0.2, "median": 0.2, "slowest": 8.8, "each": [8.8, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2]}
+{"version": "invitations", "name": "later member, that server idle", "how": "at once", "seconds": 23.3, "seen_by_hs1_s": 23.7, "space_s": 0.2, "refused_s": 0.0, "invitations": 29, "first_invitation_s": 1.1, "last_invitation_s": 9.7, "fastest": 0.2, "median": 0.2, "slowest": 9.0, "each": [7.7, 9.0, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.3, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.3, 0.2, 0.2, 0.2, 0.2, 0.2]}
+{"version": "invitations", "name": "out of the 30 channels", "seconds": 3.5}
+{"version": "invitations", "name": "out of the 30 channels", "seconds": 3.0}

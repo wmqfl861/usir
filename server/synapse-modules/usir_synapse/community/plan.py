@@ -278,11 +278,10 @@ def channel_membership(
 
     - Banned from the space: banned here too. Not banned there: not banned here.
     - Joined the space: may stay invited or joined; a channel the user left after
-      joining the space stays left. Otherwise members from before the channel existed
-      are added (this server's users joined, others invited); later members of an
-      unencrypted community are joined if they are on this server and join by
-      themselves otherwise; later members of an encrypted community wait for an
-      approver's invitation (``pending``), which carries the history keys.
+      joining the space stays left. Otherwise this server's users are joined and others
+      invited, which spares every one of their joins the way through this server. In an
+      encrypted community only the members from before the channel existed: later ones
+      wait for an approver's invitation (``pending``), which carries the history keys.
     - Invited to the space: may hold a channel invitation, nothing more.
     - Anything else: removed from the channel.
     """
@@ -302,13 +301,10 @@ def channel_membership(
         ):
             return NOTHING
         founder = space.ts < room.created_ts
-        if founder or not encrypted:
-            if local:
-                return Decision(Op.JOIN, room.created_by if founder else space.event_id)
-            if founder:
-                return Decision(Op.INVITE, room.created_by)
-            return NOTHING
-        return PENDING
+        if encrypted and not founder:
+            return PENDING
+        cause = room.created_by if founder else space.event_id
+        return Decision(Op.JOIN if local else Op.INVITE, cause)
     if space is not None and space.membership == "invite":
         if in_channel in ("join", "knock"):
             return Decision(Op.KICK, space.event_id)

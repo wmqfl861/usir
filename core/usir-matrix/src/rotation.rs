@@ -37,11 +37,11 @@ use usir_types::{ErrorKind, Result, UsirError};
 use zeroize::Zeroizing;
 
 use crate::error::http_error;
-use crate::history;
 use crate::recovery::{
     BACKUP, KEY_PREFIX, Recovery, Vault, all_secret_names, backup_key_missing, copies, create_key, default_key_id, get,
     incomplete, keys_missing, not_found, not_synced, open_first, opened_by, put, put_copies, readers, store_error,
 };
+use crate::room_keys;
 
 /// The IDs of Megolm sessions, by room.
 type SessionIds = BTreeMap<OwnedRoomId, BTreeSet<String>>;
@@ -381,7 +381,7 @@ impl Recovery<'_> {
             }
             let session_ids = room_keys.iter().map(|key| key.session_id.clone());
             read.entry(room.clone()).or_default().extend(session_ids);
-            taken += self.import_room_keys(&room, room_keys).await?;
+            taken += room_keys::import(self.base, room_keys).await?.imported_count;
         }
         Ok(u64::try_from(taken).unwrap_or(u64::MAX))
     }
@@ -415,20 +415,6 @@ impl Recovery<'_> {
             }
         }
         Ok(true)
-    }
-
-    /// Imports `room_keys` of `room` as from a file: those this device does
-    /// not have, or has only from a later message index.
-    async fn import_room_keys(&self, room: &OwnedRoomId, room_keys: Vec<ExportedRoomKey>) -> Result<usize> {
-        debug_assert!(room_keys.iter().all(|key| key.room_id == *room));
-        let machine = self.base.olm_machine().await;
-        let machine = machine
-            .as_ref()
-            .ok_or_else(|| UsirError::internal("import room keys: no crypto machine"))?;
-        let result = history::importing(machine.store().import_exported_room_keys(room_keys, |_, _| {}))
-            .await
-            .map_err(|e| store_error("import room keys", e))?;
-        Ok(result.imported_count)
     }
 
     /// Leaves every secret with its copy under the key of `vault` alone, or

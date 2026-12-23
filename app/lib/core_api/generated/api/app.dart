@@ -301,8 +301,10 @@ sealed class LinkTarget with _$LinkTarget {
   /// [`LinkEntry::InPersonScan`] with a `contact` only: the code is of
   /// another account than that contact, and nobody was verified. The app
   /// says that the person in front of the user has another account than
-  /// the one they came from, and that somebody may be posing as them
-  /// there.
+  /// the one they came from, shows the IDs of both (of the contact where
+  /// it knows it), and has the user ask on the spot whether that one is
+  /// theirs too: a person can have two accounts, or have moved to another
+  /// server. If they say no, somebody is posing as them there.
   const factory LinkTarget.anotherAccount({
     /// The account in the code; opaque.
     required String userId,
