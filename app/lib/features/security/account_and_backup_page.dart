@@ -40,8 +40,8 @@ class AccountAndBackupPage extends StatelessWidget {
           title: SecurityLocalizations.of(context).securityAccount,
           banner: const AccountBanner(withAlerts: false),
           children: [
-            if (security?.alerts case final alerts? when alerts.isNotEmpty)
-              _AlertSection(alerts),
+            if (security != null && _alertsOf(security).isNotEmpty)
+              _AlertSection(_alertsOf(security)),
             ?LoginGuardWarning.of(login),
             if (login.login case final identity?)
               _LoginSection(
@@ -67,6 +67,12 @@ class AccountAndBackupPage extends StatelessWidget {
       ),
     ),
   );
+
+  /// Those that this page does not speak of further down.
+  static List<SecurityAlert> _alertsOf(SecurityState security) => [
+    for (final alert in security.alerts)
+      if (alert != SecurityAlert.recoveryMissing) alert,
+  ];
 
   static List<Widget> _recovery(BuildContext context, SecurityState security) {
     final texts = SecurityLocalizations.of(context);
