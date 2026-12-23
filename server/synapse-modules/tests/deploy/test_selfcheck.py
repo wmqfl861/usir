@@ -30,6 +30,7 @@ from typing import Any, ClassVar
 import pytest
 
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
+from usir_synapse.auth import updates
 from usir_synapse.auth.oidc import DEFAULTS
 from usir_synapse.relay.traffic import Endpoint
 
@@ -833,6 +834,10 @@ class _Elsewhere(BaseHTTPRequestHandler):
         "/page": (200, "<!doctype html>"),
         "/down": (503, "{}"),
         "/d/v1/categories": (200, '{"v": 1, "categories": [{"id": "c1"}]}'),
+        "/release-3": (200, '{"v": 1, "release": 3, "security": 1, "date": "2027-01-03"}'),
+        "/release-4": (200, '{"v": 1, "release": 4, "security": 4, "date": "2027-01-04"}'),
+        "/release-6": (200, '{"v": 1, "release": 6, "security": 5, "date": "2027-01-06"}'),
+        "/release-7": (200, '{"v": 1, "release": 7, "security": 3, "date": "2027-01-07"}'),
     }
 
     def do_GET(self) -> None:
@@ -916,6 +921,53 @@ def test_a_server_that_uses_no_other_service_asks_nobody(
     monkeypatch.setattr(sc, "outside", lambda *_: pytest.fail("asked"))
     sc.outside_checks({"auth": {"sms": {"provider": "webhook"}}})
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("path", "says"),
+    [
+        ("/release-4", "通过  版本：第 4 版（2027-01-04），是最新的"),
+        # The file is not there yet, or a copy of it is: never an older version to install.
+        ("/release-3", "通过  版本：第 4 版（2027-01-04），是最新的"),
+        (
+            "/release-7",
+            "注意  有新版本：第 7 版（2027-01-07），这台是第 4 版（2027-01-04）。"
+            "升级：再运行一次 install.sh",
+        ),
+        (
+            "/release-6",
+            "注意  有安全更新：第 6 版（2027-01-06），这台是第 4 版（2027-01-04）。"
+            "升级：再运行一次 install.sh",
+        ),
+        ("/nothing", "注意  查不到有没有新版本（404）。这台是第 4 版（2027-01-04）"),
+        ("/page", "注意  查不到有没有新版本（应答不对）。这台是第 4 版（2027-01-04）"),
+    ],
+)
+def test_whether_there_is_a_newer_version(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    elsewhere: str,
+    path: str,
+    says: str,
+) -> None:
+    """None of it is a failure: --ref may be installing an older version on purpose."""
+    monkeypatch.setattr(updates, "installed_release", lambda: updates.Release(4, 4, "2027-01-04"))
+    sc.release_check({"auth": {"updates": {"url": elsewhere + path}}})
+    assert capsys.readouterr().out == f"{says}\n"
+    assert failures == []
+
+
+def test_a_server_that_does_not_look_for_newer_versions(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sc, "ask", lambda _: pytest.fail("asked"))
+    monkeypatch.setattr(updates, "installed_release", lambda: updates.Release(4, 4, "2027-01-04"))
+    sc.release_check({"auth": {}})
+    assert capsys.readouterr().out == (
+        "注意  这台是第 4 版（2027-01-04）。每天查新版本是关着的，请自己留意安全更新\n"
+    )
 
 
 # -- the push gateway -------------------------------------------------------------------

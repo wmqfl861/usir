@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""How a server learns of a newer version (docs/adr/0019-newer-versions.md): the options of
+install.sh, and that release.json, RELEASES.md and the pinned images say the same.
+
+What install.sh writes is read here by the module's own parser, as in test_official.py.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, configure, constants
+from usir_synapse.auth.updates import UpdatesConfig, installed_release, parse_updates_config
+
+REPO = DEPLOY.parents[1]
+SMTP = "mail.example.org"
+OPERATOR = "operator@example.org"
+
+
+def _constant(name: str) -> str:
+    return constants("install.sh", name).split("=", 1)[1]
+
+
+REPOSITORY, BRANCH, RELEASE_FILE = map(_constant, YAML_CONSTANTS)
+RAW = f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}/"
+PAGE = f"https://github.com/{REPOSITORY}/blob/{BRANCH}/"
+
+
+def written(home: Path) -> UpdatesConfig | None:
+    config = yaml.safe_load((home / "config" / "server.yaml").read_text(encoding="utf-8"))
+    (module,) = config["modules"]
+    updates = module["config"]["auth"].get("updates")
+    return None if updates is None else parse_updates_config(updates)
+
+
+def configured(home: Path, *options: str, smtp_host: str = "") -> UpdatesConfig | None:
+    done = configure(home, *options, smtp_host=smtp_host)
+    assert done.returncode == 0, done.stderr
+    return written(home)
+
+
+# -- the options -------------------------------------------------------------------------
+
+
+def test_a_server_looks_for_newer_versions_unless_told_not_to(tmp_path: Path) -> None:
+    looks = UpdatesConfig(RAW + RELEASE_FILE)
+    assert configured(tmp_path) == looks
+    assert configured(tmp_path, "--update-check", "no") is None
+    # The next run keeps it, with nothing given again.
+    assert configured(tmp_path) is None
+    assert configured(tmp_path, "--update-check", "yes") == looks
+
+
+def test_the_operator_is_written_to_when_there_is_a_mail_server(tmp_path: Path) -> None:
+    told = UpdatesConfig(RAW + RELEASE_FILE, OPERATOR)
+    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) == told
+    assert configured(tmp_path, smtp_host=SMTP) == told
+    # An empty value takes the address away.
+    silent = UpdatesConfig(RAW + RELEASE_FILE)
+    assert configured(tmp_path, "--operator-email", "", smtp_host=SMTP) == silent
+    assert configured(tmp_path, smtp_host=SMTP) == silent
+
+
+def test_the_address_goes_with_what_it_needs(tmp_path: Path) -> None:
+    """The module does not start with an address and no mail server: --no-smtp takes both."""
+    silent = UpdatesConfig(RAW + RELEASE_FILE)
+    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) != silent
+    assert configured(tmp_path) == silent
+    assert configured(tmp_path, smtp_host=SMTP) == silent
+
+    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) != silent
+    assert configured(tmp_path, "--update-check", "no", smtp_host=SMTP) is None
+    assert OPERATOR not in (tmp_path / ".env").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("options", "smtp_host", "says"),
+    [
+        (("--update-check", "maybe"), "", "--update-check"),
+        (("--update-check", ""), "", "--update-check"),
+        (("--operator-email", OPERATOR), "", "--smtp-host"),
+        (("--operator-email", OPERATOR, "--update-check", "no"), SMTP, "--update-check"),
+        (("--operator-email", "operator"), SMTP, "--operator-email"),
+        (("--operator-email", f"Operator <{OPERATOR}>"), SMTP, "--operator-email"),
+        (("--operator-email", f'{OPERATOR}"'), SMTP, "--operator-email"),
+        (("--operator-email", f"{OPERATOR}\nurl: x"), SMTP, "--operator-email"),
+    ],
+)
+def test_what_the_options_do_not_take(
+    tmp_path: Path, options: tuple[str, ...], smtp_host: str, says: str
+) -> None:
+    done = configure(tmp_path, *options, smtp_host=smtp_host)
+    assert done.returncode == 2
+    assert says in done.stderr
+    assert not (tmp_path / "config" / "server.yaml").exists()
+
+
+@pytest.mark.parametrize("address", ["a@b", ".@.", "%+-_@-", "a..b.@example..org", "0@0"])
+def test_the_module_takes_every_address_that_the_script_takes(address: str) -> None:
+    """Otherwise the server would not start."""
+    pattern = re.search(
+        r"^email_address\(\) \{ \[\[ \$1 =~ (\S+) \]\]; \}$",
+        (DEPLOY / "install.sh").read_text(encoding="utf-8"),
+        re.M,
+    )
+    assert pattern is not None
+    assert re.search(pattern.group(1), address)
+    assert parse_updates_config({"url": RAW, "email": address}).email == address
+
+
+# -- the release -------------------------------------------------------------------------
+
+
+def test_the_file_a_server_asks_for_is_the_one_it_compares_with() -> None:
+    package = Path(__file__).resolve().parents[2] / "usir_synapse"
+    assert package / "release.json" == REPO / RELEASE_FILE
+
+
+def test_a_component_is_not_upgraded_without_a_new_release() -> None:
+    """The versions in release.json are those of the pinned images. If this fails, an image
+    was changed: write the release down (RELEASES.md says how), so that the operators of
+    other servers hear of it."""
+    compose = (DEPLOY / "compose.yaml").read_text(encoding="utf-8")
+    dockerfile = (DEPLOY / "synapse" / "Dockerfile").read_text(encoding="utf-8")
+    images = [
+        *re.findall(r"^    image: ([^\s$]+)$", compose, re.M),
+        *re.findall(r"^FROM (\S+)$", dockerfile, re.M),
+    ]
+    pinned = {}
+    for image in images:
+        found = re.fullmatch(r"(?:\S+/)?([a-z-]+):v?([0-9.]+)(?:-alpine)?@sha256:\S+", image)
+        assert found is not None, image
+        pinned[found.group(1)] = found.group(2)
+    release = json.loads((REPO / RELEASE_FILE).read_text(encoding="utf-8"))
+    assert release["components"] == pinned
+
+
+def _entries() -> list[tuple[int, str, bool]]:
+    text = (DEPLOY / "RELEASES.md").read_text(encoding="utf-8")
+    headings = re.findall(r"^## (第 .*)$", text, re.M)
+    entries = []
+    for heading in headings:
+        entry = re.fullmatch(r"第 ([0-9]+) 版（([0-9-]{10})(，安全更新)?）", heading)
+        assert entry is not None, heading
+        entries.append((int(entry.group(1)), entry.group(2), entry.group(3) is not None))
+    return entries
+
+
+def test_the_list_of_releases_ends_with_this_one() -> None:
+    entries = _entries()
+    own = installed_release()
+    assert entries[0][:2] == (own.release, own.date)
+    numbers = [number for number, _, _ in entries]
+    assert numbers == list(range(own.release, 0, -1))
+    assert own.security == max((number for number, _, closed in entries if closed), default=0)
+    dates = [date for _, date, _ in entries]
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_the_email_leads_to_what_is_there() -> None:
+    texts = REPO / Path(RELEASE_FILE).parent / "auth" / "texts"
+    links: dict[str, Any] = {}
+    for language in ("zh", "en"):
+        text = (texts / f"update_email.{language}.txt").read_text(encoding="utf-8")
+        links[language] = re.findall(r"https://\S+", text)
+        assert "\ncurl -fsSLO " in text and "\nsudo bash install.sh\n" in text
+    expected = [f"{RAW}server/deploy/install.sh", f"{PAGE}server/deploy/RELEASES.md"]
+    assert links == {"zh": expected, "en": expected}
+    for link in expected:
+        path = link.removeprefix(RAW).removeprefix(PAGE)
+        assert (REPO / path).is_file()

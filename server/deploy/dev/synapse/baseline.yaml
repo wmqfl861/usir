@@ -12,6 +12,7 @@
 # Version 3 (WP1, third phase): copies of other servers' files expire.
 # Version 4 (WP1, fourth phase): one account can be invited into three communities
 # of 30 channels in a row, not into one.
+# Version 5 (WP1, fourth phase): no search index.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -50,6 +51,13 @@ user_directory:
 update_user_directory_from_worker: usir-no-user-directory
 presence:
   enabled: false
+
+# ---- No search on the server ---------------------------------------------------
+# Synapse would copy the words of every message that is not encrypted, and every
+# room's name and topic, into an index of its own. A message that is redacted
+# stays there until it is purged, so an announcement for good (WP2, issue 654).
+# The app searches the archive on the phone.
+enable_search: false
 
 # ---- No public room directory, no link previews --------------------------------
 enable_room_list_search: false

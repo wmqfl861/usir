@@ -27,7 +27,8 @@
                        │              │
                        │              ├──SMTP（STARTTLS 或 TLS）──> 邮件服务商 ──> 用户的邮箱
                        │              ├──HTTPS──> 短信服务商（或部署者的网关）──> 运营商 ──> 用户的手机
-                       │              └──HTTPS──> Google、Apple 公布公钥的地址（JWKS）
+                       │              ├──HTTPS──> Google、Apple 公布公钥的地址（JWKS）
+                       │              └──HTTPS──> GitHub 上最新版本的编号（每天一次，可以关掉）
                        └─ 只在 /auth/ 和 /_usir/public/ 带上真实客户端地址，不转发 /_synapse/admin
 运营者 ──shell──> 服务器上的 usir-admin ──> 一次性后台链接 ──> 浏览器里的后台
 其他 Matrix 服务器 ──联邦──> Synapse（不参与登录）
@@ -41,6 +42,7 @@
 - 备份：`bin/backup` 把数据库的导出和密钥、文件打成一个文件，用 age 加密给 `secrets/backup_recipient`，只有 `secrets/backup_key` 解得开；这把密钥不在备份里，由运营者另外保管。备份存在哪里由运营者决定，那里不可信（攻击者 E）。做备份和恢复的是本机的 root，写到的目录只有 root 写得进去（T46）。
 - 邮件服务商和用户的邮箱：看得到验证码。邮箱本身就是凭据。
 - 短信服务商和运营商：看得到号码和验证码，号码本身就是凭据。服务商按条收费，所以发出去的每一条短信都是运营者的钱。
+- GitHub 上的仓库：安装脚本和代码从那里来，拿到它的人能改掉以后安装和升级的每一台服务器。最新版本的编号放在同一个仓库里，没有多信任谁。GitHub 看得到来问的服务器的地址。
 - 服务器运营者：对这台服务器上账号的控制权完全可信（攻击者 D）。消息内容靠端到端加密，不在本文范围。
 - 其他服务器：不可信。签给它们的应答不能在这里登录。
 
@@ -127,6 +129,7 @@
 | T61 | 数据库的日志里留下个人数据和令牌：PostgreSQL 默认把出错的语句连同里面的值写进日志，也写出冲突的那一行。两个事务同时改同一处这样的错误平时就有，值可以是账号、访问令牌、不加密的频道里的消息。Synapse 记下数据库的错误时也带着冲突的值 | D（无意）、E | 数据库只记错误的种类（`log_min_error_statement=panic`、`log_error_verbosity=terse`），进程被杀掉时也不写出正在跑的语句；Synapse 的日志经过滤器 `RedactDatabaseErrors`，只留下是什么错误、在哪张表。剩下的见 R29 | `tests/deploy/test_deploy_files.py` 的 `test_the_database_logs_no_statements_and_no_values`、`test_synapse_logs_no_values_of_a_database_error`；`tests/common/test_logs.py::test_database_errors_quote_no_values`；`tests/e2e/wp1/two_servers.sh`（装好的服务器上故意出一次错，再看日志） |
 | T62 | 请求的内容留在 Synapse 的日志里：请求不是正确的 JSON 时（App 有错、传到一半断了、有人故意发），Synapse 在警告里写出整个请求，里面可以是消息、登录的令牌和凭证；有人拿邮箱或手机号登录 Synapse 自己的接口时，警告里写着这个邮箱或号码 | D（无意）、E | 日志的过滤器 `RedactContent` 把引用的部分换成 `<content>`，留下是哪个接口、错在第几个字符。哪几条警告会引用，由测试从 Synapse 的源码里找，升级后多出一条测试就失败 | `tests/common/test_logs.py` 的 `test_a_request_that_is_no_json_is_not_written_out`、`test_the_other_warnings_that_quote`、`test_every_warning_of_synapse_that_quotes_is_known`；`tests/deploy/test_deploy_files.py::test_synapse_logs_no_content_of_requests`；`tests/e2e/wp1/two_servers.sh`（向装好的服务器发一个写坏的请求，再看日志） |
 | T63 | 利用 Synapse 自己的漏洞：房间里谁能做什么、事件是谁发的，都由 Synapse 核对，它有漏洞时模块的规则也跟着落空。1.167.0 就有 5 个严重的，别的服务器经联邦能绕过房间的授权规则、伪造本服务器用户的事件和邀请 | H | 版本和镜像的摘要都固定，升级是一次能审查的改动；安全更新出来就升，全部测试和两台服务器上的端到端测试通过后合并（1.167.1，#614）。自建服务器再运行一次 `install.sh` 就升级。剩下的见 R30 | `tests/deploy/test_deploy_files.py` 查部署的镜像和测试用的是同一个版本；每次升级要看的事列在 `docs/status/wp1.md` 的“下一步”第 11 条 |
+| T64 | 让运营者不知道有安全更新，或者看到假的：拦下、改掉服务器每天的那一次查询。从查询里看出是哪台服务器、装的是什么 | B，拿到仓库的人 | 只认 `https`，证书由系统的 CA 核对。只读编号和日期，格式不对、太大、30 秒没有答完的都不认，文件里的文字不显示给任何人，升级的命令和链接写死在软件里。查不到时留着上一次的结果，后台的接口给出最后一次查到是什么时候，自检说查不到。不自动升级，拿到仓库的人只能骗运营者自己来装（R32）。请求不带服务器名、版本和别的信息 | `tests/auth/test_updates.py`（`test_anything_else_is_no_release`、`test_the_request_says_nothing_about_the_server`、`test_without_an_answer_it_waits_and_keeps_the_last_one`、`test_plain_http_is_for_development_servers_only`、`test_the_back_end_needs_a_session`、`test_the_operator_gets_one_email_for_each_security_update`）；`tests/deploy/test_updates.py`；`tests/deploy/test_selfcheck.py::test_whether_there_is_a_newer_version` |
 
 ## 接受的剩余风险
 
@@ -141,7 +144,7 @@
 - R9 放行依赖 Synapse 在每次登录建设备之前调用 `check_login_for_spam`。升级 Synapse 时用集成测试和端到端检查确认。
 - R10 用完全天的短信预算，让所有人当天都收不到短信验证码。每条都要答题、受地址和号码的限额，所以攻击者要很多地址和算力；预算用完时记一条错误日志，运营者可以调高预算、提高手机号的人机验证难度，或暂时要求邀请码。预算是挡住费用欺诈（T25）的最后一道，宁可当天停发也不能让费用失控。
 - R11 Google 和 Apple 对自己账号的认定完全可信：它们能为任何 `sub` 签发令牌，第三方账号被盗就等于 U社 账号被盗，和 R1 的邮箱一样。模块能挡住的是别的应用、别的服务器和用过的令牌（T29、T30）。
-- R12 第三方账号被停用、删除或者撤销对 App 的授权，U社 账号不会跟着变，只是不能再用这种方式登录；Apple 的服务器通知（账号删除、撤销同意）没有接。被回收的 Google 账号不会重复使用 `sub`，所以不会落到别人手里。
+- R12 第三方账号被停用、删除或者撤销对 App 的授权，U社 账号不会跟着变，只是不能再用这种方式登录；Apple 的服务器通知（账号删除、撤销同意）没有接，Apple [只要求韩国的开发者](https://developer.apple.com/news/?id=j9zukcr6)接。被回收的 Google 账号不会重复使用 `sub`，所以不会落到别人手里。反过来，注销 U社 账号以后，Apple 那边对 App 的授权还在：服务器不存 Apple 的令牌，不能替用户撤销，这时 [Apple 要求告诉用户自己去掉](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple)，由 App 和官网的注销页面来说。
 - R13 拿着旧种子的人可以抢在本人之前更换密钥，或者直接完成接管，本人的设备随之登出；更换挽回不了已经被别人抢先接管的账号，这是需求写明的（R04-13），App 在更换密钥的界面说明。他还能拿旧的根密钥到别的服务器上注册出同样的账号 ID，见 WP4 的威胁模型。
 - R14 注销账号时模块删掉它的全部密钥，所以这些公钥以后可以成为本服务器上别的账号更换后的新密钥。要做到这一点得持有私钥，也就是原主人或者偷到私钥的人，换到的账号 ID 也不同，所以不另外记住注销账号的密钥。
 - R15 更换之后 Synapse 的管理接口长时间不可用时，其他设备在补做成功之前仍然在线；这时服务器本身也不能正常使用。
@@ -159,8 +162,9 @@
 - R27 一台设备都没有的账号（刚注册，或者设备全都登出了），两次登录在同一刻到达、都没看到对方的设备时，两台都直接登录，不算接管，谁也看不到另一台；到下一次接管完成，或者其中一台设登录保护口令时才下线。要借它登录的人得收得到验证码，又正好碰上本人登录的那几毫秒；本人故意这样做只影响自己。
 - R28 已经结束的设备极少数时候能多用一会儿：要登出它的时候 Synapse 的管理接口正好不可用，等它恢复以后的下一次清理（每 30 秒）才登出，和 R15 一样。
 - R29 PostgreSQL 有几种错误的第一行本身就带着值，比如把文字当成数字（`invalid input syntax for type bigint: "…"`），两处日志都留着这一行：去掉它，磁盘满了这样的错误就看不到了。Synapse 和模块的语句里数字都由程序给出，不会这样出错；用户给的文字先查过 U+0000 和半个代理对。
-- R30 Synapse 的安全更新发布以后，到每台自建服务器的运营者升级之前，别的服务器能照着公开的修复写出攻击（T63）。官方服务器由我们升级；自建服务器的运营者要自己运行一次 `install.sh`，现在也没有办法通知他们有新版本，这要在正式发布之前定下来。
+- R30 安全更新发布以后，到每台自建服务器的运营者升级之前，别的服务器能照着公开的修复写出攻击（T63）。官方服务器由我们升级。自建服务器每天自己查有没有新版本，告诉运营者（T64），但要由运营者自己运行一次 `install.sh`：不自动升级，因为出错时要有人在场，也不让拿到仓库的人一下子改掉每一台服务器。关掉了检查、连不上 GitHub，或者没有留邮箱又从来不看后台的运营者，还是不知道。
 - R31 证书的私钥泄露以后（备份连同它的密钥落到别人手里，或者服务器被攻破过）换了证书，旧的到期之前还能用：拿着它、又能拦下一些手机的连接的人，能对它们冒充这台服务器，看得到登录令牌、和谁往来、不加密的内容，看不到端到端加密的消息。吊销帮不上忙，App 不查（[ADR 0016](../adr/0016-android-certificate-checks.md) 写了为什么）。Let's Encrypt 的证书现在是 90 天，2027 年 2 月起 64 天，2028 年起 45 天。也可以现在就向它要 45 天的（ACME 的 profile `tlsserver`），没有这样做：只早一年多，而没有人照看的服务器多一种续不了期的可能，因为这个选项在 Caddy 里还是试验性的，Let's Encrypt 也停用过别的 profile。所以跟着它的默认走。
+- R32 拿到 GitHub 仓库的人（偷到能合并的账号）能改掉安装脚本和代码，以后安装和升级的每一台服务器都装上他的；他还能编一个安全更新，催运营者快点来装（T64）。代码和安装脚本都没有签名，运营者能核对的只有仓库的公开历史。固定的组件按摘要下载，换不掉，换了要改仓库。应对是保护好能合并的账号和主干，归集成值守；要再进一步，得用一把放在仓库之外的密钥给每一版签名，由上一版的安装脚本核对，正式发布以前再定。
 
 ## 第二、三阶段补进来的部分
 
