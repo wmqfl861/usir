@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Which servers the app trusts. The core library goes by this too: Android's
+     trust manager checks its certificates (app/rust_builder/,
+     CertificateVerifier.kt). These are Android's defaults, written out: no
+     plain HTTP, and only the certificate authorities of the system, not those
+     that a user or a company has installed. The same in debug builds, so that
+     tests see what users get. See docs/adr/0016. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,58 @@
+# 0016 Android 上由系统校验服务器的证书，Java 那一半自己写，不查吊销
+
+- 状态：提议
+- 日期：2026-12-23
+- 提出方：wp9
+- 影响的工作包：wp1、wp3、wp0
+
+## 背景
+
+核心库用 reqwest 连服务器，reqwest 用 crate `rustls-platform-verifier` 校验证书。Android 的信任库和校验规则只有 Java 代码用得到，所以这个 crate 在 Android 上分两半：Rust 这一半经 JNI 调一个 Java 类 `org.rustls.platformverifier.CertificateVerifier`。在那之前要先把应用的 `Context` 交给它，否则第一次校验时直接崩溃（#74）。
+
+- App 里是 Dart 直接打开 `libusir_ffi.so`，没有 Java 代码经手。通知的后台服务以后不经过 Flutter 也要用核心库。
+- 服务器的证书绝大多数来自 Let's Encrypt：一键安装脚本只向它申请。它从 2025 年起[不再提供 OCSP](https://letsencrypt.org/2024/12/05/ending-ocsp.html)，证书里只写吊销列表（CRL）的地址。
+- crate 的作者给 Java 这一半发布了现成的组件（ADR 0006 的“影响”里原来打算用它）。读了 0.7.1 的源码，有四个问题：
+  1. 它每次都在线查服务器证书有没有被吊销，拿不到吊销列表、证书里又没有 OCSP 地址时，把好的证书当成“已吊销”拒绝。按它的参数在 Java 21 上重做，只写了 CRL 地址而地址连不上的证书、什么地址都没写的证书，都被拒绝，只有写了 OCSP 地址的通过。上游有同样的报告，还没有解决（[#221](https://github.com/rustls/rustls-platform-verifier/issues/221)）。用户的网络连不上 Let's Encrypt 放列表的主机，App 就连不上任何一台 U社 服务器。
+  2. 查吊销用的是明文的 HTTP，为此它还给这些主机在 App 里开了明文的例外。沿途的人看得到手机在查哪一家的哪一份列表。
+  3. 它信任用户自己装进手机的 CA。Android 7 起应用默认不信任它们：装进去的可能是公司的检查设备，也可能是骗用户装的。
+  4. 它没有带 R8 的保留规则，发布包里的类会被改名；它的 Maven 仓库是一个 GitHub 分支，内容可以被换掉。
+
+## 决定
+
+1. **初始化。** Kotlin 先加载核心库，再由 Dart 打开。`org.usir.core.CoreLibrary.load(context)` 加载 `libusir_ffi.so`，再经 JNI 调 `core/usir-platform` 的 `setUp`，把应用的 `Context` 交给 `rustls-platform-verifier`，一个进程只做一次。插件 `app/rust_builder/` 在 Flutter 引擎启动、Dart 代码运行之前调用它；不经过 Flutter 使用核心库的原生代码自己先调用它。
+2. **没有初始化时** `UsirApp::open` 和自检返回错误，不崩溃。只对 Android 有效，别的平台没有这一步。
+3. **Java 那一半自己写**，在 `app/rust_builder/android/src/main/kotlin/org/rustls/platformverifier/`，不用现成的组件，也没有抄它的代码。照 crate 要的名字、签名和状态码：
+   - 解析证书链，解析不了就拒绝；
+   - 服务器的证书过期或者还没生效就拒绝；
+   - 证书写了用途、其中没有“服务器”就拒绝；
+   - 其余的交给系统给这个应用的信任管理器（`X509TrustManagerExtensions`），它不认就拒绝。
+
+   都通过之后，由 rustls 核对证书里的名字是不是要连的服务器。拒绝的原因写进日志，只有种类，没有证书的内容。
+4. **信任哪些 CA** 写在 App 的网络安全配置里（`app/android/app/src/main/res/` 的 `xml-v26/` 和 `xml/network_security_config.xml`）：只信任系统自带的，不信任用户装的。调试包也一样，这样测试看到的就是用户用到的。只在 Android 7 上另外多认一份，就是 Let's Encrypt 的根证书 ISRG Root X1，随 App 带着：系统从 7.1.1 起[才有它](https://letsencrypt.org/docs/certificate-compatibility)，而 App 最低支持 7.0，没有它就连不上用安装脚本装的任何一台服务器。
+5. **不查吊销**，服务器随握手附上的 OCSP 回答也不看。
+6. **发布包**：保留规则随插件走（`consumer-rules.pro`）。`app/android/check_release.sh` 在 mobile-build 里核对两个发布包都有 `INTERNET` 权限、JNI 要用的类和成员，以及核心库的 `setUp` 函数。少了哪一样，编译照样成功，装上以后才连不上。
+
+## 理由
+
+- **为什么不查吊销。** 在线查吊销防不住中间人：能冒充服务器的人就在路上，把查询也拦下就行，而查不到时只能放行，否则 CA 的主机一出故障、一被屏蔽，App 就全断了。服务器随握手附上的回答也一样，冒充的人不附就是了；Let's Encrypt 现在也没有这种回答。Android 自己的网络库默认同样不查，浏览器改用随更新下发的列表。查一次还要多一次往返，并且让沿途的人看到。
+- **为什么用系统的信任库，不自带一整份根证书。** 系统的信任库随系统更新，CA 出了事由它撤掉；自带的只能等用户升级 App，而官网下载的安装包升级得最慢。iOS 上用的也是系统的。Android 7 上多带的那一份，后来的系统本来就信任它。
+- **为什么不改用上游的组件再补救。** 吊销检查和信任库在它里面都没有开关。自己写的约 130 行，和 App 一起从源码编译，不多一个依赖。
+- **为什么不在第一次校验证书时才初始化。** 初始化要 `Context`，那一刻在 Rust 的工作线程里，拿不到。
+
+### 剩下的风险
+
+- 服务器的私钥泄露、证书被吊销以后，拿着私钥又能拦下连接的人，在证书到期之前仍然能冒充那台服务器。Let's Encrypt 的证书是 90 天；所有公开的证书最长 200 天，2027 年 3 月 15 日起签发的 100 天，2029 年 3 月 15 日起 47 天（[CA/B 论坛的时间表](https://www.digicert.com/faq/tls-ssl-certificate-validity)）。冒充的人拿到的和攻破那台服务器的一样：登录令牌、往来的关系和不加密的内容，看不到端到端加密的内容。运营者发现私钥泄露，除了换证书，还要让所有设备重新登录、换掉服务器的密钥（`bin/logout-all`、`install.sh --new-secrets`）。
+- 信任库的新旧取决于手机。不再更新的手机上，出了事的 CA 仍然被信任，新的 CA 则不认识。Let's Encrypt 默认的证书链现在都接到 ISRG Root X1，哪天不再接到它，旧手机就连不上，到时要在 App 里补上新的根证书。
+
+## 影响
+
+- WP1：App 只连证书由公开的 CA 签发、名字对得上、连同中间证书一起送出的服务器。安装脚本的 `--tls internal` 和自建的 CA，App 一律连不上，在手机上装了那个 CA 也不行。
+- WP3：升级 matrix-sdk 或 reqwest 带来新的 `rustls-platform-verifier` 时，`usir-platform` 的测试会失败。先对照它的 `src/verification/android.rs` 和 `src/android.rs`，再改测试和 Kotlin 里的版本号：
+  - 类名 `org.rustls.platformverifier.CertificateVerifier` 和 `VerificationResult`；
+  - 方法 `verifyCertificateChain` 的参数和返回值，结果的两个字段 `code` 和 `message`；
+  - 状态码的含义，以及哪几种一定要带 `message`（0.7.1 是 3 和 4）；
+  - 状态码是 0 之后，服务器的名字仍然由它核对；
+  - `init_with_env` 仍然只要 `Context`。
+- WP9：通知的后台服务在用核心库之前先调 `CoreLibrary.load`。
+- 用自己的 CA 解开 HTTPS 来检查的公司或学校网络里，App 连不上，和别的 Android 应用一样。
+- iOS 不受影响：`rustls-platform-verifier` 直接调系统的 Security 框架，不用初始化。

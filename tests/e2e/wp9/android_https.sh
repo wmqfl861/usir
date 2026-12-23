@@ -13,8 +13,8 @@
 # checks that no server with a bad certificate got a request. At the end the
 # authorities are gone again; adbd stays root.
 #
-# Needs Flutter, openssl, python3 and an emulator of Android 14 or later whose
-# system image allows `adb root` (google_apis, not google_apis_playstore).
+# Needs Flutter, openssl, python3 and an emulator whose system image allows
+# `adb root` (google_apis, not google_apis_playstore).
 
 set -euo pipefail
 
@@ -39,9 +39,14 @@ on_device() { "$adb" -s "$serial" shell sh -s -- "$@"; }
 cleanup() {
   if [ -n "$user_file" ]; then
     on_device "$user_file" <<'SCRIPT' || true
-for zygote in $(pidof zygote zygote64); do
-  nsenter --mount=/proc/$zygote/ns/mnt -- /bin/umount /apex/com.android.conscrypt/cacerts 2>/dev/null
-done
+module=/apex/com.android.conscrypt/cacerts
+if [ -d "$module" ]; then
+  for zygote in $(pidof zygote zygote64); do
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/umount "$module"
+  done
+else
+  umount /system/etc/security/cacerts
+fi 2>/dev/null
 rm -rf /data/local/tmp/usir-https "/data/misc/user/0/cacerts-added/$1"
 SCRIPT
   fi
@@ -70,21 +75,28 @@ user_file="$(openssl x509 -in "$work/user_ca.pem" -noout -subject_hash_old).0"
 "$adb" -s "$serial" push "$work/system_ca.pem" "$work/user_ca.pem" /data/local/tmp/usir-https/ >/dev/null
 on_device "$system_file" "$user_file" <<'SCRIPT'
 set -e
-# Android 14 and later read the system's authorities from this module. Nothing
-# can write to it, and each process sees it through a mount namespace. Apps
-# get theirs from zygote, so that is where a copy with ours in it goes on top.
-module=/apex/com.android.conscrypt/cacerts
 cd /data/local/tmp/usir-https
-cp -R "$module" cacerts
+module=/apex/com.android.conscrypt/cacerts
+system=/system/etc/security/cacerts
+[ ! -d "$module" ] || system="$module"
+cp -R "$system" cacerts
 cp system_ca.pem "cacerts/$1"
 chown -R root:root cacerts
 chmod 755 cacerts
 chmod 644 cacerts/*
 chcon -R u:object_r:system_file:s0 cacerts
-for zygote in $(pidof zygote zygote64); do
-  nsenter --mount=/proc/$zygote/ns/mnt -- /bin/mount --bind "$PWD/cacerts" "$module"
-  nsenter --mount=/proc/$zygote/ns/mnt -- /bin/ls "$module/$1" >/dev/null
-done
+# The copy with our authority goes on top of the real directory, which nothing
+# can write to.
+if [ "$system" = "$module" ]; then
+  # Android 14 and later: each process sees the module through a mount
+  # namespace, and apps get theirs from zygote.
+  for zygote in $(pidof zygote zygote64); do
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/mount -o bind "$PWD/cacerts" "$module"
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/ls "$module/$1" >/dev/null
+  done
+else
+  mount -o bind "$PWD/cacerts" "$system"
+fi
 
 # Where the settings of Android put an authority that the user installs.
 installed=/data/misc/user/0/cacerts-added

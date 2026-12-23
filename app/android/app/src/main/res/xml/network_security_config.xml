@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Which servers the app trusts. The core library goes by this too: Android's
-     trust manager checks its certificates (app/rust_builder/,
-     CertificateVerifier.kt). These are Android's defaults, written out: no
-     plain HTTP, and only the certificate authorities of the system, not those
-     that a user or a company has installed. The same in debug builds, so that
-     tests see what users get. See docs/adr/0016. -->
+<!-- Which servers the app trusts on Android 7. Later versions read
+     ../xml-v26/network_security_config.xml, which says more. The difference is
+     the root certificate of Let's Encrypt, from which nearly every server has
+     its certificate: Android knows it since 7.1.1 only. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
         </trust-anchors>
     </base-config>
 </network-security-config>
