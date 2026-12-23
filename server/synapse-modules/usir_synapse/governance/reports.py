@@ -68,7 +68,6 @@ from usir_synapse.governance.admin import (
     check_version,
     invalid,
     note_in,
-    query_of,
 )
 from usir_synapse.governance.blocked_communities import (
     CHANNEL_MARKER,
@@ -924,12 +923,12 @@ class ReportsApi:
             router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        state, origin = query_of(call, "state"), query_of(call, "origin")
+        state, origin = call.query("state"), call.query("origin")
         if state is not None and state not in STATES:
             raise invalid("state")
         if origin is not None and origin not in ORIGINS:
             raise invalid("origin")
-        cursor = query_of(call, "cursor")
+        cursor = call.query("cursor")
         after = decode_cursor(cursor) if cursor is not None else None
         rows = await self._reports.store.page(state, origin, after, PAGE_SIZE + 1)
         body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}

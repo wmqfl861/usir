@@ -40,14 +40,6 @@ def actor(call: Call) -> str:
     return call.admin.actor
 
 
-def query_of(call: Call, name: str) -> str | None:
-    """A query parameter; 400 when it is not UTF-8."""
-    try:
-        return call.query(name)
-    except UnicodeDecodeError:
-        raise invalid(name) from None
-
-
 def check_version(body: dict[str, Any]) -> None:
     if "v" not in body:
         raise SynapseError(400, "v is missing", Codes.MISSING_PARAM)

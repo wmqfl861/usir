@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.5.1
+  version: 0.5.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -90,6 +90,7 @@ paths:
                       The m.room.create event of the space in federation format, exactly
                       as stored, with hashes and signatures (Synapse's get_pdu_json).
                     additionalProperties: true
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_DIRECTORY_NOT_LISTED]
@@ -140,6 +141,7 @@ paths:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
   /_usir/public/v1/reports/{report_id}/pickup:
@@ -189,6 +191,7 @@ paths:
                   report: {$ref: '#/components/schemas/HandedOverReport'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_PICKUP_TOKEN_INVALID]
 components:
