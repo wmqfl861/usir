@@ -3,10 +3,17 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_backup.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 /// A phone that has everything, and remembers what the app asked it for.
 class FakeSystem implements SystemServices {
+  /// [core] is the mock core library on this phone, which keeps the files
+  /// that the app reads and writes; without it there are none.
+  FakeSystem([MockUsirApp? core]) : files = core?.phone.files ?? {};
+
   /// Whether anything opens web pages.
   bool hasBrowser = true;
 
@@ -19,6 +26,29 @@ class FakeSystem implements SystemServices {
   /// What hiding the screen waits for, if anything.
   Completer<void>? holdHide;
 
+  /// The files in the app's cache, by path.
+  final Map<String, MockBackup> files;
+
+  /// The files that the user has elsewhere, by name: on a computer for
+  /// example.
+  final Map<String, MockBackup> kept = {};
+
+  /// How large those of them are that are not small, in bytes.
+  final Map<String, int> sizes = {};
+
+  /// What the user does in the next dialog for files: they take the file of
+  /// this name among [kept], or close the dialog when there is none. By
+  /// default they take the one that they kept last.
+  String? choice;
+
+  /// Whether the user closes the dialog instead of keeping a file.
+  bool closesDialog = false;
+
+  /// What the next functions about files fail with.
+  UsirError? fileError;
+
+  int _newFiles = 0;
+
   @override
   Future<bool> openInBrowser(String url) async {
     if (hasBrowser) opened.add(url);
@@ -29,6 +59,42 @@ class FakeSystem implements SystemServices {
   Future<void> hideScreen({required bool hide}) async {
     await holdHide?.future;
     screenHidden = hide;
+  }
+
+  @override
+  Future<String> newFile() async => '/cache/${++_newFiles}';
+
+  @override
+  Future<void> deleteFile(String path) async => files.remove(path);
+
+  @override
+  Future<String?> pickFile({required String to, int? limit}) async {
+    _throwFileError();
+    final name = choice ?? kept.keys.lastOrNull;
+    final file = kept[name];
+    if (file == null) return null;
+    if (limit != null && (sizes[name] ?? 0) > limit) {
+      throw const UsirError(
+        kind: ErrorKind.invalidInput,
+        code: SystemErrorCodes.fileTooLarge,
+        message: 'the file is too large (fake system)',
+      );
+    }
+    files[to] = file;
+    return name;
+  }
+
+  @override
+  Future<bool> keepFile(String path, {required String name}) async {
+    _throwFileError();
+    if (closesDialog) return false;
+    kept[name] = files[path]!;
+    return true;
+  }
+
+  void _throwFileError() {
+    final error = fileError;
+    if (error != null) throw error;
   }
 }
 

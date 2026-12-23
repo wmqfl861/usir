@@ -593,6 +593,30 @@ fn failed_key_backup_uploads_delete_nothing() {
     assert_eq!(server.key_backup(user, None).unwrap().count, 1);
 }
 
+/// A device whose upload the server refused while another version was the
+/// current one uploads nothing any more, and the end of a key rotation says
+/// so with `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`; it goes ahead once the device
+/// takes the keys again.
+#[test]
+fn stopped_key_backup_uploads_go_on_after_a_recovery() {
+    let (harness, alice, _bob, room) = room_with_two();
+    let (server, user) = (harness.server(), &alice.user_id);
+    let key = enable_backup(&alice);
+    let passing = server.add_key_backup(user).unwrap();
+    send(&alice, &room, "while another version is current");
+    sync(&alice);
+    server.delete_key_backup(user, &passing).unwrap();
+    let finish = || block_on(alice.crypto.finish_key_rotation(&key));
+    let stopped = finish().unwrap_err();
+    assert_eq!(
+        (stopped.kind, stopped.code.as_str()),
+        (ErrorKind::Conflict, matrix_codes::BACKUP_UPLOAD_STOPPED)
+    );
+    block_on(alice.crypto.recover(&key)).unwrap();
+    assert_eq!(finish().unwrap(), OldKeyBackups::Missing);
+    assert_eq!(server.key_backup(user, None).unwrap().count, 1);
+}
+
 /// The room keys a restore imports count as backed up in the version they
 /// came from: the end of a key rotation that follows has none of them to
 /// upload, so an upload that would fail is not even tried.

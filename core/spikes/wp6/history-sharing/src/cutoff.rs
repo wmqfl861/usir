@@ -176,10 +176,10 @@ impl Phone {
     }
 
     /// Whether it holds the session of `event`, without counting the
-    /// session as seen used: the key export reads the event raw.
+    /// session as seen used: this reads the event raw.
     async fn holds_key_of(&self, room: &RoomId, event: &EventId) -> bool {
         self.client
-            .export_room_keys(room, std::slice::from_ref(event))
+            .message_keys(room, std::slice::from_ref(event), &|_| true)
             .await
             .is_ok()
     }

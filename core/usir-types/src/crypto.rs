@@ -49,20 +49,28 @@
 //! step 4, with [`CryptoGateway::create_default_recovery_key`] when nothing
 //! opens with the new secret.
 //!
+//! A backup file (C7 `backup.md`) takes the account's keys along with
+//! [`CryptoGateway::export_private_keys`] and
+//! [`CryptoGateway::export_room_keys`]. WP4 finds out who wrote a file before
+//! it hands anything in it to [`CryptoGateway::import_private_keys`] or
+//! [`CryptoGateway::import_room_keys`].
+//!
 //! Still to add by WP3 for WP4: verification states of devices and
-//! identities (verifying refuses while a rotation pauses the device), room
-//! key import and export, and events when an identity changes.
+//! identities (verifying refuses while a rotation pauses the device), and
+//! events when an identity changes.
 
 use std::fmt;
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
+use serde_json::Value as Json;
 use zeroize::Zeroizing;
 
 use crate::canonical_json;
 use crate::error::ErrorKind;
 use crate::ids::string_id;
 use crate::key_rotation::KEY_ROTATION_SECRET;
-use crate::matrix::codes;
+use crate::matrix::{RoomEvent, codes};
 use crate::{EventId, Result, RoomId, SecretBytes, UserId, UsirError};
 
 string_id!(
@@ -318,30 +326,61 @@ pub struct PeerCrossSigning {
     pub verified: bool,
 }
 
-/// One Megolm session of a room, exported for a report: one
-/// `MegolmEvidence` of C3 (`contracts/http/client-governance.yaml`).
-#[derive(Clone, PartialEq, Eq)]
-pub struct RoomKeyExport {
-    /// The session's ID, which is its Ed25519 public key in unpadded base64.
-    pub session_id: String,
-    /// The events this session encrypted, in the order the caller gave.
-    pub event_ids: Vec<EventId>,
-    /// The session exported at the message index of the earliest of
-    /// `event_ids`: 165 bytes in the Megolm session export format (version
-    /// byte 1, the index as a 4-byte big-endian integer, the 128-byte
-    /// ratchet, the session's 32-byte Ed25519 public key). It decrypts
-    /// those events and the later messages of the session, never earlier
-    /// ones. Secret: never logged, also not by `Debug`.
-    pub session_key: Vec<u8>,
+/// The key of one encrypted message, for a report (ADR 0003): one entry of
+/// `events` in `MegolmEvidence` of C3
+/// (`contracts/http/client-governance.yaml`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageKey {
+    /// The encrypted event.
+    pub event_id: EventId,
+    /// The 32 bytes that C3 calls `message_key`: HMAC-SHA-256, with a key of
+    /// 32 zero bytes, over the Megolm ratchet at the event's message index.
+    /// It decrypts this message and no other. Never log it.
+    pub key: SecretBytes,
 }
 
-impl fmt::Debug for RoomKeyExport {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RoomKeyExport")
-            .field("session_id", &self.session_id)
-            .field("event_ids", &self.event_ids)
-            .finish_non_exhaustive()
-    }
+/// The account's private keys that a device holds, for a backup file (the
+/// `secrets.json` of C7 `backup.md`) or for the account's next phone. Every
+/// value is the text that secret storage holds for it, standard base64.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrivateKeys {
+    /// The private cross-signing keys, all three or none.
+    pub cross_signing: Option<CrossSigningKeys>,
+    /// The key of a key backup.
+    pub key_backup: Option<KeyBackupKey>,
+}
+
+/// The three private cross-signing keys of an account, as secret storage
+/// holds them. Never log them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrossSigningKeys {
+    /// `m.cross_signing.master`.
+    pub master: SecretBytes,
+    /// `m.cross_signing.self_signing`.
+    pub self_signing: SecretBytes,
+    /// `m.cross_signing.user_signing`.
+    pub user_signing: SecretBytes,
+}
+
+/// The key that decrypts the room keys in one version of the account's key
+/// backup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyBackupKey {
+    /// The version, as the server names it.
+    pub version: String,
+    /// `m.megolm_backup.v1`, as secret storage holds it. Never log it.
+    pub key: SecretBytes,
+}
+
+/// What [`CryptoGateway::import_room_keys`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoomKeysImported {
+    /// The room keys this device did not have, or had only from a later
+    /// message on.
+    pub taken: u64,
+    /// Those it cannot read: not written as a room key, or of an algorithm
+    /// it does not know.
+    pub unreadable: u64,
 }
 
 /// Cross-signing of the logged-in account and of others.
@@ -373,27 +412,127 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("held_master_key"))
     }
 
+    /// The master key of the last identity of the account whose three private
+    /// keys this device held: after setting up or resetting cross-signing,
+    /// [`Self::recover`] and [`Self::import_private_keys`] the new one. `None`
+    /// only when it has held none since the login. Makes no request.
+    ///
+    /// Unlike [`Self::held_master_key`] and [`Self::own_cross_signing`] it
+    /// does not follow the server: it stays the same when the server shows
+    /// another identity, for which this device drops its private keys. So this
+    /// is the one to compare with when the server could be lying.
+    async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        Err(UsirError::unsupported("last_held_master_key"))
+    }
+
     /// The cross-signing identity of `user`. For an account that shares an
     /// encrypted room with this device, the one it last saw, which the
     /// server announces changes of in a sync; for others, asked of the
     /// server. [`Self::fetch_peer_cross_signing`] always asks.
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning>;
 
-    /// Exports the Megolm sessions that encrypted `events` in `room`, for a
-    /// report (ADR 0003): one [`RoomKeyExport`] per session, at the message
-    /// index of its earliest event. Reads each event's session and index
-    /// from the server's copy of the encrypted event.
+    /// The key of each of `events` in `room`, in their order, for a report
+    /// (ADR 0003). Each decrypts its own message alone, neither an earlier
+    /// nor a later one of the same Megolm session.
     ///
-    /// The exports come in the order of each session's earliest event in
-    /// `events`; `event_ids` keep the order of `events`. All or nothing:
-    /// fails with `NotFound` when the server does not show an event or this
-    /// device does not know its session, with `InvalidInput` when an event
-    /// is not encrypted with Megolm (`m.megolm.v1.aes-sha2`), and with
-    /// [`crate::matrix::codes::ROOM_KEY_INDEX_UNAVAILABLE`] when this device
-    /// knows a session only from a later index than its earliest event's.
-    async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
-        let _ = (room, events);
+    /// The session and the message index are only in the server's copy of the
+    /// encrypted event, and a server that wants to read a message nobody
+    /// reported can answer with that one. So this device decrypts the very
+    /// copy it reads them from and gives the key only when `is_shown` says
+    /// that this is the message the user chose. The caller compares the
+    /// sender, the type and the content with the message it has stored and
+    /// shows; not the `encryption`, which can change in between.
+    ///
+    /// All or nothing: fails with `NotFound` when the server does not show an
+    /// event or this device does not know its session, with `InvalidInput`
+    /// when an event is not encrypted with Megolm (`m.megolm.v1.aes-sha2`),
+    /// with [`crate::matrix::codes::ROOM_KEY_INDEX_UNAVAILABLE`] when this
+    /// device knows the session only from a later message on, and with
+    /// `Conflict` [`crate::matrix::codes::EVENT_NOT_AS_SHOWN`] when an event
+    /// is another one than the user chose, or cannot be decrypted at all.
+    async fn message_keys(
+        &self,
+        room: &RoomId,
+        events: &[EventId],
+        is_shown: &(dyn for<'e> Fn(&'e RoomEvent) -> bool + Send + Sync),
+    ) -> Result<Vec<MessageKey>> {
+        let _ = (room, events, is_shown);
+        Err(UsirError::unsupported("message_keys"))
+    }
+
+    /// The account's private keys that this device holds: the cross-signing
+    /// keys while it holds all three of the identity it last saw (as
+    /// [`Self::held_master_key`]), and the key of the key backup it uploads
+    /// to. Makes no request.
+    ///
+    /// Fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] while a key
+    /// rotation pauses this device: these would be keys that are about to
+    /// go. Finish the rotation first.
+    async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        Err(UsirError::unsupported("export_private_keys"))
+    }
+
+    /// Takes the account's private keys from a backup file or from the
+    /// account's other phone, when the caller has found that the account
+    /// itself wrote them (C7 `backup.md`, "先认出是谁写的"). It finds that by
+    /// what it has recorded itself, not by [`Self::own_cross_signing`] or
+    /// [`Self::held_master_key`], which follow what the server shows.
+    ///
+    /// The cross-signing keys must be the account's current ones on the
+    /// server, all three. A device that has held those of an identity before
+    /// takes no others from here, whatever the server shows: a server could
+    /// show an identity from before a reset again, and the own old file has
+    /// its private keys. So after a reset on another phone this one first
+    /// gets the new keys with [`Self::recover`], and then takes the file.
+    ///
+    /// This device then takes them just as [`Self::recover`] takes those from
+    /// secret storage: with a look at the server first, without the trust in
+    /// other devices that this device alone noted, and signing itself. Keys
+    /// without cross-signing keys need a device that holds the current ones
+    /// already.
+    ///
+    /// Of the backup key only the key itself counts, and only when it is the
+    /// one of the server's current key backup version. Answers
+    /// [`RecoveryOutcome::Complete`] when this device holds the key of that
+    /// version afterwards, be it from `keys` or from before.
+    ///
+    /// Fails, and changes nothing, with `Conflict`
+    /// [`codes::CROSS_SIGNING_MISMATCH`] for the keys of another identity,
+    /// with `Conflict` [`codes::CROSS_SIGNING_KEYS_MISSING`] when neither
+    /// `keys` nor this device has the current ones, and with `Unavailable`
+    /// [`codes::KEY_ROTATION_UNDER_WAY`] while a key rotation pauses this
+    /// device. That does not cover the private keys that this device drops,
+    /// here as after any sync, when the server shows another identity than
+    /// theirs. Can be run again.
+    async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        let _ = keys;
+        Err(UsirError::unsupported("import_private_keys"))
+    }
+
+    /// Every room key this device has, each from the earliest message on that
+    /// it decrypts: the `ExportedSessionData` of the Matrix specification
+    /// ("Key exports"), without the encryption that a file of them has there.
+    /// In no particular order. Never log one.
+    ///
+    /// Room keys that come while the stream is read are left out.
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
         Err(UsirError::unsupported("export_room_keys"))
+    }
+
+    /// Takes `room_keys`, each as [`Self::export_room_keys`] writes them:
+    /// those this device does not have, or has only from a later message on.
+    /// What it cannot read is left out and counted, and so is a room key
+    /// under the ID of another session, which would keep the real one out. A
+    /// caller with many hands them over in parts. Can be run again.
+    ///
+    /// Nobody vouches for where they come from: messages they decrypt have no
+    /// `sender_master_key` ([`crate::matrix::EventEncryption::Decrypted`]),
+    /// and a history invite does not hand them over until this device sees
+    /// them used (ADR 0009). They count as not backed up, so this device
+    /// uploads them to its key backup after its next syncs.
+    async fn import_room_keys(&self, room_keys: Vec<Json>) -> Result<RoomKeysImported> {
+        let _ = room_keys;
+        Err(UsirError::unsupported("import_room_keys"))
     }
 
     /// The current cross-signing identity of `user`, always asked of the
@@ -483,19 +622,18 @@ pub trait CryptoGateway: Send + Sync {
     /// opens none of the keys; `Conflict` [`codes::RECOVERY_INCOMPLETE`]
     /// when the key it opens lacks a cross-signing key; and `Conflict`
     /// [`codes::CROSS_SIGNING_MISMATCH`] when the stored keys are not the
-    /// account's current ones on the server, which then changes nothing on
-    /// this device. An unreadable backup key only leaves the key backup
-    /// out.
+    /// account's current ones on the server, or are those of an identity that
+    /// this device held before the one it held last: the account has replaced
+    /// that one, and a server that shows it again, with the secret storage of
+    /// that time, would undo the reset. That changes nothing on this device.
+    /// An unreadable backup key only leaves the key backup out.
     ///
     /// When the key backup version it restores is another than the one
     /// this device backed up to, every room key of this device counts as
     /// not backed up there, so that [`Self::finish_key_rotation`] waits for
     /// them; an upload round under way ends first, as its answer would
-    /// count room keys as backed up again. A device that was uploading to
-    /// an earlier version stops once the server refuses that version. When
-    /// that happens in this call (it had room keys to upload), it uploads to
-    /// the restored version from then on; otherwise once the client is
-    /// opened again or this runs again ([`codes::BACKUP_UPLOAD_STOPPED`]).
+    /// count room keys as backed up again. From then on this device uploads
+    /// to the restored version.
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let _ = secret;
         Err(UsirError::unsupported("recover"))

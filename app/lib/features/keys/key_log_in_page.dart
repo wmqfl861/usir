@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 import '../account/l10n/account_localizations.dart';
 import '../account/login_draft.dart';
 import '../common/common.dart';
+import 'key_file_log_in_page.dart';
 import 'key_texts.dart';
 import 'l10n/keys_localizations.dart';
 import 'mnemonic_field.dart';
@@ -68,6 +70,14 @@ class _KeyLogInPageState extends State<KeyLogInPage> {
                 onPressed: auth.checkMnemonic(text: _words.text).problem == null
                     ? _go
                     : null,
+              ),
+              UsirButton(
+                key: const Key('keys.logInWithFile'),
+                label: texts.keysFileInstead,
+                rank: ButtonRank.plain,
+                onPressed: busy
+                    ? null
+                    : () => openPage<void>(context, const KeyFileLogInPage()),
               ),
             ],
             children: [

@@ -5,6 +5,19 @@
 
 ## 做到哪一步
 
+备份文件用的密钥，举报只交一条消息的密钥（PR #603，#519）。
+
+- 接口（C2，`core/usir-types/src/crypto.rs`）：`export_private_keys` 给出本机持有的交叉签名的三把私钥和密钥备份的密钥，写法和密钥存储里一样；`import_private_keys` 收下它们，走 `recover` 的后半段：先向服务器问账号现在的身份，三把公钥都对得上才动手，清掉以前的信任，再写进本机、给本机签名。备份密钥只在它就是服务器现在那个版本的密钥时才要，而且要有三把私钥（一起带来的，或者本机本来就有）。更换密钥停着的时候两个都不做。`export_room_keys` 一把一把给出本机的全部房间密钥（Matrix 规范“Key exports”的 `ExportedSessionData`），`import_room_keys` 收下一批，答收下几把、读不出几把。从文件来的房间密钥没有人担保是谁发的，算没有备份过（接着传进密钥备份），带历史的邀请不交出去。文件是谁写的由 WP4 先认，见 C7 `backup.md`。
+- `message_keys(room, events, is_shown)` 取代原来的 `export_room_keys(room, events)`：每条被举报的消息一把 32 字节的密钥，只打得开那一条（ADR 0003 的第 3 种做法）。整个会话的导出和棘轮不出 `core/usir-matrix/src/room_keys.rs`。
+- 安全评审之后改的（前四处都是评审用本地 Synapse 加一个说谎的网关重现过的，最后一处是写这些测试时发现的）：
+  - 重置过加密身份的手机，不再收回换掉的那一套：不诚实的服务器把旧的身份再拿出来，配上用户自己的旧备份文件或者那时的密钥存储，原来手机会退回去，拿着旧私钥的人就读得到之后的消息。本机记下持有过的身份（`core/usir-matrix/src/held.rs`），`last_held_master_key` 把最后一个交给 WP4 认备份文件。见 [ADR 0010](../adr/0010-secret-storage-account-data.md) 第 18 条。
+  - 举报时服务器拿另一条消息来回答，原来换得走那一条的密钥。现在先解开服务器的同一份回答，调用方说就是界面上显示的那条（`is_shown`）才交，否则答新的错误码 `USIR_MATRIX_EVENT_NOT_AS_SHOWN`。
+  - 没有东西要上传的手机拿到新版本的备份密钥以后，SDK 还往旧版本传，被拒一次就停到重开 App 为止。现在换版本时先让 SDK 停下旧的（`disable_backup`），`recover` 也一样。
+  - 房间密钥要写在自己的会话编号下面（编号就是会话的公钥）。原来别的密钥写在真会话的编号下面也收，真的那把以后就进不来了。加密存储在存的时候核对，文件、密钥备份和历史密钥包都管。
+  - 登录以后客户端留在给它的地址。SDK 默认换到登录回答里写的地址，那个地址没有人核对过，也可以不是 HTTPS。
+- 测试：一致性测试假实现和本地 Synapse 都跑，新增 `private_keys_go_to_another_phone`、`private_keys_need_the_accounts_identity`、`backup_keys_need_the_current_key_backup`、`room_keys_go_to_another_phone`、`imported_room_keys_are_backed_up_but_not_handed_over`（`core/usir-testkit/src/matrix/conformance/backup_file.rs`）；`reported_messages_open_with_their_own_keys` 和 `reported_messages_need_a_session_known_from_there` 取代原来的 `room_key_exports` 两个，在 Synapse 上用密钥去验服务器存的那份密文。单元测试 `message_keys_match_the_test_vectors` 对照和服务器共用的 `contracts/testvectors/report/megolm-evidence.json`。评审之后又加了 `replaced_identities_do_not_come_back`、`backup_files_bring_no_other_identity`（`conformance/replaced_identity.rs`）和 `room_keys_go_to_the_key_backup_taken_last`，两边都跑；只在真服务器上跑的 `swapped_messages_give_no_key`、`a_rotation_does_not_end_once_the_upload_has_stopped`；`core/usir-matrix/tests/requests.rs` 的 `logins_stay_at_the_given_address`。这几处故意改回去，对应的测试都失败。
+- `export_room_keys` 现在一次读出全部房间密钥，再一把一把交出去：matrix-sdk 的加密存储没有分页的读法，只能按房间取，而房间 ID 存成了哈希，列不出有哪些房间。实测每把占 4.2 KB 内存，2 万把 85 MB（开发机，调试版，读 6.4 秒）；20 万把要 840 MB，手机多半撑不住。改成按房间分段读要自己记下有密钥的房间，方法的样子不变，记在下一步里。
+
 存档的登记表、导出和导入（PR #624，WP4 的备份文件用），和 #522 的评审意见。
 
 - 接口（C2，`core/usir-types/src/archive.rs`）：`RECORD_KINDS` 和 `SETTING_KINDS` 登记每种记录和设置，写明随不随备份文件走，没有登记的写不进去；`export(after, limit)` 按 C7 `backup.md` 的顺序一批一批给出要带走的行，从任何一行都能接着往下取，那一行已经没有了也行；`import(rows)` 一批一个事务，只补没有的，跳过不该在备份里的并计数。各模块的记录和会话的 `data` 怎样并进去由各模块决定，不经这个方法。
@@ -137,12 +150,12 @@ matrix-sdk 升到 0.20.1（安全修复）。
 ## 下一步
 
 1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）；Linux 的 SecretStore。
-2. C2 里房间密钥、交叉签名私钥和备份密钥的导出和导入（WP4 的备份文件在等，也给换手机的验证用）；导入走 `recover` 的同一段：三个公钥都对得上才改，先清掉以前的信任。
-3. 举报时每条消息只交一把密钥（#519）；核对过的建房信息（WP6）；`RoomEvent` 带上状态事件换掉的那一条（WP6）。
-4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-5. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
-6. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
-7. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+2. 核对过的建房信息，`RoomEvent` 带上状态事件换掉的那一条（WP6）。
+   `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
+6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 
@@ -157,7 +170,6 @@ matrix-sdk 升到 0.20.1（安全修复）。
 - 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
 - 社群规则里的创建者以账号自己的服务器报告的 `m.room.create` 为准。客户端和服务器之间的接口不给事件的哈希，客户端没法按房间版本 12 的规则用房间 ID 核对它（ADR 0008 的“影响”）。
 - RUSTSEC-2026-0502（#6）：0B 定在 2027-01-31 复查。
-- Android 上的 rustls-platform-verifier（#74），和 WP9 一起做。
 
 ## 正在等什么
 
