@@ -101,6 +101,16 @@ http://{$USIR_DOMAIN} {
 	import port443
 	import tls_{$USIR_TLS}
 
+	# Every rule below looks at a path as Caddy resolves it: %2F is a /, and .. takes
+	# back what is before it. Synapse looks at it as it was sent. A sender could write
+	# such a .. where Synapse takes any text, in the number of a transaction, and get
+	# past all of them. Nothing that we or other servers ask for has one.
+	@dots vars_regexp {path} (^|/)\.\.(/|$)
+	handle @dots {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+
 	# Federation goes to port 443. The proxy says so itself rather than passing
 	# the request on to Synapse: while Synapse starts or restarts that would be a
 	# 502, and a Synapse that has just started keeps such a failure for an hour

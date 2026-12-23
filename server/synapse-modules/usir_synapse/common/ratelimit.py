@@ -3,8 +3,9 @@
 
 Counted in memory only (``StateStore``), never logged and never written to the
 database. An IPv6 address counts by its /64 prefix, because one subscriber usually
-gets a whole /64. The address is not kept as such: buckets are keyed by a keyed hash
-that changes with every process start.
+gets a whole /64, and with the other addresses of its /48 (``SHARES_OF_A_48``). The
+address is not kept as such: buckets are keyed by a keyed hash that changes with every
+process start.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.common.errors import retry_after_header
 from usir_synapse.common.state import StateStore
+
+#: What all addresses of an IPv6 /48 get together, in limits of a single /64. Tunnel
+#: brokers and hosting companies hand out a whole /48, which has 65536 of them: counting
+#: only each would be no limit. Not fewer, because a mobile network gives every phone a
+#: /64 of its own, and thousands of phones can come out of one /48.
+SHARES_OF_A_48 = 16
 
 
 @dataclass(frozen=True)
@@ -74,22 +81,22 @@ class AddressRateLimiter:
         self._clock_ms = clock_ms
         self._secret = secrets.token_bytes(32)
 
-    def _bucket(self, name: str, address: str) -> str:
-        digest = hashlib.blake2b(address_key(address), key=self._secret, digest_size=16)
-        return f"ratelimit:{name}:{digest.hexdigest()}"
-
-    async def check(self, name: str, address: str, limit: Limit, cost: int = 1) -> None:
+    async def check(self, name: str, address: str, limit: Limit) -> None:
         """Count one action of kind ``name`` from ``address``; raise when over ``limit``."""
+        counted = address_key(address)
+        await self._take(name, counted, limit, 1)
+        # Only then the /48: an address over its own limit uses nothing up for the others.
+        if counted.startswith(b"6:"):
+            await self._take(name, b"48:" + counted[2:8], limit, SHARES_OF_A_48)
+
+    async def _take(self, name: str, counted: bytes, limit: Limit, shares: int) -> None:
+        digest = hashlib.blake2b(counted, key=self._secret, digest_size=16)
         wait_ms = await self._store.take(
-            self._bucket(name, address),
-            rate_per_s=limit.per_second,
-            burst=limit.burst,
-            cost=cost,
+            f"ratelimit:{name}:{digest.hexdigest()}",
+            rate_per_s=limit.per_second * shares,
+            burst=limit.burst * shares,
+            cost=1,
             now_ms=self._clock_ms(),
         )
         if wait_ms:
             raise RateLimitedError(wait_ms)
-
-    async def reset(self, name: str, address: str) -> None:
-        """Forget the count of ``name`` for ``address``, e.g. after a successful login."""
-        await self._store.delete(self._bucket(name, address))
