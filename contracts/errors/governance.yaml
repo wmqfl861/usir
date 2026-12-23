@@ -15,7 +15,7 @@ errors:
     doc: 取件口令不对、已用过或已过期
   - code: USIR_GOVERNANCE_TARGET_INVALID
     http: 400
-    doc: 举报的对象不存在或不能举报：社群不存在，或者房间不是举报人与对方两个人的私聊
+    doc: 举报的对象不存在或不能举报：社群不存在，或者那个房间不是私聊、举报人和对方不曾同在里面、对方也没有邀请过举报人
   - code: USIR_GOVERNANCE_EVIDENCE_INVALID
     http: 400
     doc: 证据的格式不对：消息的密钥不是约定的格式，引用的房间不属于举报的对象，或者引用了举报人自己发的消息

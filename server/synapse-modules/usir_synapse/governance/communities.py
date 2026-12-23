@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Closing a community created on this server (admin-governance.yaml, ``closeCommunity``).
 
-``POST /communities/{space_id}/closure`` fires ``hooks.close_community``: WP2's
-reconciler marks the community dissolved, has the directory delist it, stops
-rebuilding it, removes the members and deletes the rooms. It cannot be undone. Which
-rooms are this server's communities comes from ``ctx.rooms`` (WP2's classifier
-answers for the spaces its reconciler keeps). A space this server knows that was
-created by an account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can
-only be blocked here. Anything else, a channel, a private chat or a room this server
-does not know, is ``USIR_COMMUNITY_NOT_FOUND``. The closure goes to the governance log.
+``POST /communities/{space_id}/closure`` fires ``hooks.close_community`` and answers once
+the community is marked dissolved. WP2's reconciler does the rest in the background: has
+the directory delist it, takes the right to write in its channels from everyone, removes
+the members and stops rebuilding it; the channels are deleted minutes later, the space
+some days later. It cannot be undone. Which rooms are this server's communities comes from
+``ctx.rooms`` (WP2's classifier answers for the spaces its reconciler keeps, so for a
+closed one until everybody is out). A space this server knows that was created by an
+account of another server answers ``USIR_GOVERNANCE_NOT_LOCAL``: it can only be blocked
+here. Anything else, a channel, a private chat or a room this server does not know, is
+``USIR_COMMUNITY_NOT_FOUND``. The closure goes to the governance log.
 """
 
 from __future__ import annotations

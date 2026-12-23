@@ -50,6 +50,16 @@ def server_of(user_id: str) -> str:
     return user_id.split(":", 1)[1] if ":" in user_id else ""
 
 
+def localpart_of(user_id: str) -> str:
+    return user_id.split(":", 1)[0].removeprefix("@")
+
+
+async def creator_of(api: ModuleApi, room_id: str) -> str | None:
+    """Who created the room; None while nobody from here is in it."""
+    create = (await api.get_room_state(room_id, [(CREATE, "")])).get((CREATE, ""))
+    return None if create is None else str(create.sender)
+
+
 class ServerGuard:
     def __init__(self, api: ModuleApi, policy: ServerPolicy, tasks: Tasks) -> None:
         self._api = api
@@ -90,9 +100,8 @@ class ServerGuard:
         return await self.user_may_invite(event.sender, event.state_key, event.room_id)
 
     async def _creator_server(self, room_id: str) -> str | None:
-        state = await self._api.get_room_state(room_id, [(CREATE, "")])
-        create = state.get((CREATE, ""))
-        return server_of(create.sender) if create is not None else None
+        creator = await creator_of(self._api, room_id)
+        return None if creator is None else server_of(creator)
 
     async def user_may_join_room(self, user_id: str, room_id: str, is_invited: bool) -> Any:
         creator = await self._creator_server(room_id)
