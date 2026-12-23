@@ -4,8 +4,9 @@
 //!
 //! [`SqlArchive`] implements [`usir_types::Archive`]: conversations,
 //! messages, windows of a timeline, unread counts, settings, the records of
-//! the modules, and the changes of every commit. Its tables have the names
-//! of their module in front, and each module brings its own upgrade scripts.
+//! the modules, the changes of every commit, and the export and import of a
+//! backup. Its tables have the names of their module in front, and each
+//! module brings its own upgrade scripts.
 //! The key comes only through [`usir_types::SecretStore`]. See
 //! `docs/adr/0014-local-archive.md` for the choices behind it.
 //!
@@ -14,8 +15,8 @@
 //! SQLCipher. The SDK's own databases are plain SQLite files whose contents
 //! the SDK encrypts itself.
 //!
-//! Still to add: encrypted attachments, drafts, export and import for
-//! backups, opening an archive read-only, and the size statistics.
+//! Still to add: encrypted attachments, drafts, opening an archive
+//! read-only, and the size statistics.
 
 mod archive;
 mod connection;
