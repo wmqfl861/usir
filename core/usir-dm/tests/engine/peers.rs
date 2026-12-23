@@ -302,7 +302,7 @@ fn what_the_user_confirmed_just_now_counts_at_once() {
             assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
             world.call(async move {
                 confirmed.await;
-                engine.accept(&chat).await.unwrap();
+                engine.accept(&chat, false).await.unwrap();
             });
         } else {
             let user = bob.user.clone();

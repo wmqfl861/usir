@@ -10,12 +10,14 @@
 //! handshake, when the answering side has the offering side's candidates the
 //! network hands both sides the ends of a [`loopback_pair`], after the time
 //! the path takes ([`FakeP2pConfig`]) and on the path the route between the
-//! two devices allows ([`FakeRoute`]).
+//! two devices allows ([`FakeRoute`]). A device can be without a relay
+//! ([`FakeP2p::set_relay`]); then it has no channel when either side asks for
+//! relays only.
 //!
 //! Each connector reads its signaling in a background task: on the tokio
 //! runtime, or wherever [`FakeP2p::with_spawner`] says.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -100,6 +102,8 @@ struct NetworkShared {
 struct NetworkState {
     config: FakeP2pConfig,
     routes: HashMap<(DeviceTarget, DeviceTarget), FakeRoute>,
+    /// The devices whose server has no relay.
+    without_relay: HashSet<DeviceTarget>,
     sessions: HashMap<SessionId, Session>,
 }
 
@@ -135,6 +139,7 @@ impl FakeP2p {
                 state: Mutex::new(NetworkState {
                     config: FakeP2pConfig::default(),
                     routes: HashMap::new(),
+                    without_relay: HashSet::new(),
                     sessions: HashMap::new(),
                 }),
                 clock,
@@ -175,6 +180,20 @@ impl FakeP2p {
         state.routes.insert((b.clone(), a.clone()), route);
     }
 
+    /// Whether the server of `device` has a relay for it. It has until set.
+    pub fn set_relay(&self, device: &DeviceTarget, has: bool) {
+        let without = &mut lock(&self.shared.state).without_relay;
+        if has {
+            without.remove(device);
+        } else {
+            without.insert(device.clone());
+        }
+    }
+
+    fn has_relay(&self, device: &DeviceTarget) -> bool {
+        !lock(&self.shared.state).without_relay.contains(device)
+    }
+
     /// The link of the channel of `session`, once both sides were paired:
     /// to break it, delay it or read its counters.
     pub fn link(&self, session: &SessionId) -> Option<LoopbackLink> {
@@ -183,11 +202,23 @@ impl FakeP2p {
 
     /// The links of the channels that `device` has or had an end of.
     pub fn links_of(&self, device: &DeviceTarget) -> Vec<LoopbackLink> {
+        self.links_with(&[device])
+    }
+
+    /// The links of the channels that there are or were between two devices.
+    pub fn links_between(&self, a: &DeviceTarget, b: &DeviceTarget) -> Vec<LoopbackLink> {
+        self.links_with(&[a, b])
+    }
+
+    fn links_with(&self, devices: &[&DeviceTarget]) -> Vec<LoopbackLink> {
         let state = lock(&self.shared.state);
-        let has_end = |side: &Option<Arc<AttemptShared>>| side.as_ref().is_some_and(|side| side.me == *device);
+        let has_end = |session: &Session, device: &DeviceTarget| {
+            let mut sides = [&session.offerer, &session.answerer].into_iter().flatten();
+            sides.any(|side| side.me == *device)
+        };
         let sessions = state.sessions.values();
         sessions
-            .filter(|session| has_end(&session.offerer) || has_end(&session.answerer))
+            .filter(|session| devices.iter().all(|device| has_end(session, device)))
             .filter_map(|session| session.link.clone())
             .collect()
     }
@@ -236,10 +267,17 @@ impl FakeP2p {
             .copied()
             .unwrap_or(FakeRoute::Open);
         let relay_only = offerer.relay_only() || answerer.relay_only();
+        // One relay is enough unless both sides use nothing else.
+        let relay = [&offerer, &answerer].map(|side| !state.without_relay.contains(&side.me));
+        let relayed = if relay_only {
+            relay == [true; 2]
+        } else {
+            relay != [false; 2]
+        };
         let kind = match (route, relay_only) {
-            (FakeRoute::Blocked, _) => None,
-            (FakeRoute::RelayOnly, _) | (FakeRoute::Open, true) => Some(ConnectionKind::Relayed),
             (FakeRoute::Open, false) => Some(ConnectionKind::Direct),
+            (FakeRoute::RelayOnly, _) | (FakeRoute::Open, true) if relayed => Some(ConnectionKind::Relayed),
+            _ => None,
         };
         let Some(kind) = kind else {
             let due = now.saturating_add(state.config.blocked_time);
@@ -327,10 +365,15 @@ impl ConnectorInner {
         match (&incoming.signal.body, attempt.role) {
             (SignalBody::Answer(answer), Role::Offerer) => match attempt.on_answer(answer.relay_only) {
                 AnswerOutcome::Accepted => {
+                    let relay = self.network.has_relay(&self.me);
+                    if attempt.relay_only() && !relay {
+                        // Only the peer asked for relays.
+                        return attempt.end(no_relay(), ByeReason::FAILED).await;
+                    }
                     // Only now, with the peer's consent, the candidates.
                     let body = SignalBody::Candidates(Candidates {
                         session_id: attempt.session_id.clone(),
-                        candidates: fake_candidates(attempt.relay_only()),
+                        candidates: fake_candidates(attempt.relay_only(), relay),
                         end: true,
                     });
                     if let Err(err) = attempt.send(body).await {
@@ -414,12 +457,15 @@ impl ConnectorInner {
     }
 }
 
-fn fake_candidates(relay_only: bool) -> Vec<String> {
-    if relay_only {
-        vec![FAKE_RELAY_CANDIDATE.to_owned()]
-    } else {
-        vec![FAKE_HOST_CANDIDATE.to_owned(), FAKE_RELAY_CANDIDATE.to_owned()]
-    }
+/// The candidates of a device that has a `relay` or not.
+fn fake_candidates(relay_only: bool, relay: bool) -> Vec<String> {
+    let host = (!relay_only).then_some(FAKE_HOST_CANDIDATE);
+    let relay = relay.then_some(FAKE_RELAY_CANDIDATE);
+    host.into_iter().chain(relay).map(str::to_owned).collect()
+}
+
+fn no_relay() -> UsirError {
+    UsirError::new(ErrorKind::Network, codes::CONNECT_FAILED, "no relay is available")
 }
 
 fn unreachable(peer: &DeviceTarget) -> UsirError {
@@ -434,6 +480,9 @@ fn unreachable(peer: &DeviceTarget) -> UsirError {
 impl Connector for FakeConnector {
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn ConnectAttempt>> {
         let inner = &self.inner;
+        if request.relay_only && !inner.network.has_relay(&inner.me) {
+            return Err(no_relay());
+        }
         let shared = &inner.network.shared;
         let session_id = SessionId::generate(shared.clock.now(), &*shared.rng);
         let nonce = HandshakeNonce::generate(&*shared.rng);
@@ -488,6 +537,12 @@ impl Connector for FakeConnector {
             master_key.clone(),
             relay_only,
         );
+        let relay = inner.network.has_relay(&inner.me);
+        if relay_only && !relay {
+            inner.forget(&description.session_id);
+            attempt.end(no_relay(), ByeReason::FAILED).await;
+            return Err(no_relay());
+        }
         let shared = &inner.network.shared;
         let answer = SignalBody::Answer(SessionDescription {
             session_id: description.session_id.clone(),
@@ -497,7 +552,7 @@ impl Connector for FakeConnector {
         });
         let candidates = SignalBody::Candidates(Candidates {
             session_id: description.session_id.clone(),
-            candidates: fake_candidates(relay_only),
+            candidates: fake_candidates(relay_only, relay),
             end: true,
         });
         for body in [answer, candidates] {
@@ -701,6 +756,25 @@ impl AttemptShared {
         self.changed.notify_waiters();
     }
 
+    /// Fails the attempt and tells the peer, unless it is over.
+    async fn end(&self, err: UsirError, reason: ByeReason) {
+        let now = self.clock.now();
+        let failed = {
+            let mut state = self.lock();
+            state.settle(now);
+            state.fail(err)
+        };
+        self.changed.notify_waiters();
+        if failed {
+            let body = SignalBody::Bye(Bye {
+                session_id: self.session_id.clone(),
+                reason,
+            });
+            // Best effort: the peer's attempt times out anyway.
+            let _ = self.send(body).await;
+        }
+    }
+
     /// Waits until the attempt changed, or until `wake` on the clock.
     async fn wait(&self, changed: Pin<&mut Notified<'_>>, wake: Timestamp) {
         let sleep = self.clock.sleep(wake.saturating_duration_since(self.clock.now()));
@@ -757,21 +831,7 @@ impl ConnectAttempt for AttemptShared {
     }
 
     async fn cancel(&self, reason: ByeReason) {
-        let now = self.clock.now();
-        let cancelled = {
-            let mut state = self.lock();
-            state.settle(now);
-            state.fail(cancelled())
-        };
-        self.changed.notify_waiters();
-        if cancelled {
-            let body = SignalBody::Bye(Bye {
-                session_id: self.session_id.clone(),
-                reason,
-            });
-            // Best effort: the peer's attempt times out anyway.
-            let _ = self.send(body).await;
-        }
+        self.end(cancelled(), reason).await;
     }
 
     fn timings(&self) -> ConnectTimings {

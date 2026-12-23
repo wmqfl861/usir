@@ -25,6 +25,7 @@ use super::incoming::{Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote};
 use super::messages::{Defaults, Later, Phones, Stranger};
 use super::peers::Known;
+use super::progress::Follower;
 use super::rooms::Leaving;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, ChatChange, ChatSettings, ChatView, Deps, Job, Reply};
@@ -150,6 +151,8 @@ pub(super) struct Core {
     pub block_watchers: Vec<mpsc::UnboundedSender<Vec<Block>>>,
     /// The chats as the watchers know them.
     pub shown: BTreeMap<ConversationId, ChatView>,
+    /// Who follows the messages of which chat.
+    pub followers: Vec<Follower>,
     pub connections: BTreeMap<ConversationId, Connection>,
     /// How many attempts to set up a channel there were.
     pub attempts: u64,
@@ -203,6 +206,7 @@ impl Core {
             chat_watchers: Vec::new(),
             block_watchers: Vec::new(),
             shown: BTreeMap::new(),
+            followers: Vec::new(),
             record_keys: 0,
         }
     }
@@ -367,6 +371,7 @@ impl Core {
             }
             Err(error) => self.stop_accepting(error),
         }
+        self.show_progress();
         for answer in std::mem::take(&mut self.answers) {
             // Nobody waits any more when the caller gave up.
             match answer {
@@ -416,6 +421,7 @@ impl Core {
             settings: ChatSettings {
                 never_server: chat.never_server,
                 never_server_on: chat.policy.never_server,
+                hide_ip: chat.hide_ip,
                 hide_ip_on: chat.policy.hide_ip,
                 peer_never_server: chat.peer_policy.as_ref().map(|policy| policy.never_server),
             },
@@ -752,7 +758,8 @@ impl Core {
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
             (task, Failed::GivenUp) if stays_owed(task) => {
-                self.tasks.once_more(task.clone(), now.saturating_add(ONCE_MORE));
+                self.tasks
+                    .once_more(task.clone(), error.clone(), now.saturating_add(ONCE_MORE));
             }
             (_, Failed::Again | Failed::GivenUp) => {}
         }

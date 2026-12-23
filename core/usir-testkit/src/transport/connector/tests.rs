@@ -210,6 +210,57 @@ async fn the_offering_side_sends_candidates_only_after_the_answer() {
     );
 }
 
+/// As the real connector does (`usir-p2p`, `webrtc/tests.rs`).
+#[tokio::test]
+async fn relays_only_needs_a_relay_on_both_sides() {
+    let mut s = setup();
+    let (alice, bob) = (s.alice.device.clone(), s.bob.device.clone());
+    s.p2p.set_relay(&alice, false);
+    let refused = error_of(s.alice.connector.connect(request(&bob, true)).await);
+    assert_eq!(refused.code, codes::CONNECT_FAILED);
+    assert_eq!(signal_log(&s), [], "no offer goes out");
+
+    // Only the peer asks for relays, in its answer. Alice gives up without
+    // a candidate that would show where she is.
+    let (offering, answering) = connect(&mut s, false, true).await;
+    let failed = error_of(soon(offering.connected()).await);
+    assert_eq!(failed.code, codes::CONNECT_FAILED);
+    let left = error_of(soon(answering.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    assert!(left.message.contains("failed"), "{}", left.message);
+    let by_alice = |record: &SentRecord| record.from == alice;
+    let of_alice = s.signaling.sent().into_iter().filter(by_alice);
+    let types: Vec<_> = of_alice.map(|record| record.signal.event_type()).collect();
+    assert_eq!(types, [event_types::OFFER, event_types::BYE]);
+
+    // The one who answers has none: it says so with a bye.
+    s.p2p.set_relay(&alice, true);
+    s.p2p.set_relay(&bob, false);
+    let offering = s.alice.connector.connect(request(&bob, true)).await.unwrap();
+    let offer = s.bob.next_offer().await;
+    let signed_by = fake_master_key(&offer.sender);
+    let refused = error_of(s.bob.connector.accept(&offer, &signed_by, false).await);
+    assert_eq!(refused.code, codes::CONNECT_FAILED);
+    assert_eq!(error_of(soon(offering.connected()).await).code, codes::PEER_LEFT);
+}
+
+#[tokio::test]
+async fn one_relay_is_enough_unless_both_hide() {
+    for (without, kind) in [(1, Some(ConnectionKind::Relayed)), (2, None)] {
+        let mut s = setup();
+        let devices = [s.alice.device.clone(), s.bob.device.clone()];
+        s.p2p.set_route(&devices[0], &devices[1], FakeRoute::RelayOnly);
+        for device in &devices[..without] {
+            s.p2p.set_relay(device, false);
+        }
+        let (offering, answering) = connect(&mut s, false, false).await;
+        for side in [offering, answering] {
+            let channel = soon(side.connected()).await.ok();
+            assert_eq!(channel.map(|channel| channel.connection_kind()), kind, "{without}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_offer_without_an_answer_times_out_when_it_expires() {
     let mut s = setup();

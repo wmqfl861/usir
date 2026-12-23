@@ -199,6 +199,7 @@ impl App {
             lifecycle: lifecycle.clone(),
             signaling,
             connector: Arc::new(connector),
+            has_relay: Arc::new(|| true),
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
         })
@@ -326,7 +327,7 @@ async fn start_chat(alice: &App, bob: &App) -> ConversationId {
         view.state == ChatState::Incoming && note == Some("It is Alice")
     };
     bob.until(&chat, "the request", asked).await;
-    bob.engine.accept(&chat).await.expect("accept");
+    bob.engine.accept(&chat, false).await.expect("accept");
     for app in [alice, bob] {
         let ready = |view: &ChatView| view.state == ChatState::Active && view.settings.peer_never_server == Some(false);
         app.until(&chat, "the other side's settings", ready).await;

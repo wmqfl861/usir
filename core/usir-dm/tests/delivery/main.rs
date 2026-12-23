@@ -188,13 +188,7 @@ fn check(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: &[Op])
     check_world(never, channel, skew, seed, ops).map(|_| ())
 }
 
-fn check_world(
-    never: [bool; 2],
-    channel: bool,
-    skew: [i64; 2],
-    seed: u64,
-    ops: &[Op],
-) -> Result<World, TestCaseError> {
+fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: &[Op]) -> Result<World, TestCaseError> {
     let mut world = World::new(never, skew, seed);
     for op in ops {
         world.run(op);

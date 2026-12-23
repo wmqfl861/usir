@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! How far the messages of this side are, for the app: on their way, or what
+//! they wait for. The [`Delivery`] of a chat knows where each message is, and
+//! the engine what keeps those that are still on this phone.
+
+use std::collections::BTreeSet;
+
+use futures::channel::mpsc;
+use usir_types::{ConversationId, MessageId, UsirError};
+
+#[cfg(doc)]
+use super::Engine;
+use super::calls::peer_blocked;
+use super::messages::peer_never_server;
+use super::state::Core;
+use super::tasks::{Task, Trouble};
+use crate::chat::{Chat, ChatState, Standing};
+#[cfg(doc)]
+use crate::delivery::Delivery;
+use crate::delivery::{OutgoingState, Path};
+
+/// A message of this side that the peer's phone has not confirmed
+/// ([`Engine::progress`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageProgress {
+    /// The message.
+    pub id: MessageId,
+    /// How far it is.
+    pub progress: Progress,
+    /// The ways it went so far. It may have been lost on them.
+    pub paths: BTreeSet<Path>,
+}
+
+/// How far a message is that the peer's phone has not confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// It goes now or in a moment.
+    Leaving,
+    /// It waits on this phone, and goes by itself once what it waits for is
+    /// there.
+    Waits(WaitsFor),
+    /// The peer's phone cannot be reached now, this side keeps its messages
+    /// off the server and the peer does not. The user decides whether this
+    /// one goes through the server ([`Engine::answer_server_question`]). It
+    /// waits meanwhile, and goes without the server when the peer comes
+    /// first.
+    AsksForServer,
+    /// It left this phone.
+    Sent,
+    /// The server deleted it before the peer's phone fetched it. It goes
+    /// again by itself once the peer is back.
+    NotReceived,
+    /// It does not go as things are: the chat is not active, the user blocked
+    /// the peer, or the server refuses it. When it is the server,
+    /// [`Engine::send_now`] tries again.
+    Failed(UsirError),
+}
+
+/// What a message waits for on this phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitsFor {
+    /// The network, or an answer of the user's own server.
+    Network,
+    /// The peer's phone: this side keeps its messages off the server, and
+    /// the user made no exception for this one.
+    MyChoice,
+    /// The peer's phone: the peer keeps its messages off the server. The user
+    /// cannot make an exception from that.
+    PeerChoice,
+    /// The peer's phone: both do.
+    BothChoices,
+    /// The peer's phone, which has not told whether the peer keeps messages
+    /// off the server.
+    PeerChoiceUnknown,
+    /// The identity of the peer to be certain. The user has to deal with an
+    /// alert of the chat first, or it takes a moment.
+    PeerIdentity,
+}
+
+/// Somebody who follows the messages of a chat.
+pub(super) struct Follower {
+    chat: ConversationId,
+    to: mpsc::UnboundedSender<Vec<MessageProgress>>,
+    /// What it heard last.
+    last: Vec<MessageProgress>,
+}
+
+impl Core {
+    /// Tells `to` how far the messages of a chat are, now and after every
+    /// change. Lets go of it when there is no such chat.
+    pub fn follow(&mut self, chat: ConversationId, to: mpsc::UnboundedSender<Vec<MessageProgress>>) {
+        let last = self.progress(&chat);
+        if self.chats.contains_key(&chat) && to.unbounded_send(last.clone()).is_ok() {
+            self.followers.push(Follower { chat, to, last });
+        }
+    }
+
+    /// Tells what changed, once the archive has everything.
+    pub fn show_progress(&mut self) {
+        if !self.is_saved() {
+            return;
+        }
+        let mut followers = std::mem::take(&mut self.followers);
+        followers.retain_mut(|follower| {
+            if follower.to.is_closed() || !self.chats.contains_key(&follower.chat) {
+                return false;
+            }
+            let now = self.progress(&follower.chat);
+            if now != follower.last {
+                // Nobody listens any more when that fails.
+                let _ = follower.to.unbounded_send(now.clone());
+                follower.last = now;
+            }
+            true
+        });
+        self.followers = followers;
+    }
+
+    /// How far the messages of a chat are that the peer's phone has not
+    /// confirmed, in the order in which they were written.
+    fn progress(&self, id: &ConversationId) -> Vec<MessageProgress> {
+        let (Some(chat), Some(line)) = (self.chats.get(id), self.lines.get(id)) else {
+            return Vec::new();
+        };
+        let messages = line.unconfirmed().map(|message| MessageProgress {
+            progress: match message.status.state {
+                OutgoingState::Pending => self.on_this_phone(chat, message.exception),
+                OutgoingState::Sent | OutgoingState::Delivered => Progress::Sent,
+                OutgoingState::NotReceived => Progress::NotReceived,
+            },
+            id: message.id,
+            paths: message.status.paths,
+        });
+        messages.collect()
+    }
+
+    /// What keeps a message on this phone. `exception` is what the user said
+    /// to whether it may go through the server.
+    fn on_this_phone(&self, chat: &Chat, exception: Option<bool>) -> Progress {
+        let id = chat.id();
+        if self.blocks.contains_key(&chat.peer) {
+            return Progress::Failed(peer_blocked());
+        }
+        if let Err(error) = chat.require(ChatState::Active) {
+            return Progress::Failed(error);
+        }
+        if chat.standing != Standing::Proceed {
+            return Progress::Waits(WaitsFor::PeerIdentity);
+        }
+        if !self.network.is_online() {
+            return Progress::Waits(WaitsFor::Network);
+        }
+        if self.defaults_due || self.waits_for_channel(&id) {
+            return Progress::Leaving;
+        }
+        let no_phone = match self.phones_of(chat) {
+            None => return self.gets_on(&Task::FindPhones(chat.peer.clone())),
+            // The next one tells it.
+            Some(phones) => phones.devices.is_empty(),
+        };
+        let peer_never = peer_never_server(chat).filter(|_| !no_phone);
+        match (chat.policy.never_server, peer_never, exception) {
+            (_, None, _) => Progress::Waits(WaitsFor::PeerChoiceUnknown),
+            (true, Some(true), _) => Progress::Waits(WaitsFor::BothChoices),
+            (false, Some(true), _) => Progress::Waits(WaitsFor::PeerChoice),
+            (true, Some(false), None) => Progress::AsksForServer,
+            (true, Some(false), Some(false)) => Progress::Waits(WaitsFor::MyChoice),
+            (true, Some(false), Some(true)) | (false, Some(false), _) => self.gets_on(&Task::Post(id)),
+        }
+    }
+
+    /// How a message gets on that waits for `task`.
+    fn gets_on(&self, task: &Task) -> Progress {
+        match self.tasks.trouble(task) {
+            None => Progress::Leaving,
+            Some(Trouble::NoAnswer) => Progress::Waits(WaitsFor::Network),
+            Some(Trouble::GivenUp(error)) => Progress::Failed(error.clone()),
+        }
+    }
+}

@@ -19,14 +19,17 @@ use serde_json::{Map, Value};
 use usir_types::archive::Mutation;
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
-use usir_types::{ConversationId, DeviceKey, EventId, MasterKey, MessageId, Result, RoomId, Timestamp, UserId};
+use usir_types::{
+    ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::calls::peer_blocked;
 use super::incoming::surplus;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use super::{HIDE_IP, NEVER_SERVER};
-use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher};
+use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
+use crate::codes;
 use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
 use crate::events::{POLICY, Policy, PolicyMessage, RECEIPT, clock_after};
 use crate::frame::Body;
@@ -532,11 +535,7 @@ impl Core {
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
     ) -> Result<MessageId> {
-        let chat = self.chat(id)?;
-        chat.require(ChatState::Active)?;
-        if self.blocks.contains_key(&chat.peer) {
-            return Err(peer_blocked());
-        }
+        self.may_send(id)?;
         let content = Value::Object(content);
         check_encryptable(MSG, &content)?;
         let Value::Object(content) = content else {
@@ -559,6 +558,64 @@ impl Core {
         self.send_frames(id, step.actions);
         self.show(&BTreeSet::from([Kept::Chat(id.clone())]));
         Ok(message)
+    }
+
+    /// Whether the user can send something in a chat.
+    fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
+        let chat = self.chat(id)?;
+        chat.require(ChatState::Active)?;
+        if self.blocks.contains_key(&chat.peer) {
+            return Err(peer_blocked());
+        }
+        Ok(chat)
+    }
+
+    /// Whether the peer's phone still has to confirm a message. Fails when it
+    /// is none of this side's.
+    async fn is_under_way(&self, id: &ConversationId, message: &MessageId) -> Result<bool> {
+        self.chat(id)?;
+        let mut unconfirmed = self.lines.get(id).into_iter().flat_map(Delivery::unconfirmed);
+        if unconfirmed.any(|sent| sent.id == *message) {
+            return Ok(true);
+        }
+        let key = Delivery::outgoing_key(id, message);
+        match self.deps.archive.record(RECORD_MODULE, &key).await? {
+            Some(_) => Ok(false),
+            None => Err(UsirError::not_found("no such message of this account")),
+        }
+    }
+
+    /// The user says whether a message may go through the server although
+    /// this side keeps its messages off it.
+    pub async fn answer_server_question(
+        &mut self,
+        id: &ConversationId,
+        message: &MessageId,
+        allow: bool,
+    ) -> Result<()> {
+        if !self.is_under_way(id, message).await? {
+            return Ok(());
+        }
+        // An exception widens this side's limits, not the peer's.
+        if allow && peer_never_server(self.may_send(id)?) == Some(true) {
+            return Err(wrong_state());
+        }
+        self.deliver(id, |line, _| line.set_exception(message, allow));
+        Ok(())
+    }
+
+    /// The user wants a message to go now that did not.
+    pub async fn send_now(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
+        if !self.is_under_way(id, message).await? {
+            return Ok(());
+        }
+        let (peer, now) = (self.may_send(id)?.peer.clone(), self.now());
+        for task in [Task::FindPhones(peer), Task::Post(id.clone())] {
+            if !self.tasks.is_running(&task) {
+                self.tasks.start_over(&task, now);
+            }
+        }
+        Ok(())
     }
 
     /// The user has seen the messages of a chat.
@@ -1000,11 +1057,29 @@ impl Core {
 
     // --- The settings of this side -----------------------------------------
 
-    /// Sets the choice of one chat; `None` follows the default.
+    /// Sets the choice of one chat for "never through the server"; `None`
+    /// follows the default.
     pub fn set_never_server(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
+        self.choose(id, |chat| chat.never_server = choice)
+    }
+
+    /// The same for "hide IP".
+    pub fn set_hide_ip(&mut self, id: &ConversationId, choice: Option<bool>) -> Result<()> {
+        self.chat(id)?;
+        if choice == Some(true) && !(self.deps.has_relay)() {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::NO_RELAY,
+                "the server of the account has no relay",
+            ));
+        }
+        self.choose(id, |chat| chat.hide_ip = choice)
+    }
+
+    fn choose(&mut self, id: &ConversationId, choice: impl FnOnce(&mut Chat)) -> Result<()> {
         self.chat(id)?;
         if let Some(chat) = self.chats.get_mut(id) {
-            chat.never_server = choice;
+            choice(chat);
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
         self.apply_settings(id);
@@ -1043,7 +1118,7 @@ impl Core {
             return;
         };
         let never_server = chat.never_server.unwrap_or(defaults.never_server);
-        let hide_ip = defaults.hide_ip;
+        let hide_ip = chat.hide_ip.unwrap_or(defaults.hide_ip);
         if (chat.policy.never_server, chat.policy.hide_ip) != (never_server, hide_ip) {
             chat.policy = Policy {
                 never_server,

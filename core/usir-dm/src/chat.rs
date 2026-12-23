@@ -257,6 +257,9 @@ pub(crate) struct Chat {
     /// the default of all chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_server: Option<bool>,
+    /// The same for "hide IP".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_ip: Option<bool>,
     /// The delivery settings of this side, by its own choices and the
     /// defaults.
     pub policy: Policy,
@@ -319,6 +322,7 @@ impl Chat {
             accepted: false,
             record_due: false,
             never_server: None,
+            hide_ip: None,
             policy,
             policy_due: false,
             policy_at: None,
@@ -427,7 +431,7 @@ pub(crate) fn has_left(user: &UserId, members: &[Member]) -> bool {
     matches!(membership(members, user), Some(Membership::Leave | Membership::Ban))
 }
 
-fn wrong_state() -> UsirError {
+pub(crate) fn wrong_state() -> UsirError {
     UsirError::new(
         usir_types::ErrorKind::Conflict,
         crate::codes::WRONG_STATE,

@@ -17,7 +17,7 @@ impl Core {
     pub async fn on_command(&mut self, command: Command) {
         match command {
             Command::Start(start, reply) => self.start(start, reply).await,
-            Command::Accept(id, reply) => self.accept(id, reply).await,
+            Command::Accept(id, hide_ip, reply) => self.accept(id, hide_ip, reply),
             Command::Decline(id, reply) => {
                 let result = self.chat(&id).and_then(|chat| chat.require(ChatState::Incoming));
                 if result.is_ok() {
@@ -56,8 +56,25 @@ impl Core {
                 let result = self.mark_read(&id).await;
                 self.answers.push(Answer::Unit(reply, result));
             }
+            Command::AnswerServerQuestion {
+                chat,
+                message,
+                allow,
+                reply,
+            } => {
+                let result = self.answer_server_question(&chat, &message, allow).await;
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::SendNow(id, message, reply) => {
+                let result = self.send_now(&id, &message).await;
+                self.answers.push(Answer::Unit(reply, result));
+            }
             Command::SetNeverServer(id, choice, reply) => {
                 let result = self.set_never_server(&id, choice);
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::SetHideIp(id, choice, reply) => {
+                let result = self.set_hide_ip(&id, choice);
                 self.answers.push(Answer::Unit(reply, result));
             }
             Command::Block {
@@ -83,6 +100,7 @@ impl Core {
                     self.chat_watchers.push(watcher);
                 }
             }
+            Command::Follow(id, watcher) => self.follow(id, watcher),
             Command::WatchBlocks(watcher) => {
                 if watcher.unbounded_send(self.blocks.values().cloned().collect()).is_ok() {
                     self.block_watchers.push(watcher);
@@ -202,12 +220,15 @@ impl Core {
 
     // --- Accepting a request -----------------------------------------------
 
-    async fn accept(&mut self, id: ConversationId, reply: Reply<()>) {
-        let result = self.chat(&id).and_then(|chat| match chat.state {
+    fn accept(&mut self, id: ConversationId, hide_ip: bool, reply: Reply<()>) {
+        let mut result = self.chat(&id).and_then(|chat| match chat.state {
             ChatState::Active => Ok(false),
             _ if self.blocks.contains_key(&chat.peer) => Err(peer_blocked()),
             _ => chat.require(ChatState::Incoming).map(|()| true),
         });
+        if hide_ip && result == Ok(true) {
+            result = self.set_hide_ip(&id, Some(true)).map(|()| true);
+        }
         match result {
             Ok(true) => {
                 self.accepting.entry(id.clone()).or_default().push(reply);

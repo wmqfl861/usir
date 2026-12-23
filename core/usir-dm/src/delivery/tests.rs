@@ -1114,7 +1114,9 @@ fn a_receipt_is_owed_until_it_went() {
     assert_eq!(bob.owed_receipt(), None, "the server may not be used");
     let saved = state_bytes(&step, &bob.chat().conversation);
     let (mut bob, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(4)).unwrap();
-    let [receipt] = to_device_acks(&bob.set_server_use(ServerUse::Everything)).try_into().unwrap();
+    let [receipt] = to_device_acks(&bob.set_server_use(ServerUse::Everything))
+        .try_into()
+        .unwrap();
     assert_eq!(bob.owed_receipt(), Some(receipt.clone()));
 
     // One that goes while another message comes in does not cover it.
@@ -1129,7 +1131,10 @@ fn a_receipt_is_owed_until_it_went() {
     assert_eq!(bob.owed_receipt(), None);
     let saved = state_bytes(&step, &bob.chat().conversation);
     let (mut restarted, _) = Delivery::load(bob_chat(), DeliveryConfig::default(), &saved, at(6)).unwrap();
-    assert!(restarted.set_server_use(ServerUse::Everything).actions.is_empty(), "it went");
+    assert!(
+        restarted.set_server_use(ServerUse::Everything).actions.is_empty(),
+        "it went"
+    );
 
     // A copy that comes again shows that the receipt got lost.
     bob.on_msg(second.clone(), Path::Server, at(7));
@@ -1237,7 +1242,10 @@ fn an_exception_lasts_until_the_peer_has_the_message() {
     assert_eq!(posted, second);
     assert_eq!(states(&alice), [OutgoingState::NotReceived, OutgoingState::Pending]);
     // The first one goes on the next channel.
-    assert_eq!(msgs(&alice.channel_opened(Path::Direct))[0].message_id, first.to_string());
+    assert_eq!(
+        msgs(&alice.channel_opened(Path::Direct))[0].message_id,
+        first.to_string()
+    );
 }
 
 #[test]
