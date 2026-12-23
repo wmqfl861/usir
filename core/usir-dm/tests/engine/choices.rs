@@ -272,7 +272,10 @@ fn nobody_has_to_wait_for_the_peer_with_a_message_that_may_go() {
     gate.open();
     world.run();
     assert_eq!(world.progress(&alice, &chat), [SENT, SENT]);
-    assert!(!signals(&alice).contains(&"watch".to_owned()), "his app may stay closed");
+    assert!(
+        !signals(&alice).contains(&"watch".to_owned()),
+        "his app may stay closed"
+    );
     world.sync(&bob);
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "1"), ("alice", "2")]));
 }
@@ -298,6 +301,10 @@ fn an_answer_is_about_a_message_of_this_side() {
     let error = world.send_now(&alice, &chat, &theirs).unwrap_err();
     assert_eq!(error.code, client_codes::NOT_FOUND);
     assert_eq!(alice.network.take_posts(), []);
+    // What went is no matter of who may write to whom now.
+    world.block(&alice, &bob.user).unwrap();
+    world.allow(&alice, &chat, &own, true).unwrap();
+    world.send_now(&alice, &chat, &own).unwrap();
 
     // Without a chat there is nothing to follow, and it ends with the chat.
     assert!(world.follow(&alice, &elsewhere).is_over());
