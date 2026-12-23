@@ -61,6 +61,10 @@ pub struct _ErrorParams {
     /// The largest file that the server takes (`USIR_MEDIA_TOO_LARGE`), in
     /// bytes.
     pub max_bytes: Option<i64>,
+    /// Whether the server still has this phone although its login is over
+    /// (`M_UNKNOWN_TOKEN`). The app goes by `UsirApp::session_state` instead,
+    /// which says what the user has to do.
+    pub soft_logout: Option<bool>,
 }
 
 /// An error of the core library.

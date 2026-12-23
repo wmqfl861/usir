@@ -7,14 +7,28 @@
 //! Modules depend only on `usir-types`. The C1 entry object `UsirApp` in
 //! `usir-ffi` is a thin layer over what is assembled here.
 //!
-//! So far it has the real implementations of two basic interfaces
+//! So far it has the real implementations of the basic interfaces
 //! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
-//! server modules ([`HttpServers`]) and [`puzzle`]; the login and the sync
-//! loop follow.
+//! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
+//! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
+//! account on this phone ([`account`]); and the login ([`login`]). The sync
+//! loop follows.
 
+pub mod account;
+mod devices;
+mod disk;
+pub mod login;
 mod platform;
 pub mod puzzle;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod secret_files;
 mod server;
+#[cfg(test)]
+mod test_phone;
 
+pub use account::Account;
+pub use devices::MatrixDevices;
 pub use platform::{OsRng, SystemClock, install_tls_provider};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use secret_files::FileSecretStore;
 pub use server::HttpServers;
