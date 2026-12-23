@@ -191,32 +191,25 @@ release_verify_sig() {
   return $rc
 }
 
-# The signing input of a canonical one-line object whose last field is "sig": the text up
-# to the trailing ,"sig":"…"} with } put back. No trailing newline.
-release_signing_input() {
-  printf '%s}' "${1%,\"sig\":\"*}"
+# Cuts the signed one-line object $1 into the text its signature covers (RELEASE_SIGNED) and the
+# signature (RELEASE_SIG). The 86 characters of the signature are all that may stand behind the
+# signed text: anybody could put words of their own there, between a real text and its signature.
+release_split() {
+  [[ $1 =~ ^(\{.+),\"sig\":\"([A-Za-z0-9_-]{86})\"\}$ ]] || return 1
+  RELEASE_SIGNED="${BASH_REMATCH[1]}}"
+  RELEASE_SIG=${BASH_REMATCH[2]}
 }
 
-# The base64url value of the trailing "sig" field of object text $1.
-release_sig_value() {
-  local t=${1%\"\}}
-  printf '%s' "${t##*\"sig\":\"}"
-}
-
-# release_verified <object-text> <ctx> <key>... : 0 if the object carries that ctx and its
-# signature verifies under one of the keys.
+# release_verified <object-text> <key>... : 0 if the object's signature verifies under one of
+# the keys. What it is a signature of, the caller reads in RELEASE_SIGNED, not in the object.
 release_verified() {
-  local obj=$1 ctx=$2 dir sig key rc=1
-  case $obj in
-    *"\"ctx\":\"$ctx\""*) ;;
-    *) return 1 ;;
-  esac
-  shift 2
+  local dir key rc=1
+  release_split "$1" || return 1
+  shift
   dir=$(mktemp -d)
-  release_signing_input "$obj" >"$dir/in"
-  sig=$(release_sig_value "$obj")
+  printf '%s' "$RELEASE_SIGNED" >"$dir/in"
   for key in "$@"; do
-    if release_verify_sig "$dir/in" "$sig" "$key"; then
+    if release_verify_sig "$dir/in" "$RELEASE_SIG" "$key"; then
       rc=0
       break
     fi
@@ -229,21 +222,19 @@ release_verified() {
 # next_keys changes it carries) and every field is well formed. Agrees with the module's
 # reader on every test vector.
 verify_manifest() {
-  local m=${1%$'\n'} entries entry keys
-  case $m in
-    '{'*'}') ;;
-    *) return 1 ;;
-  esac
+  local m=${1%$'\n'} entries entry fields RELEASE_SIGNED RELEASE_SIG
+  local change="^\\{\"ctx\":\"$RELEASE_KEYS_CTX\",\"keys\":\\[\"([A-Za-z0-9_-]{43})\",\"([A-Za-z0-9_-]{43})\"\\][,}]"
   [[ $m != *$'\n'* ]] || return 1
   [ "${#m}" -le 65536 ] || return 1
-  case $m in
-    *'"sig":"'*) ;;
-    *) return 1 ;;
-  esac
+  release_split "$m" || return 1
   local -a current=("${RELEASE_KEYS[@]}")
   [ "${#current[@]}" -ge 1 ] || return 1
-  if [[ $m == *'"next_keys":['* ]]; then
-    entries=${m#*'"next_keys":['}
+  # The manifest without its changes of keys, where its own fields are looked up.
+  fields=$RELEASE_SIGNED
+  if [[ $fields == *'"next_keys":['* ]]; then
+    entries=${fields#*'"next_keys":['}
+    [[ $entries == *'],"release":'* ]] || return 1
+    fields=${fields%%'"next_keys":['*}'"release":'${entries#*'],"release":'}
     entries=${entries%%'],"release":'*}
     while [ -n "$entries" ]; do
       if [[ $entries == *'},{'* ]]; then
@@ -253,25 +244,24 @@ verify_manifest() {
         entry=$entries
         entries=''
       fi
-      if release_verified "$entry" "$RELEASE_KEYS_CTX" "${current[@]}"; then
-        keys=${entry#*'"keys":['}
-        keys=${keys%%']'*}
-        keys=${keys//\"/}
-        IFS=',' read -r -a current <<<"$keys" || :
+      # Signed, and a change of keys: not another text that was signed with the same key.
+      if release_verified "$entry" "${current[@]}" && [[ $RELEASE_SIGNED =~ $change ]]; then
+        current=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
       fi
     done
   fi
-  release_verified "$m" "$RELEASE_CTX" "${current[@]}" || return 1
-  [[ $m =~ \"release\":([0-9]{1,7})[,}] ]] || return 1
+  release_verified "$m" "${current[@]}" || return 1
+  [[ $fields == *"\"ctx\":\"$RELEASE_CTX\""* ]] || return 1
+  [[ $fields =~ \"release\":([0-9]{1,7})[,}] ]] || return 1
   local rel=${BASH_REMATCH[1]}
   { [ "$rel" -ge 1 ] && [ "$rel" -le 1000000 ]; } || return 1
-  [[ $m =~ \"security\":([0-9]{1,7})[,}] ]] || return 1
+  [[ $fields =~ \"security\":([0-9]{1,7})[,}] ]] || return 1
   { [ "${BASH_REMATCH[1]}" -ge 0 ] && [ "${BASH_REMATCH[1]}" -le "$rel" ]; } || return 1
-  [[ $m =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
-  [[ $m =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
-  [[ $m =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
-  [[ $m =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
-  [[ $m =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  [[ $fields =~ \"archive_size\":[0-9]{1,15}[,}] ]] || return 1
+  [[ $fields =~ \"date\":\"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\" ]] || return 1
+  [[ $fields =~ \"commit\":\"[0-9a-f]{40}\" ]] || return 1
+  [[ $fields =~ \"archive_sha256\":\"[0-9a-f]{64}\" ]] || return 1
+  [[ $fields =~ \"install_sha256\":\"[0-9a-f]{64}\" ]] || return 1
 }
 
 # The bare integer value of field $2 in verified manifest text $1 (use after verify_manifest).

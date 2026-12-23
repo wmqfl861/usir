@@ -33,8 +33,7 @@ _VERIFY = (
     "release_unb64",
     "release_pubkey_pem",
     "release_verify_sig",
-    "release_signing_input",
-    "release_sig_value",
+    "release_split",
     "release_verified",
     "verify_manifest",
 )

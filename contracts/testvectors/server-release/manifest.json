@@ -446,6 +446,24 @@
       "error": "bad_signature"
     },
     {
+      "id": "manifest-as-a-change-of-keys",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"l3dFoGhLu3n-ugYGBegvx-yNJ6iB9HUFpVBwfDTsJh4\",\"zW2rm4qtOsdoIIvjPCrVEvE2qAeeBh_L6lRDNhdk8zQ\"]\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}],\"release\":8,\"security\":5,\"sig\":\"Aw8eg8Ehxxb0KXQdutWB7EzjP_T3iK74d-TySX6IVTBRrB_0XdWgUtQmK2OXN8Uwxlgyrv9BFavMjzipidSgAQ\"}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "change-of-keys-as-a-manifest",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":8,\"security\":5, \"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}\n",
+      "error": "not_a_manifest"
+    },
+    {
       "id": "spaces",
       "trusted": [
         "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
