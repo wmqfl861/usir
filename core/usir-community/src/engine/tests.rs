@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -573,15 +573,30 @@ impl Member {
     async fn settle(&self) -> Vec<Update> {
         let mut updates = Vec::new();
         for _ in 0..10 {
-            let items = self.client.sync_once(Duration::ZERO).await.unwrap();
+            let mut items = self.client.sync_once(Duration::ZERO).await.unwrap();
             if items.is_empty() {
                 return updates;
             }
+            sort_by_room(&mut items, &self.id);
             for item in &items {
                 updates.extend(self.engine.handle(item).await.unwrap());
             }
         }
         panic!("the sync never settled");
+    }
+
+    /// Joins the community from another server. No invitation to its
+    /// channels comes, and the app joins them on its own.
+    async fn join_uninvited(&self, community: &Community) {
+        self.engine.join(community.elsewhere()).await.unwrap();
+        self.stay_uninvited(community).await;
+    }
+
+    /// No invitation comes in the time that the app waits for one, whether
+    /// or not the channels let it in then.
+    async fn stay_uninvited(&self, community: &Community) {
+        community.clock.advance(INVITED_WITHIN);
+        with_time(&community.clock, self.engine.tick()).await.unwrap();
     }
 
     /// The same device after a restart: a new client on the same session
@@ -637,6 +652,35 @@ impl Member {
         assert_ne!(encrypted, hints.contains(&Hint::Encryption { encrypted: false }));
         encrypted
     }
+}
+
+/// Puts what a sync brought in the order of a server's answer: the rooms the
+/// account is in, then those it left, then the invitations and the
+/// applications. Only what happened in one room is in the order in which it
+/// did.
+fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
+    let mut left = BTreeSet::new();
+    for item in items.iter() {
+        if let SyncItem::State(e) | SyncItem::Timeline(e) = item
+            && e.event_type == "m.room.member"
+            && e.state_key.as_deref() == Some(me.as_str())
+        {
+            match membership(&e.content) {
+                Some(Membership::Leave | Membership::Ban) => left.insert(e.room_id.clone()),
+                _ => left.remove(&e.room_id),
+            };
+        }
+    }
+    let of = |room: &RoomId| (u8::from(left.contains(room)), Some(room.clone()));
+    items.sort_by_key(|item| match item {
+        SyncItem::Gap { room_id, .. } | SyncItem::RoomAccountData { room_id, .. } => of(room_id),
+        SyncItem::State(e) | SyncItem::Timeline(e) => of(&e.room_id),
+        SyncItem::Invited { room_id, .. } => (2, Some(room_id.clone())),
+        SyncItem::Knocked { room_id } => (3, Some(room_id.clone())),
+        SyncItem::ToDevice(_) => (4, None),
+        SyncItem::Gone { .. } => (5, None),
+        SyncItem::KeyRuleAlert(_) => (6, None),
+    });
 }
 
 /// [`Member::rules`] of an open community, and before the engine starts.
@@ -719,6 +763,11 @@ struct Knobs {
     /// Rooms of which no sync brings the member events any more, and what
     /// the device has for the account's own.
     missed: Arc<std::sync::Mutex<BTreeMap<RoomId, Value>>>,
+    /// How many milliseconds the server's clock is ahead of the device's.
+    ahead: Arc<AtomicU64>,
+    /// The account's own member events that the syncs brought last. The
+    /// device keeps them of the rooms that the account left.
+    own: Arc<std::sync::Mutex<BTreeMap<RoomId, Value>>>,
     /// Rooms in which the device tried to set a name, in order.
     names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// Requests for account data.
@@ -755,6 +804,8 @@ impl Default for Knobs {
             names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             account_data_offline: Arc::default(),
             missed: Arc::default(),
+            ahead: Arc::default(),
+            own: Arc::default(),
             names_set: Arc::default(),
             account_data_read: Arc::default(),
         }
@@ -790,6 +841,15 @@ impl Knobs {
     /// The device has the newest state again.
     fn release(&self) {
         self.held.lock().unwrap().clear();
+    }
+
+    /// Gives `event` the time of the server's clock. That of a creation event
+    /// is part of what the ID of the room proves.
+    fn stamp(&self, event: &mut RoomEvent) {
+        if event.event_type != "m.room.create" {
+            let ahead = Duration::from_millis(self.ahead.load(Ordering::SeqCst));
+            event.origin_server_ts = event.origin_server_ts.saturating_add(ahead);
+        }
     }
 
     fn history_tries(&self) -> u32 {
@@ -878,6 +938,17 @@ impl MatrixGateway for Flaky {
             _ => true,
         });
         drop(missed);
+        let me = self.session().map(|session| session.user_id.to_string());
+        for item in &mut items {
+            let (SyncItem::State(e) | SyncItem::Timeline(e)) = item else {
+                continue;
+            };
+            self.knobs.stamp(e);
+            if e.event_type == "m.room.member" && e.state_key == me {
+                let mut own = self.knobs.own.lock().unwrap();
+                own.insert(e.room_id.clone(), e.content.clone());
+            }
+        }
         Ok(items)
     }
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -995,13 +1066,22 @@ impl MatrixGateway for Flaky {
         if event_type == "m.room.encryption" && self.knobs.encryption_unreadable.load(Ordering::SeqCst) {
             return Err(usir_types::UsirError::internal("read state: the store failed"));
         }
-        self.inner.state(room, event_type, state_key).await
+        let told = self.inner.state(room, event_type, state_key).await;
+        match told {
+            Err(e) if own && e.kind == usir_types::ErrorKind::Forbidden => {
+                let kept = self.knobs.own.lock().unwrap().get(room).cloned();
+                kept.map(Some).ok_or(e)
+            }
+            told => told,
+        }
     }
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
             return Err(usir_types::UsirError::network("read room state: timed out"));
         }
-        self.inner.room_state(room).await
+        let mut state = self.inner.room_state(room).await?;
+        state.iter_mut().for_each(|event| self.knobs.stamp(event));
+        Ok(state)
     }
     async fn room_creator(&self, room: &RoomId) -> usir_types::Result<Option<UserId>> {
         if self.knobs.creator_unknown.load(Ordering::SeqCst) {
@@ -1171,7 +1251,12 @@ async fn a_local_member_of_an_open_community_is_joined_by_the_reconciler() {
     assert_eq!(view.state, CommunityState::Member);
     assert_eq!(view.name, "读书会");
     // On the community's server the app leaves the channels to the
-    // reconciler and does not join them itself.
+    // reconciler, however long that takes, and does not join them itself.
+    c.clock.advance(Duration::from_secs(60 * 60));
+    assert_eq!(alice.engine.next_deadline(), None);
+    alice.engine.tick().await.unwrap();
+    c.owner.send_state(&c.space, topic("每周一本")).await.unwrap();
+    alice.settle().await;
     assert_eq!(alice.access(&c, "general"), ChannelAccess::NotJoined);
     assert_eq!(membership_in(&c.owner, c.room("general"), &alice.id).await, None);
 
@@ -1189,12 +1274,111 @@ async fn a_local_member_of_an_open_community_is_joined_by_the_reconciler() {
     assert!(view.hints.contains(&Hint::Encryption { encrypted: false }));
 }
 
+/// The service account invites members of other servers. As long as their
+/// invitations keep coming the app leaves the channels to it, and what is
+/// left then it joins on its own.
+#[tokio::test]
+async fn a_member_on_another_server_waits_for_the_invitations_to_the_channels() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    let tried = || knobs.joins_tried.load(Ordering::SeqCst);
+    let nearly = INVITED_WITHIN - Duration::from_millis(1);
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
+    for key in ["announcements", "files", "general"] {
+        c.clock.advance(nearly);
+        assert!(bob.engine.tick().await.unwrap().is_empty());
+        assert_eq!(bob.access(&c, key), ChannelAccess::NotJoined, "{key}");
+        c.service.invite(c.room(key), &bob.id).await.unwrap();
+        bob.settle().await;
+        assert_eq!(bob.access(&c, key), full(), "{key}");
+    }
+    assert_eq!(tried(), 1, "the space");
+    c.clock.advance(nearly);
+    // What else there is to hear of the community does not put it off.
+    c.write_status(&[]).await;
+    bob.settle().await;
+    assert!(bob.engine.tick().await.unwrap().is_empty());
+    assert_eq!(bob.access(&c, "talk"), ChannelAccess::NotJoined);
+    let next = c.clock.now().saturating_add(Duration::from_millis(1));
+    assert_eq!(bob.engine.next_deadline(), Some(next));
+    c.clock.set(next);
+    assert!(changed(&bob.engine.tick().await.unwrap(), &c.space));
+    assert_eq!(bob.access(&c, "talk"), full());
+    assert_eq!(tried(), 2);
+    assert_eq!(bob.engine.next_deadline(), None);
+}
+
+/// Anybody may invite a member to a channel in the name of the service
+/// account, as far as the app can tell, and an invitation may turn out not
+/// to work. Neither keeps a member out.
+#[tokio::test]
+async fn an_invitation_of_no_use_does_not_keep_a_member_out() {
+    for (doubtful, closed) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("not from the community: {doubtful}, the app was closed: {closed}");
+        let c = Community::new("open").await;
+        let (mut bob, knobs) = c.flaky_member("bob").await;
+        bob.engine.join(c.elsewhere()).await.unwrap();
+        bob.settle().await;
+        if doubtful {
+            *knobs.creator.lock().unwrap() = Some(user("stranger"));
+        } else {
+            knobs.joins_over_limit.store(1, Ordering::SeqCst);
+        }
+        c.service.invite(c.room("general"), &bob.id).await.unwrap();
+        let shown = if closed {
+            // The sync still brought the invitation.
+            bob.client.sync_once(Duration::ZERO).await.unwrap();
+            bob = bob.restart_flaky(&c, &knobs).await;
+            bob.engine.start().await.unwrap();
+            ChannelAccess::Invited
+        } else {
+            bob.settle().await;
+            ChannelAccess::NotJoined
+        };
+        assert_eq!(bob.access(&c, "general"), shown, "{case}");
+        *knobs.creator.lock().unwrap() = None;
+        bob.stay_uninvited(&c).await;
+        for (key, ..) in CHANNELS {
+            assert_eq!(bob.access(&c, key), full(), "{case}: {key}");
+        }
+        assert_eq!(bob.engine.next_deadline(), None, "{case}");
+    }
+}
+
+/// After one of no use comes one from the community. The app cannot accept
+/// it at once, and leaves the channel to that one nevertheless.
+#[tokio::test]
+async fn an_invitation_counts_whatever_came_before_it() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    let tried = || knobs.joins_tried.load(Ordering::SeqCst);
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
+    *knobs.creator.lock().unwrap() = Some(user("stranger"));
+    c.service.invite(c.room("general"), &bob.id).await.unwrap();
+    bob.settle().await;
+    *knobs.creator.lock().unwrap() = None;
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
+    c.owner.invite(c.room("general"), &bob.id).await.unwrap();
+    bob.settle().await;
+    let before = tried();
+    bob.stay_uninvited(&c).await;
+    assert_eq!(bob.access(&c, "talk"), full());
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
+    assert_eq!(tried(), before + 3, "all but that one");
+    c.clock.set(bob.engine.next_deadline().expect("another try"));
+    bob.engine.tick().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), full());
+    assert_eq!(tried(), before + 3);
+}
+
 #[tokio::test]
 async fn a_member_on_another_server_joins_the_channels_itself() {
     let c = Community::new("open").await;
     let bob = c.member("bob").await;
 
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     for (key, ..) in CHANNELS {
         assert_eq!(bob.access(&c, key), full(), "{key}");
         assert_eq!(
@@ -1664,6 +1848,12 @@ async fn a_community_seen_encrypted_never_counts_as_open_again() {
     assert!(carol.shown_encrypted(&c));
     assert_eq!(carol.rules(&c), c.encrypted_rules());
     let news = c.create_channel("news").await;
+    let mut listed = CHANNELS.to_vec();
+    listed.push(("news", "新闻", "chat", 4));
+    c.service
+        .send_state(&c.space, StateEvent::new(events::CHANNELS, channel_list(&listed)))
+        .await
+        .unwrap();
     c.write_status(&[]).await;
     c.server.force_join(&news, &carol.id).unwrap();
     carol.settle().await;
@@ -1779,7 +1969,7 @@ async fn key_rule_alerts_reach_the_user() {
 async fn leaving_leaves_the_channels_then_the_space() {
     let c = Community::new("open").await;
     let bob = c.member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     bob.settle().await;
 
     bob.engine.leave(&c.space).await.unwrap();
@@ -1810,13 +2000,16 @@ async fn leaving_leaves_the_channels_then_the_space() {
     bob.engine.start().await.unwrap();
     assert_eq!(bob.view(&c).state, CommunityState::Left);
 
-    // Joining again joins the channels again.
+    // Joining again joins the channels again, that one by the invitation.
     bob.engine.join(c.elsewhere()).await.unwrap();
     assert_eq!(bob.access(&c, "general"), full());
     assert_eq!(
         membership_in(&c.owner, c.room("general"), &bob.id).await,
         Some(Membership::Join)
     );
+    assert_eq!(bob.access(&c, "files"), ChannelAccess::NotJoined);
+    bob.stay_uninvited(&c).await;
+    assert_eq!(bob.access(&c, "files"), full());
 }
 
 #[tokio::test]
@@ -2005,18 +2198,20 @@ async fn a_member_removed_right_after_joining_asks_no_further_channel() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
     *knobs.undoes_join.lock().unwrap() = Some((c.service.clone(), c.space.clone()));
+    bob.engine.join(c.elsewhere()).await.unwrap();
     // The first channel refuses him; without a wait he learns that he is
     // out of the space, and leaves the other channels alone.
-    let mut join = Box::pin(bob.engine.join(c.elsewhere()));
-    let joined = futures::poll!(join.as_mut());
+    c.clock.advance(INVITED_WITHIN);
+    let mut joins = Box::pin(bob.engine.tick());
+    let joined = futures::poll!(joins.as_mut());
     assert!(matches!(joined, Poll::Ready(Ok(_))), "{joined:?}");
-    drop(join);
+    drop(joins);
     assert_eq!(knobs.joins_tried.load(Ordering::SeqCst), 2, "the space and one channel");
     bob.settle().await;
     assert!(matches!(bob.view(&c).state, CommunityState::Removed { .. }));
 
     // He may try again, and joins the channels then.
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     for (key, ..) in CHANNELS {
         assert_eq!(bob.access(&c, key), full(), "{key}");
     }
@@ -2026,7 +2221,7 @@ async fn a_member_removed_right_after_joining_asks_no_further_channel() {
 async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     bob.settle().await;
     bob.engine.leave(&c.space).await.unwrap();
     bob.settle().await;
@@ -2036,9 +2231,11 @@ async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     // it is how he left before.
     *knobs.not_heard_yet.lock().unwrap() = Some(c.room("general").clone());
     knobs.behind.store(true, Ordering::SeqCst);
-    let mut join = Box::pin(bob.engine.join(c.elsewhere()));
-    assert!(matches!(futures::poll!(join.as_mut()), Poll::Ready(Ok(_))));
-    drop(join);
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    c.clock.advance(INVITED_WITHIN);
+    let mut joins = Box::pin(bob.engine.tick());
+    assert!(matches!(futures::poll!(joins.as_mut()), Poll::Ready(Ok(_))));
+    drop(joins);
     assert_eq!(bob.view(&c).state, CommunityState::Member);
     assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
     let minute = c.clock.now().saturating_add(RETRY_AFTER);
@@ -2053,14 +2250,217 @@ async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
     assert_eq!(bob.engine.next_deadline(), None);
 }
 
-/// Lets `future` finish, with the clock going on whenever it waits.
+/// A member leaves and comes back before this device has synced. Then one
+/// sync brings both, and how they got out of the channels after the join of
+/// the space.
+#[tokio::test]
+async fn a_member_who_comes_back_at_once_gets_into_the_channels() {
+    for (elsewhere, invited) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("left with another client: {elsewhere}, invited: {invited}");
+        let c = Community::new("open").await;
+        let bob = c.member("bob").await;
+        bob.join_uninvited(&c).await;
+        bob.settle().await;
+        if elsewhere {
+            bob.client.leave(&c.space).await.unwrap();
+            for room in c.rooms.values() {
+                c.service.kick(room, &bob.id, None).await.unwrap();
+            }
+        } else {
+            bob.engine.leave(&c.space).await.unwrap();
+        }
+        c.clock.advance(Duration::from_secs(1));
+        bob.engine.join(c.elsewhere()).await.unwrap();
+        if invited {
+            for room in c.rooms.values() {
+                c.service.invite(room, &bob.id).await.unwrap();
+            }
+        }
+        bob.settle().await;
+        if !invited {
+            bob.stay_uninvited(&c).await;
+        }
+        for (key, ..) in CHANNELS {
+            assert_eq!(bob.access(&c, key), full(), "{case}, {key}");
+        }
+        assert_eq!(bob.engine.next_deadline(), None, "{case}");
+    }
+}
+
+/// The app knows by its own clock when it joined, until the server says so.
+/// How the member left before has the time of the server, whose clock may be
+/// ahead. The server left the end of the first membership out of the sync.
+#[tokio::test]
+async fn an_old_leave_is_older_than_the_join_whatever_the_clocks_say() {
+    for (readable, leaves_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("the space could be read: {readable}, the leaves came first: {leaves_first}");
+        let c = Community::new("open").await;
+        let (bob, knobs) = c.flaky_member("bob").await;
+        knobs.ahead.store(3_600_000, Ordering::SeqCst);
+        bob.join_uninvited(&c).await;
+        bob.settle().await;
+        bob.engine.leave(&c.space).await.unwrap();
+        let mut leaves = bob.client.sync_once(Duration::ZERO).await.unwrap();
+        leaves.retain(|item| matches!(item, SyncItem::Timeline(e) if e.room_id != c.space));
+        assert_eq!(leaves.len(), CHANNELS.len(), "{case}");
+        c.clock.advance(Duration::from_secs(1));
+        knobs.state_unreadable.store(!readable, Ordering::SeqCst);
+        bob.engine.join(c.elsewhere()).await.unwrap();
+        knobs.state_unreadable.store(false, Ordering::SeqCst);
+        let news = bob.client.sync_once(Duration::ZERO).await.unwrap();
+        let joined = news.into_iter().find_map(|item| match item {
+            SyncItem::Timeline(e) if e.content["membership"] == "join" => Some(SyncItem::State(e)),
+            _ => None,
+        });
+        let items = if leaves_first {
+            leaves.into_iter().chain(joined).collect::<Vec<_>>()
+        } else {
+            joined.into_iter().chain(leaves).collect()
+        };
+        assert_eq!(items.len(), CHANNELS.len() + 1, "{case}");
+        for item in &items {
+            bob.engine.handle(item).await.unwrap();
+        }
+        bob.stay_uninvited(&c).await;
+        for (key, ..) in CHANNELS {
+            assert_eq!(bob.access(&c, key), full(), "{case}, {key}");
+        }
+    }
+}
+
+/// The phone keeps how the member left the channels, which says nothing any
+/// more once they are back in the space.
+#[tokio::test]
+async fn how_a_member_left_does_not_keep_them_out_after_a_restart() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.join_uninvited(&c).await;
+    bob.settle().await;
+    bob.engine.leave(&c.space).await.unwrap();
+    bob.settle().await;
+    let bob = bob.restart_flaky(&c, &knobs).await;
+    bob.engine.start().await.unwrap();
+    bob.join_uninvited(&c).await;
+    for (key, ..) in CHANNELS {
+        assert_eq!(bob.access(&c, key), full(), "{key}");
+    }
+}
+
+/// With another client a member can leave a single channel. The reconciler
+/// does not bring them back, and neither does the app, also when they left
+/// as soon as they were in. Whoever invites them can.
+#[tokio::test]
+async fn a_channel_left_with_another_client_stays_left_until_an_invitation() {
+    let c = Community::new("open").await;
+    let bob = c.member("bob").await;
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    for room in c.rooms.values() {
+        c.service.invite(room, &bob.id).await.unwrap();
+    }
+    bob.settle().await;
+    assert_eq!(bob.access(&c, "general"), full());
+    bob.client.leave(c.room("general")).await.unwrap();
+    bob.settle().await;
+    assert_eq!(bob.engine.next_deadline(), None);
+    c.clock.advance(Duration::from_secs(3_600));
+    bob.engine.tick().await.unwrap();
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
+    c.owner.invite(c.room("general"), &bob.id).await.unwrap();
+    bob.settle().await;
+    assert_eq!(bob.access(&c, "general"), full());
+}
+
+/// Whoever is in the space and was taken out of a channel gets in again: the
+/// reconciler invites them, or else the app joins on its own after the same
+/// wait. While they are banned from it there is no point in trying.
+#[tokio::test]
+async fn a_member_taken_out_of_a_channel_gets_in_again() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    let tried = || knobs.joins_tried.load(Ordering::SeqCst);
+    bob.join_uninvited(&c).await;
+    bob.settle().await;
+    let general = c.room("general");
+    for (invited, banned) in [(false, false), (true, false), (false, true)] {
+        let case = format!("invited: {invited}, banned: {banned}");
+        c.clock.advance(Duration::from_secs(3_600));
+        let before = tried();
+        if banned {
+            c.service.ban(general, &bob.id, None).await.unwrap();
+            bob.settle().await;
+            assert_eq!(bob.engine.next_deadline(), None, "{case}");
+            c.service.unban(general, &bob.id, None).await.unwrap();
+        } else {
+            c.service.kick(general, &bob.id, None).await.unwrap();
+        }
+        bob.settle().await;
+        assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined, "{case}");
+        let due = c.clock.now().saturating_add(INVITED_WITHIN);
+        assert_eq!(bob.engine.next_deadline(), Some(due), "{case}");
+        if invited {
+            c.service.invite(general, &bob.id).await.unwrap();
+            bob.settle().await;
+        } else {
+            bob.stay_uninvited(&c).await;
+        }
+        assert_eq!(bob.access(&c, "general"), full(), "{case}");
+        assert_eq!(tried(), before + u32::from(!invited), "{case}");
+        bob.settle().await;
+    }
+}
+
+/// The invitation was on its way when the app joined on its own.
+#[tokio::test]
+async fn an_invitation_to_a_channel_the_member_is_in_changes_nothing() {
+    let c = Community::new("open").await;
+    let bob = c.member("bob").await;
+    bob.join_uninvited(&c).await;
+    bob.settle().await;
+    let late = SyncItem::Invited {
+        room_id: c.room("general").clone(),
+        inviter: Some(user("usir-service")),
+    };
+    assert!(bob.engine.handle(&late).await.unwrap().is_empty());
+    assert_eq!(bob.access(&c, "general"), full());
+}
+
+/// An invitation that the app could not accept yet is over once it is taken
+/// back.
+#[tokio::test]
+async fn an_invitation_taken_back_does_not_keep_a_member_out() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.settle().await;
+    knobs.joins_to_fail.store(u32::MAX, Ordering::SeqCst);
+    c.service.invite(c.room("general"), &bob.id).await.unwrap();
+    let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
+    for item in &items {
+        with_time(&c.clock, bob.engine.handle(item)).await.unwrap();
+    }
+    knobs.joins_to_fail.store(0, Ordering::SeqCst);
+    c.service.kick(c.room("general"), &bob.id, None).await.unwrap();
+    bob.settle().await;
+    bob.stay_uninvited(&c).await;
+    for (key, ..) in CHANNELS {
+        assert_eq!(bob.access(&c, key), full(), "{key}");
+    }
+}
+
+/// Lets `future` finish, with the clock going on whenever it waits. It may
+/// also let others go first, a few times in a row.
 async fn with_time<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T {
     let mut future = Box::pin(future);
+    let mut turns = 0;
     loop {
         if let Some(out) = (&mut future).now_or_never() {
             return out;
         }
-        assert!(clock.advance_to_next().is_some(), "stuck without a sleep");
+        turns += 1;
+        if clock.advance_to_next().is_some() {
+            turns = 0;
+        }
+        assert!(turns < 100, "stuck without a sleep");
     }
 }
 
@@ -2072,7 +2472,7 @@ async fn a_member_the_server_has_not_heard_of_asks_again_until_it_has() {
     let (bob, knobs) = c.flaky_member("bob").await;
     let tried = || knobs.joins_tried.load(Ordering::SeqCst);
     knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
+    bob.join_uninvited(&c).await;
     // The space; the first channel for ten seconds, the others once.
     let round = 21 + 3;
     assert_eq!(tried(), 1 + round);
@@ -2094,10 +2494,12 @@ async fn a_member_the_server_has_not_heard_of_asks_again_until_it_has() {
         assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
     }
 
-    // After a restart it asks right away.
+    // After a restart it asks as soon as it has waited for invitations.
     let bob = bob.restart_flaky(&c, &knobs).await;
     let before = tried();
-    with_time(&c.clock, bob.engine.start()).await.unwrap();
+    bob.engine.start().await.unwrap();
+    assert_eq!(tried(), before);
+    bob.stay_uninvited(&c).await;
     assert_eq!(tried(), before + round);
     knobs.refuse([]);
     c.clock.set(bob.engine.next_deadline().unwrap());
@@ -2121,7 +2523,7 @@ async fn the_waits_for_channels_start_small_again() {
         with_time(&c.clock, bob.engine.tick()).await.unwrap();
     };
     knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
+    bob.join_uninvited(&c).await;
     round(1).await;
     round(2).await;
     knobs.refuse([c.room("talk")]);
@@ -2134,14 +2536,15 @@ async fn the_waits_for_channels_start_small_again() {
     bob.engine.leave(&c.space).await.unwrap();
     assert_eq!(bob.engine.next_deadline(), None);
     knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
+    bob.join_uninvited(&c).await;
     round(1).await;
     round(2).await;
     // The same on another of their devices.
     let other = c.server.logged_in_client("bob").await;
     other.leave(&c.space).await.unwrap();
     other.join_via(&c.space, &[]).await.unwrap();
-    with_time(&c.clock, bob.settle()).await;
+    bob.settle().await;
+    bob.stay_uninvited(&c).await;
     round(1).await;
     round(2).await;
 }
@@ -2154,7 +2557,7 @@ async fn an_invitation_lets_in_a_member_the_server_has_not_heard_of() {
     let (bob, knobs) = c.flaky_member("bob").await;
     let tried = || knobs.joins_tried.load(Ordering::SeqCst);
     knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
+    bob.join_uninvited(&c).await;
 
     // It cannot be accepted at once, and is not passed over later.
     knobs.joins_to_fail.store(1, Ordering::SeqCst);
@@ -2163,8 +2566,10 @@ async fn an_invitation_lets_in_a_member_the_server_has_not_heard_of() {
     assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
     let before = tried();
     c.clock.set(bob.engine.next_deadline().unwrap());
-    with_time(&c.clock, bob.engine.tick()).await.unwrap();
+    bob.engine.tick().await.unwrap();
     assert_eq!(bob.access(&c, "general"), full());
+    assert_eq!(tried(), before, "more invitations may come");
+    bob.stay_uninvited(&c).await;
     assert_eq!(tried(), before + 21 + 2, "the other three");
 
     let before = tried();
@@ -2182,7 +2587,7 @@ async fn a_dissolved_community_is_not_asked_again() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
     knobs.refuse(c.rooms.values());
-    with_time(&c.clock, bob.engine.join(c.elsewhere())).await.unwrap();
+    bob.join_uninvited(&c).await;
     assert!(bob.engine.next_deadline().is_some());
     let marker = json!({ "v": 1, "dissolved_ts": c.clock.now().as_millis() });
     let marker = StateEvent::new(events::DISSOLVED, marker);
@@ -2202,7 +2607,7 @@ async fn channels_that_let_nobody_in_are_tried_again_after_joining_anew() {
             .send_state(general, StateEvent::new("m.room.join_rules", content))
     };
     set_rule(json!({ "join_rule": "invite" })).await.unwrap();
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
     assert_eq!(bob.access(&c, "talk"), full());
 
@@ -2213,7 +2618,7 @@ async fn channels_that_let_nobody_in_are_tried_again_after_joining_anew() {
     assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
     // Out and in again: everything is tried anew.
     bob.engine.leave(&c.space).await.unwrap();
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     assert_eq!(bob.access(&c, "general"), full());
 }
 
@@ -2437,7 +2842,7 @@ async fn invitations_not_accepted_yet_survive_a_restart() {
 async fn own_joins_that_failed_are_tried_again() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
-    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.join_uninvited(&c).await;
     bob.settle().await;
     // A channel created later; its first join attempt fails.
     let mut c = c;
@@ -2459,10 +2864,16 @@ async fn own_joins_that_failed_are_tried_again() {
         .await
         .unwrap();
     knobs.joins_to_fail.store(1, Ordering::SeqCst);
+    c.clock.advance(Duration::from_secs(60 * 60));
     c.write_status(&[]).await;
     bob.settle().await;
+    // The invitation to it may still come.
+    let wait = c.clock.now().saturating_add(INVITED_WITHIN);
+    assert_eq!(bob.engine.next_deadline(), Some(wait));
+    bob.stay_uninvited(&c).await;
     assert_eq!(bob.access(&c, "news"), ChannelAccess::NotJoined);
     let retry = bob.engine.next_deadline().expect("a retry");
+    assert_eq!(retry, wait.saturating_add(RETRY_AFTER));
     c.clock.set(retry);
     bob.engine.tick().await.unwrap();
     assert_eq!(bob.access(&c, "news"), full());

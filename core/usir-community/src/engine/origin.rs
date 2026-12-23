@@ -194,7 +194,7 @@ impl Engine {
             let mut inner = self.lock();
             if !found.is_empty() {
                 inner.created.append(&mut found);
-                inner.reindex();
+                inner.reindex(self.clock.now());
             }
             (std::mem::take(&mut inner.to_leave), inner.corrected.clone())
         };

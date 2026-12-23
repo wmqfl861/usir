@@ -38,6 +38,13 @@ impl Engine {
             let before = inner.invitations.insert(room.clone(), inviter.cloned());
             let listed = inner.followed.iter().filter(|(_, f)| f.space.lists(room));
             let listed: Vec<RoomId> = listed.map(|(space, _)| space.clone()).collect();
+            // However they were out of the channel, now they are invited.
+            for space in &listed {
+                let state = inner.followed.get_mut(space).and_then(|f| f.channels.get_mut(room));
+                if let Some(state) = state.filter(|state| state.membership != Some(Membership::Join)) {
+                    *state = UNKNOWN_CHANNEL;
+                }
+            }
             let target = match inner.followed.get(room) {
                 Some(f) => {
                     let knocked = f.space.membership_of(&self.me) == Some(Membership::Knock);
@@ -276,10 +283,9 @@ impl Engine {
             let mut inner = self.lock();
             inner.followed.remove(space);
             inner.invitations.remove(space);
-            inner.gave_up.remove(space);
             inner.handles.retain(|_, (of, _)| of != space);
             inner.handle_of.retain(|(of, _), _| of != space);
-            inner.reindex();
+            inner.reindex(self.clock.now());
         }
         let gone = [RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None));
         self.archive.commit(gone.into()).await?;
