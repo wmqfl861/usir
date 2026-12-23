@@ -73,6 +73,12 @@ impl Source {
             Self::Confirmed | Self::InPerson => false,
         }
     }
+
+    /// What came from here is accepted once more, `from` there: confirming
+    /// takes nothing from what was verified in person.
+    fn accepted_again(self, from: Self) -> Self {
+        if self == Self::InPerson { self } else { from }
+    }
 }
 
 /// The accepted chain of a root ID.
@@ -217,6 +223,8 @@ impl RootMemory {
     }
 
     fn set_account(&mut self, user: &UserId, master_key: &MasterKey, ts: i64, from: Source) {
+        let known = self.account(user).filter(|account| account.master_key == *master_key);
+        let from = known.map_or(from, |account| account.from.accepted_again(from));
         self.accounts.retain(|account| account.user != *user);
         if self.accounts.len() >= MAX_ACCOUNTS {
             self.accounts.remove(0);
@@ -232,8 +240,13 @@ impl RootMemory {
     /// Accepts `chain` from `from`, keeping only a pending extension that
     /// still extends it.
     fn accept(&mut self, chain: &[IdentityPublicKey], from: Source) {
+        let chain_from = if self.chain.compare(chain) == ChainComparison::Same {
+            self.chain_from.accepted_again(from)
+        } else {
+            from
+        };
         self.chain = KnownChain::Keys(chain.to_vec());
-        self.chain_from = from;
+        self.chain_from = chain_from;
         self.pending
             .take_if(|pending| !(pending.len() > chain.len() && pending.starts_with(chain)));
     }
@@ -292,6 +305,15 @@ pub(crate) struct Scan {
     master_key: MasterKey,
 }
 
+/// The master key that the user accepted last for an account that is no key
+/// identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Accepted {
+    master_key: MasterKey,
+    /// Confirmed or verified in person.
+    from: Source,
+}
+
 /// The declaration in a profile, checked against the master key fetched with
 /// it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,12 +328,24 @@ pub(crate) enum Declared {
     Valid { chain: Vec<IdentityPublicKey>, ts: i64 },
 }
 
+/// The identity of the logged-in account whose private keys this device
+/// holds: the one its user signatures are from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Signer {
+    pub(crate) master_key: MasterKey,
+    /// The current key, on the device of a key identity. Once it has rotated
+    /// its key, whoever holds the old seed signs users as well, although
+    /// cross-signing is reset only later.
+    pub(crate) current_key: Option<IdentityPublicKey>,
+}
+
 /// What a check of an account fetched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fetched {
     pub(crate) master_key: Option<MasterKey>,
-    /// The logged-in account's user signature, from the SDK.
-    pub(crate) verified: bool,
+    /// Who signed it with the logged-in account's user-signing key, as the
+    /// SDK found.
+    pub(crate) verified_by: Option<Signer>,
     /// `Missing` for an account that is no key identity.
     pub(crate) declaration: Declared,
     /// The accounts the root ID was known from could all be checked first.
@@ -349,11 +383,12 @@ pub(crate) struct Contact {
     /// The master key the user verified in person, while the account uses
     /// it.
     pub(crate) in_person: Option<MasterKey>,
-    /// For an account that is no key identity, the master key the user
-    /// confirmed last or verified in person, whatever the account uses now.
-    /// For a key identity `root` holds it.
-    pub(crate) accepted: Option<MasterKey>,
+    /// For an account that is no key identity, what the user accepted last,
+    /// whatever the account uses now. For a key identity `root` holds it.
+    pub(crate) accepted: Option<Accepted>,
     pub(crate) last: Option<Checked>,
+    /// Not remembered but so now: the identity whose user signatures count.
+    pub(crate) signer: Option<Signer>,
 }
 
 impl Contact {
@@ -366,6 +401,7 @@ impl Contact {
             in_person: None,
             accepted: None,
             last: None,
+            signer: None,
         }
     }
 
@@ -463,14 +499,32 @@ impl Contact {
             }
         });
         let in_person = fetched.master_key.is_some() && self.in_person == fetched.master_key;
+        let signed = fetched.verified_by.is_some() && fetched.verified_by == self.signer;
         IdentityCheck {
             user_id: self.user.clone(),
             kind,
             master_key: fetched.master_key.clone(),
-            verified: fetched.verified || in_person,
+            verified: signed || in_person,
             verified_in_person: in_person,
-            accepted: self.accepted.clone(),
+            accepted: self.accepted.as_ref().map(|accepted| accepted.master_key.clone()),
+            accepted_in_person: self.accepted_from() == Some(Source::InPerson),
             key_identity,
+        }
+    }
+
+    /// Where what a check compares with came from; `None` when there is
+    /// nothing.
+    fn accepted_from(&self) -> Option<Source> {
+        if self.scan.is_some() {
+            return Some(Source::InPerson);
+        }
+        match &self.root {
+            Some(memory) => Some(
+                memory
+                    .account(&self.user)
+                    .map_or(memory.chain_from, |account| account.from),
+            ),
+            None => self.accepted.as_ref().map(|accepted| accepted.from),
         }
     }
 
@@ -555,7 +609,7 @@ impl Contact {
             self.root = Some(memory);
             self.scan = None;
         }
-        self.accept(&master_key);
+        self.accept(&master_key, Source::Confirmed);
         Ok(self.confirmed(fetched, master_key, false))
     }
 
@@ -605,15 +659,19 @@ impl Contact {
             }
         }
         self.in_person = Some(master_key.clone());
-        self.accept(master_key);
+        self.accept(master_key, Source::InPerson);
         Ok(self.confirmed(fetched, master_key.clone(), true))
     }
 
     /// The user accepts `master_key` for an account that is no key identity:
     /// for one, what is remembered for its root ID says so.
-    fn accept(&mut self, master_key: &MasterKey) {
+    fn accept(&mut self, master_key: &MasterKey, from: Source) {
         if account_kind(&self.user) != AccountKind::Key {
-            self.accepted = Some(master_key.clone());
+            let known = self.accepted.take().filter(|known| known.master_key == *master_key);
+            self.accepted = Some(Accepted {
+                master_key: master_key.clone(),
+                from: known.map_or(from, |known| known.from.accepted_again(from)),
+            });
         }
     }
 

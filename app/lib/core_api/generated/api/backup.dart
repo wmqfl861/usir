@@ -122,7 +122,8 @@ abstract class BackupFile implements RustOpaqueInterface {
   /// is on. The app first shows the account and warns: whoever gave the
   /// user this file can read everything they write in that account. After
   /// it, the app offers to import the rest of the file, if there is more
-  /// in it.
+  /// in it. The messages of the account that are on this phone go on where
+  /// they stopped.
   ///
   /// Fails like `AuthApi::log_in_with_mnemonic`, and with
   /// `USIR_BACKUP_NO_KEY` when there is no key in it.
@@ -291,7 +292,9 @@ class BackupInfo {
   final BackupOrigin origin;
 
   /// Whether [`BackupFile::log_in`] can log in with it: it holds the key
-  /// of a key identity, and no account is logged in.
+  /// of a key identity, and this phone has no account, or only the
+  /// messages of that one, where its login has ended
+  /// (`SessionPhase::ReadOnly`).
   final bool canLogIn;
 
   const BackupInfo({

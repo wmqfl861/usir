@@ -211,6 +211,34 @@ void main() {
     );
   });
 
+  test('a file logs in again to the account whose messages are here', () async {
+    final phone = await _exported(MockPhone.keyIdentity(key: 4));
+    final userId = phone.session.value.userId!;
+    final other = MockPhone.keyIdentity(key: 5);
+    phone.serverKeys.addAll(other.serverKeys);
+    phone.writeKeyFile(
+      '/tmp/other',
+      _password,
+      userId: other.session.value.userId!,
+      key: 5,
+    );
+    final core = MockUsirApp(phone: phone);
+    final own = await _open(core);
+    final others = await _open(core, path: '/tmp/other');
+    expect(own.info().canLogIn, isFalse);
+
+    phone.endSession(SessionReason.deviceGone);
+    expect(own.info().canLogIn, isTrue);
+    expect(others.info().canLogIn, isFalse);
+    await expectLater(
+      others.logIn(),
+      _throwsUsir('USIR_LOGIN_OTHER_ACCOUNT', ErrorKind.conflict),
+    );
+    await own.logIn();
+    expect(phone.session.value.phase, SessionPhase.signedIn);
+    expect(phone.session.value.userId, userId);
+  });
+
   test('a read-only archive shows what is in the file', () async {
     final files = (await _exported(MockPhone.regular())).files;
     final core = MockUsirApp(phone: MockPhone(files: files));

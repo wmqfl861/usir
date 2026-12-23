@@ -87,7 +87,8 @@ pub struct BackupSecrets {
     pub key_backup: Option<Zeroizing<String>>,
     /// The version of the server's backup that `key_backup` belongs to.
     pub key_backup_version: Option<String>,
-    /// The record key ([`crate::sealed`]).
+    /// The record key with the master key it belongs to
+    /// ([`crate::record_key::BoundRecordKey::read_secret`] reads it).
     pub record_key: Option<Zeroizing<String>>,
 }
 

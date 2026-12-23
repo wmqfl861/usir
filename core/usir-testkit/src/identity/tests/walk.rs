@@ -139,7 +139,10 @@ impl Server {
                         ),
                         1 => (
                             FakeSecretName::RecordKey,
-                            FakeSecret::RecordKey([self.dice.below(256) as u8; KEY_BYTES]),
+                            FakeSecret::RecordKey {
+                                key: [self.dice.below(256) as u8; KEY_BYTES],
+                                master_key: self.known_master_key(),
+                            },
                         ),
                         _ => (FakeSecretName::IdentityChain, FakeSecret::Chain(self.fork())),
                     };
@@ -160,6 +163,8 @@ impl Server {
 struct Held {
     home: FakeMatrixClient,
     held: Mutex<Option<MasterKey>>,
+    /// The account's master key as this phone last saw it.
+    seen: Mutex<Option<MasterKey>>,
     /// The SDK deletes its private keys when the server shows another identity.
     clears: bool,
 }
@@ -177,6 +182,7 @@ impl CryptoGateway for Held {
             }
             s.shown.clone()
         });
+        *self.seen.lock().unwrap() = Some(shown.clone());
         let mut held = self.held.lock().unwrap();
         let holds = held.as_ref() == Some(&shown);
         if self.clears && !holds {
@@ -187,6 +193,11 @@ impl CryptoGateway for Held {
             has_private_keys: holds,
             device_signed: holds,
         })
+    }
+
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        let held = self.held.lock().unwrap().clone();
+        Ok(held.filter(|held| self.seen.lock().unwrap().as_ref() == Some(held)))
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
@@ -216,7 +227,11 @@ impl WalkPhone {
         self.crypto.held.lock().unwrap().clone()
     }
 
+    /// It takes the private keys of `master_key`, which it saw as the account's, or loses them.
     fn hold(&self, master_key: Option<MasterKey>) {
+        if master_key.is_some() {
+            (*self.crypto.seen.lock().unwrap()).clone_from(&master_key);
+        }
         *self.crypto.held.lock().unwrap() = master_key;
     }
 }
@@ -228,9 +243,11 @@ struct Walk<'a> {
     clears: bool,
     phones: Vec<WalkPhone>,
     mnemonics: Vec<String>,
-    /// Every record key a phone made, with the number of keys of its chain.
-    record_keys: HashMap<Vec<u8>, usize>,
-    sealed: Vec<(Value, usize)>,
+    /// Every record key a phone made, with the number of keys of its chain and the master key it
+    /// goes with.
+    record_keys: HashMap<Vec<u8>, (usize, MasterKey)>,
+    /// Every record a phone sealed, with the same two of its record key.
+    sealed: Vec<(Value, usize, MasterKey)>,
     checked: usize,
     trace: Vec<String>,
     did: BTreeMap<String, usize>,
@@ -283,6 +300,7 @@ impl<'a> Walk<'a> {
     fn phone(&mut self, home: &FakeMatrixClient, held: Option<MasterKey>) -> WalkPhone {
         let crypto = Arc::new(Held {
             home: home.clone(),
+            seen: Mutex::new(held.clone()),
             held: Mutex::new(held),
             clears: self.clears,
         });
@@ -394,6 +412,7 @@ impl<'a> Walk<'a> {
     async fn use_record_key(&mut self, i: usize) {
         let room = RoomId::new(DM);
         let keys = self.phones[i].keys();
+        let held = self.phones[i].crypto.held_master_key().await.unwrap();
         let sealed = self.phones[i]
             .identity
             .seal(CTX, &room, &json!({ "v": 1, "room_id": DM }))
@@ -403,12 +422,16 @@ impl<'a> Walk<'a> {
         }
         if let Ok(sealed) = &sealed {
             let kid = b64url_decode(sealed["kid"].as_str().unwrap()).unwrap();
-            assert_eq!(self.record_keys.get(&kid), Some(&keys), "sealed; {:#?}", self.trace);
-            self.sealed.push((sealed.clone(), keys));
+            let held = held.clone().expect("a phone that seals holds the private keys");
+            let made = (keys, held.clone());
+            assert_eq!(self.record_keys.get(&kid), Some(&made), "sealed; {:#?}", self.trace);
+            self.sealed.push((sealed.clone(), keys, held));
             self.note("sealed", i);
         }
         let current = self.phones[i].identity.lock().storage_opens;
-        for (old, _) in self.sealed.iter().filter(|(_, made)| *made < keys) {
+        // Neither one from before a rotation nor one from before a reset of cross-signing.
+        let of_others = |(_, made, with): &&(Value, usize, MasterKey)| *made < keys || Some(with) != held.as_ref();
+        for (old, ..) in self.sealed.iter().filter(of_others) {
             let opened = self.phones[i].identity.unseal(CTX, &room, old).await;
             let used = matches!(opened, Ok(Unsealed::Record(_)))
                 || (current && matches!(opened, Ok(Unsealed::OtherRecordKey)));
@@ -509,9 +532,16 @@ impl<'a> Walk<'a> {
                             self.trace
                         );
                     }
-                    FakeSecret::RecordKey(record_key) => {
-                        let made = *self.record_keys.entry(key_id(record_key)).or_insert(newest);
-                        assert_eq!(made, newest, "record key stored; {:#?}", self.trace);
+                    FakeSecret::RecordKey { key, master_key } => {
+                        let now = (newest, master_key.clone());
+                        let made = self.record_keys.entry(key_id(key)).or_insert_with(|| now.clone());
+                        assert_eq!(*made, now, "record key stored; {:#?}", self.trace);
+                        assert_eq!(
+                            s.made_for(master_key),
+                            newest,
+                            "record key for {master_key:?}; {:#?}",
+                            self.trace
+                        );
                         let reset = written[..n]
                             .iter()
                             .any(|(k, m, _)| k == under && *m == FakeSecretName::MasterKey);
@@ -547,11 +577,11 @@ impl<'a> Walk<'a> {
                     phone.last_ts = *ts;
                 }
                 if let Some(kept) = &device.kept_record_key
-                    && kept.owner.1 == s.chain.last().cloned()
+                    && kept.owner.current_key == s.chain.last().cloned()
                 {
                     assert_eq!(
                         self.record_keys.get(&key_id(&kept.key)),
-                        Some(&newest),
+                        Some(&(newest, kept.owner.master_key.clone())),
                         "kept; {:#?}",
                         self.trace
                     );
@@ -590,14 +620,14 @@ impl<'a> Walk<'a> {
         if self
             .sealed
             .last()
-            .is_some_and(|(_, keys)| *keys == self.mnemonics.len())
+            .is_some_and(|(_, keys, _)| *keys == self.mnemonics.len())
         {
             let phones = self.trace.len();
             self.restore(self.mnemonics.len()).await;
             assert!(self.trace[phones].ends_with("restored"), "no chain; {:#?}", self.trace);
             let i = self.phones.len() - 1;
             self.get_through(i).await;
-            let (sealed, _) = self.sealed.last().unwrap();
+            let (sealed, ..) = self.sealed.last().unwrap();
             let opened = self.phones[i]
                 .identity
                 .unseal(CTX, &RoomId::new(DM), sealed)

@@ -8,11 +8,12 @@
 | `account-id/key.json` | 密钥身份 ID 的推导和解析 | [account-id.md](../formats/account-id.md) |
 | `signing/canonical-json.json` | 规范 JSON，包括应当拒绝的输入 | [signing.md](../formats/signing.md) |
 | `signing/ed25519.json` | 签名和核对，包括应当拒绝的签名 | [signing.md](../formats/signing.md) |
-| `identity/` | 密钥身份：助记词、密钥推导、身份声明和更换链、更换链的长度上限、更换密钥的持有证明、密钥登录的签名、二次验证的签名，七个文件逐个列在格式说明末尾的“测试向量”一节（WP4，#165、#250） | [identity.md](../formats/identity.md) |
+| `identity/` | 密钥身份：助记词、密钥推导、身份声明和更换链、更换链的长度上限、更换密钥的持有证明、密钥登录的签名、二次验证的签名、读自己的更换链，八个文件逐个列在格式说明末尾的“测试向量”一节（WP4，#165、#250） | [identity.md](../formats/identity.md) |
 | `oidc-nonce/nonce.json` | 第三方登录的随机数 | [oidc-nonce.md](../formats/oidc-nonce.md) |
 | `oidc-nonce/reauth.json` | 第三方登录二次验证的随机数（WP4，#250） | [oidc-nonce.md](../formats/oidc-nonce.md) |
 | `links/links.json` | 用户链接、社群链接、迁移二维码和第三方登录的回调：链接的写出和解析，包括应当拒绝的链接，见格式说明末尾的“测试向量”一节（WP4，#181） | [links.md](../formats/links.md) |
 | `sealed/sealed.json` | 加密记录：记录密钥派生出的加密密钥和密钥编号、给定随机数时的封装、解封的结果和原因码，包括每一步的反例（WP4） | [sealed-record.md](../formats/sealed-record.md) |
+| `sealed/record-key.json` | 记录密钥连同它属于的主公钥：秘密存储里的写法、读出来的结果和原因码，设备之间交接的消息哪些算数（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `backup/` | 备份文件：密码的规范化和派生（`password.json`）、文件头和分块（`file.json`）、tar 的写法（`tar.json`）、各项内容和读出来的结果（`body.json`），包括每一层应当拒绝的（WP4） | [backup.md](../formats/backup.md) |
 | `p2p/frames.json` | 直连协议控制通道的帧：proto3 JSON 的写法和字节互相对应，以及收的一方应当跳过的帧（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
