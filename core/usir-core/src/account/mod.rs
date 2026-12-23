@@ -7,7 +7,7 @@
 //!
 //! A phone has one account at a time. `places` says where its data lies and
 //! why the app can be stopped at any moment; `file` says which account it is.
-//! `docs/adr/0025-account-on-the-phone.md` has the reasons.
+//! `docs/adr/0026-account-on-the-phone.md` has the reasons.
 //!
 //! What the user does deletes data. What a server says deletes none: its word
 //! only ends the login, and the messages stay, to read, until the user

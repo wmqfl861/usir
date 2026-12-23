@@ -965,7 +965,7 @@ mod tests {
             format!(
                 "{:?}",
                 KeyLogin {
-                    public_key: IdentityPublicKey([7; 32]),
+                    public_key: IdentityPublicKey::new("key"),
                     user_id: None,
                     signature: json!({ "signature": secret }),
                     login_only: false,
