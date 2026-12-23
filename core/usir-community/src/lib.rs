@@ -38,7 +38,7 @@ pub use engine::{
     Change, DirectContacts, Effect, Engine, FileUsage, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget,
     SentReport, SentReportState, Update,
 };
-pub use events::{ChannelKind, ChannelSpec, FileUploaders, Report, ReportReason, ReportedMessage, Settings, Status};
+pub use events::{ChannelKind, ChannelSpec, FileUploaders, Report, ReportedMessage, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 pub use roles::{Action, MemberAction, Role};

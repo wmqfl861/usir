@@ -13,7 +13,7 @@ use super::*;
 /// The account of the server that creates the rooms of its communities.
 const SERVICE_ACCOUNT: &str = "usir-service";
 
-const SETTINGS: &str = "org.usir.community";
+pub(super) const SETTINGS: &str = "org.usir.community";
 const CHANNELS: &str = "org.usir.community.channels";
 const DISSOLVED: &str = "org.usir.community.dissolved";
 const JOIN_QUESTION: &str = "org.usir.community.join_question";
@@ -22,7 +22,7 @@ const MUTE: &str = "org.usir.community.mute";
 const MUTE_ALL: &str = "org.usir.community.mute_all";
 const ROLES: &str = "org.usir.community.roles";
 const STATUS: &str = "org.usir.community.status";
-const CHANNEL: &str = "org.usir.channel";
+pub(super) const CHANNEL: &str = "org.usir.channel";
 
 /// The channels of a new community: key, name and kind, in their order.
 const NEW_CHANNELS: [(&str, &str, &str); 3] = [

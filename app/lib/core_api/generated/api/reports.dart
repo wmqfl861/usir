@@ -13,7 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'reports.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReportsApi>>
@@ -35,7 +35,7 @@ abstract class ReportsApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message of the user's own.
+  /// message or a note of the user's own.
   Future<OperatorReceipt> submit({required OperatorReport report});
 }
 
@@ -157,7 +157,8 @@ class OperatorRecipient {
   /// Which one.
   final OperatorKind kind;
 
-  /// The name of their server, to show.
+  /// The name of their server, to show. Empty for a directory that the
+  /// account's server does not name.
   final String serverName;
 
   const OperatorRecipient({required this.kind, required this.serverName});
@@ -238,6 +239,14 @@ sealed class OperatorReportTarget with _$OperatorReportTarget {
     /// The messages that go with the report, by their IDs in the
     /// conversation.
     required List<String> messageIds,
+
+    /// Whether the note goes with it that came with the request
+    /// (`ChatRequest::note`), as long as this account has not accepted
+    /// the request; from then on the note is a message of the
+    /// conversation. It counts as one of the messages. No server has
+    /// it, so the operators read what the user's phone says and are told
+    /// that nobody else can confirm it; the receipt does not list it.
+    required bool note,
   }) = OperatorReportTarget_Chat;
 }
 

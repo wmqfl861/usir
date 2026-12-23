@@ -40,7 +40,7 @@
 //! # Errors
 //!
 //! Besides those of every module (`USIR_CLIENT_*`; `USIR_CLIENT_NOT_FOUND`
-//! is a chat or a message that is not there):
+//! is a chat, a message or a note that is not there):
 //!
 //! - `USIR_GOVERNANCE_TARGET_INVALID` (`InvalidInput`): the account's server
 //!   takes no report of this, for example of a community that does not
@@ -48,7 +48,8 @@
 //! - `USIR_REPORT_MESSAGE_DIFFERS` (`Conflict`): the server has something
 //!   else in the place of one of the messages than this phone shows, or the
 //!   phone does not have its key. Nothing was sent; the app has the user take
-//!   the message out;
+//!   the message out. `ErrorParams::message_id` says which one it is, the
+//!   first of them if there are several;
 //! - `M_LIMIT_EXCEEDED` (`RateLimited`): the account sent as many reports
 //!   today as its server takes;
 //! - `M_USER_SUSPENDED` (`Forbidden`): the operator suspended the account.
@@ -58,10 +59,11 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::UsirError;
+use usir_types::{ServerApi, UsirError};
 
 use crate::api::community::CommunityRole;
 use crate::core::Core;
+use crate::reports;
 
 /// Why the user reports somebody or something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +287,13 @@ pub enum OperatorReportTarget {
         /// The messages that go with the report, by their IDs in the
         /// conversation.
         message_ids: Vec<String>,
+        /// Whether the note goes with it that came with the request
+        /// (`ChatRequest::note`), as long as this account has not accepted
+        /// the request; from then on the note is a message of the
+        /// conversation. It counts as one of the messages. No server has
+        /// it, so the operators read what the user's phone says and are told
+        /// that nobody else can confirm it; the receipt does not list it.
+        note: bool,
     },
 }
 
@@ -309,7 +318,8 @@ pub struct OperatorReport {
 pub struct OperatorRecipient {
     /// Which one.
     pub kind: OperatorKind,
-    /// The name of their server, to show.
+    /// The name of their server, to show. Empty for a directory that the
+    /// account's server does not name.
     pub server_name: String,
 }
 
@@ -376,11 +386,6 @@ impl ReportsApi {
         Self { core }
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("reports are not implemented yet")
-    }
-
     /// Who would get a report of `target`, the operator of the account's own
     /// server first; the messages in it do not matter here. The app asks
     /// again when the user turns `forward` on or off. Asks the account's
@@ -391,8 +396,9 @@ impl ReportsApi {
         target: OperatorReportTarget,
         forward: bool,
     ) -> Result<Vec<OperatorRecipient>, UsirError> {
-        let _ = (target, forward);
-        Err(self.not_yet())
+        let target = reports::target(&target)?;
+        let request = |server: Arc<dyn ServerApi>| async move { server.report_operators(&target, forward).await };
+        Ok(reports::recipients(self.core.ask_server(request).await?))
     }
 
     /// Hands a report in to the account's server, which passes it on.
@@ -402,9 +408,10 @@ impl ReportsApi {
     ///
     /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
     /// comment that is too long, for more than 20 messages, and for a
-    /// message of the user's own.
+    /// message or a note of the user's own.
     pub async fn submit(&self, report: OperatorReport) -> Result<OperatorReceipt, UsirError> {
-        let _ = report;
-        Err(self.not_yet())
+        let report = reports::new_report(report)?;
+        let request = |server: Arc<dyn ServerApi>| async move { server.submit_report(&report).await };
+        Ok(reports::receipt(self.core.ask_server(request).await?))
     }
 }
