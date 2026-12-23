@@ -1300,7 +1300,7 @@ def test_the_operator_hears_of_a_security_update(
     (data,) = emails()
     message = message_from_bytes(data)
     text = message.get_payload(decode=True).decode(message.get_content_charset())
-    assert "sudo bash install.sh" in text
+    assert "sudo usir-admin upgrade" in text
     assert OPERATOR not in server.log.read_text()
 
     # What the project's host gets to see: nothing that says whose request it is.

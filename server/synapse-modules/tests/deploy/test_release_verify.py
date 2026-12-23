@@ -8,11 +8,15 @@ install.sh need only agree on accept/reject; the exact reason is the module's to
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import subprocess
 import tarfile
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +42,7 @@ _VERIFY = (
     "release_tail_int",
     "verify_manifest",
 )
+_BOOTSTRAP = ("fetch", "bootstrap_signed", "release_tail_int", "release_hex", "release_size")
 
 
 def accepts(text: str, trusted: list[str]) -> bool:
@@ -67,26 +72,28 @@ def _keyargs(trusted: list[str]) -> str:
 
 @pytest.mark.parametrize("vid", ["signed", "keys-changed-once"])
 def test_fields_are_read_from_the_verified_manifest(vid: str) -> None:
-    """bootstrap_signed reads release/security/commit/archive_sha256 from what verify_manifest
-    checked (RELEASE_FIELDS): release and security by their last match, so a change of keys in
-    next_keys cannot shadow them; commit and archive_sha256 by the first, as they sort before
+    """bootstrap_signed reads release/security/commit/archive_sha256/archive_size from what
+    verify_manifest checked (RELEASE_FIELDS): release and security by their last match, so a
+    change of keys in next_keys cannot shadow them; the others by the first, as they sort before
     next_keys. Checked on a plain manifest and on one whose keys were changed."""
     case = next(c for c in VECTORS["read"] if c["id"] == vid)
     man = case["manifest"]
     result = bash(
         "install.sh",
-        (*_VERIFY, "release_hex"),
+        (*_VERIFY, "release_hex", "release_size"),
         f"RELEASE_KEYS=({_keyargs(case['trusted'])})\nm=$(cat)\n"
         'verify_manifest "$m" || { echo FAIL >&2; exit 1; }\n'
-        'printf "%s %s %s %s" "$(release_tail_int "$RELEASE_FIELDS" release)"'
+        'printf "%s %s %s %s %s" "$(release_tail_int "$RELEASE_FIELDS" release)"'
         ' "$(release_tail_int "$RELEASE_FIELDS" security)"'
         ' "$(release_hex "$RELEASE_FIELDS" archive_sha256)"'
+        ' "$(release_size "$RELEASE_FIELDS")"'
         ' "$(release_hex "$RELEASE_FIELDS" commit)"',
         stdin=case["text"],
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == (
-        f"{man['release']} {man['security']} {man['archive_sha256']} {man['commit']}"
+        f"{man['release']} {man['security']} {man['archive_sha256']} {man['archive_size']}"
+        f" {man['commit']}"
     )
 
 
@@ -169,6 +176,22 @@ def test_ref_installs_an_unsigned_version() -> None:
     assert _route("--ref abc123", ("key",)) == "ref abc123"
 
 
+@pytest.mark.parametrize("option", ["--ref", "--from"])
+def test_a_checkout_installs_itself(option: str) -> None:
+    """In the repository install.sh installs the source next to it. Another version asked for
+    with these two is refused, not ignored. What bootstrap has downloaded gets the same options
+    again, and there they have been followed."""
+    given = {"RESTORE_FILE": "", "BACKUP_KEY": "", "HOME_DIR": "/opt/usir"} | dict.fromkeys(
+        ("LOGOUT_ALL", "NEW_SECRETS", "CHECK_ONLY"), "0"
+    )
+    here = bash("install.sh", ("parse_args",), f"parse_args {option} x", env=given)
+    assert here.returncode == 2
+    assert f"{option} 在仓库里运行时不能用" in here.stderr
+    downloaded = given | {"USIR_SOURCE_TMP": "/downloaded"}
+    there = bash("install.sh", ("parse_args",), f"parse_args {option} x", env=downloaded)
+    assert there.returncode == 0, there.stderr
+
+
 def test_release_keys_match_across_installsh_yaml_and_the_module() -> None:
     """install.sh's RELEASE_KEYS, contracts/constants.yaml's server_release_keys, and the
     module's SERVER_RELEASE_KEYS carry the same public keys (ADR 0022, item 7). All empty
@@ -227,7 +250,7 @@ def _signed_from(
         (home / "signed-release.json").write_text(f'{{"release":{installed}}}\n', encoding="utf-8")
     return bash(
         "install.sh",
-        ("bootstrap_signed", "release_tail_int", "release_hex"),
+        _BOOTSTRAP,
         "RELEASE_KEYS=('key')\nverify_manifest() { RELEASE_FIELDS=$1; return 0; }\n"
         f'bootstrap_signed "{rel}" "{home}"\n',
     )
@@ -284,42 +307,139 @@ def test_copy_files_keeps_the_installer_as_bin_upgrade() -> None:
     assert 'install -m 0755 "$here/install.sh" "$HOME_DIR/bin/upgrade"' in text
 
 
-def test_signed_bootstrap_installs_a_verified_local_release(tmp_path: Path) -> None:
-    """End to end from a --from directory: a real signed release (openssl-verified against
-    its key), its package SHA-256 checked, unpacked, and the package's install.sh run with
-    the source revision from the manifest. The signature is made with the module's signer so
-    the two halves of ADR 0022 meet on a release that is not a fixed vector."""
-    seed = bytes(range(32))
-    pub = signing.b64url(signing.public_key_of(seed))
-    rel = tmp_path / "rel"
-    rel.mkdir()
-    pkg = rel / "usir-server-7.tar.gz"
-    payload = b'#!/usr/bin/env bash\necho "PACKAGE-INSTALL rev=$USIR_SOURCE_REVISION args=$*"\n'
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        info = tarfile.TarInfo("usir-server-7/server/deploy/install.sh")
-        info.size = len(payload)
-        info.mode = 0o755
-        tar.addfile(info, io.BytesIO(payload))
-    pkg.write_bytes(buf.getvalue())
-    manifest = {
-        "ctx": "usir:server-release:v1",
-        "release": 7,
-        "security": 0,
-        "date": "2026-12-23",
-        "commit": "a" * 40,
-        "archive_sha256": hashlib.sha256(pkg.read_bytes()).hexdigest(),
-        "archive_size": pkg.stat().st_size,
-        "install_sha256": "b" * 64,
-    }
-    text = signing.canonical_json(signing.sign(manifest, seed)).decode("utf-8") + "\n"
-    (rel / "signed-release.json").write_text(text, encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    result = bash(
-        "install.sh",
-        (*_VERIFY, "bootstrap_signed", "release_hex"),
-        f'RELEASE_KEYS=(\'{pub}\')\nbootstrap_signed "{rel}" "{home}"\n',
-    )
+class Published:
+    """A release as the project publishes it, signed with a key of the test's own: the module's
+    signer, so the two halves of ADR 0022 meet on a release that is not a fixed vector."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        seed = bytes(range(32))
+        self.key = signing.b64url(signing.public_key_of(seed))
+        self.dir = tmp_path / "rel"
+        self.dir.mkdir()
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        self.package = self.dir / "usir-server-7.tar.gz"
+        script = b'#!/usr/bin/env bash\necho "PACKAGE-INSTALL rev=$USIR_SOURCE_REVISION args=$*"\n'
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+            info = tarfile.TarInfo("usir-server-7/server/deploy/install.sh")
+            info.size = len(script)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script))
+        self.package.write_bytes(buffer.getvalue())
+        manifest = {
+            "ctx": "usir:server-release:v1",
+            "release": 7,
+            "security": 0,
+            "date": "2026-12-23",
+            "commit": "a" * 40,
+            "archive_sha256": hashlib.sha256(buffer.getvalue()).hexdigest(),
+            "archive_size": len(buffer.getvalue()),
+            "install_sha256": "b" * 64,
+        }
+        text = signing.canonical_json(signing.sign(manifest, seed)).decode("utf-8") + "\n"
+        (self.dir / "signed-release.json").write_text(text, encoding="utf-8")
+
+    def install(self, source: str) -> subprocess.CompletedProcess[str]:
+        """What install.sh does with --from ``source``, or without it: then curl brings the
+        files from where GitHub has them, and nothing from anywhere else."""
+        return bash(
+            "install.sh",
+            (*_VERIFY, *_BOOTSTRAP),
+            f"""RELEASE_KEYS=('{self.key}')
+curl() {{
+  case $2 in
+    {RAW}server/deploy/signed-release.json) cat "{self.dir}/signed-release.json" ;;
+    {DOWNLOAD}server-v7/usir-server-7.tar.gz) cat "{self.package}" ;;
+    *) return 22 ;;
+  esac
+}}
+bootstrap_signed "{source}" "{self.home}" --domain x
+""",
+        )
+
+
+RAW = "https://raw.githubusercontent.com/wmqfl861/usir/main/"
+DOWNLOAD = "https://github.com/wmqfl861/usir/releases/download/"
+
+
+@pytest.mark.parametrize("local", [True, False], ids=["from-a-directory", "from-github"])
+def test_signed_bootstrap_installs_a_verified_release(tmp_path: Path, local: bool) -> None:
+    """End to end: a real signed release (openssl-verified against its key), its package's size
+    and SHA-256 checked, unpacked, and the package's install.sh run with the source revision
+    from the manifest and the options of this run."""
+    release = Published(tmp_path)
+    result = release.install(str(release.dir) if local else "")
     assert result.returncode == 0, result.stderr
-    assert f"PACKAGE-INSTALL rev={'a' * 40}" in result.stdout, result.stdout
+    assert f"PACKAGE-INSTALL rev={'a' * 40} args=--domain x\n" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize(
+    ("change", "local", "remote"),
+    [
+        ("longer", "代码包的大小和清单不符", "给的比应有的大"),
+        ("shorter", "代码包的大小和清单不符", "代码包的大小和清单不符"),
+        ("other", "代码包的 SHA-256 和清单不符", "代码包的 SHA-256 和清单不符"),
+    ],
+)
+def test_a_package_that_is_not_the_signed_one_is_not_unpacked(
+    tmp_path: Path, change: str, local: str, remote: str
+) -> None:
+    release = Published(tmp_path)
+    data = release.package.read_bytes()
+    release.package.write_bytes(
+        {"longer": data + b"\0", "shorter": data[:-1], "other": data[:-1] + b"\1"}[change]
+    )
+    for source, says in ((str(release.dir), local), ("", remote)):
+        result = release.install(source)
+        assert result.returncode == 1 and says in result.stderr, result.stderr
+        assert "PACKAGE-INSTALL" not in result.stdout
+
+
+class _Downloads(BaseHTTPRequestHandler):
+    """/<n>: n bytes, of a size not said before. /endless: bytes until the other side has gone."""
+
+    def do_GET(self) -> None:
+        name = self.path.removeprefix("/")
+        self.send_response(404 if name == "missing" else 200)
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            if name.isdigit():
+                self.wfile.write(b"x" * int(name))
+            while name == "endless":
+                self.wfile.write(b"x" * 65536)
+
+    def log_message(self, *_: object) -> None: ...
+
+
+@pytest.fixture
+def downloads() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Downloads)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("name", "works", "size"),
+    [
+        ("0", True, 0),
+        ("10", True, 10),
+        ("11", False, 11),
+        ("endless", False, 11),
+        ("missing", False, 0),
+    ],
+)
+def test_a_download_has_a_limit(
+    tmp_path: Path, downloads: str, name: str, works: bool, size: int
+) -> None:
+    """What comes is checked only when it is there: by then a server that goes on sending
+    would have filled the disk."""
+    file = tmp_path / "file"
+    result = bash("install.sh", ("fetch",), f'fetch {downloads}/{name} "{file}" 10')
+    assert (result.returncode == 0) is works, result.stderr
+    assert file.stat().st_size == size
+    assert ("给的比应有的大，过了 10 字节就不再下载" in result.stderr) is (size == 11)

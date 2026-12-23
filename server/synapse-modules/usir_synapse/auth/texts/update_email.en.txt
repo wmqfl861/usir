@@ -2,12 +2,11 @@ Security update for your U社 server
 
 The U社 server at ${server_name} lacks a security update. How the hole works is public, so until you upgrade, others may use it to attack your server.
 
-Log in to the server and run the installer again, without any options:
+Log in to the server and run:
 
-curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
-sudo bash install.sh
+sudo usir-admin upgrade
 
-If you installed it with --home, give that again. The script makes a backup first. Data and settings stay as they are, and the service is down for less than a minute.
+It makes a backup before it upgrades. Data and settings stay as they are, and the service is down for less than a minute.
 
 What each version changes:
 https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md

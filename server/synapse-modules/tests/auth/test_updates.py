@@ -361,6 +361,7 @@ def test_the_log_names_a_missing_security_update_once_a_day(
     ((level, text),) = lines(caplog)
     assert level == "WARNING"
     assert "runs release 5, and release 6 closed a hole" in text
+    assert text.endswith("sudo usir-admin upgrade")
 
 
 def test_the_operator_gets_one_email_for_each_security_update(
@@ -376,7 +377,7 @@ def test_the_operator_gets_one_email_for_each_security_update(
             setup.tick(CHECK_EVERY_MS)
             assert len(sent) == emails, (release, security)
     assert {mail.to for mail in sent} == {OPERATOR}
-    assert "hs1.usir.test" in sent[0].text and "install.sh" in sent[0].text
+    assert "hs1.usir.test" in sent[0].text and "\nsudo usir-admin upgrade\n" in sent[0].text
     assert "安全更新" in sent[0].subject and "Security update" in sent[0].subject
     assert OPERATOR not in caplog.text
 
