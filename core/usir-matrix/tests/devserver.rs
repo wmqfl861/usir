@@ -53,6 +53,9 @@ use usir_types::{
     UsirError, canonical_json,
 };
 
+#[path = "devserver/reader.rs"]
+mod reader;
+
 /// The directory and the key of a client's stores.
 type Store = (PathBuf, [u8; 32]);
 
