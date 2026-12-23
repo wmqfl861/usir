@@ -20,12 +20,12 @@ use usir_types::{ConversationId, Transport, UsirError};
 use crate::network::{Call, Fault};
 use crate::world::{NOTICED, Phone, World, raw_answer, raw_offer, room_of, said, talking, through_server, waiting};
 
-const SECOND: Duration = Duration::from_secs(1);
-const MINUTE: Duration = Duration::from_secs(60);
-const HOUR: Duration = Duration::from_secs(60 * 60);
+pub const SECOND: Duration = Duration::from_secs(1);
+pub const MINUTE: Duration = Duration::from_secs(60);
+pub const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// Alice and Bob in a chat, both with the app open.
-fn apps_open() -> (World, Phone, Phone, ConversationId) {
+pub fn apps_open() -> (World, Phone, Phone, ConversationId) {
     let (mut world, alice, bob, chat) = talking();
     world.show_app(&alice, true);
     world.show_app(&bob, true);
@@ -35,7 +35,7 @@ fn apps_open() -> (World, Phone, Phone, ConversationId) {
 
 /// The same while Alice has the chat on her screen, with the channel that
 /// comes of it.
-fn connected() -> (World, Phone, Phone, ConversationId, OpenChat) {
+pub fn connected() -> (World, Phone, Phone, ConversationId, OpenChat) {
     let (mut world, alice, bob, chat) = apps_open();
     let shown = world.show(&alice, &chat);
     world.sync_all(&[&alice, &bob]);
@@ -44,12 +44,12 @@ fn connected() -> (World, Phone, Phone, ConversationId, OpenChat) {
     (world, alice, bob, chat, shown)
 }
 
-fn is_connected(world: &World, phone: &Phone) -> bool {
+pub fn is_connected(world: &World, phone: &Phone) -> bool {
     !world.channels(phone).is_empty()
 }
 
 /// Forgets what the phones sent so far.
-fn clear(phones: &[&Phone]) {
+pub fn clear(phones: &[&Phone]) {
     for phone in phones {
         phone.network.take_in_rooms();
         phone.network.take_to_devices();
@@ -58,19 +58,19 @@ fn clear(phones: &[&Phone]) {
 }
 
 /// The signals that `phone` sent since the last time.
-fn sent_signals(phone: &Phone) -> Vec<(String, Value)> {
+pub fn sent_signals(phone: &Phone) -> Vec<(String, Value)> {
     let sent = phone.network.take_to_devices().into_iter();
     sent.filter_map(|(kind, content)| Some((kind.strip_prefix("org.usir.p2p.")?.to_owned(), content)))
         .collect()
 }
 
 /// Their kinds.
-fn signals(phone: &Phone) -> Vec<String> {
+pub fn signals(phone: &Phone) -> Vec<String> {
     sent_signals(phone).into_iter().map(|(kind, _)| kind).collect()
 }
 
 /// How far a message is that only went over a channel.
-fn over(path: Path, state: OutgoingState) -> OutgoingStatus {
+pub fn over(path: Path, state: OutgoingState) -> OutgoingStatus {
     OutgoingStatus {
         state,
         paths: [path].into(),
@@ -90,14 +90,14 @@ fn offers_in(world: &mut World, phone: &Phone, time: Duration) -> Vec<u64> {
 }
 
 /// The end of a channel that a test has in place of an app.
-struct RawEnd {
-    transport: Arc<dyn Transport>,
+pub struct RawEnd {
+    pub transport: Arc<dyn Transport>,
     _connector: FakeConnector,
 }
 
 impl RawEnd {
     /// `phone` sets up a channel to the app of `peer`. Its own app is closed.
-    fn new(world: &mut World, phone: &mut Phone, peer: &Phone, chat: &ConversationId) -> Self {
+    pub fn new(world: &mut World, phone: &mut Phone, peer: &Phone, chat: &ConversationId) -> Self {
         world.close(phone);
         let (client, clock) = (phone.client(), Arc::new(world.clock.clone()));
         let signaling = MatrixSignaling::new(client.clone(), clock, SignalingConfig::default());
@@ -122,12 +122,12 @@ impl RawEnd {
         }
     }
 
-    fn send(&self, world: &mut World, frame: Vec<u8>) {
+    pub fn send(&self, world: &mut World, frame: Vec<u8>) {
         let transport = self.transport.clone();
         world.call(async move { transport.send(frame).await.unwrap() });
     }
 
-    fn recv(&self, world: &mut World) -> Body {
+    pub fn recv(&self, world: &mut World) -> Body {
         let transport = self.transport.clone();
         let frame = world.call(async move { transport.recv().await.unwrap() });
         frame::decode(&frame.expect("the channel is up")).unwrap()
@@ -598,7 +598,7 @@ fn when_one_side_hides_its_address_only_relays_are_used() {
 
 /// Checks that the phones told each other no address but those of relays
 /// since the last time.
-fn no_address_shows(phones: &[&Phone]) {
+pub fn no_address_shows(phones: &[&Phone]) {
     let mut candidates = 0;
     for phone in phones {
         for (kind, content) in sent_signals(phone) {

@@ -67,6 +67,7 @@ struct Offer {
 struct Current {
     number: u64,
     goal: Goal,
+    /// `None` until the connector has begun.
     session: Option<SessionId>,
     stage: Stage,
 }
@@ -184,12 +185,11 @@ impl Core {
         })
     }
 
-    /// Whether a chat wants a channel: it is on the screen, messages wait in
-    /// it, or it had one that has to be another one now.
+    /// Whether a chat wants a channel: it is on the screen, or messages wait
+    /// in it.
     pub fn wants_channel(&self, id: &ConversationId) -> bool {
         let waits = self.lines.get(id).is_some_and(|line| line.has_waiting());
-        let resumes = self.connections.get(id).is_some_and(|connection| connection.resume);
-        waits || resumes || self.on_screen.contains_key(id)
+        waits || self.on_screen.contains_key(id)
     }
 
     /// Whether the messages of a chat wait for the channel that is being
@@ -272,21 +272,15 @@ impl Core {
         let Some(connection) = self.connections.get_mut(id) else {
             return;
         };
-        let session = match &stage {
-            Stage::Answer(offer) => {
-                connection.link.answers(number, now);
-                offer.signal.body.session_id().cloned()
-            }
-            _ => {
-                connection.link.offers(number, now);
-                None
-            }
-        };
+        match &stage {
+            Stage::Answer(_) => connection.link.answers(number, now),
+            _ => connection.link.offers(number, now),
+        }
         connection.resume = false;
         connection.current = Some(Current {
             number,
             goal,
-            session,
+            session: None,
             stage,
         });
     }
@@ -332,13 +326,10 @@ impl Core {
     /// When a channel needs attention next.
     pub fn next_channel_due(&self) -> Option<Timestamp> {
         let now = self.now();
-        let of = |(id, connection): (&ConversationId, &Connection)| {
-            // One that may go now waits for the attempts of other chats.
-            let next = connection.link.next_offer().filter(|next| *next > now);
-            let offers = next.filter(|_| self.wants_channel(id) && self.goal(id).is_some());
-            connection.link.patience().into_iter().chain(offers).min()
-        };
-        self.connections.iter().filter_map(of).min()
+        let links = self.connections.values().map(|connection| &connection.link);
+        // An offer that may go now waits for something else.
+        let of = |link: &Link| link.patience().or(link.next_offer().filter(|next| *next > now));
+        links.filter_map(of).min()
     }
 
     // --- The steps ---------------------------------------------------------
@@ -480,7 +471,6 @@ impl Core {
             sending: false,
             receiving: false,
         });
-        connection.offer = None;
     }
 
     /// The attempt failed, or the channel broke.
@@ -556,11 +546,9 @@ impl Core {
         }
     }
 
-    /// Sends a frame, if there is a channel. The first one on it is the
-    /// greeting.
+    /// Sends a frame, if there is a channel.
     pub fn send_frame(&mut self, id: &ConversationId, body: Body) {
-        let channel = self.connections.get_mut(id).and_then(Connection::channel);
-        if let Some(channel) = channel.filter(|channel| channel.in_use) {
+        if let Some(channel) = self.connections.get_mut(id).and_then(Connection::channel) {
             channel.frames.push(frame::encode(body));
         }
     }
@@ -643,14 +631,8 @@ impl Core {
     /// Takes in a signal that came at `at`.
     pub async fn take_signal(&mut self, mut signal: IncomingSignal, at: Timestamp) {
         let id = Chat::id_of(&signal.signal.room_id);
-        if self
-            .chats
-            .get(&id)
-            .is_some_and(|chat| chat.state == ChatState::Requested)
-        {
-            // The app of the peer has the chat, so its user accepted.
-            self.refresh(&id).await;
-        }
+        // While this phone looked for the sender the user may have ended the
+        // chat.
         if !self.heeds(&signal) {
             return;
         }
@@ -676,7 +658,14 @@ impl Core {
                     connection.link.showed_up();
                 }
             }
-            SignalBody::Bye(bye) => self.on_bye(&id, &bye.session_id),
+            SignalBody::Bye(bye) => {
+                // The connector tells of an attempt that the peer ended, but
+                // does not know of an offer that this phone did not answer.
+                let is_it = |signal: &IncomingSignal| signal.signal.body.session_id() == Some(&bye.session_id);
+                if let Some(connection) = self.connections.get_mut(&id) {
+                    connection.offer.take_if(|offer| is_it(&offer.signal));
+                }
+            }
             SignalBody::Watch => {
                 let (until, answered) = (signal.signal.expires, false);
                 let watcher = Watcher {
@@ -704,25 +693,6 @@ impl Core {
         self.meet(id, &key);
         if let Some(connection) = self.connections.get_mut(id) {
             connection.offer = Some(Offer { signal, until });
-        }
-    }
-
-    /// The peer ended a session that was not up. The connector tells of one
-    /// that it knows; one that this phone was about to answer it does not
-    /// know yet.
-    fn on_bye(&mut self, id: &ConversationId, session: &SessionId) {
-        let Some(connection) = self.connections.get_mut(id) else {
-            return;
-        };
-        let is_it = |signal: &IncomingSignal| signal.signal.body.session_id() == Some(session);
-        connection.offer.take_if(|offer| is_it(&offer.signal));
-        let current = connection.current.as_ref();
-        let begins = current.is_some_and(|current| {
-            let about = current.session.as_ref() == Some(session);
-            about && matches!(current.stage, Stage::Answer(_) | Stage::Begun)
-        });
-        if begins && let Some(number) = connection.link.number() {
-            self.lost(id, number);
         }
     }
 
@@ -766,7 +736,7 @@ impl Core {
 
     pub fn on_network(&mut self, state: NetworkState) {
         let before = std::mem::replace(&mut self.network, state);
-        if state == before || !state.is_online() {
+        if state == before {
             return;
         }
         if !before.is_online() {

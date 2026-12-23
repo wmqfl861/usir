@@ -66,7 +66,7 @@ fn from_device(
 }
 
 /// The same when the phone cannot place the device.
-fn from_unknown(user: &UserId, device: &DeviceKey, event_type: &str, content: Value) -> SyncItem {
+pub fn from_unknown(user: &UserId, device: &DeviceKey, event_type: &str, content: Value) -> SyncItem {
     from_device(user, device, None, event_type, content)
 }
 
@@ -82,7 +82,7 @@ fn settings(chat: &ConversationId, never_server: bool, clock: Timestamp) -> Valu
 }
 
 /// Settings later than any other.
-fn no_server(world: &World, chat: &ConversationId) -> Value {
+pub fn no_server(world: &World, chat: &ConversationId) -> Value {
     settings(chat, true, world.clock.now().saturating_add(DAY))
 }
 
