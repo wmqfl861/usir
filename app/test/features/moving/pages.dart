@@ -42,6 +42,17 @@ MockUsirApp newPhoneOf({
   ),
 );
 
+/// The QR code that the new phone shows, and the identifier in it.
+const codeOfPhone = 'usir://m#1/new-phone';
+const newPhoneId = 'JLAFKJWSCS';
+
+/// The old phone, with a regular account or a key identity, while the new
+/// one shows [codeOfPhone].
+MockUsirApp oldPhoneOf({bool isKeyIdentity = false}) => MockUsirApp(
+  phone: isKeyIdentity ? MockPhone.keyIdentity() : MockPhone.regular(),
+  links: {codeOfPhone: const LinkTarget.migration(deviceId: newPhoneId)},
+);
+
 /// Whether the phone of [core] has the encryption keys of the account.
 bool hasKeys(MockUsirApp core) =>
     core.phone.security.value.encryption == EncryptionState.ready;

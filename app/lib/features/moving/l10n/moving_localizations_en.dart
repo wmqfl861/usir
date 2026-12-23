@@ -66,7 +66,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
   String get movingNone => 'None of these is left';
 
   @override
-  String get movingNoneText => 'Set up encryption anew and start from here';
+  String get movingNoneText => 'Set up encryption anew and start from here.';
 
   @override
   String get movingCame =>
@@ -427,4 +427,239 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingVerify => 'Compare emoji';
+
+  @override
+  String get movingPhone => 'Straight from the old phone';
+
+  @override
+  String get movingPhoneText =>
+      'Put both phones side by side. All of your messages and keys come over.';
+
+  @override
+  String get movingSend => 'Send to the new phone';
+
+  @override
+  String get movingSendText =>
+      'Side by side, with all of your messages and keys';
+
+  @override
+  String get movingShow => 'Scan this with your old phone';
+
+  @override
+  String movingShowText(String strip, String button) {
+    return 'Connect both phones to the same Wi-Fi. Open U社 on your old phone, tap “$strip” at the top, then “$button”.';
+  }
+
+  @override
+  String get movingShowCode => 'QR code for the old phone';
+
+  @override
+  String get movingShowAgain =>
+      'That did not work. This is a new code: scan it once more.';
+
+  @override
+  String get movingThisPhone => 'ID of this phone';
+
+  @override
+  String get movingThisPhoneText =>
+      'After scanning, the old phone shows the same ID. Let nobody but your own old phone scan this code.';
+
+  @override
+  String get movingConnecting => 'Connecting';
+
+  @override
+  String get movingConnectingOld => 'Connecting to the old phone';
+
+  @override
+  String get movingConnectingNew => 'Connecting to the new phone';
+
+  @override
+  String get movingDigits => 'Enter these digits on the new phone';
+
+  @override
+  String get movingDigitsText =>
+      'They show the new phone that this is your old one. Enter them only on the phone in your hands, and tell nobody.';
+
+  @override
+  String get movingEnter => 'Enter the digits on your old phone';
+
+  @override
+  String get movingEnterText => 'Your old phone shows six digits now.';
+
+  @override
+  String get movingEnterField => 'Six digits';
+
+  @override
+  String get movingEnterWrong =>
+      'That is not right. Look at your old phone once more.';
+
+  @override
+  String get movingNoDigits => 'No digits on your old phone?';
+
+  @override
+  String get movingNoDigitsText =>
+      'Then something else has connected in its place, and somebody may be posing as it. Stop right away.';
+
+  @override
+  String get movingNoDigitsGo => 'No digits: stop';
+
+  @override
+  String get movingComing => 'Bringing everything over';
+
+  @override
+  String get movingGoing => 'Sending everything';
+
+  @override
+  String get movingStayBoth =>
+      'Until it is done, leave both phones on this page, unlocked and close to each other.';
+
+  @override
+  String get movingAllHere => 'Everything is here';
+
+  @override
+  String movingAllHereText(int messages, int conversations) {
+    String _temp0 = intl.Intl.pluralLogic(
+      conversations,
+      locale: localeName,
+      other: '$conversations chats and channels',
+      one: '$conversations chat or channel',
+    );
+    return 'Messages: $messages, from $_temp0.';
+  }
+
+  @override
+  String get movingAllSent => 'Everything is on the new phone';
+
+  @override
+  String movingAllSentText(String button) {
+    return 'Now tap “$button” there. This phone is logged out then. Its messages stay here, to read only.';
+  }
+
+  @override
+  String movingLeftOut(int count) {
+    return 'Could not be read and left out: $count. Everything else is there.';
+  }
+
+  @override
+  String get movingUpdate => 'This version of the app can’t read all of it';
+
+  @override
+  String get movingUpdateText =>
+      'Do not start yet: update the app on this phone, then bring everything over from the old phone once more.';
+
+  @override
+  String get movingStopped => 'Stopped';
+
+  @override
+  String get movingStoppedText => 'Nothing was sent.';
+
+  @override
+  String get movingStoppedPart =>
+      'What the new phone has got already stays there. Next time only the rest is sent.';
+
+  @override
+  String get movingBroken => 'The connection broke off';
+
+  @override
+  String get movingBrokenText =>
+      'Nothing is lost on either phone. Start once more, and only the rest is sent.';
+
+  @override
+  String get movingFar => 'The phones don’t reach each other';
+
+  @override
+  String get movingFarText =>
+      'Connect them to the same Wi-Fi and scan again. Some networks, such as in hotels, keep phones apart: use another one, or a backup file.';
+
+  @override
+  String get movingRefusedNew => 'Not connected to your old phone';
+
+  @override
+  String get movingRefusedNewText =>
+      'Something else has connected, or the digits were wrong three times. Somebody may be posing as your old phone. Nothing has come over.';
+
+  @override
+  String get movingRefusedOld => 'The new phone has refused';
+
+  @override
+  String get movingRefusedOldText =>
+      'The digits were wrong three times, or this is not the phone that is logging in. Nothing was sent.';
+
+  @override
+  String get movingRefusedGo =>
+      'Try again on another network, or use a backup file.';
+
+  @override
+  String get movingFailed => 'It did not work';
+
+  @override
+  String movingScanText(String way) {
+    return 'On the new phone, log in to this account and choose “$way”. Then scan the code on its screen. Connect both phones to the same Wi-Fi.';
+  }
+
+  @override
+  String get movingScanMissing => 'Use a backup file to change phones.';
+
+  @override
+  String get movingScanAgain => 'Scan again';
+
+  @override
+  String get movingOtherPhone => 'This is not the phone that is logging in';
+
+  @override
+  String get movingOtherPhoneText =>
+      'Log in to this account on the new phone first, then scan the code on its screen. Nothing was sent.';
+
+  @override
+  String get movingVersions => 'The phones have different versions of the app';
+
+  @override
+  String get movingVersionsText =>
+      'Update both to the latest one, then scan again.';
+
+  @override
+  String get movingNotCode => 'This is not the code of a new phone';
+
+  @override
+  String get movingNotCodeText =>
+      'Scan the one on the screen of your own new phone.';
+
+  @override
+  String get movingSendAsk => 'Send everything to this phone?';
+
+  @override
+  String movingSendAskText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'All of your messages, the encryption keys and the key of the account go there. Whoever has that phone can read everything and log in to your account.',
+      'other': 'All of your messages and the encryption keys go there. Whoever has that phone can read everything.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get movingNewPhone => 'ID of the new phone';
+
+  @override
+  String get movingNewPhoneText =>
+      'It is that phone only if its screen shows the same ID.';
+
+  @override
+  String get movingSendCalled => 'Did somebody tell you to scan?';
+
+  @override
+  String get movingSendCalledText =>
+      'Nobody has a reason to make you scan a code here, not even to “cancel a login”: whoever does wants all of your messages. The new phone must be in your own hands.';
+
+  @override
+  String get movingSendGo => 'It’s in my hands: send';
+
+  @override
+  String get movingSendReason => 'Send messages and keys to the new phone';
+
+  @override
+  String get movingLocalNetwork => 'Is “Local Network” turned on?';
+
+  @override
+  String get movingLocalNetworkText =>
+      'Without this permission an iPhone can’t reach the phone next to it. Turn it on in the phone’s settings.';
 }

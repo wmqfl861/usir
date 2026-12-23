@@ -131,4 +131,10 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonNoBrowser => '手机上没有能打开网页的 App，请用别的设备打开这个地址';
+
+  @override
+  String get commonOpenSettings => '打开手机的设置';
+
+  @override
+  String get commonNoSettings => '打不开手机的设置，请自己到设置里找到 U社。';
 }

@@ -126,18 +126,6 @@ abstract class ScanLocalizations {
   /// **'扫二维码要用相机，请在手机的设置里允许。画面只用来找二维码，不保存，也不发给任何人。'**
   String get scanNotAllowedText;
 
-  /// Button that opens the page of the phone's settings about this app.
-  ///
-  /// In zh, this message translates to:
-  /// **'打开手机的设置'**
-  String get scanOpenSettings;
-
-  /// Shown for a moment when the phone did not open its settings.
-  ///
-  /// In zh, this message translates to:
-  /// **'打不开手机的设置，请自己到设置里找到 U社。'**
-  String get scanNoSettings;
-
   /// In place of the picture of the camera: it does not start.
   ///
   /// In zh, this message translates to:
@@ -204,11 +192,11 @@ abstract class ScanLocalizations {
   /// **'这是换手机用的二维码'**
   String get scanMigrationTitle;
 
-  /// Where to scan the QR code of a new phone.
+  /// Where to scan the QR code of a new phone. page is the title of a page under “Me”, and button stands on it
   ///
   /// In zh, this message translates to:
-  /// **'请在旧手机的迁移页面里扫码。'**
-  String get scanMigrationText;
+  /// **'换手机的话，要用旧手机来扫：打开“我的”里的“{page}”，点“{button}”。'**
+  String scanMigrationText(String page, String button);
 
   /// Title of a dialog that shows a web address before the browser opens it.
   ///

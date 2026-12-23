@@ -157,9 +157,9 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
         listenable: Listenable.merge([_export, _keep, _password]),
         builder: (context, _) {
           if (_export.running) {
-            return TransferPage(
+            return TransferPage.ofTask(
+              _export,
               heading: BackupLocalizations.of(context).backupExporting,
-              task: _export,
             );
           }
           return switch ((_path, _report)) {
