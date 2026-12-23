@@ -125,6 +125,7 @@ macro_rules! server_conformance_tests {
             a_key_signs_up_and_logs_in,
             a_second_phone_takes_over,
             the_next_login_replaces_a_new_phone,
+            a_new_phone_can_give_up,
             a_replaced_key_is_over,
             a_key_confirms_the_end_of_an_account,
             a_key_confirms_new_encryption_keys,
@@ -413,10 +414,14 @@ pub async fn a_key_signs_up_and_logs_in<H: ServerHarness>(h: &H) {
         (ErrorKind::NotFound, USIR_AUTH_KEY_NOT_REGISTERED)
     );
 
-    // The signature stays good for another try with what was missing.
+    // The signature stays good for another try with what was missing or
+    // wrong.
     let mut login = key_login(h, &*key).await;
     let refused = server.verify_key(&login).await;
     assert_eq!(code(refused), USIR_AUTH_CHALLENGE_REQUIRED);
+    login.answer = Some(solved(h, LoginMethod::Email).await);
+    let refused = server.verify_key(&login).await;
+    assert_eq!(code(refused), USIR_AUTH_CHALLENGE_INVALID);
     login.answer = Some(solved(h, LoginMethod::Key).await);
     let first = server.verify_key(&login).await.unwrap();
     assert!(first.new_account && !first.takeover_required);
@@ -490,6 +495,16 @@ pub async fn the_next_login_replaces_a_new_phone<H: ServerHarness>(h: &H) {
     assert_logged_out(&second_device, &*second).await;
     let takeover = old.takeover().await.unwrap().expect("a takeover");
     assert_eq!(takeover.new_device, third.device_id);
+}
+
+pub async fn a_new_phone_can_give_up<H: ServerHarness>(h: &H) {
+    let key = h.new_key();
+    let (_, old) = log_in(h, &sign_up_with_key(h, &*key).await).await;
+    let (new_device, new) = log_in(h, &log_in_with_key(h, &*key).await).await;
+    assert!(old.takeover().await.unwrap().is_some());
+    new_device.matrix.log_out().await.unwrap();
+    assert_eq!(old.takeover().await.unwrap(), None);
+    assert_logged_out(&new_device, &*new).await;
 }
 
 pub async fn a_replaced_key_is_over<H: ServerHarness>(h: &H) {

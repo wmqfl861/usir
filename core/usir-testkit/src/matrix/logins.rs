@@ -84,7 +84,6 @@ impl Server {
             .map(|(user, takeover)| (user.clone(), takeover.new_device.clone()))
             .collect();
         for (user, new_device) in overdue {
-            self.takeovers.remove(&user);
             self.log_out(&user, |device| *device == new_device);
         }
     }
@@ -96,11 +95,13 @@ impl Server {
     }
 
     /// Logs out the devices of `user` that `over` picks: they are gone, and
-    /// their access tokens with them.
+    /// with them their access tokens and a takeover that one of them was at.
     pub(super) fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
         if let Some(account) = self.accounts.get_mut(user) {
             account.devices.retain(|device, _| !over(device));
         }
+        self.takeovers
+            .retain(|of, takeover| of != user || !over(&takeover.new_device));
         self.access_tokens
             .retain(|_, login| login.user != *user || !over(&login.device));
     }

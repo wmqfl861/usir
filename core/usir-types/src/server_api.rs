@@ -226,7 +226,7 @@ pub trait ServerApi: Send + Sync {
     /// `USIR_AUTH_CHALLENGE_INVALID`, `USIR_AUTH_INVITE_CODE_REQUIRED` and
     /// `USIR_AUTH_INVITE_CODE_INVALID`. The server looks at these before it
     /// uses the signature up, so the same one can be sent again with what
-    /// was missing.
+    /// was missing or wrong.
     async fn verify_key(&self, login: &KeyLogin) -> Result<LoginResult> {
         let _ = login;
         Err(UsirError::unsupported("verify_key"))
@@ -294,7 +294,8 @@ pub trait ServerApi: Send + Sync {
     }
 
     /// The takeover of the account that is under way: this device is logging
-    /// in, or another one is. Needs a login.
+    /// in, or another one is. It is over at once when the new device logs
+    /// out. Needs a login.
     async fn takeover(&self) -> Result<Option<Takeover>> {
         Err(UsirError::unsupported("takeover"))
     }

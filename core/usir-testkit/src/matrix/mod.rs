@@ -2332,8 +2332,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn log_out(&self) -> Result<()> {
         let session = self.session().ok_or_else(UsirError::no_session)?;
-        // A token that has ended is still good for this. A takeover that the
-        // device was at stays until its time is over, as on the server.
+        // A token that has ended is still good for this.
         self.server.over_network(|| {
             let mut server = self.server.lock();
             server.log_out(&session.user_id, |device| *device == session.device_id);
