@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What the ingress proxy asks about federation requests: blocked servers are refused (AC8).
 
-The proxy's side is tested in the dev environment.
+The proxy's side is tested in the dev environment, the time before the module has started
+and after a failed start in ``test_start.py``.
 """
 
 from __future__ import annotations
@@ -18,18 +19,9 @@ from twisted.web.http_headers import Headers
 
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
-from usir_synapse.common.error_codes import (
-    USIR_GOVERNANCE_SERVER_BLOCKED,
-    USIR_SERVICE_UNAVAILABLE,
-)
-from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Gate, Group
-from usir_synapse.common.testing import (
-    FakeAdminApi,
-    FakeModuleApi,
-    FakeRequest,
-    resolve,
-    started,
-)
+from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
+from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import PROBE_TIMEOUT_MS
 from usir_synapse.governance.federation import SMALL_ANSWER_BYTES
 from usir_synapse.governance.ingress import PATH, FederationCheck, origins
@@ -266,24 +258,6 @@ def test_a_server_without_the_module_is_not_refused() -> None:
     assert resolve(governance.probe.probe("good.example")) is False
     assert not governance.servers.allowed("good.example")
     assert server.check(GOOD) == PASSED
-
-
-def test_requests_wait_until_the_list_is_read() -> None:
-    gate = Gate()
-    check = FederationCheck(gate, lambda name: name == "spam.example")
-    waiting = started(check._async_render_GET(Request(GOOD)))  # type: ignore[arg-type]
-    assert not waiting.called
-    gate.open()
-    assert resolve(waiting) == PASSED
-
-
-def test_nothing_passes_when_the_module_failed_to_start() -> None:
-    gate = Gate()
-    gate.open(failed=True)
-    check = FederationCheck(gate, lambda _name: False)
-    with pytest.raises(SynapseError) as failure:
-        resolve(check._async_render_GET(Request(GOOD)))  # type: ignore[arg-type]
-    assert (failure.value.code, failure.value.errcode) == (503, USIR_SERVICE_UNAVAILABLE)
 
 
 # ---- After an unblock ---------------------------------------------------------------------

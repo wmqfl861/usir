@@ -7,6 +7,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
+import type { EvidenceItem } from "../src/evidence.tsx";
 import { ReportsPage } from "../src/report-pages.tsx";
 import type { Report, ReportSummary } from "../src/reports.ts";
 import {
@@ -63,6 +64,7 @@ function summary(overrides: Partial<ReportSummary> = {}): ReportSummary {
     state: "open",
     evidence_count: 2,
     verified_count: 1,
+    verified_here_count: 1,
     ...overrides,
   };
 }
@@ -171,13 +173,14 @@ describe("the list of reports", () => {
           listed: false,
           evidence_count: 0,
           verified_count: 0,
+          verified_here_count: 0,
         }),
       ]),
     );
     show(server);
     await shows(`${R.community} · ${reasonLabel("harassment")}`);
     const [first] = articles();
-    expect(first).toContain(R.counts(2, 1));
+    expect(first).toContain(`${R.counts(2, 1)} · ${R.listed}`);
     expect(first).toContain(R.listed);
     expect(first).toContain(R.communityOn("hs2.usir.test"));
     expect(first).toContain(R.received(formatTime(1_765_000_000_000)));
@@ -239,8 +242,7 @@ describe("a report's details", () => {
     expect(root.textContent).toContain(
       `${HANDED_OVER_KINDS.directory} directory.usir.test · ${HANDED_OVER_STATES.pending}`,
     );
-    expect(root.textContent).toContain(EVIDENCE_LABELS.verified);
-    expect(root.textContent).toContain(C.evidenceBy("hs1.usir.test"));
+    expect(root.textContent).toContain(`${EVIDENCE_LABELS.verified} · ${C.checkedHere}`);
     expect(root.textContent).toContain(EVIDENCE_LABELS.unverified);
     expect(root.textContent).toContain(C.fromReported);
     expect(root.querySelector("blockquote.evidence, .evidence blockquote")).toBeNull();
@@ -268,6 +270,71 @@ describe("a report's details", () => {
     expect(root.textContent).not.toContain(R.reporterGone);
   });
 
+  it("never pass off another server's word as a check of this one", async () => {
+    const server = new FakeServer();
+    const inbound = summary({
+      origin: "inbound",
+      from_server: "hs2.usir.test",
+      evidence_count: 4,
+      verified_count: 3,
+      verified_here_count: 1,
+    });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([inbound]));
+    show(server);
+    await shows(R.details);
+    // The list says it too, before anyone opens the report.
+    expect(articles()[0]).toContain(`${R.counts(4, 1)}${R.countsSaid(2, "hs2.usir.test")}`);
+    expect(articles()[0]).toContain(R.listedSaid("hs2.usir.test"));
+    const [message] = report().evidence;
+    const evidence: EvidenceItem[] = [
+      { ...(message as EvidenceItem), verified_by: "hs1.usir.test" },
+      { ...(message as EvidenceItem), verified_by: "hs2.usir.test" },
+      {
+        type: "megolm",
+        status: "failed",
+        failure: "bad_mac",
+        verified_by: "hs2.usir.test",
+      },
+      { type: "direct", status: "unverified", from: "reported" },
+      { type: "room", status: "verified" }, // nobody named: not this server
+    ];
+    const { reporter: _none, handed_over: _local, ...rest } = report({ ...inbound, evidence });
+    server.answer("GET", REPORT, 200, { v: 1, report: rest });
+    click(button(R.details));
+    await vi.waitFor(() => expect(root.querySelector(".evidence")).not.toBeNull());
+    const found = [...root.querySelectorAll(".evidence > ol > li > .meta")].map((p) => ({
+      text: p.textContent?.split(" · @")[0],
+      strong: p.querySelector("strong")?.textContent,
+    }));
+    const said = (result: string) => `${C.said("hs2.usir.test", result)}（${C.notCheckedHere}）`;
+    const { verified, failed, unverified } = EVIDENCE_LABELS;
+    expect(found).toEqual([
+      { text: `${verified} · ${C.checkedHere}`, strong: verified },
+      { text: said(verified), strong: undefined },
+      { text: said(`${failed}：${FAILURE_LABELS.bad_mac}`), strong: undefined },
+      { text: `${unverified} · ${C.fromReported}`, strong: unverified },
+      { text: said(verified), strong: undefined },
+    ]);
+  });
+
+  it("say that the room of a private chat is gone, once the retention period is over", async () => {
+    const target = { kind: "dm" as const, user_id: "@mallory:hs1.usir.test" };
+    for (const origin of ["local", "inbound"] as const) {
+      const server = new FakeServer();
+      const listed = summary({ origin, from_server: `${origin}.example`, target });
+      server.answer("GET", `${API}/reports?state=open`, 200, page([listed]));
+      render(null, root);
+      show(server);
+      await shows(R.details);
+      expect(root.querySelector("article .ids")?.textContent).toBe(R.reportedUser(target.user_id));
+      const { reporter: _deleted, comment: _too, ...rest } = report(listed);
+      server.answer("GET", REPORT, 200, { v: 1, report: rest });
+      click(button(R.details));
+      await shows(R.roomGone);
+      expect(root.textContent?.includes(R.reporterGone)).toBe(origin === "local");
+    }
+  });
+
   it("say that the reporter was deleted, once the retention period is over", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
@@ -279,6 +346,7 @@ describe("a report's details", () => {
     await shows(R.reporterGone);
     expect(root.textContent).not.toContain(R.reporter(""));
     expect(root.textContent).not.toContain(C.comment(""));
+    expect(root.textContent).not.toContain(R.roomGone);
   });
 
   it("show the content of the evidence only after the operator confirms", async () => {
@@ -413,9 +481,9 @@ describe("a report's details", () => {
     await details(server, report({ evidence }));
     const items = [...root.querySelectorAll(".evidence > ol > li")].map((li) => li.textContent);
     expect(items).toEqual([
-      `核对失败：${FAILURE_LABELS.bad_mac}`,
-      `核对失败：${FAILURE_LABELS.message_}`,
-      "核对失败：a_new_word",
+      `核对失败：${FAILURE_LABELS.bad_mac} · ${C.checkedHere}`,
+      `核对失败：${FAILURE_LABELS.message_} · ${C.checkedHere}`,
+      `核对失败：a_new_word · ${C.checkedHere}`,
     ]);
   });
 

@@ -173,21 +173,24 @@ Every piece of evidence shows what checking it found:
 
 - Confirmed: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
 - The check failed: the reason follows, for example that the message had been deleted before the report. Or it is not on the server: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
+- Another server says that it is confirmed, and yours has not checked it: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
 - Not verified: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
 
 This is what you can do:
 
 | About | On the page | What |
 | --- | --- | --- |
-| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, and nothing else, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
+| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
 | A community created on your server | Communities | Close it: its channels are deleted with their messages and files. This cannot be undone |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
+Suspending an account that harasses somebody does not stop it in the private chats it already has: those messages go straight from phone to phone, past your server, and a modified app can ignore the suspension. Ask the person to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
+
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
-When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. With a report about a private chat, which chat it was goes too, because that would tell who reported; so do not name the reporter in your note either. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
 
 The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
 

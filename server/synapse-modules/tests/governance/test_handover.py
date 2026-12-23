@@ -59,7 +59,7 @@ from usir_synapse.governance.handover import (
     parse_copy,
     pickup_path,
 )
-from usir_synapse.governance.reports import PURGE_TASK, new_report_id
+from usir_synapse.governance.reports import PURGE_TASK, REPORT_RETENTION_DAYS, new_report_id
 
 ROOT = Path(__file__).resolve().parents[4]
 DIRECTORY_NAME = "directory.usir.test"
@@ -132,7 +132,7 @@ def test_the_communitys_server_gets_the_report_and_checks_it_itself(net: Any) ->
     assert summary["origin"] == "inbound"
     assert summary["from_server"] == HERE
     assert summary["target"] == community()
-    assert summary["verified_count"] == 3
+    assert (summary["verified_count"], summary["verified_here_count"]) == (3, 3)
     report = details(hs2, summary["report_id"])
     assert report["source_report_id"] == report_id
     assert report["comment"] == "群主骂人"
@@ -217,6 +217,8 @@ def test_a_dissolved_communitys_server_takes_reports_while_its_space_is_there(ne
         ("$spam", "verified", HERE),
         ("$gone", "not_found", HERE),
     ]
+    # One is hs2's own finding, the other only hs1's word: the list tells them apart.
+    assert (summary["verified_count"], summary["verified_here_count"]) == (2, 1)
     _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
     assert shown["evidence"][1]["content"] == {"msgtype": "m.text", "body": "加我领红包"}
     assert ("community_server", THERE, "picked_up") in handed_over(hs1, report_id)
@@ -244,6 +246,56 @@ def test_the_comment_goes_with_the_content_and_the_report_stays_known(net: Any) 
     _, shown = hs2.admin("POST", f"{path}/decrypt")
     assert "content" not in shown["evidence"][0]
     assert resolve(hs2.governance.reports.store.has_source(HERE, report_id))
+
+
+def test_the_receiving_server_forgets_the_room_of_a_private_chat_too(net: Any) -> None:
+    """It never had the reporter, but the room has one member besides the reported one."""
+    hs1, hs2, network, _ = net
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol"), comment="骂人"))
+    network.settle()
+    [summary] = inbound(hs2)
+    path = f"/reports/{summary['report_id']}"
+    hs2.admin("PUT", f"{path}/resolution", {"v": 1, "outcome": "no_action"})
+    hs2.api.clock.advance(90 * DAY_MS + 1)
+    assert DM_CAROL in hs2.dump()
+    resolve(hs2.module.ctx.tasks.run_now(PURGE_TASK))
+    assert DM_CAROL not in hs2.dump() and "$carol" not in hs2.dump()
+    report = details(hs2, summary["report_id"])
+    assert report["target"] == {"kind": "dm", "user_id": CAROL}
+    assert report["evidence"] == [{"type": "room", "status": "verified", "verified_by": THERE}]
+
+
+def test_a_report_stays_whole_while_it_can_be_picked_up(net: Any) -> None:
+    """Even one that is resolved at once on a server that keeps nothing afterwards: the
+    recipient gets the room and what was said, or nothing of use."""
+    hs1, hs2, network, _ = net
+    resolve(hs1.module.ctx.tunables.update({REPORT_RETENTION_DAYS: 0}))
+    hs1.api.clock.advance(7 * DAY_MS)  # until the lower number counts
+    network.down.add(THERE)
+    ids = [submit(hs1, report_body(dm(), room(DM_CAROL, "$carol"))) for _ in range(2)]
+    network.settle()
+
+    def forget(report_id: str) -> Any:
+        hs1.admin("PUT", f"/reports/{report_id}/resolution", {"v": 1, "outcome": "no_action"})
+        hs1.api.clock.advance(1)
+        resolve(hs1.module.ctx.tasks.run_now(PURGE_TASK))
+        return details(hs1, report_id)["target"]
+
+    assert forget(ids[0]) == dm()
+    network.down.clear()
+    hs1.api.clock.advance(30_000)
+    tick(hs1)
+    network.settle()
+    assert [r["target"] for r in inbound(hs2)] == [dm(), dm()]
+    # Picked up, nobody comes for them again.
+    assert forget(ids[0]) == forget(ids[1]) == {"kind": "dm", "user_id": CAROL}
+
+    network.down.add(THERE)
+    late = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    assert forget(late) == dm()
+    hs1.api.clock.advance(TTL_MS)
+    assert forget(late) == {"kind": "dm", "user_id": CAROL}
 
 
 def test_not_forwarded_neither_server_gets_it_the_directory_still_does(net: Any) -> None:
@@ -547,7 +599,7 @@ def test_without_an_evidence_key_the_copy_has_results_only() -> None:
     assert all("content" not in e for e in answer["report"]["evidence"])
     # hs2 checked it itself, with the key: it has the results, and no key to keep more.
     [summary] = inbound(hs2)
-    assert summary["verified_count"] == 2
+    assert (summary["verified_count"], summary["verified_here_count"]) == (2, 2)
 
 
 # ---- Inbound: what the receiving server takes ----------------------------------------------
