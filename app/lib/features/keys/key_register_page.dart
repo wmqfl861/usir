@@ -66,7 +66,7 @@ class _KeyRegisterPageState extends State<KeyRegisterPage> {
       builder: (context, _) {
         final busy = _register.running || _registered;
         final lacksCode =
-            server.inviteCodeRequired && draft.givenInviteCode == null;
+            draft.asksForInviteCode && draft.givenInviteCode == null;
         return StepPage(
           heading: texts.keysRegisterHeading,
           intro: texts.keysRegisterIntro(server.serverName),
@@ -80,7 +80,7 @@ class _KeyRegisterPageState extends State<KeyRegisterPage> {
           ],
           children: [
             NoticeCard(text: texts.keysRegisterKeep),
-            if (server.inviteCodeRequired)
+            if (draft.asksForInviteCode)
               InviteCodeField(
                 draft: draft,
                 enabled: !busy,

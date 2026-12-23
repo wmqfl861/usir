@@ -94,6 +94,16 @@ impl Recipients {
     }
 }
 
+/// Whether an event that `sender` sent to a room with `rule` may reach
+/// callers: in a direct chat only those of the account itself, `own_user`, and
+/// of the peer do.
+pub(crate) fn shows(rule: &KeyRule, own_user: &UserId, sender: &usir_types::UserId) -> bool {
+    match rule {
+        KeyRule::Direct { peer, .. } => sender == peer || sender.as_str() == own_user.as_str(),
+        KeyRule::Community { .. } | KeyRule::Unencrypted => true,
+    }
+}
+
 /// Why a room key could not go out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {

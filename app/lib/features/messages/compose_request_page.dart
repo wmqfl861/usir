@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/error.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../core_api/list_changes.dart';
 import '../../design/design.dart';
 import '../../shell/core_scope.dart';
@@ -16,6 +17,7 @@ import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'private_chat_page.dart';
+import 'verify_in_person_page.dart';
 
 /// Writes a request for a private chat to somebody: to an account, or to a
 /// member of a community, whose account the app does not show.
@@ -59,6 +61,15 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
     _send.dispose();
     super.dispose();
   }
+
+  /// Whom the request goes to, for verifying them.
+  ContactRef get _contact => switch (widget.target) {
+    ChatTarget_User(:final userId) => ContactRef.user(userId: userId),
+    ChatTarget_Member(:final communityId, :final memberId) => ContactRef.member(
+      communityId: communityId,
+      memberId: memberId,
+    ),
+  };
 
   /// How long the note is, as the core library counts.
   int get _length => _note.text.trim().runes.length;
@@ -172,6 +183,13 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
                               expand: false,
                               onPressed: () =>
                                   openPage<void>(context, const BlockedPage()),
+                            )
+                          else if (error.code == ChatErrorCodes.identityRefused)
+                            VerifyButton(
+                              contact: _contact,
+                              name: widget.name,
+                              userId: widget.userId,
+                              onVerified: _send.clear,
                             ),
                         ],
                       ),
@@ -206,16 +224,16 @@ class _Target extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final texts = MessagesLocalizations.of(context);
-    final name = page.name?.trim() ?? '';
+    final name = nameLine(page.name);
     ProfileHeader header({required String id, String? line}) => ProfileHeader(
       avatar: Avatar(id: id, name: name, size: ProfileHeader.avatarSize),
-      name: name.isEmpty ? page.userId ?? texts.messagesNameless : name,
+      name: name ?? page.userId ?? texts.messagesNameless,
       line: line,
     );
     return switch (page.target) {
       ChatTarget_User(:final userId) => header(
         id: userId,
-        line: name.isEmpty ? null : userId,
+        line: name == null ? null : userId,
       ),
       ChatTarget_Member(:final communityId, :final memberId) =>
         CommunityNameValue(

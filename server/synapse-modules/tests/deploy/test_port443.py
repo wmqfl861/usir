@@ -104,7 +104,7 @@ def test_no_other_program_has_the_socket() -> None:
     assert f"chroot {directory}" in HAPROXY["global"]
 
 
-@pytest.mark.parametrize("name", ["Caddyfile", "push.caddy"])
+@pytest.mark.parametrize("name", ["Caddyfile", "push.caddy", "directory.caddy"])
 def test_every_site_is_behind_it_and_redirects_from_port_80(name: str) -> None:
     lines = caddy_lines(name)
     # What starts in the first column: the sites, {global options} and (snippets).
@@ -247,7 +247,7 @@ def test_connections_fill_neither_the_memory_nor_one_address_all_of_them(
 def test_caddy_answers_the_certificate_authority_on_the_ports_of_the_host() -> None:
     """With an ACME issuer in the site it would try to on the site's socket, and get no
     certificate."""
-    for name in ("Caddyfile", "push.caddy"):
+    for name in ("Caddyfile", "push.caddy", "directory.caddy"):
         lines = [line.strip() for line in caddy_lines(name)]
         assert not [line for line in lines if line.startswith(("issuer", "default_bind"))]
     # And of the CAs that Caddy knows only the one that the self-check explains.

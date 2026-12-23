@@ -5,8 +5,12 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
-use usir_directory::net::{SrvRecord, StaticDns};
+use url::Url;
+use usir_directory::config::FetchConfig;
+use usir_directory::net::{ConnectTo, FetchError, HttpFetcher, SrvRecord, StaticDns};
 
 #[tokio::test]
 async fn internal_addresses_are_never_fetched() {
@@ -74,6 +78,72 @@ async fn internal_addresses_are_never_fetched() {
     }
     assert_eq!(internal.requests(), 0);
     assert_eq!(internal.version_requests(), 0);
+    dir.finish().await;
+}
+
+/// The configuration may say how to reach the server on the same machine, also through
+/// an address that is not public. That opens nothing to anybody else.
+#[tokio::test]
+async fn the_way_to_the_own_server_is_for_it_alone() {
+    let own = FakeHomeserver::start("own.usir.test").await;
+    let port = own.addr.port();
+    let loopback = vec![ip("127.0.0.1")];
+
+    // The same address: from DNS it does not count, from the configuration it does.
+    let fetcher = HttpFetcher::new(&FetchConfig::default(), Arc::new(StaticDns::default()));
+    let fetcher = fetcher.expect("fetcher");
+    let url = format!("http://own.usir.test:{port}/_usir/public/v1/version");
+    let url = Url::parse(&url).expect("url");
+    let found = ConnectTo::Found(loopback.clone());
+    let refused = fetcher.get(&url, Some(&found)).await.expect_err("found");
+    assert!(matches!(refused, FetchError::NotPublic), "{refused}");
+    assert_eq!(own.version_requests(), 0);
+    let configured = ConnectTo::Configured(loopback.clone());
+    let answer = fetcher.get(&url, Some(&configured)).await;
+    assert_eq!(answer.expect("configured").status, 200);
+    assert_eq!(own.version_requests(), 1);
+
+    // Other names go the usual way, whatever leads them to that address.
+    let mut dns = StaticDns::default();
+    for name in ["gateway.usir.test", "own.usir.test", "other.usir.test"] {
+        dns.hosts.insert(name.into(), loopback.clone());
+    }
+    let srv = SrvRecord {
+        priority: 0,
+        weight: 0,
+        port,
+        target: "gateway.usir.test".into(),
+    };
+    dns.srv
+        .insert("_matrix-fed._tcp.sly.usir.test".into(), vec![srv]);
+    let dir = TestDirectory::start(Options {
+        allow_private: false,
+        dns,
+        config: "[fetch.own_server]\nname = \"own.usir.test\"\nvia = \"gateway.usir.test\"\n"
+            .into(),
+        ..Options::default()
+    })
+    .await;
+    let refused = "address_not_public";
+    for (seed, (server_name, error)) in [
+        // Nothing here answers on port 443, but it was tried.
+        ("own.usir.test".to_owned(), "connect_failed"),
+        (format!("own.usir.test:{port}"), refused),
+        ("other.usir.test".to_owned(), refused),
+        ("sly.usir.test".to_owned(), refused),
+        ("gateway.usir.test".to_owned(), refused),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = space(&server_name, 150 + seed as i64);
+        assert_eq!(dir.submit(&server_name, &s.id).await.0, 202);
+        let entry = dir.store.entry(&server_name, &s.id).await.expect("entry");
+        let entry = entry.expect("pending");
+        assert_eq!(entry.last_error.as_deref(), Some(error), "{server_name}");
+    }
+    assert_eq!(own.version_requests(), 1);
+    assert_eq!(own.requests(), 0);
     dir.finish().await;
 }
 

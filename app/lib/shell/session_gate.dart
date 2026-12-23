@@ -22,7 +22,8 @@ import 'navigation.dart';
 ///
 /// It follows the session of the core library, whatever page started the
 /// change. When another first page comes up, the pages above the old one
-/// close: they were about something that is over.
+/// close: they were about something that is over. So do those on which the
+/// user logged in again.
 class SessionGate extends StatefulWidget {
   const SessionGate({super.key});
 
@@ -66,14 +67,19 @@ class _SessionGateState extends State<SessionGate> {
     SessionPhase.archiveUnavailable => _Stage.archiveUnavailable,
   };
 
+  static bool _closesPages(SessionState before, SessionState session) =>
+      _stageOf(before) != _stageOf(session) ||
+      (before.phase == SessionPhase.readOnly &&
+          session.phase == SessionPhase.signedIn);
+
   void _take(SessionState session) {
     final before = _session;
-    final isNext = before != null && _stageOf(before) != _stageOf(session);
+    final closesPages = before != null && _closesPages(before, session);
     setState(() {
       _session = session;
       if (_stageOf(session) == _Stage.welcome) _isNewAccount = false;
     });
-    if (isNext) backToTabs(context);
+    if (closesPages) backToTabs(context);
   }
 
   void _onLoggedIn(LoginOutcome outcome) {

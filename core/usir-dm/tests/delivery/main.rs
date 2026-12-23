@@ -15,10 +15,13 @@
 //!   order it sent them;
 //! - the sender sees every one of its messages delivered;
 //! - the paths the receiver saw are among those the sender shows;
-//! - with the server ruled out, nothing goes through it;
 //!
 //! and along the way:
 //!
+//! - while one side keeps its messages off the server, it gets only those of
+//!   that side that its user made an exception for, and none when both do;
+//!   and receipts only for what came through it. An exception is enough to
+//!   bring a message across, and its receipt back, without a channel;
 //! - while waiting for the user to confirm the peer's new identity nothing
 //!   is sent, not even a receipt, and no channel counts, neither one that
 //!   was up before nor one that comes up meanwhile;
@@ -37,6 +40,11 @@ use proptest::strategy::Union;
 use usir_dm::delivery::Path;
 use usir_types::MessageId;
 use world::{Op, PostOutcome, World};
+
+/// Nobody keeps their messages off the server.
+const NOBODY: [bool; 2] = [false, false];
+/// Both do.
+const BOTH: [bool; 2] = [true, true];
 
 fn phone() -> impl Strategy<Value = usize> {
     0..2usize
@@ -83,6 +91,8 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         ),
         (1, phone().prop_map(Op::Retention).boxed()),
         (2, phone().prop_map(Op::Retry).boxed()),
+        (1, (phone(), any::<bool>()).prop_map(|(i, on)| Op::Never(i, on)).boxed()),
+        (3, except().boxed()),
     ];
     if restores {
         ops.push((1, phone().prop_map(Op::Backup).boxed()));
@@ -98,6 +108,22 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         ops.push((6, phone().prop_map(Op::Sync).boxed()));
     }
     Union::new_weighted(ops)
+}
+
+/// An exception, mostly allowed, for one of the oldest unconfirmed messages.
+fn except() -> impl Strategy<Value = Op> {
+    let allowed = prop_oneof![5 => Just(true), 1 => Just(false)];
+    (phone(), 0..4u8, allowed).prop_map(|(i, n, allowed)| Op::Except(i, n, allowed))
+}
+
+/// Who keeps their messages off the server when the operations begin.
+fn never() -> impl Strategy<Value = [bool; 2]> {
+    prop_oneof![
+        3 => Just(NOBODY),
+        2 => Just([true, false]),
+        1 => Just([false, true]),
+        1 => Just(BOTH),
+    ]
 }
 
 /// The operations of the fourth property, weighted towards problem 4 of the
@@ -158,18 +184,12 @@ fn skew() -> impl Strategy<Value = [i64; 2]> {
 
 /// Runs the operations, settles the network (with a channel, or through the
 /// server only) and checks the properties.
-fn check(server_allowed: bool, channel: bool, skew: [i64; 2], seed: u64, ops: &[Op]) -> Result<(), TestCaseError> {
-    check_world(server_allowed, channel, skew, seed, ops).map(|_| ())
+fn check(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: &[Op]) -> Result<(), TestCaseError> {
+    check_world(never, channel, skew, seed, ops).map(|_| ())
 }
 
-fn check_world(
-    server_allowed: bool,
-    channel: bool,
-    skew: [i64; 2],
-    seed: u64,
-    ops: &[Op],
-) -> Result<World, TestCaseError> {
-    let mut world = World::new(server_allowed, skew, seed);
+fn check_world(never: [bool; 2], channel: bool, skew: [i64; 2], seed: u64, ops: &[Op]) -> Result<World, TestCaseError> {
+    let mut world = World::new(never, skew, seed);
     for op in ops {
         world.run(op);
     }
@@ -266,14 +286,6 @@ fn check_world(
         "still unconfirmed: {:?}",
         world.unconfirmed()
     );
-    if !server_allowed {
-        prop_assert_eq!(world.traffic.posts, 0, "posts with the server ruled out");
-        prop_assert_eq!(
-            world.traffic.to_device,
-            0,
-            "receipts through the server with the server ruled out"
-        );
-    }
     Ok(world)
 }
 
@@ -295,25 +307,25 @@ proptest! {
     /// another device: nothing may be lost at all.
     #[test]
     fn nothing_is_lost_without_a_restore(
-        server_allowed in any::<bool>(),
+        never in never(),
         channel in any::<bool>(),
         skew in skew(),
         seed in any::<u64>(),
         ops in prop::collection::vec(op(false, false), 1..150),
     ) {
-        check(server_allowed, channel, skew, seed, &ops)?;
+        check(never, channel, skew, seed, &ops)?;
     }
 
     /// The same with moves to new devices, from older backups too.
     #[test]
     fn only_the_restore_window_is_lost(
-        server_allowed in any::<bool>(),
+        never in never(),
         channel in any::<bool>(),
         skew in skew(),
         seed in any::<u64>(),
         ops in prop::collection::vec(op(true, false), 1..150),
     ) {
-        check(server_allowed, channel, skew, seed, &ops)?;
+        check(never, channel, skew, seed, &ops)?;
     }
 
     /// Many new epochs while copies are on their way on both paths.
@@ -324,7 +336,7 @@ proptest! {
         seed in any::<u64>(),
         ops in prop::collection::vec(op(false, true), 1..150),
     ) {
-        check(true, channel, skew, seed, &ops)?;
+        check(NOBODY, channel, skew, seed, &ops)?;
     }
 
     /// Posts that the server drops while sending waits for the user to
@@ -336,7 +348,7 @@ proptest! {
         seed in any::<u64>(),
         ops in prop::collection::vec(hold_op(), 1..150),
     ) {
-        check(true, channel, skew, seed, &ops)?;
+        check(NOBODY, channel, skew, seed, &ops)?;
     }
 }
 
@@ -360,8 +372,8 @@ fn messages_the_server_dropped_arrive_over_a_channel() {
         Deliver(1, 3),
         Deliver(0, 3),
     ];
-    check(true, true, [0, 0], 7, &ops).unwrap();
-    check(true, false, [0, 0], 7, &ops[..9]).unwrap();
+    check(NOBODY, true, [0, 0], 7, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 7, &ops[..9]).unwrap();
 }
 
 /// A fixed story: the receiver moves to an older backup after confirming;
@@ -382,7 +394,7 @@ fn a_restore_loses_only_what_came_after_the_backup() {
         Restore(1, true),
         Send(0),
     ];
-    check(false, true, [0, 0], 11, &ops).unwrap();
+    check(BOTH, true, [0, 0], 11, &ops).unwrap();
 }
 
 /// Found by the properties: a phone reinstalled without a backup starts the
@@ -403,8 +415,8 @@ fn a_reinstall_does_not_take_receipts_meant_for_the_old_install() {
         CrashBeforeCommit(0),
         Sync(0),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
-    check(true, false, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 0, &ops).unwrap();
     let ops = [
         Send(0),
         CompletePost(0, PostOutcome::Stored),
@@ -415,7 +427,7 @@ fn a_reinstall_does_not_take_receipts_meant_for_the_old_install() {
         Send(0),
         Restore(0, false),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
 }
 
 /// A copy from before the sender's new epoch arrives through the server
@@ -448,8 +460,8 @@ fn a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one() {
         Sync(0),
         CompletePost(0, PostOutcome::Failed),
     ];
-    check(true, true, [0, 0], 3, &ops).unwrap();
-    check(true, false, [0, 0], 3, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 3, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 3, &ops).unwrap();
 }
 
 /// Found by the properties: the peer's summary arrives on a new channel
@@ -467,8 +479,8 @@ fn a_post_that_lands_after_the_peers_summary_goes_on_the_channel_too() {
         CompletePost(1, PostOutcome::Stored),
         Advance(73 * 60 * 60 * 1000),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
-    check(true, false, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 0, &ops).unwrap();
 }
 
 /// Found by the properties in CI: a message that the server dropped while
@@ -498,8 +510,8 @@ fn what_the_server_dropped_during_an_identity_hold_goes_on_the_next_channel() {
         Send(0),
         Deliver(0, 1),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
-    check(true, false, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 0, &ops).unwrap();
     // Dropped before the channel came up, with a second message held behind
     // it.
     let ops = [
@@ -515,8 +527,8 @@ fn what_the_server_dropped_during_an_identity_hold_goes_on_the_next_channel() {
         Connect(Path::Direct),
         Deliver(0, 1),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
-    check(true, false, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 0, &ops).unwrap();
     // The channel and the peer's summary came before the identity changed,
     // and the server dropped the message during the hold.
     let ops = [
@@ -528,8 +540,8 @@ fn what_the_server_dropped_during_an_identity_hold_goes_on_the_next_channel() {
         Advance(73 * 60 * 60 * 1000),
         Retention(1),
     ];
-    check(true, true, [0, 0], 0, &ops).unwrap();
-    check(true, false, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, true, [0, 0], 0, &ops).unwrap();
+    check(NOBODY, false, [0, 0], 0, &ops).unwrap();
 }
 
 /// The figures in `docs/verification/10-delivery-ack.md`: what the generated
@@ -541,20 +553,21 @@ fn coverage() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, TestRng, TestRunner};
 
-    // The operations of each property, and whether it always allows the
-    // server.
-    let suites: [(&str, BoxedStrategy<Op>, bool); 4] = [
-        ("without restores", op(false, false).boxed(), false),
-        ("with restores", op(true, false).boxed(), false),
-        ("epoch changes", op(false, true).boxed(), true),
-        ("identity holds", hold_op().boxed(), true),
+    // The operations of each property, and who keeps their messages off the
+    // server when they begin.
+    type Suite = (&'static str, BoxedStrategy<Op>, BoxedStrategy<[bool; 2]>);
+    let suites: [Suite; 4] = [
+        ("without restores", op(false, false).boxed(), never().boxed()),
+        ("with restores", op(true, false).boxed(), never().boxed()),
+        ("epoch changes", op(false, true).boxed(), Just(NOBODY).boxed()),
+        ("identity holds", hold_op().boxed(), Just(NOBODY).boxed()),
     ];
-    for (name, operations, always_server) in suites {
+    for (name, operations, never) in suites {
         let config = Config::default();
         let rng = TestRng::deterministic_rng(config.rng_algorithm);
         let mut runner = TestRunner::new_with_rng(config, rng);
         let strategy = (
-            any::<bool>(),
+            never,
             any::<bool>(),
             skew(),
             any::<u64>(),
@@ -564,12 +577,11 @@ fn coverage() {
         let mut events = world::Events::default();
         let mut never_server = 0u64;
         for _ in 0..256 {
-            let (server, channel, skew, seed, case) = strategy.new_tree(&mut runner).unwrap().current();
-            let server = server || always_server;
-            let world = check_world(server, channel, skew, seed, &case).expect("the properties hold");
+            let (never, channel, skew, seed, case) = strategy.new_tree(&mut runner).unwrap().current();
+            let world = check_world(never, channel, skew, seed, &case).expect("the properties hold");
             cases += 1;
             ops += case.len() as u64;
-            never_server += u64::from(!server);
+            never_server += u64::from(never != NOBODY);
             sent += world.traffic.sent_at.len() as u64;
             resent += world.traffic.copies.values().filter(|&&n| n > 1).count() as u64;
             for path_set in world.traffic.paths.values() {
@@ -580,7 +592,7 @@ fn coverage() {
             events.add(&world.traffic.events);
         }
         println!(
-            "{name}: {cases} cases ({never_server} never through the server), {ops} operations, {sent} messages \
+            "{name}: {cases} cases ({never_server} begin with a side off the server), {ops} operations, {sent} messages \
              ({resent} sent more than once; direct {}, relayed {}, server {}), {events:?}",
             paths[0], paths[1], paths[2]
         );

@@ -10,13 +10,34 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
+# Names of servers, base64url (server/).
+usir-security.workspace = true
+# The puzzles of a server (puzzle.rs).
+argon2.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
+# The time of a server's answers (server/http.rs).
+httpdate.workspace = true
+reqwest.workspace = true
 rustls.workspace = true
-tokio = { workspace = true, features = ["time"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+zeroize.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+usir-testkit = { workspace = true, features = ["devlogin"] }
+futures.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+# tests/devserver.rs: a login that ends on a device.
+usir-matrix.workspace = true
+tempfile.workspace = true
+
+# Needs the development environment, like usir-matrix's own: run with
+# `--features usir-matrix/devserver --test devserver`.
+[[test]]
+name = "devserver"
+required-features = ["usir-matrix/devserver"]
 
 [lints]
 workspace = true

@@ -740,7 +740,16 @@ def test_the_question_goes_through_the_federation_client(outcome: Any, expected:
 
 
 def guard(server: Server) -> Any:
-    [check] = server.api.module_callbacks["check_event_for_spam"]
+    """What Synapse asks about an event from another server: one check after another, until
+    one of them refuses it."""
+
+    async def check(event: FakeEvent) -> Any:
+        for one in server.api.module_callbacks["check_event_for_spam"]:
+            answer = await one(event)
+            if answer is not NOT_SPAM:
+                return answer
+        return NOT_SPAM
+
     return check
 
 

@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/me/about_page.dart';
 import 'package:usir_app/features/me/language_page.dart';
 import 'package:usir_app/features/me/me_page.dart';
@@ -19,6 +20,7 @@ import 'package:usir_app/features/me/own_code_page.dart';
 import 'package:usir_app/features/me/own_server_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/me/profile_page.dart';
+import 'package:usir_app/features/me/storage_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
@@ -46,6 +48,7 @@ void main() {
       ('me.privacy', PrivacyPage),
       ('me.notifications', NotificationsPage),
       ('me.language', LanguagePage),
+      ('me.storage', StoragePage),
       ('me.server', OwnServerPage),
       ('me.announcements', OwnAnnouncementsPage),
       ('me.about', AboutPage),
@@ -123,6 +126,16 @@ void main() {
     // Everything can still be looked at.
     await tapOn(tester, key('me.profile'));
     expect(find.byType(ProfilePage), findsOneWidget);
+    await goBack(tester);
+    // The way back in is where the way out was.
+    await tapOn(tester, key('me.logIn'));
+    expect(find.byType(ReadOnlyPage), findsOneWidget);
+    await goBack(tester);
+    expect(key('me.remove'), findsOneWidget);
+    phone.endSession(SessionReason.accountDeleted);
+    await settle(tester);
+    expect(key('me.logIn'), findsNothing);
+    expect(key('me.remove'), findsOneWidget);
   });
 
   testWidgets('shows the licences of what is in the app', (tester) async {

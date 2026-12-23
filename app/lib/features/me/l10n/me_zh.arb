@@ -271,5 +271,141 @@
   "meLicences": "用到的开源软件",
   "@meLicences": {
     "description": "Opens the licences of the packages in the app"
+  },
+  "meNewAnnouncementsIntro": "{server} 的运营者发来的。以后想再看，在“我的”里的“服务器公告”。",
+  "@meNewAnnouncementsIntro": {
+    "description": "Below the heading of the page that shows new announcements of the operator when the app starts. The words in quotation marks are those of a row on the Me tab",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "meNewAnnouncementsSeen": "知道了",
+  "@meNewAnnouncementsSeen": {
+    "description": "Button below the new announcements of the operator: closes the page"
+  },
+  "meStorage": "存储空间",
+  "@meStorage": {
+    "description": "Page about what takes up space on the phone, and the row that opens it"
+  },
+  "meStorageHere": "这台手机上",
+  "@meStorageHere": {
+    "description": "Heading above what takes up space on this phone, by kind"
+  },
+  "meStorageMessages": "聊天记录",
+  "@meStorageMessages": {
+    "description": "What the messages take up, without pictures and files"
+  },
+  "meStorageMessagesText": "文字、语音这些。一直留着，不在这里清理。",
+  "@meStorageMessagesText": {
+    "description": "Below that"
+  },
+  "meStorageFiles": "图片、视频和文件",
+  "@meStorageFiles": {
+    "description": "What pictures, videos and files take up in all chats"
+  },
+  "meStorageCache": "缓存",
+  "@meStorageCache": {
+    "description": "What copies of what the server has take up"
+  },
+  "meStorageCacheText": "头像、社群的图片这些，要用时会再取。",
+  "@meStorageCacheText": {
+    "description": "Below that"
+  },
+  "meStorageClearCache": "清掉",
+  "@meStorageClearCache": {
+    "description": "Small button beside the size of the cache: deletes it"
+  },
+  "meStorageCacheCleared": "缓存清掉了",
+  "@meStorageCacheCleared": {
+    "description": "Shown for a moment once the cache is deleted"
+  },
+  "meStorageByChat": "按聊天清理",
+  "@meStorageByChat": {
+    "description": "Heading above the chats that have pictures or files on this phone, the one with the most first; a tap on one leads to clearing them"
+  },
+  "meStorageAll": "所有聊天",
+  "@meStorageAll": {
+    "description": "The row that leads to clearing the pictures and files of all chats at once"
+  },
+  "meStorageNone": "哪个聊天里都没有图片、视频和文件。",
+  "@meStorageNone": {
+    "description": "In place of the chats when none has pictures or files on this phone"
+  },
+  "meClearHeading": "清理图片和文件",
+  "@meClearHeading": {
+    "description": "Page that deletes the pictures and files of chats from this phone"
+  },
+  "meClearIntro": "“{name}”里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。",
+  "@meClearIntro": {
+    "description": "What that means for one chat; name is that of the person or of the channel",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "meClearIntroAll": "所有聊天里的图片和文件会从这台手机上删掉。消息都还在，只是写着文件已经清理。",
+  "@meClearIntroAll": {
+    "description": "What that means for all chats"
+  },
+  "meClearPictures": "图片和视频",
+  "@meClearPictures": {
+    "description": "Box to tick: pictures and videos, with their size below"
+  },
+  "meClearFiles": "其他文件",
+  "@meClearFiles": {
+    "description": "Box to tick: files other than pictures and videos, with their size below"
+  },
+  "meClearGo": "清理 {size}",
+  "@meClearGo": {
+    "description": "Button: deletes what is ticked, after a question",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "meClearSure": "清理 {size}？",
+  "@meClearSure": {
+    "description": "Title of that question",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "meClearSureText": "服务器上还留着的，以后点开可以再取。两台手机直接传的，和服务器已经删掉的，清理以后就没有了。要留的，先存到别的地方。",
+  "@meClearSureText": {
+    "description": "Text of that question"
+  },
+  "meClearConfirm": "清理",
+  "@meClearConfirm": {
+    "description": "Button of that question: delete them now"
+  },
+  "meClearing": "正在清理",
+  "@meClearing": {
+    "description": "While they are being deleted"
+  },
+  "meClearingFiles": "{done} / {total} 个文件",
+  "@meClearingFiles": {
+    "description": "How far that is",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "meClearStop": "停下",
+  "@meClearStop": {
+    "description": "Button that stops it"
+  },
+  "meCleared": "清理好了",
+  "@meCleared": {
+    "description": "Shown for a moment once they are deleted"
   }
 }

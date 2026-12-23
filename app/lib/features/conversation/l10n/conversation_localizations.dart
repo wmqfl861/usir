@@ -333,6 +333,12 @@ abstract class ConversationLocalizations {
   /// **'没有名字的成员'**
   String get conversationNameless;
 
+  /// What screen readers say for the picture beside a message in a channel, which opens the page about its sender.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 的资料'**
+  String conversationOpenMember(String name);
+
   /// Beside the name of the owner of the community.
   ///
   /// In zh, this message translates to:

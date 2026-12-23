@@ -16,6 +16,14 @@ abstract final class ContactErrorCodes {
 
   /// There is nothing the user could confirm.
   static const notConfirmable = 'USIR_SECURITY_NOT_CONFIRMABLE';
+
+  /// The QR code that the user scanned in person names another identity than
+  /// the servers show.
+  static const inPersonMismatch = 'USIR_SECURITY_IN_PERSON_MISMATCH';
+
+  /// What the servers show of the contact, or the QR code, is in a format
+  /// that this version of the app does not know.
+  static const newerVersion = 'USIR_LINK_NEWER_VERSION';
 }
 
 /// What to tell the user when the identity of a contact could not be looked
@@ -69,16 +77,41 @@ extension ContactIdentityTexts on ContactIdentity {
     _ => false,
   };
 
-  /// Everything there is to say, the most important first.
-  List<IdentityRemark> remarks(BuildContext context) {
+  /// Whether scanning the QR code on their phone tells the user more than
+  /// they know now.
+  bool get verifiable {
+    // Only our app shows that code.
+    if (kind == AccountKind.other) return false;
+    return switch (state) {
+      ContactIdentityState_Fine() ||
+      ContactIdentityState_Unproven() => linkMismatch || !verifiedInPerson,
+      ContactIdentityState_Changed() ||
+      ContactIdentityState_Unconfirmed() => true,
+      // The app cannot read the proof, so scanning does not pass either.
+      ContactIdentityState_Warning(:final reason) =>
+        reason != WarningReason.updateNeeded,
+      // There is no code yet, or it is just about to change.
+      ContactIdentityState_NotSetUp() ||
+      ContactIdentityState_Updating() => false,
+    };
+  }
+
+  /// Everything there is to say, the most important first. [scanned] is
+  /// whether [linkMismatch] is about a code that the user scanned in person,
+  /// and not about a link.
+  List<IdentityRemark> remarks(BuildContext context, {bool scanned = false}) {
     final texts = MessagesLocalizations.of(context);
     return [
       if (linkMismatch)
         IdentityRemark(
-          id: 'link',
+          id: scanned ? 'scanned' : 'link',
           tone: Tone.danger,
-          title: texts.messagesContactLink,
-          text: texts.messagesContactLinkText,
+          title: scanned
+              ? texts.messagesContactScanned
+              : texts.messagesContactLink,
+          text: scanned
+              ? texts.messagesContactScannedText
+              : texts.messagesContactLinkText,
         ),
       if (reachable && verifiedInPerson)
         IdentityRemark(

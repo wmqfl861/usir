@@ -756,6 +756,170 @@
   "@messagesContactWhy": {
     "description": "Button at the alert of a private chat that opens the page of messagesContact."
   },
+  "messagesContactScanned": "二维码和服务器说的不一样",
+  "@messagesContactScanned": {
+    "description": "On the page of messagesContact, after the user scanned the QR code on the phone of the contact and it did not fit what the servers show."
+  },
+  "messagesContactScannedText": "你当面扫到的身份，和服务器给出的不是同一个。核对通过之前，不要相信这个账号。",
+  "@messagesContactScannedText": {
+    "description": "Explains messagesContactScanned."
+  },
+  "messagesVerify": "当面扫码核对",
+  "@messagesVerify": {
+    "description": "Button that opens the page for scanning the QR code on the phone of a contact."
+  },
+  "messagesVerifyRow": "见面时扫对方手机上的二维码，确定这个账号就是对方的",
+  "@messagesVerifyRow": {
+    "description": "Explains messagesVerify in the row that opens the page."
+  },
+  "messagesVerifyTitle": "当面核对",
+  "@messagesVerifyTitle": {
+    "description": "Title of the page for scanning the QR code on the phone of a contact."
+  },
+  "messagesVerifyWho": "核对 {name}",
+  "@messagesVerifyWho": {
+    "description": "Below the picture of the camera on the page of messagesVerifyTitle: whose code to scan.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada"
+      }
+    }
+  },
+  "messagesVerifyHint": "请对方在自己的手机上打开 U社，点“我的”里的“我的二维码”，当着你的面打开给你扫。照片、截图和别人发来的图都不算。",
+  "@messagesVerifyHint": {
+    "description": "What to scan on the page of messagesVerifyTitle. “我的” is the name of a tab, and “我的二维码” of a row on it."
+  },
+  "messagesVerifyNoCamera": "当面核对只能用相机扫对方手机上的二维码，图片不算。请换一部有相机的手机登录，再来核对。",
+  "@messagesVerifyNoCamera": {
+    "description": "On the page of messagesVerifyTitle, on a phone without a camera."
+  },
+  "messagesVerifyChecking": "正在核对",
+  "@messagesVerifyChecking": {
+    "description": "On the page of messagesVerifyTitle, after a code was scanned."
+  },
+  "messagesVerifyDone": "已当面核对 {name}",
+  "@messagesVerifyDone": {
+    "description": "On the page of messagesVerifyTitle: the code fits.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada"
+      }
+    }
+  },
+  "messagesVerifyDoneNameless": "已当面核对这个账号",
+  "@messagesVerifyDoneNameless": {
+    "description": "As messagesVerifyDone, where the app knows no name."
+  },
+  "messagesVerifyMutual": "让对方也扫一下你的二维码，对方的手机才能确定你是谁。",
+  "@messagesVerifyMutual": {
+    "description": "Below messagesVerifyDone."
+  },
+  "messagesVerifyAgain": "再扫一次",
+  "@messagesVerifyAgain": {
+    "description": "Button on the page of messagesVerifyTitle after a code that did not verify anybody."
+  },
+  "messagesVerifyAnother": "这是另一个账号的二维码",
+  "@messagesVerifyAnother": {
+    "description": "On the page of messagesVerifyTitle: the code is not of the account whose page the user came from."
+  },
+  "messagesVerifyAnotherText": "你刚才打开的是“{name}”，对方手机上是另一个账号，所以谁也没有核对。请现在就问对方：“{name}”是不是你的账号？",
+  "@messagesVerifyAnotherText": {
+    "description": "Explains messagesVerifyAnother.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada"
+      }
+    }
+  },
+  "messagesVerifyAnotherNameless": "对方手机上的账号，不是你刚才打开的那一个，所以谁也没有核对。请现在就问对方：那个账号是不是你的？",
+  "@messagesVerifyAnotherNameless": {
+    "description": "As messagesVerifyAnotherText, where the app knows no name."
+  },
+  "messagesVerifyScanned": "扫到的账号",
+  "@messagesVerifyScanned": {
+    "description": "Title of the row with the account ID in the code."
+  },
+  "messagesVerifyOpened": "刚才打开的账号",
+  "@messagesVerifyOpened": {
+    "description": "Title of the row with the ID of the account whose page the user came from."
+  },
+  "messagesVerifyYes": "对方说是",
+  "@messagesVerifyYes": {
+    "description": "Title of what to do when the other account belongs to the same person."
+  },
+  "messagesVerifyYesText": "一个人可以有两个账号，也可能换过服务器。请对方登录你刚才打开的那个账号，再打开二维码给你扫。",
+  "@messagesVerifyYesText": {
+    "description": "Explains messagesVerifyYes."
+  },
+  "messagesVerifyNo": "对方说不是",
+  "@messagesVerifyNo": {
+    "description": "Title of what to do when the other account belongs to somebody else."
+  },
+  "messagesVerifyNoText": "你刚才打开的那个账号在冒充对方。不要再和它聊，可以把它拉黑。",
+  "@messagesVerifyNoText": {
+    "description": "Explains messagesVerifyNo."
+  },
+  "messagesVerifyMismatch": "对不上，先不要相信这个账号",
+  "@messagesVerifyMismatch": {
+    "description": "On the page of messagesVerifyTitle: what the code names is not what the servers show."
+  },
+  "messagesVerifyMismatchText": "二维码里的身份，和服务器给出的不是同一个。可能有人在冒充对方，也可能对方刚换过手机或者密钥，服务器给出的还是旧的。",
+  "@messagesVerifyMismatchText": {
+    "description": "Explains messagesVerifyMismatch."
+  },
+  "messagesVerifyMismatchAsk": "请对方让手机连上网，关掉二维码再打开，你再扫一次。还是对不上，重要的事就当面说，不要发给这个账号。",
+  "@messagesVerifyMismatchAsk": {
+    "description": "What to do about messagesVerifyMismatch."
+  },
+  "messagesVerifyUpdateText": "所以这次谁也没有核对。更新以后，请再扫一次。",
+  "@messagesVerifyUpdateText": {
+    "description": "On the page of messagesVerifyTitle, below messagesContactUpdateNeededText."
+  },
+  "messagesVerifyFailed": "还没有核对成",
+  "@messagesVerifyFailed": {
+    "description": "On the page of messagesVerifyTitle: the app could not check the code, for example without a network."
+  },
+  "messagesVerifyGone": "你刚才打开的私聊或者成员已经不在了，所以谁也没有核对。",
+  "@messagesVerifyGone": {
+    "description": "On the page of messagesVerifyTitle."
+  },
+  "messagesVerifyOwn": "这是你自己的二维码",
+  "@messagesVerifyOwn": {
+    "description": "Title of a dialog on the page of messagesVerifyTitle."
+  },
+  "messagesVerifyOwnText": "请扫对方手机上的那一个。",
+  "@messagesVerifyOwnText": {
+    "description": "Text of the dialog of messagesVerifyOwn."
+  },
+  "messagesVerifyOther": "这不是账号的二维码",
+  "@messagesVerifyOther": {
+    "description": "Title of a dialog on the page of messagesVerifyTitle: a code of something else."
+  },
+  "messagesVerifyOtherText": "请对方打开“我的”里的“我的二维码”。",
+  "@messagesVerifyOtherText": {
+    "description": "Text of the dialog of messagesVerifyOther. “我的” is the name of a tab, and “我的二维码” of a row on it."
+  },
+  "messagesVerifyBrokenText": "请对方关掉二维码，再打开一次。",
+  "@messagesVerifyBrokenText": {
+    "description": "Text of a dialog on the page of messagesVerifyTitle: the code is not complete."
+  },
+  "messagesChooseVerified": "你核对的账号不在这段私聊里",
+  "@messagesChooseVerified": {
+    "description": "On the page for choosing the peer of a private chat, after the user verified somebody in person who is none of them."
+  },
+  "messagesChooseVerifiedText": "{account}\n\n原来在这里和你聊的，可能是对方的另一个账号，也可能是别人。请现在就问对方。",
+  "@messagesChooseVerifiedText": {
+    "description": "Explains messagesChooseVerified.",
+    "placeholders": {
+      "account": {
+        "type": "String",
+        "example": "@ugmxgedn73u55xtpl:community.example"
+      }
+    }
+  },
   "messagesChoose": "选择对方",
   "@messagesChoose": {
     "description": "Button at the alert of a private chat that came back from the server with more than one other account, and the title of the page that it opens."

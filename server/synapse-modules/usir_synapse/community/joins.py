@@ -126,8 +126,11 @@ class JoinLimits:
         max_joined: Callable[[], int],
         later: Later,
         recheck: Callable[[str, str], None],
+        left_elsewhere: Callable[[str, str, str], None],
     ) -> None:
-        """``recheck(space_id, user_id)``: have the reconciler look at a member again."""
+        """``recheck(space_id, user_id)``: have the reconciler look at a member again.
+        ``left_elsewhere(space_id, user_id, event_id)``: with this event, an account of this
+        server is out of a community of another server."""
         self._rooms = rooms
         self._store = store
         self._usage = usage
@@ -137,6 +140,7 @@ class JoinLimits:
         self._max_joined = max_joined
         self._later = later
         self._recheck = recheck
+        self._left_elsewhere = left_elsewhere
         self._changes: deque[_Change] = deque()
         self._working = False
 
@@ -257,7 +261,9 @@ class JoinLimits:
 
     async def _take(self, change: _Change) -> None:
         if not change.joined:
-            await self._store.remove_joined(change.user_id, change.room_id)
+            was_in = await self._store.remove_joined(change.user_id, change.room_id)
+            if was_in and not change.here:
+                self._left_elsewhere(change.room_id, change.user_id, change.event_id)
             return
         state = await self._rooms.state(change.room_id, KIND_STATE)
         if not change.here and not self._is_remote_space(change.room_id, state):

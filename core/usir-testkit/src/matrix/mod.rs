@@ -98,10 +98,11 @@
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
 //! gap), key bundles that arrive after joining, push. The first sync of a new
-//! device gives the invites and knocks of its account and the state of its
-//! rooms, but no account data.
+//! device gives the invites and knocks of its account, the state of its rooms
+//! and where it was removed or banned, but no account data.
 
 pub mod conformance;
+mod logins;
 mod secrets;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -234,9 +235,9 @@ struct Server {
     clock: Arc<dyn Clock>,
     next: u64,
     accounts: BTreeMap<UserId, Account>,
-    /// Login token to the account and the device ID issued with it.
-    login_tokens: HashMap<String, (UserId, DeviceId)>,
+    login_tokens: HashMap<String, logins::Grant>,
     access_tokens: HashMap<String, (UserId, DeviceId)>,
+    takeovers: BTreeMap<UserId, logins::PendingTakeover>,
     rooms: BTreeMap<RoomId, Room>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
@@ -246,8 +247,9 @@ struct Server {
     /// Test control: accounts that are not told when a knock of theirs is
     /// refused.
     remote_applicants: BTreeSet<UserId>,
-    /// Test control: the rooms that the server has deleted.
-    deleted_rooms: BTreeSet<RoomId>,
+    /// Test control: the rooms that the server has deleted, and who created
+    /// them, which the devices that knew one still have.
+    deleted_rooms: BTreeMap<RoomId, Option<UserId>>,
     /// Test control: how often the server stopped taking the gaps it gave
     /// out.
     gaps_refused: u64,
@@ -313,8 +315,9 @@ struct Device {
     pause: Option<secrets::RotationPause>,
     /// The rooms the device knows, as the real client keeps them from its
     /// syncs: those its account was in, invited to or knocking on when it
-    /// synced, and those it created, joined or knocked on itself. They stay
-    /// known after a leave. A key backup restore covers these.
+    /// synced, or had been removed from, and those it created, joined or
+    /// knocked on itself. They stay known after a leave. A key backup restore
+    /// covers these.
     known_rooms: BTreeSet<RoomId>,
     /// The device completed a sync, as the real client keeps a sync token:
     /// a key backup restore needs one.
@@ -749,8 +752,8 @@ pub(crate) fn base64_unpadded(bytes: &[u8]) -> String {
     out
 }
 
-/// The state that comes along with an invite or a knock, besides the
-/// account's own member event: Synapse's defaults, and what
+/// The state that comes along with an invite or a knock, besides the member
+/// events of the account and of who invited it: Synapse's defaults, and what
 /// `room_prejoin_state` in `server/deploy/dev/synapse/baseline.yaml` adds.
 const STRIPPED_STATE: [&str; 10] = [
     "m.room.create",
@@ -809,7 +812,7 @@ impl Server {
     /// Why there is no `room`. Synapse does not tell a room that it has
     /// deleted from one that the account is not in.
     fn no_room(&self, room: &RoomId) -> UsirError {
-        if self.deleted_rooms.contains(room) {
+        if self.deleted_rooms.contains_key(room) {
             forbidden(format!("not in {room}"))
         } else {
             not_found(format!("no room {room}"))
@@ -819,7 +822,7 @@ impl Server {
     /// Fails as Synapse does when an account wants to get into a room that it
     /// has deleted.
     fn not_deleted(&self, room: &RoomId) -> Result<()> {
-        if self.deleted_rooms.contains(room) {
+        if self.deleted_rooms.contains_key(room) {
             return Err(UsirError::new(
                 ErrorKind::NotFound,
                 "M_UNKNOWN",
@@ -1067,6 +1070,24 @@ impl Server {
         DeviceId::new(String::from_utf8_lossy(&id).into_owned())
     }
 
+    /// A login token for `user`, creating the account if needed.
+    fn new_login(&mut self, user: &UserId, takes_over: bool) -> FakeLogin {
+        self.accounts.entry(user.clone()).or_default();
+        let login_token = format!("fake_login_{}", self.next());
+        let device_id = self.new_device_id();
+        let grant = logins::Grant {
+            user: user.clone(),
+            device: device_id.clone(),
+            takes_over,
+        };
+        self.login_tokens.insert(login_token.clone(), grant);
+        FakeLogin {
+            user_id: user.clone(),
+            login_token,
+            device_id,
+        }
+    }
+
     fn new_device(&mut self, user: &UserId, device_id: DeviceId) -> Session {
         let n = self.next();
         let public_key = fake_public_key(n);
@@ -1077,12 +1098,18 @@ impl Server {
             let room_id = room_id.clone();
             match room.members.get(user)? {
                 Membership::Invite => {
-                    let key = ("m.room.member".to_owned(), user.to_string());
-                    let inviter = room.state.get(&key).map(|entry| entry.sender.clone());
+                    let inviter = self.invited_by(&room_id, user);
                     Some(SyncItem::Invited { room_id, inviter })
                 }
                 Membership::Knock => Some(SyncItem::Knocked { room_id }),
-                _ => None,
+                Membership::Leave | Membership::Ban => {
+                    let key = ("m.room.member".to_owned(), user.to_string());
+                    let own = room.state.get(&key).filter(|own| own.sender != *user)?;
+                    let position = *room.positions.get(&own.event_id)?;
+                    let me = (user.clone(), device_id.clone());
+                    Some(SyncItem::Timeline(room.event_for(&room_id, position, &me)))
+                }
+                Membership::Join => None,
             }
         });
         let device = Device {
@@ -1261,11 +1288,11 @@ impl Server {
             .filter(|(_, room)| room.members.get(user) == Some(&Membership::Join))
             .map(|(room_id, _)| room_id.clone())
             .collect();
-        let deleted = self.deleted_rooms.clone();
+        let deleted: BTreeSet<RoomId> = self.deleted_rooms.keys().cloned().collect();
         let Some(device) = self.device_mut(me) else {
             return Vec::new();
         };
-        device.synced = true;
+        let first = !std::mem::replace(&mut device.synced, true);
         let mut inbox = std::mem::take(&mut device.inbox);
         let followed = std::mem::replace(&mut device.followed, joined.clone());
         device.followed.extend(followed.intersection(&deleted).cloned());
@@ -1285,14 +1312,15 @@ impl Server {
         }
 
         // The timeline events of each room by position. The rooms that are
-        // new to the device: joined since the last sync, some left again.
+        // new to the device: joined since the last sync, some left again, and
+        // for a new device those that the account was removed from.
         let mut timelines: BTreeMap<&RoomId, Vec<usize>> = BTreeMap::new();
         let mut entered: BTreeSet<&RoomId> = joined.difference(&followed).collect();
         for item in &inbox {
             if let SyncItem::Timeline(event) = item {
                 let position = self.rooms[&event.room_id].positions[&event.event_id];
                 timelines.entry(&event.room_id).or_default().push(position);
-                if is_membership_of(event, user) && event.content["membership"] == "join" {
+                if is_membership_of(event, user) && (first || event.content["membership"] == "join") {
                     entered.extend((!followed.contains(&event.room_id)).then_some(&event.room_id));
                 }
             }
@@ -1346,6 +1374,7 @@ impl Server {
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
             for (room_id, events) in left_out {
+                device.known_rooms.insert(room_id.clone());
                 device.gaps.entry(room_id).or_default().extend(events);
             }
         }
@@ -1355,7 +1384,7 @@ impl Server {
     /// The rooms that `me` still has the account in although the server has
     /// deleted them. From now on it has them as left.
     fn gone_rooms(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
-        let deleted = self.deleted_rooms.clone();
+        let deleted: BTreeSet<RoomId> = self.deleted_rooms.keys().cloned().collect();
         let Some(device) = self.device_mut(me) else {
             return Vec::new();
         };
@@ -1463,7 +1492,7 @@ impl Server {
         loop {
             let id = created_room_id(creator, created, content)
                 .ok_or_else(|| UsirError::invalid_input("creation content: no canonical JSON"))?;
-            if !self.rooms.contains_key(&id) && !self.deleted_rooms.contains(&id) {
+            if !self.rooms.contains_key(&id) && !self.deleted_rooms.contains_key(&id) {
                 return Ok((id, created));
             }
             created = created.saturating_add(Duration::from_millis(1));
@@ -1482,9 +1511,10 @@ impl Server {
         }
     }
 
-    /// What a sync of `device` shows of the account's rooms: those it is
-    /// in, invited to or knocking on, as the real client's syncs do; a
-    /// first sync does not show the rooms left before it.
+    /// What a sync of `device` shows of the account's rooms, besides those
+    /// with news: the ones it is in, invited to or knocking on, as the real
+    /// client's syncs do. A first sync does not show the rooms that the
+    /// account left before it.
     fn sync_rooms(&mut self, device: &(UserId, DeviceId)) {
         let rooms: Vec<RoomId> = self
             .rooms
@@ -1513,9 +1543,18 @@ impl Server {
                 codes::M_BAD_STATE,
                 format!("{user} is banned from the room"),
             )),
-            Some(Membership::Invite) => Ok(()),
+            // Once more by the same account changes nothing. By another one it
+            // is a new invitation.
+            Some(Membership::Invite) if self.invited_by(room, user).as_ref() == Some(sender) => Ok(()),
             _ => self.set_membership(room, user, sender, Membership::Invite),
         }
+    }
+
+    /// Who sent the member event that `user` has in `room` now: for an
+    /// invited account, who invited it.
+    fn invited_by(&self, room: &RoomId, user: &UserId) -> Option<UserId> {
+        let key = ("m.room.member".to_owned(), user.to_string());
+        Some(self.rooms.get(room)?.state.get(&key)?.sender.clone())
     }
 
     /// What the real client does after `device` invited someone or joined:
@@ -1742,18 +1781,21 @@ impl FakeMatrix {
                 accounts: BTreeMap::new(),
                 login_tokens: HashMap::new(),
                 access_tokens: HashMap::new(),
+                takeovers: BTreeMap::new(),
                 rooms: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
-                deleted_rooms: BTreeSet::new(),
+                deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
             })),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Server> {
-        self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        let mut server = self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        server.end_overdue_takeovers();
+        server
     }
 
     /// Creates the account `localpart` if needed and returns a one-time
@@ -1763,17 +1805,7 @@ impl FakeMatrix {
     pub fn login_token(&self, localpart: &str) -> FakeLogin {
         let mut server = self.lock();
         let user_id = server.user_id(localpart);
-        server.accounts.entry(user_id.clone()).or_default();
-        let login_token = format!("fake_login_{}", server.next());
-        let device_id = server.new_device_id();
-        server
-            .login_tokens
-            .insert(login_token.clone(), (user_id.clone(), device_id.clone()));
-        FakeLogin {
-            user_id,
-            login_token,
-            device_id,
-        }
+        server.new_login(&user_id, false)
     }
 
     /// A client for one device, not logged in yet.
@@ -1837,8 +1869,9 @@ impl FakeMatrix {
     pub fn delete_room(&self, room: &RoomId) -> Result<()> {
         let mut server = self.lock();
         server.room(room)?;
+        let creator = server.creation_event(room).map(|event| event.sender.clone());
         server.rooms.remove(room);
-        server.deleted_rooms.insert(room.clone());
+        server.deleted_rooms.insert(room.clone(), creator);
         let accounts = server.accounts.values_mut();
         for device in accounts.flat_map(|account| account.devices.values_mut()) {
             device.inbox.retain(|item| room_of(item) != Some(room));
@@ -2220,18 +2253,19 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let session = {
             let mut server = self.server.lock();
-            let (user, issued) = server
+            let grant = server
                 .login_tokens
                 .remove(token)
                 .ok_or_else(|| forbidden("invalid login token"))?;
-            if issued != *device_id {
+            if grant.device != *device_id {
                 return Err(UsirError::new(
                     ErrorKind::Forbidden,
                     USIR_AUTH_LOGIN_NOT_ALLOWED,
                     "the login token was issued for another device",
                 ));
             }
-            server.new_device(&user, issued)
+            server.begin_takeover(&grant);
+            server.new_device(&grant.user, grant.device)
         };
         self.lock().session = Some(session.clone());
         Ok(session)
@@ -2438,7 +2472,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn leave(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
-        if server.deleted_rooms.contains(room) {
+        if server.deleted_rooms.contains_key(room) {
             // From now on the device has the room as left.
             if let Some(device) = server.device_mut(&holder) {
                 device.followed.remove(room);
@@ -2612,9 +2646,11 @@ impl MatrixGateway for FakeMatrixClient {
             if !server.knows_room(room, &me, &device) {
                 return Err(not_found(format!("no sync brought {room} yet")));
             }
-            let own = event_type == "m.room.member" && state_key == me.as_str();
+            // Whoever knocked invited itself, so to say.
+            let inviter = server.invited_by(room, &me);
+            let involved = state_key == me.as_str() || inviter.is_some_and(|by| by.as_str() == state_key);
             let comes_along = state_key.is_empty() && STRIPPED_STATE.contains(&event_type);
-            if !own && !comes_along {
+            if !(event_type == "m.room.member" && involved) && !comes_along {
                 return Ok(None);
             }
         } else {
@@ -2646,7 +2682,10 @@ impl MatrixGateway for FakeMatrixClient {
         if !server.knows_room(room, user, device) || server.is_waiting(&me, room) {
             return Ok(None);
         }
-        Ok(server.creation_event(room).map(|event| event.sender.clone()))
+        // It keeps what it knew when the server deletes the room.
+        let deleted = || server.deleted_rooms.get(room).cloned().flatten();
+        let creator = server.creation_event(room).map(|event| event.sender.clone());
+        Ok(creator.or_else(deleted))
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {

@@ -9,8 +9,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/common/common.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
 import '../support/page_goldens.dart';
 
@@ -313,6 +315,62 @@ void main() {
     page: () =>
         const UsirPage.custom(title: 'PageLoading', body: PageLoading()),
   );
+
+  const lined = UsirPage(
+    title: '标题 Title',
+    subtitle: Text('一直要看到的一句话 What always shows'),
+    actions: [
+      IconButton(
+        tooltip: 'More',
+        onPressed: null,
+        icon: Icon(Icons.more_horiz),
+      ),
+    ],
+    children: [
+      NoticeCard(text: 'subtitle 用在标题不够说清楚的页面上。 For what a title leaves open.'),
+    ],
+  );
+
+  pageGolden('subtitle', page: () => lined);
+
+  testWidgets('a line below the title is read after it, as one heading', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(UsirShell(core: MockUsirApp(), home: lined));
+    await settle(tester);
+    expect(
+      tester.getSemantics(find.text('标题 Title')),
+      isSemantics(
+        label: '标题 Title\n一直要看到的一句话 What always shows',
+        isHeader: true,
+      ),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('a line below the title shrinks and keeps its end', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      UsirShell(
+        core: MockUsirApp(),
+        home: UsirPage(
+          title: '标题 Title',
+          subtitle: Text('一句很长的话。' * 20),
+          children: const [],
+        ),
+      ),
+    );
+    await settle(tester);
+    final line = tester.getRect(find.textContaining('一句很长的话'));
+    expect(tester.getRect(find.byType(AppBar)).contains(line.topLeft), isTrue);
+    expect(
+      line.right,
+      lessThanOrEqualTo(tester.getRect(find.byType(AppBar)).right),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
 
 const _offline = UsirError(

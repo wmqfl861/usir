@@ -98,6 +98,25 @@ void main() {
     expect(find.textContaining('直连 · a new message'), findsOneWidget);
   });
 
+  testWidgets('shows a name on one line, and the account without one', (
+    tester,
+  ) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        MockChatsApi(
+          chats: [
+            chatWith(name: 'Ada\n当面核对过\u202e'),
+            chatWith(id: 'blank', name: '\u200b', user: ben),
+          ],
+        ),
+      ),
+      const MessagesPage(),
+    );
+    expect(find.text('Ada 当面核对过'), findsOneWidget);
+    expect(find.text(ben), findsOneWidget);
+  });
+
   testWidgets('a request is a notice until it is accepted', (tester) async {
     final chats = MockChatsApi();
     await pumpPage(tester, signedIn(chats), const MessagesPage());

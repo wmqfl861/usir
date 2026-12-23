@@ -6,14 +6,17 @@ import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/navigation.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import 'fake_system.dart';
 import 'page_goldens.dart';
 import 'taps.dart';
 
 /// Shows [page] on [core], in Chinese, opened from another page, so that it
-/// can close. The time stands still at [pictureTime] while it opens.
+/// can close. The time stands still at [pictureTime] while it opens. The page
+/// runs on a [FakeSystem], which the test gets with [systemOf].
 Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
@@ -21,6 +24,7 @@ Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
           // A new state every time.
           key: UniqueKey(),
           core: core,
+          system: FakeSystem(core is MockUsirApp ? core : null),
           locale: const Locale('zh'),
           home: Scaffold(
             body: Builder(

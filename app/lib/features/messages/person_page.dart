@@ -113,6 +113,7 @@ class _PersonPageState extends State<PersonPage> {
         else if (_agreed)
           IdentityPanel(
             contact: ContactRef.user(userId: _userId),
+            name: chat?.peerName,
             link: widget.link,
             below: (context, identity) =>
                 chats == null ? null : _button(context, identity, chat),

@@ -6,6 +6,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
@@ -44,12 +45,14 @@ CommunityView communityIn(
   Duration? since,
   String? reason,
   CommunityRole role = CommunityRole.member,
+  String? nickname,
   JoinMode? joinMode = JoinMode.approval,
   bool wasIn = false,
   ChannelAccess? access,
   int unread = 0,
   int applications = 0,
   List<CommunityHint> hints = const [],
+  List<ChannelView>? channels,
 }) {
   final member = state is CommunityState_Member;
   return CommunityView(
@@ -61,24 +64,26 @@ CommunityView communityIn(
     sinceMs: since == null ? null : before(since),
     reason: reason,
     role: role,
+    nickname: nickname,
     joinMode: joinMode,
     settings: member ? MockCommunity.defaultSettings : null,
-    channels: [
-      if (member || wasIn)
-        ChannelView(
-          key: 'general',
-          name: '综合聊天',
-          kind: ChannelKind.chat,
-          order: 0,
-          roomId: 'room-general',
-          access:
-              access ??
-              (member
-                  ? const ChannelAccess.joined(history: HistoryAccess.full())
-                  : const ChannelAccess.notJoined()),
-          unread: unread,
-        ),
-    ],
+    channels:
+        channels ??
+        [
+          if (member || wasIn)
+            channelIn(
+              'general',
+              '综合聊天',
+              access:
+                  access ??
+                  (member
+                      ? const ChannelAccess.joined(
+                          history: HistoryAccess.full(),
+                        )
+                      : const ChannelAccess.notJoined()),
+              unread: unread,
+            ),
+        ],
     unread: unread,
     actions: member && joinMode != null
         ? MockCommunity.actionsFor(role, joinMode)
@@ -90,6 +95,55 @@ CommunityView communityIn(
       if (member) const CommunityHint.retention(days: 90),
       ...hints,
     ],
+  );
+}
+
+/// A channel, with the user in it.
+ChannelView channelIn(
+  String key,
+  String name, {
+  ChannelKind kind = ChannelKind.chat,
+  bool created = true,
+  ChannelAccess access = const ChannelAccess.joined(
+    history: HistoryAccess.full(),
+  ),
+  int unread = 0,
+}) => ChannelView(
+  key: key,
+  name: name,
+  kind: kind,
+  order: 0,
+  roomId: created ? 'room-$key' : null,
+  access: access,
+  unread: unread,
+);
+
+/// A member of [hiking], as somebody with the role [viewer] sees them.
+MemberEntry memberIn(
+  String handle,
+  String? name, {
+  CommunityRole role = CommunityRole.member,
+  CommunityRole viewer = CommunityRole.member,
+  bool invited = false,
+  Duration? muted,
+}) {
+  final own = handle == 'me';
+  return MemberEntry(
+    handle: handle,
+    userId: own ? me : '@u$handle:usir.test',
+    isMe: own,
+    invited: invited,
+    displayName: name,
+    role: role,
+    mutedUntilMs: muted == null ? null : before(-muted),
+    actions: own
+        ? const []
+        : MockCommunity.memberActions(
+            viewer,
+            role,
+            sameServer: true,
+            invited: invited,
+          ),
   );
 }
 
@@ -116,6 +170,7 @@ CommunityPreview previewOf({
 class TestCommunities extends MockCommunitiesApi {
   TestCommunities({
     List<CommunityView> views = const [],
+    List<MemberEntry> members = const [],
     CommunityPreview? preview,
     UsirError? error,
   }) : super(
@@ -126,6 +181,7 @@ class TestCommunities extends MockCommunitiesApi {
              MockCommunity(
                view,
                userId: me,
+               members: members,
                clock: () => before(Duration.zero),
              ),
          ],
@@ -133,6 +189,9 @@ class TestCommunities extends MockCommunitiesApi {
          previewErrors: {hiking: ?error},
          clock: () => before(Duration.zero),
        );
+
+  /// [hiking] itself, for what others do there.
+  MockCommunity get inside => community(hiking)!;
 
   /// How often the app asked what a community is like.
   int previewsAsked = 0;
@@ -192,10 +251,12 @@ MockUsirApp signedIn(
   MockCommunitiesApi communities, {
   SessionPhase phase = SessionPhase.signedIn,
   MockServer? server,
+  MockChatsApi? chats,
 }) => MockUsirApp(
   phone: MockPhone(
     session: SessionState(phase: phase, userId: me),
     servers: [server ?? MockServer(name: 'usir.test')],
   ),
   communities: communities,
+  chats: chats,
 );

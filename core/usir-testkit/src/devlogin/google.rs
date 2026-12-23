@@ -19,6 +19,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use usir_types::server_api::LoginService;
 use usir_types::{Result, UserId, UsirError};
 
 use super::{DevLogin, DevServer, parse_login, pause, read_json};
@@ -29,9 +30,10 @@ pub const DEFAULT_FAKES: &str = "http://127.0.0.1:8090";
 /// Environment variable that points the tests at other stand-ins.
 pub const FAKES_ENV: &str = "USIR_DEV_FAKES";
 
-/// The client ID of the system's sign-in with the Google stand-in
+/// The client IDs of the system's sign-in with the stand-ins
 /// (`server/deploy/dev/synapse/common.yaml`).
-const CLIENT_ID: &str = "dev-android.apps.googleusercontent.com";
+const GOOGLE_CLIENT_ID: &str = "dev-android.apps.googleusercontent.com";
+const APPLE_CLIENT_ID: &str = "org.usir.dev";
 const LOGIN_NONCE_LABEL: &[u8] = b"usir:oidc-nonce:v1";
 const REAUTH_NONCE_LABEL: &[u8] = b"usir:oidc-reauth:v1";
 const AUTH: &str = "/_usir/client/v1/auth";
@@ -90,7 +92,11 @@ impl DevServer {
             .await?;
         let server_nonce = field(&started, "server_nonce")?;
         let id_token = self
-            .fake_id_token(&sub, &nonce(LOGIN_NONCE_LABEL, &server_nonce, &server_name)?)
+            .id_token(
+                LoginService::Google,
+                &sub,
+                &nonce(LOGIN_NONCE_LABEL, &server_nonce, &server_name)?,
+            )
             .await?;
         let puzzle = self
             .post_auth("/challenge", &json!({ "v": 1, "method": "google" }))
@@ -129,7 +135,11 @@ impl DevServer {
         let started = self.post_auth("/reauth/start", &body).await?;
         let reauth_id = field(&started, "reauth_id")?;
         let id_token = self
-            .fake_id_token(&account.sub, &nonce(REAUTH_NONCE_LABEL, &reauth_id, &server_name)?)
+            .id_token(
+                LoginService::Google,
+                &account.sub,
+                &nonce(REAUTH_NONCE_LABEL, &reauth_id, &server_name)?,
+            )
             .await?;
         let body = json!({ "v": 1, "reauth_id": reauth_id, "id_token": id_token });
         let verified = self.post_auth("/reauth/verify", &body).await?;
@@ -140,21 +150,22 @@ impl DevServer {
     }
 
     /// The server's name, from `server_info`.
-    async fn server_name(&self) -> Result<String> {
+    pub async fn server_name(&self) -> Result<String> {
         let path = "/_usir/client/v1/server_info";
         let url = format!("{}{path}", self.homeserver_url);
         let response = self.http.get(url).send().await.map_err(|e| super::network(path, &e))?;
         field(&read_json(path, response).await?, "server_name")
     }
 
-    /// The stand-in's ID token for `sub`, as the system's sign-in hands it
-    /// to the app.
-    async fn fake_id_token(&self, sub: &str, nonce: &str) -> Result<String> {
-        let body = json!({ "sub": sub, "aud": CLIENT_ID, "nonce": nonce });
-        field(
-            &self.post_fakes("/_fake/oidc/google/id_token", &body).await?,
-            "id_token",
-        )
+    /// What the stand-in of `service` gives the app when `sub` signs in there
+    /// for `nonce`: an identity token. Everybody has an account.
+    pub async fn id_token(&self, service: LoginService, sub: &str, nonce: &str) -> Result<String> {
+        let (path, client_id) = match service {
+            LoginService::Google => ("/_fake/oidc/google/id_token", GOOGLE_CLIENT_ID),
+            LoginService::Apple => ("/_fake/oidc/apple/id_token", APPLE_CLIENT_ID),
+        };
+        let body = json!({ "sub": sub, "aud": client_id, "nonce": nonce });
+        field(&self.post_fakes(path, &body).await?, "id_token")
     }
 
     async fn post_fakes(&self, path: &str, body: &Value) -> Result<Value> {

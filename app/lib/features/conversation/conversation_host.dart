@@ -16,6 +16,9 @@ abstract interface class ConversationHost {
   /// Whether each message says who sent it, as in a channel.
   bool get showsSenders;
 
+  /// Opens the page about who sent a message, where there is one.
+  ValueChanged<MessageSender>? get onSender;
+
   /// What to tell the user about an error.
   String describe(BuildContext context, UsirError error);
 

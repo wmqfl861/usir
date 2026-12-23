@@ -339,4 +339,8 @@ class KeysLocalizationsZh extends KeysLocalizations {
 
   @override
   String get keysCheckWallet => '只输入这个 App 给你的词。加密货币钱包的助记词看起来一样，别输到这里来。';
+
+  @override
+  String get keysErrorOtherAccount =>
+      '这份备份是另一个账号的。手机上还有原来账号的聊天记录，要用原来那个账号的备份登录。';
 }

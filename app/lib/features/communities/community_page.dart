@@ -8,20 +8,22 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
-import '../common/common.dart';
+import 'channels_page.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'outside_page.dart';
-import 'profile_page.dart';
 
-/// A community of the account: the community itself for a member, and for
+/// A community of the account: its channels for a member, and for
 /// anybody else where they are with it. It changes over when they get in or
 /// out while it is open.
 class CommunityPage extends StatefulWidget {
-  const CommunityPage({super.key, required this.communityId});
+  const CommunityPage({super.key, required this.communityId, this.channel});
 
   /// The community.
   final String communityId;
+
+  /// The key of the channel that a member sees first.
+  final String? channel;
 
   @override
   State<CommunityPage> createState() => _CommunityPageState();
@@ -83,35 +85,20 @@ class _CommunityPageState extends State<CommunityPage> {
   }
 
   @override
-  Widget build(BuildContext context) => CommunityValue(
+  Widget build(BuildContext context) => PageOfCommunity(
     communityId: widget.communityId,
-    builder: (context, community, {required loaded}) {
-      if (community == null) {
-        final texts = CommunitiesLocalizations.of(context);
-        return UsirPage.custom(
-          title: texts.communitiesCommunity,
-          body: loaded
-              ? PagePlaceholder(
-                  icon: Icons.groups_outlined,
-                  title: texts.communitiesGone,
-                )
-              : const PageLoading(),
-        );
-      }
-      if (community.state is CommunityState_Member) {
-        return CommunityProfilePage(community: community);
-      }
-      return ReadOnlyValue(
-        builder: (context, readOnly) => OutsidePage(
-          community: community,
-          readOnly: readOnly,
-          join: _join,
-          leave: _leave,
-          onAccept: _onAccept,
-          onDecline: _onDecline,
-          onWithdraw: _onWithdraw,
-        ),
-      );
-    },
+    builder: (context, community) => community.state is CommunityState_Member
+        ? Channels(community: community, channel: widget.channel)
+        : ReadOnlyValue(
+            builder: (context, readOnly) => OutsidePage(
+              community: community,
+              readOnly: readOnly,
+              join: _join,
+              leave: _leave,
+              onAccept: _onAccept,
+              onDecline: _onDecline,
+              onWithdraw: _onWithdraw,
+            ),
+          ),
   );
 }
