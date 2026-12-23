@@ -24,12 +24,15 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+import pytest
 from synapse.api.constants import MAX_DEPTH, Direction
 from synapse.api.errors import NotFoundError
+from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
 from synapse.util.clock import Clock
 from twisted.internet import task
+from twisted.web.iweb import UNKNOWN_LENGTH
 
 from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
@@ -39,6 +42,31 @@ from usir_synapse.community import Community
 
 INFINITE = 10**9
 MEMBER = "m.room.member"
+
+
+def assert_read_in_part(parser: Any) -> None:
+    """Synapse's federation client, given this parser, takes a JSON object of another server,
+    but not all of one that does not end."""
+    piece, pieces = b" " * 10_000, 1000
+    taken = 0
+
+    def deliver(protocol: Any) -> None:
+        nonlocal taken
+        protocol.makeConnection(transport)
+        for _ in range(pieces):
+            if transport.aborted:
+                return
+            protocol.dataReceived(piece)
+            taken += len(piece)
+
+    transport = SimpleNamespace(aborted=False)
+    transport.abortConnection = lambda: setattr(transport, "aborted", True)
+    answer = SimpleNamespace(length=UNKNOWN_LENGTH, deliverBody=deliver)
+    parser.write(b'{"v": 1}')
+    with pytest.raises(BodyExceededMaxSize):
+        resolve(read_body_with_max_size(answer, parser, parser.MAX_RESPONSE_SIZE))
+    assert 64 * 1024 < taken < 1024 * 1024
+    assert parser.finish() == {"v": 1}
 
 
 @dataclass

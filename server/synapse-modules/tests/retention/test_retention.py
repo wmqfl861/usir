@@ -14,7 +14,7 @@ import pytest
 from synapse.api.constants import MAX_DEPTH
 from synapse.api.errors import Codes, HttpResponseException, RequestSendFailed, SynapseError
 from synapse.module_api import NOT_SPAM
-from wp2_fakes import FakeEvent, Server, start_server
+from wp2_fakes import FakeEvent, Server, assert_read_in_part, start_server
 
 from usir_synapse.common.error_codes import USIR_COMMUNITY_DISSOLVED
 from usir_synapse.common.rooms import RoomClass, RoomKind
@@ -730,8 +730,10 @@ def test_the_question_goes_through_the_federation_client(outcome: Any, expected:
             resolve(fetch(HS1, "!a/b+c"))
     else:
         assert resolve(fetch(HS1, "!a/b+c")) == expected
-    options = {"timeout": existence.FETCH_TIMEOUT_MS, "ignore_backoff": True}
-    assert calls == [(HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc", options)]
+    [(server_name, path, options)] = calls
+    assert (server_name, path) == (HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc")
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"timeout": existence.FETCH_TIMEOUT_MS, "ignore_backoff": True}
 
 
 # -- the guard ------------------------------------------------------------------------

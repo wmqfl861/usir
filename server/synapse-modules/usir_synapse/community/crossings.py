@@ -45,6 +45,7 @@ from synapse.logging.context import make_deferred_yieldable, run_in_background
 from synapse.util.async_helpers import Linearizer, timeout_deferred
 from twisted.internet import defer
 
+from usir_synapse.community.answers import SmallObject
 from usir_synapse.community.remote import server_of
 
 logger = logging.getLogger(__name__)
@@ -144,7 +145,12 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
             # Synapse's usual time limit; it tries once because the limit is given.
             limit_ms = int(transport.client.default_timeout_seconds * 1000)
             return await transport.client.put_json(
-                destination, path, data=content, ignore_backoff=True, timeout=limit_ms
+                destination,
+                path,
+                data=content,
+                ignore_backoff=True,
+                timeout=limit_ms,
+                parser=SmallObject(),
             )
 
         async def ask_in_background() -> None:

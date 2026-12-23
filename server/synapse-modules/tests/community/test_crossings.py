@@ -14,6 +14,7 @@ from synapse.api.errors import HttpResponseException, RequestSendFailed, Synapse
 from synapse.types import UserID
 from synapse.util.clock import Clock
 from twisted.internet import defer, task
+from wp2_fakes import assert_read_in_part
 
 from usir_synapse.common.testing import FakeClock, resolve, started
 from usir_synapse.community import crossings
@@ -210,10 +211,11 @@ def test_a_room_does_not_wait_long_for_a_signature() -> None:
     with pytest.raises(RequestSendFailed):
         resolve(signed)
     # The request goes on, for as long as usual: an answer shows that the server is up.
-    [(request, answer)] = server.requests
-    path = "/_matrix/federation/v2/invite/%21channel/%24an%2Fevent"
-    options = {"data": {"event": 1}, "ignore_backoff": True, "timeout": 60_000}
-    assert request == (THERE, path, options)
+    [((destination, path, options), answer)] = server.requests
+    assert destination == THERE
+    assert path == "/_matrix/federation/v2/invite/%21channel/%24an%2Fevent"
+    assert_read_in_part(options.pop("parser"))
+    assert options == {"data": {"event": 1}, "ignore_backoff": True, "timeout": 60_000}
     answer.callback({"event": 2})
     assert server.reactor.getDelayedCalls() == []
 
