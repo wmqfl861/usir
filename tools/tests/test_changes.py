@@ -17,9 +17,11 @@ def test_paths_select_their_pipelines() -> None:
         "integration",
     ]
     assert select(config, ["docs/status/wp3.md"]) == []
+    # And the public keys of the server's releases are in there.
     assert set(select(config, ["contracts/constants.yaml", "web/site/index.html"])) == {
         "contracts",
         "web",
+        "release",
     }
 
 
@@ -40,12 +42,16 @@ def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> 
     assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
 
-def test_the_signing_page_has_its_own_pipeline() -> None:
+def test_releases_have_their_own_pipeline() -> None:
     config = load_config()
     assert select(config, ["tools/release/sign.html"]) == ["tools", "release"]
     assert select(config, [".github/workflows/release.yml"]) == ["tools", "release"]
     assert "release" in select(config, ["contracts/testvectors/server-release/manifest.json"])
     assert "release" not in select(config, ["tools/ci/owners.py", "contracts/testvectors/links/links.json"])
+    assert "release" in select(config, ["server/deploy/signed-release.json"])
+    # It has to have what the installer uses, and CI installs a server from it.
+    assert "release" in select(config, ["server/deploy/install.sh"])
+    assert "server" in select(config, ["tools/release/server_package.py"])
 
 
 def test_the_directory_has_its_own_pipeline() -> None:

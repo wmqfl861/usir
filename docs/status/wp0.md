@@ -69,6 +69,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。
 - 每天查服务器组件的安全更新（#641，WP1 提的）：Synapse 1.167.1 在 2026-12-17 修了五个严重的漏洞，WP1 过了六天才偶然看到，因为 `advisories.yml` 只看 Rust 依赖。现在它每天另跑 `tools/ci/upstreams.py`，拿镜像里钉的版本去看各自的作者公布了什么：仓库里的安全公告盖不盖住我们的版本，之后的版本在说明里有没有提到安全修正，PostgreSQL 有没有更新的小版本。公共的漏洞库靠不住：修正发布六天以后，OSV 和 GitHub 的公告库里都没有这五条，也没有 7 月 1.157.2 修的十一条，5 月的才有。两个来源都要看，因为 coturn 的公告比版本晚好几天甚至没有，Valkey 有几条公告的版本范围写得不对。用 2026-12-23 能看到的公告回放过：1.167.0 的六条和 1.167.1 都报得出来，别的组件钉的都已经是最新的修正。镜像的标签因此要写到具体的版本，PostgreSQL 从 `18-alpine` 改成 `18.7-alpine`，摘要不变；新加的镜像要登记问谁，没有登记 CI 不通过。自建服务器从 #666 起每天查有没有新的一版（[ADR 0019](../adr/0019-newer-versions.md)），所以升级钉着的组件时，要在同一个 PR 里照 `server/deploy/RELEASES.md` 加一版，issue 的正文也这样写（#691）。
 - 给每一版签名用的网页（#746，[ADR 0022](../adr/0022-signed-server-releases.md)）：`tools/release/sign.html` 是一个文件，项目方存在自己的电脑上打开，不联网、不装东西，新建密钥、签名都在里面，服务器和安卓 App 的版本都用它签。签之前要填安全评审写下的核对码，对不上就签不了。新的流水线 release 在 Chrome 和 Firefox 里走一遍，和测试向量比；Windows 和 macOS 上的手动跑。用法、密钥文件的写法和改网页的规矩在 [tools/release/README.md](../../tools/release/README.md)。
+- 服务器的代码包，和从加一版到签好的每一步（#TBD，[ADR 0022](../adr/0022-signed-server-releases.md)）：`tools/release/server_package.py` 从一个提交打出代码包，谁来打都一模一样，约 0.6 MB。`tools/release/server_release.py` 做其余的：工作流 `server-release` 用它把新的一版放进 GitHub 的 Release、建 issue 等签名；签之前集成值守和安全评审各自用它重新打一遍来比，得到核对码；签好的清单用它放进主干。CI 核对主干上的那一份：签名对，代码包就是那个提交打出来的，以前签过的每一版服务器都认得它。server 流水线的 install 改成从代码包里装。项目方的公钥进 `contracts/constants.yaml` 之前，工作流什么也不做，服务器照旧装 `main`。
 
 0B 第一步（核心库底座）已合并的部分：
 
@@ -96,7 +97,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 架构决定记录合并或者状态变了以后更新索引，用 `tools/ci/adr_numbers.py --index` 核对。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
-- 服务器的每一版都签名，正式发布之前做完（[wp1-login](../threat-models/wp1-login.md) 的 R32，安全评审在 #666 提的）：现在拿到仓库的人能改掉以后安装和升级的每一台服务器。做法是 [ADR 0022](../adr/0022-signed-server-releases.md)。安装脚本和模块核对的那一半归 WP1；集成值守这边签名的网页做好了（#746），还差打包和核对的脚本、发布的工作流、主干上签好的清单的检查。都合并以后请项目方生成密钥，公钥进 `contracts/constants.yaml` 的那个 PR 同时加一版。
+- 服务器的每一版都签名，正式发布之前做完（[wp1-login](../threat-models/wp1-login.md) 的 R32，安全评审在 #666 提的）：现在拿到仓库的人能改掉以后安装和升级的每一台服务器。做法是 [ADR 0022](../adr/0022-signed-server-releases.md)。安装脚本和模块核对的那一半归 WP1；集成值守这边做完了（#746、#TBD）。都合并以后请项目方生成密钥，公钥进 `contracts/constants.yaml` 的那个 PR 同时加一版。
 - Android 7.0 的自检和 HTTPS 测试加进每晚，由 WP9 写（#635 只在旧内核上出现，主干的模拟器是 Android 15）。合并之前并排跑 10 份，除了真的问题都要通过，免得每晚误报。
 
 0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。界面的目录怎样分给 WP7 和 WP8，写在 `OWNERS.yaml` 里。

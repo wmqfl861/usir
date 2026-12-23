@@ -3,6 +3,9 @@
 # Pipeline for what the project's releases are signed with (tools/release/).
 # Called from ci.yml.
 #
+#   server     the packages of the server's releases, and the signed manifest that
+#              servers go by: it is signed with a key that they know, and its package
+#              is what the commit packs to
 #   page       the signing page in a browser: it makes keys and signs there, and
 #              the results agree with the vectors of contracts/testvectors/
 #   elsewhere  the same on Windows and macOS, where the page is used. By hand,
@@ -19,6 +22,23 @@ permissions:
   contents: read
 
 jobs:
+  server:
+    name: server releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A manifest names the commit that its package was made from.
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - run: python -m pytest -q -p no:cacheprovider tools/release/test_server_release.py
+      - name: the signed manifest
+        run: python tools/release/server_release.py verify
+
   page:
     name: signing page (${{ matrix.browser }})
     strategy:
@@ -40,7 +60,7 @@ jobs:
       - if: matrix.install
         run: python -m playwright install ${{ matrix.install }}
       # With -s it names the browser's version.
-      - run: python -m pytest -q -s -p no:cacheprovider tools/release
+      - run: python -m pytest -q -s -p no:cacheprovider tools/release/test_sign_page.py
         env:
           USIR_BROWSERS: ${{ matrix.browser }}
           PYTHONUTF8: "1"
