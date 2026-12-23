@@ -39,7 +39,7 @@
 11. 收尾的顺序是先核对、再添、最后删。核对：本机持有的三把私钥是账号现在的，默认密钥下面读得出同样的三把，当前的备份版本是新的、密钥本机和默认密钥下面都有；缺一样就报错，什么也不改。然后取回，等本机的会话都传进当前版本（0010 的第 16 条），到服务器的新版本里对一遍（第 13 条），只删取回来的那几个版本，清空旧密钥的描述，再删旧密钥下面的密文，最后删过渡秘密。更新的 App 写的过渡秘密读不懂，连同它列的版本留着，别的照做。没有取回的版本告诉调用方。
 12. 关于账号身份的一个回答，只读一次身份：`own_cross_signing`、`held_master_key` 和上面的核对都拿私钥、签名去和同一份身份比，不分几次读，中间可能刚好同步到别的一份。
 13. 取回来的会话真的在新版本里，才删旧的：
-    - 加密存储（`stores.rs` 的 `HandedOut`）记着交给 SDK 去上传的是哪些会话，之后又存过的划掉；SDK 来记“已备份”时只记没划掉的，别的下一轮接着传。清“已备份”的标记时也全部划掉，清之前发出的请求，回答来了不算数。平时导入备份文件、别的设备转来更早的那份，也一样管用。
+    - 加密存储（`stores.rs` 的 `HandedOut`）记着交给 SDK 去上传的是哪些会话，之后又存过的划掉；SDK 来记“已备份”时只记没划掉的，别的下一轮接着传。清“已备份”的标记时也全部划掉，清之前发出的请求，回答来了不算数。平时导入备份文件、别的设备转来更早的那份，也一样管用。它只看得见这个进程存的：WP9 的通知扩展以后是另一个进程，和 App 共用存储，它存进更早的一份时，正在上传的 App 不知道，仍会记成已备份。做到那里时，记“已备份”之前要再看一眼存着的那份从第几条开始；收尾不受影响，最后总会到服务器上对一遍。
     - 交给 SDK 上传的会话一律像直接收到的那样，`forwarded_count` 都是 0，Synapse 就只比位置。没有客户端拿这个数判断可不可信：恢复的一方总把取回的会话当成导入的。
     - 删之前读一遍新版本里这些房间的会话：取回来的每一个都在，而且不比本机的开始得晚。对不上就把本机的都记成没备份，再传一轮；还对不上答 `USIR_MATRIX_SECRET_NOT_KEPT`（可以重试），旧版本留着。
 
@@ -70,7 +70,7 @@
   - `core/usir-matrix/tests/old_phone.rs` 记下 SDK 自己的行为：重置之后，比对过的旧手机拿得到新的私钥；没有本机信任就拿不到；重置之前给的备份密钥留在收件箱里。哪天它不成立了，第 8 条可以重新考虑。
 - 升级 SDK 时逐项核对：
   - `ClientBuilder::base_client` 和 `BaseClient::olm_machine` 还在，给了 `BaseClient` 时构建器仍然不用自己的存储和收件人设置；登录和恢复会话仍然换一个新的 `OlmMachine`；`set_room_key_forwarding_enabled` 仍然每次请求都看；
-  - 上传任务仍然向加密存储要 `inbound_group_sessions_for_backup`，答空就结束这一轮；失败的那一个请求仍然留在内存里、下一轮先重发；同一时间仍然只有一个请求，回答来了才经 `mark_inbound_group_sessions_as_backed_up` 记“已备份”；`forwarded_count` 仍然只看会话是不是导入的（`PickledInboundGroupSession::imported`）；
+  - 上传任务仍然向加密存储要 `inbound_group_sessions_for_backup`，答空就结束这一轮；失败的那一个请求仍然留在内存里、下一轮先重发；同一时间仍然只有一个请求，回答来了才经 `mark_inbound_group_sessions_as_backed_up` 记“已备份”；`forwarded_count` 仍然只看会话是不是导入的（`PickledInboundGroupSession::imported`），恢复备份时仍然不看它（第 13 条一律写 0，靠的是这一点）；
   - 收件箱里仍然只有备份密钥（`SecretName::RecoveryKey`），仍然经 `save_changes` 存、经 `get_secrets_from_inbox` 读；
   - `experimental-push-secrets` 仍然不打开；
   - `import_exported_room_keys` 仍然按位置合并，存的时候不带备份版本；

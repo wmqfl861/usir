@@ -56,14 +56,15 @@ use matrix_sdk_base::{BaseClient, DmRoomDefinition, RoomInfoNotableUpdateReasons
 use serde_json::{Value, json};
 use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, OldKeyBackups, OwnCrossSigning,
-    PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MasterKey, MessageKey, OldKeyBackups, OwnCrossSigning,
+    PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    RoomKeysImported,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, GapPage, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, RoomListCheck,
-    Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes,
-    target_account,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
+    RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable,
+    codes as matrix_codes, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes,
@@ -72,11 +73,13 @@ use usir_types::{
 
 use crate::convert::{self, Senders, SendingDevice, SessionSender};
 use crate::error::{http_error, join_error, sdk};
+use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
+use crate::room_keys;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Some events of one room, as the SDK made them.
@@ -196,6 +199,8 @@ pub struct MatrixClient {
     alerted: Mutex<HashSet<KeyRuleAlert>>,
     /// Whether a key rotation pauses this device.
     pause: Arc<RotationPause>,
+    /// The identities of the account whose private keys it has held.
+    held: HeldIdentities,
     /// New cross-signing keys that the server has not taken yet.
     pending_reset: AsyncMutex<Option<PendingReset>>,
 }
@@ -217,6 +222,9 @@ impl MatrixClient {
         base.room_key_recipient_strategy = config.key_recipients.strategy();
         let client = Client::builder()
             .homeserver_url(&config.homeserver_url)
+            // The answer to a login can name another address, which nobody
+            // has checked. The client stays at the one it was given.
+            .respect_login_well_known(false)
             .base_client(base.clone())
             // Key bundles (MSC4268): `invite_with_history` hands them over
             // through the SDK's invite, `invite` sends the bare request; a
@@ -244,6 +252,7 @@ impl MatrixClient {
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
             pause: stores.pause,
+            held: HeldIdentities::default(),
             pending_reset: AsyncMutex::new(None),
         })
     }
@@ -255,6 +264,7 @@ impl MatrixClient {
             store: self.crypto_store.as_ref(),
             handed_out: &self.handed_out,
             pause: &self.pause,
+            held: &self.held,
             user: self.own_user()?,
         })
     }
@@ -280,7 +290,7 @@ impl MatrixClient {
             backup: None,
         };
         let recovery = self.recovery()?;
-        recovery.take_keys(&bundle).await?;
+        recovery.take_keys(&bundle, &new.master_key()).await?;
         recovery.fetch_own_identity().await?;
         // Kept until now: when any of this fails, submitting again uploads
         // the same keys, which the server has already, and does the rest.
@@ -347,31 +357,66 @@ impl MatrixClient {
             .map_err(|e| UsirError::internal(format!("read identity: {e}")))
     }
 
-    /// The Megolm session and message index of `event`, read from the
-    /// server's copy of the encrypted event.
-    async fn megolm_position(&self, room: &OwnedRoomId, event: &EventId) -> Result<(String, u32)> {
-        let event_id = parse_event(event)?;
+    /// The key of `event`, if `is_shown` says that the server's copy of it
+    /// is the message the caller shows.
+    ///
+    /// The server is asked once: the session and the message index of the
+    /// key are read from the very text that is decrypted for the question.
+    async fn message_key(
+        &self,
+        room: &Room,
+        event: &EventId,
+        is_shown: &(dyn Fn(&RoomEvent) -> bool + Send + Sync),
+    ) -> Result<MessageKey> {
+        let room_id = room.room_id().to_owned();
         let response = self
             .client
-            .send(get_room_event::v3::Request::new(room.clone(), event_id))
+            .send(get_room_event::v3::Request::new(room_id.clone(), parse_event(event)?))
             .await
             .map_err(|e| http_error("read event", &e))?;
         let json: Value = response
             .event
             .deserialize_as_unchecked()
             .map_err(|_| UsirError::internal("the server sent an event that cannot be read"))?;
-        let content = &json["content"];
-        let megolm = json["type"] == "m.room.encrypted" && content["algorithm"] == "m.megolm.v1.aes-sha2";
-        let (Some(session_id), Some(ciphertext)) = (content["session_id"].as_str(), content["ciphertext"].as_str())
-        else {
-            return Err(UsirError::invalid_input("the event is not encrypted with Megolm"));
-        };
-        if !megolm {
-            return Err(UsirError::invalid_input("the event is not encrypted with Megolm"));
+        let (session_id, index) = megolm_position(&json)?;
+        let session = self
+            .crypto_store
+            .get_inbound_group_session(&room_id, &session_id)
+            .await
+            .map_err(|e| UsirError::internal(format!("read the room keys: {e}")))?
+            .ok_or_else(|| {
+                UsirError::new(
+                    ErrorKind::NotFound,
+                    codes::M_NOT_FOUND,
+                    "this device does not know the session of the event",
+                )
+            })?;
+        let key = room_keys::message_key(&session, index).await?;
+
+        // Written again from what was read above: with a name twice in the
+        // server's text, two parsers could each see another event.
+        let copy = Raw::new(&json)
+            .map_err(|e| UsirError::internal(format!("write the event: {e}")))?
+            .cast_unchecked();
+        let decrypted = [room
+            .decrypt_event(&copy, None)
+            .await
+            .map_err(|e| sdk("decrypt the event", e))?];
+        let senders = self.senders(&[(room.room_id(), &decrypted)], &[]).await?;
+        let shown = convert::room_event(&room_id, &decrypted[0], &senders).filter(|copy| {
+            matches!(copy.encryption, EventEncryption::Decrypted { .. }) && copy.event_id == *event && is_shown(copy)
+        });
+        if shown.is_none() {
+            return Err(UsirError::new(
+                ErrorKind::Conflict,
+                matrix_codes::EVENT_NOT_AS_SHOWN,
+                "the server's copy of the event is not the message shown",
+            ));
         }
-        let message = MegolmMessage::from_base64(ciphertext)
-            .map_err(|_| UsirError::invalid_input("the event's ciphertext is not a Megolm message"))?;
-        Ok((session_id.to_owned(), message.message_index()))
+        Ok(MessageKey {
+            event_id: event.clone(),
+            key,
+        })
     }
 
     /// Records, for the history invites of this device, that the Megolm
@@ -1605,7 +1650,8 @@ impl CryptoGateway for MatrixClient {
             .encryption()
             .bootstrap_cross_signing_if_needed(None)
             .await
-            .map_err(|e| sdk("set up cross-signing", e))
+            .map_err(|e| sdk("set up cross-signing", e))?;
+        self.recovery()?.note_held_identity().await
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
@@ -1616,56 +1662,40 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.held_master_key().await
     }
 
-    async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
-        let room_id = parse_room(room)?;
-        // (session, earliest index, events) per session, in the order of
-        // each session's first event; reordered below by earliest event.
-        let mut sessions: Vec<(String, u32, usize, Vec<EventId>)> = Vec::new();
-        for (position, event) in events.iter().enumerate() {
-            let (session_id, index) = self.megolm_position(&room_id, event).await?;
-            match sessions.iter_mut().find(|(id, ..)| *id == session_id) {
-                Some((_, earliest, earliest_position, event_ids)) => {
-                    if index < *earliest {
-                        *earliest = index;
-                        *earliest_position = position;
-                    }
-                    event_ids.push(event.clone());
-                }
-                None => sessions.push((session_id, index, position, vec![event.clone()])),
-            }
-        }
-        sessions.sort_by_key(|(_, _, earliest_position, _)| *earliest_position);
+    async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.recovery()?.last_held_master_key().await
+    }
 
-        let mut exports = Vec::with_capacity(sessions.len());
-        for (session_id, earliest, _, event_ids) in sessions {
-            let session = self
-                .crypto_store
-                .get_inbound_group_session(&room_id, &session_id)
-                .await
-                .map_err(|e| UsirError::internal(format!("read the room keys: {e}")))?
-                .ok_or_else(|| {
-                    UsirError::new(
-                        ErrorKind::NotFound,
-                        codes::M_NOT_FOUND,
-                        "this device does not know the session of the event",
-                    )
-                })?;
-            // The SDK would export at its first known index instead.
-            if session.first_known_index() > earliest {
-                return Err(UsirError::new(
-                    ErrorKind::NotFound,
-                    matrix_codes::ROOM_KEY_INDEX_UNAVAILABLE,
-                    "this device knows the session only from a later message",
-                ));
-            }
-            let session_key = session.export_at_index(earliest).await.session_key.to_bytes();
-            exports.push(RoomKeyExport {
-                session_id,
-                event_ids,
-                session_key,
-            });
+    async fn message_keys(
+        &self,
+        room: &RoomId,
+        events: &[EventId],
+        is_shown: &(dyn for<'e> Fn(&'e RoomEvent) -> bool + Send + Sync),
+    ) -> Result<Vec<MessageKey>> {
+        let room = self.room(room)?;
+        let mut keys = Vec::with_capacity(events.len());
+        for event in events {
+            keys.push(self.message_key(&room, event, is_shown).await?);
         }
-        Ok(exports)
+        Ok(keys)
+    }
+
+    async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        self.recovery()?.export_private_keys().await
+    }
+
+    async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        self.recovery()?.import_private_keys(keys).await
+    }
+
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+        self.own_user()?;
+        room_keys::export_all(self.crypto_store.as_ref()).await
+    }
+
+    async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {
+        self.own_user()?;
+        room_keys::import_all(&self.base, room_keys).await
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
@@ -1836,6 +1866,20 @@ impl CryptoGateway for MatrixClient {
         let synced = self.sync_token().await?.is_some();
         self.recovery()?.finish_rotation(recovery, synced).await
     }
+}
+
+/// The Megolm session and message index of the encrypted event `json`.
+fn megolm_position(json: &Value) -> Result<(String, u32)> {
+    let content = &json["content"];
+    let megolm = json["type"] == "m.room.encrypted" && content["algorithm"] == "m.megolm.v1.aes-sha2";
+    let (true, Some(session_id), Some(ciphertext)) =
+        (megolm, content["session_id"].as_str(), content["ciphertext"].as_str())
+    else {
+        return Err(UsirError::invalid_input("the event is not encrypted with Megolm"));
+    };
+    let message = MegolmMessage::from_base64(ciphertext)
+        .map_err(|_| UsirError::invalid_input("the event's ciphertext is not a Megolm message"))?;
+    Ok((session_id.to_owned(), message.message_index()))
 }
 
 /// The room an alert is about.
