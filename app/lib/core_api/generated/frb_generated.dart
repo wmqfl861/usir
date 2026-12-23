@@ -12321,6 +12321,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return NewContent_Image(
           path: dco_decode_String(raw[1]),
           original: dco_decode_bool(raw[2]),
+          name: dco_decode_opt_String(raw[3]),
         );
       case 2:
         return NewContent_Voice(
@@ -17226,7 +17227,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         var var_path = sse_decode_String(deserializer);
         var var_original = sse_decode_bool(deserializer);
-        return NewContent_Image(path: var_path, original: var_original);
+        var var_name = sse_decode_opt_String(deserializer);
+        return NewContent_Image(
+          path: var_path,
+          original: var_original,
+          name: var_name,
+        );
       case 2:
         var var_path = sse_decode_String(deserializer);
         var var_durationMs = sse_decode_u_32(deserializer);
@@ -22395,10 +22401,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(0, serializer);
         sse_encode_String(text, serializer);
         sse_encode_list_mention(mentions, serializer);
-      case NewContent_Image(path: final path, original: final original):
+      case NewContent_Image(
+        path: final path,
+        original: final original,
+        name: final name,
+      ):
         sse_encode_i_32(1, serializer);
         sse_encode_String(path, serializer);
         sse_encode_bool(original, serializer);
+        sse_encode_opt_String(name, serializer);
       case NewContent_Voice(
         path: final path,
         durationMs: final durationMs,

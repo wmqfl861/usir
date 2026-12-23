@@ -300,6 +300,48 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationFileGone => '文件已经不在了';
 
   @override
+  String conversationFileTooLarge(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '文件太大了。',
+      'other': '文件太大了，最大只能 $limit。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get conversationFileUnreadable => '读不了这个文件。它可能只存在网盘里，先下载到手机上再试。';
+
+  @override
+  String conversationSpaceCommunity(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '社群的文件空间$_temp0用完了。群主或管理员删掉一些群文件以后，可以再上传。';
+  }
+
+  @override
+  String conversationSpaceMember(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '你在这个社群里的文件空间$_temp0用完了。删掉一些自己上传的群文件以后，可以再上传。';
+  }
+
+  @override
+  String conversationSpaceAccount(String limit) {
+    String _temp0 = intl.Intl.selectLogic(limit, {
+      'none': '',
+      'other': '（$limit）',
+    });
+    return '你的账号的文件空间$_temp0用完了。删掉一些自己上传的群文件以后，可以再上传。';
+  }
+
+  @override
+  String get conversationSpaceUnknown => '服务器上的文件空间用完了。';
+
+  @override
   String get conversationField => '发消息';
 
   @override

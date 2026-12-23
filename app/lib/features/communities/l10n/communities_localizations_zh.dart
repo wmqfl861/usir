@@ -562,6 +562,152 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesKeptPanel => '你不在这个社群里，这里只有留在手机上的内容。';
 
   @override
+  String get communitiesFilesNone => '还没有群文件';
+
+  @override
+  String get communitiesFilesNoneText => '上传到这里的文件一直保留，直到上传的人、群主或管理员删除。';
+
+  @override
+  String get communitiesFilesUpload => '上传文件';
+
+  @override
+  String communitiesFilesUploadLimit(String limit) {
+    return '每个文件最大 $limit';
+  }
+
+  @override
+  String get communitiesFilesOlder => '正在取更早的文件';
+
+  @override
+  String get communitiesFilesOlderFailed => '没有取到更早的文件，点这里再试';
+
+  @override
+  String get communitiesFilesHandedOver => '下面的文件在这部手机来到这里之前就有了，App 核实不了是谁上传的。';
+
+  @override
+  String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';
+
+  @override
+  String get communitiesFilesKeyMissing => '这个文件的密钥还没有到，到了会自动显示';
+
+  @override
+  String get communitiesFilesDamaged => '这里有一个文件，它的信息损坏了，读不出来';
+
+  @override
+  String get communitiesFilesNotEncrypted => '有一个文件没有加密，不能确定是谁上传的，所以 App 不打开它';
+
+  @override
+  String get communitiesFilesUnknownDevice =>
+      '有一个文件来自没有经过核实的设备，不能确定是谁上传的，所以 App 不打开它';
+
+  @override
+  String communitiesFilesAsItIs(String name) {
+    return '原样上传“$name”？';
+  }
+
+  @override
+  String get communitiesFilesAsItIsText =>
+      '照片和视频里常常写着拍摄的位置和时间。这个文件里的，App 去不掉。上传以后，社群里的人都拿得到。';
+
+  @override
+  String get communitiesFilesAsItIsConfirm => '原样上传';
+
+  @override
+  String communitiesFilesUploaded(String name, String time) {
+    return '$name 上传于 $time';
+  }
+
+  @override
+  String get communitiesFilesStopUpload => '停止上传';
+
+  @override
+  String get communitiesFilesForget => '不传了';
+
+  @override
+  String get communitiesFilesLook => '看图片';
+
+  @override
+  String get communitiesFilesSave => '另存到手机';
+
+  @override
+  String get communitiesFilesSaved => '已经另存到手机';
+
+  @override
+  String communitiesFilesDeleteTitle(String name) {
+    return '删除“$name”？';
+  }
+
+  @override
+  String get communitiesFilesDeleteText =>
+      '官方 App 会把它从大家的群文件里去掉，服务器上的文件也会删除。已经另存的人仍然有。';
+
+  @override
+  String get communitiesFilesDeleted => '已经删除';
+
+  @override
+  String communitiesFilesSpace(String used, String limit) {
+    return '已用 $used，共 $limit';
+  }
+
+  @override
+  String get communitiesFilesSpaceTitle => '文件空间';
+
+  @override
+  String communitiesFilesSpaceText(String server, String limit) {
+    return '账号在 $server 的成员，在这个社群里上传的文件一共可以占 $limit。群公告里的文件，还有聊天频道里没有到期的图片、语音和文件，也算在内。账号在别的服务器的成员，用的是他们自己服务器上的空间。';
+  }
+
+  @override
+  String get communitiesFilesFull => '文件空间用完了，现在不能上传。群主或管理员删掉一些群文件以后，就可以再上传。';
+
+  @override
+  String get communitiesFilesFullAdmin => '文件空间用完了，现在谁也不能上传。删掉一些群文件以后，就可以再上传。';
+
+  @override
+  String get communitiesFilesUsage => '查看每名成员占用的空间';
+
+  @override
+  String get communitiesFilesAdminsOnly => '只有群主和管理员可以上传群文件';
+
+  @override
+  String get communitiesFilesMutedAll => '已经全员禁言，只有群主和管理员可以上传';
+
+  @override
+  String communitiesFilesMuted(String time) {
+    return '你被禁言了，$time 之后可以上传';
+  }
+
+  @override
+  String get communitiesPinned => '置顶公告';
+
+  @override
+  String communitiesPinnedCount(int count) {
+    return '置顶公告（$count 条）';
+  }
+
+  @override
+  String get communitiesPinnedNone => '没有置顶的公告';
+
+  @override
+  String get communitiesPin => '置顶';
+
+  @override
+  String get communitiesUnpin => '取消置顶';
+
+  @override
+  String get communitiesPinnedShow => '在群公告里查看';
+
+  @override
+  String communitiesErrorTooManyPinned(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '最多置顶 $maxString 条公告。先取消一条，再置顶这一条。';
+  }
+
+  @override
   String get communitiesFindMember => '按昵称找';
 
   @override

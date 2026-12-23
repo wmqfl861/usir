@@ -418,6 +418,54 @@
   "@conversationFileGone": {
     "description": "Below the name of a file that nobody has any more."
   },
+  "conversationFileTooLarge": "{limit, select, none{文件太大了。} other{文件太大了，最大只能 {limit}。}}",
+  "@conversationFileTooLarge": {
+    "description": "Why a file did not go. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationFileUnreadable": "读不了这个文件。它可能只存在网盘里，先下载到手机上再试。",
+  "@conversationFileUnreadable": {
+    "description": "Why the file that the user chose in the dialog of the phone did not go."
+  },
+  "conversationSpaceCommunity": "社群的文件空间{limit, select, none{} other{（{limit}）}}用完了。群主或管理员删掉一些群文件以后，可以再上传。",
+  "@conversationSpaceCommunity": {
+    "description": "Why the server did not take a file. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceMember": "你在这个社群里的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。",
+  "@conversationSpaceMember": {
+    "description": "Why the server did not take a file: one member can take only so much. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceAccount": "你的账号的文件空间{limit, select, none{} other{（{limit}）}}用完了。删掉一些自己上传的群文件以后，可以再上传。",
+  "@conversationSpaceAccount": {
+    "description": "Why the server did not take a file: all files of an account can take only so much. The limit is none where the app does not know it.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "100 MB"
+      }
+    }
+  },
+  "conversationSpaceUnknown": "服务器上的文件空间用完了。",
+  "@conversationSpaceUnknown": {
+    "description": "Why the server did not take a file, where it does not say whose space is used up."
+  },
   "conversationField": "发消息",
   "@conversationField": {
     "description": "Hint in the field for writing."

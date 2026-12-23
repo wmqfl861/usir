@@ -13199,9 +13199,11 @@ impl SseDecode for crate::api::conversation::NewContent {
             1 => {
                 let mut var_path = <String>::sse_decode(deserializer);
                 let mut var_original = <bool>::sse_decode(deserializer);
+                let mut var_name = <Option<String>>::sse_decode(deserializer);
                 return crate::api::conversation::NewContent::Image {
                     path: var_path,
                     original: var_original,
+                    name: var_name,
                 };
             }
             2 => {
@@ -17697,10 +17699,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::NewContent {
                 mentions.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::conversation::NewContent::Image { path, original } => [
+            crate::api::conversation::NewContent::Image { path, original, name } => [
                 1.into_dart(),
                 path.into_into_dart().into_dart(),
                 original.into_into_dart().into_dart(),
+                name.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::conversation::NewContent::Voice {
@@ -21973,10 +21976,11 @@ impl SseEncode for crate::api::conversation::NewContent {
                 <String>::sse_encode(text, serializer);
                 <Vec<crate::api::conversation::Mention>>::sse_encode(mentions, serializer);
             }
-            crate::api::conversation::NewContent::Image { path, original } => {
+            crate::api::conversation::NewContent::Image { path, original, name } => {
                 <i32>::sse_encode(1, serializer);
                 <String>::sse_encode(path, serializer);
                 <bool>::sse_encode(original, serializer);
+                <Option<String>>::sse_encode(name, serializer);
             }
             crate::api::conversation::NewContent::Voice {
                 path,

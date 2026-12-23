@@ -10,8 +10,8 @@ import '../../core_api/generated/api/task.dart';
 import '../../design/design.dart';
 import '../common/common.dart';
 import 'conversation_host.dart';
+import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
-import 'message_texts.dart';
 import 'thumbnail.dart';
 
 /// The image of a message: a small version, which a tap makes large.
@@ -297,7 +297,7 @@ class MessageFile extends StatelessWidget {
   final AttachmentInfo file;
 
   /// The page around it.
-  final ConversationHost host;
+  final FileHost host;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +318,7 @@ class MessageFile extends StatelessWidget {
           conversation: host.conversation,
           messageId: message.messageId,
           builder: (context, progress) =>
-              _Progress(progress: progress, style: small),
+              TransferLine(progress: progress, style: small),
         ),
         // The user stops an own one by recalling it.
         incoming ? _cancel(texts) : null,
@@ -344,7 +344,7 @@ class MessageFile extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: Gaps.s,
       children: [
-        Icon(Icons.insert_drive_file_outlined, size: 32, color: colors.accent),
+        Icon(fileIcon(file.name), size: 32, color: colors.accent),
         Flexible(
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 120),
@@ -352,13 +352,7 @@ class MessageFile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  nameLine(file.name, length: maxFileName) ??
-                      texts.conversationFileNameless,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
+                FileName(name: file.name, maxLines: 3),
                 below,
               ],
             ),
@@ -384,11 +378,14 @@ class MessageFile extends StatelessWidget {
   );
 }
 
-/// How far a file is on its way.
-class _Progress extends StatelessWidget {
-  const _Progress({required this.progress, required this.style});
+/// How far a file is on its way, and how much of it that is.
+class TransferLine extends StatelessWidget {
+  const TransferLine({super.key, required this.progress, required this.style});
 
+  /// The latest progress; null while nobody knows.
   final TaskProgress? progress;
+
+  /// How the numbers look.
   final TextStyle style;
 
   @override
