@@ -8,9 +8,10 @@
                                       and an issue for what no issue names yet
 
 An installed server runs Synapse, PostgreSQL, Caddy, coturn, Valkey and Sygnal, each
-pinned by version and digest. The public databases of holes do not cover them: six
+pinned by version and digest. The public databases of holes come too late for them: six
 days after Synapse 1.167.1 closed five critical ones (2026-12-17), neither GitHub's
-advisory database nor OSV had an entry. So this asks where the authors publish:
+advisory database nor OSV had an entry, nor for the eleven of 1.157.2 from July. So this
+asks where the authors publish:
 
 - The security advisories of the program's repository. Does one cover our version?
 - The releases after our version. Do their notes speak of a security fix? coturn writes
