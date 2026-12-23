@@ -610,7 +610,9 @@ class Canned:
     def __init__(self, answer: Any) -> None:
         self.answer = answer
 
-    async def post_json(self, destination: str, path: str, body: Any, timeout_ms: int) -> Any:
+    async def post_json(
+        self, destination: str, path: str, body: Any, timeout_ms: int, max_bytes: int
+    ) -> Any:
         return self.answer
 
 

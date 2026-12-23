@@ -73,7 +73,7 @@ class Client:
         self._origin = origin
 
     async def post_json(
-        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int, max_bytes: int
     ) -> Any:
         return await self._network.post(self._origin, destination, path, body)
 
