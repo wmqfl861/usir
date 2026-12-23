@@ -106,6 +106,9 @@ SPELLINGS = (
     "/{0}/{1}?x=/_matrix/client/versions",
     "/{0}/{1}/..%2f..%2f..%2f..%2fx",
 )
+#: One of Synapse's own pages that belong to the client API, and what it may still do.
+LOGIN_PAGE = "/_matrix/client/v3/auth/m.login.registration_token/fallback/web?session=x"
+SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 #: Addresses behind the relay: this machine, Docker's network, private and cloud ones.
 INSIDE = ("127.0.0.1", "172.17.0.1", "10.0.0.1", "192.168.0.1", "169.254.169.254")
 # TURN (RFC 8656): what two allocations need to exchange something.
@@ -559,11 +562,13 @@ def open_ports(host: str) -> set[int]:
 
 
 def closed(server: Server, *more: tuple[str, str]) -> None:
-    # Synapse itself answers both with 200, without a login; the second also with "//"
-    # and "%5F" in front, and with anything behind it.
+    # Synapse itself answers them all with 200, without a login; the second also with "//"
+    # and "%5F" in front, and with anything behind it. The last two are web pages.
     for prefix, rest in (
         ("_synapse", "admin/v1/server_version"),
         ("_usir", "internal/v1/federation_check"),
+        ("_synapse", "client/media_upload_limit_exceeded"),
+        ("_matrix", "static/client/login/"),
         *more,
     ):
         for spelling in SPELLINGS:
@@ -580,6 +585,16 @@ def closed(server: Server, *more: tuple[str, str]) -> None:
         plain.status == 308 and plain.headers["Location"].startswith(f"https://{server.name}/"),
         f"{server.name} 的 80 端口答的不是转到 HTTPS：{plain.status}",
     )
+
+
+def harmless(server: Server) -> None:
+    """A page of Synapse's that belongs to the client API cannot act as the back end, which
+    has the same address: no script of it runs, and it has no origin."""
+    page = server.ask("GET", LOGIN_PAGE)
+    kind = page.headers.get("Content-Type", "")
+    check(page.status == 200 and kind.startswith("text/html"), f"{LOGIN_PAGE} 不是网页：{kind}")
+    policy = page.headers.get("Content-Security-Policy")
+    check(policy == SANDBOX, f"{server.name} 上 Synapse 自带的网页没有关进沙盒：{policy}")
 
 
 # -- the steps -------------------------------------------------------------------------
@@ -672,14 +687,15 @@ def step_first(state: dict[str, Any]) -> None:
 
     for server in (hs1, hs2):
         closed(server)
+        harmless(server)
         found = open_ports(server.name)
         check(found == OPEN_TCP_PORTS, f"{server.name} 从外面连得到的 TCP 端口是 {sorted(found)}")
     # On the directory's name neither its own health check nor what the server there has.
     closed(DIRECTORY[0], ("v1/..", "health"), ("_matrix", "client/versions"))
     closed(SITE[0], ("_matrix", "client/versions"), ("_usir", "client/v1/server_info"))
     passed(
-        "从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin，"
-        "目录的域名上只有目录，官网的域名上只有官网"
+        "从外面只连得到 TCP 80、443、3478；换着写法也访问不到 /_synapse/admin 和 Synapse 自带的"
+        "网页，目录的域名上只有目录，官网的域名上只有官网"
     )
     for server in (hs1, hs2):
         used_up(server, CHALLENGE)
@@ -779,6 +795,7 @@ def step_here(state: dict[str, Any]) -> None:
         f"官网和服务器同一个域名以后，后台打不开：{page.status}",
     )
     closed(server)
+    harmless(server)
     check(gone(SITE[0]), "官网换了域名以后，原来的域名还有应答")
     passed(
         "官网换到服务器的域名以后，页面和服务器的接口、后台都在，该关的还关着；原来的域名没有应答"
@@ -787,7 +804,7 @@ def step_here(state: dict[str, Any]) -> None:
 
 def step_siteless(state: dict[str, Any]) -> None:
     server = SERVERS[Phone(**state["alice"]).server]
-    for path in PAGES[1:]:  # "/" leads to Synapse's own page again
+    for path in PAGES:
         status = server.ask("GET", path).status
         check(status == 404, f"去掉官网以后，它的 {path} 还在：{status}")
     check(gone(SITE[0]), "去掉官网以后，它原来的域名有应答")

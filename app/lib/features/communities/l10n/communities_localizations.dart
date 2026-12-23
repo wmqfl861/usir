@@ -1083,6 +1083,246 @@ abstract class CommunitiesLocalizations {
   /// **'你不在这个社群里，这里只有留在手机上的内容。'**
   String get communitiesKeptPanel;
 
+  /// Shown in the channel for group files while there are none.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有群文件'**
+  String get communitiesFilesNone;
+
+  /// Below communitiesFilesNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'上传到这里的文件一直保留，直到上传的人、群主或管理员删除。'**
+  String get communitiesFilesNoneText;
+
+  /// Button below the group files.
+  ///
+  /// In zh, this message translates to:
+  /// **'上传文件'**
+  String get communitiesFilesUpload;
+
+  /// Below communitiesFilesUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'每个文件最大 {limit}'**
+  String communitiesFilesUploadLimit(String limit);
+
+  /// Below the group files while older ones are on their way.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在取更早的文件'**
+  String get communitiesFilesOlder;
+
+  /// Below the group files, when older ones did not arrive; a tap tries again.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有取到更早的文件，点这里再试'**
+  String get communitiesFilesOlderFailed;
+
+  /// A line between the group files. The first file below it was handed over by an admin or came with the key backup.
+  ///
+  /// In zh, this message translates to:
+  /// **'下面的文件在这部手机来到这里之前就有了，App 核实不了是谁上传的。'**
+  String get communitiesFilesHandedOver;
+
+  /// On a group file that came with an old backup file.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自更换密钥之前的备份，核实不了是谁上传的'**
+  String get communitiesFilesOldBackup;
+
+  /// In place of a group file that this phone cannot decrypt yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件的密钥还没有到，到了会自动显示'**
+  String get communitiesFilesKeyMissing;
+
+  /// In place of a group file that this phone cannot read.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里有一个文件，它的信息损坏了，读不出来'**
+  String get communitiesFilesDamaged;
+
+  /// In place of a group file of an encrypted community that came unencrypted.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一个文件没有加密，不能确定是谁上传的，所以 App 不打开它'**
+  String get communitiesFilesNotEncrypted;
+
+  /// In place of a group file whose sender cannot be told.
+  ///
+  /// In zh, this message translates to:
+  /// **'有一个文件来自没有经过核实的设备，不能确定是谁上传的，所以 App 不打开它'**
+  String get communitiesFilesUnknownDevice;
+
+  /// Asked before a photo or a video goes up from which the app cannot take out where it was taken.
+  ///
+  /// In zh, this message translates to:
+  /// **'原样上传“{name}”？'**
+  String communitiesFilesAsItIs(String name);
+
+  /// Explains communitiesFilesAsItIs.
+  ///
+  /// In zh, this message translates to:
+  /// **'照片和视频里常常写着拍摄的位置和时间。这个文件里的，App 去不掉。上传以后，社群里的人都拿得到。'**
+  String get communitiesFilesAsItIsText;
+
+  /// Button that agrees to communitiesFilesAsItIs.
+  ///
+  /// In zh, this message translates to:
+  /// **'原样上传'**
+  String get communitiesFilesAsItIsConfirm;
+
+  /// About a group file, above what the user can do with it.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 上传于 {time}'**
+  String communitiesFilesUploaded(String name, String time);
+
+  /// Takes back a group file that the user is uploading.
+  ///
+  /// In zh, this message translates to:
+  /// **'停止上传'**
+  String get communitiesFilesStopUpload;
+
+  /// Takes a group file off the list that could not be uploaded.
+  ///
+  /// In zh, this message translates to:
+  /// **'不传了'**
+  String get communitiesFilesForget;
+
+  /// What the user can do with a group file that is an image.
+  ///
+  /// In zh, this message translates to:
+  /// **'看图片'**
+  String get communitiesFilesLook;
+
+  /// Lets the user keep a copy of a group file outside of the app, in the dialog of the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'另存到手机'**
+  String get communitiesFilesSave;
+
+  /// Shown for a moment after communitiesFilesSave.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经另存到手机'**
+  String get communitiesFilesSaved;
+
+  /// Asks before a group file is deleted for everyone.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除“{name}”？'**
+  String communitiesFilesDeleteTitle(String name);
+
+  /// Explains communitiesFilesDeleteTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方 App 会把它从大家的群文件里去掉，服务器上的文件也会删除。已经另存的人仍然有。'**
+  String get communitiesFilesDeleteText;
+
+  /// Shown for a moment after a group file was deleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经删除'**
+  String get communitiesFilesDeleted;
+
+  /// How much of the space for the files of a community is taken.
+  ///
+  /// In zh, this message translates to:
+  /// **'已用 {used}，共 {limit}'**
+  String communitiesFilesSpace(String used, String limit);
+
+  /// Title of the explanation of communitiesFilesSpace.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件空间'**
+  String get communitiesFilesSpaceTitle;
+
+  /// Explains communitiesFilesSpace. The server is that of the user’s account.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在 {server} 的成员，在这个社群里上传的文件一共可以占 {limit}。群公告里的文件，还有聊天频道里没有到期的图片、语音和文件，也算在内。账号在别的服务器的成员，用的是他们自己服务器上的空间。'**
+  String communitiesFilesSpaceText(String server, String limit);
+
+  /// In place of communitiesFilesUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件空间用完了，现在不能上传。群主或管理员删掉一些群文件以后，就可以再上传。'**
+  String get communitiesFilesFull;
+
+  /// As communitiesFilesFull, for the owner and the admins, who can delete all group files.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件空间用完了，现在谁也不能上传。删掉一些群文件以后，就可以再上传。'**
+  String get communitiesFilesFullAdmin;
+
+  /// Button for the owner and the admins, below communitiesFilesFullAdmin.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看每名成员占用的空间'**
+  String get communitiesFilesUsage;
+
+  /// In place of communitiesFilesUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员可以上传群文件'**
+  String get communitiesFilesAdminsOnly;
+
+  /// In place of communitiesFilesUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经全员禁言，只有群主和管理员可以上传'**
+  String get communitiesFilesMutedAll;
+
+  /// In place of communitiesFilesUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'你被禁言了，{time} 之后可以上传'**
+  String communitiesFilesMuted(String time);
+
+  /// Title of the page with the pinned announcements of a community, and the words above the first of them in the channel.
+  ///
+  /// In zh, this message translates to:
+  /// **'置顶公告'**
+  String get communitiesPinned;
+
+  /// As communitiesPinned in the channel, when there are several.
+  ///
+  /// In zh, this message translates to:
+  /// **'置顶公告（{count} 条）'**
+  String communitiesPinnedCount(int count);
+
+  /// On the page communitiesPinned, after the last one was unpinned.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有置顶的公告'**
+  String get communitiesPinnedNone;
+
+  /// In the menu of an announcement: keeps it at the top of the channel for everyone.
+  ///
+  /// In zh, this message translates to:
+  /// **'置顶'**
+  String get communitiesPin;
+
+  /// In the menu of a pinned announcement, and on the page communitiesPinned.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消置顶'**
+  String get communitiesUnpin;
+
+  /// On the page communitiesPinned: goes to the announcement among the others.
+  ///
+  /// In zh, this message translates to:
+  /// **'在群公告里查看'**
+  String get communitiesPinnedShow;
+
+  /// Why an announcement was not pinned.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多置顶 {max} 条公告。先取消一条，再置顶这一条。'**
+  String communitiesErrorTooManyPinned(int max);
+
   /// Hint in the search field above the member list.
   ///
   /// In zh, this message translates to:

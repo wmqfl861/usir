@@ -18,7 +18,6 @@ import shutil
 import stat
 import subprocess
 import sys
-from fnmatch import fnmatch
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -27,8 +26,6 @@ import pytest
 import yaml
 
 from tests.deploy.scripts import BASH, DEPLOY, ROOT, bash, configure
-from usir_synapse.common.router import Group
-from usir_synapse.governance.console import PATH as CONSOLE
 
 DOMAIN = "hs1.example.org"
 SITE = "www.example.org"
@@ -163,23 +160,12 @@ def test_a_website_of_its_own_name_reaches_nothing_of_the_server() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        *(f"{group.value}/v1/x" for group in Group),
-        CONSOLE,
-        f"{CONSOLE}/assets/index.js",
-        "/_matrix/client/versions",
-        "/_matrix/federation/v1/version",
-        "/_matrix/key/v2/server",
-        "/_synapse/client/x",
-        "/.well-known/matrix/client",
-    ],
-)
-def test_under_the_servers_name_the_server_keeps_its_addresses(path: str) -> None:
-    line = re.search(r"^\t@synapse path (.+)$", RULES, re.M)
-    assert line is not None
-    assert any(fnmatch(path, pattern) for pattern in line.group(1).split()), path
+def test_under_the_servers_name_it_gets_what_is_none_of_the_servers() -> None:
+    rest = RULES[RULES.index("(rest_yes) {") :]
+    assert rest.split() == ["(rest_yes)", "{", "handle", "{", "import", "website", "}", "}"]
+    # What is the server's (test_deploy_files.py) comes first.
+    caddyfile = (DEPLOY / "ingress/Caddyfile").read_text(encoding="utf-8")
+    assert caddyfile.index("\thandle @served {\n") < caddyfile.index("\timport rest_{$")
 
 
 # -- publish-site ------------------------------------------------------------------------

@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Checks that release packages hold what the core library needs to reach a
-# server and to keep its keys. Without it they still build and start, and then
-# no connection works and no key can be stored (docs/adr/0016 and 0018):
+# server, to keep its keys and to read the message of a push. Without it they
+# still build and start, and then none of these works (docs/adr/0016, 0018 and
+# 0023):
 #
 #   app/android/check_release.sh <apk>...
 #
 #   - the permission to use the network
 #   - the Kotlin code that the library finds by name; R8 renames and removes
 #     what app/rust_builder/android/consumer-rules.pro does not keep
-#   - the function of the library that the Kotlin code finds by name
+#   - the functions of the library that the Kotlin code finds by name
 #
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
@@ -26,6 +27,7 @@ apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer
 # As apkanalyzer prints them: the class, then the member with its types.
 members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
+  "org.usir.core.Notices java.lang.String ask(java.lang.String,java.lang.String,java.lang.String,int)"
   "org.usir.core.SecretFiles byte[] get(android.content.Context,java.lang.String)"
   "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[])"
   "org.usir.core.SecretFiles void delete(android.content.Context,java.lang.String)"
@@ -33,7 +35,10 @@ members=(
   "org.rustls.platformverifier.VerificationResult int code"
   "org.rustls.platformverifier.VerificationResult java.lang.String message"
 )
-function="Java_org_usir_core_CoreLibrary_setUp"
+functions=(
+  Java_org_usir_core_CoreLibrary_setUp
+  Java_org_usir_core_Notices_ask
+)
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -58,8 +63,10 @@ for apk in "$@"; do
   unzip -q "$apk" 'lib/*/libusir_ffi.so' -d "$work"
   for library in "$work"/lib/*/libusir_ffi.so; do
     readelf --dyn-syms --wide "$library" >"$work/symbols"
-    awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
-      missing "$name" "function $function in ${library#"$work/"}"
+    for function in "${functions[@]}"; do
+      awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
+        missing "$name" "function $function in ${library#"$work/"}"
+    done
   done
   [ "$failed" -ne 0 ] || echo "$name: ok"
 done

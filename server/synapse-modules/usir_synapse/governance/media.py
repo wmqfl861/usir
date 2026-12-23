@@ -18,9 +18,11 @@ repository (``files``), never through its tables.
 - Quarantine: this server no longer serves the file, one uploaded here or its copy of
   another server's; Synapse answers 404 for it from then on. Synapse goes by the hash of
   the content: every other file here with the same content is quarantined too, and so is
-  one that comes later. Encrypted files differ every time, so this is about the others.
-  A file this server does not hold answers 404, so a file can only be quarantined once
-  someone here has fetched it. Quarantining a quarantined file changes nothing.
+  one uploaded here later, but not a copy that is fetched later from another server: that
+  one has to be quarantined as well. Encrypted files differ every time, so this is about
+  the others. A file this server does not hold answers 404, so a file can only be
+  quarantined once someone here has fetched it. Quarantining a quarantined file changes
+  nothing.
 - Lifting the quarantine serves the file again, and those with the same content; for a
   file that is not quarantined it changes nothing.
 - Deleting is only for this server's files (``USIR_GOVERNANCE_NOT_LOCAL`` for another

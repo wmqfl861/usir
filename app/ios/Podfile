@@ -2,7 +2,8 @@
 #
 # Flutter's Podfile for iOS (templates/cocoapods/Podfile-ios of Flutter 3.50.3).
 # Plugins with a Swift package come in through Swift Package Manager; the
-# core library's plugin (rust_builder) has only a podspec and comes in here.
+# core library's plugin (rust_builder) has only a podspec and comes in here,
+# with the core library itself (UsirCore).
 
 platform :ios, '15.0'
 
@@ -39,6 +40,14 @@ target 'Runner' do
   target 'RunnerTests' do
     inherit! :search_paths
   end
+end
+
+# Without Flutter, for which the extension has no use. The framework of the
+# core library is in the app, and the extension loads it from there.
+target 'NotificationService' do
+  use_frameworks!
+
+  pod 'UsirCore', :path => '../rust_builder/ios'
 end
 
 post_install do |installer|

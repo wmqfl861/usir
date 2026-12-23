@@ -312,6 +312,8 @@ def http_checks() -> None:
     report(status == 404, f"路径里带 .. 的请求不往里转（{status}）")
     status, _ = request("GET", "/_usir/internal/v1/federation_check")
     report(status == 404, f"只给入口代理问的接口不对外（{status}）")
+    status, _ = request("GET", "/_matrix/static/client/login/")
+    report(status == 404, f"Synapse 自带的网页不对外（{status}）")
 
     status, _ = request("POST", "/_matrix/client/v3/register", {})
     report(status == 403, f"Synapse 自己的注册接口关闭（{status}）")

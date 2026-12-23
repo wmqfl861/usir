@@ -284,4 +284,36 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get adminFileUsage => '文件空间';
+
+  @override
+  String get adminFileUsageRowText => '每名成员占用多少，删除群文件';
+
+  @override
+  String adminFileUsageText(String server) {
+    return '只统计账号在 $server 的成员，占用最多的在最前面。除了群文件，群公告里的文件，还有聊天频道里没有到期的图片、语音和文件，也算在内。点一名成员，可以看这名成员上传的群文件。';
+  }
+
+  @override
+  String get adminFileUsageNone => '还没有成员占用文件空间';
+
+  @override
+  String get adminFileUsageOff => '现在不能查看文件空间';
+
+  @override
+  String get adminFileUsageOffText => '只有群主和管理员能查看。';
+
+  @override
+  String adminFilesOf(String name) {
+    return '$name 的群文件';
+  }
+
+  @override
+  String get adminFilesOfNone => '没有这名成员上传的群文件';
+
+  @override
+  String get adminFilesOfNoneText =>
+      '占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。';
 }

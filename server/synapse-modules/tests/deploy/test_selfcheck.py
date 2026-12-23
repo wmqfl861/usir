@@ -209,6 +209,7 @@ SOUND: dict[str, tuple[int, dict[str, str], Any]] = {
     "/_synapse/admin/v1/server_version": (404, {}, {}),
     "/_synapse/admin/v1/rooms/..%2f..%2f..%2f..%2fx": (404, {}, {}),
     "/_usir/internal/v1/federation_check": (404, {}, {}),
+    "/_matrix/static/client/login/": (404, {}, {}),
     "/_matrix/client/v3/register": (403, {}, {}),
     "/_matrix/client/v3/login": (200, {}, {"flows": [{"type": "m.login.token"}]}),
 }
@@ -226,6 +227,7 @@ SOUND: dict[str, tuple[int, dict[str, str], Any]] = {
         ),
         ("/_usir/internal/v1/federation_check", 200, ["只给入口代理问的接口不对外（200）"]),
         ("/_usir/internal/v1/federation_check", 403, ["只给入口代理问的接口不对外（403）"]),
+        ("/_matrix/static/client/login/", 200, ["Synapse 自带的网页不对外（200）"]),
         # Refused or out of service: the module and the proxy do not fit together.
         ("/_matrix/federation/v1/version", 404, ["联邦接口可以访问（404）"]),
     ],

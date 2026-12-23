@@ -16,7 +16,8 @@ lifts the quarantine again; then hs1's operator deletes the file. The copy on hs
 outlives it: that is what deleting cannot stop. The operator's note never reaches
 hs1's log. Each operator can look at what their server holds, quarantined or not.
 alice uploaded the same content under another address too: the quarantine takes both,
-and one she uploads meanwhile; the deletion takes only the one.
+and one she uploads meanwhile, but not a copy that hs1 fetches from hs2 meanwhile; the
+deletion takes only the one.
 
 Then alice uploads a larger file that nobody on hs2 has fetched. hs2's operator is told
 that hs2 holds no copy, has hs2 fetch it from hs1 and gets every byte; what is on no
@@ -114,14 +115,23 @@ check("hs1 no longer serves it", served(HS1, alice, uri) == 404)
 later = upload(HS1, alice, PNG, "image/png")
 seen = [served(HS1, alice, twin), served(HS1, alice, later)]
 check("nor the same content at another address, uploaded before or after", seen == [404, 404], seen)
+elsewhere = upload(HS2, bob, PNG, "image/png")
+check(
+    "Synapse does not compare a copy it fetches later: that one is served",
+    served(HS1, alice, elsewhere) == 200,
+)
+st, _ = operator(
+    HS1, hs1_cookie, "POST", f"/media/{elsewhere.removeprefix('mxc://')}/quarantine", {"v": 1}
+)
+check("until it is quarantined as well", (st, served(HS1, alice, elsewhere)) == (200, 404), st)
 check("hs1's operator can still look at it", look(HS1, hs1_cookie, uri) == PNG)
 check("hs2's copy is not affected", served(HS2, bob, uri) == 200)
 st, _ = operator(HS1, hs1_cookie, "POST", file_path + "/quarantine", {"v": 1})
 check("quarantining it again changes nothing", st == 200, st)
 st, _ = operator(HS1, hs1_cookie, "DELETE", file_path + "/quarantine")
 check("hs1's operator lifts the quarantine", st == 200, st)
-seen = [served(HS1, alice, each) for each in (uri, twin, later)]
-check("hs1 serves it again, and the same content elsewhere", seen == [200, 200, 200], seen)
+seen = [served(HS1, alice, each) for each in (uri, twin, later, elsewhere)]
+check("hs1 serves it again, and the same content elsewhere", seen == [200] * 4, seen)
 
 st, _ = operator(HS2, hs2_cookie, "POST", file_path + "/quarantine", {"v": 1})
 check("hs2's operator quarantines hs2's copy", st == 200, st)

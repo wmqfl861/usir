@@ -524,6 +524,60 @@ abstract class CommunityAdminLocalizations {
   /// In zh, this message translates to:
   /// **'{count, plural, other{还有 {count} 名成员也在等，处理完上面的才显示。}}'**
   String adminWaitingMore(int count);
+
+  /// Row on the page adminManage, and title of the page that it opens: how much space the files of each member take.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件空间'**
+  String get adminFileUsage;
+
+  /// Explains adminFileUsage in the row.
+  ///
+  /// In zh, this message translates to:
+  /// **'每名成员占用多少，删除群文件'**
+  String get adminFileUsageRowText;
+
+  /// Above the members on the page adminFileUsage. The server is that of the user’s own account.
+  ///
+  /// In zh, this message translates to:
+  /// **'只统计账号在 {server} 的成员，占用最多的在最前面。除了群文件，群公告里的文件，还有聊天频道里没有到期的图片、语音和文件，也算在内。点一名成员，可以看这名成员上传的群文件。'**
+  String adminFileUsageText(String server);
+
+  /// On the page adminFileUsage when no member has files.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有成员占用文件空间'**
+  String get adminFileUsageNone;
+
+  /// On the page adminFileUsage for somebody who is no longer an admin.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在不能查看文件空间'**
+  String get adminFileUsageOff;
+
+  /// Below adminFileUsageOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'只有群主和管理员能查看。'**
+  String get adminFileUsageOffText;
+
+  /// Title of the page with the group files that one member uploaded.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 的群文件'**
+  String adminFilesOf(String name);
+
+  /// On the page adminFilesOf.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有这名成员上传的群文件'**
+  String get adminFilesOfNone;
+
+  /// Explains adminFilesOfNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。'**
+  String get adminFilesOfNoneText;
 }
 
 class _CommunityAdminLocalizationsDelegate

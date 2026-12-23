@@ -60,13 +60,8 @@
 	}
 }
 
-# Where the website has the name of the server: what is the server's is Synapse's, the
-# rest is the website's.
+# Where the website has the name of the server, it gets what is none of the server's.
 (rest_yes) {
-	@synapse path /_matrix/* /_synapse/* /_usir/* /admin /admin/* /.well-known/matrix/*
-	handle @synapse {
-		import synapse
-	}
 	handle {
 		import website
 	}
