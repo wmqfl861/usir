@@ -11,7 +11,7 @@ use usir_dm::engine::{ChatState, HIDE_IP};
 use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
-use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem};
+use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem, codes as matrix_codes};
 use usir_types::{Archive, Clock, ConversationId, ErrorKind, EventId, MessageId, UsirError};
 
 use crate::network::{Call, Fault};
@@ -581,7 +581,7 @@ fn a_message_waits_until_the_user_ends_a_key_rotation() {
     let (mut world, alice, bob, chat) = talking();
     // The gateway sends nothing while it is under way, and it stays so until
     // the user goes on with it.
-    let under_way = UsirError::new(ErrorKind::Unavailable, "USIR_MATRIX_KEY_ROTATION_UNDER_WAY", "not now");
+    let under_way = UsirError::new(ErrorKind::Unavailable, matrix_codes::KEY_ROTATION_UNDER_WAY, "not now");
     for _ in 0..1_000 {
         alice
             .network
