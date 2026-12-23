@@ -64,7 +64,8 @@ pipelines:
     - tests/e2e/wp1/restore_clients.py
     - tests/e2e/wp1/push_gateway.sh
     - tests/e2e/wp1/push_gateway.py
-    # The network that job installs it in.
+    # What that job installs it from, and the network it does so in.
+    - tools/release/server_package.py
     - tools/ci/own-network.sh
     - .github/workflows/server.yml
   directory:
@@ -154,9 +155,18 @@ pipelines:
     - "**/*compose*.yaml"
     - "**/*Dockerfile*"
   release:
-    # The page that the project's releases are signed with.
+    # The page that the project's releases are signed with, and the packages of the
+    # server's.
     - tools/release/
     - contracts/testvectors/signing/
     - contracts/testvectors/server-release/
     - tools/requirements.txt
+    # The signed manifest, and what it is checked with.
+    - server/deploy/signed-release.json
+    - contracts/constants.yaml
+    - tools/testvectors/usir_ref.py
+    - tools/testvectors/wp1/release_ref.py
+    # The package has to have the files that it names, and what its images are built from.
+    - server/deploy/install.sh
+    - "**/Dockerfile.dockerignore"
     - .github/workflows/release.yml

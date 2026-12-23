@@ -1,6 +1,12 @@
 # 发布签名
 
-服务器的每一版（[ADR 0022](../../docs/adr/0022-signed-server-releases.md)）和安卓 App 的每一版（[android-release.md](../../contracts/formats/android-release.md)）都有一份清单，由项目方签名，装的人核对了签名才装。这个目录里的 `sign.html` 是签名用的网页，归集成值守。
+服务器的每一版（[ADR 0022](../../docs/adr/0022-signed-server-releases.md)）和安卓 App 的每一版（[android-release.md](../../contracts/formats/android-release.md)）都有一份清单，由项目方签名，装的人核对了签名才装。这个目录归集成值守：
+
+| 文件 | 用途 |
+| --- | --- |
+| `sign.html` | 签名用的网页，在项目方的电脑上打开 |
+| `server_package.py` | 从一个提交打出服务器的代码包，谁来打都一模一样 |
+| `server_release.py` | 发布代码包、签名之前的比对、收下签好的清单，和 CI 对它的检查 |
 
 ## 给项目方
 
@@ -33,6 +39,38 @@
 | 密钥可能泄露了，例如电脑中过病毒，或者密钥文件和口令一起被人看到过 | 马上告诉集成值守，换密钥的做法一样，用没有泄露的那把签 |
 | 两把都没有了 | 没有办法补救：装好的服务器不再收新的版本，每一台都要运营者自己重新下载安装脚本。所以两把要分开放 |
 | 换电脑 | 把文件夹拷到新电脑，再从旧电脑上删掉 |
+
+## 服务器的一版怎样发布
+
+从 `contracts/constants.yaml` 有了公钥（`server_release_keys`）起这样做，之前服务器装的是 `main`。
+
+1. **加一版。** 哪个 PR 要加、改哪两处，见 [RELEASES.md](../../server/deploy/RELEASES.md) 的“什么时候加一版”。合并以后，工作流 `server-release` 把那个提交的代码包和 `install.sh` 放进 GitHub 的 Release `server-v<编号>`，建一条 issue“服务器第 N 版等签名”。这时服务器还装不到它。修漏洞的 PR 合并之前，先和项目方约好签名的时间，当天走完下面几步；过了一天还没有签，issue 里每天提醒一次。
+2. **集成值守核对**：`git fetch origin main && python3 tools/release/server_release.py check <编号>`。它自己从那个提交再打一遍包，和 Release 里的逐字节比，然后给出核对码和要签的一行。把这一行发给项目方。
+3. **安全评审核对**，在自己的线程里，不抄集成值守的结果：
+   - 跑同一条命令。它还给出一条 `git diff`，列出从上一次签过的提交到这一次，代码包、这些脚本和公钥改了什么。全部看完。签名只说明是项目方签的，混进来的恶意改动只有这一步拦得住。
+   - 没有问题，就写下它给出的核对码（check code），告诉项目方可以签了。
+4. **项目方签名**，照上面“每次发布：签名”。
+5. **集成值守放进主干**：把签好的一行存成文件，`python3 tools/release/server_release.py accept <文件>` 核对以后写进 `server/deploy/signed-release.json`，开 PR。CI 再核对一遍，合并就是发布。关掉那条 issue。
+
+`check`、`accept` 和 CI 不通过的，都不要绕过去：先弄清楚为什么。签之前又加了一版的，直接签新的那一版。
+
+### 第一次
+
+先给 `main` 开分支保护（[进度页](../../docs/status/wp0.md)的“正在等什么”）：工作流 `server-release` 放代码包要有写仓库的权限，没有保护，它被人改掉以后还能改 `main`。
+
+项目方照上面“第一次：做好密钥”做好两把，把两个公钥发到项目里。它们写进 `contracts/constants.yaml` 的 `server_release_keys`，安装脚本和模块里的那两份一起改（WP1），同一个 PR 里加一版：在公钥之前加的版本，包里的 `install.sh` 不认得公钥，工作流不会打包。
+
+### 换密钥
+
+丢了一把，或者可能泄露了一把时。两把一起换，用没有出事的那把旧的签：
+
+1. 项目方在网页里新建两把，把两个公钥发到项目里。
+2. 集成值守：`python3 tools/release/server_release.py new-keys <公钥> <公钥>`，把给出的一行发给项目方。安全评审跑同一条命令，写下核对码。
+3. 项目方打开旧的那把，签这一行。集成值守把签好的一行存成文件。
+4. 最新的一版重新签：两边都跑 `check <编号> --changed-keys <文件>`，项目方打开**新的**一把签它给出的一行，再照第 5 步放进主干。以后每一份清单都带着这次更换，脚本会自己带上。
+5. 新的公钥写进 `contracts/constants.yaml`，和下一版一起。
+
+CI 核对以前签过的每一版服务器都认得出新的清单，漏了哪一步都合并不了。
 
 ## 网页做什么，不做什么
 

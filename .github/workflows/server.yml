@@ -87,9 +87,17 @@ jobs:
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
+      # As an operator gets it: from the package of a release
+      # (tools/release/server_package.py), which has only some of the repository.
+      - name: pack the code of the server
+        run: |
+          python3 tools/release/server_package.py "$RUNNER_TEMP/release"
+          mkdir "$RUNNER_TEMP/source"
+          tar -xzf "$RUNNER_TEMP"/release/usir-server-*.tar.gz -C "$RUNNER_TEMP/source" --strip-components=1
       - name: install a server with the one-step script
         run: >-
-          sudo nsenter --net=/run/netns/usir bash server/deploy/install.sh
+          sudo nsenter --net=/run/netns/usir env "USIR_SOURCE_REVISION=$GITHUB_SHA"
+          bash "$RUNNER_TEMP/source/server/deploy/install.sh"
           --domain usir-install.test --tls internal --home /tmp/usir-install
           --invites 1
       # WP1: what an operator does with that server later. Backups, a restore
