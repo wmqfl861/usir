@@ -101,6 +101,25 @@ async fn unlimited_callers_have_no_share() {
     dir.finish().await;
 }
 
+/// Whoever submits waits for the pull only so long. It goes on without them.
+#[tokio::test]
+async fn a_slow_pull_goes_on_after_the_answer() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = start(&[&hs1], "submit_wait_ms = 100\n").await;
+    let gate = Gate::closed();
+    let a = space(HS1, 1);
+    hs1.answer(&a.id, gate.hold(listed(&a, plain_card(&a, "慢吞吞"))));
+    assert_eq!(dir.submit_from(HOME, HS1, &a.id).await.0, 202);
+    assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("pending"));
+    gate.open();
+    eventually("it is listed", async || {
+        dir.status(HS1, &a.id).await.as_deref() == Some("listed")
+    })
+    .await;
+    assert_eq!(hs1.requests(), 1);
+    dir.finish().await;
+}
+
 /// A caller whose submissions take long has a few places where they are pulled right
 /// away. What goes beyond them is taken and waits for the worker, and others still hear
 /// at once what became of theirs.
@@ -110,16 +129,20 @@ async fn slow_servers_hold_only_their_callers_places() {
     let hs2 = FakeHomeserver::start(HS2).await;
     let dir = start(
         &[&hs1, &hs2],
-        "submit_wait_ms = 100\n[limits]\nimmediate_pulls = 3\nimmediate_pulls_per_caller = 2\n",
+        "[limits]\nimmediate_pulls = 3\nimmediate_pulls_per_caller = 2\n",
     )
     .await;
     let gate = Gate::closed();
     let slow: Vec<Space> = (1..=3).map(|seed| space(HS2, seed)).collect();
     for s in &slow {
         hs2.answer(&s.id, gate.hold(listed(s, plain_card(s, "慢吞吞"))));
-        assert_eq!(dir.submit_from(STRANGER, HS2, &s.id).await.0, 202);
     }
+    let held: Vec<_> = slow[..2]
+        .iter()
+        .map(|s| dir.submitting(STRANGER, HS2, &s.id))
+        .collect();
     eventually("two are being pulled", async || hs2.requests() == 2).await;
+    assert_eq!(dir.submit_from(STRANGER, HS2, &slow[2].id).await.0, 202);
     assert_eq!(
         dir.status(HS2, &slow[2].id).await.as_deref(),
         Some("pending"),
@@ -141,11 +164,12 @@ async fn slow_servers_hold_only_their_callers_places() {
 
     // Places come back when a pull is done.
     gate.open();
-    eventually("the slow ones are listed", async || {
-        dir.status(HS2, &slow[1].id).await.as_deref() == Some("listed")
-            && dir.status(HS2, &slow[0].id).await.as_deref() == Some("listed")
-    })
-    .await;
+    for answer in held {
+        assert_eq!(answer.await.expect("answer"), 202);
+    }
+    for s in &slow[..2] {
+        assert_eq!(dir.status(HS2, &s.id).await.as_deref(), Some("listed"));
+    }
     let c = space(HS2, 13);
     hs2.list(&c, plain_card(&c, "快一点"));
     assert_eq!(dir.submit_from(STRANGER, HS2, &c.id).await.0, 202);
@@ -166,7 +190,7 @@ async fn slow_submissions_do_not_hold_up_the_daily_pulls() {
     let hs2 = FakeHomeserver::start(HS2).await;
     let dir = start(
         &[&hs1, &hs2],
-        "submit_wait_ms = 100\n[limits]\nimmediate_pulls_per_caller = 1\n\
+        "[limits]\nimmediate_pulls_per_caller = 1\n\
          [recheck]\nconcurrency = 1\npending_concurrency = 1\n",
     )
     .await;
@@ -175,15 +199,18 @@ async fn slow_submissions_do_not_hold_up_the_daily_pulls() {
     assert_eq!(dir.submit_from(HOME, HS1, &a.id).await.0, 202);
     dir.clock.advance(DAY_MS - 1);
     let gate = Gate::closed();
-    for seed in 1..=4 {
-        let s = space(HS2, seed);
-        hs2.answer(&s.id, gate.hold(listed(&s, plain_card(&s, "慢吞吞"))));
-        assert_eq!(dir.submit_from(STRANGER, HS2, &s.id).await.0, 202);
+    let slow: Vec<Space> = (1..=4).map(|seed| space(HS2, seed)).collect();
+    for s in &slow {
+        hs2.answer(&s.id, gate.hold(listed(s, plain_card(s, "慢吞吞"))));
     }
+    let held = dir.submitting(STRANGER, HS2, &slow[0].id);
     eventually("one is being pulled right away", async || {
         hs2.requests() == 1
     })
     .await;
+    for s in &slow[1..] {
+        assert_eq!(dir.submit_from(STRANGER, HS2, &s.id).await.0, 202);
+    }
 
     // The worker finds the three others due longer than hs1's community.
     dir.clock.advance(1);
@@ -197,6 +224,7 @@ async fn slow_submissions_do_not_hold_up_the_daily_pulls() {
     eventually("one submission at a time", async || hs2.requests() == 2).await;
     gate.open();
     assert_eq!(round.await.expect("round"), 4);
+    assert_eq!(held.await.expect("answer"), 202);
     dir.finish().await;
 }
 
@@ -261,7 +289,7 @@ async fn servers_that_do_not_answer_go_last() {
     let hs2 = FakeHomeserver::start(HS2).await;
     let dir = start(
         &[&hs1, &hs2],
-        "submit_wait_ms = 100\n[limits]\nimmediate_pulls = 1\n\
+        "[limits]\nimmediate_pulls = 1\n\
          [recheck]\nconcurrency = 1\npending_concurrency = 1\noutage_retry_ms = 1000\n\
          pending_retry_ms = 1000\n",
     )
@@ -291,7 +319,11 @@ async fn servers_that_do_not_answer_go_last() {
         gate.hold(listed(&blocker, plain_card(&blocker, "占位"))),
     );
     // Holds the only place for pulls right away, so that the next one waits.
-    assert_eq!(dir.submit_from(STRANGER, HS2, &blocker.id).await.0, 202);
+    let held = dir.submitting(STRANGER, HS2, &blocker.id);
+    eventually("the only place is taken", async || {
+        hs2.requests() == asked + 1
+    })
+    .await;
     let new_healthy = space(HS1, 2);
     hs1.list(&new_healthy, plain_card(&new_healthy, "象棋社"));
     assert_eq!(dir.submit_from(HOME, HS1, &new_healthy.id).await.0, 202);
@@ -307,6 +339,7 @@ async fn servers_that_do_not_answer_go_last() {
     eventually("then hs2's", async || hs2.requests() == asked + 3).await;
     gate.open();
     round.await.expect("round");
+    assert_eq!(held.await.expect("answer"), 202);
     for s in [&failing, &new_failing] {
         assert_eq!(dir.status(HS2, &s.id).await.as_deref(), Some("listed"));
     }
