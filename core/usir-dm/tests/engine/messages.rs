@@ -223,7 +223,10 @@ fn deleted_by_the_server(writes: bool) {
     alice.network.take_calls();
     world.pass(30 * DAY);
     assert_eq!(world.outgoing(&alice, &chat, &id), lost);
-    assert_eq!(alice.network.take_calls(), [], "the peer is not there");
+    // The peer is not there. His phone is to say when he opens the app.
+    let calls = alice.network.take_calls();
+    assert!(calls.iter().all(|call| *call == Call::SendToDevice));
+    assert!(alice.network.take_posts().is_empty());
 
     bob.network.expire_messages(true);
     world.sync(&bob);

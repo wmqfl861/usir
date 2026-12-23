@@ -4927,6 +4927,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "usir-matrix",
+ "usir-p2p",
  "usir-testkit",
  "usir-types",
 ]

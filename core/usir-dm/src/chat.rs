@@ -182,6 +182,29 @@ pub(crate) struct Told {
     pub policy: Policy,
 }
 
+/// The watch (`org.usir.p2p.watch`) that this phone sent last: the peer's
+/// says when its app opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Watch {
+    /// The phone of this account that sent it. The answer goes there.
+    pub from: DeviceId,
+    /// The phone of the peer that has it.
+    pub phone: DeviceKey,
+    pub at: Timestamp,
+}
+
+/// The phone of the peer that sent this one a watch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Watcher {
+    pub phone: DeviceKey,
+    /// The watch expires. Until then the phone hears each time that the app
+    /// opens.
+    pub until: Timestamp,
+    /// It heard that the app is open now.
+    #[serde(skip)]
+    pub answered: bool,
+}
+
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
@@ -250,6 +273,12 @@ pub(crate) struct Chat {
     /// Later ones, from a device that this phone cannot place yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
+    /// This phone asked the peer's to say when its app opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<Watch>,
+    /// The peer's asked this phone the same, and has no answer yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher: Option<Watcher>,
     pub last_activity: Timestamp,
 }
 
@@ -291,6 +320,8 @@ impl Chat {
             policy_at: None,
             peer_policy: None,
             told: None,
+            watch: None,
+            watcher: None,
         }
     }
 

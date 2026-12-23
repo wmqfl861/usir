@@ -12,8 +12,8 @@
 //! the path takes ([`FakeP2pConfig`]) and on the path the route between the
 //! two devices allows ([`FakeRoute`]).
 //!
-//! Each connector reads its signaling in a background task, so it needs a
-//! tokio runtime.
+//! Each connector reads its signaling in a background task: on the tokio
+//! runtime, or wherever [`FakeP2p::with_spawner`] says.
 
 use std::collections::HashMap;
 use std::pin::{Pin, pin};
@@ -21,12 +21,11 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::StreamExt;
-use futures::future::select;
+use futures::future::{AbortHandle, BoxFuture, abortable, select};
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
-use tokio::task::JoinHandle;
 use usir_types::error::codes as common_codes;
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{
@@ -94,6 +93,7 @@ struct NetworkShared {
     state: Mutex<NetworkState>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
+    spawn: Box<dyn Fn(BoxFuture<'static, ()>) + Send + Sync>,
 }
 
 struct NetworkState {
@@ -116,8 +116,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl FakeP2p {
     /// A network on `clock` (use `ManualClock`); session IDs, nonces and the
-    /// losses of the loopback links draw from `rng` (use `SeededRng`).
+    /// losses of the loopback links draw from `rng` (use `SeededRng`). Its
+    /// connectors need a tokio runtime.
     pub fn new(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> Self {
+        Self::with_spawner(clock, rng, |task| drop(tokio::spawn(task)))
+    }
+
+    /// The same for a test that runs without tokio: `spawn` runs the
+    /// background task of each connector.
+    pub fn with_spawner(
+        clock: Arc<dyn Clock>,
+        rng: Arc<dyn Rng>,
+        spawn: impl Fn(BoxFuture<'static, ()>) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             shared: Arc::new(NetworkShared {
                 state: Mutex::new(NetworkState {
@@ -127,6 +138,7 @@ impl FakeP2p {
                 }),
                 clock,
                 rng,
+                spawn: Box::new(spawn),
             }),
         }
     }
@@ -143,8 +155,9 @@ impl FakeP2p {
             attempts: Mutex::new(HashMap::new()),
             driver: Mutex::new(None),
         });
-        let driver = tokio::spawn(drive(Arc::downgrade(&inner), signals));
-        *lock(&inner.driver) = Some(driver);
+        let (driver, handle) = abortable(drive(Arc::downgrade(&inner), signals));
+        *lock(&inner.driver) = Some(handle);
+        (self.shared.spawn)(driver.map(drop).boxed());
         FakeConnector { inner }
     }
 
@@ -165,6 +178,17 @@ impl FakeP2p {
     /// to break it, delay it or read its counters.
     pub fn link(&self, session: &SessionId) -> Option<LoopbackLink> {
         lock(&self.shared.state).sessions.get(session)?.link.clone()
+    }
+
+    /// The links of the channels that `device` has or had an end of.
+    pub fn links_of(&self, device: &DeviceTarget) -> Vec<LoopbackLink> {
+        let state = lock(&self.shared.state);
+        let has_end = |side: &Option<Arc<AttemptShared>>| side.as_ref().is_some_and(|side| side.me == *device);
+        let sessions = state.sessions.values();
+        sessions
+            .filter(|session| has_end(&session.offerer) || has_end(&session.answerer))
+            .filter_map(|session| session.link.clone())
+            .collect()
     }
 
     /// The sessions so far that both sides took part in, paired or not.
@@ -262,7 +286,7 @@ struct ConnectorInner {
     me: DeviceTarget,
     signaling: Arc<dyn Signaling>,
     attempts: Mutex<HashMap<SessionId, Arc<AttemptShared>>>,
-    driver: Mutex<Option<JoinHandle<()>>>,
+    driver: Mutex<Option<AbortHandle>>,
 }
 
 impl Drop for ConnectorInner {

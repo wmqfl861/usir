@@ -163,8 +163,8 @@ pub struct Network {
     rooms: Arc<Mutex<Rooms>>,
     /// What the engine put into rooms and their account data.
     in_rooms: Mutex<Vec<Value>>,
-    /// What it sent to devices.
-    to_devices: Mutex<Vec<Value>>,
+    /// What it sent to devices, with the types.
+    to_devices: Mutex<Vec<(String, Value)>>,
     /// The rooms it gave messages for, one for each.
     posts: Mutex<Vec<RoomId>>,
 }
@@ -226,7 +226,12 @@ impl Network {
 
     /// The content of the last message to a device.
     pub fn last_to_device(&self) -> Option<Value> {
-        lock(&self.to_devices).last().cloned()
+        lock(&self.to_devices).last().map(|(_, content)| content.clone())
+    }
+
+    /// The messages to devices since the last time, with their types.
+    pub fn take_to_devices(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *lock(&self.to_devices))
     }
 
     /// What the engine put into rooms and their account data since the last
@@ -422,7 +427,7 @@ impl MatrixGateway for Network {
         signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
-        lock(&self.to_devices).push(content.clone());
+        lock(&self.to_devices).push((event_type.to_owned(), content.clone()));
         let send = async {
             let gone = |target: &DeviceTarget| lock(&self.logged_out).contains(target);
             let (gone, there): (Vec<_>, Vec<_>) = targets.iter().cloned().partition(gone);

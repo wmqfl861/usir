@@ -327,6 +327,8 @@ impl Core {
     /// Takes a chat out of the list.
     pub fn remove(&mut self, id: &ConversationId) -> Option<Chat> {
         let chat = self.chats.remove(id)?;
+        self.hang_up(id);
+        self.connections.remove(id);
         self.rules_due.remove(id);
         self.lines.remove(id);
         self.writes.remove(id);

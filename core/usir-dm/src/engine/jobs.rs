@@ -10,7 +10,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use usir_types::error::codes::NOT_FOUND;
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption, MatrixGateway, RoomEvent};
+use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption, MatrixGateway, RoomEvent, ToDeviceReport};
+use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
     DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
 };
@@ -20,7 +21,7 @@ use super::incoming::Waiting;
 use super::messages::Phones;
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
-use crate::chat::{Registration, Standing};
+use crate::chat::{Registration, Standing, Watcher};
 use crate::codes;
 use crate::delivery::{MSG, Post};
 use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, POLICY, PolicyMessage, RECEIPT, REQUEST, Request};
@@ -69,6 +70,10 @@ pub(super) enum Finding {
     Receipt(Value),
     /// `Task::SendPolicy`: this version of the settings went to this device.
     Policy(DeviceKey, Timestamp),
+    /// `Task::SendWatch`: this device has the watch.
+    Watched(DeviceKey),
+    /// `Task::SendOnline`: this watch is answered.
+    Online(Watcher),
     /// `Task::Fetch`: the event opens now, and says who wrote it.
     Message(Box<RoomEvent>),
 }
@@ -78,6 +83,7 @@ pub(super) enum Finding {
 pub(super) struct Remote {
     pub matrix: Arc<dyn MatrixGateway>,
     pub identity: Arc<dyn IdentityProvider>,
+    pub signaling: Arc<dyn Signaling>,
 }
 
 impl Remote {
@@ -260,6 +266,34 @@ impl Remote {
         .await
     }
 
+    pub async fn send_watch(
+        self,
+        (key, phone): (DeviceKey, DeviceTarget),
+        registered: MasterKey,
+        room: RoomId,
+    ) -> Outcome<Finding> {
+        unchecked(async {
+            self.signal(&phone, &registered, &room, SignalBody::Watch).await?;
+            Ok(Finding::Watched(key))
+        })
+        .await
+    }
+
+    /// Answers `watcher`, which is `phone`.
+    pub async fn send_online(
+        self,
+        watcher: Watcher,
+        phone: DeviceTarget,
+        registered: MasterKey,
+        room: RoomId,
+    ) -> Outcome<Finding> {
+        unchecked(async {
+            self.signal(&phone, &registered, &room, SignalBody::Online).await?;
+            Ok(Finding::Online(watcher))
+        })
+        .await
+    }
+
     /// Gets a message of the peer from the server again. Fails, to be tried
     /// again later, while this phone cannot open it or does not know the
     /// device that wrote it.
@@ -289,18 +323,20 @@ impl Remote {
     /// message.
     async fn tell(&self, phone: &DeviceTarget, registered: &MasterKey, event_type: &str, content: Value) -> Result<()> {
         let phones = std::slice::from_ref(phone);
-        let report = self
-            .matrix
-            .send_to_device(event_type, phones, registered, content)
-            .await?;
-        if report.failed.is_empty() {
-            return Ok(());
-        }
-        Err(UsirError::new(
-            ErrorKind::NotFound,
-            codes::PEER_UNAVAILABLE,
-            "the peer has another phone now",
-        ))
+        let sent = self.matrix.send_to_device(event_type, phones, registered, content);
+        arrived(&sent.await?)
+    }
+
+    /// The same for a signal about the chat in `room`.
+    async fn signal(
+        &self,
+        phone: &DeviceTarget,
+        registered: &MasterKey,
+        room: &RoomId,
+        body: SignalBody,
+    ) -> Result<()> {
+        let phones = std::slice::from_ref(phone);
+        arrived(&self.signaling.send(phones, registered, room, body).await?.report)
     }
 
     /// The devices of `user` that the identity with `master_key` vouches
@@ -320,6 +356,18 @@ impl Remote {
             })
             .collect())
     }
+}
+
+/// Fails when a message went to no device.
+fn arrived(report: &ToDeviceReport) -> Result<()> {
+    if report.failed.is_empty() {
+        return Ok(());
+    }
+    Err(UsirError::new(
+        ErrorKind::NotFound,
+        codes::PEER_UNAVAILABLE,
+        "the peer has another phone now",
+    ))
 }
 
 /// A step that needs no check of the peer.

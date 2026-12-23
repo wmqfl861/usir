@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Phones with the engine on one fake server. Nothing happens on its own: a
-//! test syncs, lets time pass, and breaks what it wants broken.
+//! test syncs, lets time pass, and breaks what it wants broken. The apps run
+//! in the background until a test brings them to the front, so that they set
+//! up no channels.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,24 +11,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::channel::mpsc;
 use futures::executor::LocalPool;
-use futures::future::RemoteHandle;
+use futures::future::{BoxFuture, RemoteHandle};
 use futures::stream::BoxStream;
 use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::Engine;
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{Block, ChatChange, ChatState, ChatView, Deps, StartChat};
+use usir_dm::engine::{Block, ChatChange, ChatState, ChatView, Deps, LinkConfig, OpenChat, StartChat};
 use usir_dm::events::{self, Request};
+use usir_p2p::MatrixSignaling;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
-use usir_testkit::platform::{ManualConnectivity, SeededRng};
+use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
+use usir_testkit::transport::{FakeP2p, LinkConditions};
 use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
+use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
+use usir_types::signaling::SignalingConfig;
 use usir_types::{
     Archive, Clock, ConversationId, CryptoGateway, DeviceKey, MasterKey, MessageId, NetworkState, Result, RoomId,
     UserId,
@@ -34,11 +41,17 @@ use usir_types::{
 
 use crate::network::{Disk, LoggedOut, Network};
 
+/// How long a phone takes to notice that the other end of a channel is gone
+/// without a word: as ICE does.
+pub const NOTICED: Duration = Duration::from_secs(15);
+
 /// The server and everything outside the phones.
 pub struct World {
     pool: LocalPool,
     pub clock: ManualClock,
     pub server: FakeMatrix,
+    /// The network between the phones.
+    pub p2p: FakeP2p,
     pub identities: FakeIdentityNetwork,
     /// What opens the secret storage of each account.
     recovery: BTreeMap<UserId, RecoverySecret>,
@@ -55,6 +68,7 @@ pub struct Phone {
     pub network: Arc<Network>,
     pub disk: Arc<Disk>,
     connectivity: Arc<ManualConnectivity>,
+    lifecycle: Arc<ManualLifecycle>,
     rng: Arc<SeededRng>,
     app: Option<App>,
 }
@@ -118,8 +132,15 @@ impl<T> Begun<T> {
 impl World {
     pub fn new() -> Self {
         let clock = ManualClock::default();
+        let pool = LocalPool::new();
+        // The connectors run where the engines do.
+        let (tasks, given) = mpsc::unbounded::<BoxFuture<'static, ()>>();
+        let run = given.for_each_concurrent(None, |task| task);
+        pool.spawner().spawn_local(run).unwrap();
+        let spawn = move |task| tasks.unbounded_send(task).expect("the pool runs");
         Self {
-            pool: LocalPool::new(),
+            pool,
+            p2p: FakeP2p::with_spawner(Arc::new(clock.clone()), Arc::new(SeededRng::new(0)), spawn),
             server: FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone())),
             clock,
             identities: FakeIdentityNetwork::new(),
@@ -266,6 +287,7 @@ impl World {
             identity,
             disk,
             connectivity: Arc::new(ManualConnectivity::new(NetworkState::Other)),
+            lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
             app: None,
         };
@@ -302,14 +324,21 @@ impl World {
 
     /// Opens the app.
     pub fn open(&mut self, phone: &mut Phone) {
+        let clock = Arc::new(self.clock.clone());
+        let config = SignalingConfig::default();
+        let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
         let (engine, runner) = Engine::new(Deps {
             matrix: phone.network.clone(),
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
-            clock: Arc::new(self.clock.clone()),
+            clock,
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),
+            lifecycle: phone.lifecycle.clone(),
+            connector: Arc::new(self.p2p.connector(phone.target(), signaling.clone())),
+            signaling,
             delivery: DeliveryConfig::default(),
+            link: LinkConfig::default(),
         })
         .unwrap();
         let chats = RefCell::new(Shown {
@@ -344,9 +373,11 @@ impl World {
         self.open(phone);
     }
 
-    /// The app ends right now.
+    /// The app ends right now. The other ends of its channels notice only
+    /// after a while.
     pub fn close(&mut self, phone: &mut Phone) {
         phone.app = None;
+        self.cut_off(phone);
         let client = self.server.client();
         let session = phone.session.clone();
         phone.client = self.call(async move {
@@ -356,6 +387,33 @@ impl World {
         // The identity provider keeps what it remembers on the disk.
         let network = Network::after(&phone.network, phone.client.clone(), phone.identity.clone());
         phone.network = Arc::new(network);
+    }
+
+    /// Nothing arrives on the channels of `phone` any more.
+    fn cut_off(&mut self, phone: &Phone) {
+        for link in self.p2p.links_of(&phone.target()) {
+            let loss = 1.0;
+            let clock = self.clock.clone();
+            link.set_conditions(LinkConditions {
+                loss,
+                ..LinkConditions::default()
+            });
+            let close = async move {
+                clock.sleep(NOTICED).await;
+                link.disconnect();
+            };
+            self.pool.spawner().spawn_local(close).unwrap();
+        }
+    }
+
+    /// The user brings the app to the front, or puts it away.
+    pub fn show_app(&mut self, phone: &Phone, shown: bool) {
+        phone.lifecycle.set(if shown {
+            LifecycleState::Foreground
+        } else {
+            LifecycleState::Background
+        });
+        self.run();
     }
 
     /// One sync of `phone`, unless it is offline or the app is closed.
@@ -396,12 +454,21 @@ impl World {
     /// The phone loses the network, or has it again.
     pub fn set_online(&mut self, phone: &Phone, online: bool) {
         phone.network.set_online(online);
+        if !online {
+            self.cut_off(phone);
+        }
         let state = if online {
             NetworkState::Other
         } else {
             NetworkState::Offline
         };
         phone.connectivity.set(state);
+        self.run();
+    }
+
+    /// The phone goes over to another network.
+    pub fn move_to_wifi(&mut self, phone: &Phone) {
+        phone.connectivity.set(NetworkState::Wifi);
         self.run();
     }
 
@@ -427,9 +494,17 @@ impl World {
         self.call(async move { engine.delete(&chat).await })
     }
 
+    /// The user opens the chat, which stays on the screen until the test
+    /// drops it.
+    pub fn show(&mut self, phone: &Phone, chat: &ConversationId) -> OpenChat {
+        let (engine, chat) = (phone.engine(), chat.clone());
+        self.call(async move { engine.open(&chat).await }).unwrap()
+    }
+
+    /// The user opens the chat and closes it again.
     pub fn check_peer(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
         let (engine, chat) = (phone.engine(), chat.clone());
-        self.call(async move { engine.check_peer(&chat).await })
+        self.call(async move { engine.open(&chat).await.map(drop) })
     }
 
     pub fn send(&mut self, phone: &Phone, chat: &ConversationId, body: &str) -> Result<MessageId> {

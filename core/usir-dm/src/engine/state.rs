@@ -13,11 +13,13 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
 use usir_types::identity::IdentityCheck;
+use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::{Session, codes as matrix_codes};
 use usir_types::{
     Clock, ConversationId, DeviceId, ErrorKind, EventId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
 };
 
+use super::channels::{ChannelStep, Connection};
 use super::incoming::{Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote};
 use super::messages::{Defaults, Later, Phones, Stranger};
@@ -25,7 +27,7 @@ use super::peers::Known;
 use super::rooms::Leaving;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, ChatChange, ChatSettings, ChatView, Deps, Job, Reply};
-use crate::chat::{Chat, ChatState};
+use crate::chat::{Chat, ChatState, Watch};
 use crate::codes;
 use crate::delivery::{Delivery, RECORD_MODULE};
 use crate::events::{PolicyMessage, Request};
@@ -121,13 +123,27 @@ pub(super) struct Core {
     pub block_watchers: Vec<mpsc::UnboundedSender<Vec<Block>>>,
     /// The chats as the watchers know them.
     pub shown: BTreeMap<ConversationId, ChatView>,
-    pub online: bool,
+    pub connections: BTreeMap<ConversationId, Connection>,
+    /// How many attempts to set up a channel there were.
+    pub attempts: u64,
+    /// Steps of channels that do not wait for the archive.
+    pub loose_ends: Vec<ChannelStep>,
+    /// The chats that the user has open, and how often.
+    pub on_screen: BTreeMap<ConversationId, usize>,
+    /// The app is open.
+    pub foreground: bool,
+    pub network: NetworkState,
 }
 
 impl Core {
     pub fn new(deps: Deps, session: Session) -> Self {
         Self {
-            online: deps.connectivity.current().is_online(),
+            connections: BTreeMap::new(),
+            attempts: 0,
+            loose_ends: Vec::new(),
+            on_screen: BTreeMap::new(),
+            foreground: deps.lifecycle.current() == LifecycleState::Foreground,
+            network: deps.connectivity.current(),
             deps,
             me: session.user_id,
             device: session.device_id,
@@ -247,7 +263,7 @@ impl Core {
     }
 
     /// Whether the archive has everything.
-    fn is_saved(&self) -> bool {
+    pub fn is_saved(&self) -> bool {
         self.unsaved.is_empty() && self.writes.is_empty()
     }
 
@@ -422,6 +438,7 @@ impl Core {
         Remote {
             matrix: self.deps.matrix.clone(),
             identity: self.deps.identity.clone(),
+            signaling: self.deps.signaling.clone(),
         }
     }
 
@@ -431,7 +448,8 @@ impl Core {
             return Some(self.now().saturating_add(SAVE_AGAIN));
         }
         let expiries = self.lines.values().filter_map(Delivery::next_expiry);
-        expiries.chain(self.tasks.next_due()).chain(self.requests_until()).min()
+        let others = [self.tasks.next_due(), self.requests_until(), self.next_channel_due()];
+        expiries.chain(others.into_iter().flatten()).min()
     }
 
     /// The steps to begin now. Tasks wait until everything is saved: the
@@ -542,6 +560,22 @@ impl Core {
                 let phone = (key.clone(), phone.clone());
                 remote.send_policy(phone, registered, message).boxed()
             }
+            Task::SendWatch(id) => {
+                let (key, phone) = self.sends_watch(id)?;
+                let chat = &self.chats[id];
+                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                remote
+                    .send_watch((key.clone(), phone.clone()), registered, room)
+                    .boxed()
+            }
+            Task::SendOnline(id) => {
+                let (watcher, phone) = self.answers_watch(id)?;
+                let chat = &self.chats[id];
+                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                remote
+                    .send_online(watcher.clone(), phone.clone(), registered, room)
+                    .boxed()
+            }
             Task::Fetch(id, event) => {
                 self.later.get(&(id.clone(), event.clone()))?;
                 let chat = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming)?;
@@ -603,7 +637,7 @@ impl Core {
                 self.leaving.remove(room);
                 self.unsaved.insert(Kept::Leaving(room.clone()));
             }
-            (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones),
+            (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
             (Task::Post(id), Finding::Posted { message, attempt }) => {
                 self.deliver(id, |line, now| line.server_sent(&message, attempt, now));
             }
@@ -611,6 +645,17 @@ impl Core {
                 self.deliver(id, |line, _| line.receipt_sent(&receipt));
             }
             (Task::SendPolicy(id), Finding::Policy(phone, clock)) => self.told_settings(id, phone, clock),
+            (Task::SendWatch(id), Finding::Watched(phone)) => {
+                let (from, at) = (self.device.clone(), self.now());
+                self.set_watch(id, Some(Watch { from, phone, at }));
+            }
+            (Task::SendOnline(id), Finding::Online(watcher)) => {
+                // It may have asked again since.
+                let waiting = self.chats.get_mut(id).and_then(|chat| chat.watcher.as_mut());
+                if let Some(waiting) = waiting.filter(|waiting| **waiting == watcher) {
+                    waiting.answered = true;
+                }
+            }
             (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
             _ => debug_assert!(false, "every task has its own finding"),
         }
@@ -631,7 +676,7 @@ impl Core {
         let now = self.now();
         let failed = self.tasks.failed(run, error, now);
         // Without a network nobody noticed that it was tried.
-        let unnoticed = error.kind == ErrorKind::Network && !self.online;
+        let unnoticed = error.kind == ErrorKind::Network && !self.network.is_online();
         match (&run.task, failed) {
             (_, Failed::Cancelled) => {}
             (Task::CheckRequest(room, sender), _) if !unnoticed => {
@@ -663,7 +708,12 @@ impl Core {
             }
             (_, Failed::Again | Failed::GivenUp) => {}
         }
-        if let Task::Post(id) | Task::SendReceipt(id) | Task::SendPolicy(id) = &run.task {
+        if let Task::Post(id)
+        | Task::SendReceipt(id)
+        | Task::SendPolicy(id)
+        | Task::SendWatch(id)
+        | Task::SendOnline(id) = &run.task
+        {
             self.on_refusal(id, error);
         }
     }
@@ -671,9 +721,13 @@ impl Core {
     /// Whether what a task is for stays owed when it was given up.
     fn is_owed_later(&self, task: &Task) -> bool {
         match task {
-            Task::WriteRecord(_) | Task::FindPhones(_) | Task::Post(_) | Task::SendReceipt(_) | Task::SendPolicy(_) => {
-                true
-            }
+            Task::WriteRecord(_)
+            | Task::FindPhones(_)
+            | Task::Post(_)
+            | Task::SendReceipt(_)
+            | Task::SendPolicy(_)
+            | Task::SendWatch(_)
+            | Task::SendOnline(_) => true,
             Task::SendRequest(_)
             | Task::CheckRequest(..)
             | Task::Accept(_)
@@ -738,14 +792,6 @@ impl Core {
         if chat.record_due {
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
         }
-    }
-
-    pub fn on_network(&mut self, state: NetworkState) {
-        let online = state.is_online();
-        if online && !self.online {
-            self.tasks.back_online(self.now());
-        }
-        self.online = online;
     }
 }
 

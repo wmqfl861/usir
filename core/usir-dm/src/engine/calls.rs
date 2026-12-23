@@ -32,13 +32,15 @@ impl Core {
                 }
                 self.answers.push(Answer::Unit(reply, result));
             }
-            Command::CheckPeer(id, reply) => {
+            Command::Open(id, reply) => {
                 let peer = self.chat(&id).map(|chat| chat.peer.clone());
                 let result = peer.map(|peer| self.check_again(&peer));
                 // Nothing says when an account that is too many has left.
                 self.refresh(&id).await;
+                self.show_chat(&id);
                 self.answers.push(Answer::Unit(reply, result));
             }
+            Command::Close(id) => self.hide_chat(&id),
             Command::Send {
                 chat,
                 content,

@@ -361,7 +361,7 @@ impl Run {
             }
             Op::CheckPeer(i, index) => {
                 if let Some(chat) = self.pick(i, index) {
-                    self.call(i, async move |engine| engine.check_peer(&chat.id).await);
+                    self.call(i, async move |engine| engine.open(&chat.id).await.map(drop));
                 }
             }
             Op::Send(i, index) => {

@@ -439,6 +439,20 @@ impl Delivery {
         Some(ack_content(&self.chat.room_id, &ack))
     }
 
+    /// Whether a message waits for a path: none was open, or the server
+    /// dropped it before the peer got it. One that the server is about to
+    /// take does not count.
+    pub fn has_waiting(&self) -> bool {
+        self.state.outgoing.iter().any(|message| is_waiting(message.slot))
+    }
+
+    /// Whether a message waits that only the peer can help on: the server
+    /// may not have it, or dropped it.
+    pub fn waits_for_peer(&self) -> bool {
+        let mut slots = self.state.outgoing.iter().map(|message| message.slot);
+        slots.any(|slot| slot == Slot::NotReceived || (slot == Slot::Pending && !self.server_allowed))
+    }
+
     /// When [`Delivery::check_retention`] next finds something.
     pub fn next_expiry(&self) -> Option<Timestamp> {
         let on_server = self.state.outgoing.iter().filter(|m| m.slot == Slot::OnServer);
@@ -961,6 +975,10 @@ fn millis(now: Timestamp) -> u64 {
 
 fn timestamp(millis: u64) -> Timestamp {
     Timestamp::from_millis(i64::try_from(millis).unwrap_or(i64::MAX))
+}
+
+fn is_waiting(slot: Slot) -> bool {
+    matches!(slot, Slot::Pending | Slot::NotReceived)
 }
 
 fn status_of(message: &Outgoing) -> OutgoingStatus {

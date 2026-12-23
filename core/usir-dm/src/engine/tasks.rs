@@ -47,6 +47,10 @@ pub(super) enum Task {
     SendReceipt(ConversationId),
     /// Tell the peer of a chat this side's delivery settings.
     SendPolicy(ConversationId),
+    /// Ask the peer's phone to say when its app opens.
+    SendWatch(ConversationId),
+    /// Tell the peer's phone, which asked for it, that this app is open.
+    SendOnline(ConversationId),
     /// Get a message of the peer again that was no use when it came.
     Fetch(ConversationId, EventId),
 }
