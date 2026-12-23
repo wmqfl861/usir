@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not for main: may the token of a workflow make a tag and a draft
+# release for a commit whose workflow files are not those of main? It deletes both.
+name: try-release-rights
+on:
+  push:
+    branches: ["claude/wp0-try-release-rights-*"]
+permissions: {}
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh --version
+          tip=$(git rev-parse origin/main)
+          old=$(git rev-parse origin/main~60)
+          git diff --stat "$old" "$tip" -- .github/workflows | tail -2
+          echo hello >file.txt
+          for name in tip old; do
+            tag=try-$name-$GITHUB_RUN_ID
+            if gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="${!name}" --jq .object.sha; then
+              echo "== $name: a tag can be made"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+            else
+              echo "== $name: no tag"
+            fi
+            if gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "${!name}" --title try --notes "a try" --prerelease --draft file.txt; then
+              echo "== $name: a draft can be made"
+              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,targetCommitish,assets --jq '{tagName, isDraft, isPrerelease, targetCommitish, assets: [.assets[].name]}'
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+            else
+              echo "== $name: no draft"
+            fi
+          done
+          gh api "repos/$GITHUB_REPOSITORY/tags" --jq '[.[].name]'
+          gh release list --repo "$GITHUB_REPOSITORY"
