@@ -108,7 +108,7 @@ diagnose() {
     docker exec "$machine" sh -c '
       cd /opt/usir 2>/dev/null || exit 0
       docker compose ps
-      docker compose logs --no-color --no-log-prefix --tail 30 synapse ingress turn' >&2 || true
+      docker compose logs --no-color --no-log-prefix --tail 30 synapse ingress port443 turn' >&2 || true
   done
 }
 
@@ -256,10 +256,10 @@ run_install() {
 
 # ---- Outside ----------------------------------------------------------------------
 
-# outside STEP: a step of two_servers.py. What the steps pass on, access tokens
-# included, stays in $work.
+# outside STEP [ADDRESS]: a step of two_servers.py. What the steps pass on, access
+# tokens included, stays in $work.
 outside() {
-  docker run --rm -i --label "$name=outside" --network "$name" \
+  docker run --rm -i --label "$name=outside" --network "$name" --ip "${2:-44.128.7.21}" \
     -e PYTHONDONTWRITEBYTECODE=1 -v "$here:/e2e:ro" -v "$work/root.crt:/root.crt:ro" \
     -v "$work/out:/out:ro" --entrypoint python "$synapse_image" \
     /e2e/two_servers.py "$1" --ca /root.crt "$hs1" "$hs2" \
@@ -333,6 +333,7 @@ say "都装好了，自检全部通过"
 
 say "从外面用这两台服务器"
 outside first
+outside other 44.128.7.22
 check_again m1 m2
 
 say "把 $hs2 搬到第三台全新的机器：备份，旧机器不在了，在新机器上从备份恢复"

@@ -20,7 +20,8 @@ that a failure shows where it happens:
 - ``versions`` and ``server_info``: two HTTPS requests on that connection, the Matrix
   client API and the module's;
 - ``stun_udp`` and ``stun_tcp``: an address request (STUN binding) to the relay, which
-  needs no account;
+  needs no account, and ``stun_tcp_443`` the same on the port of the web, which more
+  networks let out (not with ``--relay``);
 
 With ``--register``, the round starts by registering a new key identity the way the
 app does (a puzzle, a signed challenge, a token login; ``--invite`` when the server
@@ -31,7 +32,7 @@ PyNaCl (``pip install pynacl``; in mainland China a mirror such as
 one of ``--token`` (the access token of a test account), is then used for
 
 - ``turn_<transport>``: a relay allocation over every address the server hands out
-  (UDP, TCP, and TLS on 443 when the server has it), with the module's credentials;
+  (UDP and TCP on 3478, TCP on 443), with the module's credentials;
 - ``message``: a message sent to a room of the test account, until it comes back in a
   sync on another connection;
 - with ``--long-poll``, ``long_poll``: a sync that waits 25 s for new events on an
@@ -312,21 +313,30 @@ class StunLink:
             data += chunk
         return data
 
+    def receive(self) -> Message:
+        if self.transport == "udp":
+            return decode(self.sock.recv(65535))
+        header = self._read(20)
+        return decode(header + self._read(struct.unpack("!H", header[2:4])[0]))
+
     def exchange(self, data: bytes) -> Message:
         if self.transport != "udp":
             self.sock.sendall(data)
-            header = self._read(20)
-            return decode(header + self._read(struct.unpack("!H", header[2:4])[0]))
+            return self.receive()
         for _ in range(3):
             self.sock.send(data)
             try:
-                return decode(self.sock.recv(65535))
+                return self.receive()
             except TimeoutError:
                 continue
         raise TimeoutError("no answer over UDP")
 
     def close(self) -> None:
         self.sock.close()
+
+
+#: The steps that ask the relay for an address: over what, and where.
+Relays = dict[str, tuple[str, tuple[str, int]]]
 
 
 def stun_binding(transport: str, address: tuple[str, int]) -> None:
@@ -498,9 +508,9 @@ def http_steps(record: Recorder, round_: int, target: Target) -> None:
             conn.close()
 
 
-def relay_steps(record: Recorder, round_: int, relay: tuple[str, int]) -> None:
-    for transport in ("udp", "tcp"):
-        timed(record, round_, f"stun_{transport}", lambda t=transport: stun_binding(t, relay))
+def relay_steps(record: Recorder, round_: int, relays: Relays) -> None:
+    for step, (transport, address) in relays.items():
+        timed(record, round_, step, lambda t=transport, a=address: stun_binding(t, a))
 
 
 def register_step(record: Recorder, round_: int, target: Target, invite: str | None) -> str | None:
@@ -632,12 +642,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         tls_context(args.ca),
     )
     relay = parse_hostport(args.relay, 3478) if args.relay else (url.hostname, 3478)
+    relays: Relays = {"stun_udp": ("udp", relay), "stun_tcp": ("tcp", relay)}
+    if not args.relay:
+        relays["stun_tcp_443"] = ("tcp", (url.hostname, 443))
     record = Recorder(args.out, args.label)
     account = Account(args.token) if args.token else None
     for round_ in range(1, args.rounds + 1):
         started = time.monotonic()
         http_steps(record, round_, target)
-        relay_steps(record, round_, relay)
+        relay_steps(record, round_, relays)
         if args.register:
             try:
                 token = register_step(record, round_, target, args.invite)
@@ -682,6 +695,7 @@ STEP_ORDER = (
     "server_info",
     "stun_udp",
     "stun_tcp",
+    "stun_tcp_443",
     "register",
     "relay_credentials",
     "turn_",
