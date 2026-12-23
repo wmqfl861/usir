@@ -685,9 +685,10 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
 /// not know the room's creation yet; the engine sets the rule with the room's
 /// next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
+    let space = view.community.space_id.clone();
     let rule = match view.join_mode {
         Some(JoinMode::Open) => KeyRule::Unencrypted,
-        _ => KeyRule::Community,
+        _ => KeyRule::Community { space },
     };
     rooms(view)
         .iter()

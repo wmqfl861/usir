@@ -61,7 +61,7 @@ async fn known_creation(
 
 /// A member of a room can prove from its ID who created it, and with which
 /// content, once a sync brought the whole event. What comes with an invite
-/// does not prove it.
+/// does not prove it. A room is a channel only from then on.
 pub async fn the_ids_of_rooms_prove_their_creation(harness: &dyn MatrixHarness) {
     let operator = harness.new_account().await;
     let owner = harness.new_account().await;
@@ -90,17 +90,24 @@ pub async fn the_ids_of_rooms_prove_their_creation(harness: &dyn MatrixHarness) 
     let creators = [operator.user_id.clone(), owner.user_id.clone()];
     assert_eq!(creation.creators(), creators.into());
 
+    let as_channel = async || {
+        let set = bob.matrix.set_key_rule(&room, its_own_space(&room)).await;
+        set.map_err(|refused| refused.kind)
+    };
     sync_until(harness, &bob, "the invite", |item| invited(item, &room)).await;
     let invited = bob.matrix.room_creation(&room).await;
     assert_eq!(invited, Ok(None), "an invite comes without the time");
+    assert_eq!(as_channel().await, Err(ErrorKind::NotFound));
     bob.matrix.join(&room).await.expect("join");
     let joined = bob.matrix.room_creation(&room).await;
     assert_eq!(joined, Ok(None), "until the next sync");
     let creator = bob.matrix.room_creator(&room).await;
     assert_eq!(creator, Ok(None), "nor does it say so any more");
+    assert_eq!(as_channel().await, Err(ErrorKind::NotFound));
     assert_eq!(known_creation(harness, &bob, &room).await, Ok(expected));
     let creator = bob.matrix.room_creator(&room).await;
     assert_eq!(creator, Ok(Some(operator.user_id.clone())));
+    assert_eq!(as_channel().await, Ok(()));
 
     assert_eq!(owner.matrix.room_creation(&room).await, Ok(None), "not in the room");
     let unknown = RoomId::new("!AAAAns9kMFq1CoeDP0BylFn_9eF0BArZor7qWoFGUuM");

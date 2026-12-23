@@ -35,9 +35,16 @@ fn channel(world: &mut World, service: &Arc<FakeMatrixClient>, members: &[&Phone
 }
 
 /// What the community module of the app does with the channels it knows.
-fn use_as_channel(world: &mut World, phone: &Phone, room: &RoomId) {
+/// The room stands for the space of its community as well.
+fn use_as_channel(world: &mut World, phone: &Phone, room: &RoomId) -> KeyRule {
     let (client, room) = (phone.client(), room.clone());
-    world.call(async move { client.set_key_rule(&room, KeyRule::Community).await.unwrap() });
+    let rule = KeyRule::Community { space: room.clone() };
+    let set = rule.clone();
+    world.call(async move {
+        client.sync_once(Duration::ZERO).await.unwrap();
+        client.set_key_rule(&room, set).await.unwrap();
+    });
+    rule
 }
 
 fn membership(world: &mut World, phone: &Phone, room: &RoomId) -> Option<Membership> {
@@ -69,7 +76,7 @@ fn a_channel_of_a_community_is_no_direct_chat() {
         channel(&mut world, &service, &[&bob]),
     );
     let shared = channel(&mut world, &service, &[&bob, &carol]);
-    use_as_channel(&mut world, &bob, &used);
+    let rule = use_as_channel(&mut world, &bob, &used);
 
     // Alice did not create the channels. The account that did may be the
     // server's own.
@@ -87,7 +94,7 @@ fn a_channel_of_a_community_is_no_direct_chat() {
         assert_eq!(world.kept(&bob, ""), Vec::<String>::new());
         assert_eq!(membership(&mut world, &bob, room), Some(Membership::Join));
     }
-    assert_eq!(bob.client().key_rule(&used), Some(KeyRule::Community));
+    assert_eq!(bob.client().key_rule(&used), Some(rule));
     assert_eq!(bob.client().key_rule(&new), None);
     assert_eq!(bob.client().key_rule(&shared), None);
 }
@@ -138,26 +145,20 @@ fn a_new_chat_takes_no_room_that_was_there_before() {
 #[test]
 fn a_chat_stays_when_the_server_says_its_room_is_a_channel() {
     let mut world = World::new();
-    let (alice, mut bob, mut carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
-    let active = world.chat(&alice, &bob);
-    let incoming = world.request(&alice, &carol);
+    let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
     // The key rules are gone when the app starts, and the community module
-    // is first to set one.
-    for (phone, chat) in [(&mut bob, &active), (&mut carol, &incoming)] {
-        world.close(phone);
-        use_as_channel(&mut world, phone, &room_of(chat));
-        world.open(phone);
-    }
+    // is first to set one. It cannot do that for a room that the account is
+    // only invited to.
+    world.close(&mut bob);
+    use_as_channel(&mut world, &bob, &room_of(&chat));
+    world.open(&mut bob);
     let direct = Some(KeyRule::Direct {
         peer: alice.user.clone(),
         master_key: world.master_key(&alice.user),
     });
-    assert_eq!(bob.state(&active), Some(ChatState::Active));
-    assert_eq!(bob.client().key_rule(&room_of(&active)), direct);
-    assert_eq!(carol.state(&incoming), Some(ChatState::Incoming));
-    world.accept(&carol, &incoming).unwrap();
-    assert_eq!(carol.state(&incoming), Some(ChatState::Active));
-    assert_eq!(carol.client().key_rule(&room_of(&incoming)), direct);
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    assert_eq!(bob.client().key_rule(&room_of(&chat)), direct);
 }
 
 #[test]

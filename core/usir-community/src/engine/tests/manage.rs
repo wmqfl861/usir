@@ -670,7 +670,7 @@ async fn the_owner_who_asks_for_approval_writes_nothing_readable_from_then_on() 
     // The server took the change and shows nothing of it: the device goes
     // by what it wrote, also after a restart.
     assert!(owner.shown_encrypted(&c));
-    assert_eq!(owner.rules(&c), ENCRYPTED);
+    assert_eq!(owner.rules(&c), c.encrypted_rules());
     let restarted = owner.restart(&c).await;
     c.show_settings(settings("open")).await;
     restarted.engine.start().await.unwrap();

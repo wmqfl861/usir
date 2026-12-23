@@ -27,9 +27,10 @@
 //!   phone was off comes with the next sync. Announcements and group files
 //!   wait for an admin.
 //! - It sets [`KeyRule::Community`] on every channel the member is in, after
-//!   each start and each join, so that the service account never gets a
-//!   room key, and passes the rule's alerts on for the user. The channels
-//!   of an open community get [`KeyRule::Unencrypted`].
+//!   each start and each join, so that only the members of the space get
+//!   room keys, and never the service account, and passes the rule's alerts
+//!   on for the user. The channels of an open community get
+//!   [`KeyRule::Unencrypted`].
 //! - When the member joins a room it does not know, on another device for
 //!   example, it checks whether the room is a community's space and follows
 //!   it if so. It does the same when the account is invited to one, or
@@ -1763,6 +1764,7 @@ impl Engine {
         let room = match alert {
             KeyRuleAlert::CreatorDevice { room_id, .. }
             | KeyRuleAlert::ExtraMember { room_id, .. }
+            | KeyRuleAlert::OutsideCommunity { room_id, .. }
             | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
         };
         let inner = self.lock();
@@ -2137,23 +2139,27 @@ impl Engine {
     /// server ever showed one as encrypted; there is no rule while this
     /// device does not know who created the channel. While the settings
     /// cannot be read, the channel counts as encrypted; so does one that
-    /// several communities have or had, unless all of them are open.
+    /// several communities have or had, unless all of them are open. Its
+    /// messages are for the members of one of these communities: of an
+    /// encrypted one before an open one, then of one that is known to have
+    /// created it.
     async fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
-        let open = {
+        let (space, open) = {
             let inner = self.lock();
-            let mut of = inner.followed.values().filter(|f| f.has_channel(room)).peekable();
-            of.peek()?;
-            of.all(|f| f.space.unencrypted())
+            let of = inner.followed.iter().filter(|(_, f)| f.has_channel(room));
+            let by = |(_, f): &(&RoomId, &Followed)| (f.space.unencrypted(), !f.space.confirmed.contains(room));
+            let (space, f) = of.min_by_key(by)?;
+            (space.clone(), f.space.unencrypted())
         };
         if !open {
-            return Some(KeyRule::Community);
+            return Some(KeyRule::Community { space });
         }
         self.matrix.room_creator(room).await.ok()??;
         let encryption = self.matrix.state(room, "m.room.encryption", "").await.ok()?;
         Some(if encryption.is_none() {
             KeyRule::Unencrypted
         } else {
-            KeyRule::Community
+            KeyRule::Community { space }
         })
     }
 

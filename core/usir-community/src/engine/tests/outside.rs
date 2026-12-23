@@ -383,7 +383,7 @@ async fn an_application_shows_on_every_device() {
     for device in [&tablet, &phone] {
         device.settle().await;
         assert_eq!(device.state(&c), Some(CommunityState::Member));
-        assert_eq!(device.rules(&c), ENCRYPTED);
+        assert_eq!(device.rules(&c), c.encrypted_rules());
     }
 }
 
@@ -772,7 +772,7 @@ async fn a_new_phone_knows_when_the_user_joined_the_channels() {
                 phone.engine.handle(&SyncItem::Timeline(renamed)).await.unwrap();
             }
         }
-        assert_eq!(phone.rules(&c), ENCRYPTED);
+        assert_eq!(phone.rules(&c), c.encrypted_rules());
         for (key, kind) in [("general", "chat"), ("files", "files"), ("talk", "chat")] {
             let since = HistoryAccess::SinceJoined {
                 joined_at,
