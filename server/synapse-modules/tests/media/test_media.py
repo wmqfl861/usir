@@ -727,6 +727,29 @@ def test_chat_and_dm_files_expire_with_their_messages(community: Community, tmp_
     assert gone == {"chat", "dm"}
 
 
+def test_the_files_of_a_channel_go_when_the_channel_is_deleted(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    for name, key in (("chat", "general"), ("group", "files")):
+        media_id = c.reserve(BOB)
+        claim = c.declare(BOB, media_id, 10, channel_key=key)["claim_id"]
+        upload(c.server, BOB, media_id, 10, tmp_path)
+        c.confirm(BOB, claim, c.rooms[key], c.send_file(BOB, c.rooms[key], media_id))
+        if name == "chat":
+            chat_file = media_id
+    # This server's last member leaves the channel: Synapse forgets its state, not the room.
+    general = c.server.api.room(c.rooms["general"])
+    state, general.state = general.state, {}
+    assert run(c.server).expired == 0
+    general.state = state
+    resolve(c.server.module.ctx.api._hs.get_pagination_handler().purge_room(general.room_id, True))
+    assert run(c.server).expired == 1
+    assert claim_of(c.server, chat_file) is None
+    assert (HS1, chat_file) not in c.server.api.media
+    assert usage(c, BOB) == (10, 10)
+
+
 def test_system_files_go_after_their_days(community: Community, tmp_path: Path) -> None:
     c = community
     upload(c.server, BOB, "s1", 50, tmp_path)

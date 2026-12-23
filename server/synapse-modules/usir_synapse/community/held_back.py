@@ -25,11 +25,10 @@ def install(api: Any) -> None:
     hs = getattr(api, "_hs", None)
     if hs is None:
         return  # a test double of ModuleApi
-    notifier = hs.get_notifier()
-    settled = hs.get_datastores().main.get_room_max_token
+    notifier, store = hs.get_notifier(), hs.get_datastores().main
 
     def announce() -> None:
         if notifier.pending_new_room_events:
-            notifier._notify_pending_new_room_events(settled())
+            notifier._notify_pending_new_room_events(store.get_room_max_token())
 
     notifier.add_replication_callback(announce)

@@ -251,7 +251,7 @@ def test_a_channel_that_fills_gives_way_to_a_removal() -> None:
 @pytest.mark.parametrize("ends", ["channel", "community"])
 def test_nobody_is_let_into_what_is_gone(ends: str) -> None:
     server = start_server()
-    space_id, members = with_members(server, 12)
+    space_id, _ = with_members(server, 12)
     before = server.api.room(space_id).content(ev.CHANNELS)
 
     def end() -> None:
@@ -265,8 +265,9 @@ def test_nobody_is_let_into_what_is_gone(ends: str) -> None:
     joined = at_join(server, 3, end)
     server.settle()
     assert len(joined) == 3
-    games = next(room for _, _, room, change in server.api.membership_calls[::-1])
-    assert all(server.api.room(games).membership(user) != "join" for user in members)
+    calls = server.api.membership_calls
+    games = next(room for _, _, room, change in calls[::-1] if change == "join")
+    assert server.api.room(games).members() == {SERVICE, *joined}
 
 
 def test_people_get_in_where_something_else_happens_all_the_time(

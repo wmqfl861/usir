@@ -36,6 +36,7 @@ HS3 = "hs3.usir.test"
 ANN = f"@ann:{HS1}"
 CAT = f"@cat:{HS2}"
 DISSOLVED = "org.usir.community.dissolved"
+STATUS = "org.usir.community.status"
 
 
 def start(server_name: str = HS1, **tunables: Any) -> Server:
@@ -454,6 +455,64 @@ def test_a_copy_that_could_not_be_deleted_is_tried_again() -> None:
     assert (stats.deleted, stats.failed) == (2, 1)
     assert len(later(hs2, 0)) == 1
     assert set(hs2.api.rooms) == {space}
+
+
+def listed(hs2: Server, rooms: dict[RoomKind, str], *left_out: str) -> None:
+    """The community's server tells hs2 which channels the community has."""
+    space = rooms[RoomKind.SPACE]
+    creator, content = hs2.api.room(space).creator, hs2.api.room(space).content(STATUS)
+    channels = {key: room for key, room in content["channels"].items() if room not in left_out}
+    arrive(hs2, space, creator, STATUS, {**content, "channels": channels})
+
+
+def test_a_copy_of_a_removed_channel_goes_with_everyone_in_it() -> None:
+    _, hs2, rooms = copied_community(**REAL_DAYS)
+    chat = rooms[RoomKind.CHAT]
+    assert later(hs2, 0) == []
+    listed(hs2, rooms, chat)
+    # It may be a new one that the list does not name yet.
+    assert later(hs2, 0) == []
+    assert later(hs2, 9 * MINUTE) == []
+    assert later(hs2, MINUTE) == [chat]
+    assert set(hs2.api.rooms) == {*rooms.values()} - {chat}
+    assert hs2.admin.shut_down == []  # nobody is taken out of it first
+    assert chat not in resolve(retention(hs2).store.copies())
+    assert later(hs2, 60 * MINUTE) == []
+
+
+def test_a_channel_that_is_listed_again_in_time_stays() -> None:
+    _, hs2, rooms = copied_community(**REAL_DAYS)
+    chat = rooms[RoomKind.CHAT]
+    full = hs2.api.room(rooms[RoomKind.SPACE]).content(STATUS)
+    listed(hs2, rooms, chat)
+    assert later(hs2, 0) == []
+    creator = hs2.api.room(chat).creator
+    arrive(hs2, rooms[RoomKind.SPACE], creator, STATUS, full)
+    assert later(hs2, 60 * MINUTE) == []
+    listed(hs2, rooms, chat)
+    assert later(hs2, 0) == []  # counted from now
+    assert later(hs2, 10 * MINUTE) == [chat]
+
+
+@pytest.mark.parametrize("doubt", ["the space is gone", "no list", "another creator", "not a list"])
+def test_a_copy_stays_where_nothing_reliable_says_that_the_channel_is_gone(doubt: str) -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space, chat = rooms[RoomKind.SPACE], rooms[RoomKind.CHAT]
+    creator = hs2.api.room(space).creator
+    if doubt == "the space is gone":  # nobody here is in it any more: Synapse forgets its state
+        listed(hs2, rooms, chat)
+        removed_by_the_community(hs1, hs2, [space])
+    elif doubt == "no list":
+        arrive(hs2, space, creator, STATUS, {"v": 1, "channels": {}})
+    elif doubt == "not a list":
+        arrive(hs2, space, creator, STATUS, {"v": 1, "channels": [chat]})
+    else:  # any server can create a room that says it is a channel of the community
+        hs2.api.rooms[chat].state[("m.room.create", "")].sender = f"@mallory:{HS3}"
+        hs2.api.stored_events["$" + chat[1:]].sender = f"@mallory:{HS3}"
+        hs2.api.rooms[chat].state[("org.usir.channel", "")].sender = f"@mallory:{HS3}"
+        listed(hs2, rooms, chat)
+    for _ in range(3):
+        assert later(hs2, 60 * MINUTE) == []
 
 
 def test_this_servers_own_communities_are_never_deleted_as_copies() -> None:

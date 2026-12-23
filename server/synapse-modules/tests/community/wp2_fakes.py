@@ -457,6 +457,8 @@ class FakeHomeServer:
         # Nor does an invitation go through Synapse's requests here, see
         # ``RoomServer.signature``.
         self.transport = SimpleNamespace(send_invite_v2=None)
+        # Events are announced as they come here (``community.held_back``).
+        self.notifier = SimpleNamespace(add_replication_callback=lambda announce: None)
 
     def is_mine(self, user: Any) -> bool:
         return self._server.is_mine(user.to_string())
@@ -496,6 +498,9 @@ class FakeHomeServer:
 
     def get_federation_transport_client(self) -> SimpleNamespace:
         return self.transport
+
+    def get_notifier(self) -> SimpleNamespace:
+        return self.notifier
 
     def get_profile_handler(self) -> SimpleNamespace:
         return SimpleNamespace()

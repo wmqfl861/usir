@@ -14,6 +14,9 @@ For each room listed by ``GET /_synapse/admin/v1/rooms``:
   finds the marker and the removal there. Users who are still in the space an hour later,
   because this server missed that they were removed, are taken out of it (``DELETE
   /_synapse/admin/v2/rooms`` without purge).
+- A channel that another server's community lists no more, by what the space says while a
+  user of this server is in it: deleted the same way, once a later round still finds it
+  unlisted. A new channel can be here before the list that names it.
 - A space, of a dissolved community or of another server's that its last user here has
   left or was removed from: nothing. It has no messages, and a purge would take the
   removal from under a phone that has not seen it yet.
@@ -38,7 +41,7 @@ type. Anything else is a fault of the module and logged with its traceback.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -60,6 +63,7 @@ PAGE = 500
 CREATE = "m.room.create"
 SPACE_TYPE = "m.space"
 DISSOLVED = "org.usir.community.dissolved"
+STATUS = "org.usir.community.status"
 #: A room whose purge or deletion takes this long counts as heavy in the round's log.
 HEAVY_MS = 1000
 #: Rooms handled at the same time.
@@ -133,6 +137,26 @@ async def creator_of(api: ModuleApi, room_id: str) -> str:
     return str(created.sender) if created is not None and created.type == CREATE else ""
 
 
+@dataclass(frozen=True)
+class _Listing:
+    """What the space of another server's community says about its channels."""
+
+    creator: str
+    rooms: frozenset[str]
+
+
+def listing_of(space: Mapping[tuple[str, str], Any]) -> _Listing | None:
+    """From the space's state here; None if that has no list, as when no user of this
+    server is in the space."""
+    create, status = space.get((CREATE, "")), space.get((STATUS, ""))
+    if create is None or status is None or status.sender != create.sender:
+        return None
+    channels = status.content.get("channels")
+    if not isinstance(channels, Mapping) or not channels:
+        return None
+    return _Listing(str(create.sender), frozenset(str(room) for room in channels.values()))
+
+
 @dataclass
 class _Round:
     """What one round knows besides its numbers."""
@@ -147,8 +171,10 @@ class _Round:
     full: bool
     #: When it began, from which every room is counted.
     began_ms: int
-    #: Spaces whose state the round already looked at for the marker.
-    looked: set[str] = field(default_factory=set)
+    #: What the spaces say whose state the round already looked at.
+    listings: dict[str, _Listing | None] = field(default_factory=dict)
+    #: Channels that their community does not list, and since when this server knows.
+    unlisted: dict[str, int] = field(default_factory=dict)
     #: Copies the round deleted.
     deleted: set[str] = field(default_factory=set)
     #: Rooms that are not purged by time.
@@ -230,6 +256,8 @@ class Purger:
         #: Space ID -> server of every community on another server that the last round
         #: found copies of, without the dissolved ones (``existence`` asks about them).
         self.communities: dict[str, str] = {}
+        #: ``_Round.unlisted`` of the last round.
+        self._unlisted: dict[str, int] = {}
 
     async def round(self, *, full: bool = True) -> RoundStats:
         stats = RoundStats()
@@ -269,6 +297,7 @@ class Purger:
         await make_deferred_yieldable(defer.gatherResults(lanes, consumeErrors=True))
         await self._tidy(listed, copies, dissolved, state)
         self.communities = state.communities
+        self._unlisted = state.unlisted
         stats.took_ms = self._clock_ms() - started
         return stats
 
@@ -327,6 +356,9 @@ class Purger:
                 # Whose community it is, its space says and nothing else: any server can
                 # create a room that claims to be a channel of it.
                 state.communities[space_id] = server_of(creator)
+            elif await self._removed(room_id, creator, space_id, state):
+                await self._delete_copy(room_id, stats, state)
+                return
         if keep is None or space_id == room_id or await self._is_space(room, room_id):
             stats.kept += 1
             state.kept.add(room_id)
@@ -353,15 +385,35 @@ class Purger:
         create = (await self._api.get_room_state(room_id, [(CREATE, "")])).get((CREATE, ""))
         return create is not None and create.content.get("type") == SPACE_TYPE
 
-    async def _dissolved_since(self, space_id: str, state: _Round) -> int | None:
-        """When this server learned that the community was dissolved; None: it was not."""
-        if space_id not in state.dissolved and space_id not in state.looked:
-            state.looked.add(space_id)
-            if (DISSOLVED, "") in await self._api.get_room_state(space_id, [(DISSOLVED, "")]):
+    async def _listing(self, space_id: str, state: _Round) -> _Listing | None:
+        """What the space says about its channels. Notes on the way that it is dissolved."""
+        if space_id not in state.listings:
+            space = await self._api.get_room_state(
+                space_id, [(CREATE, ""), (DISSOLVED, ""), (STATUS, "")]
+            )
+            if (DISSOLVED, "") in space and space_id not in state.dissolved:
                 now = self._clock_ms()
                 await self._store.add_dissolved(space_id, now)
                 state.dissolved[space_id] = now
+            state.listings[space_id] = listing_of(space)
+        return state.listings[space_id]
+
+    async def _dissolved_since(self, space_id: str, state: _Round) -> int | None:
+        """When this server learned that the community was dissolved; None: it was not."""
+        if space_id not in state.dissolved:
+            await self._listing(space_id, state)
         return state.dissolved.get(space_id)
+
+    async def _removed(self, room_id: str, creator: str, space_id: str, state: _Round) -> bool:
+        """Whether the community has done without this channel for a while. Any server can
+        create a room that claims to be a channel of it, and that is no reason to delete
+        the room: only one that the community's own server created counts."""
+        listing = await self._listing(space_id, state)
+        if listing is None or listing.creator != creator or room_id in listing.rooms:
+            return False
+        now = self._clock_ms()
+        since = state.unlisted[room_id] = self._unlisted.get(room_id, now)
+        return now - since >= self._dissolved().channels_ms
 
     async def _dissolved_copy(
         self, summary: RoomSummary, space_id: str, age_ms: int, stats: RoundStats, state: _Round
@@ -376,6 +428,9 @@ class Purger:
         if age_ms < (after.space_ms if room_id == space_id else after.channels_ms):
             stats.kept += 1
             return
+        await self._delete_copy(room_id, stats, state)
+
+    async def _delete_copy(self, room_id: str, stats: RoundStats, state: _Round) -> None:
         await self._delete_room(room_id)
         stats.deleted += 1
         state.deleted.add(room_id)
