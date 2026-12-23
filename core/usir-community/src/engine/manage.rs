@@ -478,7 +478,13 @@ impl Engine {
     /// community is encrypted, or dissolved.
     async fn remember(&self, space: &RoomId, change: &Change) -> Result<()> {
         let encrypted = matches!(change, Change::JoinMode(mode) if mode.encrypted());
-        let dissolved = (*change == Change::Dissolve).then(|| self.clock.now());
+        // When, as the event says that every other phone reads.
+        let dissolved = if *change == Change::Dissolve {
+            let written = self.content(space, events::DISSOLVED, "").await?;
+            written.and_then(|content| events::parse_dissolved(&Value::Object(content)))
+        } else {
+            None
+        };
         if !encrypted && dissolved.is_none() {
             return Ok(());
         }

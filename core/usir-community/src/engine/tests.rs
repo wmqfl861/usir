@@ -41,6 +41,7 @@ use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
+mod gone;
 mod identity;
 mod manage;
 mod outside;
@@ -397,6 +398,7 @@ struct Member {
 /// answers.
 struct Contacts {
     registered: std::sync::Mutex<BTreeMap<UserId, Registered>>,
+    blocked: std::sync::Mutex<BTreeSet<UserId>>,
     /// What the user confirms comes to them so.
     events: std::sync::Mutex<BoxStream<'static, IdentityEvent>>,
     /// They cannot be asked.
@@ -409,6 +411,7 @@ impl Contacts {
     fn new(identity: &FakeIdentity) -> Arc<Self> {
         Arc::new(Self {
             registered: std::sync::Mutex::default(),
+            blocked: std::sync::Mutex::default(),
             events: std::sync::Mutex::new(identity.subscribe()),
             broken: AtomicBool::new(false),
             stuck: AtomicBool::new(false),
@@ -420,6 +423,11 @@ impl Contacts {
     fn say(&self, user: &UserId, registered: Registered) {
         self.take_in();
         self.registered.lock().unwrap().insert(user.clone(), registered);
+    }
+
+    /// The user blocks `user`.
+    fn block(&self, user: &UserId) {
+        self.blocked.lock().unwrap().insert(user.clone());
     }
 
     fn take_in(&self) {
@@ -448,6 +456,13 @@ impl DirectContacts for Contacts {
         self.take_in();
         let registered = self.registered.lock().unwrap();
         Ok(registered.get(user).cloned().unwrap_or(Registered::Nothing))
+    }
+
+    async fn blocked(&self, user: &UserId) -> usir_types::Result<bool> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(UsirError::closed("the direct chats have ended"));
+        }
+        Ok(self.blocked.lock().unwrap().contains(user))
     }
 }
 
@@ -2912,7 +2927,7 @@ async fn an_unreachable_server_and_a_dissolved_community_show_in_the_view() {
         .await
         .unwrap();
     alice.settle().await;
-    assert_eq!(alice.view(&c).state, CommunityState::Dissolved { at });
+    assert_eq!(alice.view(&c).state, CommunityState::Dissolved { at: Some(at) });
     // The community is not read from Matrix any more, but stays listed.
     assert_eq!(alice.engine.communities().len(), 1);
 }
@@ -4131,7 +4146,7 @@ async fn bans_and_dissolutions_reach_the_applicant() {
     c.closed(&erin.id, "dissolved", "$gone", None);
     erin.settle().await;
     let view = erin.view(&c);
-    assert_eq!(view.state, CommunityState::Dissolved { at });
+    assert_eq!(view.state, CommunityState::Dissolved { at: Some(at) });
     assert_eq!(view.reason, None);
 }
 

@@ -10061,6 +10061,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityInviter dco_decode_box_autoadd_community_inviter(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_community_inviter(raw);
+  }
+
+  @protected
   CommunityRole dco_decode_box_autoadd_community_role(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_community_role(raw);
@@ -10575,6 +10581,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityBlock dco_decode_community_block(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CommunityBlock.values[raw as int];
+  }
+
+  @protected
   CommunityChange dco_decode_community_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -10673,6 +10685,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityInviter dco_decode_community_inviter(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CommunityInviter(
+      handle: dco_decode_String(arr[0]),
+      displayName: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
   CommunityListDiff dco_decode_community_list_diff(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -10766,7 +10790,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 7:
         return CommunityState_Banned(byOperator: dco_decode_bool(raw[1]));
       case 8:
-        return CommunityState_Dissolved(atMs: dco_decode_i_64(raw[1]));
+        return CommunityState_Blocked(
+          block: dco_decode_community_block(raw[1]),
+        );
+      case 9:
+        return CommunityState_Dissolved(
+          atMs: dco_decode_opt_box_autoadd_i_64(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -10776,27 +10806,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityView dco_decode_community_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 20)
+      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
     return CommunityView(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
       name: dco_decode_String(arr[2]),
       avatar: dco_decode_opt_String(arr[3]),
       description: dco_decode_opt_String(arr[4]),
-      state: dco_decode_community_state(arr[5]),
-      sinceMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
-      reason: dco_decode_opt_String(arr[7]),
-      role: dco_decode_community_role(arr[8]),
-      nickname: dco_decode_opt_String(arr[9]),
-      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[10]),
-      settings: dco_decode_opt_box_autoadd_community_settings(arr[11]),
-      channels: dco_decode_list_channel_view(arr[12]),
-      unread: dco_decode_u_32(arr[13]),
-      mute: dco_decode_opt_box_autoadd_mute_state(arr[14]),
-      actions: dco_decode_list_community_action(arr[15]),
-      applications: dco_decode_u_32(arr[16]),
-      hints: dco_decode_list_community_hint(arr[17]),
+      link: dco_decode_opt_String(arr[5]),
+      state: dco_decode_community_state(arr[6]),
+      invitedBy: dco_decode_opt_box_autoadd_community_inviter(arr[7]),
+      sinceMs: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      reason: dco_decode_opt_String(arr[9]),
+      role: dco_decode_community_role(arr[10]),
+      nickname: dco_decode_opt_String(arr[11]),
+      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[12]),
+      settings: dco_decode_opt_box_autoadd_community_settings(arr[13]),
+      channels: dco_decode_list_channel_view(arr[14]),
+      unread: dco_decode_u_32(arr[15]),
+      mute: dco_decode_opt_box_autoadd_mute_state(arr[16]),
+      actions: dco_decode_list_community_action(arr[17]),
+      applications: dco_decode_u_32(arr[18]),
+      hints: dco_decode_list_community_hint(arr[19]),
     );
   }
 
@@ -12069,6 +12101,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_chat_request(raw);
+  }
+
+  @protected
+  CommunityInviter? dco_decode_opt_box_autoadd_community_inviter(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_community_inviter(raw);
   }
 
   @protected
@@ -14270,6 +14308,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityInviter sse_decode_box_autoadd_community_inviter(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_community_inviter(deserializer));
+  }
+
+  @protected
   CommunityRole sse_decode_box_autoadd_community_role(
     SseDeserializer deserializer,
   ) {
@@ -14868,6 +14914,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityBlock sse_decode_community_block(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CommunityBlock.values[inner];
+  }
+
+  @protected
   CommunityChange sse_decode_community_change(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -14987,6 +15040,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityInviter sse_decode_community_inviter(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_handle = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_opt_String(deserializer);
+    return CommunityInviter(handle: var_handle, displayName: var_displayName);
+  }
+
+  @protected
   CommunityListDiff sse_decode_community_list_diff(
     SseDeserializer deserializer,
   ) {
@@ -15098,7 +15159,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_byOperator = sse_decode_bool(deserializer);
         return CommunityState_Banned(byOperator: var_byOperator);
       case 8:
-        var var_atMs = sse_decode_i_64(deserializer);
+        var var_block = sse_decode_community_block(deserializer);
+        return CommunityState_Blocked(block: var_block);
+      case 9:
+        var var_atMs = sse_decode_opt_box_autoadd_i_64(deserializer);
         return CommunityState_Dissolved(atMs: var_atMs);
       default:
         throw UnimplementedError('');
@@ -15113,7 +15177,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
+    var var_link = sse_decode_opt_String(deserializer);
     var var_state = sse_decode_community_state(deserializer);
+    var var_invitedBy = sse_decode_opt_box_autoadd_community_inviter(
+      deserializer,
+    );
     var var_sinceMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_reason = sse_decode_opt_String(deserializer);
     var var_role = sse_decode_community_role(deserializer);
@@ -15134,7 +15202,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       avatar: var_avatar,
       description: var_description,
+      link: var_link,
       state: var_state,
+      invitedBy: var_invitedBy,
       sinceMs: var_sinceMs,
       reason: var_reason,
       role: var_role,
@@ -16822,6 +16892,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_chat_request(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CommunityInviter? sse_decode_opt_box_autoadd_community_inviter(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_community_inviter(deserializer));
     } else {
       return null;
     }
@@ -19493,6 +19576,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_community_inviter(
+    CommunityInviter self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_community_inviter(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_community_role(
     CommunityRole self,
     SseSerializer serializer,
@@ -20098,6 +20190,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_community_block(
+    CommunityBlock self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_community_change(
     CommunityChange self,
     SseSerializer serializer,
@@ -20212,6 +20313,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_community_inviter(
+    CommunityInviter self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.handle, serializer);
+    sse_encode_opt_String(self.displayName, serializer);
+  }
+
+  @protected
   void sse_encode_community_list_diff(
     CommunityListDiff self,
     SseSerializer serializer,
@@ -20303,9 +20414,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CommunityState_Banned(byOperator: final byOperator):
         sse_encode_i_32(7, serializer);
         sse_encode_bool(byOperator, serializer);
-      case CommunityState_Dissolved(atMs: final atMs):
+      case CommunityState_Blocked(block: final block):
         sse_encode_i_32(8, serializer);
-        sse_encode_i_64(atMs, serializer);
+        sse_encode_community_block(block, serializer);
+      case CommunityState_Dissolved(atMs: final atMs):
+        sse_encode_i_32(9, serializer);
+        sse_encode_opt_box_autoadd_i_64(atMs, serializer);
     }
   }
 
@@ -20317,7 +20431,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_opt_String(self.description, serializer);
+    sse_encode_opt_String(self.link, serializer);
     sse_encode_community_state(self.state, serializer);
+    sse_encode_opt_box_autoadd_community_inviter(self.invitedBy, serializer);
     sse_encode_opt_box_autoadd_i_64(self.sinceMs, serializer);
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_community_role(self.role, serializer);
@@ -21757,6 +21873,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_chat_request(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_inviter(
+    CommunityInviter? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_community_inviter(self, serializer);
     }
   }
 
@@ -23334,6 +23463,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// fails: without communities, or without an account on this device,
   /// the list is empty. The stream ends only when the core library
   /// closes; nothing comes after the end, and the list stays as it is.
+  ///
+  /// What a function below changes, the list gives before that function
+  /// returns: a community just created, joined or applied to is there.
   Stream<List<CommunityListDiff>> communityList() => RustLib.instance.api
       .crateApiCommunitiesCommunitiesApiCommunityList(that: this);
 

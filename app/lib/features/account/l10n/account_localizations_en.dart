@@ -545,4 +545,149 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String accountErrorReauthOtherThan(String service, String email) {
     return 'That isn’t the $service account that this account logs in with. Log in there as $email.';
   }
+
+  @override
+  String get accountNoticeLoggedOut =>
+      'You are logged out and can only read here';
+
+  @override
+  String get accountNoticeLogInAgain => 'Log in again to send and get messages';
+
+  @override
+  String get accountNoticeDeviceGone =>
+      'This phone is no longer logged in and can only be read';
+
+  @override
+  String get accountNoticeDeleted =>
+      'The account is deleted. You can only read what is here';
+
+  @override
+  String get accountNoticeSuspended =>
+      'The account is suspended. It gets messages, but cannot send';
+
+  @override
+  String get accountNoticeTakeoverEnded =>
+      'The last login was not finished. You can only read here';
+
+  @override
+  String get accountNoNetwork => 'No network. Messages are waiting for it';
+
+  @override
+  String get accountServerSilent => 'Your server does not answer. Trying again';
+
+  @override
+  String get accountConnecting => 'Connecting to your server';
+
+  @override
+  String get accountLogInAgain => 'Log in again';
+
+  @override
+  String get accountLoggedOutHeading => 'You are logged out';
+
+  @override
+  String get accountLoggedOutText =>
+      'Your messages are still on this phone, but only to read. Log in again to go on sending and getting them.';
+
+  @override
+  String get accountLogInAgainHeading => 'Log in once more';
+
+  @override
+  String get accountLogInAgainText =>
+      'The operator of your server has made every phone log in again, or what this phone was logged in with is damaged. Your messages are all here and go on once you have logged in. Do not delete the app: that would delete them.';
+
+  @override
+  String get accountDeviceGoneHeading => 'This phone is no longer logged in';
+
+  @override
+  String get accountDeviceGoneText =>
+      'Most likely you logged in on another phone: an account is used on one phone at a time. Or somebody removed this phone, replaced the key, or deleted the account. The messages on this phone are still here to read.';
+
+  @override
+  String get accountDeviceGoneNotYou => 'Was none of that you?';
+
+  @override
+  String accountDeviceGoneNotYouText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'They have your 12 words or your key file, so replace the key afterwards.',
+      'other': 'Afterwards change the password of your mailbox, Google or Apple account. If you log in with codes, set a login passphrase as well.',
+    });
+    return 'Then somebody is in your account. Log in again here right away, which logs that phone out. $_temp0';
+  }
+
+  @override
+  String get accountDeletedHeading => 'The account is deleted';
+
+  @override
+  String get accountDeletedText =>
+      'Nobody can log in to this account or register it again. The messages that stayed on this phone are only there to read. If you do not want them any more, or to use another account, delete this one from the phone.';
+
+  @override
+  String get accountSuspendedHeading => 'The account is suspended';
+
+  @override
+  String get accountSuspendedText =>
+      'The operator of your server has suspended this account. It still gets messages, but it cannot send any or join communities. Logging in again does not help.';
+
+  @override
+  String get accountAppeal => 'You can appeal';
+
+  @override
+  String get accountAppealOfficial =>
+      'You have 30 days from the time it was suspended, and the account is not closed before that. Appeals go by email. The address and the possible reasons are on our website.';
+
+  @override
+  String get accountAppealOwn =>
+      'We do not run this server, so ask its operator. There are usually 30 days to appeal from the time the account was suspended.';
+
+  @override
+  String get accountAppealKeep =>
+      'Do not delete the account yourself meanwhile: an appeal cannot bring a deleted account back.';
+
+  @override
+  String get accountAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get accountTakeoverEndedHeading => 'The last login was not finished';
+
+  @override
+  String get accountTakeoverEndedText =>
+      'The account is still on the other phone, and nothing has changed there. This happens when the app was closed for too long, or the login was stopped on the other phone. The messages on this phone are still here to read.';
+
+  @override
+  String get accountLogInAgainMethod => 'How this account logs in';
+
+  @override
+  String get accountLogInAgainCode => 'Log in again sends a code there.';
+
+  @override
+  String get accountLogInAgainStoredKey =>
+      'The key is still on this phone, so you do not need the 12 words.';
+
+  @override
+  String get accountLogInAgainBackup =>
+      'It takes your 12 words, the key file, or a backup file of this account.';
+
+  @override
+  String get accountLogInWithBackup => 'Log in with the 12 words or a key file';
+
+  @override
+  String get accountErrorGone =>
+      'The server no longer has your account, so you cannot log in to it again. The messages on this phone are as they were, and you can still read them.';
+
+  @override
+  String accountErrorNotSameAccount(String service) {
+    return 'That was not the same $service account as before, or the account it belonged to was deleted. Nothing has changed on this phone.';
+  }
+
+  @override
+  String accountErrorWayClosed(String method) {
+    String _temp0 = intl.Intl.selectLogic(method, {
+      'email': 'an email address',
+      'phone': 'a phone number',
+      'google': 'a Google account',
+      'apple': 'an Apple account',
+      'other': 'this',
+    });
+    return 'This server no longer lets anyone log in with $_temp0, and your account has no other way. Ask the operator of the server.';
+  }
 }

@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+@TestOn('linux')
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/account_banner.dart';
+import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/shell/connection_watch.dart';
+
+import '../../support/page_goldens.dart';
+import '../../support/taps.dart';
+import 'pages.dart';
+
+final _connection = key('banner.connection');
+
+Widget _page() => const UsirPage(
+  title: '标题 Title',
+  banner: AccountBanner(),
+  children: [NoticeCard(text: '页面 Page')],
+);
+
+void main() {
+  setUpGoldens();
+
+  for (final (name, connection) in [
+    ('banner_no_network', Connection.noNetwork),
+    ('banner_server_silent', Connection.serverUnreachable),
+    ('banner_connecting', Connection.connecting),
+  ]) {
+    pageGolden(
+      name,
+      core: () =>
+          MockUsirApp(phone: MockPhone.regular())
+            ..connectionNow.value = connection,
+      page: _page,
+      act: (tester) => tester.pump(ConnectionWatch.patience),
+    );
+  }
+
+  Future<MockUsirApp> start(WidgetTester tester) async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    await startApp(tester, core);
+    await tapOn(tester, key('tab.me'));
+    expect(_connection, findsNothing);
+    return core;
+  }
+
+  /// Tells the app that the connection is [now].
+  Future<void> become(
+    WidgetTester tester,
+    MockUsirApp core,
+    Connection now,
+  ) async {
+    core.connectionNow.value = now;
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('says nothing about a gap that is over at once', (tester) async {
+    final core = await start(tester);
+    for (var i = 0; i < 3; i++) {
+      await become(tester, core, Connection.connecting);
+      await tester.pump(ConnectionWatch.patience ~/ 2);
+      expect(_connection, findsNothing);
+      await become(tester, core, Connection.connected);
+      await tester.pump(ConnectionWatch.patience);
+      expect(_connection, findsNothing);
+    }
+  });
+
+  testWidgets('says what a longer gap comes from, until it is over', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    await become(tester, core, Connection.connecting);
+    await tester.pump(ConnectionWatch.patience ~/ 2);
+    // It is one gap, whatever comes in the way.
+    await become(tester, core, Connection.noNetwork);
+    expect(_connection, findsNothing);
+    await tester.pump(ConnectionWatch.patience ~/ 2);
+    expect(find.text('没有网络，连上以后自动收发消息'), findsOneWidget);
+
+    await become(tester, core, Connection.connecting);
+    expect(find.text('正在连接服务器'), findsOneWidget);
+    await become(tester, core, Connection.serverUnreachable);
+    expect(find.text('连不上你的服务器，正在重试'), findsOneWidget);
+
+    // A page that opens now says it from the start.
+    await tapOn(tester, key('me.privacy'));
+    expect(find.byType(PrivacyPage), findsOneWidget);
+    expect(_connection, findsOneWidget);
+    await goBack(tester);
+
+    await become(tester, core, Connection.connected);
+    expect(_connection, findsNothing);
+  });
+
+  testWidgets('says nothing where nobody waits for messages', (tester) async {
+    final core = await start(tester);
+    await become(tester, core, Connection.idle);
+    await tester.pump(ConnectionWatch.patience);
+    expect(_connection, findsNothing);
+  });
+
+  testWidgets('says first that the account can only be read', (tester) async {
+    final core = await start(tester);
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    core.phone.endSession(SessionReason.accountSuspended);
+    await settle(tester);
+    expect(key('banner.readOnly'), findsOneWidget);
+    expect(_connection, findsNothing);
+  });
+}

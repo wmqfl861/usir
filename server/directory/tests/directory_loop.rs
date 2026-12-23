@@ -259,7 +259,14 @@ async fn only_usir_servers_are_listed() {
         .expect("pending");
     assert_eq!(entry.status.as_str(), "pending");
     assert_eq!(entry.last_error.as_deref(), Some("status_503"));
+    // Nor is one that is asked too often: that says nothing about what it runs.
     hs2.set_down(false);
+    hs2.set_version(Some(Answer::Status(429)));
+    dir.advance(10 * 60 * 1000).await;
+    let entry = dir.store.entry(HS2, &d.id).await.expect("entry");
+    let entry = entry.expect("still pending");
+    assert_eq!(entry.last_error.as_deref(), Some("status_429"));
+    hs2.set_version(None);
     dir.advance(10 * 60 * 1000).await;
     assert_eq!(dir.status(HS2, &d.id).await.as_deref(), Some("listed"));
     dir.finish().await;
@@ -330,6 +337,65 @@ async fn daily_recheck_404_and_seven_days_unreachable() {
 
 /// PostgreSQL has no U+0000. A card with one is refused, like anything that is not a
 /// card: written, it would fail, and the community would be pulled again without end.
+/// After a day without the directory, all communities of a server are due at once. A
+/// large server has more than it answers in one go, and they all get through anyway:
+/// what it turns away is not asked for again and again.
+#[tokio::test]
+async fn a_server_that_is_asked_too_often_is_asked_more_slowly() {
+    const PLACES: usize = 3;
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let config = format!("[recheck]\nconcurrency = {PLACES}\n");
+    let dir = TestDirectory::with_homeservers(&[&hs1, &hs2], &config).await;
+    let many: Vec<Space> = (0..20).map(|n| space(HS1, 300 + n)).collect();
+    let other = space(HS2, 340);
+    hs2.list(&other, card(&other, "别处", "", "music", &["别处"], 1));
+    assert_eq!(dir.submit(HS2, &other.id).await.0, 202);
+    for s in &many {
+        hs1.list(s, card(s, "社群", "", "music", &["民谣"], 1));
+        assert_eq!(dir.submit(HS1, &s.id).await.0, 202);
+    }
+
+    let pulled = async || {
+        let mut pulled = 0;
+        for s in &many {
+            let entry = dir.store.entry(HS1, &s.id).await.expect("entry");
+            let entry = entry.expect("exists");
+            assert_eq!(entry.status.as_str(), "listed");
+            pulled += usize::from(entry.last_ok_ts >= Some(START_MS + DAY_MS));
+        }
+        pulled
+    };
+    hs1.allow(5);
+    dir.advance(DAY_MS).await;
+    assert_eq!(pulled().await, 5);
+    let turned_away = hs1.turned_away();
+    assert!((1..=PLACES).contains(&turned_away), "{turned_away}");
+    // It holds up no other server.
+    let entry = dir.store.entry(HS2, &other.id).await.expect("entry");
+    let entry = entry.expect("exists");
+    assert_eq!(entry.last_ok_ts, Some(START_MS + DAY_MS));
+
+    // From then on one every two seconds, half of what the server takes.
+    for n in 6..=many.len() - turned_away {
+        hs1.allow(1);
+        dir.advance(2_000).await;
+        assert_eq!(pulled().await, n);
+    }
+    assert_eq!(hs1.turned_away(), turned_away, "none was turned away again");
+
+    // Those that were are tried again after an hour, like after any failure.
+    hs1.allow(turned_away);
+    dir.advance(HOUR_MS).await;
+    assert_eq!(pulled().await, many.len());
+    assert_eq!(hs1.turned_away(), turned_away);
+    for s in &many {
+        let entry = dir.store.entry(HS1, &s.id).await.expect("entry");
+        assert_eq!(entry.expect("exists").unreachable_since_ts, None);
+    }
+    dir.finish().await;
+}
+
 #[tokio::test]
 async fn cards_the_database_cannot_keep_are_refused() {
     let hs1 = FakeHomeserver::start(HS1).await;

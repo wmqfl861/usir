@@ -133,7 +133,7 @@ class _AddressPageState extends State<AddressPage> {
               keyboardType: _isPhone
                   ? TextInputType.phone
                   : TextInputType.emailAddress,
-              textInputAction: draft.server.inviteCodeRequired
+              textInputAction: draft.asksForInviteCode
                   ? TextInputAction.next
                   : TextInputAction.done,
               decoration: InputDecoration(
@@ -143,12 +143,12 @@ class _AddressPageState extends State<AddressPage> {
               ),
               onChanged: (_) => _send.clear(),
               onSubmitted: (_) {
-                if (canGo && !draft.server.inviteCodeRequired) _go();
+                if (canGo && !draft.asksForInviteCode) _go();
               },
             ),
             if (_isPhone && _address.text.trimLeft().startsWith(_mainlandChina))
               NoticeCard(text: texts.accountPhoneRealName),
-            if (draft.server.inviteCodeRequired)
+            if (draft.asksForInviteCode)
               InviteCodeField(
                 draft: draft,
                 enabled: !_send.running,

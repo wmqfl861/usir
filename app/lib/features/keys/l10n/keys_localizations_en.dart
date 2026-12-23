@@ -372,4 +372,8 @@ class KeysLocalizationsEn extends KeysLocalizations {
   @override
   String get keysCheckWallet =>
       'Only enter words that this app gave you. Those of a cryptocurrency wallet look the same: never enter them here.';
+
+  @override
+  String get keysErrorOtherAccount =>
+      'This backup is of another account. The phone still has the messages of the one before, so log in with the backup of that one.';
 }

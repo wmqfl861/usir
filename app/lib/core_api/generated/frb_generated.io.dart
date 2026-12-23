@@ -771,6 +771,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
 
   @protected
+  CommunityInviter dco_decode_box_autoadd_community_inviter(dynamic raw);
+
+  @protected
   CommunityRole dco_decode_box_autoadd_community_role(dynamic raw);
 
   @protected
@@ -969,10 +972,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityAction dco_decode_community_action(dynamic raw);
 
   @protected
+  CommunityBlock dco_decode_community_block(dynamic raw);
+
+  @protected
   CommunityChange dco_decode_community_change(dynamic raw);
 
   @protected
   CommunityHint dco_decode_community_hint(dynamic raw);
+
+  @protected
+  CommunityInviter dco_decode_community_inviter(dynamic raw);
 
   @protected
   CommunityListDiff dco_decode_community_list_diff(dynamic raw);
@@ -1357,6 +1366,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  CommunityInviter? dco_decode_opt_box_autoadd_community_inviter(dynamic raw);
 
   @protected
   CommunityRole? dco_decode_opt_box_autoadd_community_role(dynamic raw);
@@ -2254,6 +2266,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CommunityInviter sse_decode_box_autoadd_community_inviter(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CommunityRole sse_decode_box_autoadd_community_role(
     SseDeserializer deserializer,
   );
@@ -2502,10 +2519,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityAction sse_decode_community_action(SseDeserializer deserializer);
 
   @protected
+  CommunityBlock sse_decode_community_block(SseDeserializer deserializer);
+
+  @protected
   CommunityChange sse_decode_community_change(SseDeserializer deserializer);
 
   @protected
   CommunityHint sse_decode_community_hint(SseDeserializer deserializer);
+
+  @protected
+  CommunityInviter sse_decode_community_inviter(SseDeserializer deserializer);
 
   @protected
   CommunityListDiff sse_decode_community_list_diff(
@@ -2956,6 +2979,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? sse_decode_opt_box_autoadd_chat_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunityInviter? sse_decode_opt_box_autoadd_community_inviter(
     SseDeserializer deserializer,
   );
 
@@ -4041,6 +4069,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_community_inviter(
+    CommunityInviter self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_community_role(
     CommunityRole self,
     SseSerializer serializer,
@@ -4371,6 +4405,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_community_block(
+    CommunityBlock self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_community_change(
     CommunityChange self,
     SseSerializer serializer,
@@ -4378,6 +4418,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_community_hint(CommunityHint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_community_inviter(
+    CommunityInviter self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_community_list_diff(
@@ -4957,6 +5003,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_chat_request(
     ChatRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_inviter(
+    CommunityInviter? self,
     SseSerializer serializer,
   );
 

@@ -890,6 +890,228 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'刚才登录的不是这个账号用的 {service} 账号，请用 {email} 登录。'**
   String accountErrorReauthOtherThan(String service, String email);
+
+  /// Banner on every tab: the user logged out here and kept the messages
+  ///
+  /// In zh, this message translates to:
+  /// **'你退出了登录，现在只能看'**
+  String get accountNoticeLoggedOut;
+
+  /// Banner on every tab: the user has to log in once more
+  ///
+  /// In zh, this message translates to:
+  /// **'要重新登录，才能收发消息'**
+  String get accountNoticeLogInAgain;
+
+  /// Banner on every tab: the server does not know this phone any more
+  ///
+  /// In zh, this message translates to:
+  /// **'账号不在这台手机上登录了，现在只能看'**
+  String get accountNoticeDeviceGone;
+
+  /// Banner on every tab: the account was deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经注销，留下的记录只能看'**
+  String get accountNoticeDeleted;
+
+  /// Banner on every tab: the operator suspended the account
+  ///
+  /// In zh, this message translates to:
+  /// **'账号被暂停了，只能收，不能发'**
+  String get accountNoticeSuspended;
+
+  /// Banner on every tab: the last login was not completed
+  ///
+  /// In zh, this message translates to:
+  /// **'上次登录没有做完，现在只能看'**
+  String get accountNoticeTakeoverEnded;
+
+  /// Banner on every tab: the phone has no network
+  ///
+  /// In zh, this message translates to:
+  /// **'没有网络，连上以后自动收发消息'**
+  String get accountNoNetwork;
+
+  /// Banner on every tab: the server does not answer, and the app keeps trying
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上你的服务器，正在重试'**
+  String get accountServerSilent;
+
+  /// Banner on every tab: connecting takes longer than usual
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接服务器'**
+  String get accountConnecting;
+
+  /// Button and row: logs in to the account that was on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'重新登录'**
+  String get accountLogInAgain;
+
+  /// Page about a phone where the user logged out and kept the messages
+  ///
+  /// In zh, this message translates to:
+  /// **'你退出了登录'**
+  String get accountLoggedOutHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录还在这台手机上，只能看。重新登录以后，就能接着收发消息。'**
+  String get accountLoggedOutText;
+
+  /// Page about a phone that has to log in once more
+  ///
+  /// In zh, this message translates to:
+  /// **'要重新登录一次'**
+  String get accountLogInAgainHeading;
+
+  /// The same in full: both possible reasons, and that nothing is lost
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了。聊天记录都还在，登录以后接着用。不要删掉 App：删了，记录就没有了。'**
+  String get accountLogInAgainText;
+
+  /// Page about a phone that the server does not know any more
+  ///
+  /// In zh, this message translates to:
+  /// **'账号不在这台手机上了'**
+  String get accountDeviceGoneHeading;
+
+  /// The same in full: all the possible reasons, the usual one first
+  ///
+  /// In zh, this message translates to:
+  /// **'多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。'**
+  String get accountDeviceGoneText;
+
+  /// Title of the note for somebody who did none of that
+  ///
+  /// In zh, this message translates to:
+  /// **'都不是你做的？'**
+  String get accountDeviceGoneNotYou;
+
+  /// What to do then; by the kind of account
+  ///
+  /// In zh, this message translates to:
+  /// **'那就有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  String accountDeviceGoneNotYouText(String kind);
+
+  /// Page about an account that was deleted
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经注销'**
+  String get accountDeletedHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。'**
+  String get accountDeletedText;
+
+  /// Page about an account that the operator suspended
+  ///
+  /// In zh, this message translates to:
+  /// **'账号被暂停了'**
+  String get accountSuspendedHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停了这个账号。它还能收到消息，但是不能发消息，也不能加入社群。重新登录没有用。'**
+  String get accountSuspendedText;
+
+  /// Title of the note about appealing against a suspension
+  ///
+  /// In zh, this message translates to:
+  /// **'可以申诉'**
+  String get accountAppeal;
+
+  /// How to appeal on the official server
+  ///
+  /// In zh, this message translates to:
+  /// **'从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。'**
+  String get accountAppealOfficial;
+
+  /// How to appeal on a self-hosted server
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。'**
+  String get accountAppealOwn;
+
+  /// What not to do meanwhile
+  ///
+  /// In zh, this message translates to:
+  /// **'这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。'**
+  String get accountAppealKeep;
+
+  /// Button: opens the page about suspensions and appeals on the website
+  ///
+  /// In zh, this message translates to:
+  /// **'看理由和申诉的办法'**
+  String get accountAppealHow;
+
+  /// Page about a phone with messages where the last login was not completed
+  ///
+  /// In zh, this message translates to:
+  /// **'上次登录没有做完'**
+  String get accountTakeoverEndedHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'账号还在另一台手机上，那边一切照旧。App 关得太久，或者那台手机停掉了这次登录，就会这样。这台手机上的聊天记录还在，只能看。'**
+  String get accountTakeoverEndedText;
+
+  /// Title of the section with the way the account logs in
+  ///
+  /// In zh, this message translates to:
+  /// **'登录方式'**
+  String get accountLogInAgainMethod;
+
+  /// Below the address: what the button does
+  ///
+  /// In zh, this message translates to:
+  /// **'点“重新登录”，验证码就发到这里。'**
+  String get accountLogInAgainCode;
+
+  /// Below the way of a key identity whose key is still here
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥还在这台手机上，不用输入 12 个词。'**
+  String get accountLogInAgainStoredKey;
+
+  /// Below the way of a key identity whose key has left the phone
+  ///
+  /// In zh, this message translates to:
+  /// **'要用 12 个词、密钥文件，或者这个账号的备份文件。'**
+  String get accountLogInAgainBackup;
+
+  /// Button: the key on this phone is no good, log in with the backup of it
+  ///
+  /// In zh, this message translates to:
+  /// **'用 12 个词或者密钥文件登录'**
+  String get accountLogInWithBackup;
+
+  /// Logging in again: the server has no such account any more
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上已经没有原来的账号了，不能再登录。手机上的聊天记录没有动，还能看。'**
+  String get accountErrorGone;
+
+  /// Logging in again with Google or Apple: that was another account
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才登录的不是原来那个 {service} 账号，或者原来的账号已经注销了。手机上的内容没有变。'**
+  String accountErrorNotSameAccount(String service);
+
+  /// Logging in again: the server does not take this way of logging in any more, and the account has no other
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} other{这样}}登录，这个账号又没有别的登录方式。请联系服务器的运营者。'**
+  String accountErrorWayClosed(String method);
 }
 
 class _AccountLocalizationsDelegate
