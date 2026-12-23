@@ -3,7 +3,7 @@
 # An experiment of the integration on-call for #120, on its own branch only: is
 # a server installed and tested in a network namespace of the runner, also where
 # the platform holds TCP 443? Copies that get a runner with the port free stop at
-# once, but for the first one.
+# once.
 name: try-own-network
 
 on:
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@v6
       - name: who holds TCP 443
@@ -30,7 +30,7 @@ jobs:
           holder=$(sudo ss -Hltnp 'sport = :443' | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')
           echo "holder: ${holder:-nobody}"
           if [ -n "$holder" ]; then echo "::notice::TCP 443 is held by $holder"; fi
-          if [ -n "$holder" ] || [ "${{ matrix.copy }}" -le 1 ]; then echo "go=true" >>"$GITHUB_OUTPUT"; fi
+          if [ -n "$holder" ] || [ "${{ matrix.copy }}" -le 0 ]; then echo "go=true" >>"$GITHUB_OUTPUT"; fi
       # Where the platform's programs listen and what sends traffic to them. The
       # addresses are masked but for loopback and Docker's.
       - name: how the platform's programs are wired
@@ -45,6 +45,12 @@ jobs:
           echo "--- resolvers"
           resolvectl status | grep -iE 'dns|link|global' | mask
           sudo cat /etc/docker/daemon.json || true
+          echo "--- /etc/resolv.conf and /etc/hosts"
+          ls -l /etc/resolv.conf
+          grep -v '^#' /etc/resolv.conf | mask
+          grep -v '^#' /etc/hosts | mask
+          sudo systemctl show docker.service -p NRestarts -p ExecMainStartTimestamp -p StartLimitBurst -p StartLimitIntervalUSec
+          uptime -s
       - name: a network of its own for the server
         if: steps.port.outputs.go == 'true'
         run: |

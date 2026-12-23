@@ -59,10 +59,17 @@ sudo mv /etc/resolv.conf.usir /etc/resolv.conf
 # is. Not with systemd's NetworkNamespacePath=: that gives each unit its own view
 # of the mounts too, and containerd finds nothing where Docker mounted an image.
 for unit in containerd docker; do
-  start=$(systemctl cat "$unit.service" | sed -n 's/^ExecStart=//p')
+  start=$(systemctl cat "$unit.service" | sed -n 's/^ExecStart=\(.\)/\1/p' | tail -n 1)
   sudo mkdir -p "/etc/systemd/system/$unit.service.d"
-  printf '[Service]\nExecStart=\nExecStart=/usr/bin/nsenter --net=/run/netns/%s %s\n' "$NAME" "$start" |
-    sudo tee "/etc/systemd/system/$unit.service.d/usir.conf" >/dev/null
+  # The limit is on starts in a minute. On some runners the platform has started
+  # Docker twice by now, and ci-docker-mirror.sh will do it once more.
+  sudo tee "/etc/systemd/system/$unit.service.d/usir.conf" >/dev/null <<EOF
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+ExecStart=
+ExecStart=/usr/bin/nsenter --net=/run/netns/$NAME $start
+EOF
 done
 sudo systemctl daemon-reload
 sudo systemctl restart containerd docker
