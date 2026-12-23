@@ -664,8 +664,9 @@ pub struct KeyChallenge {
     pub valid_for: Duration,
 }
 
-/// A login with the key of a key identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A login with the key of a key identity. `Debug` hides what lets somebody
+/// in.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KeyLogin {
     /// The key: the first one of the identity for a new account, the one it
     /// has now for a login.
@@ -682,6 +683,19 @@ pub struct KeyLogin {
     pub answer: Option<ChallengeAnswer>,
     /// For a new account, on a server that asks for one.
     pub invite_code: Option<String>,
+}
+
+impl fmt::Debug for KeyLogin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyLogin")
+            .field("public_key", &self.public_key)
+            .field("user_id", &self.user_id)
+            .field("signature", &"<hidden>")
+            .field("login_only", &self.login_only)
+            .field("answer", &self.answer.is_some())
+            .field("invite_code", &self.invite_code.is_some())
+            .finish()
+    }
 }
 
 /// What a second verification is for (C3 `purpose`). Its credential counts
@@ -944,6 +958,17 @@ mod tests {
                     service: LoginService::Google,
                     id_token: secret.to_owned(),
                     server_nonce: [7; 32],
+                    answer: None,
+                    invite_code: Some(secret.to_owned()),
+                }
+            ),
+            format!(
+                "{:?}",
+                KeyLogin {
+                    public_key: IdentityPublicKey::new("key"),
+                    user_id: None,
+                    signature: json!({ "signature": secret }),
+                    login_only: false,
                     answer: None,
                     invite_code: Some(secret.to_owned()),
                 }

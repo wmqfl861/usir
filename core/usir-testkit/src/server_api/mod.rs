@@ -39,7 +39,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM};
+use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_USER_DEACTIVATED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
@@ -165,8 +165,6 @@ pub struct FakeServer {
 
 struct State {
     info: ServerInfo,
-    reachable: bool,
-    lose_next_answer: bool,
     deliveries_fail: bool,
     difficulty: u32,
     challenges: HashMap<String, OpenChallenge>,
@@ -269,7 +267,7 @@ fn invalid_param() -> UsirError {
 }
 
 fn deactivated() -> UsirError {
-    answer(403, "M_USER_DEACTIVATED", json!({}))
+    answer(403, M_USER_DEACTIVATED, json!({}))
 }
 
 /// `N` bytes made up from `n`, which no other number gives.
@@ -345,8 +343,6 @@ impl FakeServer {
             matrix: matrix.clone(),
             state: Arc::new(Mutex::new(State {
                 info,
-                reachable: true,
-                lose_next_answer: false,
                 deliveries_fail: false,
                 difficulty: 2,
                 challenges: HashMap::new(),
@@ -393,15 +389,17 @@ impl FakeServer {
         change(&mut self.lock().info);
     }
 
-    /// Test control: whether requests reach the server.
+    /// Test control: whether requests reach the server: those of this
+    /// interface, and those with which a device logs in and out and asks for
+    /// the list of the devices.
     pub fn set_reachable(&self, reachable: bool) {
-        self.lock().reachable = reachable;
+        self.matrix.set_reachable(reachable);
     }
 
-    /// Test control: the server does what the next request asks for, and its
-    /// answer is lost.
+    /// Test control: the server does what the next of these requests asks
+    /// for, and its answer is lost.
     pub fn lose_next_answer(&self) {
-        self.lock().lose_next_answer = true;
+        self.matrix.lose_next_answer();
     }
 
     /// Test control: whether mails and text messages do not go out.
@@ -449,6 +447,13 @@ impl FakeServer {
             .accounts
             .insert(user.clone(), Account::new(Owner::Keys(keys.to_vec())));
         user
+    }
+
+    /// Test control: lets the owner of `user` in, as at the end of a login:
+    /// for tests that are not about how somebody logs in. Makes the account
+    /// when it is not there.
+    pub fn let_in(&self, user: &UserId) -> LoginResult {
+        self.api(None).log_in(user, false)
     }
 
     /// Test control: `user` owns `count` communities, which keep the account
@@ -677,17 +682,13 @@ pub struct FakeServerApi {
 impl FakeServerApi {
     /// Has the server do `work`, as far as the network lets it.
     fn request<T>(&self, work: impl FnOnce(&mut State, Timestamp) -> Result<T>) -> Result<T> {
-        let mut state = self.server.lock();
-        if !state.reachable {
-            return Err(UsirError::network("the server cannot be reached"));
-        }
         let now = self.server.matrix.clock().now();
-        let result = work(&mut state, now);
-        if std::mem::take(&mut state.lose_next_answer) {
-            return Err(UsirError::network("the answer was lost"));
-        }
+        let answer = self
+            .server
+            .matrix
+            .over_network(|| Ok(work(&mut self.server.lock(), now)))?;
         *self.time.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
-        result
+        answer
     }
 
     /// The same for what needs a login, whose account and device `work`

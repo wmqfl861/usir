@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use flutter_rust_bridge::frb;
 use usir_measure::connection::Server;
-use usir_types::{SecretStore, UsirError};
+use usir_types::UsirError;
 
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
@@ -139,7 +139,7 @@ impl DiagnosticsApi {
 
     /// Where the measurement of the archive stands.
     pub async fn archive_measurement(&self) -> Result<ArchiveMeasurement, UsirError> {
-        Ok(self.core.measurements.state(&self.made_up()?))
+        Ok(self.core.measurements.state(&self.made_up()))
     }
 
     /// Fills an archive with `messages` made-up messages and takes in some
@@ -149,7 +149,7 @@ impl DiagnosticsApi {
     /// `USIR_ARCHIVE_STORAGE_FULL` when the phone has too little space. After an
     /// error or a cancel nothing is left.
     pub async fn fill_archive(&self, messages: u32) -> Result<MeasurementTask, UsirError> {
-        self.core.measurements.fill(self.made_up()?, messages)
+        self.core.measurements.fill(self.made_up(), messages)
     }
 
     /// The second half: opens the archive as an app that has just started, and
@@ -158,23 +158,15 @@ impl DiagnosticsApi {
     /// (`Conflict`) when the archive was filled since the app started, and with
     /// `USIR_CLIENT_NOT_FOUND` when there is none.
     pub async fn measure_archive(&self) -> Result<MeasurementTask, UsirError> {
-        self.core.measurements.look(self.made_up()?)
+        self.core.measurements.look(self.made_up())
     }
 
     /// Deletes the archive of [`Self::fill_archive`] without measuring it.
     pub async fn discard_archive(&self) -> Result<(), UsirError> {
-        self.core.measurements.discard(&self.made_up()?).await
+        self.core.measurements.discard(&self.made_up()).await
     }
 
-    fn made_up(&self) -> Result<MadeUp, UsirError> {
-        Ok(MadeUp::new(Path::new(&self.core.host.data_dir), secret_store()?))
+    fn made_up(&self) -> MadeUp {
+        MadeUp::new(Path::new(&self.core.host.data_dir), self.core.secrets.clone())
     }
-}
-
-/// The phone's own. A computer has none yet.
-fn secret_store() -> Result<Arc<dyn SecretStore>, UsirError> {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    return Ok(usir_platform::secret_store());
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    Err(UsirError::unsupported("this device has no secret store"))
 }

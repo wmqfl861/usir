@@ -173,7 +173,9 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// calls this without it; else everything of the account is deleted
   /// from this phone, messages, keys and settings
   /// (`SessionPhase::SignedOut`). The key of a key identity leaves the
-  /// phone either way.
+  /// phone either way. Only while the messages cannot be opened
+  /// (`SessionPhase::ArchiveUnavailable`) does keeping them change
+  /// nothing: the key stays as well.
   ///
   /// The app says first what the user could lose: without the 12 words or
   /// the key file a key identity is gone, so it offers to check them now
