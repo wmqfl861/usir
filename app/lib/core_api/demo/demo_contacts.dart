@@ -3,6 +3,7 @@
 import '../generated/api/chats.dart';
 import '../generated/api/security.dart';
 import 'demo_chats.dart';
+import 'demo_communities.dart';
 import 'demo_people.dart';
 
 /// What the phone knows about who the people of the demo data are, by
@@ -25,6 +26,16 @@ Map<ContactRef, ContactIdentity> demoContacts() {
   }
   return contacts;
 }
+
+/// The accounts of the members of every community, whose lists show none.
+Map<ContactRef, String> demoMemberAccounts() => {
+  for (final community in DemoCommunity.values)
+    for (final person in DemoPerson.values)
+      ContactRef.member(
+        communityId: community.id,
+        memberId: demoHandle(person),
+      ): person.id,
+};
 
 ContactIdentity _identity(DemoPerson person) => switch (person) {
   DemoPerson.yuan => _known(person, verified: true),

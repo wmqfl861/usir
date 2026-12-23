@@ -51,7 +51,7 @@ class _Silent extends MockSecurityApi {
 Set<String> _remarks() => {
   for (final widget in keyStarting('contact.').evaluate())
     if ((widget.widget.key! as ValueKey<String>).value.split('.').last
-        case final name when !{'confirm', 'retry'}.contains(name))
+        case final name when !{'verify', 'confirm', 'retry'}.contains(name))
       name,
 };
 
@@ -183,6 +183,39 @@ void main() {
         key('contact.confirm'),
         identity.shown == null ? findsNothing : findsOneWidget,
         reason: '$remarks',
+      );
+    }
+  });
+
+  testWidgets('offers to verify in person where that tells more', (
+    tester,
+  ) async {
+    const fine = ContactIdentityState.fine();
+    const unproven = ContactIdentityState.unproven();
+    for (final (identity, offered) in [
+      (identityOf(fine), true),
+      (identityOf(fine, kind: AccountKind.keyIdentity), true),
+      (identityOf(fine, verified: true), false),
+      // Only our app has the code.
+      (identityOf(fine, kind: AccountKind.other), false),
+      (identityOf(wasReset), true),
+      (identityOf(wasReset, kind: AccountKind.other), false),
+      (identityOf(const ContactIdentityState.unconfirmed()), true),
+      (identityOf(unproven), true),
+      (identityOf(unproven, verified: true), false),
+      (identityOf(_warning(WarningReason.keyLeaked)), true),
+      (identityOf(_warning(WarningReason.notRight)), true),
+      // The app cannot read their proof.
+      (identityOf(_warning(WarningReason.updateNeeded)), false),
+      // Their phone has no code yet, or another one in a moment.
+      (identityOf(const ContactIdentityState.notSetUp()), false),
+      (identityOf(const ContactIdentityState.updating()), false),
+    ]) {
+      await pumpPage(tester, _core(identity), _page);
+      expect(
+        key('contact.verify'),
+        offered ? findsOneWidget : findsNothing,
+        reason: '${identity.state} of a ${identity.kind.name} account',
       );
     }
   });

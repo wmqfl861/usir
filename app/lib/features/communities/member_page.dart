@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/chats.dart';
 import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -13,6 +14,7 @@ import '../messages/chat_actions.dart';
 import '../messages/chat_texts.dart';
 import '../messages/compose_request_page.dart';
 import '../messages/l10n/messages_localizations.dart';
+import '../messages/verify_in_person_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
@@ -135,6 +137,29 @@ class _MemberPageState extends State<MemberPage> {
                       ),
                     ),
             ),
+          Section(
+            children: [
+              SectionRow(
+                key: const Key('member.verify'),
+                title: MessagesLocalizations.of(context).messagesVerify,
+                subtitle: MessagesLocalizations.of(context).messagesVerifyRow,
+                onTap: readOnly
+                    ? null
+                    : () => openPage<void>(
+                        context,
+                        VerifyInPersonPage(
+                          contact: ContactRef.member(
+                            communityId: widget.communityId,
+                            memberId: widget.memberId,
+                          ),
+                          name: member.displayName,
+                          userId: member.userId,
+                        ),
+                        modal: true,
+                      ),
+              ),
+            ],
+          ),
           _blocking(context, member.displayName, readOnly: readOnly),
         ],
       ],

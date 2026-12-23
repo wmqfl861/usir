@@ -25,13 +25,22 @@ import 'l10n/scan_localizations.dart';
 /// takes a break as well while a dialog or a sheet is on top of its page, and
 /// turns the camera off while another page covers it.
 class CodeScanner extends StatefulWidget {
-  const CodeScanner({super.key, required this.onCode, this.active = true});
+  const CodeScanner({
+    super.key,
+    required this.onCode,
+    this.active = true,
+    this.missingText,
+  });
 
   /// Gets the text of a code that the camera sees.
   final ValueChanged<String> onCode;
 
   /// Whether to look for codes.
   final bool active;
+
+  /// What to do on a phone without a camera, on a page where a link does not
+  /// do instead of the code.
+  final String? missingText;
 
   /// How long after a break, or after the code went out of the picture, the
   /// scanner gives the same text again: time enough to point the phone
@@ -215,10 +224,44 @@ class _CodeScannerState extends State<CodeScanner> {
       _ => PagePlaceholder(
         icon: Icons.no_photography_outlined,
         title: texts.scanMissingTitle,
-        text: texts.scanMissingText,
+        text: widget.missingText ?? texts.scanMissingText,
       ),
     };
   }
+}
+
+/// The body of a page that scans codes: the picture of the camera, and below
+/// it what the page has to say. Large texts scroll there instead of pushing
+/// out the picture.
+class ScannerBody extends StatelessWidget {
+  const ScannerBody({super.key, required this.scanner, required this.below});
+
+  /// The picture.
+  final CodeScanner scanner;
+
+  /// What to scan, and what else there is to do.
+  final Widget below;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, space) => Column(
+      children: [
+        Expanded(child: scanner),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: space.maxHeight / 2),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              Gaps.l,
+              Gaps.l,
+              Gaps.l,
+              Gaps.l + MediaQuery.paddingOf(context).bottom,
+            ),
+            child: below,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Where to hold the code: a square in the middle, and what is around it a
