@@ -295,7 +295,7 @@ type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
     Start(StartChat, Reply<ConversationId>),
-    /// Accept, and whether to turn on the chat's own "hide IP" first.
+    /// Accept, and whether to hide the address from the peer first.
     Accept(ConversationId, bool, Reply<()>),
     Decline(ConversationId, Reply<()>),
     Delete(ConversationId, Reply<()>),
