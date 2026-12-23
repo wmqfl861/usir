@@ -17,6 +17,7 @@ import 'package:usir_app/features/account/archive_unavailable_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
 import 'package:usir_app/features/account/new_account_page.dart';
 import 'package:usir_app/features/account/welcome_page.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/recovery/recovery_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -108,6 +109,20 @@ void main() {
     phone.signIn('@umockaccountaaaa:usir.test');
     await settle(tester);
     expect(find.byType(HomeTabs), findsOneWidget);
+  });
+
+  testWidgets('the way back in is on the same server', (tester) async {
+    final phone = MockPhone.regular();
+    final server = serverOfAccount(phone.session.value.userId!);
+    expect(server, isNot(official));
+    await startApp(tester, MockUsirApp(phone: phone));
+    phone.removeAccount();
+    await settle(tester);
+    expect(
+      find.descendant(of: key('welcome.server'), matching: find.text(server)),
+      findsOneWidget,
+    );
+    expect(key('welcome.email'), findsOneWidget);
   });
 
   testWidgets('an account that cannot be used keeps the tabs', (tester) async {
