@@ -38,8 +38,8 @@ use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
 use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
-    Action, Change, ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, Effect, Engine,
-    FileUploaders, HistoryAccess, JoinMode, Role, Waiting,
+    Action, Change, ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, DirectContacts, Effect,
+    Engine, FileUploaders, HistoryAccess, JoinMode, Registered, Role, Waiting,
 };
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::provider::DeviceIdentity;
@@ -391,6 +391,16 @@ impl MatrixGateway for CutOff {
     }
 }
 
+/// The accounts of these tests have no direct chats.
+struct NoChats;
+
+#[async_trait]
+impl DirectContacts for NoChats {
+    async fn registered(&self, _user: &UserId) -> usir_types::Result<Registered> {
+        Ok(Registered::Nothing)
+    }
+}
+
 /// One account's device: the real client, WP4's provider and the engine on
 /// it.
 struct Device {
@@ -438,6 +448,7 @@ impl Device {
         Engine::new(
             matrix,
             identity.clone(),
+            Arc::new(NoChats),
             stores.archive.clone(),
             clock.clone(),
             Arc::new(SeededRng::new(stores.seed)),
@@ -1032,29 +1043,31 @@ fn the_owner_and_the_admins_manage_a_community() {
         let roles = owner.matrix.state(&space, ROLES, "").await.expect("read the roles");
         assert_eq!(roles.expect("the roles")["admins"], json!([]));
 
-        // The end of the community, also for who comes back to the app later.
-        // Once the server has deleted the rooms, a phone that did not sync
-        // meanwhile hears of nothing: so both watch while it happens, and
-        // afterwards the server is asked, not the phone.
+        // The end of the community, also for a phone that is off until the
+        // server has taken everyone out: it keeps the space for days, with
+        // the marker and with how each member was taken out (#526).
         let dissolved = |v: &CommunityView| matches!(v.state, CommunityState::Dissolved { .. });
-        futures::join!(
-            owner.changes(&space, Change::Dissolve),
-            near.until(&space, "the end of the community", dissolved),
-        );
-        let owner = owner.restart().await;
-        owner.engine.start().await.expect("start from the archive");
+        // Asks the server, not the phone.
+        let is_out = async |device: &Device| match device.matrix.room_state(&space).await {
+            Ok(state) => !state.iter().any(|e| {
+                e.event_type == "m.room.member"
+                    && e.state_key.as_deref() == Some(device.id.as_str())
+                    && e.content["membership"] == "join"
+            }),
+            Err(error) => error.kind == ErrorKind::Forbidden,
+        };
+        owner.changes(&space, Change::Dissolve).await;
         owner
-            .until_true("the server to have taken it out", async || {
-                match owner.matrix.room_state(&space).await {
-                    Ok(state) => !state.iter().any(|e| {
-                        e.event_type == "m.room.member"
-                            && e.state_key.as_deref() == Some(owner.id.as_str())
-                            && e.content["membership"] == "join"
-                    }),
-                    Err(error) => error.kind == ErrorKind::Forbidden,
-                }
+            .until_true("the server to have taken everyone out", async || {
+                is_out(&owner).await && is_out(&near).await
             })
             .await;
+        assert_eq!(near.view(&space).state, CommunityState::Member);
+        near.until(&space, "the end of the community", dissolved).await;
+        // It stays so, also for who comes back to the app later.
+        let owner = owner.restart().await;
+        owner.engine.start().await.expect("start from the archive");
+        owner.step().await;
         assert!(dissolved(&owner.view(&space)), "{:#?}", owner.view(&space));
     });
 }
