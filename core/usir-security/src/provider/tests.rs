@@ -30,6 +30,7 @@ use crate::{own_chain, signing};
 mod migrating;
 mod moving;
 mod network;
+mod setting_up;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 

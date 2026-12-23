@@ -2204,8 +2204,10 @@ impl FakeMatrix {
     }
 
     /// Test control: the next upload of cross-signing keys that the server
-    /// takes from a device of `user` in a reset gets no answer: the call fails
-    /// with `Network`, while the account has the new identity.
+    /// takes from a device of `user` gets no answer: the call fails with
+    /// `Network`, while the account has the new identity. In a reset the
+    /// device does not take the private keys, in the first set-up it has them
+    /// and has not signed itself yet.
     pub fn lose_next_identity_answer(&self, user: &UserId) -> Result<()> {
         let mut server = self.lock();
         let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
@@ -3222,15 +3224,24 @@ impl CryptoGateway for FakeMatrixClient {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        if server.account(&me)?.identity.is_some() {
-            return Ok(());
+        let (master_key, is_new) = match server.master_key(&me) {
+            Some(master_key) => (master_key, false),
+            None => (MasterKey::new(format!("fakemasterkey{}", server.next())), true),
+        };
+        let account = server.accounts.get_mut(&me).ok_or_else(unknown_token)?;
+        if is_new {
+            account.show_identity(master_key.clone());
         }
-        let n = server.next();
-        let master_key = MasterKey::new(format!("fakemasterkey{n}"));
-        let account = server.accounts.get_mut(&me).expect("account exists");
-        account.show_identity(master_key.clone());
-        if let Some(device) = account.devices.get_mut(&device) {
-            device.hold_identity(master_key);
+        let is_lost = is_new && std::mem::take(&mut account.lose_next_identity_answer);
+        let uploader = account.devices.get_mut(&device).ok_or_else(unknown_token)?;
+        if is_new {
+            uploader.private_keys = Some(master_key.clone());
+        }
+        if is_lost {
+            return Err(UsirError::network("set up cross-signing: no answer"));
+        }
+        if uploader.private_keys.as_ref() == Some(&master_key) {
+            uploader.hold_identity(master_key);
         }
         Ok(())
     }

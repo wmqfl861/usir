@@ -22,9 +22,10 @@
 //! It runs nothing in the background: whoever runs the sync loop passes
 //! every [`SyncItem`] to [`DeviceIdentity::handle`].
 //!
-//! What goes into a backup besides the archive, and what comes from one, is
-//! in `provider/backup.rs`; how the account's two phones know each other face
-//! to face in `provider/migration.rs`.
+//! What this device does on its own after the login is in
+//! `provider/set_up.rs`; what goes into a backup besides the archive, and what
+//! comes from one, in `provider/backup.rs`; how the account's two phones know
+//! each other face to face in `provider/migration.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
 //! mnemonic, which need more steps from C2; the rotation notice; handing the
@@ -75,9 +76,11 @@ use crate::{b64, key_reauth};
 mod backup;
 mod migration;
 mod record_key;
+mod set_up;
 
 pub(crate) use backup::KeysTaken;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
+pub use set_up::SetUp;
 
 /// The profile field that holds an account's identity declaration.
 const DECLARATION_FIELD: &str = "org.usir.identity";
@@ -109,6 +112,8 @@ pub struct DeviceIdentity {
     checking: Mutex<HashMap<UserId, Arc<AsyncMutex<()>>>>,
     /// Held while the record key is read or changes.
     record_key: AsyncMutex<RecordKeyMemory>,
+    /// One at a time: [`Self::set_up`].
+    setting_up: AsyncMutex<()>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -140,6 +145,7 @@ impl DeviceIdentity {
             remembering: AsyncMutex::default(),
             checking: Mutex::default(),
             record_key: AsyncMutex::default(),
+            setting_up: AsyncMutex::default(),
             subscribers: Mutex::default(),
         }
     }
