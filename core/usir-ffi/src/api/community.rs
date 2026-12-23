@@ -14,8 +14,9 @@
 //! completing the channel invitations of the reconciler's waiting list,
 //! managing the community and the user's nickname in it; and each channel's
 //! conversation, with which the community shares its notifications. The
-//! community's picture, that of the user in it, files, pinned announcements
-//! and reports come later.
+//! group files and the pinned announcements are here so that the app can
+//! draw them. The community's picture, that of the user in it, and reports
+//! come later.
 //!
 //! The member list gives every member an opaque handle and shows account
 //! IDs only to the owner and admins, so that the list does not hand out
@@ -51,6 +52,25 @@
 //! The notices of [`crate::api::app::UsirApp`] about a community,
 //! `NoticeKind::JoinRequest` and `NoticeKind::Report`, have its
 //! `community_id` as their `subject_id`.
+//!
+//! # Group files and pinned announcements
+//!
+//! Both are messages in a channel of their own ([`ChannelKind::Files`] and
+//! [`ChannelKind::Announcement`]), which [`Community::group_files`] and
+//! [`Community::pinned_announcements`] pick out. Everything else goes
+//! through the conversation of that channel ([`Community::open_channel`]),
+//! by their message ID. Sending a file there uploads it
+//! (`NewContent::File`); the conversation brings a file to the phone, writes
+//! it out for another app, sends it on, and takes it back or deletes it,
+//! whatever [`MessageView::actions`] has. An announcement alerts everyone
+//! when it mentions them (`MentionTarget::Everyone`).
+//!
+//! When there is no room for a file, sending it ends in
+//! `SendState::Failed` with `USIR_MEDIA_QUOTA_EXCEEDED`. Its parameters say
+//! what is used up: `scope` is `community`, `member` (what one member may
+//! take in this community) or `account` (all files of the account), and
+//! `limit_bytes` is how much there is. `USIR_MEDIA_TOO_LARGE` is a file over
+//! the size that the server takes (`Conversation::file_route` tells before).
 //!
 //! Errors besides those of every module (`USIR_CLIENT_*`): `M_FORBIDDEN`
 //! (`Forbidden`) when the account may not do this in the community, by its
@@ -110,7 +130,7 @@ use std::sync::{Arc, Mutex};
 use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
-use crate::api::conversation::{Conversation, MuteState};
+use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
@@ -947,6 +967,102 @@ pub enum BannedListDiff {
     },
 }
 
+/// A change to the list of group files; see the rules of lists in
+/// `crate::api`. The latest file comes first.
+///
+/// An item is the message that brought the file: who sent it and when, the
+/// file's name and size and whether it is on this phone, how far it is if
+/// the user is uploading it, and what the user may do with it. A file that
+/// was taken back or deleted goes off the list.
+///
+/// The content is a file, an image or a voice message. It can also be one
+/// that this phone cannot read (`MessageContent::Unreadable`) or that nobody
+/// vouches for (`MessageContent::Unvouched`): the app shows a line that says
+/// so and offers nothing to open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupFileListDiff {
+    /// The whole list; the first batch is this alone.
+    Reset {
+        /// Every file, in order.
+        items: Vec<MessageView>,
+    },
+    /// `item` goes in at position `index`.
+    Insert {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The new file.
+        item: MessageView,
+    },
+    /// The item at position `index` becomes `item`.
+    Update {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The file as it is now.
+        item: MessageView,
+    },
+    /// The item at position `index` goes away.
+    Remove {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+    },
+}
+
+/// What the app shows of the group files besides the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupFilesState {
+    /// Whether all of them are in the list.
+    pub older: OlderFiles,
+    /// The file space of the community on the server of the user's account.
+    /// `None` until that server has said.
+    pub space: Option<FileSpace>,
+}
+
+/// Whether the list of group files goes back to the first one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OlderFiles {
+    /// It does.
+    Complete,
+    /// Older files are on their way. The core library fetches all there are
+    /// without being asked: after the user joined, and after the phone was
+    /// off for long.
+    Loading,
+    /// They did not come. The core library tries again once the phone is
+    /// online, and whenever the app listens to the list anew.
+    Failed {
+        /// Why.
+        error: UsirError,
+    },
+}
+
+/// The space that a community has for files on one server.
+///
+/// Each server counts what its own accounts upload: the group files, the
+/// files of announcements, and the images, voice messages and files of the
+/// chat channels until they expire. Members with an account on another
+/// server upload to that one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSpace {
+    /// How much is taken, in bytes.
+    pub used_bytes: u64,
+    /// How much there is, in bytes. The operator can lower it below what is
+    /// taken; then nothing goes in until enough was deleted.
+    pub limit_bytes: u64,
+}
+
+/// How much of a [`FileSpace`] the files of one member take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberFileUsage {
+    /// The member's handle, as in [`MemberEntry::handle`]; also of somebody
+    /// who is no longer in the community.
+    pub handle: String,
+    /// The account, which the owner and admins see.
+    pub user_id: String,
+    /// The nickname in this community, if this phone knows it.
+    pub display_name: Option<String>,
+    /// How much the files take, in bytes.
+    pub used_bytes: u64,
+}
+
 /// Where a batch of channel invitations stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InviteStop {
@@ -1224,6 +1340,61 @@ impl Community {
     pub fn banned(&self, sink: StreamSink<Vec<BannedListDiff>>) -> Result<(), UsirError> {
         let _ = sink;
         Ok(())
+    }
+
+    /// The group files: the whole list first, then every change. Never
+    /// fails. What is known of it besides the files is in
+    /// [`Self::group_files_state`].
+    pub fn group_files(&self, sink: StreamSink<Vec<GroupFileListDiff>>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// Whether the list of group files is complete, and how much space is
+    /// left for files: the current state first, then every change. Never
+    /// fails. After an upload or a deletion the space follows within
+    /// seconds.
+    pub fn group_files_state(&self, sink: StreamSink<GroupFilesState>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// How much space the files of each member take, the one with the most
+    /// first, without those who have none. Asked of the server of the user's
+    /// account, which knows the members with an account there and no others
+    /// ([`FileSpace`]); the app says so. For the owner and admins
+    /// ([`CommunityAction::ManageFiles`]); anyone else gets `M_FORBIDDEN`.
+    pub async fn file_usage(&self) -> Result<Vec<MemberFileUsage>, UsirError> {
+        Err(self.not_yet())
+    }
+
+    /// The pinned announcements, the one pinned last first: those there are
+    /// now, then all of them again after every change. Never fails. At most
+    /// 10. One that was taken back or deleted is not among them.
+    pub fn pinned_announcements(&self, sink: StreamSink<Vec<MessageView>>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
+    }
+
+    /// Pins an announcement for everyone in the community. Does nothing for
+    /// one that is pinned. The pinned ones have it once the call returns.
+    ///
+    /// For the owner and admins ([`CommunityAction::PostAnnouncement`]);
+    /// anyone else gets `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` for
+    /// a message that is not in the announcements channel (any more) or has
+    /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
+    /// (`Conflict`) when 10 are pinned: one of them has to go first.
+    pub async fn pin_announcement(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
+    }
+
+    /// Takes an announcement off the pinned ones, for everyone; the message
+    /// stays. Does nothing for one that is not pinned. For the owner and
+    /// admins, as [`Self::pin_announcement`].
+    pub async fn unpin_announcement(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(self.not_yet())
     }
 
     /// Turns the notifications of the community off or on. It is one setting

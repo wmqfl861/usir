@@ -170,11 +170,13 @@ use crate::view::{
 mod identity;
 mod manage;
 mod outside;
+mod pins;
 mod profile;
 
 use identity::identity_changed;
 pub use identity::{DirectContacts, Registered};
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
+pub use pins::MAX_PINNED;
 use profile::{Look, OwnProfile};
 
 /// The archive module of the engine's records. Each community has one keyed
@@ -229,6 +231,9 @@ pub enum Update {
     /// space changed, or the engine started following it, or stopped:
     /// [`Engine::view`] then has none.
     Changed(RoomId),
+    /// The pinned announcements of the community with this space changed:
+    /// [`Engine::pinned`] has them.
+    Pinned(RoomId),
     /// A key rule of one of the community's channels guarded against
     /// something the user should know about.
     Alert {
@@ -397,6 +402,8 @@ struct Followed {
     /// [`Engine::change`] had stopped waiting: event type to reason, until
     /// this device writes that event again.
     refused: BTreeMap<String, RejectReason>,
+    /// What this device pinned, until a sync brings it ([`Engine::pin`]).
+    pins: Changes,
     /// How the account wants to show in the community.
     profile: OwnProfile,
     /// When this device sees to it that the account does.
@@ -416,6 +423,7 @@ impl Followed {
             waits: false,
             changes: Changes::default(),
             refused: BTreeMap::new(),
+            pins: Changes::default(),
             profile: OwnProfile::default(),
             look: Look::default(),
         }
@@ -1330,8 +1338,21 @@ impl Engine {
         handle
     }
 
-    /// The account behind a handle of [`Engine::members`] or of who sent an
-    /// invitation, for actions on it. One of an invitation goes with that.
+    /// Who sent a message in one of the channels, as the app shows it; also
+    /// for somebody who is no longer in the community. `None` for a
+    /// community the engine does not follow.
+    pub fn sender(&self, space: &RoomId, user: &UserId) -> Option<view::Sender> {
+        let mut inner = self.lock();
+        inner.followed.get(space)?;
+        let handle = self.handle_for(&mut inner, space, user);
+        let f = inner.followed.get(space)?;
+        Some(view::sender(&f.space, user, handle))
+    }
+
+    /// The account behind a handle of [`Engine::members`], of
+    /// [`Engine::sender`] or of who sent an invitation, for actions on it. A
+    /// handle stands for its account until the engine starts anew, also
+    /// after that left; one of an invitation goes with the invitation.
     pub fn member(&self, space: &RoomId, handle: &str) -> Option<UserId> {
         let inner = self.lock();
         inner
@@ -1638,7 +1659,7 @@ impl Engine {
             if joined && (self.matrix.key_rule(room).is_none() || event.event_type == "m.room.encryption") {
                 self.ensure_key_rule(room).await;
             }
-            return Ok(Vec::new());
+            return Ok(self.on_pinned(space, event));
         }
         let Some(m) = membership(&event.content) else {
             return Ok(Vec::new());
