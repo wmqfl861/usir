@@ -69,10 +69,9 @@ class _NicknamePageState extends State<NicknamePage> {
 
   String get _wanted => _name.text.trim();
 
-  bool get _tooLong => _wanted.runes.length > NicknamePage.maxLength;
-
   bool get _maySave =>
-      !_tooLong && _wanted != (widget.community.nickname ?? '');
+      !isTooLong(_wanted, NicknamePage.maxLength) &&
+      _wanted != (widget.community.nickname ?? '');
 
   Future<void> _onSave() async {
     if (!_maySave) return;
@@ -119,9 +118,11 @@ class _NicknamePageState extends State<NicknamePage> {
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(
               labelText: texts.communitiesNicknameField,
-              errorText: _tooLong
-                  ? texts.communitiesTooLong(NicknamePage.maxLength)
-                  : null,
+              errorText: tooLongText(
+                context,
+                _name.text,
+                NicknamePage.maxLength,
+              ),
             ),
             onChanged: (_) => _save.clear(),
             onSubmitted: (_) => _onSave(),

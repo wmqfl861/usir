@@ -98,8 +98,8 @@ class DirectoryChip extends StatefulWidget {
   /// Whether it is the one chosen; null where tapping it leads elsewhere.
   final bool? selected;
 
-  /// Chooses it.
-  final VoidCallback onTap;
+  /// Chooses it; without it nothing can be chosen now.
+  final VoidCallback? onTap;
 
   @override
   State<DirectoryChip> createState() => _DirectoryChipState();
@@ -158,14 +158,17 @@ class _DirectoryChipState extends State<DirectoryChip> {
         shape: const StadiumBorder(),
         showCheckmark: false,
         selected: selected,
-        onSelected: (_) => widget.onTap(),
+        onSelected: switch (widget.onTap) {
+          null => null,
+          final onTap => (_) => onTap(),
+        },
       ),
     };
   }
 }
 
-/// Something that narrows the search and can be taken away again, on a line
-/// with [DirectoryChip]s.
+/// A tag that can be taken away again, on a line with [DirectoryChip]s or
+/// with others.
 class TagChip extends StatelessWidget {
   const TagChip({
     super.key,
@@ -180,8 +183,8 @@ class TagChip extends StatelessWidget {
   /// What taking it away means.
   final String offLabel;
 
-  /// Takes it away.
-  final VoidCallback onOff;
+  /// Takes it away; without it nothing can be changed now.
+  final VoidCallback? onOff;
 
   @override
   Widget build(BuildContext context) {
@@ -195,9 +198,11 @@ class TagChip extends StatelessWidget {
       shape: const StadiumBorder(),
       deleteIconColor: colors.accent,
       deleteButtonTooltipMessage: offLabel,
+      isEnabled: onOff != null,
       // The cross is small, so the whole chip does it.
       onPressed: onOff,
-      onDeleted: onOff,
+      // The room for the cross stays.
+      onDeleted: onOff ?? () {},
     );
   }
 }

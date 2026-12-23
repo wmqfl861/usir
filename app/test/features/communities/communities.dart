@@ -9,6 +9,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -40,6 +41,7 @@ int before(Duration ago) => pictureTime.subtract(ago).millisecondsSinceEpoch;
 CommunityView communityIn(
   CommunityState state, {
   String id = hiking,
+  String server = elsewhere,
   String name = '周末爬山',
   String? description,
   Duration? since,
@@ -57,7 +59,7 @@ CommunityView communityIn(
   final member = state is CommunityState_Member;
   return CommunityView(
     communityId: id,
-    serverName: elsewhere,
+    serverName: server,
     name: name,
     description: description,
     state: state,
@@ -118,10 +120,12 @@ ChannelView channelIn(
   unread: unread,
 );
 
-/// A member of [hiking], as somebody with the role [viewer] sees them.
+/// A member of [hiking], as somebody with the role [viewer] sees them. The
+/// account is on the same server as the community, or [far] from it.
 MemberEntry memberIn(
   String handle,
   String? name, {
+  bool far = false,
   CommunityRole role = CommunityRole.member,
   CommunityRole viewer = CommunityRole.member,
   bool invited = false,
@@ -130,7 +134,7 @@ MemberEntry memberIn(
   final own = handle == 'me';
   return MemberEntry(
     handle: handle,
-    userId: own ? me : '@u$handle:usir.test',
+    userId: own ? me : '@u$handle:${far ? elsewhere : 'usir.test'}',
     isMe: own,
     invited: invited,
     displayName: name,
@@ -141,7 +145,7 @@ MemberEntry memberIn(
         : MockCommunity.memberActions(
             viewer,
             role,
-            sameServer: true,
+            sameServer: !far,
             invited: invited,
           ),
   );
@@ -165,7 +169,8 @@ CommunityPreview previewOf({
   joinQuestion: question,
 );
 
-/// A community that remembers what the app told those it turned down.
+/// A community that remembers what the app changed in it, and what it told
+/// those it turned down or removed.
 class TestCommunity extends MockCommunity {
   TestCommunity(
     super.view, {
@@ -173,8 +178,18 @@ class TestCommunity extends MockCommunity {
     super.members,
     super.applications,
     super.waiting,
+    super.banned,
     super.clock,
   });
+
+  /// The changes that the app asked for, whatever became of them.
+  final List<CommunityChange> changes = [];
+
+  @override
+  Future<ChangeEffect> change({required CommunityChange change}) {
+    changes.add(change);
+    return super.change(change: change);
+  }
 
   /// The accounts whose applications were rejected, and for what reasons.
   final List<(String, String?)> rejected = [];
@@ -187,6 +202,26 @@ class TestCommunity extends MockCommunity {
     await super.rejectApplication(userId: userId, reason: reason);
     rejected.add((userId, reason));
   }
+
+  /// The accounts that were removed, and for what reasons.
+  final List<(String, String?)> removed = [];
+
+  @override
+  Future<void> removeMember({required String userId, String? reason}) async {
+    await super.removeMember(userId: userId, reason: reason);
+    removed.add((userId, reason));
+  }
+
+  /// The owner makes the user an ordinary member again.
+  void demoted() {
+    final mode = current.joinMode ?? JoinMode.open;
+    current = MockCommunity.copyView(
+      current,
+      role: CommunityRole.member,
+      actions: MockCommunity.actionsFor(CommunityRole.member, mode),
+      applications: 0,
+    );
+  }
 }
 
 /// Communities as the account [me] has them, which count how often the app
@@ -197,6 +232,7 @@ class TestCommunities extends MockCommunitiesApi {
     List<MemberEntry> members = const [],
     List<JoinApplication> applications = const [],
     List<WaitingMember> waiting = const [],
+    List<BannedAccount> banned = const [],
     CommunityPreview? preview,
     UsirError? error,
   }) : super(
@@ -210,6 +246,7 @@ class TestCommunities extends MockCommunitiesApi {
                members: members,
                applications: applications,
                waiting: waiting,
+               banned: banned,
                clock: () => before(Duration.zero),
              ),
          ],
@@ -219,7 +256,7 @@ class TestCommunities extends MockCommunitiesApi {
        );
 
   /// [hiking] itself, for what others do there.
-  MockCommunity get inside => community(hiking)!;
+  TestCommunity get inside => community(hiking)! as TestCommunity;
 
   /// How often the app asked what a community is like.
   int previewsAsked = 0;
@@ -280,6 +317,7 @@ MockUsirApp signedIn(
   SessionPhase phase = SessionPhase.signedIn,
   MockServer? server,
   MockChatsApi? chats,
+  MockDirectoryApi? directory,
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
 }) => MockUsirApp(
@@ -289,6 +327,7 @@ MockUsirApp signedIn(
   ),
   communities: communities,
   chats: chats,
+  directory: directory,
   links: links,
   security: security,
 );

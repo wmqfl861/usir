@@ -187,6 +187,9 @@ struct State {
     reauths: HashMap<[u8; 32], OpenReauth>,
     credentials: HashMap<String, Credential>,
     accounts: BTreeMap<UserId, Account>,
+    /// The accounts that wait for their other devices to be logged out, each
+    /// with the device that stays; `None` when they do not have to.
+    to_log_out: Option<Vec<(UserId, DeviceId)>>,
     relay: Option<Duration>,
     communities: communities::Communities,
 }
@@ -363,6 +366,7 @@ impl FakeServer {
                 reauths: HashMap::new(),
                 credentials: HashMap::new(),
                 accounts: BTreeMap::new(),
+                to_log_out: None,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
             })),
@@ -415,6 +419,21 @@ impl FakeServer {
     /// others.
     pub fn lose_answer_after(&self, answered: u32) {
         self.matrix.lose_answer_after(answered);
+    }
+
+    /// Test control: while it is `slow`, a takeover that is completed is over
+    /// and the other devices of the account are still there. The real server
+    /// needs a moment for them, too. They are logged out once it is not slow
+    /// any more.
+    pub fn set_slow_to_log_out(&self, slow: bool) {
+        if slow {
+            self.lock().to_log_out.get_or_insert_default();
+            return;
+        }
+        let waiting = self.lock().to_log_out.take();
+        for (user, device) in waiting.into_iter().flatten() {
+            self.matrix.leave_account_to(&user, &device);
+        }
     }
 
     /// Test control: whether mails and text messages do not go out.
@@ -1222,12 +1241,18 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn complete_takeover(&self) -> Result<()> {
-        self.as_account(|_, _, user, device| {
+        self.as_account(|state, _, user, device| {
             let pending = self.server.matrix.takeover(user);
             if pending.is_none_or(|pending| pending.new_device != *device) {
                 return Err(refused(USIR_AUTH_TAKEOVER_NOT_FOUND, json!({})));
             }
-            self.server.matrix.leave_account_to(user, device);
+            match &mut state.to_log_out {
+                Some(waiting) => {
+                    self.server.matrix.end_takeover(user);
+                    waiting.push((user.clone(), device.clone()));
+                }
+                None => self.server.matrix.leave_account_to(user, device),
+            }
             Ok(())
         })
     }

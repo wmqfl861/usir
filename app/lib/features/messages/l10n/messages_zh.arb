@@ -20,7 +20,7 @@
   "@messagesStart": {
     "description": "Button that opens the page for starting a private chat, and the title of that page."
   },
-  "messagesReadOnly": "这部手机现在只能查看，不能发送。",
+  "messagesReadOnly": "这台手机现在只能查看，不能发送。",
   "@messagesReadOnly": {
     "description": "A line at the top of a page while the account can be read but not used, for example after a login on another phone."
   },
@@ -212,7 +212,7 @@
   "@messagesIpTitle": {
     "description": "Title of the hint on the page of an incoming request, while the switch below it is off."
   },
-  "messagesIpText": "两部手机直接相连时，双方看得到彼此的 IP 地址。",
+  "messagesIpText": "两台手机直接相连时，双方看得到彼此的 IP 地址。",
   "@messagesIpText": {
     "description": "Explains messagesIpTitle."
   },
@@ -390,7 +390,7 @@
   "@messagesDeclinedPanel": {
     "description": "At the bottom of the page of a chat whose request was declined."
   },
-  "messagesPeerLeftPanel": "对方退出了这段私聊，你发的消息对方收不到。记录还在这部手机上。",
+  "messagesPeerLeftPanel": "对方退出了这段私聊，你发的消息对方收不到。记录还在这台手机上。",
   "@messagesPeerLeftPanel": {
     "description": "At the bottom of the page of a chat that the peer left."
   },
@@ -500,11 +500,11 @@
   "@messagesDelete": {
     "description": "Button that deletes a chat, and the title of the question before it."
   },
-  "messagesDeleteText": "聊天记录会从这部手机上删掉，找不回来。对方会看到你退出了。",
+  "messagesDeleteText": "聊天记录会从这台手机上删掉，找不回来。对方会看到你退出了。",
   "@messagesDeleteText": {
     "description": "What deleting an active chat does."
   },
-  "messagesDeleteLeftText": "聊天记录会从这部手机上删掉，找不回来。",
+  "messagesDeleteLeftText": "聊天记录会从这台手机上删掉，找不回来。",
   "@messagesDeleteLeftText": {
     "description": "What deleting a chat does that the peer has left already."
   },
@@ -524,7 +524,7 @@
   "@messagesWithdraw": {
     "description": "Button that withdraws a request that has no answer yet, and the title of the question before it."
   },
-  "messagesWithdrawText": "对方不会再看到这个请求，附言也从这部手机上删掉。",
+  "messagesWithdrawText": "对方不会再看到这个请求，附言也从这台手机上删掉。",
   "@messagesWithdrawText": {
     "description": "What withdrawing a request does."
   },
@@ -620,11 +620,11 @@
   "@messagesContactAsk": {
     "description": "Advice after the identity of a contact changed."
   },
-  "messagesContactUnconfirmed": "没有在这部手机上确认过",
+  "messagesContactUnconfirmed": "没有在这台手机上确认过",
   "@messagesContactUnconfirmed": {
     "description": "On the page of messagesContact: a warning after the chats were restored from the server only."
   },
-  "messagesContactUnconfirmedText": "这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。",
+  "messagesContactUnconfirmedText": "这台手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。",
   "@messagesContactUnconfirmedText": {
     "description": "Explains messagesContactUnconfirmed."
   },
@@ -734,7 +734,7 @@
   "@messagesContactNotConfirmable": {
     "description": "Error: there is nothing the user could confirm."
   },
-  "messagesContactGone": "查不到这个账号，或者这部手机还没有核对过对方。",
+  "messagesContactGone": "查不到这个账号，或者这台手机还没有核对过对方。",
   "@messagesContactGone": {
     "description": "Error on the page of messagesContact."
   },

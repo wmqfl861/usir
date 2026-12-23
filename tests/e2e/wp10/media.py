@@ -9,7 +9,9 @@ Uses only the standard library. hs1 and hs2 restart once at the start, so that t
 run the module code of this checkout. The admin sessions come from one-time login
 links; neither the links, the cookies nor the access tokens are printed.
 
-alice uploads a file to hs1 and bob fetches it through hs2, which keeps a copy. hs1's
+alice uploads a file to hs1 and bob fetches it through hs2, which keeps a copy. The
+ingress proxy hands it out so that it could not act as the back end, which has the same
+address, if somebody opened it as a page; the back end itself keeps its own policy. hs1's
 operator quarantines the file (hs1 stops serving it, hs2's copy is untouched) and lifts
 the quarantine; hs2's operator quarantines hs2's copy, cannot delete hs1's file and
 lifts the quarantine again; then hs1's operator deletes the file. The copy on hs2
@@ -37,6 +39,7 @@ from devenv import (
     admin_session,
     compose,
     download,
+    from_outside,
     login,
     logs,
     look,
@@ -48,6 +51,8 @@ from devenv import (
 
 run = str(time.time_ns())
 NOTE = "e2e media note " + run
+#: Takes a page its scripts and its origin.
+SANDBOX = "sandbox; default-src 'none'; frame-ancestors 'none'"
 # A 1x1 transparent PNG with the run after its end: the quarantine goes by the content, so
 # this is no other check's file.
 PNG = (
@@ -97,6 +102,19 @@ check("alice downloads her file from hs1", served(HS1, alice, uri) == 200)
 check(
     "bob downloads it through hs2, which keeps a copy",
     served(HS2, bob, uri) == 200,
+)
+download_path = f"/_matrix/client/v1/media/download/{server}/{media_id}"
+token = {"Authorization": f"Bearer {alice}"}
+st, headers, content = from_outside(server, "GET", download_path, token)
+policy = headers.get("Content-Security-Policy")
+check("alice gets the same file through hs1's ingress proxy", (st, content) == (200, PNG), st)
+check("which lets no page of it run a script or have an origin", policy == SANDBOX, policy)
+st, headers, _ = from_outside(server, "GET", "/admin/", {})
+policy = headers.get("Content-Security-Policy") or ""
+check(
+    "the back end has a policy of its own there",
+    st == 200 and "script-src 'self'" in policy and "sandbox" not in policy,
+    (st, policy),
 )
 
 check("hs1's operator looks at the file", look(HS1, hs1_cookie, uri) == PNG)
