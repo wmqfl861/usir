@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi, type Fetch } from "../src/api.ts";
 import { App } from "../src/app.tsx";
 import { DirectoryApi } from "../src/directory.ts";
-import { DIRECTORY_TEXT, NOTICES, TEXT } from "../src/strings.ts";
+import { COMMON_TEXT, DIRECTORY_TEXT, NOTICES, TEXT, UPDATE_TEXT } from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
 
 const SESSION = "/_usir/admin/v1/session";
 const ASSERTION = "/_usir/admin/v1/directory_assertion";
+const UPDATES = "/_usir/admin/v1/updates";
 const DIRECTORY = "https://directory.usir.test";
 const HOUR = 3_600_000;
 
@@ -73,13 +74,18 @@ describe("logging in with a link", () => {
     await asked(server);
     expect(window.location.pathname).toBe("/admin/accounts");
     expect(window.location.hash).toBe("");
-    await vi.waitFor(() => expect(server.calls).toHaveLength(4));
-    expect(hashes).toEqual(["", "", "", ""]);
+    await vi.waitFor(() => expect(server.calls).toHaveLength(5));
+    expect(hashes).toEqual(["", "", "", "", ""]);
     const calls = server.calls.map((c) => `${c.method} ${c.url}`);
     expect(calls.slice(0, 2)).toEqual([`POST ${SESSION}`, `GET ${SESSION}`]);
-    // Then, in either order, the directory question and the accounts page's list.
+    // Then, in any order, the directory question, the server's version and the accounts
+    // page's list.
     expect(calls.slice(2).sort()).toEqual(
-      [`POST ${ASSERTION}`, "GET /_usir/admin/v1/accounts?state=suspended"].sort(),
+      [
+        `POST ${ASSERTION}`,
+        `GET ${UPDATES}`,
+        "GET /_usir/admin/v1/accounts?state=suspended",
+      ].sort(),
     );
     expect(server.calls[0]?.body).toEqual({ v: 1, link_token: "AbC-_9" });
     expect(root.querySelector("h2")?.textContent).toBe("账号");
@@ -221,6 +227,7 @@ describe("signed in", () => {
     expect(server.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       `GET ${SESSION}`,
       `POST ${ASSERTION}`,
+      `GET ${UPDATES}`,
     ]);
   });
 
@@ -269,6 +276,91 @@ describe("signed in", () => {
   });
 });
 
+describe("a missing security update", () => {
+  const own = { v: 1, release: 1, date: "2026-12-23", checking: true, checked_ts: Date.now() };
+  const missing = { ...own, newer: { release: 3, date: "2027-01-10", security: true } };
+  const notice = () => root.querySelector(".update");
+
+  it("is on every page, read once", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    official(server);
+    server.answer("GET", UPDATES, 200, missing);
+    open("/admin/", server);
+    await shows(UPDATE_TEXT.missingWhy(1, 3, "2027-01-10"));
+
+    await vi.waitFor(() => expect(root.querySelectorAll("nav a").length).toBeGreaterThan(12));
+    for (const link of root.querySelectorAll<HTMLAnchorElement>("nav a")) {
+      act(() => link.click());
+      expect(root.querySelector("main h2")?.textContent).toBe(link.textContent);
+      expect(notice()?.textContent).toContain(UPDATE_TEXT.missing);
+    }
+    expect(server.callsTo("GET", UPDATES)).toHaveLength(1);
+  });
+
+  it("is over once the server says so", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    server.queue("GET", UPDATES, { status: 200, body: missing });
+    server.answer("GET", UPDATES, 200, { ...own, release: 3 });
+    open("/admin/", server);
+    await shows(UPDATE_TEXT.missing);
+
+    const reload = [...root.querySelectorAll("button")].find(
+      (b) => b.textContent === COMMON_TEXT.reload,
+    );
+    act(() => reload?.click());
+    await vi.waitFor(() => expect(notice()).toBeNull());
+    expect(root.querySelector(".version")?.textContent).toContain(
+      UPDATE_TEXT.installed(3, "2026-12-23"),
+    );
+  });
+
+  it("stays when the server cannot be asked again", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    server.queue("GET", UPDATES, { status: 200, body: missing });
+    server.failNetwork("GET", UPDATES);
+    open("/admin/", server);
+    await shows(UPDATE_TEXT.missing);
+
+    const reload = [...root.querySelectorAll("button")].find(
+      (b) => b.textContent === COMMON_TEXT.reload,
+    );
+    act(() => reload?.click());
+    await vi.waitFor(() => expect(server.callsTo("GET", UPDATES)).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(notice()).not.toBeNull();
+  });
+
+  it.each([
+    ["there is none", { ...own }],
+    ["the newer version is none", { ...own, newer: { ...missing.newer, security: false } }],
+    ["the answer is no answer", null],
+  ])("is not announced when %s", async (_, answer) => {
+    const server = new FakeServer();
+    signedIn(server);
+    if (answer !== null) {
+      server.answer("GET", UPDATES, 200, answer);
+    }
+    open("/admin/servers", server);
+    await shows("ak 已登录");
+    await vi.waitFor(() => expect(server.callsTo("GET", UPDATES)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(notice()).toBeNull();
+    expect(root.querySelector("main h2")?.textContent).toBe("屏蔽的服务器");
+  });
+
+  it("leads back to the login notice when the session has ended", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    server.answer("GET", UPDATES, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    open("/admin/media", server);
+
+    await shows(NOTICES.sessionEnded);
+  });
+});
+
 describe("the directory's pages", () => {
   it("are there on the official server, whose module signs assertions", async () => {
     const server = new FakeServer();
@@ -289,6 +381,46 @@ describe("the directory's pages", () => {
     expect(listing?.init.credentials).toBe("omit");
     // One assertion for both: the probe's.
     expect(server.callsTo("POST", ASSERTION)).toHaveLength(1);
+  });
+
+  it("keep nothing of the page before, not even an answer that comes late", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    official(server);
+    const keywords = `${DIRECTORY}/admin/v1/keywords`;
+    server.answer("GET", keywords, 200, { v: 1, items: ["casino"] });
+    server.answer("PUT", keywords, 200, { v: 1, items: ["casino", "poker"] });
+    server.answer("GET", `${DIRECTORY}/admin/v1/rejected_servers`, 200, { v: 1, items: [] });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open("/admin/directory/keywords", server, async (url, init) => {
+      const answer = await server.fetch(url, init);
+      if (init.method === "PUT") {
+        await held;
+      }
+      return answer;
+    });
+    await shows("casino");
+    const field = () => root.querySelector<HTMLInputElement>("form.add input");
+    act(() => {
+      const input = field() as HTMLInputElement;
+      input.value = "poker";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => root.querySelector<HTMLButtonElement>("form.add button")?.click());
+    await vi.waitFor(() => expect(server.callsTo("PUT", keywords)).toHaveLength(1));
+
+    act(() => root.querySelector<HTMLAnchorElement>("a[href='/admin/directory/servers']")?.click());
+    expect(root.querySelector("main")?.textContent).not.toContain("casino");
+    await shows(DIRECTORY_TEXT.empty);
+    expect(field()?.value).toBe("");
+    release();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(root.querySelector("main")?.textContent).toContain(DIRECTORY_TEXT.empty);
+    expect(root.querySelector("main")?.textContent).not.toContain("casino");
+    expect(root.querySelector("main")?.textContent).not.toContain(DIRECTORY_TEXT.saved);
   });
 
   it("are not there on other servers", async () => {

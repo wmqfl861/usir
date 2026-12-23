@@ -321,6 +321,13 @@ describe("a build for another server", () => {
         expect(page).toContain('id="apple-go"');
         // The same script on every build: what differs is in <body>.
         expect(inline(page, "script")).toEqual(inline(pages.get(file) ?? "", "script"));
+        // Apple's own instructions are the one place off the website that it links to.
+        const away = [...page.matchAll(/href="([^"]*)"/g)]
+          .map((m) => m[1] ?? "")
+          .filter((href) => !/^(?:\/|#|data:,$)/.test(href));
+        expect(away).toEqual([
+          `https://support.apple.com/${file.startsWith("en/") ? "en-us" : "zh-cn"}/102571`,
+        ]);
       }
       const official = pages.get("delete-account.html") ?? "";
       expect(official).toContain(

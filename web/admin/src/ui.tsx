@@ -7,6 +7,9 @@ import { useState } from "preact/hooks";
 import { ApiError } from "./api.ts";
 import { COMMON_TEXT as C } from "./strings.ts";
 
+/** What a page reads for one of its parts; null while it is being read. */
+export type Read<T> = { value: T } | { failed: true } | null;
+
 /** Notes of operators, common.yaml and admin-governance.yaml alike. */
 export const MAX_NOTE = 1000;
 
